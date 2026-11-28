@@ -21,7 +21,7 @@
 # failing testcase leave its module green for the reactor: nothing is skipped after it and rc stays 0 (as surefire's testFailureIgnore does).
 # #167: a call with `test-compile` in its args is the compile preflight: no report, its own log compile.log (`[mutated] args cp=<BB_NO_CP_RECORD>`), so
 # builds.log, bounds.log and via.log stay the test builds'; rc 0 and BUILD SUCCESS, unless a mutated module has fault "nocompile" (rc 1, a COMPILATION
-# ERROR in .bb/build.log, as with the other faults the same module's test builds fail too); "refuseCompile":true makes such a call exit 1 (bb-build refused).
+# ERROR in .bb/build.log, as with the other faults the same module's test builds fail too); "refuseCompile":true makes such a call exit 1 (bb-build refused); "compileNostart":true makes it print a ticket and never start.
 # Fault "stop" (mutated): the module fails without a report (a non-test build failure) and its dependents are skipped. Every build.log ends with a
 # Reactor Summary of SUCCESS / FAILURE / SKIPPED lines as Maven prints it. args.log: one `[mutated] args` line per test build.
 import json, os, sys, time
@@ -41,6 +41,9 @@ if "test-compile" in args:
     for f in ("rc", "end", "start"):
         if os.path.exists(b + "/" + f):
             os.remove(b + "/" + f)
+    if sc.get("compileNostart"):  # the preflight call is accepted but its build never starts: only the driver's queue wait can end it
+        print("ticket=T1")
+        sys.exit(0)
     nc = "nocompile" in [m.get("fault") for m in sc["modules"] if m["name"] in mutated]
     open(b + "/start", "w").write(str(int(time.time())) + "\n")
     open(home + "/compile.log", "a").write("[" + ",".join(mutated) + "] " + " ".join(args) + " cp=" + os.environ.get("BB_NO_CP_RECORD", "<unset>") + "\n")

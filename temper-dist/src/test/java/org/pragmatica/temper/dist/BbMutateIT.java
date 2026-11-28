@@ -496,6 +496,31 @@ class BbMutateIT {
         assertThat(home.resolve("builds.log")).doesNotExist();
     }
 
+    /// #167: a preflight build that never starts is no verdict on the mutant: the driver's queue wait ends the run, exit 4 as for a control that never starts.
+    /// Mutation: `stop_preflight(4 if res["kind"] in ("ABORT", "TIMEOUT") else 2, ...` -> `stop_preflight(2, ...` -> exit 2 here, red.
+    @Test
+    void aPreflightBuildThatNeverStarts_endsTheRun_exitFour() throws Exception {
+        killableBuilds();
+        extra = List.of("--timeout", "0.03");
+        okRcs = List.of(4);
+        var out = batch(withKey(modules(null), "compileNostart", 1), mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(out.rc()).isEqualTo(4);
+        assertThat(line5(out.md())).startsWith("ABORTED: compile preflight ").contains(" on mA").endsWith("; verdicts=0/1");
+        assertThat(home.resolve("builds.log")).doesNotExist();
+    }
+
+    /// #167: an `-o` already in the build's options is not sent twice: the preflight adds its own, once.
+    /// Mutation: drop `and x != "-o"` from compile_args() -> `-o -o` in the call, red.
+    @Test
+    void aBuildWithItsOwnOfflineOption_isPreflightedWithOneOfflineOption() throws Exception {
+        buildJson = "{\"pl\":\"A\",\"extra\":[\"-o\",\"-DskipFoo\"]}";
+        var out = batch(modules(null), mutation("mA", "A", "ATest", "fine"));
+
+        assertThat(compiles()).containsExactly("[] -pl A -DskipFoo -o test-compile cp=1");
+        assertThat(out.rc()).isZero();
+    }
+
     /// #167: the preflight carries the build's own `-pl` and options (no tests, offline), once per mutant, and a good batch then runs as before.
     @Test
     void thePreflight_buildsOfflineWithTheSpecsOwnSelection_oncePerMutant() throws Exception {
