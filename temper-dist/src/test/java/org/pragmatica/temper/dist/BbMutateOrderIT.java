@@ -692,10 +692,12 @@ class BbMutateOrderIT {
                    .toList();
     }
 
-    /// Two batches of one owner alternate build by build, so the newer one's first build starts at most one build after its submit.
+    /// Two batches of one owner alternate by created= (never by order_at), build by build. runs.log holds the test builds only; the compile preflight (#167)
+    /// of b is a ticket of its own and takes the turn after a's control, so a's first mutant (its ticket already waiting, so older than b's control)
+    /// goes before b's control: a-control, a-m1, b-control, a-m2, b-m1. Were the waiting ones sorted by order_at, a's builds would all go first.
     @Test
     void twoBatchesOfOneOwner_alternateBuildByBuild() throws Exception {
-        assertThat(startOrder("mo", "mo")).containsExactly("a", "b", "a", "b", "a");
+        assertThat(startOrder("mo", "mo")).containsExactly("a", "a", "b", "a", "b");
     }
 
     /// The control of the test above: the same two batches of two owners are placed by order_at=, so the older one's builds all go first.
@@ -705,6 +707,8 @@ class BbMutateOrderIT {
     }
 
     private void oneRunsOneWaits_whileAnOrdinaryTicketBehindRuns() throws Exception {
+        // #167: a compile preflight ticket also runs and waits, for an instant; the snapshot is taken while a's HELD control is the running one
+        assertThat(within(120, () -> runs().contains("mo-a"))).as(mutateLog("mo-a")).isTrue();
         assertThat(within(120,
                           () -> count("running", "mo", "^via=bb-mutate:") == 1 && count("waiting", "mo", "^via=bb-mutate:") == 1)).as(mutateLog("mo-a") + mutateLog("mo-b"))
                   .isTrue();
@@ -809,17 +813,21 @@ class BbMutateOrderIT {
         assertThat(outcomes("mo-a")).containsExactly("m1 RED");
     }
 
-    /// A control that never started within --timeout ends the run with exit 4 (the queue wait's code, as for a mutant), its ticket gone and nothing run.
+    /// The first build of a run that never started within --timeout ends the run with exit 4 (the queue wait's code, as for a mutant), its ticket gone and
+    /// nothing run. Since #167 that first build is the compile preflight of the first mutant, ahead of the control; the control's own wait ends the same
+    /// way (run_build's ABORT, one `die(4 ...)` for both), which a queue cannot show at once: the compile tickets queue behind the same blocker.
     @Test
-    void aControlThatNeverStarted_exits4() throws Exception {
+    void aBuildThatNeverStartedBeforeTheControl_exits4() throws Exception {
         blocker();
         var run = mutate(tools.resolve("bb-mutate"), "mo", "mo-a", "{\"pl\":\"A\"}", 1, "--timeout", "0.2");
 
         assertThat(run.waitFor(180, TimeUnit.SECONDS)).isTrue();
         assertThat(run.exitValue()).as(mutateLog("mo-a")).isEqualTo(4);
-        assertThat(mutateLog("mo-a") + Files.readString(dir.resolve("mo-a.driver.log"))).contains("control ABORT");
+        assertThat(mutateLog("mo-a") + Files.readString(dir.resolve("mo-a.driver.log"))).contains("compile preflight ABORT on m1");
         assertThat(ids("waiting")).isEmpty();
         assertThat(runs()).containsExactly("blk-1");
+        assertThat(Files.readString(dir.resolve("out-mo-a/results.md")).lines().skip(4).findFirst().orElse("")).startsWith("ABORTED: compile preflight ABORT on m1")
+                                                                                                             .endsWith("verdicts=0/1");
     }
 
     /// A control that started and overran --timeout is a failed control: exit 2, its build stopped.

@@ -786,11 +786,11 @@ def main():
 
     state["verdict"] = end_marker(f"control OK ({ctl_n} testcases); per-mutant bound {int(bound)}s", muts, results)
     if any(r["outcome"] == "TIMEOUT" for r in results.values()):
-        state["verdict"] += "  \nTIMEOUT = mutant exceeded the bound and was killed; counted as DETECTED"
+        state["verdict"] += "\n\nTIMEOUT = mutant exceeded the bound and was killed; counted as DETECTED"
     if any(r["outcome"] == "NOT-RUN" for r in results.values()):
-        state["verdict"] += "  \nNOT-RUN = the mutant's expected tests did not run (or the run aborted); neither detected nor survived"
+        state["verdict"] += "\n\nNOT-RUN = the mutant's expected tests did not run (or the run aborted); neither detected nor survived"
     if any(r["outcome"] == "KILLED-ELSEWHERE" for r in results.values()):
-        state["verdict"] += ("  \nKILLED-ELSEWHERE = a solo build failed only tests outside the mutant's expect list: detected, not survived, "
+        state["verdict"] += ("\n\nKILLED-ELSEWHERE = a solo build failed only tests outside the mutant's expect list: detected, not survived, "
                             "but the expect list is wrong or incomplete; one green control does not rule out a flake of that test, so re-run once before trusting it")
     flush()
     if porcelain(co):

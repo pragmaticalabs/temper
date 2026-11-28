@@ -594,11 +594,15 @@ class BbMutateIT {
     }
 
     /// #162 I3, `or the row says why`: a module that Maven still skips (upstream failed without a test failure: a non-test build failure) leaves the
-    /// row NOT-RUN, and the detail names the skipped module and the failed one, from the Reactor Summary; the marker is INCOMPLETE.
+    /// row NOT-RUN, and the detail names the skipped module and the failed one, from the Reactor Summary; the marker is INCOMPLETE. C, upstream of
+    /// nothing and listed first, ran and left a fresh report (else the row would read NO-XML, a build with no report at all).
     @Test
     void aModuleMavenStillSkips_isNamedInTheNotRunDetail() throws Exception {
-        buildJson = "{\"pl\":\"B\",\"extra\":[\"-am\"]}";
-        var out = batch(TWO_MODULES.replace("\"class\":\"ATest\",\"cases\":[\"t1\"]", "\"class\":\"ATest\",\"cases\":[\"t1\"],\"fault\":\"stop\""),
+        buildJson = "{\"pl\":\"B,C\",\"extra\":[\"-am\"]}";
+        var out = batch("""
+                        {"modules":[{"name":"C","class":"CTest","cases":["t1"]},
+                                     {"name":"A","class":"ATest","cases":["t1"],"fault":"stop"},
+                                     {"name":"B","deps":["A"],"class":"BTest","cases":["t1"]}]}""",
                         mutation("mA", "A", "BTest", "MUT"));
 
         assertThat(out.outcomes()).containsEntry("mA", "NOT-RUN");
@@ -638,7 +642,8 @@ class BbMutateIT {
         assertThat(out.outcomes()).containsEntry("mA", "BUILD-FAIL");
         assertThat(out.detail("mA")).isEqualTo("rc=124 with no failing testcase");
         assertThat(out.log()).doesNotContain("job killed");
-        assertThat(out.rc()).isZero();
+        assertThat(out.rc()).as("BUILD-FAIL is no verdict (#162): exit 5, as the INCOMPLETE marker says").isEqualTo(5);
+        assertThat(line5(out.md())).contains("; INCOMPLETE 1 without verdict (BUILD-FAIL 1); verdicts=0/1");
     }
 
     /// The production order of a stopped build (bb-build writes .bb/rc 124, its waiter then moves the ticket to done/, bb-mutate polls every 5 s):
