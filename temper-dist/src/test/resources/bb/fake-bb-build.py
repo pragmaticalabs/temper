@@ -16,7 +16,13 @@
 # Fault "boundeddone" is "bounded" in the production order: bb-build writes .bb/rc 124 while the ticket (with bound_hit=) is still in running/, then its
 # waiter moves the ticket to done/ (state=done); the fake does both before it exits, so bb-mutate reads the ticket from done/ only.
 # Top-level "mvnSecs":N makes .bb/start read N seconds before now (a fake clock: the control's Maven time is N s at once).
-# A module with a failed or skipped dependency is skipped; without -fae every module after a failure is.
+# A module with a failed or skipped dependency is skipped; without -fae every module after a failure is. -Dmaven.test.failure.ignore=true (#162) makes a
+# failing testcase leave its module green for the reactor: nothing is skipped after it and rc stays 0 (as surefire's testFailureIgnore does).
+# #167: a call with `test-compile` in its args is the compile preflight: no report, its own log compile.log (`[mutated] args cp=<BB_NO_CP_RECORD>`), so
+# builds.log, bounds.log and via.log stay the test builds'; rc 0 and BUILD SUCCESS, unless a mutated module has fault "nocompile" (rc 1, a COMPILATION
+# ERROR in .bb/build.log, as with the other faults the same module's test builds fail too); "refuseCompile":true makes such a call exit 1 (bb-build refused).
+# Fault "stop" (mutated): the module fails without a report (a non-test build failure) and its dependents are skipped. Every build.log ends with a
+# Reactor Summary of SUCCESS / FAILURE / SKIPPED lines as Maven prints it. args.log: one `[mutated] args` line per test build.
 import json, os, sys, time
 
 co, args = sys.argv[1], sys.argv[2:]
@@ -27,6 +33,21 @@ os.makedirs(b, exist_ok=True)
 time.sleep(0.05)
 fae = "-fae" in args
 mutated = [m["name"] for m in sc["modules"] if "MUT" in open(f"{co}/{m['name']}/src/f.txt").read()]
+if "test-compile" in args:
+    if sc.get("refuseCompile"):
+        sys.stderr.write("bb-build: refused\n")
+        sys.exit(1)
+    for f in ("rc", "end", "start"):
+        if os.path.exists(b + "/" + f):
+            os.remove(b + "/" + f)
+    nc = "nocompile" in [m.get("fault") for m in sc["modules"] if m["name"] in mutated]
+    open(b + "/start", "w").write(str(int(time.time())) + "\n")
+    open(home + "/compile.log", "a").write("[" + ",".join(mutated) + "] " + " ".join(args) + " cp=" + os.environ.get("BB_NO_CP_RECORD", "<unset>") + "\n")
+    open(b + "/build.log", "w").write("[ERROR] COMPILATION ERROR :\n[ERROR] /x/F.java:[3,9] cannot find symbol\n[ERROR] BUILD FAILURE\n" if nc else "BUILD SUCCESS\n")
+    open(b + "/end", "w").write(str(int(time.time())) + "\n")
+    open(b + "/rc", "w").write("1\n" if nc else "0\n")
+    print("ticket=T1")
+    sys.exit(0)
 if sc.get("refuseWhen") == len(mutated):
     sys.stderr.write("bb-build: refused\n")
     sys.exit(1)
@@ -37,6 +58,8 @@ faults = [m.get("fault") for m in sc["modules"] if m["name"] in mutated]
 if "nostart" not in faults:
     open(b + "/start", "w").write(str(int(time.time()) - sc.get("mvnSecs", 0)) + "\n")
 open(home + "/builds.log", "a").write("[" + ",".join(mutated) + "] " + str(fae).lower() + "\n")
+open(home + "/args.log", "a").write("[" + ",".join(mutated) + "] " + " ".join(args) + "\n")
+ign = "-Dmaven.test.failure.ignore=true" in args
 open(home + "/bounds.log", "a").write(os.environ.get("BB_MUTANT_BOUND", "<unset>") + " " + os.environ.get("BB_ORDER_AT", "<unset>") + "\n")
 open(home + "/via.log", "a").write(os.environ.get("BB_VIA", "<unset>") + "\n")
 def ticket(line):
@@ -71,13 +94,19 @@ if "hang" in faults or "nostart" in faults:
     time.sleep(20)
     os._exit(0)
 open(b + "/build.log", "w").write("COMPILATION ERROR\n" if "compileerr" in faults else "BUILD SUCCESS\n")
-bad, rc = set(), 0
+bad, rc, summary = set(), 0, []
 for m in sc["modules"]:
     n = m["name"]
     if any(d in bad for d in m.get("deps", [])) or (bad and not fae):
         bad.add(n)
+        summary.append(f"[INFO] {n} ........................ SKIPPED")
         continue
     mut, fault = n in mutated, m.get("fault")
+    if mut and fault == "stop":
+        bad.add(n)
+        rc = 1
+        summary.append(f"[INFO] {n} ........................ FAILURE [  1.0 s]")
+        continue
     d = f"{co}/{n}/target/surefire-reports"
     os.makedirs(d, exist_ok=True)
     cls = m["class"]
@@ -93,9 +122,11 @@ for m in sc["modules"]:
     body = "".join(f'<testcase classname="{c}" name="{t}">' + ("<failure message=\"x\"/>" if fail and i < m.get("failN", 1) else "") + "</testcase>"
                    for i, (c, t) in enumerate(cases))
     open(f"{d}/TEST-{cls}.xml", "w").write(f'<testsuite name="{cls}" tests="{len(cases)}">{body}</testsuite>')
-    if fail:
+    summary.append(f"[INFO] {n} ........................ " + ("FAILURE [  1.0 s]" if fail and not ign else "SUCCESS [  1.0 s]"))
+    if fail and not ign:
         bad.add(n)
         rc = 1
+open(b + "/build.log", "a").write("[INFO] Reactor Summary:\n" + "\n".join(summary) + "\n")
 if "exit124" in faults:
     ticket("job_end=%d" % time.time())
     rc = 124

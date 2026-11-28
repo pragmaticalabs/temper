@@ -76,6 +76,7 @@ class BbMutateOrderIT {
     /// <dir>/step.<n> (n = its place in runs.log), then writes the surefire report of module A, failing when the module's file is mutated.
     private static final String LAUNCH = """
         #!/bin/bash
+        case " $* " in *" test-compile "*) exit 0;; esac   # #167: bb-mutate's compile preflight: no run of its own, no hold
         n=${PWD##*/}
         env | grep -E '^BB_(ORDER_AT|DRIVER_|MUTANT_|VIA|OWNER)' > "$HOLD_DIR/env.$n.tmp"; mv "$HOLD_DIR/env.$n.tmp" "$HOLD_DIR/env.$n"
         echo "$n" >> "$HOLD_DIR/runs.log"; k=$(wc -l < "$HOLD_DIR/runs.log")

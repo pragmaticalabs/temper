@@ -34,10 +34,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 ///  - #97 review: a CALL-REFUSED credited `credit` (group site) or `credited` (finish site) -> [#aRefusedBatch_isCreditedDash],
 ///    [#aRefusedLoneMutant_isCreditedDash], [#aRefusedSingleAfterAFailingBatch_isCreditedDash]
 ///  - #97 review: `compatible()` comparing raw file strings -> [#aSecondSpellingOfAFile_isNeverBatched]
-///  - #97 review: an APPLY-INVALID batch recorded instead of re-run singly -> [#anInvalidBatch_isRerunSingly_soTheValidMemberIsNotStranded]
+///  - #97 review: an APPLY-INVALID batch recorded instead of re-run singly -> [#anAliasedMutant_isFoundByThePreflight_andTheTreeStaysClean]
 ///  - drop `rc != 0` from the singles condition -> [#aBatchWithANonZeroRcAndNoFailure_isRerunSingly]
 ///  - drop `compile_err` from the singles condition -> [#aBatchWithACompilerErrorInItsLog_isRerunSingly]
-///  - `rec` defaulting `credited` to `solo` -> [#anInvalidMutant_isCreditedDash], [#aRunAbortedByTheQueueWait_leavesTheRestNotRunCreditedDash]
+///  - `rec` defaulting `credited` to `solo` -> [#aMutantWhoseFindTextIsAbsent_refusesTheWholeBatch_beforeAnyBuild], [#aRunAbortedByTheQueueWait_leavesTheRestNotRunCreditedDash]
 ///  - a TIMEOUT credited `batch` (lone, or singly after a batch) -> [#aLoneTimeout_isCreditedSolo], [#aTimeoutInABatch_isRerunSinglyAndEachCreditedSolo]
 ///  - #100: a solo build failing only unlisted tests recorded SURVIVED (`elif fails` -> SURVIVED) -> [#aSoloMutantBreakingOnlyAnUnlistedTest_isKilledElsewhere_namingTheTest],
 ///    [#aBatchMemberBreakingOnlyAnUnlistedTest_isKilledElsewhere_creditedSolo], [#aBatchMateBreakingAnotherMutantsTest_isNeverCreditedRed]
@@ -404,16 +404,206 @@ class BbMutateIT {
         assertThat(builds()).containsExactly("[] false", "[A] true", "[A] false", "[] false");
     }
 
-    /// A mutant that never applied ran no build: credited `-`; its valid neighbour is a solo run.
+    /// #167 I1, breaking input 1: a mutant whose find text is absent. The WHOLE batch is refused before any build: no control, no mutant build; its valid neighbour
+    /// is NOT-RUN (credited `-`), only the compile preflight of that neighbour ran. Line 5 is an ABORTED marker with verdicts=0/2, never `complete`; exit 2;
+    /// stderr and the marker name the failing id and `apply`. Before #167 the batch ran its control and read `complete` (the neighbour SURVIVED).
     @Test
-    void anInvalidMutant_isCreditedDash() throws Exception {
+    void aMutantWhoseFindTextIsAbsent_refusesTheWholeBatch_beforeAnyBuild() throws Exception {
+        okRcs = List.of(2);
         var out = batch(modules(null),
                         mutation("mA", "A", "ATest", "fine"),
                         """
                             {"id":"mX","file":"C/src/f.txt","kind":"lit","old":"absent","new":"x","expect":["CTest"]}""");
 
-        assertThat(out.outcomes()).containsEntry("mA", "SURVIVED").containsEntry("mX", "APPLY-INVALID");
-        assertThat(out.credited()).containsEntry("mA", "solo").containsEntry("mX", "-");
+        assertThat(out.rc()).isEqualTo(2);
+        assertThat(out.outcomes()).containsEntry("mX", "APPLY-INVALID").containsEntry("mA", "NOT-RUN");
+        assertThat(out.credited()).containsEntry("mX", "-").containsEntry("mA", "-");
+        assertThat(line5(out.md())).startsWith("ABORTED: refused before the control run")
+                                   .contains("1 of 2 mutants do not apply or compile")
+                                   .contains("mX (apply: pattern matched 0 times")
+                                   .endsWith("verdicts=0/2")
+                                   .doesNotContain("complete");
+        assertThat(out.stderr()).contains("mX (apply: pattern matched 0 times");
+        assertThat(out.detail("mA")).contains("batch refused before the control run: mX");
+        assertThat(home.resolve("builds.log")).as("no control and no mutant build").doesNotExist();
+        assertThat(compiles()).as("only the applicable mutant was compiled").containsExactly("[] -o test-compile cp=1");
+    }
+
+    /// #167 I1, breaking input 2: a mutant that applies but does not compile. COMPILE-ERROR row naming the compiler's line, refused before any build.
+    @Test
+    void aMutantThatAppliesButDoesNotCompile_refusesTheBatch_beforeAnyBuild() throws Exception {
+        okRcs = List.of(2);
+        var out = batch(modules("nocompile"), mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(out.rc()).isEqualTo(2);
+        assertThat(out.outcomes()).containsEntry("mA", "COMPILE-ERROR");
+        assertThat(out.detail("mA")).startsWith("compile preflight: [ERROR] COMPILATION ERROR").contains("cannot find symbol");
+        assertThat(line5(out.md())).startsWith("ABORTED: refused before the control run")
+                                   .contains("mA (compile: [ERROR] COMPILATION ERROR")
+                                   .endsWith("verdicts=0/1");
+        assertThat(out.stderr()).contains("mA (compile: [ERROR] COMPILATION ERROR");
+        assertThat(home.resolve("builds.log")).doesNotExist();
+        assertThat(compiles()).containsExactly("[A] -o test-compile cp=1");
+    }
+
+    /// #167 I1, breaking input 3: one good mutant and one bad: refused whole. The good one is NOT-RUN naming the failing id; both were compiled; no build ran.
+    @Test
+    void aGoodMutantBesideABadOne_isRefusedWithIt() throws Exception {
+        okRcs = List.of(2);
+        var out = batch(modules("nocompile"), mutation("mA", "A", "ATest", "MUT"), mutation("mC", "C", "CTest", "MUT"));
+
+        assertThat(out.rc()).isEqualTo(2);
+        assertThat(out.outcomes()).containsEntry("mA", "COMPILE-ERROR").containsEntry("mC", "NOT-RUN");
+        assertThat(out.detail("mC")).contains("batch refused before the control run: mA");
+        assertThat(line5(out.md())).contains("1 of 2 mutants").endsWith("verdicts=0/2");
+        assertThat(home.resolve("builds.log")).doesNotExist();
+        assertThat(compiles()).containsExactly("[A] -o test-compile cp=1", "[C] -o test-compile cp=1");
+    }
+
+    /// #167 I1: a bad apply AND a bad compile in one spec are both named (the preflight compiles the applicable ones although it will refuse).
+    @Test
+    void anApplyFailureAndACompileFailure_areBothNamed() throws Exception {
+        okRcs = List.of(2);
+        var out = batch(modules("nocompile"),
+                        mutation("mA", "A", "ATest", "MUT"),
+                        """
+                            {"id":"mX","file":"C/src/f.txt","kind":"lit","old":"absent","new":"x","expect":["CTest"]}""");
+
+        assertThat(line5(out.md())).contains("mX (apply:").contains("mA (compile:").contains("2 of 2 mutants");
+        assertThat(out.stderr()).contains("mX (apply:").contains("mA (compile:");
+    }
+
+    /// #167 I1: a mutant with no expected test is known before the control, so it refuses the batch there (it used to cost a control first).
+    @Test
+    void aMutantWithNoExpectedTests_refusesTheBatch_beforeTheControl() throws Exception {
+        okRcs = List.of(2);
+        var out = batch(modules(null),
+                        """
+                            {"id":"mN","file":"A/src/f.txt","kind":"lit","old":"ok","new":"MUT"}""");
+
+        assertThat(out.outcomes()).containsEntry("mN", "APPLY-INVALID");
+        assertThat(out.detail("mN")).isEqualTo("no expected tests declared");
+        assertThat(home.resolve("builds.log")).doesNotExist();
+    }
+
+    /// #167: bb-build refusing a preflight build ends the run before the control the way a refused control does: exit 2, an ABORTED marker naming the call.
+    @Test
+    void aPreflightBuildThatBbBuildRefuses_endsTheRun_exitTwo() throws Exception {
+        okRcs = List.of(2);
+        var out = batch(withKey(modules(null), "refuseCompile", 1), mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(line5(out.md())).startsWith("ABORTED: compile preflight CALL-REFUSED on mA").endsWith("verdicts=0/1");
+        assertThat(home.resolve("builds.log")).doesNotExist();
+    }
+
+    /// #167: the preflight carries the build's own `-pl` and options (no tests, offline), once per mutant, and a good batch then runs as before.
+    @Test
+    void thePreflight_buildsOfflineWithTheSpecsOwnSelection_oncePerMutant() throws Exception {
+        buildJson = "{\"pl\":\"A\",\"extra\":[\"-DskipFoo\"]}";
+        var out = batch(modules(null), mutation("mA", "A", "ATest", "fine"), mutation("mC", "C", "CTest", "fine"));
+
+        assertThat(compiles()).containsExactly("[] -pl A -DskipFoo -o test-compile cp=1", "[] -pl A -DskipFoo -o test-compile cp=1");
+        assertThat(out.rc()).isZero();
+        assertThat(builds()).as("the preflight adds no line to the test builds").hasSize(2);
+    }
+
+    // ---- #162 I2: the end marker is computed from the rows
+
+    /// Every spec row has a verdict: `complete; verdicts=N/M` with N = M.
+    @Test
+    void aBatchWithAVerdictForEveryRow_endsCompleteWithFullVerdicts() throws Exception {
+        var out = batch(modules(null), mutation("mA", "A", "ATest", "MUT"), mutation("mC", "C", "CTest", "fine"));
+
+        assertThat(out.rc()).isZero();
+        assertThat(line5(out.md())).endsWith("; complete; verdicts=2/2");
+        assertThat(out.stdout()).contains("verdicts=2/2");
+    }
+
+    /// #162 I2: a NOT-RUN row (an empty report) makes the marker INCOMPLETE, never `; complete`, and verdicts=1/2.
+    @Test
+    void aBatchEndingWithANotRunRow_isIncomplete_verdictsBelowM() throws Exception {
+        var out = batch(modules("zero"), mutation("mA", "A", "ATest", "MUT"), mutation("mC", "C", "CTest", "MUT"));
+
+        assertThat(out.outcomes()).containsEntry("mA", "NOT-RUN").containsEntry("mC", "RED");
+        assertThat(out.rc()).isEqualTo(5);
+        assertThat(line5(out.md())).endsWith("; INCOMPLETE 1 without verdict (NOT-RUN 1); verdicts=1/2").doesNotContain("; complete");
+        assertThat(out.stdout()).contains("verdicts=1/2");
+    }
+
+    /// #162 I2: a NO-XML row (the build left no report at all): INCOMPLETE, verdicts=0/1, exit 5.
+    @Test
+    void aBatchEndingWithANoXmlRow_isIncomplete_verdictsBelowM() throws Exception {
+        var out = batch("""
+                        {"modules":[{"name":"A","class":"ATest","cases":["t1"],"fault":"stale"}]}""",
+                        mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(out.outcomes()).containsEntry("mA", "NO-XML");
+        assertThat(out.rc()).isEqualTo(5);
+        assertThat(line5(out.md())).endsWith("; INCOMPLETE 1 without verdict (NO-XML 1); verdicts=0/1").doesNotContain("; complete");
+    }
+
+    /// #162 I2: an APPLY-INVALID row that only the control can know (the expected test is absent from the control run) is INCOMPLETE too.
+    @Test
+    void aMutantExpectingATestTheControlNeverRan_makesTheMarkerIncomplete() throws Exception {
+        var out = batch(modules(null), mutation("mA", "A", "NoSuchTest", "MUT"), mutation("mC", "C", "CTest", "MUT"));
+
+        assertThat(out.outcomes()).containsEntry("mA", "APPLY-INVALID").containsEntry("mC", "RED");
+        assertThat(out.rc()).isEqualTo(5);
+        assertThat(line5(out.md())).endsWith("; INCOMPLETE 1 without verdict (APPLY-INVALID 1); verdicts=1/2");
+    }
+
+    // ---- #162 I3: a two-module reactor whose upstream module goes red
+
+    private static final String TWO_MODULES = """
+        {"modules":[{"name":"A","class":"ATest","cases":["t1"]},
+                     {"name":"B","deps":["A"],"class":"BTest","cases":["t1"],"breaks":["A"]},
+                     {"name":"C","class":"CTest","cases":["t1"]}]}""";
+
+    /// #162 I3, the breaking input: `-pl B -am`; the mutant is in A (upstream), reddens A's test, and its expected test is B's, downstream. Without
+    /// -Dmaven.test.failure.ignore=true the red A skipped B and the row read NOT-RUN under `complete` (bigboy mut-v3860d). Now B runs: the row is RED.
+    @Test
+    void anUpstreamRedInAnAmBuild_stillRunsTheDownstreamModulesExpectedTest() throws Exception {
+        buildJson = "{\"pl\":\"B\",\"extra\":[\"-am\"]}";
+        var out = batch(TWO_MODULES, mutation("mA", "A", "BTest", "MUT"));
+
+        assertThat(out.outcomes()).containsEntry("mA", "RED");
+        assertThat(out.rc()).isZero();
+        assertThat(line5(out.md())).endsWith("; complete; verdicts=1/1");
+        var args = Files.readAllLines(home.resolve("args.log"));
+
+        assertThat(args.get(0)).as("the control keeps its failures fatal").doesNotContain("failure.ignore");
+        assertThat(args.get(1)).isEqualTo("[A] -pl B test -am -Dmaven.test.failure.ignore=true");
+    }
+
+    /// #162 I3: a comma list in `pl` is a multi-module selection too.
+    @Test
+    void aCommaListOfModules_isAMultiModuleBuild() throws Exception {
+        buildJson = "{\"pl\":\"A,B\"}";
+        batch(TWO_MODULES, mutation("mA", "A", "BTest", "MUT"));
+
+        assertThat(Files.readAllLines(home.resolve("args.log")).get(1)).contains("-Dmaven.test.failure.ignore=true");
+    }
+
+    /// #162 I3: a one-module build keeps its failures fatal (the flag would turn its rc 1 into 0 for nothing).
+    @Test
+    void aSingleModuleBuild_carriesNoIgnoreFlag() throws Exception {
+        buildJson = "{\"pl\":\"A\"}";
+        batch(modules(null), mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(Files.readString(home.resolve("args.log"))).doesNotContain("failure.ignore");
+    }
+
+    /// #162 I3, `or the row says why`: a module that Maven still skips (upstream failed without a test failure: a non-test build failure) leaves the
+    /// row NOT-RUN, and the detail names the skipped module and the failed one, from the Reactor Summary; the marker is INCOMPLETE.
+    @Test
+    void aModuleMavenStillSkips_isNamedInTheNotRunDetail() throws Exception {
+        buildJson = "{\"pl\":\"B\",\"extra\":[\"-am\"]}";
+        var out = batch(TWO_MODULES.replace("\"class\":\"ATest\",\"cases\":[\"t1\"]", "\"class\":\"ATest\",\"cases\":[\"t1\"],\"fault\":\"stop\""),
+                        mutation("mA", "A", "BTest", "MUT"));
+
+        assertThat(out.outcomes()).containsEntry("mA", "NOT-RUN");
+        assertThat(out.detail("mA")).contains("Maven skipped ['B'] after a failure in ['A']");
+        assertThat(line5(out.md())).contains("; INCOMPLETE 1 without verdict (NOT-RUN 1); verdicts=0/1");
     }
 
     /// A build that bb-build's bound runner stopped (.bb/rc 124, #116) reads exactly as one this driver stopped at the bound: same outcome, credit and
@@ -636,28 +826,31 @@ class BbMutateIT {
         assertThat(builds()).containsExactly("[] false", "[] false", "[] false");
     }
 
-    /// C/src/f.txt is a tracked symlink to A/src/f.txt: the pair batches (two names), applies, and git names one file, so the batch is invalid.
-    /// It is not recorded as such: each member runs singly, the real file's mutant is judged, the aliased one is APPLY-INVALID alone.
+    /// C/src/f.txt is a tracked symlink to A/src/f.txt: applying the mutant of C changes A's file, git names one other file. Since #167 the preflight finds that
+    /// before any build: the aliased mutant is APPLY-INVALID, its valid neighbour NOT-RUN, the batch refused (it used to be re-run singly after a control).
+    /// The tree is left clean, A's file restored.
     @Test
-    void anInvalidBatch_isRerunSingly_soTheValidMemberIsNotStranded() throws Exception {
+    void anAliasedMutant_isFoundByThePreflight_andTheTreeStaysClean() throws Exception {
         sh("""
            set -e
            cd "%s" && rm C/src/f.txt && ln -s ../../A/src/f.txt C/src/f.txt
            git add -A && git -c user.name=t -c user.email=t@t commit -qm link
            git push -q origin HEAD:refs/heads/main && git fetch -q origin
            """.formatted(co));
+        okRcs = List.of(2);
         var out = batch(modules(null),
                         mutation("mA", "A", "ATest", "fine"),
                         """
                             {"id":"mC","file":"C/src/f.txt","kind":"lit","old":"ko","new":"fine","expect":["CTest"]}""");
 
-        assertThat(out.outcomes()).containsEntry("mA", "SURVIVED").containsEntry("mC", "APPLY-INVALID");
-        assertThat(out.credited()).containsEntry("mA", "solo").containsEntry("mC", "-");
-        assertThat(out.log()).contains("ambiguous -> re-running singly");
+        assertThat(out.outcomes()).containsEntry("mC", "APPLY-INVALID").containsEntry("mA", "NOT-RUN");
+        assertThat(out.detail("mC")).startsWith("git diff touched ['A/src/f.txt'] expected ['C/src/f.txt']");
+        assertThat(home.resolve("builds.log")).doesNotExist();
+        assertThat(Files.readString(co.resolve("A/src/f.txt"))).isEqualTo("ok\nko\n");
     }
 
     /// #112: bb-mutate adds `-pl` from the spec and `-am` only through `extra`. This row runs the REAL bb-build: B depends on A, A is not installed in
-    /// `.m2-local`, so the control's `-pl B test` is refused at submit (rc 11) and bb-mutate stops there, the refusal in the detail, no mutant launched.
+    /// `.m2-local`, so the first build, the compile preflight `-pl B -o test-compile` (#167; it was the control's `-pl B test` before), is refused at submit (rc 11) and bb-mutate stops there, the refusal in the detail, no mutant launched.
     @Test
     void aBuildWithoutAm_withASiblingNotInstalled_stopsAtTheControl_withBbBuildsRefusal() throws Exception {
         assumeTrue(BbFixtures.linux(), "bb-build needs GNU tools, flock and pgrep");
@@ -703,11 +896,11 @@ class BbMutateIT {
         var out = batch(modules(null), mutation("mB", "B", "BTest", "MUT"));
 
         assertThat(out.rc()).isEqualTo(2);
-        assertThat(out.md()).contains("CONTROL CALL-REFUSED")
+        assertThat(out.md()).contains("ABORTED: compile preflight CALL-REFUSED on mB")
                   .contains("bb-build exit 11")
                   .contains("A=g.x:A:1")
                   .contains("add -am, or install them first");
-        assertThat(out.log()).contains("[control] bb-build").doesNotContain("[mB] bb-build");
+        assertThat(out.log()).contains("[mB.compile] bb-build").doesNotContain("[control] bb-build").doesNotContain("[mB] bb-build");
         assertThat(out.outcomes()).as("the mutant was never launched").containsEntry("mB", "NOT-RUN");
         assertThat(home.resolve("builds.log")).as("no build ran").doesNotExist();
         assertThat(dir.resolve("q/waiting")).as("nothing queued").isEmptyDirectory();
@@ -914,6 +1107,7 @@ class BbMutateIT {
                           Map<String, String> outcomes,
                           Map<String, String> credited,
                           String stdout,
+                          String stderr,
                           String log,
                           String md,
                           String tsvHeader,
@@ -1028,6 +1222,7 @@ class BbMutateIT {
                           outcomes,
                           credited,
                           run.stdout(),
+                          run.stderr(),
                           Files.readString(out.resolve("bb-mutate.log")),
                           Files.readString(out.resolve("results.md")),
                           Files.readAllLines(out.resolve("results.tsv")).get(0),
@@ -1037,6 +1232,16 @@ class BbMutateIT {
     /// one `[mutated modules] fae` line per build the fake bb-build ran
     private List<String> builds() throws IOException {
         return Files.readAllLines(home.resolve("builds.log"));
+    }
+
+    /// one `[mutated modules] args cp=<BB_NO_CP_RECORD>` line per compile preflight the fake bb-build ran (#167)
+    private List<String> compiles() throws IOException {
+        return Files.readAllLines(home.resolve("compile.log"));
+    }
+
+    /// results.md line 5: the verdict / end marker
+    private static String line5(String md) {
+        return md.lines().skip(4).findFirst().orElse("<no line 5>");
     }
 
     private void sh(String script) throws Exception {
