@@ -144,7 +144,7 @@ readonly BB_MUTATE_PRE100=4869a07cdaf3252905ceb0800c64cda7   # a solo build fail
 readonly BB_MUTATE_PRE116=3dc63455b03b7f166ec18e29bf9da25f   # the version before #116: passes no BB_ORDER_AT and takes one mutant ticket per driver
 readonly BB_MUTATE_PRE135=1b28a7ca8f1c76edd7e4f675224443cf   # the version before #135: a missing or broken spec, a preflight refusal or an unforeseen exception before the first flush leaves no results.md
 readonly BB_MUTATE_PRE167=6dc719651af0f2db2ced9b6960f3b876   # the version before #167/#162: no compile preflight (a batch with an unappliable or non-compiling mutant ran its control), a constant `complete` end marker, no -Dmaven.test.failure.ignore on multi-module mutant builds
-readonly BB_MUTATE_NEW=578b9a61f8631ffae6a832a324d7cd7b
+readonly BB_MUTATE_NEW=ba2cb5d2fbc0237734f4a6ec14ebde64
 readonly TARGET_RE='^[a-z_][a-z0-9_-]{0,31}@[A-Za-z0-9.:-]+$'
 
 HERE=$(cd "$(dirname "$0")" && pwd)

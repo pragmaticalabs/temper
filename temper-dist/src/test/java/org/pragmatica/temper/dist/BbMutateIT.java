@@ -426,7 +426,7 @@ class BbMutateIT {
         assertThat(out.stderr()).contains("mX (apply: pattern matched 0 times");
         assertThat(out.detail("mA")).contains("batch refused before the control run: mX");
         assertThat(home.resolve("builds.log")).as("no control and no mutant build").doesNotExist();
-        assertThat(compiles()).as("only the applicable mutant was compiled").containsExactly("[] -o test-compile cp=1");
+        assertThat(compiles()).as("only the applicable mutant was compiled").containsExactly("[] test-compile cp=1");
     }
 
     /// #167 I1, breaking input 2: a mutant that applies but does not compile. COMPILE-ERROR row naming the compiler's line, refused before any build.
@@ -443,7 +443,7 @@ class BbMutateIT {
                                    .endsWith("verdicts=0/1");
         assertThat(out.stderr()).contains("mA (compile: [ERROR] COMPILATION ERROR");
         assertThat(home.resolve("builds.log")).doesNotExist();
-        assertThat(compiles()).containsExactly("[A] -o test-compile cp=1");
+        assertThat(compiles()).as("the mutant, then the clean tree once: it passes, so the mutant is to blame").containsExactly("[A] test-compile cp=1", "[] test-compile cp=1");
     }
 
     /// #167 I1, breaking input 3: one good mutant and one bad: refused whole. The good one is NOT-RUN naming the failing id; both were compiled; no build ran.
@@ -457,7 +457,7 @@ class BbMutateIT {
         assertThat(out.detail("mC")).contains("batch refused before the control run: mA");
         assertThat(line5(out.md())).contains("1 of 2 mutants").endsWith("verdicts=0/2");
         assertThat(home.resolve("builds.log")).doesNotExist();
-        assertThat(compiles()).containsExactly("[A] -o test-compile cp=1", "[C] -o test-compile cp=1");
+        assertThat(compiles()).containsExactly("[A] test-compile cp=1", "[] test-compile cp=1", "[C] test-compile cp=1");
     }
 
     /// #167 I1: a bad apply AND a bad compile in one spec are both named (the preflight compiles the applicable ones although it will refuse).
@@ -510,24 +510,24 @@ class BbMutateIT {
         assertThat(home.resolve("builds.log")).doesNotExist();
     }
 
-    /// #167: an `-o` already in the build's options is not sent twice: the preflight adds its own, once.
-    /// Mutation: drop `and x != "-o"` from compile_args() -> `-o -o` in the call, red.
+    /// #167: an `-o` in the build's own options stays in the preflight (the control carries it too), and the preflight adds none of its own.
+    /// Mutation: add `-o` to compile_args() -> `-o` twice in the call, red.
     @Test
-    void aBuildWithItsOwnOfflineOption_isPreflightedWithOneOfflineOption() throws Exception {
+    void aBuildWithItsOwnOfflineOption_isPreflightedWithItOnce() throws Exception {
         buildJson = "{\"pl\":\"A\",\"extra\":[\"-o\",\"-DskipFoo\"]}";
         var out = batch(modules(null), mutation("mA", "A", "ATest", "fine"));
 
-        assertThat(compiles()).containsExactly("[] -pl A -DskipFoo -o test-compile cp=1");
+        assertThat(compiles()).containsExactly("[] -pl A -o -DskipFoo test-compile cp=1");
         assertThat(out.rc()).isZero();
     }
 
-    /// #167: the preflight carries the build's own `-pl` and options (no tests, offline), once per mutant, and a good batch then runs as before.
+    /// #167: the preflight carries the build's own `-pl` and options (no tests, online), once per mutant, and a good batch then runs as before.
     @Test
-    void thePreflight_buildsOfflineWithTheSpecsOwnSelection_oncePerMutant() throws Exception {
+    void thePreflight_buildsWithTheSpecsOwnModulesAndOptions_oncePerMutant() throws Exception {
         buildJson = "{\"pl\":\"A\",\"extra\":[\"-DskipFoo\"]}";
         var out = batch(modules(null), mutation("mA", "A", "ATest", "fine"), mutation("mC", "C", "CTest", "fine"));
 
-        assertThat(compiles()).containsExactly("[] -pl A -DskipFoo -o test-compile cp=1", "[] -pl A -DskipFoo -o test-compile cp=1");
+        assertThat(compiles()).containsExactly("[] -pl A -DskipFoo test-compile cp=1", "[] -pl A -DskipFoo test-compile cp=1");
         assertThat(out.rc()).isZero();
         assertThat(builds()).as("the preflight adds no line to the test builds").hasSize(2);
     }
@@ -1059,7 +1059,7 @@ class BbMutateIT {
     }
 
     /// #112: bb-mutate adds `-pl` from the spec and `-am` only through `extra`. This row runs the REAL bb-build: B depends on A, A is not installed in
-    /// `.m2-local`, so the first build, the compile preflight `-pl B -o test-compile` (#167; it was the control's `-pl B test` before), is refused at submit (rc 11) and bb-mutate stops there, the refusal in the detail, no mutant launched.
+    /// `.m2-local`, so the first build, the compile preflight `-pl B test-compile` (#167; it was the control's `-pl B test` before), is refused at submit (rc 11) and bb-mutate stops there, the refusal in the detail, no mutant launched.
     @Test
     void aBuildWithoutAm_withASiblingNotInstalled_stopsAtTheControl_withBbBuildsRefusal() throws Exception {
         assumeTrue(BbFixtures.linux(), "bb-build needs GNU tools, flock and pgrep");
