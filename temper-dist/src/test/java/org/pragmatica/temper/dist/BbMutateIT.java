@@ -584,7 +584,7 @@ class BbMutateIT {
     @Test
     void aFailureOfTheUnmutatedTreeToo_isRefusedNamingIt_neverBlamingTheMutant() throws Exception {
         okRcs = List.of(2);
-        for (var kind : List.of("compile", "deps")) {
+        for (var kind : List.of("compile", "deps", "quiet")) {
             var out = batch("{\"compileBroken\":\"" + kind + "\"," + modules(null).substring(1),
                             mutation("mA", "A", "ATest", "MUT"),
                             mutation("mC", "C", "CTest", "MUT"));
@@ -598,6 +598,29 @@ class BbMutateIT {
             assertThat(home.resolve("builds.log")).doesNotExist();
             Files.deleteIfExists(home.resolve("compile.log"));
         }
+    }
+
+    /// #167 round 1, I1b: the clean tree is re-built ONCE for a batch of several failing mutants, not once per failure.
+    /// Mutation: `if not clean:` -> `if True:` -> the clean build twice, red.
+    @Test
+    void aSecondFailingMutant_doesNotRebuildTheCleanTree() throws Exception {
+        okRcs = List.of(2);
+        var out = batch(inertModules("k", "nocompile", "nocompile"), mutation("mA", "A", "ATest", "MUT"), mutation("mC", "C", "CTest", "MUT"));
+
+        assertThat(out.outcomes()).containsEntry("mA", "COMPILE-ERROR").containsEntry("mC", "COMPILE-ERROR");
+        assertThat(compiles()).containsExactly("[A] test-compile cp=1", "[] test-compile cp=1", "[C] test-compile cp=1");
+    }
+
+    /// #167 round 1, I1a: a compiler error in the log under rc 0 (failOnError=false) is a compile defect of the mutant all the same, when the clean tree has none.
+    /// Mutation: drop `and not res["compile_err"]` from the preflight's OK test -> the mutant passes, red.
+    @Test
+    void aCompilerErrorInTheLogUnderRcZero_isACompileErrorOfTheMutant() throws Exception {
+        okRcs = List.of(2);
+        var out = batch(modules("nocompilequiet"), mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(out.outcomes()).containsEntry("mA", "COMPILE-ERROR");
+        assertThat(line5(out.md())).contains("mA (compile:").endsWith("verdicts=0/1");
+        assertThat(home.resolve("builds.log")).doesNotExist();
     }
 
     /// #167 round 1, I5: a driver terminated (SIGTERM) while a PREFLIGHT build of an applied mutant waits restores the tree before it dies of the signal.

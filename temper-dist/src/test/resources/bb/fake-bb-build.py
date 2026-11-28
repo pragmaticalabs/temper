@@ -23,7 +23,8 @@
 # builds.log, bounds.log and via.log stay the test builds'; rc 0 and BUILD SUCCESS, unless a mutated module has fault "nocompile" (rc 1, a COMPILATION
 # ERROR in .bb/build.log, as with the other faults the same module's test builds fail too); a compile call with a -Dtest=/-Dit.test= selector ends rc 19 as
 # the real bb-build's ZERO-TESTCASE REFUSAL does; "coldM2":true makes a compile call with -o fail (rc 1, dependency not resolvable offline), online it passes;
-# "compileBroken":"compile"|"deps" makes EVERY compile call fail (the unmutated tree too) with a COMPILATION ERROR / a dependency resolution failure;
+# "compileBroken":"compile"|"deps"|"quiet" makes EVERY compile call fail (the unmutated tree too) with a COMPILATION ERROR / a dependency resolution failure / a COMPILATION ERROR line under rc 0;
+# fault "nocompilequiet" (mutated) puts a COMPILATION ERROR line into a compile call's log under rc 0;
 # "compileRc":N ends every compile call with rc N and no compiler line (bb-build infrastructure: 5, 9, 19, 137); "refuseCompile":true makes such a call exit 1 (bb-build refused); "compileNostart":true makes it print a ticket and never start.
 # Fault "stop" (mutated): the module fails without a report (a non-test build failure) and its dependents are skipped. Every build.log ends with a
 # Reactor Summary of SUCCESS / FAILURE / SKIPPED lines as Maven prints it. args.log: one `[mutated] args` line per test build.
@@ -48,10 +49,11 @@ if "test-compile" in args:
         print("ticket=T1")
         sys.exit(0)
     nc = "nocompile" in [m.get("fault") for m in sc["modules"] if m["name"] in mutated]
+    nq = "nocompilequiet" in [m.get("fault") for m in sc["modules"] if m["name"] in mutated]  # a compiler error in the log under rc 0 (failOnError=false)
     sel = [a for a in args if a.startswith(("-Dtest=", "-Dit.test="))]
     broken, crc = sc.get("compileBroken"), sc.get("compileRc")  # broken: EVERY compile build fails, mutated or not; crc: ends with that rc, no compiler line
-    log = "[ERROR] COMPILATION ERROR :\n[ERROR] /x/F.java:[3,9] cannot find symbol\n[ERROR] BUILD FAILURE\n" if nc or broken == "compile" else "BUILD SUCCESS\n"
-    rc = 1 if nc or broken else 0
+    log = "[ERROR] COMPILATION ERROR :\n[ERROR] /x/F.java:[3,9] cannot find symbol\n[ERROR] BUILD FAILURE\n" if nc or nq or broken in ("compile", "quiet") else "BUILD SUCCESS\n"
+    rc = 1 if nc or broken in ("compile", "deps") else 0
     if broken == "deps" or (sc.get("coldM2") and "-o" in args):  # a dependency Maven cannot resolve: offline, a cold .m2-local lacks it; online it is fetched
         log, rc = "[ERROR] Failed to execute goal on project A: Could not resolve dependencies for project A: Cannot access central in offline mode\n", 1
     if crc:
