@@ -2,7 +2,7 @@
 # Fake ~/tools/bb-build for BbMutateIT: argv = <checkout> <mvn args...>. Fabricates surefire XML per module of
 # $HOME/scenario.json, in reactor order. A module is "mutated" when <module>/src/f.txt contains MUT. A mutated module's first
 # testcase fails unless the module has a fault: zero (suite for the class, no testcases), otherclass (suite of another class),
-# stale (writes nothing), inert (mutated, but its tests pass). A module with "breaks":[names] ALSO fails its first testcase when any
+# stale (writes nothing), stale2 (writes nothing for a mutant whose text holds MUT2: the earlier mutant's failing report stays), inert (mutated, but its tests pass). A module with "breaks":[names] ALSO fails its first testcase when any
 # listed module is mutated (a change in another file breaking this module's test: the #97 cross-file shape).
 # A module's "failN":N makes its first N testcases fail instead of the first one (the #100 truncation shape).
 # Top-level "ignoreFailures":true makes rc 0 although testcases fail (testFailureIgnore).
@@ -112,13 +112,15 @@ for m in sc["modules"]:
     cls = m["class"]
     if mut and fault == "stale":
         continue
+    if mut and fault == "stale2" and "MUT2" in open(f"{co}/{n}/src/f.txt").read():
+        continue  # #162 I4: writes nothing for the mutant whose text holds MUT2, so the failing report of an earlier mutant (MUT) stays on disk, older than this build
     if mut and fault == "zero":
         cases = []
     else:
         if mut and fault == "otherclass":
             cls = "Other" + cls
         cases = [(cls, c) for c in m["cases"]]
-    fail = (mut and not fault) or any(x in mutated for x in m.get("breaks", []))
+    fail = (mut and (not fault or fault == "stale2")) or any(x in mutated for x in m.get("breaks", []))
     body = "".join(f'<testcase classname="{c}" name="{t}">' + ("<failure message=\"x\"/>" if fail and i < m.get("failN", 1) else "") + "</testcase>"
                    for i, (c, t) in enumerate(cases))
     open(f"{d}/TEST-{cls}.xml", "w").write(f'<testsuite name="{cls}" tests="{len(cases)}">{body}</testsuite>')

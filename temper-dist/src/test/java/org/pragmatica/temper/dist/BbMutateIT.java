@@ -552,6 +552,53 @@ class BbMutateIT {
         assertThat(line5(out.md())).endsWith("; INCOMPLETE 1 without verdict (APPLY-INVALID 1); verdicts=1/2");
     }
 
+    // ---- #162 I4: with rc 0 under -Dmaven.test.failure.ignore=true the verdict comes from the fresh XML alone
+
+    private static final String RC_ZERO = "{\"ignoreFailures\":true,\"modules\"";
+
+    private String rcOf(Result out, String id) {
+        return out.tsvRow(id).split("\t", -1)[6];
+    }
+
+    /// I4(a): a mutant that reddens its expected test under a build whose rc is 0 reads RED, from the failure element of its fresh report; one that
+    /// fails only a test outside its expect list reads KILLED-ELSEWHERE. Neither is SURVIVED, and the rc column shows the 0 that did not decide.
+    /// Mutation: `elif hit:` -> `elif hit and res["rc"] != 0:` in finish() -> SURVIVED or KILLED-ELSEWHERE here, red.
+    @Test
+    void aRedMutantWhoseBuildRcIsZero_isRedFromItsXml_neverSurvived() throws Exception {
+        var out = batch(modules(null).replace("{\"modules\"", RC_ZERO),
+                        mutation("mA", "A", "ATest", "MUT"),
+                        mutation("mC", "C", "ATest", "MUT"));
+
+        assertThat(out.outcomes()).containsEntry("mA", "RED").containsEntry("mC", "KILLED-ELSEWHERE");
+        assertThat(rcOf(out, "mA")).isEqualTo("0");
+        assertThat(rcOf(out, "mC")).isEqualTo("0");
+        assertThat(line5(out.md())).endsWith("; complete; verdicts=2/2");
+    }
+
+    /// I4(b): rc 0 and no fresh report at all is NO-XML: never SURVIVED, though nothing failed and the build says success.
+    /// Mutation: drop the `elif not res["files"]` branch of finish() -> the row falls through to NOT-RUN or SURVIVED, red.
+    @Test
+    void aMutantWithRcZeroAndNoFreshXml_isNoXml_neverSurvived() throws Exception {
+        var out = batch("{\"ignoreFailures\":true,\"modules\":[{\"name\":\"A\",\"class\":\"ATest\",\"cases\":[\"t1\"],\"fault\":\"stale\"}]}",
+                        mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(out.outcomes()).containsEntry("mA", "NO-XML");
+        assertThat(rcOf(out, "mA")).isEqualTo("0");
+        assertThat(line5(out.md())).contains("; INCOMPLETE 1 without verdict (NO-XML 1); verdicts=0/1");
+    }
+
+    /// I4(c): a report left by an EARLIER mutant (here with a failure) is not evidence for a later mutant whose build wrote none: m1 is RED, m2 is
+    /// NO-XML, never RED from m1's file. Control for the freshness test: m1's own report, written by its build, counts.
+    /// Mutation: `os.stat(p).st_mtime_ns > marker_ns` -> `>= 0` in collect_xml() -> m2 reads RED, red.
+    @Test
+    void aStaleFailingReportOfAnEarlierMutant_isNoEvidenceForALaterOne() throws Exception {
+        var out = batch("{\"ignoreFailures\":true,\"modules\":[{\"name\":\"A\",\"class\":\"ATest\",\"cases\":[\"t1\"],\"fault\":\"stale2\"}]}",
+                        mutation("m1", "A", "ATest", "MUT"),
+                        mutation("m2", "A", "ATest", "MUT2"));
+
+        assertThat(out.outcomes()).containsEntry("m1", "RED").containsEntry("m2", "NO-XML");
+    }
+
     // ---- #162 I3: a two-module reactor whose upstream module goes red
 
     private static final String TWO_MODULES = """
