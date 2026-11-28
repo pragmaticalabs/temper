@@ -21,7 +21,10 @@
 # failing testcase leave its module green for the reactor: nothing is skipped after it and rc stays 0 (as surefire's testFailureIgnore does).
 # #167: a call with `test-compile` in its args is the compile preflight: no report, its own log compile.log (`[mutated] args cp=<BB_NO_CP_RECORD>`), so
 # builds.log, bounds.log and via.log stay the test builds'; rc 0 and BUILD SUCCESS, unless a mutated module has fault "nocompile" (rc 1, a COMPILATION
-# ERROR in .bb/build.log, as with the other faults the same module's test builds fail too); "refuseCompile":true makes such a call exit 1 (bb-build refused); "compileNostart":true makes it print a ticket and never start.
+# ERROR in .bb/build.log, as with the other faults the same module's test builds fail too); a compile call with a -Dtest=/-Dit.test= selector ends rc 19 as
+# the real bb-build's ZERO-TESTCASE REFUSAL does; "coldM2":true makes a compile call with -o fail (rc 1, dependency not resolvable offline), online it passes;
+# "compileBroken":"compile"|"deps" makes EVERY compile call fail (the unmutated tree too) with a COMPILATION ERROR / a dependency resolution failure;
+# "compileRc":N ends every compile call with rc N and no compiler line (bb-build infrastructure: 5, 9, 19, 137); "refuseCompile":true makes such a call exit 1 (bb-build refused); "compileNostart":true makes it print a ticket and never start.
 # Fault "stop" (mutated): the module fails without a report (a non-test build failure) and its dependents are skipped. Every build.log ends with a
 # Reactor Summary of SUCCESS / FAILURE / SKIPPED lines as Maven prints it. args.log: one `[mutated] args` line per test build.
 import json, os, sys, time
@@ -45,11 +48,21 @@ if "test-compile" in args:
         print("ticket=T1")
         sys.exit(0)
     nc = "nocompile" in [m.get("fault") for m in sc["modules"] if m["name"] in mutated]
+    sel = [a for a in args if a.startswith(("-Dtest=", "-Dit.test="))]
+    broken, crc = sc.get("compileBroken"), sc.get("compileRc")  # broken: EVERY compile build fails, mutated or not; crc: ends with that rc, no compiler line
+    log = "[ERROR] COMPILATION ERROR :\n[ERROR] /x/F.java:[3,9] cannot find symbol\n[ERROR] BUILD FAILURE\n" if nc or broken == "compile" else "BUILD SUCCESS\n"
+    rc = 1 if nc or broken else 0
+    if broken == "deps" or (sc.get("coldM2") and "-o" in args):  # a dependency Maven cannot resolve: offline, a cold .m2-local lacks it; online it is fetched
+        log, rc = "[ERROR] Failed to execute goal on project A: Could not resolve dependencies for project A: Cannot access central in offline mode\n", 1
+    if crc:
+        log, rc = "[ERROR] bb-build: infrastructure rc %d\n" % crc, crc
+    if sel and rc == 0:  # the real bb-build's ZERO-TESTCASE REFUSAL: a green job whose selected classes ran 0 testcases ends rc 19; test-compile runs none
+        log, rc = "BUILD SUCCESS\n[ERROR] bb-build: refused rc 0 -> 19: selected class(es) ran 0 testcases: " + ",".join(sel) + "\n", 19
     open(b + "/start", "w").write(str(int(time.time())) + "\n")
     open(home + "/compile.log", "a").write("[" + ",".join(mutated) + "] " + " ".join(args) + " cp=" + os.environ.get("BB_NO_CP_RECORD", "<unset>") + "\n")
-    open(b + "/build.log", "w").write("[ERROR] COMPILATION ERROR :\n[ERROR] /x/F.java:[3,9] cannot find symbol\n[ERROR] BUILD FAILURE\n" if nc else "BUILD SUCCESS\n")
+    open(b + "/build.log", "w").write(log)
     open(b + "/end", "w").write(str(int(time.time())) + "\n")
-    open(b + "/rc", "w").write("1\n" if nc else "0\n")
+    open(b + "/rc", "w").write("%d\n" % rc)
     print("ticket=T1")
     sys.exit(0)
 if sc.get("refuseWhen") == len(mutated):

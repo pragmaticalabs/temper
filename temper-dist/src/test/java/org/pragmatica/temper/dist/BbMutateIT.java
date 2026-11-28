@@ -532,6 +532,127 @@ class BbMutateIT {
         assertThat(builds()).as("the preflight adds no line to the test builds").hasSize(2);
     }
 
+    /// #167 round 1, I1a (a): a spec whose options carry -Dtest/-Dit.test selectors is preflighted WITHOUT them: the real bb-build turns a green build whose selected
+    /// classes ran 0 testcases into rc 19, and `test-compile` runs none, so a selector in the preflight refused every such batch (the fake models the rc 19).
+    /// Mutation: keep the selectors in compile_args() -> rc 19 read as the mutant's defect, exit 2, red.
+    @Test
+    void aSpecWithTestSelectors_isPreflightedWithoutThem_andReachesTheControl() throws Exception {
+        buildJson = "{\"pl\":\"A\",\"extra\":[\"-Dtest=ATest\",\"-Dit.test=ATest\",\"-DskipFoo\"]}";
+        var out = batch(modules(null), mutation("mA", "A", "ATest", "fine"));
+
+        assertThat(out.rc()).isZero();
+        assertThat(out.outcomes()).containsEntry("mA", "SURVIVED");
+        assertThat(compiles()).containsExactly("[] -pl A -DskipFoo test-compile cp=1");
+        assertThat(builds()).as("the control ran").isNotEmpty();
+    }
+
+    /// #167 round 1, I1a (b): the preflight resolves dependencies online as the control does: a cold checkout whose .m2-local lacks an artifact the control would
+    /// fetch is not refused (the base tool ran the control there and exited 0). Mutation: add `-o` back to compile_args() -> refused, exit 2, red.
+    @Test
+    void aColdCheckout_isPreflightedOnline_asTheControlIs() throws Exception {
+        var out = batch(withKey(modules(null), "coldM2", 1), mutation("mA", "A", "ATest", "fine"));
+
+        assertThat(out.rc()).isZero();
+        assertThat(out.outcomes()).containsEntry("mA", "SURVIVED");
+        assertThat(compiles()).containsExactly("[] test-compile cp=1");
+    }
+
+    /// #167 round 1, I1b: a bb-build infrastructure rc (5 queue wait, 9 cancelled, 19 zero testcases, 137 killed) is no compile verdict: the run is refused
+    /// naming the rc, the row is NOT-RUN and nothing reads COMPILE-FAIL / BUILD-FAIL / "do not apply or compile". Mutation: treat any rc != 0 as the mutant's defect -> red.
+    @Test
+    void aBbBuildInfrastructureRc_refusesNamingTheRc_neverBlamingTheMutant() throws Exception {
+        okRcs = List.of(2);
+        for (var rc : List.of(5, 9, 19, 137)) {
+            var out = batch(withKey(modules(null), "compileRc", rc), mutation("mA", "A", "ATest", "MUT"));
+
+            assertThat(out.outcomes()).as("rc " + rc).containsEntry("mA", "NOT-RUN");
+            assertThat(line5(out.md())).as("rc " + rc)
+                                       .startsWith("ABORTED: compile preflight UNDECIDED on mA")
+                                       .contains("bb-build rc " + rc)
+                                       .doesNotContain("do not apply or compile")
+                                       .endsWith("verdicts=0/1");
+            assertThat(out.stderr()).as("rc " + rc).doesNotContain("compile:");
+            assertThat(compiles()).as("rc " + rc + ": no unmutated re-build for an infrastructure rc").hasSize(1);
+            assertThat(home.resolve("builds.log")).doesNotExist();
+            Files.deleteIfExists(home.resolve("compile.log"));
+        }
+    }
+
+    /// #167 round 1, I1b: a compile build that fails the same way on the UNMUTATED tree (a compiler error of the base, a dependency that cannot be resolved) says nothing
+    /// about the mutant: the preflight re-builds the clean tree once on a failure, and refuses naming that, the row NOT-RUN.
+    /// Mutation: skip the unmutated re-build -> the mutant is blamed (COMPILE-ERROR / BUILD-FAIL), red.
+    @Test
+    void aFailureOfTheUnmutatedTreeToo_isRefusedNamingIt_neverBlamingTheMutant() throws Exception {
+        okRcs = List.of(2);
+        for (var kind : List.of("compile", "deps")) {
+            var out = batch("{\"compileBroken\":\"" + kind + "\"," + modules(null).substring(1),
+                            mutation("mA", "A", "ATest", "MUT"),
+                            mutation("mC", "C", "CTest", "MUT"));
+
+            assertThat(out.outcomes()).as(kind).containsEntry("mA", "NOT-RUN").containsEntry("mC", "NOT-RUN");
+            assertThat(line5(out.md())).as(kind)
+                                       .startsWith("ABORTED: compile preflight UNDECIDED on mA: the unmutated tree fails the same build")
+                                       .doesNotContain("do not apply or compile")
+                                       .endsWith("verdicts=0/2");
+            assertThat(compiles()).as(kind + ": the mutant, then the clean tree once").containsExactly("[A] test-compile cp=1", "[] test-compile cp=1");
+            assertThat(home.resolve("builds.log")).doesNotExist();
+            Files.deleteIfExists(home.resolve("compile.log"));
+        }
+    }
+
+    /// #167 round 1, I5: a driver terminated (SIGTERM) while a PREFLIGHT build of an applied mutant waits restores the tree before it dies of the signal.
+    /// Mutation: drop the restore from on_sigterm -> the file reads `MUT`, red.
+    @Test
+    void aDriverTerminatedDuringThePreflight_restoresTheTree() throws Exception {
+        BbFixtures.executable(home.resolve("tools/bb-build"), "#!/bin/sh\necho ticket=T1\n");
+
+        terminatedWhile("[mA.compile] bb-build exit=0");
+    }
+
+    /// #167 round 1, I5: the same during a MUTANT build (the preflight and the control passed through the fake; the mutant's build never ends).
+    /// Mutation: drop the restore from on_sigterm -> the file reads `MUT`, red.
+    @Test
+    void aDriverTerminatedDuringAMutantBuild_restoresTheTree() throws Exception {
+        var tools = home.resolve("tools");
+
+        Files.move(tools.resolve("bb-build"), tools.resolve("fake-bb-build"));
+        BbFixtures.executable(tools.resolve("bb-build"),
+                              """
+                              #!/bin/sh
+                              case " $* " in *" test-compile "*) exec "$(dirname "$0")/fake-bb-build" "$@";; esac
+                              if grep -q MUT "$1/A/src/f.txt"; then echo ticket=T1; exit 0; fi
+                              exec "$(dirname "$0")/fake-bb-build" "$@"
+                              """);
+        Files.writeString(home.resolve("scenario.json"), modules(null));
+
+        terminatedWhile("[mA] bb-build exit=0");
+    }
+
+    /// Runs the real driver on one mutant `mA` (A/src/f.txt: ok -> MUT), waits for `marker` in its log, checks the tree holds the mutation, sends SIGTERM,
+    /// and asserts the signal's exit (143), a restored file and a clean tree.
+    private void terminatedWhile(String marker) throws Exception {
+        Files.writeString(dir.resolve(RAW_SPEC), "{\"build\":{},\"mutations\":[" + mutation("mA", "A", "ATest", "MUT") + "]}");
+        var out = dir.resolve("out-raw");
+        var proc = BbFixtures.process(List.of("python3", TOOL.toString(), co.toString(), dir.resolve(RAW_SPEC).toString(), out.toString()),
+                                      Map.of("PATH", System.getenv("PATH"), "HOME", home.toString(), "BB_OWNER", "t"))
+                             .redirectErrorStream(true)
+                             .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                             .start();
+        var deadline = System.nanoTime() + 60_000_000_000L;
+
+        while (!read(out.resolve("bb-mutate.log")).contains(marker) && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+        assertThat(read(out.resolve("bb-mutate.log"))).contains(marker);
+        assertThat(Files.readString(co.resolve("A/src/f.txt"))).as("the mutation window is open when the signal comes").isEqualTo("MUT\nko\n");
+        proc.destroy();
+        assertThat(proc.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+        assertThat(proc.exitValue()).isEqualTo(143);
+        assertThat(Files.readString(co.resolve("A/src/f.txt"))).isEqualTo("ok\nko\n");
+        sh("test -z \"$(git -C %s status --porcelain)\"".formatted(co));
+    }
+
     // ---- #162 I2: the end marker is computed from the rows
 
     /// Every spec row has a verdict: `complete; verdicts=N/M` with N = M.
