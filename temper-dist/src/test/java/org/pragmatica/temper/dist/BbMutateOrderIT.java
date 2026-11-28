@@ -707,8 +707,9 @@ class BbMutateOrderIT {
     }
 
     private void oneRunsOneWaits_whileAnOrdinaryTicketBehindRuns() throws Exception {
-        // #167: a compile preflight ticket also runs and waits, for an instant; the snapshot is taken while a's HELD control is the running one
-        assertThat(within(120, () -> runs().contains("mo-a"))).as(mutateLog("mo-a")).isTrue();
+        // #167: a compile preflight ticket also runs and waits, for an instant, and either run's control may be the first granted: the snapshot is taken
+        // once a HELD control (runs.log holds test builds only) is the running one
+        assertThat(within(120, () -> runs().contains("mo-a") || runs().contains("mo-b"))).as(mutateLog("mo-a") + mutateLog("mo-b")).isTrue();
         assertThat(within(120,
                           () -> count("running", "mo", "^via=bb-mutate:") == 1 && count("waiting", "mo", "^via=bb-mutate:") == 1)).as(mutateLog("mo-a") + mutateLog("mo-b"))
                   .isTrue();
