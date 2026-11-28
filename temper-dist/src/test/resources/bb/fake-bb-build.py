@@ -25,7 +25,7 @@
 # the real bb-build's ZERO-TESTCASE REFUSAL does; "coldM2":true makes a compile call with -o fail (rc 1, dependency not resolvable offline), online it passes;
 # "compileBroken":"compile"|"deps"|"quiet" makes EVERY compile call fail (the unmutated tree too) with a COMPILATION ERROR / a dependency resolution failure / a COMPILATION ERROR line under rc 0;
 # fault "nocompilequiet" (mutated) puts a COMPILATION ERROR line into a compile call's log under rc 0;
-# "compileRc":N ends every compile call with rc N and no compiler line (bb-build infrastructure: 5, 9, 19, 137); "refuseCompile":true makes such a call exit 1 (bb-build refused); "compileNostart":true makes it print a ticket and never start.
+# "compileRc":N ends every compile call with rc N and no compiler line (bb-build infrastructure: 5, 9, 19, 137); "refuseCompile":true / "refuseClean":true makes such a call exit 1 (bb-build refused); "compileNostart":true makes it print a ticket and never start.
 # Fault "stop" (mutated): the module fails without a report (a non-test build failure) and its dependents are skipped. Every build.log ends with a
 # Reactor Summary of SUCCESS / FAILURE / SKIPPED lines as Maven prints it. args.log: one `[mutated] args` line per test build.
 import json, os, sys, time
@@ -39,7 +39,7 @@ time.sleep(0.05)
 fae = "-fae" in args
 mutated = [m["name"] for m in sc["modules"] if "MUT" in open(f"{co}/{m['name']}/src/f.txt").read()]
 if "test-compile" in args:
-    if sc.get("refuseCompile"):
+    if sc.get("refuseCompile") or (sc.get("refuseClean") and not mutated):  # refuseClean: only the build of the unmutated tree is refused
         sys.stderr.write("bb-build: refused\n")
         sys.exit(1)
     for f in ("rc", "end", "start"):

@@ -623,6 +623,17 @@ class BbMutateIT {
         assertThat(home.resolve("builds.log")).doesNotExist();
     }
 
+    /// #167 round 1, I1b: the build of the unmutated tree that bb-build refuses ends the run like any refused preflight build, naming it; the mutant is not blamed.
+    /// Mutation: drop the `live(...)` check of that build -> an unhandled error instead, red.
+    @Test
+    void aCleanTreeBuildThatBbBuildRefuses_endsTheRun_exitTwo() throws Exception {
+        okRcs = List.of(2);
+        var out = batch(withKey(modules("nocompile"), "refuseClean", 1), mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(line5(out.md())).startsWith("ABORTED: compile preflight CALL-REFUSED on the unmutated tree").endsWith("verdicts=0/1");
+        assertThat(out.outcomes()).containsEntry("mA", "NOT-RUN");
+    }
+
     /// #167 round 1, I5: a driver terminated (SIGTERM) while a PREFLIGHT build of an applied mutant waits restores the tree before it dies of the signal.
     /// Mutation: drop the restore from on_sigterm -> the file reads `MUT`, red.
     @Test
