@@ -575,6 +575,17 @@ class BbMutateIT {
         assertThat(line5(out.md())).endsWith("; complete; verdicts=2/2");
     }
 
+    /// I4: a testcase that threw (an <error> element, no <failure>) is a failing case just as an assertion failure is, with rc 0 too.
+    /// Mutation: `or tc.find("error") is not None` -> `or False` in collect_xml() -> the row reads SURVIVED, red.
+    @Test
+    void aMutantWhoseTestThrew_isRedFromTheErrorElement_withRcZero() throws Exception {
+        var out = batch("{\"ignoreFailures\":true,\"modules\":[{\"name\":\"A\",\"class\":\"ATest\",\"cases\":[\"t1\"],\"asError\":true}]}",
+                        mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(out.outcomes()).containsEntry("mA", "RED");
+        assertThat(rcOf(out, "mA")).isEqualTo("0");
+    }
+
     /// I4(b): rc 0 and no fresh report at all is NO-XML: never SURVIVED, though nothing failed and the build says success.
     /// Mutation: drop the `elif not res["files"]` branch of finish() -> the row falls through to NOT-RUN or SURVIVED, red.
     @Test
