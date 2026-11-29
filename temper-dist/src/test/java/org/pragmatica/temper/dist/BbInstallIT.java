@@ -263,6 +263,9 @@ class BbInstallIT {
         assertThat(pin("BB_BUILD_PRE131")).isEqualTo(BbFixtures.md5(prev("bb-build.pre131")));
         assertThat(pin("BB_BUILD_PRE164")).isEqualTo(BbFixtures.md5(prev("bb-build.pre164")));
         assertThat(pin("BB_LIB_PRE164")).isEqualTo(BbFixtures.md5(prev("bb-queue-lib.sh.pre164")));
+        assertThat(pin("BB_BUILD_PRES0A")).isEqualTo(BbFixtures.md5(prev("bb-build.pres0a")));
+        assertThat(pin("BB_LIB_PRES0A")).isEqualTo(BbFixtures.md5(prev("bb-queue-lib.sh.pres0a")));
+        assertThat(pin("BB_HOLD_PRES0A")).isEqualTo(BbFixtures.md5(prev("bb-hold.pres0a")));
         assertThat(pin("BB_RESULT_PRE131")).isEqualTo(BbFixtures.md5(prev("bb-result.pre131")));
         assertThat(pin("BB_WAIT_PRE131")).isEqualTo(BbFixtures.md5(prev("bb-wait.pre131")));
         assertThat(pin("BB_AWAIT_PRE131")).isEqualTo(BbFixtures.md5(prev("bb-await.pre131")));
@@ -1326,6 +1329,30 @@ class BbInstallIT {
         assertThat(tools.resolve("bb-queue-lib.sh.bak-" + pin("BB_LIB_PRE164"))).hasBinaryContent(prev("bb-queue-lib.sh.pre164"));
     }
 
+    /// S0A: a host holding main's bb-build, bb-queue-lib.sh and bb-hold from before the CLOSED-V2 refusal (their BB_*_PRES0A pins) is accepted and upgraded; each .bak file is the old file.
+    /// Mutation: drop BB_BUILD_PRES0A, BB_LIB_PRES0A or BB_HOLD_PRES0A from accepted_of -> that file is refused, exit 65, red.
+    @Test
+    void aHostWithTheBuildLibAndHoldBeforeS0A_isAcceptedAndUpgraded() throws Exception {
+        var tools = host("h1");
+
+        Files.write(tools.resolve("bb-build"), prev("bb-build.pres0a"));
+        Files.write(tools.resolve("bb-queue-lib.sh"), prev("bb-queue-lib.sh.pres0a"));
+        Files.write(tools.resolve("bb-hold"), prev("bb-hold.pres0a"));
+        var run = install("builder@h1");
+
+        assertThat(run.rc()).as(run.stdout() + run.stderr()).isZero();
+        assertThat(run.stdout()).doesNotContain("refused");
+        assertThat(run.stdout()).contains("installed builder@h1 bb-build before=" + pin("BB_BUILD_PRES0A") + " after=" + pin("BB_BUILD_NEW"));
+        assertThat(run.stdout()).contains("installed builder@h1 bb-queue-lib.sh before=" + pin("BB_LIB_PRES0A") + " after=" + pin("BB_LIB_NEW"));
+        assertThat(run.stdout()).contains("installed builder@h1 bb-hold before=" + pin("BB_HOLD_PRES0A") + " after=" + pin("BB_HOLD_NEW"));
+        assertThat(tools.resolve("bb-build")).hasBinaryContent(Files.readAllBytes(OPS_BB.resolve("bb-build")));
+        assertThat(tools.resolve("bb-queue-lib.sh")).hasBinaryContent(Files.readAllBytes(OPS_BB.resolve("bb-queue-lib.sh")));
+        assertThat(tools.resolve("bb-hold")).hasBinaryContent(Files.readAllBytes(OPS_BB.resolve("bb-hold")));
+        assertThat(tools.resolve("bb-build.bak-" + pin("BB_BUILD_PRES0A"))).hasBinaryContent(prev("bb-build.pres0a"));
+        assertThat(tools.resolve("bb-queue-lib.sh.bak-" + pin("BB_LIB_PRES0A"))).hasBinaryContent(prev("bb-queue-lib.sh.pres0a"));
+        assertThat(tools.resolve("bb-hold.bak-" + pin("BB_HOLD_PRES0A"))).hasBinaryContent(prev("bb-hold.pres0a"));
+    }
+
     /// #116: the lib goes first, then bb-build, then bb-mutate (the last of all files), and the .bak files put back in the reverse order give back
     /// the host before the install, so a host only ever holds the mixes [BbMutateOrderIT] pins as free of leaks. The order is read from
     /// what the install printed, not from FILES.
@@ -1457,6 +1484,7 @@ class BbInstallIT {
                                                                  + "|" + pin("BB_BUILD_PRE133")
                                                                  + "|" + pin("BB_BUILD_PRE131")
                                                                  + "|" + pin("BB_BUILD_PRE164")
+                                                                 + "|" + pin("BB_BUILD_PRES0A")
                                                                  + "|" + pin("BB_BUILD_NEW"));
         assertThat(listing(good)).isEqualTo(goodBefore);
         assertThat(listing(diverged)).isEqualTo(divergedBefore);
@@ -1502,6 +1530,7 @@ class BbInstallIT {
                            + "|" + pin("BB_LIB_PRE116")
                            + "|" + pin("BB_LIB_PRE130")
                            + "|" + pin("BB_LIB_PRE164")
+                           + "|" + pin("BB_LIB_PRES0A")
                            + "|" + pin("BB_LIB_NEW"))
                   .contains("bb-queue installed=" + BbFixtures.md5("unrelated tool\n".getBytes())
                            + " expected=" + BbFixtures.BB_QUEUE_OLD
