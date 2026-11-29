@@ -736,7 +736,7 @@ class BbMutateIT {
     void aMutantWhoseFileChangedUnderTheRun_isRefusedWithTheApplyError_labelledApply() throws Exception {
         okRcs = List.of(2);
         var out = batch("{\"commitAway\":\"C/src/f.txt\"," + modules(null).substring(1),
-                        mutation("mA", "A", "ATest", "fine"),
+                        mutation("mA", "A", "ATest", "MUT"),
                         mutation("mC", "C", "CTest", "fine"));
 
         assertThat(out.outcomes()).containsEntry("mC", "APPLY-INVALID").containsEntry("mA", "NOT-RUN");
