@@ -64,10 +64,16 @@ class BbClosedV2IT {
 
     @AfterEach
     void cleanUp() throws Exception {
-        processes.forEach(Process::destroyForcibly);
+        processes.forEach(BbClosedV2IT::destroyTree);
         for (var id : tickets) {
             BbFixtures.kill(BbFixtures.waiters(id));
         }
+    }
+
+    /// flock(1) forks its command, so the lock lives as long as the child: stop the descendants with the process.
+    private static void destroyTree(Process process) {
+        process.descendants().forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
     }
 
     // ---- the harness ---------------------------------------------------------------------------------------------------------
@@ -256,6 +262,8 @@ class BbClosedV2IT {
                                                        home.toString(),
                                                        "PATH",
                                                        bin + ":/usr/bin:/bin",
+                                                       "USER",
+                                                       System.getProperty("user.name"),
                                                        "BB_OWNER",
                                                        OWNER,
                                                        "BB_SSH_KEY",
@@ -317,7 +325,7 @@ class BbClosedV2IT {
         var before = snapshot();
 
         close();   // after the caller started and passed everything before its flock, before it got the lock
-        holder.destroyForcibly();
+        destroyTree(holder);
         assertThat(call.waitFor(60, TimeUnit.SECONDS)).isTrue();
         assertRefused("bb-build closed while waiting for the lock",
                       call.exitValue(),
@@ -343,7 +351,7 @@ class BbClosedV2IT {
         var before = snapshot();
 
         close();
-        holder.destroyForcibly();
+        destroyTree(holder);
         assertThat(call.waitFor(60, TimeUnit.SECONDS)).isTrue();
         assertRefused("bb-hold closed while waiting for the lock",
                       call.exitValue(),
