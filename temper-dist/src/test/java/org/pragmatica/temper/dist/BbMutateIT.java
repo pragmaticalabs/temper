@@ -506,7 +506,7 @@ class BbMutateIT {
         var out = batch(withKey(modules(null), "compileNostart", 1), mutation("mA", "A", "ATest", "MUT"));
 
         assertThat(out.rc()).isEqualTo(4);
-        assertThat(line5(out.md())).startsWith("ABORTED: compile preflight ").contains(" on mA").endsWith("; verdicts=0/1");
+        assertThat(line5(out.md())).startsWith("ABORTED: compile preflight ABORT on mA").endsWith("; verdicts=0/1");
         assertThat(home.resolve("builds.log")).doesNotExist();
     }
 
@@ -632,6 +632,119 @@ class BbMutateIT {
 
         assertThat(line5(out.md())).startsWith("ABORTED: compile preflight CALL-REFUSED on the unmutated tree").endsWith("verdicts=0/1");
         assertThat(out.outcomes()).containsEntry("mA", "NOT-RUN");
+    }
+
+    /// #167 round 2 (v168b u06): a spec whose options carry a lifecycle goal (`verify`, `install`) is preflighted with `test-compile` ALONE: the goal would run the
+    /// build's tests (and an `install` would publish into .m2-local) under a preflight that must run none.
+    /// Mutation: keep the lifecycle words in compile_args() -> `verify install` before `test-compile` in the call, red.
+    @Test
+    void aSpecWithLifecycleGoals_isPreflightedWithTestCompileAlone() throws Exception {
+        buildJson = "{\"pl\":\"A\",\"extra\":[\"verify\",\"-DskipFoo\",\"install\"]}";
+        var out = batch(modules(null), mutation("mA", "A", "ATest", "fine"));
+
+        assertThat(compiles()).containsExactly("[] -pl A -DskipFoo test-compile cp=1");
+        assertThat(out.rc()).isZero();
+    }
+
+    /// #167 round 2 (v168b u19): the preflight is its own build (`test-compile`, label `<id>.compile`), never the spec's test build with the mutant applied.
+    /// Mutation: run_build() ignoring the `args` it is given -> the preflight is a test build, no compile.log line and a builds.log line of the mutant, red.
+    @Test
+    void thePreflight_isNeverATestBuild() throws Exception {
+        var out = batch(modules(null), mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(compiles()).containsExactly("[A] test-compile cp=1");
+        assertThat(builds()).as("the control, then the mutant: no test build of the preflight").containsExactly("[] false", "[A] false");
+        assertThat(out.log()).contains("[mA.compile] bb-build " + co + " test-compile");
+    }
+
+    /// #167 round 2 (v168b u03): the preflight leaves the tree as it found it: the control then builds the UNMUTATED tree, and the checkout is clean at the end.
+    /// Mutation: drop the restore from the `finally` of compile_check() -> the control builds `[A]`, fails, the run ends exit 2, red.
+    @Test
+    void thePreflight_restoresTheTreeBeforeTheControl() throws Exception {
+        var out = batch(modules(null), mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(out.rc()).isZero();
+        assertThat(builds().get(0)).as("the control").isEqualTo("[] false");
+        assertThat(Files.readString(co.resolve("A/src/f.txt"))).isEqualTo("ok\nko\n");
+        sh("test -z \"$(git -C %s status --porcelain)\"".formatted(co));
+    }
+
+    /// #167 round 2 (v168b u13-u15): every spelling of "also make dependents/dependencies" in the spec's options makes the build multi-module, so its MUTANT build carries
+    /// -Dmaven.test.failure.ignore=true (the -am row above pins `-am`). The control never carries it.
+    /// Mutation: drop `-amd`, `--also-make` or `--also-make-dependents` from MULTI_MODULE_OPTS -> no flag on that spelling's mutant build, red.
+    @Test
+    void everySpellingOfAlsoMake_isAMultiModuleBuild() throws Exception {
+        for (var opt : List.of("-amd", "--also-make", "--also-make-dependents")) {
+            Files.deleteIfExists(home.resolve("args.log"));
+            buildJson = "{\"pl\":\"B\",\"extra\":[\"" + opt + "\"]}";
+            var out = batch(TWO_MODULES, mutation("mA", "A", "BTest", "MUT"));
+            var args = Files.readAllLines(home.resolve("args.log"));
+
+            assertThat(args.get(0)).as(opt + ": the control keeps its failures fatal").doesNotContain("failure.ignore");
+            assertThat(args.get(1)).as(opt).isEqualTo("[A] -pl B test " + opt + " -Dmaven.test.failure.ignore=true");
+            assertThat(out.outcomes()).as(opt).containsEntry("mA", "RED");
+        }
+    }
+
+    /// #167 round 2 (v168b u24): a preflight build that fails with a Maven error that is no compiler error (an enforcer rule) reads BUILD-FAIL, not COMPILE-ERROR,
+    /// and carries its [ERROR] line as the reason. The unmutated tree builds, so the mutant is blamed.
+    /// Mutation: `"COMPILE-ERROR" if res["compile_err"] else "BUILD-FAIL"` -> always COMPILE-ERROR, red.
+    @Test
+    void aPreflightFailureThatIsNoCompilerError_isBuildFail_withItsErrorLine() throws Exception {
+        okRcs = List.of(2);
+        var out = batch(modules("nobuild"), mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(out.outcomes()).containsEntry("mA", "BUILD-FAIL");
+        assertThat(out.detail("mA")).startsWith("compile preflight: [ERROR] Failed to execute goal org.apache.maven.plugins:maven-enforcer-plugin");
+        assertThat(line5(out.md())).contains("mA (compile: [ERROR] Failed to execute goal").endsWith("verdicts=0/1");
+        assertThat(compiles()).as("the mutant, then the clean tree once").containsExactly("[A] test-compile cp=1", "[] test-compile cp=1");
+    }
+
+    /// #167 round 2 (v168b u26): a preflight build that fails with rc 1 and not one [ERROR] line gets a reason all the same: its rc and the missing line.
+    /// Mutation: `reason = res["errors"]` without the fallback -> an empty reason, red.
+    @Test
+    void aPreflightFailureWithNoErrorLine_saysSoInItsReason() throws Exception {
+        okRcs = List.of(2);
+        var out = batch(modules("quietfail"), mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(out.outcomes()).containsEntry("mA", "BUILD-FAIL");
+        assertThat(out.detail("mA")).isEqualTo("compile preflight: rc=1, no [ERROR] line in the build log");
+        assertThat(line5(out.md())).contains("mA (compile: rc=1, no [ERROR] line in the build log)");
+        assertThat(out.stderr()).contains("mA (compile: rc=1, no [ERROR] line in the build log)");
+    }
+
+    /// #167 round 2 (v168b u27): a preflight build that STARTED and overran --timeout ends the run exit 4, like one that never started (the row above): the kind is TIMEOUT,
+    /// not ABORT. Mutation: `stop_preflight(4 if res["kind"] == "ABORT" else 2, ...)` -> exit 2 here, red.
+    @Test
+    void aPreflightBuildThatOverrunsTheTimeout_endsTheRun_exitFour() throws Exception {
+        killableBuilds();
+        extra = List.of("--timeout", "0.03");
+        okRcs = List.of(4);
+        var out = batch(withKey(modules(null), "compileHang", 1), mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(out.rc()).isEqualTo(4);
+        assertThat(line5(out.md())).startsWith("ABORTED: compile preflight TIMEOUT on mA").endsWith("; verdicts=0/1");
+        assertThat(home.resolve("builds.log")).doesNotExist();
+        assertThat(Files.readString(co.resolve("A/src/f.txt"))).as("the tree is restored").isEqualTo("ok\nko\n");
+    }
+
+    /// #167 round 2 (v168b u02, u29): a mutant that validated on the clean tree but no longer applies when its preflight comes (a build of the checkout changed and
+    /// COMMITTED its file meanwhile) is APPLY-INVALID with the APPLY error text, labelled `apply` in the refusal: not the diff guard's text, not `compile`. The valid neighbour
+    /// that was compiled before is NOT-RUN. Mutation: `if err: return None, err` of compile_check() -> `if False:` -> the diff guard's text instead (u02); the refused
+    /// list's label `apply` -> `compile` for that site -> `mC (compile: ...` in the marker (u29), red.
+    @Test
+    void aMutantWhoseFileChangedUnderTheRun_isRefusedWithTheApplyError_labelledApply() throws Exception {
+        okRcs = List.of(2);
+        var out = batch("{\"commitAway\":\"C/src/f.txt\"," + modules(null).substring(1),
+                        mutation("mA", "A", "ATest", "fine"),
+                        mutation("mC", "C", "CTest", "fine"));
+
+        assertThat(out.outcomes()).containsEntry("mC", "APPLY-INVALID").containsEntry("mA", "NOT-RUN");
+        assertThat(out.detail("mC")).startsWith("mC: pattern matched 0 times at apply time");
+        assertThat(line5(out.md())).startsWith("ABORTED: refused before the control run").contains("mC (apply: mC: pattern matched 0 times at apply time")
+                                   .doesNotContain("(compile:").endsWith("verdicts=0/2");
+        assertThat(home.resolve("builds.log")).doesNotExist();
+        assertThat(gitShow(co, "HEAD:C/src/f.txt")).as("the tree holds what its HEAD holds").isEqualTo(Files.readString(co.resolve("C/src/f.txt")));
     }
 
     /// #167 round 1, I5: a driver terminated (SIGTERM) while a PREFLIGHT build of an applied mutant waits restores the tree before it dies of the signal.
@@ -854,6 +967,7 @@ class BbMutateIT {
     @Test
     void aBuildStoppedByTheBoundRunner_readsAsTheDriversOwnTimeout() throws Exception {
         killableBuilds();
+        extra = List.of("--timeout", "1");  // a mutated tool that hangs a build ends the row in a minute, not at the default 75
         buildJson = "{\"mutantTimeoutSecs\":1}";
         var driver = batch(modules("hang"), mutation("mA", "A", "ATest", "MUT"));
         var runner = batch(modules("bounded"), mutation("mA", "A", "ATest", "MUT"));
@@ -1026,6 +1140,7 @@ class BbMutateIT {
     @Test
     void aLoneTimeout_isCreditedSolo() throws Exception {
         killableBuilds();
+        extra = List.of("--timeout", "1");  // a mutated tool that hangs a build ends the row in a minute, not at the default 75
         buildJson = "{\"mutantTimeoutSecs\":1}";
         var out = batch(modules("hang"), mutation("mA", "A", "ATest", "MUT"));
 
@@ -1034,10 +1149,23 @@ class BbMutateIT {
         assertThat(out.rc()).isZero();
     }
 
+    /// #162 (v168b u35): a TIMEOUT row adds its note under the end marker, on a paragraph of its own and without trailing spaces (a markdown hard break).
+    /// Mutation: the note's `\n\n` -> `  \n` -> the marker line ends in two spaces and no blank line follows, red.
+    @Test
+    void aTimeoutRow_addsItsNoteInAParagraphOfItsOwn() throws Exception {
+        killableBuilds();
+        extra = List.of("--timeout", "1");
+        buildJson = "{\"mutantTimeoutSecs\":1}";
+        var out = batch(modules("hang"), mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(out.md()).contains("; complete; verdicts=1/1\n\nTIMEOUT = mutant exceeded the bound and was killed; counted as DETECTED\n\n| id |");
+    }
+
     /// A batch that outlives its bound is re-run singly: the member that hangs again is TIMEOUT `solo`, the other one is judged solo.
     @Test
     void aTimeoutInABatch_isRerunSinglyAndEachCreditedSolo() throws Exception {
         killableBuilds();
+        extra = List.of("--timeout", "1");  // a mutated tool that hangs a build ends the row in a minute, not at the default 75
         buildJson = "{\"mutantTimeoutSecs\":1}";
         var out = batch(modules("hang"), mutation("mA", "A", "ATest", "MUT"), mutation("mC", "C", "CTest", "MUT"));
 
@@ -1088,6 +1216,7 @@ class BbMutateIT {
 
         assertThat(out.outcomes()).containsEntry("mC", "APPLY-INVALID").containsEntry("mA", "NOT-RUN");
         assertThat(out.detail("mC")).startsWith("git diff touched ['A/src/f.txt'] expected ['C/src/f.txt']");
+        assertThat(line5(out.md())).as("the diff guard's refusal is an `apply` one (v168b u29)").contains("mC (apply: git diff touched").doesNotContain("(compile:");
         assertThat(home.resolve("builds.log")).doesNotExist();
         assertThat(Files.readString(co.resolve("A/src/f.txt"))).isEqualTo("ok\nko\n");
     }
@@ -1485,6 +1614,15 @@ class BbMutateIT {
     /// results.md line 5: the verdict / end marker
     private static String line5(String md) {
         return md.lines().skip(4).findFirst().orElse("<no line 5>");
+    }
+
+    /// the content of a git object of the checkout
+    private String gitShow(Path repo, String spec) throws Exception {
+        var run = BbFixtures.run(List.of("git", "-C", repo.toString(), "show", spec), Map.of("PATH", System.getenv("PATH"), "HOME", dir.toString()), null, null);
+
+        assertThat(run.rc()).as(run.stderr()).isZero();
+
+        return run.stdout();
     }
 
     private void sh(String script) throws Exception {

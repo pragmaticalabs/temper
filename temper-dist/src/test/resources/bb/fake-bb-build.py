@@ -26,9 +26,12 @@
 # "compileBroken":"compile"|"deps"|"quiet" makes EVERY compile call fail (the unmutated tree too) with a COMPILATION ERROR / a dependency resolution failure / a COMPILATION ERROR line under rc 0;
 # fault "nocompilequiet" (mutated) puts a COMPILATION ERROR line into a compile call's log under rc 0;
 # "compileRc":N ends every compile call with rc N and no compiler line (bb-build infrastructure: 5, 9, 19, 137); "refuseCompile":true / "refuseClean":true makes such a call exit 1 (bb-build refused); "compileNostart":true makes it print a ticket and never start.
+# #167 round 2: fault "nobuild" (mutated) fails a compile call with rc 1 and a non-compiler [ERROR] line (an enforcer rule); fault "quietfail" (mutated) fails it with rc 1 and NO
+# [ERROR] line; "compileHang":true starts a compile call and never ends it (a detached child sleeps 20 s, as fault "hang" does); "commitAway":"<file>" makes the first
+# compile call of a mutated tree commit that file with its text changed (an out-of-band change of the checkout between validation and apply).
 # Fault "stop" (mutated): the module fails without a report (a non-test build failure) and its dependents are skipped. Every build.log ends with a
 # Reactor Summary of SUCCESS / FAILURE / SKIPPED lines as Maven prints it. args.log: one `[mutated] args` line per test build.
-import json, os, sys, time
+import json, os, subprocess, sys, time
 
 co, args = sys.argv[1], sys.argv[2:]
 home = os.environ["HOME"]
@@ -48,12 +51,33 @@ if "test-compile" in args:
     if sc.get("compileNostart"):  # the preflight call is accepted but its build never starts: only the driver's queue wait can end it
         print("ticket=T1")
         sys.exit(0)
-    nc = "nocompile" in [m.get("fault") for m in sc["modules"] if m["name"] in mutated]
+    mf = [m.get("fault") for m in sc["modules"] if m["name"] in mutated]
+    if sc.get("commitAway") and mutated and "ok" in open(co + "/" + sc["commitAway"]).read():
+        t = open(co + "/" + sc["commitAway"]).read()
+        open(co + "/" + sc["commitAway"], "w").write(t.replace("ok", "gone"))
+        subprocess.run(["git", "-C", co, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "away", "--", sc["commitAway"]], check=True)
+    if sc.get("compileHang"):  # a compile build that starts and never ends: only the driver's --timeout can end it
+        open(b + "/start", "w").write(str(int(time.time())) + "\n")
+        print("ticket=T1", flush=True)
+        if os.fork():
+            os._exit(0)
+        os.setsid()
+        os.chdir("/")
+        nul = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(nul, fd)
+        time.sleep(20)
+        os._exit(0)
+    nc = "nocompile" in mf
     nq = "nocompilequiet" in [m.get("fault") for m in sc["modules"] if m["name"] in mutated]  # a compiler error in the log under rc 0 (failOnError=false)
     sel = [a for a in args if a.startswith(("-Dtest=", "-Dit.test="))]
     broken, crc = sc.get("compileBroken"), sc.get("compileRc")  # broken: EVERY compile build fails, mutated or not; crc: ends with that rc, no compiler line
     log = "[ERROR] COMPILATION ERROR :\n[ERROR] /x/F.java:[3,9] cannot find symbol\n[ERROR] BUILD FAILURE\n" if nc or nq or broken in ("compile", "quiet") else "BUILD SUCCESS\n"
     rc = 1 if nc or broken in ("compile", "deps") else 0
+    if "nobuild" in mf:  # a build failure that is no compiler error: an enforcer rule of the mutated module
+        log, rc = "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-enforcer-plugin:3.5.0:enforce (x) on project A: Rule 0 failed\n[ERROR] BUILD FAILURE\n", 1
+    if "quietfail" in mf:  # rc 1 and not one [ERROR] line in the log
+        log, rc = "BUILD FAILURE\n", 1
     if broken == "deps" or (sc.get("coldM2") and "-o" in args):  # a dependency Maven cannot resolve: offline, a cold .m2-local lacks it; online it is fetched
         log, rc = "[ERROR] Failed to execute goal on project A: Could not resolve dependencies for project A: Cannot access central in offline mode\n", 1
     if crc:
