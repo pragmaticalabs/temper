@@ -18,7 +18,10 @@ PER-OUTCOME MEANING (issue #100), for a build whose tests ran in the mutant's ow
 CREDIT (multi-module soundness): a mutant is credited RED/KILLED-ELSEWHERE/SURVIVED only if, in ITS OWN module (a module whose control
 reports held the expected test class), a surefire/failsafe XML newer than the build marker names each expected class and
 has testcases > 0. A red module fails the reactor, so modules downstream of it never run and leave stale or no XML:
-their mutants are NOT-RUN, never SURVIVED. A NOT-RUN batch-mate is re-run singly (like an ambiguous batch); if it is NOT-RUN
+their mutants are NOT-RUN, never SURVIVED (#162: except that a MULTI-MODULE spec, `-am`/`-amd` in extra or a comma list in `pl`, runs its MUTANT builds with
+-Dmaven.test.failure.ignore=true, so a red upstream module does not stop the downstream ones: they run their tests, and a downstream expect list can
+be RED; -fae alone cannot do this, it skips exactly the dependents of a failed module. A module Maven still skipped is named in the NOT-RUN detail,
+from the build log's Reactor Summary). A NOT-RUN batch-mate is re-run singly (like an ambiguous batch); if it is NOT-RUN
 even singly it stays NOT-RUN. Batch builds of 2+ mutants add -fae, so modules not downstream of a red one still run.
 ATTRIBUTION (--batch; issue #97): a batch is credited only when it is clean AND has ZERO failing testcases. Any failure at
 all, a compile error, no XML or a nonzero rc re-runs EVERY member singly. So a RED is always from a solo build (a batch-mate's
@@ -29,7 +32,27 @@ column (after `outcome`): `batch` (a zero-failure build of 2+ mutants), `solo` (
 COST (--batch): a batch with any failure costs 1+k builds (the batch, then each of its k members singly), so --batch pays only
 when most mutants are expected to survive; for a mostly-RED matrix use the default --single.
 Never deletes .bb/rc, never writes ~/.m2, stdin unused. Exit: 0 ok | 2 control failed / usage / refused | 3 tree not restored | 4 queue-wait timeout (--timeout; the control too) or run abort
-| 5 complete, but some mutant is still NOT-RUN after the singles pass (neither detected nor survived: the tally line names them).
+| 5 INCOMPLETE: some spec row has no verdict (NOT-RUN, NO-XML, COMPILE-ERROR, BUILD-FAIL, CALL-REFUSED or a post-control APPLY-INVALID; the tally line names them).
+(Exit 2 also covers a batch refused by the preflight below; exit 4 also covers a preflight build that never started or overran --timeout.)
+
+PREFLIGHT (#167): BEFORE the control build, every mutant of the spec must apply to the clean tree (lit/re matches exactly once, the file is
+only the one named, a non-empty expect list) AND compile: each one that applies is applied alone, built without tests
+(`<build's -pl and options> test-compile`, one bb-build call per mutant, label <id>.compile, BB_NO_CP_RECORD=1), and restored. The preflight build is ONLINE
+like the control (an offline one would refuse a cold .m2-local the control fills) and carries no -Dtest=/-Dit.test= selector (bb-build refuses, rc 19, a
+green build whose selected classes ran 0 testcases, which a build running no test always is). The preflight refuses a batch ONLY for a MUTANT defect: the mutant
+does not apply, or its build fails with Maven's rc 1 where the unmutated tree's same build passes (that clean build is taken once, only after a first failure).
+If ANY mutant has such a defect, the whole batch is refused: no control build and no mutant build is spent, exit 2, stderr and the verdict line (results.md line 5,
+`ABORTED: refused before the control run ...; verdicts=0/M`) name each failing id with `apply` or `compile` and its reason, the failing rows read
+APPLY-INVALID / COMPILE-ERROR (BUILD-FAIL: a non-compile build failure), and every other row NOT-RUN. When the preflight CANNOT DECIDE, it says so and blames no
+mutant: a bb-build rc other than 0 and 1 (5, 9, 19, 137, ...), or the unmutated tree failing the same build (a dependency that cannot be resolved, a broken base),
+ends the run at once, exit 2, line 5 `ABORTED: compile preflight UNDECIDED on <id>: <cause>; verdicts=0/M`, that row and every other NOT-RUN. A preflight build bb-build
+refuses ends the run the way a refused control does (exit 2, `ABORTED: compile preflight CALL-REFUSED on <id>`); one that never starts or overruns --timeout is exit 4.
+COST: one compile (no tests, no classpath record) per mutant of the spec, before the control, plus one on the clean tree when a build failed; measured figures are in the PR of #167.
+
+END MARKER (#162): results.md line 5 of a finished run is computed from the row statuses, never a constant: `...; complete; verdicts=N/M` only when
+N = M, else `...; INCOMPLETE <M-N> without verdict (<outcome> <n>, ...); verdicts=N/M`. N counts the rows holding a verdict (RED, KILLED-ELSEWHERE,
+TIMEOUT: detected; SURVIVED), M the spec rows. A watcher matching `; complete` therefore never sees a run with a NOT-RUN, NO-XML or APPLY-INVALID
+row; add `INCOMPLETE` to its end-marker pattern. The summary line printed at exit carries the same `verdicts=N/M`.
 
 PER-MUTANT BOUND (T17): every mutant build gets a wall-clock bound measured from ITS OWN Maven start (.bb/start
 newer than the mutant marker), so queue wait is excluded. Default: 3x the control's Maven wall time (control
@@ -59,7 +82,7 @@ has at most one waiting mutant ticket per live driver. Waiting for the turn is q
 control and mutant alike) and never against a mutant's bound. A driver that dies leaves a WAITING ticket to be dropped by its waiter (rc 9);
 its RUNNING build ends by itself or at its bound, which the ticket carries (the control's is --timeout) and bb-build enforces, live
 driver or not; this driver reads that rc 124 as the same TIMEOUT when the ticket carries bound_hit= (an rc 124 of the job itself
-without it is an ordinary build: BUILD-FAIL when no testcase failed). The mutated tree stays as it is when the driver died.
+without it is an ordinary build: BUILD-FAIL when no testcase failed). A SIGTERM to the driver restores the files of an open mutation window (preflight or mutant build) before it dies; SIGKILL cannot be caught and leaves the tree mutated.
 """
 import json, math, os, re, signal, subprocess, sys, time, shutil
 import xml.etree.ElementTree as ET
@@ -72,6 +95,8 @@ LOG = None
 OUT = None       # the out dir, set as soon as it exists; None: nowhere to write an ABORTED results.md
 FLUSHED = False  # write_results() has completed once: results.md is this run's
 ABORTED = False  # an ABORTED results.md has been written
+CO = None        # the checkout, set once known
+MUTATED = set()  # files (relative) of the open mutation window: applied, not yet restored (#167 I5)
 
 
 def log(msg):
@@ -195,12 +220,15 @@ def validate(co, m):
         return f"pattern matched {n} times (need exactly 1)"
     if new == text:
         return "mutation is a no-op"
+    if not m.get("expect"):
+        return "no expected tests declared"
     return None
 
 
 def apply_all(co, ms):
-    """apply sequentially; returns error string or None. Records nothing; caller restores."""
+    """apply sequentially; returns error string or None. Records nothing; caller restores. MUTATED names every file a window may hold changed, for on_sigterm."""
     for m in ms:
+        MUTATED.add(os.path.normpath(m["file"]))
         p = os.path.join(co, m["file"])
         text = open(p, encoding="utf-8").read()
         new, n, err = apply_text(m, text)
@@ -217,10 +245,67 @@ def restore(co, files):
     d = porcelain(co)
     if d:
         die(3, "tree NOT clean after restore (aborting whole run):\n" + d)
+    MUTATED.clear()
+
+
+def pre_build(co, owner, build, timeout_s, label):
+    """one compile preflight build of whatever the tree holds now"""
+    return run_build(co, owner, build, timeout_s, label, None, False, compile_args(build), {"BB_NO_CP_RECORD": "1"})
+
+
+def compile_check(co, owner, build, timeout_s, m):
+    """#167 I1: the build result of the mutated tree compiled offline, no test run (`-o test-compile`), the tree restored; (res, None), or
+    (None, reason) when the mutation does not apply. BB_NO_CP_RECORD=1: the classpath record bb-build takes after a green build is not wanted here."""
+    files = {os.path.normpath(m["file"])}
+    err = apply_all(co, [m])
+    try:
+        if err:
+            return None, err
+        changed = set(git(co, "diff", "--name-only").stdout.split())
+        if changed != files:
+            restore(co, files | changed)
+            return None, f"git diff touched {sorted(changed)} expected {sorted(files)}"
+        return pre_build(co, owner, build, timeout_s, m["id"] + ".compile"), None
+    finally:
+        restore(co, files)
+
+
+VERDICT_OUTCOMES = ("RED", "KILLED-ELSEWHERE", "TIMEOUT", "SURVIVED")  # a mutant is decided: detected (TIMEOUT counts as detected) or survived
+
+
+def tally(muts, results):
+    """#162 I2: (N, M, counts): N = rows with a verdict, M = spec rows, counts = rows per outcome; a mutant without a row is NOT-RUN"""
+    counts = {}
+    for m in muts:
+        o = results[m["id"]]["outcome"] if m["id"] in results else "NOT-RUN"
+        counts[o] = counts.get(o, 0) + 1
+    return sum(counts.get(o, 0) for o in VERDICT_OUTCOMES), len(muts), counts
+
+
+def end_marker(prefix, muts, results):
+    """#162 I2: the terminal line 5, computed from the row statuses. `; complete` only when every spec row has a verdict, else
+    `; INCOMPLETE <k> without verdict (<outcome> <n>, ...)`; both end in `verdicts=N/M`."""
+    n, total, counts = tally(muts, results)
+    if n == total:
+        return f"{prefix}; complete; verdicts={n}/{total}"
+    gaps = ", ".join(f"{k} {v}" for k, v in sorted(counts.items()) if k not in VERDICT_OUTCOMES)
+    return f"{prefix}; INCOMPLETE {total - n} without verdict ({gaps}); verdicts={n}/{total}"
 
 
 # ---------------------------------------------------------------- build + collect
-def mvn_args(build, fae=False):
+MULTI_MODULE_OPTS = {"-am", "-amd", "--also-make", "--also-make-dependents"}
+IGNORE_TEST_FAILURES = "-Dmaven.test.failure.ignore=true"
+
+
+def multi_module(build):
+    """#162: the spec selects more than one module (a comma list in `pl`, or -am / -amd in `extra`)"""
+    return "," in str(build.get("pl") or "") or any(x in MULTI_MODULE_OPTS for x in build.get("extra", []))
+
+
+def mvn_args(build, fae=False, mutant=False):
+    """argv of a control (mutant=False) or mutant build. #162: a MULTI-MODULE mutant build also carries -Dmaven.test.failure.ignore=true: a red
+    module then no longer fails the reactor mid-way, so the modules downstream of it run their tests too (-fae alone skips exactly those
+    dependents, so it cannot do this). The rc of such a build is 0 although testcases fail: the XML, never the rc, says RED."""
     a = []
     if build.get("pl"):
         a += ["-pl", build["pl"]]
@@ -230,9 +315,22 @@ def mvn_args(build, fae=False):
     a += extra
     if fae and "-fae" not in a:
         a.append("-fae")
+    if mutant and multi_module(build):
+        a.append(IGNORE_TEST_FAILURES)
     if build.get("tests"):
         a += [f"-Dtest={build['tests']}", "-Dsurefire.failIfNoSpecifiedTests=false", "-DfailIfNoTests=false"]
     return a
+
+
+def compile_args(build):
+    """#167: the compile preflight of one mutant: the build's own -pl and options, `test-compile` instead of its goals and its tests. ONLINE, as the control
+    is: an offline build refuses a cold .m2-local the control would have filled. No test selector (-Dtest=, -Dit.test=): bb-build turns a green build whose
+    selected classes ran 0 testcases into rc 19, which a build that runs no test always is. A `-o` of the build's own options stays: the control carries it too."""
+    a = []
+    if build.get("pl"):
+        a += ["-pl", build["pl"]]
+    a += [x for x in build.get("extra", []) if x not in LIFECYCLE and not x.startswith(("-Dtest=", "-Dit.test="))]
+    return a + ["test-compile"]
 
 
 def collect_xml(co, marker_ns):
@@ -415,7 +513,7 @@ def ticket_has(ticket, key):
     return False
 
 
-def run_build(co, owner, build, timeout_s, label, bound=None, fae=False):
+def run_build(co, owner, build, timeout_s, label, bound=None, fae=False, args=None, env_extra=None):
     """returns dict(kind=..., rc, cases, bad, secs, mvn_secs, detail). kind in OK|CALL-REFUSED|TIMEOUT|ABORT.
     bound (s) = per-mutant wall-clock bound from the job's own Maven start; TIMEOUT = bound hit (job killed),
     ABORT = --timeout expired before the build started (job killed). The control passes bound=None: a control that started and ran into
@@ -431,8 +529,9 @@ def run_build(co, owner, build, timeout_s, label, bound=None, fae=False):
     env = dict(os.environ, BB_OWNER=owner, BB_DEDUP="0", BB_VIA=via_marker(label),
                BB_ORDER_AT=str(ORDER_AT), BB_DRIVER_PID=str(os.getpid()), BB_DRIVER_START=driver_start(),
                BB_MUTANT_BOUND=str(max(1, math.ceil(timeout_s if bound is None else bound))))
+    env.update(env_extra or {})
     env.pop("HCLOUD_TOKEN", None)
-    args = mvn_args(build, fae)
+    args = args or mvn_args(build, fae, mutant=bound is not None)
     log(f"[{label}] bb-build {co} {' '.join(args)}")
     cp = subprocess.run([BB_BUILD, co] + args, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
     log(f"[{label}] bb-build exit={cp.returncode} {cp.stdout.strip()[-300:]} {cp.stderr.strip()[-300:]}")
@@ -490,8 +589,10 @@ def run_build(co, owner, build, timeout_s, label, bound=None, fae=False):
     except OSError:
         pass
     compile_err = bool(re.search(r"COMPILATION ERROR|Compilation failure|Failed to execute goal .*maven-compiler-plugin", logtxt))
+    errors = " | ".join(ln[:160] for ln in re.findall(r"^\[ERROR\] .+$", logtxt, re.M)[:3])
+    reactor = {k: re.findall(rf"^\[INFO\] (.+?) \.+ {k}\b", logtxt, re.M) for k in ("FAILURE", "SKIPPED")}  # the Reactor Summary, when there is one
     return dict(kind="OK", rc=rc, cases=cases, bad=bad, files=files, suites=suites, secs=time.time() - t0, mvn_secs=mvn_secs, compile_err=compile_err,
-                detail="")
+                errors=errors, reactor=reactor, detail="")
 
 
 def classify(res, m):
@@ -503,7 +604,7 @@ def classify(res, m):
 
 # ---------------------------------------------------------------- main
 def main():
-    global LOG, OUT, SPEC_BASE, ORDER_AT
+    global LOG, OUT, SPEC_BASE, ORDER_AT, CO
     ORDER_AT = time.time_ns()
     argv = sys.argv[1:]
     mode, timeout_min = "single", 75
@@ -525,6 +626,7 @@ def main():
         print(__doc__, file=sys.stderr); sys.exit(2)
     co, spec_p, out = (os.path.abspath(p) for p in pos)
     SPEC_BASE = os.path.basename(spec_p)
+    CO = co
     os.makedirs(out, exist_ok=True)
     OUT = out
     LOG = open(os.path.join(out, "bb-mutate.log"), "a")
@@ -557,14 +659,54 @@ def main():
                                 detail=kw.get("detail", ""), credited=kw.get("credited", "-"))
         flush()  # incremental: a killed run keeps every finished mutant
 
-    # 1. validate against clean tree
-    valid = []
+    # 1. every mutant must apply to the clean tree and compile (#167 I1): else the whole batch is refused here, before a control run is spent
+    valid, refused = [], {}  # refused: id -> (apply|compile, reason)
     for m in muts:
         why = validate(co, m)
         if why:
-            rec(m, "APPLY-INVALID", detail=why); log(f"APPLY-INVALID {m.get('id')}: {why}")
+            rec(m, "APPLY-INVALID", detail=why); refused[m["id"]] = ("apply", why); log(f"APPLY-INVALID {m.get('id')}: {why}")
         else:
             valid.append(m)
+
+    def stop_preflight(code, text):
+        write_results(out, sha, build, muts, results, "ABORTED: " + text + f"; verdicts=0/{len(muts)}", 0)
+        die(code, text)
+
+    clean = []  # the same build on the UNMUTATED tree, taken once and only when a mutant's build failed (#167 I1b)
+
+    def live(res, label):  # a preflight build that did not run to its end is no verdict on anything: the run ends here, as a refused control does
+        if res["kind"] != "OK":
+            stop_preflight(4 if res["kind"] in ("ABORT", "TIMEOUT") else 2, f"compile preflight {res['kind']} on {label}: {res['detail']}")
+
+    def undecided(m, why):  # the preflight cannot tell whether the MUTANT is at fault: refuse, naming the cause, never blaming the mutant
+        rec(m, "NOT-RUN", detail="compile preflight undecided: " + why)
+        stop_preflight(2, f"compile preflight UNDECIDED on {m['id']}: {why}")
+
+    for m in valid:
+        res, err = compile_check(co, owner, build, timeout_s, m)
+        if err:
+            rec(m, "APPLY-INVALID", detail=err); refused[m["id"]] = ("apply", err); log(f"APPLY-INVALID {m['id']}: {err}"); continue
+        live(res, m["id"])
+        if res["rc"] == 0 and not res["compile_err"]:
+            log(f"compile preflight OK {m['id']} ({int(res['secs'])}s)")
+            continue
+        reason = res["errors"] or f"rc={res['rc']}, no [ERROR] line in the build log"
+        if res["rc"] not in (0, 1):  # bb-build's own rc (5 queue wait, 9 cancelled, 19 zero testcases, 137 killed, ...): Maven gave no verdict
+            undecided(m, f"bb-build rc {res['rc']} is not a compile verdict ({reason})")
+        if not clean:
+            clean.append(pre_build(co, owner, build, timeout_s, "clean.compile"))
+            live(clean[0], "the unmutated tree")
+        if clean[0]["rc"] != 0 or clean[0]["compile_err"]:
+            undecided(m, f"the unmutated tree fails the same build (rc={clean[0]['rc']}: {clean[0]['errors'] or 'no [ERROR] line in the build log'})")
+        rec(m, "COMPILE-ERROR" if res["compile_err"] else "BUILD-FAIL", rc=res["rc"], secs=res["secs"], detail="compile preflight: " + reason)
+        refused[m["id"]] = ("compile", reason); log(f"COMPILE-FAIL {m['id']}: {reason}")
+    if refused:
+        why_all = "; ".join(f"{i} ({k}: {r.replace(chr(10), ' ')[:300]})" for i, (k, r) in refused.items())
+        for m in muts:
+            if m["id"] not in results:
+                rec(m, "NOT-RUN", detail="batch refused before the control run: " + ", ".join(refused))
+        stop_preflight(2, f"refused before the control run, no test ran: {len(refused)} of {len(muts)} mutants do not apply or compile: {why_all}")
+    valid = list(muts)
 
     # 2. control
     ctl = run_build(co, owner, build, timeout_s, "control")
@@ -588,8 +730,6 @@ def main():
     # positive control for expectations: expected test must exist in the control run
     runnable = []
     for m in valid:
-        if not m["expect"]:
-            rec(m, "APPLY-INVALID", detail="no expected tests declared"); continue
         missing = [e for e in m["expect"] if not any(matches(e, c, n) for c, n, f in ctl["cases"])]
         if missing:
             rec(m, "APPLY-INVALID", detail=f"expected test(s) absent from control run: {missing}")
@@ -677,25 +817,24 @@ def main():
                 else:
                     finish(m, res, own[m["id"]], rec, credit)
 
-    state["verdict"] = f"control OK ({ctl_n} testcases); per-mutant bound {int(bound)}s; complete"
+    state["verdict"] = end_marker(f"control OK ({ctl_n} testcases); per-mutant bound {int(bound)}s", muts, results)
     if any(r["outcome"] == "TIMEOUT" for r in results.values()):
-        state["verdict"] += "  \nTIMEOUT = mutant exceeded the bound and was killed; counted as DETECTED"
+        state["verdict"] += "\n\nTIMEOUT = mutant exceeded the bound and was killed; counted as DETECTED"
     if any(r["outcome"] == "NOT-RUN" for r in results.values()):
-        state["verdict"] += "  \nNOT-RUN = the mutant's expected tests did not run (or the run aborted); neither detected nor survived"
+        state["verdict"] += "\n\nNOT-RUN = the mutant's expected tests did not run (or the run aborted); neither detected nor survived"
     if any(r["outcome"] == "KILLED-ELSEWHERE" for r in results.values()):
-        state["verdict"] += ("  \nKILLED-ELSEWHERE = a solo build failed only tests outside the mutant's expect list: detected, not survived, "
+        state["verdict"] += ("\n\nKILLED-ELSEWHERE = a solo build failed only tests outside the mutant's expect list: detected, not survived, "
                             "but the expect list is wrong or incomplete; one green control does not rule out a flake of that test, so re-run once before trusting it")
     flush()
     if porcelain(co):
         die(3, "tree dirty at end")
-    counts = {}
-    for r in results.values(): counts[r["outcome"]] = counts.get(r["outcome"], 0) + 1
+    decided, total, counts = tally(muts, results)
     print(f"bb-mutate: sha={sha[:9]} control OK ({ctl_n} testcases); " +
-          " ".join(f"{k}={v}" for k, v in sorted(counts.items())) +
+          " ".join(f"{k}={v}" for k, v in sorted(counts.items())) + f"; verdicts={decided}/{total}" +
           ("; TIMEOUT counted as detected" if counts.get("TIMEOUT") else "") +
           ("; KILLED-ELSEWHERE detected by tests outside the expect list (re-run once: one green control does not rule out a flake)"
            if counts.get("KILLED-ELSEWHERE") else "") + f"; tree clean; results={out}/results.md")
-    sys.exit(5 if counts.get("NOT-RUN") else 0)
+    sys.exit(5 if decided < total else 0)
 
 
 def finish(m, res, own, rec, credited):
@@ -709,7 +848,9 @@ def finish(m, res, own, rec, credited):
     elif not res["files"]:
         rec(m, "NO-XML", detail=f"rc={res['rc']}; parse errors={res['bad'][:2]}", **common)
     elif why:
-        rec(m, "NOT-RUN", detail=f"rc={res['rc']}; {why} (neither detected nor survived)", **common)
+        skipped = res["reactor"]["SKIPPED"]  # #162 I3: say which modules Maven skipped, when its reactor summary names them
+        also = f"; Maven skipped {skipped} after a failure in {res['reactor']['FAILURE']}" if skipped else ""
+        rec(m, "NOT-RUN", detail=f"rc={res['rc']}; {why}{also} (neither detected nor survived)", **common)
     elif hit:
         rec(m, "RED", **common)
     elif res["rc"] != 0 and not fails:
@@ -762,8 +903,15 @@ def write_results(out, sha, build, muts, results, verdict, ctl_n):
 
 
 def on_sigterm(signum, frame):
-    """#135: a terminated driver that has flushed nothing says so, then dies of SIGTERM exactly as it did before."""
+    """#135: a terminated driver that has flushed nothing says so, then dies of SIGTERM exactly as it did before. #167 I5: it first restores the files of an
+    open mutation window (a preflight or a mutant build); a build already running for the dead driver goes on by itself, as before."""
     abort_results("terminated by SIGTERM", 143)
+    for _ in range(3):  # I5: the tree leaves a mutation window as it entered it; a git of the interrupted code may still hold the index lock, hence the retry
+        if not (CO and MUTATED) or git(CO, "checkout", "--", *sorted(MUTATED)).returncode == 0:
+            break
+        time.sleep(0.3)
+    if CO:
+        log("SIGTERM: tree " + ("clean" if not porcelain(CO) else "NOT clean: " + porcelain(CO).replace("\n", " | ")))
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     os.kill(os.getpid(), signal.SIGTERM)
 
