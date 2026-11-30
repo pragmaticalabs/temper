@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /// temper v2 stage S0A, the v1 refusal line: a host whose queue root holds `CLOSED-V2` (`~/work/queue/CLOSED-V2`) takes no v1 work.
 /// `bb-queue-lib.sh`'s `closed_v2` is called at every point that writes a ticket: `bb-build` and `bb-hold`, each under the queue lock
-/// before the ticket file is written (and, for bb-build, before reap and before dedup can attach). Both refuse with exit 3 and
+/// before the ticket file is written (and, for bb-build, before reap and before dedup can attach). Both refuse with exit 77 (EX_NOPERM; rc 3 keeps its v1 meanings: a duplicate holder, a queued ticket) and
 /// `closed for v2: use temper` on stderr and leave the queue tree byte-for-byte as it was. `BB_QUEUE=0` writes no ticket but runs a
 /// build all the same: it is refused too, before `bb-build-direct` is reached. bb-test, bb-mutate, bb-submit and bb-temper reach one of
 /// those two sites; the rows below drive bb-submit (through an ssh stub that runs the remote command locally) and a bb-mutate-marked
@@ -50,6 +50,8 @@ class BbClosedV2IT {
     private static final Path BB_BUILD = BbFixtures.OPS_BB.resolve("bb-build");
     private static final Path BB_HOLD = BbFixtures.OPS_BB.resolve("bb-hold");
     private static final String TEXT = "closed for v2: use temper";
+    /// amend-3: the closed-host refusal is EX_NOPERM at every site (bb-build enqueue, bb-hold, BB_QUEUE=0); 3 stays the v1 duplicate/queued code.
+    private static final int CLOSED_RC = 77;
     private static final Pattern QUEUED = Pattern.compile("queued ticket=(\\S+)");
     private static final String OWNER = "s0a";
 
@@ -175,7 +177,7 @@ class BbClosedV2IT {
     }
 
     private void assertRefused(String what, int code, String stdout, String stderr, List<String> before) throws IOException {
-        assertThat(code).as(what + "\n" + stdout + stderr).isEqualTo(3);
+        assertThat(code).as(what + "\n" + stdout + stderr).isEqualTo(CLOSED_RC);
         assertThat(stderr).contains(TEXT);
         assertThat(stdout).doesNotContain("queued ticket");
         assertThat(files("waiting")).isEmpty();
@@ -337,7 +339,7 @@ class BbClosedV2IT {
         var out = build(Map.of(), second, "-B", "test");
 
         assertThat(out.stderr()).doesNotContain("dedup:");
-        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(3);
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(CLOSED_RC);
         assertThat(out.stderr()).contains(TEXT);
         assertThat(snapshot()).isEqualTo(before);
         assertThat(files("waiting")).hasSize(1);   // the ticket queued while the host was open stays: only new work is refused
@@ -463,7 +465,7 @@ class BbClosedV2IT {
         close();
         var out = queueOff(tools, co, Map.of());
 
-        assertThat(out.rc()).as(out.stderr()).isEqualTo(3);
+        assertThat(out.rc()).as(out.stderr()).isEqualTo(CLOSED_RC);
         assertThat(ticket).as("a refused BB_QUEUE=0 call drops nothing").hasContent("1795000000000000000-1\n");
         assertThat(ranMarker).doesNotExist();
     }
@@ -500,7 +502,7 @@ class BbClosedV2IT {
         var before = altTree(alt);
         var out = build(viaAlt, checkout("altclosed"), "-B", "test");
 
-        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(3);
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(CLOSED_RC);
         assertThat(out.stderr()).contains(TEXT);
         assertThat(out.stdout()).doesNotContain("queued ticket");
         assertThat(altTree(alt)).as("the alt root is as it was").isEqualTo(before);
@@ -520,7 +522,7 @@ class BbClosedV2IT {
         var ranClosed = dir.resolve("ran-closed");
         var out = hold("altclosedhold", ranClosed, viaAlt);
 
-        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(3);
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(CLOSED_RC);
         assertThat(out.stderr()).contains(TEXT);
         assertThat(ranClosed).as("the held argv never ran").doesNotExist();
         assertThat(altTree(alt)).isEqualTo(before);
@@ -540,7 +542,7 @@ class BbClosedV2IT {
         close();
         var out = queueOff(tools, co, viaAlt);
 
-        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(3);
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(CLOSED_RC);
         assertThat(out.stderr()).contains(TEXT);
         assertThat(ranMarker).as("bb-build-direct never ran").doesNotExist();
     }
@@ -554,7 +556,7 @@ class BbClosedV2IT {
         var before = altTree(alt);
         var out = build(Map.of("BB_TEST_QUEUE_ROOT", alt.toString()), checkout("altclosedroot"), "-B", "test");
 
-        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(3);
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(CLOSED_RC);
         assertThat(out.stderr()).contains(TEXT);
         assertThat(altTree(alt)).isEqualTo(before);
         assertThat(files("waiting")).as("the open production root was not used either").isEmpty();
