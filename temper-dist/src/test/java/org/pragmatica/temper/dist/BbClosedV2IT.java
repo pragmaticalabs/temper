@@ -807,6 +807,7 @@ class BbClosedV2IT {
         assertThat(first.rc()).as(first.stdout() + first.stderr()).isEqualTo(CLOSE_PENDING_RC);
         assertThat(queue.resolve("CLOSED-V2")).exists();
         assertThat(Files.isWritable(queue.resolve("waiting"))).as("the drain still needs waiting/ writable").isTrue();
+        assertThat(Files.isWritable(queue.resolve("running"))).as("a queued ticket still has to be granted into running/").isTrue();
         assertThat(BbFixtures.run(List.of("mv", queue.resolve("waiting").resolve(ticket).toString(), queue.resolve("done").resolve(ticket).toString()), Map.of(), null, null).rc())
             .as("the in-flight ticket moves on").isZero();
         var second = closeHost();
@@ -843,5 +844,21 @@ class BbClosedV2IT {
 
         assertThat(second.rc()).as(second.stdout() + second.stderr()).isZero();
         assertThat(Files.isWritable(queue.resolve("running"))).isFalse();
+    }
+
+    /// The lockdown takes the queue lock like every ticket write: with the lock held elsewhere, closing writes the marker, says so (rc 75) and locks nothing.
+    @Test
+    void closingWhileTheQueueLockIsHeld_writesTheMarkerOnly_andLocksNothing() throws Exception {
+        assertNotRoot();
+        var holder = holdTheQueueLock();
+        var out = closeHost();
+
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(CLOSE_PENDING_RC);
+        assertThat(queue.resolve("CLOSED-V2")).exists();
+        assertThat(Files.isWritable(queue.resolve("waiting"))).isTrue();
+        assertThat(Files.isWritable(queue.resolve("running"))).isTrue();
+        destroyTree(holder);
+        assertThat(closeHost().rc()).as("once the lock is free it completes").isZero();
+        assertThat(Files.isWritable(queue.resolve("waiting"))).isFalse();
     }
 }
