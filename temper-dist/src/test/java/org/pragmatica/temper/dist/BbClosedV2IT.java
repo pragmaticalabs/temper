@@ -507,10 +507,18 @@ class BbClosedV2IT {
         return alt;
     }
 
+    /// The alt root's tickets and marker. `launches*` (the ledger and its temp file) is left out: an open alt root's waiter rewrites it by temp file + rename at
+    /// any moment, which made a plain walk throw NoSuchFileException (red run lanes0e-red, 2026-11-30); the invariant is about tickets.
     private List<String> altTree(Path alt) throws IOException {
         try (Stream<Path> all = Files.walk(alt)) {
-            return all.map(p -> alt.relativize(p).toString()).sorted().toList();
+            return all.map(p -> alt.relativize(p).toString())
+                      .filter(name -> !name.startsWith("launches"))
+                      .sorted()
+                      .toList();
+        } catch (java.io.UncheckedIOException e) {
+            return altTree(alt);   // a ledger temp file vanished between the listing and its stat: look again
         }
+    }
     }
 
     @Test
@@ -805,6 +813,35 @@ class BbClosedV2IT {
 
         assertThat(second.rc()).as(second.stdout() + second.stderr()).isZero();
         assertThat(Files.isWritable(queue.resolve("waiting"))).isFalse();
+        assertThat(Files.isWritable(queue.resolve("running"))).isFalse();
+    }
+
+    /// A ticket running at close time keeps running/ writable (it must reach done/), but waiting/ is empty, so the only door in is locked at once:
+    /// a pre-S0A bb-build is refused while the host drains. Close again once running/ is empty and everything is locked.
+    @Test
+    void closingARootWithOnlyARunningTicket_locksWaitingAtOnce_andLocksRunningWhenItHasDrained() throws Exception {
+        assertNotRoot();
+        var tools = preS0aTools();
+        var co = checkout("runninginflight");
+
+        Files.writeString(queue.resolve("running/inflight"), "id=inflight\n");
+        var first = closeHost();
+
+        assertThat(first.rc()).as(first.stdout() + first.stderr()).isEqualTo(CLOSE_PENDING_RC);
+        assertThat(Files.isWritable(queue.resolve("waiting"))).as("nothing queued: the door in is locked").isFalse();
+        assertThat(Files.isWritable(queue.resolve("running"))).as("the running ticket still has to finish").isTrue();
+        var out = BbFixtures.run(List.of(tools.resolve("bb-build").toString(), co.toString(), "-B", "test"), env(Map.of()), null, null);
+        var landed = QUEUED.matcher(out.stdout());
+
+        if (landed.find()) {
+            tickets.add(landed.group(1));
+        }
+        assertThat(out.rc()).as("the pre-S0A bb-build is refused while the host drains\n" + out.stdout() + out.stderr()).isNotZero();
+        assertThat(files("waiting")).isEmpty();
+        Files.move(queue.resolve("running/inflight"), queue.resolve("done/inflight"));
+        var second = closeHost();
+
+        assertThat(second.rc()).as(second.stdout() + second.stderr()).isZero();
         assertThat(Files.isWritable(queue.resolve("running"))).isFalse();
     }
 }

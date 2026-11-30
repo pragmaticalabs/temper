@@ -69,7 +69,7 @@ TLOG=${BB_TEST_TICKET_LOG:-$HOME/work/bb-ticket-log.tsv}
 # closed root of their own. HOME is the account's own (ssh sets it); a caller that can set HOME can also replace the tools, which this check does not claim to stop.
 # Callers: bb-build and bb-hold, each right after `flock 8` and before anything is written to waiting/ (bb-build: before reap and before dedup can attach),
 # which are the only two sites that create a ticket; bb-build under BB_QUEUE=0 (no ticket, no lock, still a build). The caller exits 77 (EX_NOPERM, S0A amend-3): rc 3 keeps only its v1 meanings (a duplicate holder, a queued ticket), so a consumer tells "closed" by the rc alone.
-# Rollback is deleting the file; tickets already in waiting/ or running/ are untouched (the drain is how the host empties).
+# Rollback is closed_v2_reopen (below); tickets already in waiting/ or running/ are untouched (the drain is how the host empties).
 closed_v2() {
   local root
   for root in "$HOME/work/queue" "$Q"; do
@@ -80,9 +80,39 @@ closed_v2() {
   return 1
 }
 
-# closed_v2_close / closed_v2_reopen: the ONE operation that closes (and reopens) a host; the ITs and the hosts both call it (F3, CTO ruling 2026-11-30).
-closed_v2_close() { : > "$Q/CLOSED-V2"; }
-closed_v2_reopen() { rm -f "$Q/CLOSED-V2"; }
+# closed_v2_close / closed_v2_reopen: the ONE operation that closes (and reopens) a host; the ITs and the hosts both call it (F3, CTO ruling 2026-11-30):
+#   . ~/tools/bb-queue-lib.sh; closed_v2_close        # and closed_v2_reopen to undo it
+# THE ENFORCER IS THE QUEUE ROOT'S OWN MODE, not a check inside a tool: closing writes the marker and then `chmod a-w waiting running`, so the kernel refuses the
+# write of any ticket into either directory, whatever program, copy or name makes it (a pre-S0A bb-build or bb-hold, which know nothing of the marker, included:
+# their ticket write fails, bb-build exits 1, bb-hold ends rc 9 with its argv not run). The S0A tools still refuse first, with rc 77 and the text.
+# It is chmod and not removal on purpose: every source of the lib runs `mkdir -p waiting running done` (above), which would recreate a removed directory.
+# The lockdown takes the queue lock (every ticket write holds it). A mode cannot tell a new entry from a move: a ticket in flight needs its own directory writable
+# to move on (waiting -> running -> done). So waiting/ is locked as soon as it is EMPTY (the only door in: running/ is filled from it), running/ once both are
+# empty; while waiting/ holds a ticket, nothing at the root refuses a new one (named limit, F3). Any directory left open returns 75 (EX_TEMPFAIL; also when the
+# lock is busy): the marker is written, run it again.
+# Not covered: root (ignores modes), a caller that chmods the directories back, another queue root (BB_TEST_QUEUE_ROOT or HOME of a pre-S0A copy), and the
+# BB_QUEUE=0 / bb-build-direct path, which writes nothing under the queue root.
+closed_v2_close() {
+  [ -e "$Q/CLOSED-V2" ] || : > "$Q/CLOSED-V2" || return 1
+  (
+    flock -n 9 || { echo "closed_v2_close: marker written; the queue lock is busy, so waiting/ and running/ are not locked yet: run it again" >&2; exit 75; }
+    local w r
+    w=$(find "$Q/waiting" -mindepth 1 -print -quit); r=$(find "$Q/running" -mindepth 1 -print -quit)
+    [ -n "$w" ] || chmod a-w "$Q/waiting"            # nothing queued: no new entry can be told apart from a move, so lock the only door in
+    [ -n "$w$r" ] || chmod a-w "$Q/running"          # running/ is filled only from waiting/; locked once both are empty
+    if [ -n "$w$r" ]; then
+      echo "closed_v2_close: marker written; tickets in flight (waiting: ${w:-empty}, running: ${r:-empty}), so only an empty directory is locked: run it again when both are empty" >&2
+      exit 75
+    fi
+  ) 9>> "$Q/.lock"
+}
+# closed_v2_reopen: undo it under the same lock; the directories become writable BEFORE the marker goes, so no tool ever passes the check onto a locked directory.
+closed_v2_reopen() {
+  (
+    flock -w 30 9 || exit 1
+    chmod u+w "$Q/waiting" "$Q/running" && rm -f "$Q/CLOSED-V2"
+  ) 9>> "$Q/.lock"
+}
 
 field() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -1; }
 # RUN IDENTITY (#80). Two runs granted in the same second share a `date +%s` start, so .bb/start cannot say whose run a checkout holds; bb-build
