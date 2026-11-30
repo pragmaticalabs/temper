@@ -33,6 +33,13 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 ///
 /// I1 refuses at every enqueue, I2 the check is inert while the file is absent, I3 the file's removal alone restores enqueue.
 ///
+/// Fix round 1: the check reads the production root (`<home>/work/queue`) whatever `BB_TEST_QUEUE_ROOT` says, and the test root too; a directory named
+/// `CLOSED-V2` closes; a refused `BB_QUEUE=0` call leaves `<co>/.bb/ticket` alone. Probes: read only `$Q` in `closed_v2` -> the `*_productionRootClosed_*` rows
+/// red; read only the production root -> [#bbBuild_aClosedTestRoot_isRefused_whileTheProductionRootIsOpen] red; `-e` to `-f` ->
+/// [#aDirectoryNamedClosedV2_closesTheHost] red; the BB_QUEUE=0 check after `rm -f "$B/ticket"` ->
+/// [#queueOff_refusedOnAClosedHost_leavesTheCheckoutsTicketFileUntouched] red; the lock matcher on the inode alone ->
+/// [#aQueuedLockOnAnotherDeviceWithTheSameInode_isNotTheHoldersLock] red.
+///
 /// Probes: remove the call in bb-hold -> [#bbHold_onAClosedHost_isRefused_andLeavesTheQueueUntouched] and
 /// [#bbHold_closedWhileItWaitsForTheQueueLock_isRefused] red; remove it in bb-build -> every bb-build row of I1 red; move it after the ticket write
 /// -> [#bbBuild_onAClosedHost_isRefused_andLeavesTheQueueUntouched] red (a ticket appears); move it after dedup ->
@@ -229,11 +236,7 @@ class BbClosedV2IT {
                 held.add(id);
             }
         }
-        return lines.stream().anyMatch(line -> line.contains("->") && lockId(line) != null && held.stream().anyMatch(h -> inodeOf(h).equals(inodeOf(lockId(line)))));
-    }
-
-    private static String inodeOf(String id) {
-        return id.substring(id.lastIndexOf(':') + 1);
+        return lines.stream().anyMatch(line -> line.contains("->") && lockId(line) != null && held.contains(lockId(line)));
     }
 
     private static String lockId(String line) {
