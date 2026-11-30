@@ -824,6 +824,29 @@ class GrantWatcherTest {
             }
         }
 
+        /// The text is pinned against its source, not a copy: `closed_v2` of ops/bb/bb-queue-lib.sh (the one place that prints it; bb-hold passes
+        /// it on to `bbhold.err` unchanged) run on a root holding CLOSED-V2. Changing the message there, or the matcher here, turns this red.
+        @Test
+        void theRefusalTextTheLibPrints_isReportedAsAClosedHost_andIsNotRetried() throws Exception {
+            var root = Files.createDirectories(home.resolve("closedhome/work/queue"));
+
+            Files.writeString(root.resolve("CLOSED-V2"), "");
+            var builder = new ProcessBuilder("bash", "-c", ". \"$1\" && closed_v2", "closed_v2", Path.of("..", "ops", "bb", "bb-queue-lib.sh").toString());
+
+            builder.environment().put("HOME", home.resolve("closedhome").toString());
+            builder.environment().remove("BB_TEST_QUEUE_ROOT");
+            builder.redirectErrorStream(true);
+            var process = builder.start();
+            var printed = new String(process.getInputStream().readAllBytes());
+
+            assertThat(process.waitFor()).as(printed).isZero();
+            assertThat(printed).contains("closed for v2");
+            for (var rc : List.of(some(3), Option.<Integer> none())) {
+                assertThat(GrantWatcher.beforeGrant(rc, printed, false, true)).isEqualTo(GrantWatcher.BeforeGrant.failed(StartFailureKind.ERROR,
+                                                                                                                         GrantWatcher.CLOSED_HOST));
+            }
+        }
+
         @Test
         void aClosedHostRefusal_ofACancelledUnit_isCancelled_andADuplicateRefusalStillRetries() {
             assertThat(GrantWatcher.beforeGrant(some(3), CLOSED_REFUSAL, true, true)).isEqualTo(GrantWatcher.BeforeGrant.failed(StartFailureKind.CANCELLED,
