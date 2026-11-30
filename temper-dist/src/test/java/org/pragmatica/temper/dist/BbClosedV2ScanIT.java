@@ -136,7 +136,7 @@ class BbClosedV2ScanIT {
 
     @Test
     void aCheckCallNeutered_withOrTrue_isFound() throws Exception {
-        edit("bb-build", "closed_v2 && exit 77   # CLOSED-V2 (S0A): under the lock", "closed_v2 || true   # CLOSED-V2 (S0A): under the lock");
+        edit("bb-build", "closed_v2 && exit 77   # CLOSED-V2 (S0A", "closed_v2 || true   # CLOSED-V2 (S0A");
 
         assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-build") && p.contains("no closed_v2 call between the queue lock"));
     }
@@ -159,14 +159,14 @@ class BbClosedV2ScanIT {
     // ---- breaking input (c): a listed site whose check call was deleted --------------------------------------------------------
     @Test
     void theBbBuildSite_withItsCheckDeleted_isFound() throws Exception {
-        edit("bb-build", "closed_v2 && exit 77   # CLOSED-V2 (S0A): under the lock", "# CLOSED-V2 (S0A): under the lock");
+        edit("bb-build", "closed_v2 && exit 77   # CLOSED-V2 (S0A", "# CLOSED-V2 (S0A");
 
         assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-build") && p.contains("no closed_v2 call between the queue lock"));
     }
 
     @Test
     void theBbHoldSite_withItsCheckDeleted_isFound() throws Exception {
-        edit("bb-hold", "closed_v2 && finish 77   # CLOSED-V2 (S0A): under the lock", "# CLOSED-V2 (S0A): under the lock");
+        edit("bb-hold", "closed_v2 && finish 77   # CLOSED-V2 (S0A", "# CLOSED-V2 (S0A");
 
         assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-hold") && p.contains("no closed_v2 call between the queue lock"));
     }
