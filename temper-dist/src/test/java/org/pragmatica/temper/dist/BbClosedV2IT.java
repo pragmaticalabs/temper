@@ -519,7 +519,6 @@ class BbClosedV2IT {
             return altTree(alt);   // a ledger temp file vanished between the listing and its stat: look again
         }
     }
-    }
 
     @Test
     void bbBuild_productionRootClosed_isRefusedWhateverTheTestRootVariableSays() throws Exception {
