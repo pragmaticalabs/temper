@@ -62,14 +62,22 @@ TLOG=${BB_TEST_TICKET_LOG:-$HOME/work/bb-ticket-log.tsv}
 # LIB_READONLY: set by bb-queue itself for `offq` (what bb-tickets calls), a reader that must not create a queue directory.
 [ -n "${LIB_READONLY:-}" ] || mkdir -p "$Q/waiting" "$Q/running" "$Q/done"
 
-# CLOSED-V2 (temper v2 stage S0A, the v1 refusal line): a host whose queue root holds the file CLOSED-V2 (~/work/queue/CLOSED-V2) takes no v1 work.
-# closed_v2 returns 0 and prints the refusal on stderr when the file exists, 1 (silently) when it does not: inert while the file is absent. Callers:
-# bb-build and bb-hold, each right after `flock 8` and before anything is written to waiting/ (bb-build: before reap and before dedup can attach),
+# CLOSED-V2 (temper v2 stage S0A, the v1 refusal line): a host whose production queue root holds CLOSED-V2 (~/work/queue/CLOSED-V2) takes no v1 work.
+# closed_v2 returns 0 and prints the refusal on stderr when the file exists (of any type: a directory closes too), 1 (silently) when it does not: inert
+# while the file is absent. TWO roots are read, either one closes: the production root $HOME/work/queue, which no caller-set variable moves
+# (BB_TEST_QUEUE_ROOT=alt used to make the check read alt and let a closed host enqueue there, fix round 1 F4), and $Q, so the tests can still drive a
+# closed root of their own. HOME is the account's own (ssh sets it); a caller that can set HOME can also replace the tools, which this check does not claim to stop.
+# Callers: bb-build and bb-hold, each right after `flock 8` and before anything is written to waiting/ (bb-build: before reap and before dedup can attach),
 # which are the only two sites that create a ticket; bb-build under BB_QUEUE=0 (no ticket, no lock, still a build). The caller exits 3.
 # Rollback is deleting the file; tickets already in waiting/ or running/ are untouched (the drain is how the host empties).
 closed_v2() {
-  [ -e "$Q/CLOSED-V2" ] || return 1
-  echo "refusing: closed for v2: use temper ($Q/CLOSED-V2 exists; this host takes no v1 work, delete the file to reopen it)" >&2
+  local root
+  for root in "$HOME/work/queue" "$Q"; do
+    [ -e "$root/CLOSED-V2" ] || continue
+    echo "refusing: closed for v2: use temper ($root/CLOSED-V2 exists; this host takes no v1 work, delete the file to reopen it)" >&2
+    return 0
+  done
+  return 1
 }
 
 field() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -1; }

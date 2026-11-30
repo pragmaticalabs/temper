@@ -471,6 +471,9 @@ class BbClosedV2IT {
     private Path openAltRoot() throws IOException {
         var alt = Files.createDirectories(dir.resolve("alt"));
 
+        for (var sub : List.of("waiting", "running", "done")) {
+            Files.createDirectories(alt.resolve(sub));   // the lib creates them at every call: the tree must be complete before the first one
+        }
         Files.createFile(alt.resolve(".lock"));
 
         return alt;

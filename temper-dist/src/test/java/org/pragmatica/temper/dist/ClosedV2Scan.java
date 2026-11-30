@@ -20,6 +20,7 @@ import java.util.stream.Stream;
 /// - WRITE:  a redirect `>` or `cp`/`tee`/`touch`/`ln`/`install` whose target is a path through `waiting/` or `running/`, or a variable
 ///           assigned from such a path (directly or through other such variables, in the same file): an enqueue. It must have a `closed_v2`
 ///           call between the nearest `flock <fd>` before it and itself.
+/// - WRITE also covers `dd of=<target>` (fix round 1).
 /// - APPEND: `>>` to such a target: it extends a ticket that exists (guarded by `-f` or by construction) but creates one if it does not,
 ///           so its count per file is pinned too.
 /// - MOVE:   `mv` into such a target: an admitted ticket changing directory (waiting to running), never a new ticket.
@@ -27,13 +28,14 @@ import java.util.stream.Stream;
 ///           `closed_v2` call after the nearest block boundary (`if`/`elif`/`else`/`then`/`fi`/`case`/`esac`/`done`) before it.
 /// - MAVEN:  a line in `ops/bb` that runs maven. These are the job of a ticket already granted (bb-build's job subshell and the helpers it
 ///           calls), so they are pinned, not guarded: a new one is a new path to v1 work and must be put on the list on purpose.
-/// Java: a `temper-*` main source that names `bb-build-direct`, or that mentions a `waiting`/`running` path next to a file-write call.
+/// Java: a `temper-*` main source that names `bb-build-direct`, or that mentions a `waiting`/`running` path next to a file-write call or a
+/// process launch (`ProcessBuilder`, `Runtime.exec`; fix round 1) in the same file.
 ///
 /// Limits, on purpose (see the facts file): it reads text, not behaviour. It cannot see a write whose path is built from a command
 /// substitution (`$(...)`), from a directory variable that is not assigned a literal `waiting`/`running` path in the same file, from a
 /// loop over directory names (`for d in waiting running; ... > "$Q/$d/$ID"`), from `eval`, or from a file that this scan does not read
 /// (anything outside `ops/` and `temper-*/src/main`, or the host-only `~/tools/bb-build-direct`). It cannot tell a `closed_v2` call that works
-/// from one that is neutered (`closed_v2 || true`), and `closed_v2` placed after dedup but before the write satisfies its ordering rule
+/// from one that is neutered by anything but `|| true` / `|| :` on its own line (a dead branch, a `closed_v2` in a comment-in-code), and `closed_v2` placed after dedup but before the write satisfies its ordering rule
 /// (the behaviour rows of BbClosedV2IT cover that).
 final class ClosedV2Scan {
     enum Kind { WRITE, APPEND, MOVE, DIRECT, MAVEN }
@@ -71,6 +73,9 @@ final class ClosedV2Scan {
     private static final Pattern ASSIGN = Pattern.compile("(?:^|[;{(&|\\s])(?:local\\s+|export\\s+)?([A-Za-z_]\\w*)\\s*=\\s*((?:\"[^\"]*\"|'[^']*'|\\S)*)");
     private static final Pattern REDIRECT = Pattern.compile("(?<![<>&|\\d])\\d*(>>?)(?![>&(])\\s*(\"[^\"]*\"|'[^']*'|[^\\s;|&)]+)");
     private static final Pattern COMMAND = Pattern.compile("\\b(mv|cp|ln|touch|tee|install)\\b([^;|&\\n]*)");
+    private static final Pattern DD = Pattern.compile("\\bdd\\b[^;|&\\n]*?\\bof=(\"[^\"]*\"|'[^']*'|[^\\s;|&)]+)");
+    private static final Pattern NEUTERED = Pattern.compile("closed_v2\\b[^#]*\\|\\|\\s*(?:true\\b|:(?:\\s|;|$))");
+    private static final Pattern PROCESS_LAUNCH = Pattern.compile("ProcessBuilder|Runtime\\.getRuntime\\(\\)\\.exec");
     private static final Pattern PY_WRITE = Pattern.compile("open\\([^)]*,\\s*['\"][wax]|\\.write_text\\(|os\\.(rename|replace|symlink)\\(|shutil\\.(copy|move)");
     private static final Pattern FLOCK = Pattern.compile("\\bflock\\s+\\d+\\b");
     private static final Pattern BOUNDARY = Pattern.compile("^\\s*(if|elif|else|then|fi|case|esac|done)\\b");
@@ -160,7 +165,7 @@ final class ClosedV2Scan {
     }
 
     private static boolean callOfCheck(String line) {
-        return !comment(line) && line.contains("closed_v2") && !line.matches(".*closed_v2\\s*\\(\\).*");
+        return !comment(line) && line.contains("closed_v2") && !line.matches(".*closed_v2\\s*\\(\\).*") && !NEUTERED.matcher(line).find();
     }
 
     private static void scanScript(Path root, Path file, List<Site> sites, List<String> problems) throws IOException {
@@ -204,6 +209,16 @@ final class ClosedV2Scan {
                     if (!mv) {
                         guardedByLock(lines, i, site, problems);
                     }
+                }
+            }
+            var dd = DD.matcher(line);
+
+            while (dd.find()) {
+                if (reachesQueue(dd.group(1), tainted)) {
+                    var site = new Site(rel, at, Kind.WRITE, "dd of=" + dd.group(1));
+
+                    sites.add(site);
+                    guardedByLock(lines, i, site, problems);
                 }
             }
             if (PY_WRITE.matcher(line).find() && reachesQueue(line, tainted)) {
@@ -304,8 +319,8 @@ final class ClosedV2Scan {
         if (text.contains("bb-build-direct")) {
             problems.add(rel + ": names bb-build-direct (a launch of v1 work outside the queue; not on the list)");
         }
-        if (Pattern.compile("[\"/](waiting|running)[\"/]").matcher(text).find() && JAVA_WRITE.matcher(text).find()) {
-            problems.add(rel + ": names a waiting/running path and calls a file-write API (a possible ticket write; not on the list)");
+        if (Pattern.compile("[\"/](waiting|running)[\"/]").matcher(text).find() && (JAVA_WRITE.matcher(text).find() || PROCESS_LAUNCH.matcher(text).find())) {
+            problems.add(rel + ": names a waiting/running path and calls a file-write API or launches a process (a possible ticket write; not on the list)");
         }
     }
 
