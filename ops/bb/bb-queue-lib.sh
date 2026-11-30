@@ -95,7 +95,7 @@ closed_v2() {
 closed_v2_close() {
   [ -e "$Q/CLOSED-V2" ] || : > "$Q/CLOSED-V2" || return 1
   (
-    flock -n 9 || { echo "closed_v2_close: marker written; the queue lock is busy, so waiting/ and running/ are not locked yet: run it again" >&2; exit 75; }
+    flock -w "${CLOSED_V2_LOCK_WAIT:-5}" 9 || { echo "closed_v2_close: marker written; the queue lock is busy, so waiting/ and running/ are not locked yet: run it again" >&2; exit 75; }
     local w r
     w=$(find "$Q/waiting" -mindepth 1 -print -quit); r=$(find "$Q/running" -mindepth 1 -print -quit)
     [ -n "$w" ] || chmod a-w "$Q/waiting"            # nothing queued: no new entry can be told apart from a move, so lock the only door in

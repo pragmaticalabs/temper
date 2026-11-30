@@ -161,7 +161,11 @@ class BbClosedV2IT {
     private BbFixtures.Outcome hostOp(String function, Map<String, String> extra) throws Exception {
         var lib = BbFixtures.OPS_BB.resolve("bb-queue-lib.sh");
 
-        return BbFixtures.run(List.of("bash", "-c", ". '" + lib + "'; " + function), env(extra), null, null);
+        var all = new HashMap<>(extra);
+
+        all.putIfAbsent("CLOSED_V2_LOCK_WAIT", "1");   // a polling waiter takes the lock for a moment: wait for it, but not 5 s per call
+
+        return BbFixtures.run(List.of("bash", "-c", ". '" + lib + "'; " + function), env(all), null, null);
     }
 
     private BbFixtures.Outcome closeHost() throws Exception {
@@ -188,6 +192,7 @@ class BbClosedV2IT {
         try (Stream<Path> all = Files.walk(queue)) {
             return all.map(p -> queue.relativize(p).toString())
                       .filter(name -> !name.equals("CLOSED-V2"))
+                      .filter(name -> !name.startsWith("launches"))   // the ledger: a pre-S0A bb-build's reap rewrites it in the root before its ticket write fails; not a ticket
                       .sorted()
                       .toList();
         }
@@ -838,7 +843,10 @@ class BbClosedV2IT {
         }
         assertThat(out.rc()).as("the pre-S0A bb-build is refused while the host drains\n" + out.stdout() + out.stderr()).isNotZero();
         assertThat(files("waiting")).isEmpty();
-        Files.move(queue.resolve("running/inflight"), queue.resolve("done/inflight"));
+        if (Files.exists(queue.resolve("running/inflight"))) {   // the pre-S0A bb-build's reap may already have moved the orphan on: either way it must reach done/
+            Files.move(queue.resolve("running/inflight"), queue.resolve("done/inflight"));
+        }
+        assertThat(queue.resolve("done/inflight")).as("the running ticket reached done/ through the still-writable running/").exists();
         var second = closeHost();
 
         assertThat(second.rc()).as(second.stdout() + second.stderr()).isZero();
