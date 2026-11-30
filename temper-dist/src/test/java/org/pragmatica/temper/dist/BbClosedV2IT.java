@@ -52,6 +52,8 @@ class BbClosedV2IT {
     private static final String TEXT = "closed for v2: use temper";
     /// amend-3: the closed-host refusal is EX_NOPERM at every site (bb-build enqueue, bb-hold, BB_QUEUE=0); 3 stays the v1 duplicate/queued code.
     private static final int CLOSED_RC = 77;
+    /// closed_v2_close: marker written, lockdown of waiting/ and running/ still pending (tickets in flight, or the queue lock busy); run it again.
+    private static final int CLOSE_PENDING_RC = 75;
     private static final Pattern QUEUED = Pattern.compile("queued ticket=(\\S+)");
     private static final String OWNER = "s0a";
 
@@ -76,6 +78,9 @@ class BbClosedV2IT {
 
     @AfterEach
     void cleanUp() throws Exception {
+        for (var sub : List.of("waiting", "running")) {   // a closed root is read-only: let the temp dir be deleted
+            queue.resolve(sub).toFile().setWritable(true);
+        }
         processes.forEach(BbClosedV2IT::destroyTree);
         for (var id : tickets) {
             BbFixtures.kill(BbFixtures.waiters(id));
@@ -152,12 +157,30 @@ class BbClosedV2IT {
         return BbFixtures.run(holdCommand(name, ran), env(extra), null, null);
     }
 
-    private void close() throws IOException {
-        Files.writeString(queue.resolve("CLOSED-V2"), "");
+    /// The host operation itself (bb-queue-lib.sh `closed_v2_close` / `closed_v2_reopen`), sourced as a host's shell would: the ITs never hand-write the marker.
+    private BbFixtures.Outcome hostOp(String function, Map<String, String> extra) throws Exception {
+        var lib = BbFixtures.OPS_BB.resolve("bb-queue-lib.sh");
+
+        return BbFixtures.run(List.of("bash", "-c", ". '" + lib + "'; " + function), env(extra), null, null);
     }
 
-    private void open() throws IOException {
-        Files.delete(queue.resolve("CLOSED-V2"));
+    private BbFixtures.Outcome closeHost() throws Exception {
+        return hostOp("closed_v2_close", Map.of());
+    }
+
+    /// Close a host that may be mid-race or have tickets in flight: the marker is written whatever the lockdown could do (rc 0, or 75 = lockdown pending).
+    private void close() throws Exception {
+        var out = closeHost();
+
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isIn(0, CLOSE_PENDING_RC);
+        assertThat(queue.resolve("CLOSED-V2")).exists();
+    }
+
+    private void open() throws Exception {
+        var out = hostOp("closed_v2_reopen", Map.of());
+
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isZero();
+        assertThat(queue.resolve("CLOSED-V2")).doesNotExist();
     }
 
     /// Every path under the queue root but the marker itself: the refusal leaves exactly this set.
@@ -642,5 +665,146 @@ class BbClosedV2IT {
 
         assertThat(out.stderr()).doesNotContain(TEXT).contains("granted ");
         assertThat(ran).exists();
+    }
+
+    // ---- F3: the queue root itself refuses the write, whatever program, copy or name makes it ----------------------------------------
+    /// The pre-S0A bb-build, bb-queue-lib.sh and bb-hold (S0A's BB_*_PRES0A pins; their md5 is asserted against the pin in install-bb-fields.sh), copied under the
+    /// names the host uses: bb-build must be NAMED bb-build (its waiter is found by `pgrep -f "bb-build __run"`), bb-hold likewise.
+    private Path preS0aTools() throws Exception {
+        var tools = Files.createDirectories(dir.resolve("pres0a-tools"));
+        var pins = Files.readString(BbFixtures.OPS_BB.resolve("install-bb-fields.sh"));
+
+        for (var file : List.of(List.of("bb-build", "BB_BUILD_PRES0A"), List.of("bb-queue-lib.sh", "BB_LIB_PRES0A"), List.of("bb-hold", "BB_HOLD_PRES0A"))) {
+            var matcher = Pattern.compile("readonly " + file.get(1) + "=([0-9a-f]{32})").matcher(pins);
+
+            assertThat(matcher.find()).as(file.get(1) + " is pinned").isTrue();
+            try (var in = BbClosedV2IT.class.getResourceAsStream("/bb/" + file.get(0) + ".pres0a.prev")) {
+                assertThat(in).as("resource " + file.get(0)).isNotNull();
+                var copy = tools.resolve(file.get(0));
+
+                Files.write(copy, in.readAllBytes());
+                assertThat(BbFixtures.md5(copy)).as(file.get(0) + " is the pre-S0A file").isEqualTo(matcher.group(1));
+                Files.setPosixFilePermissions(copy, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+            }
+        }
+
+        return tools;
+    }
+
+    private Map<String, String> runningEnv(Path ranMarker) throws IOException {
+        var mvn = BbFixtures.executable(dir.resolve("stub/mvn-marks"), "#!/bin/sh\ntouch '" + ranMarker + "'\n");
+
+        return Map.of("BB_TEST_MVN", mvn.toString(), "BB_MAX_REACTORS", "3");
+    }
+
+    private void assertNotRoot() throws Exception {
+        assertThat(BbFixtures.run(List.of("id", "-u"), Map.of(), null, null).stdout().trim())
+            .as("a root user ignores directory modes: this row would prove nothing").isNotEqualTo("0");
+    }
+
+    @Test
+    void preS0aBbBuild_underTheNameBbBuild_onAClosedRoot_isRefused_andNothingLandsInTheQueue() throws Exception {
+        assertNotRoot();
+        var tools = preS0aTools();
+        var co = checkout("oldbuild");
+        var ran = dir.resolve("old-build-ran");
+
+        var closing = closeHost();
+
+        assertThat(closing.rc()).as(closing.stderr()).isZero();
+        var before = snapshot();
+        var out = BbFixtures.run(List.of(tools.resolve("bb-build").toString(), co.toString(), "-B", "test"), env(runningEnv(ran)), null, null);
+
+        var landed = QUEUED.matcher(out.stdout());
+
+        if (landed.find()) {
+            tickets.add(landed.group(1));   // the red run: its waiter is cleaned up with the test
+        }
+        assertThat(out.rc()).as("the pre-S0A bb-build must not succeed\n" + out.stdout() + out.stderr()).isNotZero();
+        assertThat(out.stdout()).doesNotContain("queued ticket");
+        assertThat(files("waiting")).as("no ticket landed in waiting/").isEmpty();
+        assertThat(files("running")).isEmpty();
+        assertThat(snapshot()).as("the queue tree is as it was").isEqualTo(before);
+        assertThat(ran).as("maven never ran").doesNotExist();
+    }
+
+    @Test
+    void preS0aBbHold_onAClosedRoot_isRefused_andItsArgvDoesNotRun() throws Exception {
+        assertNotRoot();
+        var tools = preS0aTools();
+        var ran = dir.resolve("old-hold-ran");
+
+        var closing = closeHost();
+
+        assertThat(closing.rc()).as(closing.stderr()).isZero();
+        var before = snapshot();
+        var out = BbFixtures.run(List.of(tools.resolve("bb-hold").toString(), OWNER, "1", "--container", "oldhold", "--", "touch", ran.toString()),
+                                 env(Map.of()),
+                                 null,
+                                 null);
+
+        assertThat(out.rc()).as("the pre-S0A bb-hold must not be granted\n" + out.stdout() + out.stderr()).isNotZero();
+        assertThat(out.stderr()).doesNotContain("granted ");
+        assertThat(ran).as("the held argv never ran").doesNotExist();
+        assertThat(files("waiting")).isEmpty();
+        assertThat(files("running")).isEmpty();
+        assertThat(snapshot()).isEqualTo(before);
+    }
+
+    /// Any program: a plain shell write into either directory fails on a closed root (the enforcer is the root's own mode, not a check in a tool).
+    @Test
+    void aClosedRoot_refusesAnyWriteIntoWaitingAndRunning_whateverTheProgram() throws Exception {
+        assertNotRoot();
+        var closing = closeHost();
+
+        assertThat(closing.rc()).as(closing.stderr()).isZero();
+        for (var sub : List.of("waiting", "running")) {
+            var write = BbFixtures.run(List.of("sh", "-c", "echo x > '" + queue.resolve(sub).resolve("planted") + "'"), Map.of(), null, null);
+
+            assertThat(write.rc()).as("a write into " + sub + "/ on a closed root: " + write.stderr()).isNotZero();
+            assertThat(files(sub)).isEmpty();
+        }
+    }
+
+    /// Reopening undoes exactly this: a pre-S0A copy, which knows nothing of the marker, queues again.
+    @Test
+    void reopening_letsAPreS0aBbBuildQueueAgain() throws Exception {
+        assertNotRoot();
+        var tools = preS0aTools();
+        var co = checkout("oldreopen");
+
+        close();
+        open();
+        var out = BbFixtures.run(List.of(tools.resolve("bb-build").toString(), co.toString(), "-B", "test"), env(Map.of()), null, null);
+        var matcher = QUEUED.matcher(out.stdout());
+
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isZero();
+        assertThat(matcher.find()).as(out.stdout()).isTrue();
+        tickets.add(matcher.group(1));
+        assertThat(files("waiting")).hasSize(1);
+    }
+
+    /// Tickets in flight need both directories to move on (waiting -> running -> done): closing such a root writes the marker only, says so (rc 75),
+    /// and the ticket still moves; closing again once it is empty locks the root.
+    @Test
+    void closingARootWithATicketInFlight_writesTheMarkerOnly_andLocksOnceTheRootIsEmpty() throws Exception {
+        assertNotRoot();
+        var co = checkout("inflight");
+        var queued = build(Map.of(), co, "-B", "test");
+
+        assertThat(queued.rc()).as(queued.stderr()).isZero();
+        var ticket = files("waiting").get(0);
+        var first = closeHost();
+
+        assertThat(first.rc()).as(first.stdout() + first.stderr()).isEqualTo(CLOSE_PENDING_RC);
+        assertThat(queue.resolve("CLOSED-V2")).exists();
+        assertThat(Files.isWritable(queue.resolve("waiting"))).as("the drain still needs waiting/ writable").isTrue();
+        assertThat(BbFixtures.run(List.of("mv", queue.resolve("waiting").resolve(ticket).toString(), queue.resolve("done").resolve(ticket).toString()), Map.of(), null, null).rc())
+            .as("the in-flight ticket moves on").isZero();
+        var second = closeHost();
+
+        assertThat(second.rc()).as(second.stdout() + second.stderr()).isZero();
+        assertThat(Files.isWritable(queue.resolve("waiting"))).isFalse();
+        assertThat(Files.isWritable(queue.resolve("running"))).isFalse();
     }
 }

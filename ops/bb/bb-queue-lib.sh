@@ -80,6 +80,10 @@ closed_v2() {
   return 1
 }
 
+# closed_v2_close / closed_v2_reopen: the ONE operation that closes (and reopens) a host; the ITs and the hosts both call it (F3, CTO ruling 2026-11-30).
+closed_v2_close() { : > "$Q/CLOSED-V2"; }
+closed_v2_reopen() { rm -f "$Q/CLOSED-V2"; }
+
 field() { sed -n "s/^$2=//p" "$1" 2>/dev/null | tail -1; }
 # RUN IDENTITY (#80). Two runs granted in the same second share a `date +%s` start, so .bb/start cannot say whose run a checkout holds; bb-build
 # writes the granted ticket's id to <co>/.bb/ticket (cleared at enqueue and by never_started). These two functions are the ONLY readers of it.
