@@ -44,6 +44,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// |---|---|
 /// | `granted <t>` seen | `bbhold.ticket`, then `start` = now (the timeout counts from the grant, not the enqueue); resolve the container by name; once it exists: `container`, held for the `HoldMonitor`, a late cancel honoured, timer and exit watcher armed, unsolicited `UnitStarted` |
 /// | granted, no container after `containerWait`, holder dead | `ERROR(port-group: docker run failed …)` with the rc and the `bbhold.err` tail |
+/// | dead before the grant, rc 77 (EX_NOPERM: the host is closed to v1 work, S0A amend-3), or no rc and `closed for v2` in `bbhold.err` | `ERROR(port-group: bb-hold refused: host closed for v2 (rc 77))`, never retried |
 /// | dead before the grant, rc 3 (a duplicate holder) | one more enqueue after `duplicateRetry`; a second rc 3 is `ERROR` |
 /// | rc 2 | `ERROR(port-group: bb-hold refused (rc 2))` |
 /// | rc 143 or 9 and the unit in the cancelled set | `CANCELLED` |
@@ -536,6 +537,7 @@ public record GrantWatcher(UnitFiles files,
 
     // ---- classification before the grant (pure) -----------------------------------------------------------
     static final String DUPLICATE = "port-group: bb-hold refused a duplicate holder (rc 3)";
+    static final String CLOSED_HOST = "port-group: bb-hold refused: host closed for v2 (rc 77)";
     static final String REFUSED = "port-group: bb-hold refused (rc 2)";
     static final String SIGNALLED = "port-group: bb-hold signalled";
     static final String LEFT_QUEUE = "port-group: ticket left the queue (rc 9)";
@@ -548,6 +550,7 @@ public record GrantWatcher(UnitFiles files,
     static BeforeGrant beforeGrant(Option<Integer> rc, String errText, boolean cancelled, boolean canRetry) {
         return switch (rc.map(HoldExit::ofRc)
                          .or(() -> HoldExit.ofText(errText))) {
+            case CLOSED -> cancelledOr(cancelled, CLOSED_HOST);
             case DUPLICATE -> duplicate(cancelled, canRetry);
             case REFUSED -> BeforeGrant.failed(StartFailureKind.ERROR, REFUSED);
             case SIGNALLED -> cancelledOr(cancelled, SIGNALLED);
@@ -572,6 +575,7 @@ public record GrantWatcher(UnitFiles files,
 
     /// bb-hold's exits before a grant, by rc or by the stderr line it prints for each.
     enum HoldExit {
+        CLOSED,
         REFUSED,
         DUPLICATE,
         LEFT_QUEUE,
@@ -579,6 +583,7 @@ public record GrantWatcher(UnitFiles files,
         OTHER;
         static HoldExit ofRc(int rc) {
             return switch (rc) {
+                case 77 -> CLOSED;
                 case 2 -> REFUSED;
                 case 3 -> DUPLICATE;
                 case 9 -> LEFT_QUEUE;
@@ -586,6 +591,7 @@ public record GrantWatcher(UnitFiles files,
                 default -> OTHER;
             };
         }
+        private static final String CLOSED_TEXT = "refusing: closed for v2";
         /// The first marker `bbhold.err` contains, in this order (the duplicate refusal is also a `refusing:` line).
         static HoldExit ofText(String errText) {
             return Option.from(TEXT_MARKERS.stream()
@@ -593,7 +599,8 @@ public record GrantWatcher(UnitFiles files,
                                            .map(TextMarker::exit)
                                            .findFirst()).or(OTHER);
         }
-        private static final List<TextMarker> TEXT_MARKERS = List.of(TextMarker.textMarker("refusing: another bb-hold holds",
+        private static final List<TextMarker> TEXT_MARKERS = List.of(TextMarker.textMarker(CLOSED_TEXT, CLOSED),
+                                                                     TextMarker.textMarker("refusing: another bb-hold holds",
                                                                                            DUPLICATE),
                                                                      TextMarker.textMarker("refusing:", REFUSED),
                                                                      TextMarker.textMarker("left the queue while waiting",

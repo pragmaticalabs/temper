@@ -95,6 +95,7 @@ trap on_signal TERM INT HUP
 trap '' PIPE   # a dropped ssh pipe on stderr must not kill the holder mid-hold; writes just fail
 
 flock 8
+closed_v2 && finish 77   # CLOSED-V2 (S0A; 77 = EX_NOPERM, amend-3): under the lock, before the ticket write; finish records state exited rc 77, drops pid and exits (fd 8 closes with the process)
 reap >/dev/null   # its stdout is the launch count, for pick only (#90)
 { printf 'id=%s\nowner=%s\nco=%s\nsha=%s\nkey=%s\ncap=%s\nlimit=%s\ncreated=%s\n' "$ID" "$OWNER" "$D" "" "" "$CAP" 0 "$(date +%s%N)"
   printf 'group=1\ngroup_reason=bb-hold: container %s holds the port group\n' "$NAME"

@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -24,6 +25,7 @@ import org.pragmatica.temper.domain.model.UnitRef;
 import org.pragmatica.temper.protocol.exec.Completed;
 import org.pragmatica.temper.protocol.message.Message;
 import org.pragmatica.temper.protocol.message.StartFailureKind;
+import org.pragmatica.temper.testsupport.HermeticProcess;
 import org.pragmatica.temper.worker.FakeRunner;
 import org.pragmatica.temper.worker.Fixtures;
 import org.pragmatica.temper.worker.WorkerError;
@@ -803,6 +805,58 @@ class GrantWatcherTest {
                                                                                                                     GrantWatcher.CANCELLED));
             assertThat(GrantWatcher.beforeGrant(some(1), "", false, false)).isEqualTo(GrantWatcher.BeforeGrant.failed(StartFailureKind.ERROR,
                                                                                                                       GrantWatcher.EXITED + " (rc 1)"));
+        }
+
+        /// S0A amend-3 (rc 77): bb-hold's refusal on a closed host exits 77 (EX_NOPERM); rc 3 keeps only the v1 meanings (a duplicate holder).
+        /// A closed host is reported as one, never retried, and never as a duplicate holder or "refused (rc 2)"; when the rc is unknown (a
+        /// reattach after a restart) the refusal text `closed for v2` decides.
+        private static final String CLOSED_REFUSAL = "refusing: closed for v2: use temper (/home/b/work/queue/CLOSED-V2 exists; this host takes no v1 work, delete the file to reopen it)";
+
+        @Test
+        void aClosedHostRefusal_isReportedAsAClosedHost_andIsNotRetried() {
+            var retryLeft = GrantWatcher.beforeGrant(some(77), CLOSED_REFUSAL, false, true);
+            var noRetryLeft = GrantWatcher.beforeGrant(some(77), CLOSED_REFUSAL, false, false);
+            var rcOnly = GrantWatcher.beforeGrant(some(77), "", false, true);
+            var rcUnknown = GrantWatcher.beforeGrant(none(), CLOSED_REFUSAL, false, true);
+
+            for (var verdict : List.of(retryLeft, noRetryLeft, rcOnly, rcUnknown)) {
+                assertThat(verdict).isInstanceOf(GrantWatcher.BeforeGrant.Failed.class);
+                var failed = (GrantWatcher.BeforeGrant.Failed) verdict;
+
+                assertThat(failed.kind()).isEqualTo(StartFailureKind.ERROR);
+                assertThat(failed.reason()).contains("closed for v2").contains("(rc 77)").doesNotContain("duplicate").doesNotContain("(rc 2)");
+            }
+        }
+
+        /// The text is pinned against its source, not a copy: `closed_v2` of ops/bb/bb-queue-lib.sh (the one place that prints it; bb-hold passes
+        /// it on to `bbhold.err` unchanged) run on a root holding CLOSED-V2. With the rc unknown only the text can say "closed", so changing the
+        /// message there, or the matcher here, turns this red. (The rc 77 of the three sites is pinned in BbClosedV2IT.)
+        @Test
+        void theRefusalTextTheLibPrints_isReportedAsAClosedHost_andIsNotRetried() throws Exception {
+            var root = Files.createDirectories(home.resolve("closedhome/work/queue"));
+
+            Files.writeString(root.resolve("CLOSED-V2"), "");
+            // HermeticProcess strips BB_* (so BB_TEST_QUEUE_ROOT is unset) and adds only HOME.
+            var builder = HermeticProcess.builder(List.of("bash", "-c", ". \"$1\" && closed_v2", "closed_v2", Path.of("..", "ops", "bb", "bb-queue-lib.sh").toString()),
+                                                  Map.of("HOME", home.resolve("closedhome").toString()));
+
+            builder.redirectErrorStream(true);
+            var process = builder.start();
+            var printed = new String(process.getInputStream().readAllBytes());
+
+            assertThat(process.waitFor()).as(printed).isZero();
+            assertThat(printed).contains("closed for v2");
+            assertThat(GrantWatcher.beforeGrant(none(), printed, false, true)).isEqualTo(GrantWatcher.BeforeGrant.failed(StartFailureKind.ERROR,
+                                                                                                                         GrantWatcher.CLOSED_HOST));
+        }
+
+        @Test
+        void aClosedHostRefusal_ofACancelledUnit_isCancelled_andADuplicateRefusalStillRetries() {
+            assertThat(GrantWatcher.beforeGrant(some(77), CLOSED_REFUSAL, true, true)).isEqualTo(GrantWatcher.BeforeGrant.failed(StartFailureKind.CANCELLED,
+                                                                                                                                 GrantWatcher.CANCELLED));
+            assertThat(GrantWatcher.beforeGrant(some(3), "refusing: another bb-hold holds /x", false, true)).isEqualTo(GrantWatcher.BeforeGrant.retry());
+            assertThat(GrantWatcher.beforeGrant(some(3), "refusing: another bb-hold holds /x", false, false)).isEqualTo(GrantWatcher.BeforeGrant.failed(StartFailureKind.ERROR,
+                                                                                                                                                         GrantWatcher.DUPLICATE));
         }
     }
 }
