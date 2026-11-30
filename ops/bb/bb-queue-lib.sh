@@ -104,11 +104,8 @@ closed_v2_close() {
   (
     flock -w "${CLOSED_V2_LOCK_WAIT:-5}" 9 || { echo "closed_v2_close: marker written; the queue lock is busy, so waiting/ and running/ are not locked yet: run it again" >&2; exit 75; }
     local d w r bad
-    for d in waiting running; do
-      [ -d "$Q/$d" ] || { echo "closed_v2_close: marker written; $Q/$d does not exist, so it is not locked (rc 76)" >&2; exit 76; }
-    done
     if [ ! -e "$Q/CLOSED-V2.modes" ]; then          # the original modes, once: a later close finds the directories already (half) locked
-      for d in waiting running; do echo "$d $(stat -c %a "$Q/$d")"; done > "$Q/CLOSED-V2.modes.tmp" && mv "$Q/CLOSED-V2.modes.tmp" "$Q/CLOSED-V2.modes" \
+      for d in waiting running; do if [ -d "$Q/$d" ]; then echo "$d $(stat -c %a "$Q/$d")"; fi; done > "$Q/CLOSED-V2.modes.tmp" && mv "$Q/CLOSED-V2.modes.tmp" "$Q/CLOSED-V2.modes" \
         || { echo "closed_v2_close: marker written; the original modes could not be recorded in $Q/CLOSED-V2.modes, so nothing is locked (rc 76)" >&2; exit 76; }
     fi
     w=$(find "$Q/waiting" -mindepth 1 -print -quit); r=$(find "$Q/running" -mindepth 1 -print -quit)

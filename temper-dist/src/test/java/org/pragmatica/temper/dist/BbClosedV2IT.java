@@ -193,7 +193,7 @@ class BbClosedV2IT {
     private List<String> snapshot() throws IOException {
         try (Stream<Path> all = Files.walk(queue)) {
             return all.map(p -> queue.relativize(p).toString())
-                      .filter(name -> !name.equals("CLOSED-V2"))
+                      .filter(name -> !name.startsWith("CLOSED-V2"))   // the marker and its mode record: the close itself
                       .filter(name -> !name.startsWith("launches"))   // the ledger: a pre-S0A bb-build's reap rewrites it in the root before its ticket write fails; not a ticket
                       .sorted()
                       .toList();
@@ -972,6 +972,7 @@ class BbClosedV2IT {
     void closeThenReopen_givesAnAlreadyReadOnlyDirectoryBackReadOnly() throws Exception {
         assertNotRoot();
         setMode("waiting", "r-xr-xr-x");
+        setMode("running", "rwxr-xr-x");   // not the host umask's choice
         assertThat(closeHost().rc()).isZero();
         open();
         assertThat(mode("waiting")).isEqualTo("r-xr-xr-x");
