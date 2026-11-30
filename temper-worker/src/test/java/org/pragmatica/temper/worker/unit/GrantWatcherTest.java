@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -24,6 +25,7 @@ import org.pragmatica.temper.domain.model.UnitRef;
 import org.pragmatica.temper.protocol.exec.Completed;
 import org.pragmatica.temper.protocol.message.Message;
 import org.pragmatica.temper.protocol.message.StartFailureKind;
+import org.pragmatica.temper.testsupport.HermeticProcess;
 import org.pragmatica.temper.worker.FakeRunner;
 import org.pragmatica.temper.worker.Fixtures;
 import org.pragmatica.temper.worker.WorkerError;
@@ -831,10 +833,10 @@ class GrantWatcherTest {
             var root = Files.createDirectories(home.resolve("closedhome/work/queue"));
 
             Files.writeString(root.resolve("CLOSED-V2"), "");
-            var builder = new ProcessBuilder("bash", "-c", ". \"$1\" && closed_v2", "closed_v2", Path.of("..", "ops", "bb", "bb-queue-lib.sh").toString());
+            // HermeticProcess strips BB_* (so BB_TEST_QUEUE_ROOT is unset) and adds only HOME.
+            var builder = HermeticProcess.builder(List.of("bash", "-c", ". \"$1\" && closed_v2", "closed_v2", Path.of("..", "ops", "bb", "bb-queue-lib.sh").toString()),
+                                                  Map.of("HOME", home.resolve("closedhome").toString()));
 
-            builder.environment().put("HOME", home.resolve("closedhome").toString());
-            builder.environment().remove("BB_TEST_QUEUE_ROOT");
             builder.redirectErrorStream(true);
             var process = builder.start();
             var printed = new String(process.getInputStream().readAllBytes());
