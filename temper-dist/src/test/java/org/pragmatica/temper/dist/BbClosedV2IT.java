@@ -54,6 +54,8 @@ class BbClosedV2IT {
     private static final int CLOSED_RC = 77;
     /// closed_v2_close: marker written, lockdown of waiting/ and running/ still pending (tickets in flight, or the queue lock busy); run it again.
     private static final int CLOSE_PENDING_RC = 75;
+    /// closed_v2_close: the lockdown ran but the read-back of waiting/ and running/ still shows a write bit; rc 0 means locked, so this is never 0 (L1, CTO ruling 2026-11-30).
+    private static final int CLOSE_UNVERIFIED_RC = 76;
     private static final Pattern QUEUED = Pattern.compile("queued ticket=(\\S+)");
     private static final String OWNER = "s0a";
 
@@ -867,5 +869,67 @@ class BbClosedV2IT {
         destroyTree(holder);
         assertThat(closeHost().rc()).as("once the lock is free it completes").isZero();
         assertThat(Files.isWritable(queue.resolve("waiting"))).isFalse();
+    }
+
+    /// A `chmod` earlier on the PATH than the real one: the breaking inputs of the read-back (it fails, it silently does nothing, or the directory is made writable
+    /// again right after it), without needing a filesystem that misbehaves.
+    private BbFixtures.Outcome closeWithChmod(String body) throws Exception {
+        var shims = Files.createDirectories(dir.resolve("chmod-shim"));
+
+        BbFixtures.executable(shims.resolve("chmod"), "#!/bin/sh\n" + body + "\n");
+
+        return hostOp("closed_v2_close", Map.of("PATH", shims + ":" + System.getenv("PATH")));
+    }
+
+    private void assertNotLockedAndSaid(BbFixtures.Outcome out) {
+        assertThat(out.rc()).as("rc 0 means locked; here nothing is: " + out.stdout() + out.stderr()).isEqualTo(CLOSE_UNVERIFIED_RC);
+        assertThat(queue.resolve("CLOSED-V2")).as("the marker is written: the S0A tools refuse").exists();
+        assertThat(out.stderr()).contains("closed_v2_close").contains("waiting").contains("running");
+        assertThat(Files.isWritable(queue.resolve("waiting"))).isTrue();
+        assertThat(Files.isWritable(queue.resolve("running"))).isTrue();
+    }
+
+    /// L1: a chmod that fails used to leave rc 0 (its status was never read). Read-back row: only the mode of the directories is looked at.
+    @Test
+    void closing_whenTheChmodFails_isNotZero_andDoesNotClaimALock() throws Exception {
+        assertNotRoot();
+        assertNotLockedAndSaid(closeWithChmod("exit 1"));
+    }
+
+    /// L1: a chmod that reports success and changes nothing (a filesystem that ignores modes): the read-back alone catches it, no write is attempted.
+    @Test
+    void closing_whenTheChmodSilentlyDoesNothing_isNotZero_andDoesNotClaimALock() throws Exception {
+        assertNotRoot();
+        assertNotLockedAndSaid(closeWithChmod("exit 0"));
+    }
+
+    /// L1: a directory made writable again between the chmod and the return (the chmod runs, then another process undoes it): not locked, not rc 0.
+    @Test
+    void closing_whenADirectoryIsMadeWritableAgainAfterTheChmod_isNotZero() throws Exception {
+        assertNotRoot();
+        assertNotLockedAndSaid(closeWithChmod("/bin/chmod \"$@\"; shift; /bin/chmod u+w \"$@\""));
+    }
+
+    /// L1: only one of the two directories failing to lock is still not locked (waiting/ locks, running/ stays writable).
+    @Test
+    void closing_whenOnlyRunningStaysWritable_isNotZero() throws Exception {
+        assertNotRoot();
+        var out = closeWithChmod("case \"$2\" in */running) exit 0;; esac; exec /bin/chmod \"$@\"");
+
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(CLOSE_UNVERIFIED_RC);
+        assertThat(Files.isWritable(queue.resolve("waiting"))).isFalse();
+        assertThat(Files.isWritable(queue.resolve("running"))).isTrue();
+        assertThat(out.stderr()).contains("running");
+    }
+
+    /// The control of the four rows above: with the real chmod the same call is rc 0 and both directories are read-only.
+    @Test
+    void closing_withTheRealChmod_isZero_andBothDirectoriesAreReadOnly() throws Exception {
+        assertNotRoot();
+        var out = closeHost();
+
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isZero();
+        assertThat(Files.isWritable(queue.resolve("waiting"))).isFalse();
+        assertThat(Files.isWritable(queue.resolve("running"))).isFalse();
     }
 }
