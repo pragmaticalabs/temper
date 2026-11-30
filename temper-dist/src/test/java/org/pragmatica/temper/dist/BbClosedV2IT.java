@@ -932,4 +932,65 @@ class BbClosedV2IT {
         assertThat(Files.isWritable(queue.resolve("waiting"))).isFalse();
         assertThat(Files.isWritable(queue.resolve("running"))).isFalse();
     }
+
+    /// H: a directory that is gone is not locked: rc 0 never covers it (the lib's `mkdir -p` at source time would remake it 775 later). The directory is removed after
+    /// the lib is sourced and before the close, as a race would do.
+    @Test
+    void closing_whenRunningIsMissing_isNotZero_andDoesNotRecreateIt() throws Exception {
+        assertNotRoot();
+        var out = hostOp("rmdir \"$Q/running\"; closed_v2_close", Map.of());
+
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(CLOSE_UNVERIFIED_RC);
+        assertThat(queue.resolve("CLOSED-V2")).exists();
+        assertThat(queue.resolve("running")).doesNotExist();
+        assertThat(out.stderr()).contains("running");
+    }
+
+    private String mode(String sub) throws IOException {
+        return java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(queue.resolve(sub)));
+    }
+
+    private void setMode(String sub, String mode) throws IOException {
+        Files.setPosixFilePermissions(queue.resolve(sub), java.nio.file.attribute.PosixFilePermissions.fromString(mode));
+    }
+
+    /// M: reopening gives each directory back the mode it had before the close, group write included (cloudbb-10's are 775; `chmod u+w` gave 755).
+    @Test
+    void closeThenReopen_restoresTheModesTheDirectoriesHadBefore_groupWriteIncluded() throws Exception {
+        assertNotRoot();
+        setMode("waiting", "rwxrwxr-x");
+        setMode("running", "rwxrwxr-x");
+        assertThat(closeHost().rc()).isZero();
+        assertThat(mode("waiting")).isEqualTo("r-xr-xr-x");
+        open();
+        assertThat(mode("waiting")).isEqualTo("rwxrwxr-x");
+        assertThat(mode("running")).isEqualTo("rwxrwxr-x");
+    }
+
+    /// M: a directory that was already read-only before the close is read-only after the reopen (the restore is not "make writable").
+    @Test
+    void closeThenReopen_givesAnAlreadyReadOnlyDirectoryBackReadOnly() throws Exception {
+        assertNotRoot();
+        setMode("waiting", "r-xr-xr-x");
+        assertThat(closeHost().rc()).isZero();
+        open();
+        assertThat(mode("waiting")).isEqualTo("r-xr-xr-x");
+        assertThat(mode("running")).isEqualTo("rwxr-xr-x");
+    }
+
+    /// M: the modes are recorded at the FIRST close only: a close that finds the directories half locked (rc 75, then again) must not record the locked modes as the original.
+    @Test
+    void closeTwice_beforeTheRootIsEmpty_stillRestoresTheOriginalModes() throws Exception {
+        assertNotRoot();
+        setMode("waiting", "rwxrwxr-x");
+        setMode("running", "rwxrwxr-x");
+        Files.writeString(queue.resolve("running/inflight"), "id=inflight\n");
+        assertThat(closeHost().rc()).isEqualTo(CLOSE_PENDING_RC);
+        assertThat(mode("waiting")).as("waiting/ was empty, so it is locked at once").isEqualTo("r-xr-xr-x");
+        Files.delete(queue.resolve("running/inflight"));
+        assertThat(closeHost().rc()).isZero();
+        open();
+        assertThat(mode("waiting")).isEqualTo("rwxrwxr-x");
+        assertThat(mode("running")).isEqualTo("rwxrwxr-x");
+    }
 }
