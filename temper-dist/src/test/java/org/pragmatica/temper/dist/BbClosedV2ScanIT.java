@@ -109,6 +109,38 @@ class BbClosedV2ScanIT {
         assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-hold") && p.contains("pins 1"));
     }
 
+    // ---- fix round 1 (F7): blind spots that lay inside the scan's stated limits ------------------------------------------------------
+    @Test
+    void aNewWriteToWaiting_throughDd_isFound() throws Exception {
+        append("bb-await", "\nprintf x | dd of=\"$Q/waiting/$X\" 2>/dev/null\n");
+
+        assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-await") && p.contains("WRITE"));
+    }
+
+    @Test
+    void aReadFromWaiting_throughDd_isNotAFinding() throws Exception {
+        append("bb-await", "\ndd if=\"$Q/waiting/$X\" of=/dev/null 2>/dev/null\n");
+
+        assertThat(found()).isEmpty();
+    }
+
+    @Test
+    void aJavaProcessLaunch_namingAWaitingPath_isFound() throws Exception {
+        var java = Files.createDirectories(copy.resolve("temper-x/src/main/java"));
+
+        Files.writeString(java.resolve("ShellEnqueue.java"),
+                          "class ShellEnqueue { void go() throws Exception { new ProcessBuilder(\"sh\", \"-c\", \"touch ~/work/queue/waiting/x\").start(); } }\n");
+
+        assertThat(found()).anyMatch(p -> p.contains("ShellEnqueue.java") && p.contains("waiting"));
+    }
+
+    @Test
+    void aCheckCallNeutered_withOrTrue_isFound() throws Exception {
+        edit("bb-build", "closed_v2 && exit 3   # CLOSED-V2 (S0A): under the lock", "closed_v2 || true   # CLOSED-V2 (S0A): under the lock");
+
+        assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-build") && p.contains("no closed_v2 call between the queue lock"));
+    }
+
     // ---- breaking input (b): the same write through an alias variable -----------------------------------------------------------
     @Test
     void aNewWrite_throughAnAliasVariable_isFound() throws Exception {

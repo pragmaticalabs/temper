@@ -804,5 +804,33 @@ class GrantWatcherTest {
             assertThat(GrantWatcher.beforeGrant(some(1), "", false, false)).isEqualTo(GrantWatcher.BeforeGrant.failed(StartFailureKind.ERROR,
                                                                                                                       GrantWatcher.EXITED + " (rc 1)"));
         }
+
+        /// S0A fix round 1 (F6): bb-hold's refusal on a closed host is rc 3 (the design's), the same rc as a duplicate holder; the
+        /// text `closed for v2` tells them apart. It is a closed host, never retried, and never a duplicate holder or "refused (rc 2)".
+        private static final String CLOSED_REFUSAL = "refusing: closed for v2: use temper (/home/b/work/queue/CLOSED-V2 exists; this host takes no v1 work, delete the file to reopen it)";
+
+        @Test
+        void aClosedHostRefusal_isReportedAsAClosedHost_andIsNotRetried() {
+            var retryLeft = GrantWatcher.beforeGrant(some(3), CLOSED_REFUSAL, false, true);
+            var noRetryLeft = GrantWatcher.beforeGrant(some(3), CLOSED_REFUSAL, false, false);
+            var rcUnknown = GrantWatcher.beforeGrant(none(), CLOSED_REFUSAL, false, true);
+
+            for (var verdict : List.of(retryLeft, noRetryLeft, rcUnknown)) {
+                assertThat(verdict).isInstanceOf(GrantWatcher.BeforeGrant.Failed.class);
+                var failed = (GrantWatcher.BeforeGrant.Failed) verdict;
+
+                assertThat(failed.kind()).isEqualTo(StartFailureKind.ERROR);
+                assertThat(failed.reason()).contains("closed for v2").doesNotContain("duplicate").doesNotContain("(rc 2)");
+            }
+        }
+
+        @Test
+        void aClosedHostRefusal_ofACancelledUnit_isCancelled_andADuplicateRefusalStillRetries() {
+            assertThat(GrantWatcher.beforeGrant(some(3), CLOSED_REFUSAL, true, true)).isEqualTo(GrantWatcher.BeforeGrant.failed(StartFailureKind.CANCELLED,
+                                                                                                                                 GrantWatcher.CANCELLED));
+            assertThat(GrantWatcher.beforeGrant(some(3), "refusing: another bb-hold holds /x", false, true)).isEqualTo(GrantWatcher.BeforeGrant.retry());
+            assertThat(GrantWatcher.beforeGrant(some(3), "refusing: another bb-hold holds /x", false, false)).isEqualTo(GrantWatcher.BeforeGrant.failed(StartFailureKind.ERROR,
+                                                                                                                                                         GrantWatcher.DUPLICATE));
+        }
     }
 }

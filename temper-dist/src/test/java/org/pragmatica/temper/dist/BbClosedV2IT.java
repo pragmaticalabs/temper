@@ -4,9 +4,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
@@ -133,7 +136,11 @@ class BbClosedV2IT {
     }
 
     private BbFixtures.Outcome hold(String name, Path ran) throws Exception {
-        return BbFixtures.run(holdCommand(name, ran), env(Map.of()), null, null);
+        return hold(name, ran, Map.of());
+    }
+
+    private BbFixtures.Outcome hold(String name, Path ran, Map<String, String> extra) throws Exception {
+        return BbFixtures.run(holdCommand(name, ran), env(extra), null, null);
     }
 
     private void close() throws IOException {
@@ -190,20 +197,58 @@ class BbClosedV2IT {
         return holder;
     }
 
-    /// Some process is queued on the queue lock: a "->" row of /proc/locks for its inode. The caller has then passed everything before its flock.
-    private void awaitBlockedOnTheQueueLock() throws Exception {
-        var inode = Files.getAttribute(queue.resolve(".lock"), "unix:ino").toString();
+    /// Some process is queued on the SAME lock the holder holds: a "->" row of /proc/locks whose `MAJOR:MINOR:INODE` is the one on the holder's
+    /// own row (device and inode, read from the kernel's row, so no filesystem's stat device numbering enters). The caller has then passed
+    /// everything before its flock.
+    private void awaitBlockedOnTheQueueLock(Process holder) throws Exception {
+        var pids = new HashSet<Long>();
 
+        pids.add(holder.pid());
+        holder.descendants().forEach(h -> pids.add(h.pid()));
         awaitTrue("a process waits for the queue lock",
                   () -> {
                       try {
-                          return Files.readAllLines(Path.of("/proc/locks"))
-                                      .stream()
-                                      .anyMatch(line -> line.contains("->") && line.contains(":" + inode + " "));
+                          return blockedOnTheHoldersLock(Files.readAllLines(Path.of("/proc/locks")), pids);
                       } catch (IOException e) {
                           return false;
                       }
                   });
+    }
+
+    private static final Pattern LOCK_ID = Pattern.compile("^[0-9a-f]+:[0-9a-f]+:\\d+$");
+
+    /// `lines` in /proc/locks format ("1: -> FLOCK ADVISORY WRITE <pid> <maj>:<min>:<inode> 0 EOF" is queued, no "->" is held): is a row queued on
+    /// the device and inode of a lock one of `holderPids` holds? A queued lock on another device with the same inode number is not.
+    static boolean blockedOnTheHoldersLock(List<String> lines, Set<Long> holderPids) {
+        var held = new HashSet<String>();
+
+        for (var line : lines) {
+            var id = lockId(line);
+
+            if (id != null && !line.contains("->") && holderPids.contains(lockPid(line))) {
+                held.add(id);
+            }
+        }
+        return lines.stream().anyMatch(line -> line.contains("->") && lockId(line) != null && held.stream().anyMatch(h -> inodeOf(h).equals(inodeOf(lockId(line)))));
+    }
+
+    private static String inodeOf(String id) {
+        return id.substring(id.lastIndexOf(':') + 1);
+    }
+
+    private static String lockId(String line) {
+        return Arrays.stream(line.trim().split("\\s+")).filter(t -> LOCK_ID.matcher(t).matches()).findFirst().orElse(null);
+    }
+
+    private static long lockPid(String line) {
+        var tokens = line.trim().split("\\s+");
+
+        for (int i = 1; i < tokens.length; i++) {
+            if (LOCK_ID.matcher(tokens[i]).matches()) {
+                return Long.parseLong(tokens[i - 1]);
+            }
+        }
+        return -1;
     }
 
     private static void awaitTrue(String what, BooleanSupplier condition) throws InterruptedException {
@@ -321,7 +366,7 @@ class BbClosedV2IT {
         var call = builder.start();
 
         processes.add(call);
-        awaitBlockedOnTheQueueLock();
+        awaitBlockedOnTheQueueLock(holder);
         var before = snapshot();
 
         close();   // after the caller started and passed everything before its flock, before it got the lock
@@ -347,7 +392,7 @@ class BbClosedV2IT {
         var call = builder.start();
 
         processes.add(call);
-        awaitBlockedOnTheQueueLock();
+        awaitBlockedOnTheQueueLock(holder);
         var before = snapshot();
 
         close();
@@ -361,35 +406,177 @@ class BbClosedV2IT {
         assertThat(ran).doesNotExist();
     }
 
-    /// BB_QUEUE=0 writes no ticket and takes no lock, but runs a build: on a closed host it is refused before bb-build-direct.
-    @Test
-    void queueOff_onAClosedHost_isRefused_beforeBbBuildDirectRuns() throws Exception {
-        var co = checkout("direct0");
+    /// A copy of bb-build and its lib next to a stub bb-build-direct that touches a marker: BB_QUEUE=0 must be refused before the stub runs.
+    private Path queueOffTools(Path ranMarker) throws Exception {
         var tools = Files.createDirectories(dir.resolve("tools"));
-        var ranMarker = dir.resolve("direct-ran");
 
         for (var script : List.of("bb-build", "bb-queue-lib.sh")) {
             Files.copy(BbFixtures.OPS_BB.resolve(script), tools.resolve(script));
         }
         Files.setPosixFilePermissions(tools.resolve("bb-build"), java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
         BbFixtures.executable(tools.resolve("bb-build-direct"), "#!/bin/sh\ntouch '" + ranMarker + "'\n");
+
+        return tools;
+    }
+
+    private BbFixtures.Outcome queueOff(Path tools, Path co, Map<String, String> extra) throws Exception {
+        var all = new HashMap<>(extra);
+
+        all.put("BB_QUEUE", "0");
+
+        return BbFixtures.run(List.of(tools.resolve("bb-build").toString(), co.toString(), "-B", "install"), env(all), null, null);
+    }
+
+    /// BB_QUEUE=0 writes no ticket and takes no lock, but runs a build: on a closed host it is refused before bb-build-direct.
+    @Test
+    void queueOff_onAClosedHost_isRefused_beforeBbBuildDirectRuns() throws Exception {
+        var co = checkout("direct0");
+        var ranMarker = dir.resolve("direct-ran");
+        var tools = queueOffTools(ranMarker);
+
         close();
         var before = snapshot();
-        var out = BbFixtures.run(List.of(tools.resolve("bb-build").toString(), co.toString(), "-B", "install"),
-                                 env(Map.of("BB_QUEUE", "0")),
-                                 null,
-                                 null);
+        var out = queueOff(tools, co, Map.of());
 
         assertRefused("BB_QUEUE=0 bb-build", out, before);
         assertThat(ranMarker).as("bb-build-direct never ran").doesNotExist();
         open();
-        var reopened = BbFixtures.run(List.of(tools.resolve("bb-build").toString(), co.toString(), "-B", "install"),
-                                  env(Map.of("BB_QUEUE", "0")),
-                                  null,
-                                  null);
+        var reopened = queueOff(tools, co, Map.of());
 
         assertThat(reopened.rc()).as(reopened.stderr()).isZero();
         assertThat(ranMarker).as("I2: the open host runs it").exists();
+    }
+
+    /// m15: the refusal comes before the call touches the checkout: the granted run's `.bb/ticket` (the run identity, #80) survives it.
+    @Test
+    void queueOff_refusedOnAClosedHost_leavesTheCheckoutsTicketFileUntouched() throws Exception {
+        var co = checkout("direct0ticket");
+        var ticket = co.resolve(".bb/ticket");
+        var ranMarker = dir.resolve("direct-ran");
+        var tools = queueOffTools(ranMarker);
+
+        Files.createDirectories(ticket.getParent());
+        Files.writeString(ticket, "1795000000000000000-1\n");
+        close();
+        var out = queueOff(tools, co, Map.of());
+
+        assertThat(out.rc()).as(out.stderr()).isEqualTo(3);
+        assertThat(ticket).as("a refused BB_QUEUE=0 call drops nothing").hasContent("1795000000000000000-1\n");
+        assertThat(ranMarker).doesNotExist();
+    }
+
+    // ---- F4: the production root's closure cannot be bypassed by a caller-set variable ---------------------------------------------
+    /// The ITs run with HOME=<tmp>, so `<home>/work/queue` is the production root of the call and BB_TEST_QUEUE_ROOT=alt is the caller's choice
+    /// of another one. `alt` is open here; the closed production root must refuse whatever the variable says.
+    private Path openAltRoot() throws IOException {
+        var alt = Files.createDirectories(dir.resolve("alt"));
+
+        Files.createFile(alt.resolve(".lock"));
+
+        return alt;
+    }
+
+    private List<String> altTree(Path alt) throws IOException {
+        try (Stream<Path> all = Files.walk(alt)) {
+            return all.map(p -> alt.relativize(p).toString()).sorted().toList();
+        }
+    }
+
+    @Test
+    void bbBuild_productionRootClosed_isRefusedWhateverTheTestRootVariableSays() throws Exception {
+        var alt = openAltRoot();
+        var viaAlt = Map.of("BB_TEST_QUEUE_ROOT", alt.toString());
+        var control = build(viaAlt, checkout("altopen"), "-B", "test");
+
+        assertThat(control.rc()).as("control: an open alt root queues there\n" + control.stderr()).isZero();
+        assertThat(altTree(alt)).as("the ticket is in alt").anyMatch(name -> name.startsWith("waiting/"));
+        close();
+        var before = altTree(alt);
+        var out = build(viaAlt, checkout("altclosed"), "-B", "test");
+
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(3);
+        assertThat(out.stderr()).contains(TEXT);
+        assertThat(out.stdout()).doesNotContain("queued ticket");
+        assertThat(altTree(alt)).as("the alt root is as it was").isEqualTo(before);
+    }
+
+    @Test
+    void bbHold_productionRootClosed_isRefusedWhateverTheTestRootVariableSays() throws Exception {
+        var alt = openAltRoot();
+        var viaAlt = Map.of("BB_TEST_QUEUE_ROOT", alt.toString());
+        var ranOpen = dir.resolve("ran-open");
+        var control = hold("altopenhold", ranOpen, viaAlt);
+
+        assertThat(control.stderr()).as("control: an open alt root grants").contains("granted ");
+        assertThat(ranOpen).exists();
+        close();
+        var before = altTree(alt);
+        var ranClosed = dir.resolve("ran-closed");
+        var out = hold("altclosedhold", ranClosed, viaAlt);
+
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(3);
+        assertThat(out.stderr()).contains(TEXT);
+        assertThat(ranClosed).as("the held argv never ran").doesNotExist();
+        assertThat(altTree(alt)).isEqualTo(before);
+    }
+
+    @Test
+    void queueOff_productionRootClosed_isRefusedWhateverTheTestRootVariableSays() throws Exception {
+        var alt = openAltRoot();
+        var ranMarker = dir.resolve("direct-ran");
+        var tools = queueOffTools(ranMarker);
+        var viaAlt = Map.of("BB_TEST_QUEUE_ROOT", alt.toString());
+        var co = checkout("direct0alt");
+
+        assertThat(queueOff(tools, co, viaAlt).rc()).as("control: an open alt root runs it").isZero();
+        assertThat(ranMarker).exists();
+        Files.delete(ranMarker);
+        close();
+        var out = queueOff(tools, co, viaAlt);
+
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(3);
+        assertThat(out.stderr()).contains(TEXT);
+        assertThat(ranMarker).as("bb-build-direct never ran").doesNotExist();
+    }
+
+    /// The seam still drives a closed root: a closed alt root refuses while the production root is open (the other half of the check).
+    @Test
+    void bbBuild_aClosedTestRoot_isRefused_whileTheProductionRootIsOpen() throws Exception {
+        var alt = openAltRoot();
+
+        Files.writeString(alt.resolve("CLOSED-V2"), "");
+        var before = altTree(alt);
+        var out = build(Map.of("BB_TEST_QUEUE_ROOT", alt.toString()), checkout("altclosedroot"), "-B", "test");
+
+        assertThat(out.rc()).as(out.stdout() + out.stderr()).isEqualTo(3);
+        assertThat(out.stderr()).contains(TEXT);
+        assertThat(altTree(alt)).isEqualTo(before);
+        assertThat(files("waiting")).as("the open production root was not used either").isEmpty();
+    }
+
+    // ---- m07: CLOSED-V2 of any file type closes the host ---------------------------------------------------------------------------
+    @Test
+    void aDirectoryNamedClosedV2_closesTheHost() throws Exception {
+        var co = checkout("dirmarker");
+
+        Files.createDirectory(queue.resolve("CLOSED-V2"));
+        var before = snapshot();
+        var out = build(Map.of(), co, "-B", "test");
+
+        assertRefused("bb-build with CLOSED-V2 a directory", out, before);
+    }
+
+    // ---- the lock-race harness: the matcher itself -------------------------------------------------------------------------------
+    @Test
+    void aQueuedLockOnAnotherDeviceWithTheSameInode_isNotTheHoldersLock() {
+        var held = "1: FLOCK  ADVISORY  WRITE 4242 08:01:777 0 EOF";
+        var otherDevice = "2: -> FLOCK  ADVISORY  WRITE 4300 09:00:777 0 EOF";
+        var sameLock = "2: -> FLOCK  ADVISORY  WRITE 4300 08:01:777 0 EOF";
+
+        assertThat(blockedOnTheHoldersLock(List.of(held, otherDevice), Set.of(4242L))).isFalse();
+        assertThat(blockedOnTheHoldersLock(List.of(held, sameLock), Set.of(4242L))).isTrue();
+        assertThat(blockedOnTheHoldersLock(List.of(held), Set.of(4242L))).as("nobody queued").isFalse();
+        assertThat(blockedOnTheHoldersLock(List.of(held, sameLock), Set.of(1L))).as("the row is not the holder's").isFalse();
     }
 
     // ---- I2: inert while the file is absent -------------------------------------------------------------------------------
