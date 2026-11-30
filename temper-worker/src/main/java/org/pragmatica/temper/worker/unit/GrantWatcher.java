@@ -44,7 +44,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// |---|---|
 /// | `granted <t>` seen | `bbhold.ticket`, then `start` = now (the timeout counts from the grant, not the enqueue); resolve the container by name; once it exists: `container`, held for the `HoldMonitor`, a late cancel honoured, timer and exit watcher armed, unsolicited `UnitStarted` |
 /// | granted, no container after `containerWait`, holder dead | `ERROR(port-group: docker run failed …)` with the rc and the `bbhold.err` tail |
-/// | dead before the grant, rc 3 and `closed for v2` in `bbhold.err` (the host is closed to v1 work, S0A) | `ERROR(port-group: bb-hold refused: host closed for v2 (rc 3))`, never retried: rc 3 is also the duplicate holder's, the text tells them apart |
+/// | dead before the grant, rc 77 (EX_NOPERM: the host is closed to v1 work, S0A amend-3), or no rc and `closed for v2` in `bbhold.err` | `ERROR(port-group: bb-hold refused: host closed for v2 (rc 77))`, never retried |
 /// | dead before the grant, rc 3 (a duplicate holder) | one more enqueue after `duplicateRetry`; a second rc 3 is `ERROR` |
 /// | rc 2 | `ERROR(port-group: bb-hold refused (rc 2))` |
 /// | rc 143 or 9 and the unit in the cancelled set | `CANCELLED` |
@@ -537,7 +537,7 @@ public record GrantWatcher(UnitFiles files,
 
     // ---- classification before the grant (pure) -----------------------------------------------------------
     static final String DUPLICATE = "port-group: bb-hold refused a duplicate holder (rc 3)";
-    static final String CLOSED_HOST = "port-group: bb-hold refused: host closed for v2 (rc 3)";
+    static final String CLOSED_HOST = "port-group: bb-hold refused: host closed for v2 (rc 77)";
     static final String REFUSED = "port-group: bb-hold refused (rc 2)";
     static final String SIGNALLED = "port-group: bb-hold signalled";
     static final String LEFT_QUEUE = "port-group: ticket left the queue (rc 9)";
@@ -548,8 +548,8 @@ public record GrantWatcher(UnitFiles files,
     /// What a holder that exited before the grant means. `rc` wins when known; otherwise the `bbhold.err` line
     /// bb-hold prints for that exit decides.
     static BeforeGrant beforeGrant(Option<Integer> rc, String errText, boolean cancelled, boolean canRetry) {
-        return switch (HoldExit.closedOr(rc.map(HoldExit::ofRc).or(() -> HoldExit.ofText(errText)),
-                                         errText)) {
+        return switch (rc.map(HoldExit::ofRc)
+                         .or(() -> HoldExit.ofText(errText))) {
             case CLOSED -> cancelledOr(cancelled, CLOSED_HOST);
             case DUPLICATE -> duplicate(cancelled, canRetry);
             case REFUSED -> BeforeGrant.failed(StartFailureKind.ERROR, REFUSED);
@@ -583,18 +583,13 @@ public record GrantWatcher(UnitFiles files,
         OTHER;
         static HoldExit ofRc(int rc) {
             return switch (rc) {
+                case 77 -> CLOSED;
                 case 2 -> REFUSED;
                 case 3 -> DUPLICATE;
                 case 9 -> LEFT_QUEUE;
                 case 143 -> SIGNALLED;
                 default -> OTHER;
             };
-        }
-        /// rc 3 is the duplicate holder's and, since S0A, the closed host's too: the closed refusal's text decides between them.
-        static HoldExit closedOr(HoldExit exit, String errText) {
-            return exit == DUPLICATE && errText.contains(CLOSED_TEXT)
-                   ? CLOSED
-                   : exit;
         }
         private static final String CLOSED_TEXT = "refusing: closed for v2";
         /// The first marker `bbhold.err` contains, in this order (the duplicate refusal is also a `refusing:` line).

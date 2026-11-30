@@ -48,7 +48,7 @@ readonly BB_LIB_PRE116=bca5488e9abb94003471286f2ac35ca5   # the version before #
 readonly BB_LIB_PRE130=7d5898b17a56ef5552fd0d80fc4f1dd2   # the version before #130: no queue claims to come, no grant record
 readonly BB_LIB_PRE164=ff55f07636c5c10541a38aee9f50da87   # the version before #164: the bound runner's stop rounds signal the waiter's own helper processes
 readonly BB_LIB_PRES0A=4656e835ab96db419f00ff9883afc43e   # the version before S0A: no closed_v2 function
-readonly BB_LIB_NEW=792538a3918727981aec2018da66bdbb
+readonly BB_LIB_NEW=ebd847df1987ff8ae6246f02d6d5b739
 readonly BB_QUEUE_OLD=7efbfbecb9739fed35223cdc97eb185d
 readonly BB_QUEUE_PREV=a04b7be02f840d4f1e2bd19c54c52b3f
 readonly BB_QUEUE_LIVE=af86457ae18f4ca331e47137cd088bc7   # what the 2026-11-11 hosts run: its header says `group tickets running:`, which the worker cannot parse
@@ -87,7 +87,7 @@ readonly BB_BUILD_PRE133=cfb4be8d2cd1261867572e7318b04850   # the version before
 readonly BB_BUILD_PRE131=b3afd3d43fe1ad156640bb9b534ac19e   # the version before #131: no kernel window in the ticket, a repeated test goal is queued
 readonly BB_BUILD_PRE164=c81e1cf4c486125dd48d91f31be498a2   # the version before #164: the bound runner stops the waiter's whole tree, its end-read substitutions included
 readonly BB_BUILD_PRES0A=fa062c0204d90ca88d51000f3e47d2c2   # the version before S0A: no CLOSED-V2 refusal at the enqueue site or on the BB_QUEUE=0 path
-readonly BB_BUILD_NEW=8bc2f990a1bc42aad791fb7ee5e5beaa
+readonly BB_BUILD_NEW=6fe19e6012ef416d55e920201b8d41bc
 # bb-jbct-bootstrap: absent on every host before its first install; bb-build calls it, so it is installed first.
 readonly BB_JBCTBOOT_NEW=3e5396ecee48b99949456cf805df1e60
 # bb-result: absent on every host before its first install. No trailing comment on a pin line: bb-drift reads it by pattern.
@@ -109,7 +109,7 @@ readonly BB_HOLD_OLD=0bc2401b6e94fd05b66e1df04387e2ac   # the 2026-11-09 host sn
 readonly BB_HOLD_PRELEDGER=3561bb8e22fc2f7f3e98dc795f31eecb   # the #56 version: its slot was counted by pattern, not recorded in the launch ledger
 readonly BB_HOLD_PRE90=c8c6947d1de945e38c5cf08f8448dae9   # the #88 version: bb-hold calls pick without the reap count (issue #90)
 readonly BB_HOLD_PRES0A=57e7a424652a5b547b4671d267c34a6f   # the version before S0A: no CLOSED-V2 refusal at the enqueue site
-readonly BB_HOLD_NEW=0a65acf2bf6f02d1b3eb625c26ef6f0e
+readonly BB_HOLD_NEW=ddde8a680ff1cd0934d0a1028e121105
 readonly BB_WAIT_PRERC=da248f0b4f9248f2bfed64330b3ca66e   # live on all four hosts from 2026-11-12: the ticket rc= is read from .bb/rc (replaced by the exit-status record)
 readonly BB_WAIT_PREREFUSED=d5b0ff8d43994a78cd188b4a41fcd995
 # the #70 bb-wait: the RC-MISMATCH check compares .bb/start with the ticket's started= (issue #80)

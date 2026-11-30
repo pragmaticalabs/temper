@@ -136,7 +136,7 @@ class BbClosedV2ScanIT {
 
     @Test
     void aCheckCallNeutered_withOrTrue_isFound() throws Exception {
-        edit("bb-build", "closed_v2 && exit 3   # CLOSED-V2 (S0A): under the lock", "closed_v2 || true   # CLOSED-V2 (S0A): under the lock");
+        edit("bb-build", "closed_v2 && exit 77   # CLOSED-V2 (S0A): under the lock", "closed_v2 || true   # CLOSED-V2 (S0A): under the lock");
 
         assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-build") && p.contains("no closed_v2 call between the queue lock"));
     }
@@ -159,21 +159,21 @@ class BbClosedV2ScanIT {
     // ---- breaking input (c): a listed site whose check call was deleted --------------------------------------------------------
     @Test
     void theBbBuildSite_withItsCheckDeleted_isFound() throws Exception {
-        edit("bb-build", "closed_v2 && exit 3   # CLOSED-V2 (S0A): under the lock", "# CLOSED-V2 (S0A): under the lock");
+        edit("bb-build", "closed_v2 && exit 77   # CLOSED-V2 (S0A): under the lock", "# CLOSED-V2 (S0A): under the lock");
 
         assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-build") && p.contains("no closed_v2 call between the queue lock"));
     }
 
     @Test
     void theBbHoldSite_withItsCheckDeleted_isFound() throws Exception {
-        edit("bb-hold", "closed_v2 && finish 3   # CLOSED-V2 (S0A): under the lock", "# CLOSED-V2 (S0A): under the lock");
+        edit("bb-hold", "closed_v2 && finish 77   # CLOSED-V2 (S0A): under the lock", "# CLOSED-V2 (S0A): under the lock");
 
         assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-hold") && p.contains("no closed_v2 call between the queue lock"));
     }
 
     @Test
     void theQueueOffSite_withItsCheckDeleted_isFound() throws Exception {
-        edit("bb-build", "( LIB_READONLY=1; . \"$(dirname \"$SELF\")/bb-queue-lib.sh\"; ! closed_v2 ) || exit 3", ":");
+        edit("bb-build", "( LIB_READONLY=1; . \"$(dirname \"$SELF\")/bb-queue-lib.sh\"; ! closed_v2 ) || exit 77", ":");
 
         assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-build") && p.contains("DIRECT") && p.contains("no closed_v2 call in its block"));
     }
@@ -181,23 +181,23 @@ class BbClosedV2ScanIT {
     // ---- the check in the wrong place -----------------------------------------------------------------------------------------
     @Test
     void theBbHoldCheck_afterTheTicketWrite_isFound() throws Exception {
-        edit("bb-hold", "closed_v2 && finish 3   # CLOSED-V2", "# CLOSED-V2");
-        edit("bb-hold", "} > \"$T\"\n", "} > \"$T\"\nclosed_v2 && finish 3\n");
+        edit("bb-hold", "closed_v2 && finish 77   # CLOSED-V2", "# CLOSED-V2");
+        edit("bb-hold", "} > \"$T\"\n", "} > \"$T\"\nclosed_v2 && finish 77\n");
 
         assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-hold") && p.contains("no closed_v2 call between the queue lock"));
     }
 
     @Test
     void theBbBuildCheck_outsideTheQueueLock_isFound() throws Exception {
-        edit("bb-build", "exec 8> \"$Q/.lock\"; flock 8\nclosed_v2 && exit 3", "closed_v2 && exit 3\nexec 8> \"$Q/.lock\"; flock 8");
+        edit("bb-build", "exec 8> \"$Q/.lock\"; flock 8\nclosed_v2 && exit 77", "closed_v2 && exit 77\nexec 8> \"$Q/.lock\"; flock 8");
 
         assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-build") && p.contains("no closed_v2 call between the queue lock"));
     }
 
     @Test
     void theQueueOffCheck_afterTheLaunch_isFound() throws Exception {
-        edit("bb-build", "  ( LIB_READONLY=1; . \"$(dirname \"$SELF\")/bb-queue-lib.sh\"; ! closed_v2 ) || exit 3", "  :");
-        edit("bb-build", "  exec \"$(dirname \"$SELF\")/bb-build-direct\" \"$@\"\n", "  exec \"$(dirname \"$SELF\")/bb-build-direct\" \"$@\"\n  closed_v2 && exit 3\n");
+        edit("bb-build", "  ( LIB_READONLY=1; . \"$(dirname \"$SELF\")/bb-queue-lib.sh\"; ! closed_v2 ) || exit 77", "  :");
+        edit("bb-build", "  exec \"$(dirname \"$SELF\")/bb-build-direct\" \"$@\"\n", "  exec \"$(dirname \"$SELF\")/bb-build-direct\" \"$@\"\n  closed_v2 && exit 77\n");
 
         assertThat(found()).anyMatch(p -> p.contains("DIRECT") && p.contains("no closed_v2 call in its block"));
     }

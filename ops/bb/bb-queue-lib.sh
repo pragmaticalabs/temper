@@ -68,7 +68,7 @@ TLOG=${BB_TEST_TICKET_LOG:-$HOME/work/bb-ticket-log.tsv}
 # (BB_TEST_QUEUE_ROOT=alt used to make the check read alt and let a closed host enqueue there, fix round 1 F4), and $Q, so the tests can still drive a
 # closed root of their own. HOME is the account's own (ssh sets it); a caller that can set HOME can also replace the tools, which this check does not claim to stop.
 # Callers: bb-build and bb-hold, each right after `flock 8` and before anything is written to waiting/ (bb-build: before reap and before dedup can attach),
-# which are the only two sites that create a ticket; bb-build under BB_QUEUE=0 (no ticket, no lock, still a build). The caller exits 3.
+# which are the only two sites that create a ticket; bb-build under BB_QUEUE=0 (no ticket, no lock, still a build). The caller exits 77 (EX_NOPERM, S0A amend-3): rc 3 keeps only its v1 meanings (a duplicate holder, a queued ticket), so a consumer tells "closed" by the rc alone.
 # Rollback is deleting the file; tickets already in waiting/ or running/ are untouched (the drain is how the host empties).
 closed_v2() {
   local root
