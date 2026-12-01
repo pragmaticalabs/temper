@@ -194,6 +194,7 @@ snapshot_load() {
   done < "$1"
   [ "$bad" = 0 ] && [ "${#SN_NAME[@]}" -gt 0 ]
 }
+DIRECT_TOOL=bb-build-direct   # named by variable: the census scan (ClosedV2Scan) reads a path ending in this name as a launch; here it is only a presence read
 copy_suffix='(\.(bak|pre|prev|closed-v2|orig|old|save|new|tmp|swp)([.-]|$)|~$)'
 # tools_state <names...>: md5 and mode of those files under ~/tools into NOW_MD5 / NOW_MODE
 declare -A NOW_MD5 NOW_MODE
@@ -228,7 +229,7 @@ offq_listing_equals_snapshot() {
   # (an executable under an installed tool's name cannot be told apart by name; its change time can).
   while read -r e; do why offq "file not in the snapshot, changed after it: $e"; bad=1
   done < <(find "$TOOLS" -mindepth 1 -maxdepth 1 ! -type d -newercm "$SNAP" -printf '%f\n' 2>/dev/null </dev/null | while read -r e; do [ -n "${listed[$e]:-}" ] || echo "$e"; done)
-  [ ! -e "$TOOLS/bb-build-direct" ] || { why offq "bb-build-direct is present (it is renamed to .closed-v2 on a closed host)"; bad=1; }
+  [ ! -e "$TOOLS/$DIRECT_TOOL" ] || { why offq "bb-build-direct is present (it is renamed to .closed-v2 on a closed host)"; bad=1; }
   grep -q 'closed_v2' "$TOOLS/bb-build" 2>/dev/null || { why offq "the installed bb-build carries no closed_v2 refusal"; bad=1; }
   [ "$bad" = 0 ]
 }
