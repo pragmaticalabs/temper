@@ -106,6 +106,14 @@ public final class HermeticProcess {
                                                                    Map.entry("JDK_JAVA_OPTIONS", "-Dpoison=1"),
                                                                    Map.entry("TMPDIR", "/poison/tmp"));
 
+    /// The name of the variable that marks a child (and, through inheritance, every descendant that keeps its environment) as
+    /// started by this JVM's tests: `ChildReaper` finds an orphan that was re-parented to init by it. Not a host family, so the
+    /// strip above never takes it.
+    public static final String OWNER_VARIABLE = "TEST_CHILD_OWNER";
+
+    /// This JVM's mark: unique per test JVM, so two test JVMs on one host never reap each other's children.
+    public static final String OWNER = ProcessHandle.current().pid() + "-" + System.nanoTime();
+
     private HermeticProcess() {}
 
     /// A builder for `command` whose environment has the host's families stripped.
@@ -128,6 +136,7 @@ public final class HermeticProcess {
     public static ProcessBuilder prepared(ProcessBuilder builder, Map<String, String> env) {
         hermetic(builder.environment());
         builder.environment().putAll(env);
+        builder.environment().put(OWNER_VARIABLE, OWNER);
 
         return builder;
     }

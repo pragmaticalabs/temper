@@ -75,7 +75,7 @@ class BbMemFloorIT {
 
     @AfterEach
     void tearDown() {
-        reactors.forEach(Process::destroyForcibly);
+        reactors.forEach(BbFixtures::destroyTree);
     }
 
     @Test

@@ -329,8 +329,7 @@ class TemperMacIT {
             assertThat(entry.find()).as(seen.getFirst().body()).isTrue();
             assertThat(Long.parseLong(entry.group(1))).isCloseTo(started.getEpochSecond(), within(1L));
         } finally {
-            standIn.descendants().forEach(ProcessHandle::destroyForcibly);
-            standIn.destroyForcibly();
+            BbFixtures.destroyTree(standIn);
         }
     }
 

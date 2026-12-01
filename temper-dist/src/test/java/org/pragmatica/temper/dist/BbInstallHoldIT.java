@@ -103,7 +103,7 @@ class BbInstallHoldIT {
 
     @AfterEach
     void release() throws IOException {
-        lockers.forEach(Process::destroyForcibly);
+        lockers.forEach(BbFixtures::destroyTree);
         for (var h : HOSTS) {
             // a holder left by a failed row exits within a second once WANT is gone
             Files.deleteIfExists(home(h).resolve("work/.install-want"));
@@ -345,6 +345,7 @@ class BbInstallHoldIT {
         assertThat(pidFile).as(Files.readString(dir.resolve("err.txt"))).exists();
         Thread.sleep(1500);
         assertThat(samples()).first().isEqualTo("h1=held h2=held h3=held");
+        // the subject is a root-only kill (what a killed script leaves held): not destroyTree; the reaper removes the survivors after the test
         script.destroyForcibly().waitFor();
         var killed = System.nanoTime();
 
@@ -381,7 +382,8 @@ class BbInstallHoldIT {
         assertThat(outcome.stderr()).contains("refused: aether@h2: the holder did not take the queue lock in 3s");
         assertThat(sshCalls()).anyMatch(call -> call.startsWith("aether@h2|") && call.contains("nohup"));
         assertThat(installRan()).isFalse();
-        locker.destroyForcibly().waitFor();
+        BbFixtures.destroyTree(locker);
+        locker.waitFor();
         assertEveryLockFreeWithin(5);
         assertNoTokensAnywhere();
     }
@@ -453,7 +455,8 @@ class BbInstallHoldIT {
 
         assertThat(outcome.rc()).as(outcome.stderr()).isEqualTo(9);
         assertThat(home("h2").resolve("work/.install-want")).doesNotExist();
-        locker.destroyForcibly().waitFor();
+        BbFixtures.destroyTree(locker);
+        locker.waitFor();
         var returned = home("h2").resolve("flock.returned");
         var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
 

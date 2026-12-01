@@ -69,8 +69,7 @@ class BbQueueCancelIT {
     @AfterEach
     void cleanUp() {
         for (var process : started) {
-            process.descendants().forEach(ProcessHandle::destroyForcibly);
-            process.destroyForcibly();
+            BbFixtures.destroyTree(process);
         }
     }
 
@@ -442,7 +441,7 @@ class BbQueueCancelIT {
 
         BbFixtures.executable(shim.resolve("flock"),
                               "#!/bin/bash\nif [ \"$1\" = 8 ] && [ -f \"$SHIM_RC\" ]; then touch \"$SHIM_RC.blocked\";"
-                             + " until [ -f \"$SHIM_GO\" ]; do sleep 0.1; done; fi\nexec \"$SHIM_FLOCK\" \"$@\"\n");
+                             + " n=0; until [ -f \"$SHIM_GO\" ] || [ $n -ge 3000 ]; do sleep 0.1; n=$((n + 1)); done; fi\nexec \"$SHIM_FLOCK\" \"$@\"\n");
         var flock = Stream.of(System.getenv("PATH").split(":"))
                           .map(d -> Path.of(d, "flock"))
                           .filter(Files::isExecutable)
@@ -524,7 +523,7 @@ class BbQueueCancelIT {
         var b = bb("co1");
 
         Files.writeString(b.resolve("start"), "7\n");
-        var stubborn = spawn(co, "bash", "-c", "trap '' TERM; while :; do sleep 1; done");
+        var stubborn = spawn(co, "bash", "-c", "trap '' TERM; n=0; while [ $n -lt 300 ]; do sleep 1; n=$((n + 1)); done");
 
         Thread.sleep(300);
         var writer = new Thread(() -> {
@@ -662,8 +661,7 @@ class BbQueueCancelIT {
         assertThat(held.rc()).isZero();
         assertThat(queue.resolve("running").resolve("100-" + RUN)).as("waiter gone but a fork lives below the checkout")
                   .exists();
-        fork.descendants().forEach(ProcessHandle::destroyForcibly);
-        fork.destroyForcibly();
+        BbFixtures.destroyTree(fork);
         fork.waitFor();
         Thread.sleep(300);
         var freed = queue(ME, pattern, "reap");

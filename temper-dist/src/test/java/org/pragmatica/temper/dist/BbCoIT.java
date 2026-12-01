@@ -614,7 +614,7 @@ class BbCoIT {
             assertThat(groupGone(probe[1])).as("no process of the probe group " + probe[1] + " is alive: " + membersOf(probe[1])).isTrue();
             assertThat(checkoutCalls()).isEmpty();
         } finally {
-            proc.destroyForcibly();
+            BbFixtures.destroyTree(proc);
             if (probe != null) {
                 for (var q : membersOf(probe[1])) {
                     BbFixtures.process("sh", "-c", "kill -9 " + q).start().waitFor();

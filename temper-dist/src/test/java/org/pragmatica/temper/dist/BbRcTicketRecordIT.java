@@ -66,14 +66,13 @@ class BbRcTicketRecordIT {
         shim = dir.resolve("shim");
         BbFixtures.executable(shim.resolve("flock"),
                               "#!/bin/bash\nif [ \"$1\" = 8 ] && [ -f \"$SHIM_RC\" ]; then touch \"$SHIM_RC.blocked\";"
-                             + " until [ -f \"$SHIM_GO\" ]; do sleep 0.1; done; fi\nexec \"$SHIM_FLOCK\" \"$@\"\n");
+                             + " n=0; until [ -f \"$SHIM_GO\" ] || [ $n -ge 3000 ]; do sleep 0.1; n=$((n + 1)); done; fi\nexec \"$SHIM_FLOCK\" \"$@\"\n");
     }
 
     @AfterEach
     void cleanUp() {
         for (var process : started) {
-            process.descendants().forEach(ProcessHandle::destroyForcibly);
-            process.destroyForcibly();
+            BbFixtures.destroyTree(process);
         }
     }
 

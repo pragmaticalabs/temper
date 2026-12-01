@@ -54,7 +54,7 @@ class BbTicketsIT {
 
     @AfterEach
     void killStandIns() {
-        standIns.forEach(Process::destroyForcibly);
+        standIns.forEach(BbFixtures::destroyTree);
     }
 
     private Path ticket(String sub, String id, String content) throws IOException {

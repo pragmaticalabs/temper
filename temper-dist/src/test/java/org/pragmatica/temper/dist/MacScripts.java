@@ -60,7 +60,7 @@ final class MacScripts {
         var process = builder.start();
         var started = process.info().startInstant().orElse(null);
         if (!process.waitFor(60, TimeUnit.SECONDS)) {
-            process.destroyForcibly();
+            BbFixtures.destroyTree(process);
             throw new AssertionError("timed out: " + command);
         }
         return new Result(process.exitValue(), Files.readString(out), Files.readString(err), started, process.pid());

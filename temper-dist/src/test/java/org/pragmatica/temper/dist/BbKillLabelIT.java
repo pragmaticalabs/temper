@@ -67,8 +67,7 @@ class BbKillLabelIT {
     @AfterEach
     void cleanUp() {
         for (var process : started) {
-            process.descendants().forEach(ProcessHandle::destroyForcibly);
-            process.destroyForcibly();
+            BbFixtures.destroyTree(process);
         }
     }
 
@@ -254,7 +253,7 @@ class BbKillLabelIT {
     void twoConcurrentTickets_oneOomKilledOneExitingOne_onlyTheKilledOneIsOomKilled() throws Exception {
         var flag = dir.resolve("a-done");
         var failing = start("exit1",
-                            "until [ -f " + flag + " ]; do sleep 0.1; done\nexit 1",
+                            "n=0; until [ -f " + flag + " ] || [ $n -ge 3000 ]; do sleep 0.1; n=$((n + 1)); done\nexit 1",
                             "",
                             Map.of());
 
@@ -626,7 +625,7 @@ class BbKillLabelIT {
                               "#!/bin/bash\ncase \"$*\" in *bound_hit*) " + realSed + " \"$@\"; r=$?; sleep " + boundHitLinger + "; exit $r;; esac\n"
                              + "exec " + realSed + " \"$@\"\n");
         var fakeJava = BbFixtures.executable(dir.resolve("fakejava.sh"),
-                                             "#!/bin/bash\ntrap 'while [ ! -e " + endRead + " ]; do sleep 0.1; done; exit 0' TERM\nwhile :; do sleep 0.2; done\n");
+                                             "#!/bin/bash\ntrap 'n=0; while [ ! -e " + endRead + " ] && [ $n -lt 3000 ]; do sleep 0.1; n=$((n + 1)); done; exit 0' TERM\nm=0; while [ $m -lt 1500 ]; do sleep 0.2; m=$((m + 1)); done\n");
 
         assertThat(BbFixtures.run(List.of("mkfifo", fifo.toString()), Map.of(), null, null).rc()).isZero();
         started.add(BbFixtures.processClean(List.of("python3", server.toString(), fifo.toString(), served.toString(), runnerRc.toString(), endRead.toString()), Map.of("PATH", System.getenv("PATH")))

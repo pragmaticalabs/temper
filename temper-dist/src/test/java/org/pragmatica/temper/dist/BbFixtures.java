@@ -93,6 +93,7 @@ final class BbFixtures {
 
         builder.environment().clear();
         builder.environment().putAll(isolated(env));
+        builder.environment().put(HermeticProcess.OWNER_VARIABLE, HermeticProcess.OWNER);
 
         return builder;
     }
@@ -222,6 +223,27 @@ final class BbFixtures {
         found.stdout().lines().filter(line -> !line.isBlank()).forEach(line -> pids.add(Long.parseLong(line.strip())));
 
         return pids;
+    }
+
+    /// Kills `process` and everything below it, descendants first-listed so none is lost when the root dies: a bare `destroy` of
+    /// `flock … sh -c '<loop>'` kills the `flock` and leaves the `sh` re-parented to init (the 7-day orphans of #114). A holder
+    /// or stand-in started by a test is torn down with this, never with `destroy` / `destroyForcibly` alone.
+    static void destroyTree(Process process) {
+        destroyTree(process.toHandle());
+    }
+
+    static void destroyTree(ProcessHandle root) {
+        var below = root.descendants().toList();
+
+        below.forEach(ProcessHandle::destroyForcibly);
+        root.destroyForcibly();
+        below.forEach(handle -> {
+            try {
+                handle.onExit().get(10, TimeUnit.SECONDS);
+            } catch (Exception ignored) {
+            // gone or unkillable: the reaper after the test lists it
+            }
+        });
     }
 
     static void kill(List<Long> pids) {

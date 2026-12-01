@@ -601,10 +601,8 @@ class WorkerLaunchPruneIT {
 
     /// Kills `process` and everything it started with SIGKILL.
     private static void killTree(Process process) throws InterruptedException {
-        process.descendants()
-               .forEach(ProcessHandle::destroyForcibly);
-        process.destroyForcibly()
-               .waitFor();
+        BbFixtures.destroyTree(process);
+        process.waitFor();
     }
 
     private Path lockFile() throws IOException {
@@ -654,10 +652,8 @@ class WorkerLaunchPruneIT {
 
         @Override
         public void close() throws InterruptedException {
-            process.descendants()
-                   .forEach(ProcessHandle::destroyForcibly);
-            process.destroyForcibly()
-                   .waitFor();
+            BbFixtures.destroyTree(process);
+            process.waitFor();
         }
 
         private static boolean onPath(String program) {
