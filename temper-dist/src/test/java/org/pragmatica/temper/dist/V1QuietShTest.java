@@ -165,6 +165,12 @@ class V1QuietShTest {
         lock(queue.resolve("running"));
     }
 
+    /// The "changed after the snapshot" read (ctime newer than the snapshot) would flag any file a test adds; a test that pins a
+    /// different read of the offq fence dates the snapshot ahead so that read stays quiet and only the pinned one can fire.
+    private void snapshotNewerThanEveryFile() throws IOException {
+        Files.setLastModifiedTime(queue.resolve("CLOSED-V2.noexec"), java.nio.file.attribute.FileTime.from(java.time.Instant.now().plusSeconds(3600)));
+    }
+
     @AfterEach
     void unlock() throws IOException {
         for (var d : List.of(queue.resolve("waiting"), queue.resolve("running"))) {
@@ -270,7 +276,6 @@ class V1QuietShTest {
 
     @Test
     void queue_aMissingDirectory_isNeverClosed() throws Exception {
-        unlock();
         Files.delete(queue.resolve("running"));
         var r = read();
 
@@ -339,12 +344,14 @@ class V1QuietShTest {
     @Test
     void offq_aPlainFileUnderToolsThatIsNotExecutable_readsHalf() throws Exception {
         write(tools.resolve("notes.txt"), "x\n");
+        snapshotNewerThanEveryFile();
         assertHalf(read(), "offq");
     }
 
     @Test
     void offq_anOldCopyNotInTheSnapshot_readsHalf() throws Exception {
         write(tools.resolve("bb-queue.bak-9"), "x\n");
+        snapshotNewerThanEveryFile();
         Files.setPosixFilePermissions(tools.resolve("bb-queue.bak-9"), PosixFilePermissions.fromString("rwxr-xr-x"));
         assertHalf(read(), "offq");
     }
@@ -370,6 +377,7 @@ class V1QuietShTest {
     @Test
     void offq_bbBuildDirectPresent_readsHalf() throws Exception {
         write(tools.resolve("bb-build-direct"), "#!/usr/bin/env bash\n");
+        snapshotNewerThanEveryFile();
         Files.setPosixFilePermissions(tools.resolve("bb-build-direct"), PosixFilePermissions.fromString("rwxr-xr-x"));
         assertHalf(read(), "offq");
     }
@@ -377,6 +385,7 @@ class V1QuietShTest {
     @Test
     void offq_anInstalledBbBuildWithoutTheRefusal_readsHalf() throws Exception {
         Files.writeString(tools.resolve("bb-build"), "#!/usr/bin/env bash\n");
+        snapshotNewerThanEveryFile();
         assertHalf(read(), "offq");
     }
 
