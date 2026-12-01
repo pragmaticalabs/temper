@@ -637,17 +637,22 @@ v1q_write() {
   [ -d "$Q" ] || { echo "v1-quiet --baseline: refused: $Q does not exist"; return 3; }
   for s in $SETS; do [ ! -e "$Q/CLOSED-V2.$s" ] || { echo "v1-quiet --baseline: refused: $Q/CLOSED-V2.$s exists (a baseline is written once, at T_c)"; refused=1; }; done
   [ "$refused" = 0 ] || return 3
-  collect_all
-  for s in $SETS; do [ -z "${UNREAD[$s]:-}" ] || { printf '%s' "${UNREAD[$s]}" | sed "s/^/v1-quiet --baseline: refused: $s: /"; refused=1; }; done
-  local sched_form=""
+  # the sched baseline, when C-J1 left none, is written BEFORE the walk: a file the writer adds after the walk would read as a new entrance
+  local sched_form="" wrote_sched=0
   if [ ! -e "$SCHED_BASE" ]; then
     for n in $SCHED_SOURCES; do
       form=$(src_form $n; echo "rc=$?"); frc=${form##*rc=}; form=${form%rc=*}
       if [ "$frc" != 0 ]; then echo "v1-quiet --baseline: refused: sched source $n could not be read"; refused=1; continue; fi
       sched_form+="$(printf '%s' "$form" | md5sum | cut -c1-32) $n"$'\n'
     done
+    [ "$refused" = 0 ] || return 3
+    printf '%s' "$sched_form" > "$SCHED_BASE.tmp.$$" && chmod 0444 "$SCHED_BASE.tmp.$$" && mv "$SCHED_BASE.tmp.$$" "$SCHED_BASE" \
+      || { echo "v1-quiet --baseline: could not write $SCHED_BASE"; rm -f "$SCHED_BASE.tmp.$$"; return 1; }
+    wrote_sched=1
   fi
-  [ "$refused" = 0 ] || return 3
+  collect_all
+  for s in $SETS; do [ -z "${UNREAD[$s]:-}" ] || { printf '%s' "${UNREAD[$s]}" | sed "s/^/v1-quiet --baseline: refused: $s: /"; refused=1; }; done
+  if [ "$refused" != 0 ]; then [ "$wrote_sched" = 0 ] || rm -f "$SCHED_BASE"; return 3; fi
   host=$(hostname 2>/dev/null); at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   for s in $SETS; do
     f=$Q/CLOSED-V2.$s
@@ -655,9 +660,7 @@ v1q_write() {
       || { echo "v1-quiet --baseline: could not write $f"; rm -f "$f.tmp.$$"; return 1; }
     echo "wrote $f: $(($(wc -l < "$f") - 1)) records"
   done
-  if [ -n "$sched_form" ]; then
-    printf '%s' "$sched_form" > "$SCHED_BASE.tmp.$$" && chmod 0444 "$SCHED_BASE.tmp.$$" && mv "$SCHED_BASE.tmp.$$" "$SCHED_BASE" && echo "wrote $SCHED_BASE"
-  else echo "kept $SCHED_BASE (C-J1's, written at T_c)"; fi
+  if [ "$wrote_sched" = 1 ]; then echo "wrote $SCHED_BASE"; else echo "kept $SCHED_BASE (C-J1's, written at T_c)"; fi
   echo "the T_c allow-sets (procs, containers):"
   tail -n +2 "$Q/CLOSED-V2.procs" | sed 's/^/  /'
   tail -n +2 "$Q/CLOSED-V2.containers" | sed 's/^/  /'
