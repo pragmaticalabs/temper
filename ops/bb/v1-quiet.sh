@@ -115,7 +115,6 @@ exec_arg() {
         perl)
           case $x in
             -I) i=$((i + 1)); continue ;;
-            -[IMm]*) continue ;;
             -[!-]*[eE]) return ;;
             -*) continue ;;
           esac ;;
