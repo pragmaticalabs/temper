@@ -99,15 +99,27 @@ class V1QuietShTest {
                       [ "$1" = -H ] || { echo "no -H: the caller's DOCKER_HOST would be used" >&2; exit 125; }
                       [ "$2" = unix:///var/run/docker.sock ] || { echo "wrong daemon $2" >&2; exit 125; }
                       [ ! -e "$FAKE/docker-down" ] || { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
-                      cat "$FAKE/docker-system"
+                      shift 2
+                      [ "$1" = ps ] || { echo "not ps: $1" >&2; exit 125; }
+                      shift
+                      all=0; trunc=1
+                      while [ $# -gt 0 ]; do case $1 in -a) all=1 ;; --no-trunc) trunc=0 ;; --format) shift ;; esac; shift; done
+                      while read -r cid cst; do
+                        [ -n "$cid" ] || continue
+                        [ $all = 1 ] || [ "$cst" = running ] || continue
+                        [ $trunc = 0 ] || cid=${cid:0:12}
+                        echo "$cid $cst"
+                      done < "$FAKE/docker-system"
                       exit 0
                       """);
         shim("systemctl",
              """
                       #!/bin/bash
                       scope=system; if [ "$1" = --user ]; then scope=user; shift; fi
-                      if [ "$1" = list-units ]; then [ ! -e "$FAKE/units-fail" ] || exit 1; cat "$FAKE/user-units"; exit 0; fi
-                      if [ "$1" = list-unit-files ]; then [ ! -e "$FAKE/units-fail" ] || exit 1; cat "$FAKE/user-unitfiles"; exit 0; fi
+                      types=""; for a in "$@"; do case $a in --type=*) types=${a#--type=} ;; esac; done
+                      typed() { [ -z "$types" ] && { cat "$1"; return; }; while read -r l; do t=${l%% *}; t=${t##*.}; case ",$types," in *",$t,"*) echo "$l" ;; esac; done < "$1"; }
+                      if [ "$1" = list-units ]; then [ ! -e "$FAKE/units-fail" ] || exit 1; typed "$FAKE/user-units"; exit 0; fi
+                      if [ "$1" = list-unit-files ]; then [ ! -e "$FAKE/unitfiles-fail" ] || exit 1; typed "$FAKE/user-unitfiles"; exit 0; fi
                       if [ "$1" = list-timers ]; then [ ! -e "$FAKE/list-timers-fail" ] || exit 1; awk 'BEGIN{printf "["} {printf "%s{\\\"unit\\\":\\\"%s\\\",\\\"activates\\\":\\\"%s\\\"}", (NR>1?",":""), $1, $2} END{print "]"}' "$FAKE/list-timers"; exit 0; fi
                       [ "$1" = is-enabled ] || exit 2
                       if [ -e "$FAKE/systemctl-down" ]; then echo "Failed to connect to bus: No medium found" >&2; exit 1; fi
@@ -758,6 +770,30 @@ class V1QuietShTest {
         assertTrue(read());
     }
 
+    // a file aether does not own but can write (the host's owner is faked: every fixture file is now another uid's, aether's by write access only)
+    @Test
+    void entrances_aFileAetherCanWriteButDoesNotOwn_isRecorded_readsHalf() throws Exception {
+        anotherOwner();
+        rebaseline();
+        assertTrue(read());
+        write(home.resolve("work/planted"), "x\n");
+        var r = read();
+
+        assertHalf(r, "entrances");
+        assertNames(r, "entrances", "work/planted");
+    }
+
+    // the walk's bound (V1Q_WALK_SECS) is spent before it starts: a walk that did not finish reads UNREADABLE for both sets it feeds
+    @Test
+    void entrances_aWalkThatDidNotFinish_isUnreadable_neverEmpty_forEntrancesAndRoutes() throws Exception {
+        extraEnv.put("V1Q_WALK_SECS", "0");
+        var r = read();
+
+        assertFalseNaming(r, "entrances", "routes");
+        assertThat(r.confirm()).containsEntry("entrances", "UNREADABLE").containsEntry("routes", "UNREADABLE");
+        assertThat(r.out()).contains("the walk of the roots did not finish");
+    }
+
     @Test
     void entrances_noBaseline_isNeverClosed() throws Exception {
         Files.delete(queue.resolve("CLOSED-V2.entrances"));
@@ -1025,6 +1061,55 @@ class V1QuietShTest {
         assertThat(r.confirm()).containsEntry("procs", "UNREADABLE");
     }
 
+    // each of the user manager's two listings is read on its own: one failing is not read as an empty listing
+    @Test
+    void procs_theUserManagersUnitFilesCannotBeRead_isUnreadable_neverEmpty() throws Exception {
+        write(fake.resolve("unitfiles-fail"), "");
+        var r = read();
+
+        assertFalseNaming(r, "procs");
+        assertThat(r.confirm()).containsEntry("procs", "UNREADABLE");
+        assertThat(r.out()).contains("list-unit-files could not be read");
+    }
+
+    @Test
+    void procs_theUserManagersUnitListCannotBeRead_isUnreadable_naming_listUnits() throws Exception {
+        write(fake.resolve("units-fail"), "");
+        var r = read();
+
+        assertFalseNaming(r, "procs");
+        assertThat(r.out()).contains("list-units could not be read");
+    }
+
+    // every unit type the manager lists is a unit: a new socket, path, target, scope or slice starts code as a service does
+    @Test
+    void procs_aNewUserUnitOfAnyListedType_readsHalf() throws Exception {
+        var base = Files.readString(fake.resolve("user-units"));
+
+        for (var type : List.of("service", "socket", "timer", "path", "target", "scope", "slice")) {
+            write(fake.resolve("user-units"), base + "planted." + type + " loaded active running planted\n");
+            var r = read();
+
+            assertHalf(r, "procs");
+            assertNames(r, "procs", "unit planted." + type + " loaded active running");
+        }
+    }
+
+    // systemd follows a link to a unit file: its content is part of the unit sources, and the link is followed to it
+    @Test
+    void procs_aUnitFileReachedThroughALink_isPinnedByItsContent() throws Exception {
+        write(dir.resolve("elsewhere/linked.service"), "[Service]\nExecStart=/bin/true\n");
+        Files.createDirectories(home.resolve(".config/systemd/user"));
+        Files.createSymbolicLink(home.resolve(".config/systemd/user/linked.service"), dir.resolve("elsewhere/linked.service"));
+        rebaseline();
+        assertTrue(read());
+        write(dir.resolve("elsewhere/linked.service"), "[Service]\nExecStart=/bin/false\n");
+        var r = read();
+
+        assertHalf(r, "procs", "entrances");
+        assertNames(r, "procs", "unitsrc");
+    }
+
     @Test
     void procs_noBaseline_isNeverClosed() throws Exception {
         Files.delete(queue.resolve("CLOSED-V2.procs"));
@@ -1054,6 +1139,59 @@ class V1QuietShTest {
 
         assertHalf(r, "routes", "entrances");
         assertNames(r, "routes", "work/probes refs/heads/main");
+    }
+
+    // HEAD is a route on its own: a detached HEAD moved to a commit no ref names changes no ref tip
+    @Test
+    void routes_aMovedHead_withEveryRefTipUnchanged_readsHalf() throws Exception {
+        var g = bare(home.resolve("work/probes"));
+        var tip = commit(g);
+
+        rebaseline();
+        assertTrue(read());
+        var tree = git(dir, "--git-dir=" + g, "hash-object", "-t", "tree", "-w", "--stdin");
+        var other = git(dir, "--git-dir=" + g, "commit-tree", tree, "-p", tip, "-m", "unnamed");
+
+        git(dir, "--git-dir=" + g, "update-ref", "--no-deref", "HEAD", other);
+        var r = read();
+
+        assertHalf(r, "routes", "entrances");
+        assertNames(r, "routes", "work/probes HEAD");
+    }
+
+    // a tag (any ref outside refs/heads) is a ref tip too
+    @Test
+    void routes_aNewTagInAKnownRepository_readsHalf() throws Exception {
+        var g = bare(home.resolve("work/probes"));
+        var tip = commit(g);
+
+        rebaseline();
+        assertTrue(read());
+        git(dir, "--git-dir=" + g, "update-ref", "refs/tags/v1", tip);
+        var r = read();
+
+        assertHalf(r, "routes", "entrances");
+        assertNames(r, "routes", "work/probes refs/tags/v1");
+    }
+
+    // a repository aether neither owns nor can write is not aether's route; the same one, writable, is (the owner is faked, as above)
+    @Test
+    void routes_aRepositoryAetherNeitherOwnsNorCanWrite_isNotARoute_andOneItCanWriteIs() throws Exception {
+        assumeTrue(me != 0);
+        anotherOwner();
+        rebaseline();
+        assertTrue(read());
+        var g = bare(home.resolve("work/system"));
+
+        commit(g);
+        chmod("a-w", g);
+        try {
+            assertTrue(read());
+        } finally {
+            chmod("u+w", g);
+        }
+
+        assertHalf(read(), "routes", "entrances");
     }
 
     // P5 restated: a repository under any name, with or without a `.git` suffix, bare or not
@@ -1146,6 +1284,26 @@ class V1QuietShTest {
     @Test
     void units_anExitedNewContainer_isStillNew() throws Exception {
         container("exited");
+        assertFalseNaming(read(), "units");
+    }
+
+    // the container id is the whole id: two containers whose ids share a prefix are two containers
+    @Test
+    void units_aNewContainerSharingAnIdPrefixWithOneAtTc_isNew() throws Exception {
+        write(fake.resolve("docker-system"), "0".repeat(12) + "1".repeat(52) + " running\n");
+        rebaseline();
+        assertTrue(read());
+        write(fake.resolve("docker-system"), "0".repeat(12) + "1".repeat(52) + " running\n" + "0".repeat(12) + "2".repeat(52) + " running\n");
+        assertFalseNaming(read(), "units");
+    }
+
+    // the state is not the identity: a second container in the state of one at T_c is new
+    @Test
+    void units_aNewContainerInTheStateOfOneAtTc_isNew() throws Exception {
+        container("running");
+        rebaseline();
+        assertTrue(read());
+        container("running");
         assertFalseNaming(read(), "units");
     }
 
@@ -1501,6 +1659,17 @@ class V1QuietShTest {
     private void rebaseline() throws Exception {
         deleteBaselines();
         baselines();
+    }
+
+    /// `id -u` names another uid than the files' owner: aether owns nothing here, and has write access only (the arm `-writable` / `-w`).
+    private void anotherOwner() throws IOException {
+        shim("id", "#!/bin/bash\n[ \"$1\" = -u ] && echo " + (me + 1) + " || exec /usr/bin/id \"$@\"\n");
+    }
+
+    private void chmod(String mode, Path tree) throws Exception {
+        var o = BbFixtures.run(List.of("chmod", "-R", mode, tree.toString()), Map.of("PATH", "/usr/local/bin:/usr/bin:/bin"), dir, "");
+
+        assertThat(o.rc()).as(o.stderr()).isZero();
     }
 
     /// The sched baseline made at T_c from the five sources as they now stand: `<md5> <name>`, the forms of the baseline generator

@@ -107,7 +107,7 @@ hit() { HIT[$1]+="$2"$'\n'; }
 rec() { LIVE[$1]+="$2"$'\n'; }
 unread() { UNREAD[$1]+="$2"$'\n'; }
 md5_of() { local h; h=$(md5sum < "$1" 2>/dev/null) || return 1; h=${h%% *}; [[ $h =~ ^[0-9a-f]{32}$ ]] || return 1; printf '%s' "$h"; }
-mine() { [ -O "$1" ] || [ -w "$1" ]; }   # aether owns it or can write it: aether could have placed or changed it
+mine() { [ -w "$1" ] || [ "$(stat -L -c %u -- "$1" 2>/dev/null)" = "$ME" ]; }   # aether can write it or owns it ($ME, as the walk does, not -O: a test fakes `id`): aether could have placed or changed it
 
 # ---- the roots and one walk: entrances, hidden directories, repository candidates ------------------------------------------
 # C-J4.1: the entrance set is every REGULAR file (an interpreter runs a file that is not executable: `bash <copy>`) that aether owns or
