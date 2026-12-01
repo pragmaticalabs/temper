@@ -344,6 +344,57 @@ unit_state() {   # unit_state <system|user> <unit>: enabled | disabled | not-fou
     *) echo "$out" | head -1 ;;
   esac
 }
+# C-J1 (CTO): the sched fence is static. It reads closed only if, for each of five world-readable sources, the md5 of the source's
+# exact form equals its line in CLOSED-V2.sched (written at T_c: `<md5> <name>`), and none of them starts a listed v1 tool. The forms
+# are the baseline generator's, byte for byte. A missing or unreadable baseline is not closed. Residual (printed): a start by hand as
+# root, or by a path none of the five lists, is not seen by this fence.
+SCHED_BASE=${V1Q_SCHED_BASELINE:-$Q/CLOSED-V2.sched}
+ETC_CRONTAB=${V1Q_ETC_CRONTAB:-/etc/crontab}
+ETC_CROND=${V1Q_ETC_CROND:-/etc/cron.d}
+SCHED_SOURCES="crontab-l etc-crontab etc-cron.d list-timers atq"
+SCHED_OK=1; SRC_CRONTAB_L=""
+src_form() {   # (the forms are ~/IdeaProjects/oss/internal/temper-v2/s0a/V5-sched-src.sh's src()) src_form <name>: the source's exact form on stdout; rc != 0 when it cannot be read
+  local o rc f
+  case $1 in
+    crontab-l)    # stdout only, as the generator's `crontab -l 2>/dev/null`; a failure other than "no crontab for" is unreadable
+      o=$(crontab -l 2>/dev/null </dev/null; echo "rc=$?"); rc=${o##*rc=}; o=${o%rc=*}
+      if [ "$rc" != 0 ]; then [[ $(crontab -l 2>&1 >/dev/null </dev/null) == *"no crontab for"* ]] || return 1; o=""; fi
+      printf '%s' "$o" ;;
+    etc-crontab) [ -r "$ETC_CRONTAB" ] || return 1; cat "$ETC_CRONTAB" ;;
+    etc-cron.d)  [ -d "$ETC_CROND" ] || return 1; for f in "$ETC_CROND"/*; do echo "== $f"; cat "$f"; done </dev/null ;;
+    list-timers)  # systemctl list-timers --all -o json, as sorted `unit activates` lines (python3 sorts by unit)
+      o=$(timeout -s KILL 30 systemctl list-timers --all -o json 2>/dev/null </dev/null; echo "rc=$?"); rc=${o##*rc=}; o=${o%rc=*}
+      [ "$rc" = 0 ] || return 1
+      printf '%s' "$o" | python3 -c 'import json,sys; [print(t["unit"], t["activates"]) for t in sorted(json.load(sys.stdin), key=lambda t: t["unit"])]' ;;
+    atq) o=$(atq 2>/dev/null </dev/null; echo "rc=$?"); rc=${o##*rc=}; o=${o%rc=*}; [ "$rc" = 0 ] || return 1; printf '%s' "$o" ;;
+  esac
+}
+sched_sources() {
+  local n form frc md5 want tool u line have_base=1
+  SCHED_OK=1
+  if [ ! -r "$SCHED_BASE" ]; then have_base=0; SCHED_OK=0; why sched "no readable baseline $SCHED_BASE: the sched fence cannot be closed"; fi
+  for n in $SCHED_SOURCES; do
+    form=$(src_form $n; echo "rc=$?"); frc=${form##*rc=}; form=${form%rc=*}
+    if [ "$frc" != 0 ]; then SCHED_OK=0; why sched "source $n could not be read"; continue; fi
+    [ "$n" != crontab-l ] || SRC_CRONTAB_L=$form
+    if [ "$have_base" = 1 ]; then
+      md5=$(printf '%s' "$form" | md5sum | cut -d' ' -f1)
+      want=$(awk -v n="$n" '$2 == n { print $1; exit }' "$SCHED_BASE" 2>/dev/null)
+      if [ -z "$want" ]; then SCHED_OK=0; why sched "baseline has no line for source $n"
+      elif [ "$md5" != "$want" ]; then SCHED_OK=0; why sched "source $n changed since T_c: md5 $md5, baseline $want"; fi
+    fi
+    # a source that starts a listed tool (a listed unit's timer, for list-timers) is v1 work whatever the baseline says
+    while IFS= read -r line; do
+      case $line in \#*|'') continue;; esac
+      for tool in $CRON_TOOLS $SCHED_PROGRAMS; do
+        if [[ $line == *"$tool"* ]]; then SCHED_OK=0; why sched "source $n starts $tool: $line"; fi
+      done
+      if [ "$n" = list-timers ]; then
+        for u in $USER_UNITS $SYSTEM_UNITS; do [[ " $line " == *" $u "* ]] && { SCHED_OK=0; why sched "source $n lists $u: $line"; }; done
+      fi
+    done <<< "$form"
+  done
+}
 row_sched() {
   local u s ct line closed=1 any_enabled=0 tools
   for u in $USER_UNITS; do
@@ -354,15 +405,9 @@ row_sched() {
     s=$(unit_state system "$u")
     case $s in disabled|masked|masked-runtime|not-found) ;; enabled) closed=0; any_enabled=1; why sched "system unit $u is enabled" ;; *) closed=0; why sched "system unit $u reads '$s'" ;; esac
   done
-  ct=$(crontab -l 2>&1 </dev/null); local crc=$?
-  if [ "$crc" != 0 ] && [[ $ct != *"no crontab for"* ]]; then closed=0; ct=""; why sched "crontab -l could not be read"; crc=unreadable; fi
-  [ "$crc" = 0 ] || ct=""
-  for tools in $CRON_TOOLS; do
-    while IFS= read -r line; do
-      case $line in \#*|'') continue;; esac
-      [[ $line == *"$tools"* ]] && { closed=0; why sched "crontab names $tools: $line"; }
-    done <<< "$ct"
-  done
+  sched_sources                                  # C-J1: the five world-readable sources against the baseline made at T_c
+  [ "$SCHED_OK" = 1 ] || closed=0
+  ct=$(printf '%s' "$SRC_CRONTAB_L")   # trailing newlines stripped, as the saved-crontab compare below expects
   if [ -r "$Q/CLOSED-V2.since" ]; then
     TC=$(head -1 "$Q/CLOSED-V2.since" 2>/dev/null </dev/null)
     [[ $TC =~ ^[0-9]{1,12}$ ]] || { closed=0; why sched "CLOSED-V2.since does not hold an epoch-seconds instant: '$TC'"; TC=""; }
@@ -388,6 +433,7 @@ row_sched() {
       fi
     fi
   else unreadable=1; why sched "no T_c: the journal since the close cannot be read"; fi
+  why sched "note: residual (C-J1): a start by hand as root, or by a path none of the five sources lists, is not seen by the sched fence"
   [ "$JBLIND" = 0 ] || why sched "note: journal=own-uid-only (this uid cannot see root's CRON lines; crontab -l is the cron fence)"
   if [ -n "${HIT[sched]:-}" ]; then CONF[sched]=NOT-EMPTY; why sched "$(printf '%s' "${HIT[sched]}" | head -3 | tr '\n' ';')"
   elif [ "$unreadable" = 1 ]; then CONF[sched]=UNREADABLE

@@ -76,6 +76,14 @@ class V1QuietShTest {
         write(proc.resolve("stat"), "cpu 1 1 1 1\nbtime 1000\n");
         write(home.resolve(".ssh/authorized_keys"),
               "command=\"exec ~/.temper/bin/worker-launch\",no-pty,no-port-forwarding ssh-ed25519 AAAA0 worker\n");
+        write(fake.resolve("etc-crontab"), "# /etc/crontab: system-wide crontab\nSHELL=/bin/sh\n17 * * * * root cd / && run-parts /etc/cron.hourly\n");
+        write(fake.resolve("etc-cron.d/e2scrub_all"), "30 3 * * 0 root test -e /run/systemd/system || /sbin/e2scrub_all\n");
+        write(fake.resolve("etc-cron.d/sysstat"), "5-55/10 * * * * root command -v debian-sa1 > /dev/null\n");
+        write(fake.resolve("list-timers"),
+              "sysstat-collect.timer sysstat-collect.service\n"
+             + "motd-news.timer motd-news.service\n"
+             + "apt-daily.timer apt-daily.service\n");
+        write(fake.resolve("atq"), "");
         write(fake.resolve("units-user/bb-co-gc.timer"), "disabled");
         write(fake.resolve("units-user/bb-co-gc-pressure.timer"), "disabled");
         shim("docker",
@@ -92,6 +100,7 @@ class V1QuietShTest {
              """
                       #!/bin/bash
                       scope=system; if [ "$1" = --user ]; then scope=user; shift; fi
+                      if [ "$1" = list-timers ]; then [ ! -e "$FAKE/list-timers-fail" ] || exit 1; awk 'BEGIN{printf "["} {printf "%s{\\\"unit\\\":\\\"%s\\\",\\\"activates\\\":\\\"%s\\\"}", (NR>1?",":""), $1, $2} END{print "]"}' "$FAKE/list-timers"; exit 0; fi
                       [ "$1" = is-enabled ] || exit 2
                       if [ -e "$FAKE/systemctl-down" ]; then echo "Failed to connect to bus: No medium found" >&2; exit 1; fi
                       f="$FAKE/units-$scope/$2"
@@ -103,6 +112,12 @@ class V1QuietShTest {
                       #!/bin/bash
                       [ "$1" = -l ] || exit 2
                       if [ -e "$FAKE/crontab" ]; then cat "$FAKE/crontab"; else echo "no crontab for aether" >&2; exit 1; fi
+                      """);
+        shim("atq",
+             """
+                      #!/bin/bash
+                      [ ! -e "$FAKE/atq-fail" ] || exit 1
+                      cat "$FAKE/atq"
                       """);
         shim("journalctl",
              """
@@ -145,6 +160,7 @@ class V1QuietShTest {
 
         write(queue.resolve("CLOSED-V2.noexec"), snapshot.toString());
         write(queue.resolve("CLOSED-V2.since"), TC + "\n");
+        baseline();
         lock(queue.resolve("waiting"));
         lock(queue.resolve("running"));
     }
@@ -514,6 +530,113 @@ class V1QuietShTest {
     }
 
     // ---- sched ------------------------------------------------------------------------------------------------------------
+    // ---- sched: C-J1, five sources against the baseline made at T_c -------------------------------------------------------
+    @Test
+    void sched_theBaselineMatchesAllFiveSources_readsClosed_andPrintsTheResidual() throws Exception {
+        var r = read();
+
+        assertTrue(r);
+        assertThat(r.out()).contains("residual").contains("by hand as root");
+    }
+
+    @Test
+    void sched_aChangedCrontab_readsHalf_andNamesTheSource() throws Exception {
+        write(fake.resolve("crontab"), "0 3 * * * /usr/bin/true\n");
+        var r = read();
+
+        assertHalf(r, "sched", "resident");
+        assertThat(r.out()).contains("source crontab-l changed since T_c");
+    }
+
+    @Test
+    void sched_aChangedEtcCrontab_readsHalf_andNamesTheSource() throws Exception {
+        write(fake.resolve("etc-crontab"), Files.readString(fake.resolve("etc-crontab")) + "0 4 * * * root /usr/bin/true\n");
+        var r = read();
+
+        assertHalf(r, "sched", "resident");
+        assertThat(r.out()).contains("source etc-crontab changed since T_c");
+    }
+
+    @Test
+    void sched_aNewCronDFile_readsHalf_andNamesTheSource() throws Exception {
+        write(fake.resolve("etc-cron.d/newjob"), "0 5 * * * root /usr/bin/true\n");
+        var r = read();
+
+        assertHalf(r, "sched", "resident");
+        assertThat(r.out()).contains("source etc-cron.d changed since T_c");
+    }
+
+    @Test
+    void sched_aNewTimer_readsHalf_andNamesTheSource() throws Exception {
+        write(fake.resolve("list-timers"),
+              Files.readString(fake.resolve("list-timers"))
+             + "other.timer other.service\n");
+        var r = read();
+
+        assertHalf(r, "sched", "resident");
+        assertThat(r.out()).contains("source list-timers changed since T_c");
+    }
+
+    @Test
+    void sched_anAtJob_readsHalf_andNamesTheSource() throws Exception {
+        write(fake.resolve("atq"), "7\tTue Dec  1 06:00:00 2026 a aether\n");
+        var r = read();
+
+        assertHalf(r, "sched", "resident");
+        assertThat(r.out()).contains("source atq changed since T_c");
+    }
+
+    @Test
+    void sched_aMissingBaseline_readsHalf_andNamesTheCause() throws Exception {
+        Files.delete(queue.resolve("CLOSED-V2.sched"));
+        var r = read();
+
+        assertHalf(r, "sched", "resident");
+        assertThat(r.out()).contains("no readable baseline");
+    }
+
+    @Test
+    void sched_aBaselineWithoutALine_readsHalf_andNamesTheSource() throws Exception {
+        var kept = Files.readString(queue.resolve("CLOSED-V2.sched")).lines().filter(l -> !l.endsWith(" atq")).toList();
+
+        write(queue.resolve("CLOSED-V2.sched"), String.join("\n", kept) + "\n");
+        var r = read();
+
+        assertHalf(r, "sched", "resident");
+        assertThat(r.out()).contains("baseline has no line for source atq");
+    }
+
+    @Test
+    void sched_aSourceThatCannotBeRead_readsHalf_andNamesTheSource() throws Exception {
+        write(fake.resolve("atq-fail"), "");
+        var r = read();
+
+        assertHalf(r, "sched", "resident");
+        assertThat(r.out()).contains("source atq could not be read");
+    }
+
+    @Test
+    void sched_aSourceThatStartsAListedTool_readsHalf_evenWhenTheBaselineHoldsIt() throws Exception {
+        write(fake.resolve("etc-cron.d/sockwatch"), "@reboot aether " + tools.resolve("bb-sockwatch") + "\n");
+        baseline();
+        var r = read();
+
+        assertHalf(r, "sched", "resident");
+        assertThat(r.out()).contains("source etc-cron.d starts bb-sockwatch").doesNotContain("changed since T_c");
+    }
+
+    @Test
+    void sched_aListedTimerInListTimers_readsHalf_evenWhenTheBaselineHoldsIt() throws Exception {
+        write(fake.resolve("list-timers"),
+              Files.readString(fake.resolve("list-timers"))
+             + "bb-co-gc.timer bb-co-gc.service\n");
+        baseline();
+        var r = read();
+
+        assertHalf(r, "sched", "resident");
+        assertThat(r.out()).contains("source list-timers starts bb-co-gc").doesNotContain("changed since T_c");
+    }
+
     @Test
     void sched_aListedUserTimerEnabled_readsHalf() throws Exception {
         write(fake.resolve("units-user/bb-probe-reap.timer"), "enabled");
@@ -736,6 +859,8 @@ class V1QuietShTest {
         env.put("BB_TEST_DOCKER_PS",
                 fake.resolve("docker-ps").toString());
         env.put("TZ", "UTC");
+        env.put("V1Q_ETC_CRONTAB", fake.resolve("etc-crontab").toString());
+        env.put("V1Q_ETC_CROND", fake.resolve("etc-cron.d").toString());
         env.putAll(extraEnv);
         var o = BbFixtures.run(List.of("bash", "-s"), env, dir, Files.readString(SCRIPT, StandardCharsets.UTF_8));
         var fence = new LinkedHashMap<String, String>();
@@ -754,6 +879,42 @@ class V1QuietShTest {
                         fence,
                         confirm,
                         lines[lines.length - 1]);
+    }
+
+    /// The baseline made at T_c from the five sources as they now stand: `<md5> <name>`, the forms of the baseline generator
+    /// (V5-sched-src.sh: cron.d as `== <path>` plus each file, list-timers as its sorted `unit activates` pairs).
+    private void baseline() throws IOException {
+        var cron = fake.resolve("crontab");
+        var forms = new LinkedHashMap<String, String>();
+
+        forms.put("crontab-l", Files.exists(cron) ? Files.readString(cron) : "");
+        forms.put("etc-crontab", Files.readString(fake.resolve("etc-crontab")));
+        var crond = new StringBuilder();
+
+        try (var s = Files.list(fake.resolve("etc-cron.d"))) {
+            for (var f : s.sorted().toList()) {
+                crond.append("== ").append(f).append("\n").append(Files.readString(f));
+            }
+        }
+
+        forms.put("etc-cron.d", crond.toString());
+        var pairs = new ArrayList<String>();
+
+        for (var l : Files.readString(fake.resolve("list-timers")).split("\n")) {
+            var f = l.trim().split("\\s+");
+
+            if (f.length >= 2) {
+                pairs.add(f[f.length - 2] + " " + f[f.length - 1]);
+            }
+        }
+
+        java.util.Collections.sort(pairs);
+        forms.put("list-timers", pairs.isEmpty() ? "" : String.join("\n", pairs) + "\n");
+        forms.put("atq", Files.readString(fake.resolve("atq")));
+        var out = new StringBuilder();
+
+        forms.forEach((n, f) -> out.append(BbFixtures.md5(f.getBytes(StandardCharsets.UTF_8))).append(' ').append(n).append('\n'));
+        write(queue.resolve("CLOSED-V2.sched"), out.toString());
     }
 
     private void shim(String name, String body) throws IOException {
