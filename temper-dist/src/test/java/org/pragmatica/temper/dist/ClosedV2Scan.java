@@ -84,8 +84,9 @@ final class ClosedV2Scan {
     private static final Pattern DIRECT = Pattern.compile("/bb-build-direct\\b|\\bexec\\s+bb-build-direct\\b");
     /// What precedes a path occurrence that is a test operand: an opening `[`/`[[`/`test`, no closing bracket, no command separator (`;` `&` `|`) and no substitution or group (`(` `)` backtick)
     /// yet (so the operator and its operand belong to ONE test command), a file test operator, then
-    /// the operand's own start (no whitespace between the operator's word and the occurrence).
-    private static final Pattern TEST_OPERAND = Pattern.compile("(?:^|[\\s;&|(!])(?:\\[\\[?|test)\\s+(?:[^\\];&|()`]*?\\s)?-[efxrsdLhwk]\\s+\\S*$");
+    /// the operand's own start: no whitespace between the operator's word and the occurrence, and none of the characters that end a word
+    /// or start another command (separators, parentheses, backtick, redirections), unspaced or not.
+    private static final Pattern TEST_OPERAND = Pattern.compile("(?:^|[\\s;&|(!])(?:\\[\\[?|test)\\s+(?:[^\\];&|()`]*?\\s)?-[efxrsdLhwk]\\s+[^\\s;&|()`<>]*$");
     private static final Pattern MAVEN = Pattern.compile("(?:^|[\\s;&|(])\"?\\$\\{?(?:MVN|BB_TEST_MVN)\\}?\"?(?:\\s|$)"
                                                          + "|\\bmvn\\s+(?:-|install\\b|clean\\b|test\\b|verify\\b|package\\b)"
                                                          + "|\\[\\s*mvn\\s*,");
