@@ -24,8 +24,10 @@ import java.util.stream.Stream;
 /// - APPEND: `>>` to such a target: it extends a ticket that exists (guarded by `-f` or by construction) but creates one if it does not,
 ///           so its count per file is pinned too.
 /// - MOVE:   `mv` into such a target: an admitted ticket changing directory (waiting to running), never a new ticket.
-/// - DIRECT: a line that executes `bb-build-direct` (the host-only vendored build, BB_QUEUE=0): no ticket, but v1 work. It must have a
-///           `closed_v2` call after the nearest block boundary (`if`/`elif`/`else`/`then`/`fi`/`case`/`esac`/`done`) before it.
+/// - DIRECT: an occurrence of `bb-build-direct` that executes it (the host-only vendored build, BB_QUEUE=0): no ticket, but v1 work. It
+///           must have a `closed_v2` call after the nearest block boundary (`if`/`elif`/`else`/`then`/`fi`/`case`/`esac`/`done`) before it.
+///           An occurrence that is the operand of a test operator (`[`/`[[`/`test` with `-e -f -x -r -s ...`) is a READ of the file, not a
+///           launch (CTO ruling C-J2); that is decided per OCCURRENCE, so `[ -x "$T/bb-build-direct" ] && "$T/bb-build-direct"` is ONE site.
 /// - MAVEN:  a line in `ops/bb` that runs maven. These are the job of a ticket already granted (bb-build's job subshell and the helpers it
 ///           calls), so they are pinned, not guarded: a new one is a new path to v1 work and must be put on the list on purpose.
 /// Java: a `temper-*` main source that names `bb-build-direct`, or that mentions a `waiting`/`running` path next to a file-write call or a
@@ -80,6 +82,9 @@ final class ClosedV2Scan {
     private static final Pattern FLOCK = Pattern.compile("\\bflock\\s+\\d+\\b");
     private static final Pattern BOUNDARY = Pattern.compile("^\\s*(if|elif|else|then|fi|case|esac|done)\\b");
     private static final Pattern DIRECT = Pattern.compile("/bb-build-direct\\b|\\bexec\\s+bb-build-direct\\b");
+    /// What precedes a path occurrence that is a test operand: an opening `[`/`[[`/`test`, no closing bracket yet, a file test operator, then
+    /// the operand's own start (no whitespace between the operator's word and the occurrence).
+    private static final Pattern TEST_OPERAND = Pattern.compile("(?:^|[\\s;&|(!])(?:\\[\\[?|test)\\s+(?:[^\\]]*?\\s)?-[efxrsdLhwk]\\s+\\S*$");
     private static final Pattern MAVEN = Pattern.compile("(?:^|[\\s;&|(])\"?\\$\\{?(?:MVN|BB_TEST_MVN)\\}?\"?(?:\\s|$)"
                                                          + "|\\bmvn\\s+(?:-|install\\b|clean\\b|test\\b|verify\\b|package\\b)"
                                                          + "|\\[\\s*mvn\\s*,");
@@ -227,7 +232,12 @@ final class ClosedV2Scan {
                 sites.add(site);
                 guardedByLock(lines, i, site, problems);
             }
-            if (bb && DIRECT.matcher(line).find()) {
+            var direct = DIRECT.matcher(line);
+
+            while (bb && direct.find()) {
+                if (direct.group().startsWith("/") && TEST_OPERAND.matcher(line.substring(0, direct.start())).find()) {
+                    continue;
+                }
                 var site = new Site(rel, at, Kind.DIRECT, line.strip());
 
                 sites.add(site);

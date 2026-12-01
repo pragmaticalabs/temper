@@ -210,6 +210,46 @@ class BbClosedV2ScanIT {
         assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-await") && p.contains("DIRECT"));
     }
 
+    // ---- C-J2: a tested path is a read; each occurrence is judged alone ---------------------------------------------------------
+    @Test
+    void aPresenceTestOfBbBuildDirect_isARead_notAFinding() throws Exception {
+        append("bb-await", "\n[ ! -e \"$T/bb-build-direct\" ] || echo present\n");
+
+        assertThat(found()).isEmpty();
+    }
+
+    @Test
+    void everyTestOperatorForm_isARead_notAFinding() throws Exception {
+        append("bb-await",
+               "\n[[ -f \"$T/bb-build-direct\" ]] && echo f\ntest -x \"$T/bb-build-direct\" && echo x\n[ -r \"$T/bb-build-direct\" ] || echo r\n");
+
+        assertThat(found()).isEmpty();
+    }
+
+    @Test
+    void aLaunchOfBbBuildDirectWithArguments_isFound() throws Exception {
+        append("bb-await", "\n\"$T/bb-build-direct\" args\n");
+
+        assertThat(found()).anyMatch(p -> p.contains("ops/bb/bb-await") && p.contains("DIRECT") && p.contains("no closed_v2 call in its block"));
+    }
+
+    @Test
+    void aTestAndALaunchOnOneLine_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\n[ -x \"$T/bb-build-direct\" ] && \"$T/bb-build-direct\"\n");
+
+        var direct = ClosedV2Scan.sites(copy).stream().filter(x -> x.kind() == ClosedV2Scan.Kind.DIRECT && x.file().equals("ops/bb/bb-await")).toList();
+
+        assertThat(direct).as("the test is a read, the launch is a site").hasSize(1);
+        assertThat(found().stream().filter(p -> p.contains("ops/bb/bb-await") && p.contains("no closed_v2 call in its block"))).hasSize(1);
+    }
+
+    @Test
+    void theNameThroughAVariable_isNotSeen_todaysLimit() throws Exception {
+        append("bb-await", "\nN=bb-build-direct\n\"$T/$N\" args\n");
+
+        assertThat(found()).noneMatch(p -> p.contains("ops/bb/bb-await"));
+    }
+
     @Test
     void aNewMavenLaunch_inAnotherOpsBbTool_isFound() throws Exception {
         append("bb-await", "\n\"$MVN\" -B install\n");
