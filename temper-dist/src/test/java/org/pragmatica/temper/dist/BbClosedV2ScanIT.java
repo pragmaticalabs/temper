@@ -257,6 +257,34 @@ class BbClosedV2ScanIT {
         assertOneDirectFinding();
     }
 
+    @Test
+    void aLaunchInsideACommandSubstitutionOfATest_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\ntest -n \"$(sh -x \"$T/bb-build-direct\")\"\n");
+
+        assertOneDirectFinding();
+    }
+
+    @Test
+    void aLaunchInsideBackticksAfterATest_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\ntest -n \"$v\" `sh -x \"$T/bb-build-direct\"`\n");
+
+        assertOneDirectFinding();
+    }
+
+    @Test
+    void aLaunchAfterAClosingParenthesisOfATest_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\ntest -n \"$(cat y)\" ) sh -x \"$T/bb-build-direct\"\n");
+
+        assertOneDirectFinding();
+    }
+
+    @Test
+    void aTestWithAnAndedFileOperator_isARead_notAFinding() throws Exception {
+        append("bb-await", "\ntest -n \"$v\" -a -e \"$T/bb-build-direct\"\n");
+
+        assertThat(found()).isEmpty();
+    }
+
     private void assertOneDirectFinding() throws IOException {
         var direct = ClosedV2Scan.sites(copy).stream().filter(x -> x.kind() == ClosedV2Scan.Kind.DIRECT && x.file().equals("ops/bb/bb-await")).toList();
 
