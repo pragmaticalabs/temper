@@ -937,6 +937,7 @@ class V1QuietShTest {
         var real = dir.resolve(realName);
 
         Files.createDirectories(real.getParent());
+        Files.setPosixFilePermissions(link, PosixFilePermissions.fromString("rwxr-xr-x"));   // a directory's `..` entry changes with a move
         Files.move(link, real);
         Files.createSymbolicLink(link, real);
     }
@@ -996,6 +997,7 @@ class V1QuietShTest {
     void p4_aTicketInASymlinkedWaitingDirectory_readsNotEmpty() throws Exception {
         symlinked(queue.resolve("waiting"), "realwaiting");
         write(dir.resolve("realwaiting/t9"), "id=x\n");
+        lock(dir.resolve("realwaiting"));
         var r = read();
 
         assertFalseNaming(r, "queue");
