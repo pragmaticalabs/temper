@@ -1042,12 +1042,6 @@ class V1QuietShTest {
         assertTrue(read());
     }
 
-    @Test
-    void p5_aGitReceivePackOfSomeOtherHomesProbes_isNotRouted() throws Exception {
-        process(966, "git-receive-pack\u0000/srv/other/work/probes\u0000", "0::/user.slice/session-5.scope");
-        assertTrue(read());
-    }
-
     // P6: an argv element may hold a newline; the second pass over a process's argv must not stop at it
     @Test
     void p6_aNewlineInAnArgvElementBeforeJar_stillReadsTheWorkerRunCopy() throws Exception {

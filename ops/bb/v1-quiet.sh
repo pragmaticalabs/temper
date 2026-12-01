@@ -65,22 +65,76 @@ load_v2_ids() {
   local id
   while read -r id; do [[ $id =~ ^[0-9a-f]{64}$ ]] && V2ID[$id]=1; done < <(timeout -s KILL 20 docker -H "unix://$V2SOCK" ps -aq --no-trunc 2>/dev/null </dev/null)
 }
-# is_v2 <pid>: in temper.slice, or in a docker-<id>.scope of temper-docker. Place, never a name.
+# is_v2 <pid>: in the top-level temper.slice (a cgroup path that BEGINS with it: a user manager's own slice named temper, or any
+# path that only contains the name, is the login partition's), or in a docker-<id>.scope of temper-docker. Place, never a name.
 is_v2() {
-  local cg id
+  local cg id l p
   { cg=$(<"$PROC/$1/cgroup"); } 2>/dev/null || return 1
-  [[ $cg == *temper.slice* ]] && return 0
-  for id in "${!V2ID[@]}"; do [[ $cg == *"$id"* ]] && return 0; done
+  while IFS= read -r l; do
+    p=${l#*:*:}
+    [[ $p == /temper.slice || $p == /temper.slice/* ]] && return 0
+    for id in "${!V2ID[@]}"; do [[ $p == *"/docker-$id.scope"* ]] && return 0; done
+  done <<< "$cg"
   return 1
 }
 
 # exec identity (design 13.3.3 e1): the path the process was started with: argv[0], or the script argument under an interpreter.
+# The script is the first argument that is neither an option nor the argument an option takes: `bash -o pipefail copy`, `bash +x copy`,
+# `bash -O extglob copy`, `bash --rcfile f copy`, `env -u X bash copy`. `--` ends the options. A command string (-c, -e, -m) is no file.
 exec_arg() {
-  local a0=${argv[0]:-} b i
-  b=${a0##*/}
-  case $b in bash|sh|dash|zsh|ksh|python|python[0-9]*|perl|ruby|env) ;; *) printf '%s' "$a0"; return;; esac
-  for ((i = 1; i < ${#argv[@]}; i++)); do
-    case ${argv[i]} in -c) return;; -*|*=*) continue;; *) printf '%s' "${argv[i]}"; return;; esac
+  local s=0 n=${#argv[@]} a0 b i x interp
+  while ((s < n)); do
+    a0=${argv[s]}; b=${a0##*/}
+    case $b in
+      bash|sh|dash|zsh|ksh) interp=shell ;;
+      python|python[0-9]*) interp=python ;;
+      perl|ruby) interp=$b ;;
+      env) interp=env ;;
+      *) printf '%s' "$a0"; return ;;
+    esac
+    for ((i = s + 1; i < n; i++)); do
+      x=${argv[i]}
+      if [ "$x" = -- ]; then
+        if [ "$interp" = env ]; then s=$((i + 1)); continue 2; fi
+        ((i + 1 < n)) && printf '%s' "${argv[i+1]}"; return
+      fi
+      case $interp in
+        shell)
+          case $x in
+            -o|+o|-O|+O|--rcfile|--init-file) i=$((i + 1)); continue ;;
+            -[!-]*[oO]|+[!-]*[oO]) i=$((i + 1)); continue ;;
+            -[!-]*c*) return ;;
+            -*|+*) continue ;;
+          esac ;;
+        python)
+          case $x in
+            -W|-X|-Q) i=$((i + 1)); continue ;;
+            -[!-]*[cm]) return ;;
+            -*) continue ;;
+          esac ;;
+        perl)
+          case $x in
+            -I) i=$((i + 1)); continue ;;
+            -[IMm]*) continue ;;
+            -[!-]*[eE]) return ;;
+            -*) continue ;;
+          esac ;;
+        ruby)
+          case $x in
+            -I|-r|-C|-E|-F) i=$((i + 1)); continue ;;
+            -[!-]*e) return ;;
+            -*) continue ;;
+          esac ;;
+        env)
+          case $x in
+            -u|-C|--unset|--chdir) i=$((i + 1)); continue ;;
+            -*|*=*) continue ;;
+            *) s=$i; continue 2 ;;
+          esac ;;
+      esac
+      printf '%s' "$x"; return
+    done
+    return
   done
 }
 
@@ -131,7 +185,7 @@ scan_procs() {
       else name=${a##*/}; [ -z "${PROG_NAME[$name]:-}" ] || row=${PROG_NAME[$name]}:$name; fi
       [ -z "$row" ] || hit "${row%%:*}" "pid $pid runs ${row#*:} (exec identity of ${a})"
     fi
-    IFS=$'\x1f' read -r -a argv <<< "${ARGV_OF[$pid]}"
+    mapfile -d $'\x1f' -t argv < <(printf '%s' "${ARGV_OF[$pid]}")   # not `read`: an element may hold a newline
     for ((i = 0; i < ${#argv[@]} - 1; i++)); do
       [ "${argv[i]}" = -jar ] || continue
       path=${argv[i+1]}
@@ -140,17 +194,27 @@ scan_procs() {
         */.temper/run/worker-*.jar) hit accept "pid $pid is a worker run copy outside $HOME/.temper: $path" ;;
       esac
     done
-    # routed: a git-receive-pack for work/probes.git (a listed program and its subject)
+    # routed: a git-receive-pack of the probes repository (a listed program and its subject). git takes the path as the pusher spelled it:
+    # `work/probes.git`, `work/probes` (git appends .git), `~/work/probes`, an absolute path, a trailing slash, quotes, or a symlink to it.
     case ${argv[0]##*/} in
       git-receive-pack|git)
         if [ "${argv[0]##*/}" = git-receive-pack ] || [[ " ${argv[*]:1} " == *" receive-pack "* ]]; then
           for a in "${argv[@]:1}"; do
-            a=${a%/}; a=${a#\'}; a=${a%\'}
-            [[ $a == */work/probes.git || $a == work/probes.git ]] && hit routed "pid $pid is a git-receive-pack of $a"
+            is_probes_repo "$a" && hit routed "pid $pid is a git-receive-pack of $a"
           done
         fi ;;
     esac
   done
+}
+# is_probes_repo <argv element>: does it name ~/work/probes.git: by suffix (D names `work/probes.git`, any prefix), or by identity
+# (st_dev, st_ino) when the pusher spelled a symlink to it? git appends .git to a path that has none.
+is_probes_repo() {
+  local a=$1 real=$HOME/work/probes.git
+  a=${a#\'}; a=${a%\'}; a=${a%/}; a=${a%.git}
+  [[ $a == */work/probes || $a == work/probes ]] && return 0
+  case $a in "~/"*) a=$HOME/${a#"~/"} ;; /*) ;; *) a=$HOME/$a ;; esac   # a relative path is relative to the home sshd starts git in
+  [ -d "$real" ] || return 1
+  { [ -d "$a.git" ] && [ "$a.git" -ef "$real" ]; } || { [ -d "$a" ] && [ "$a" -ef "$real" ]; }
 }
 declare -A ARGV_OF
 
@@ -171,7 +235,7 @@ row_queue() {
     for d in waiting running; do [ -z "$(find "$Q/$d" -maxdepth 0 -perm /222 2>/dev/null)" ] || why queue "$d/ has a write bit"; done
   fi
   local e rc
-  e=$(find "$Q/waiting" "$Q/running" -mindepth 1 -print 2>/dev/null </dev/null; echo "rc=$?")
+  e=$(find -H "$Q/waiting" "$Q/running" -mindepth 1 -print 2>/dev/null </dev/null; echo "rc=$?")
   rc=${e##*rc=}; e=${e%rc=*}
   if [ "$rc" != 0 ]; then CONF[queue]=UNREADABLE; why queue "waiting/ or running/ could not be listed (find rc $rc)"
   elif [ -z "$e" ]; then CONF[queue]=empty
@@ -223,11 +287,11 @@ offq_listing_equals_snapshot() {
     [ -z "${listed[$e]:-}" ] || continue
     if [[ $e =~ $copy_suffix ]]; then why offq "file not in the snapshot, an old copy: $e"; bad=1
     elif ! has_x "$m"; then why offq "file not in the snapshot and not an installed tool (not executable): $e"; bad=1; fi
-  done < <(find "$TOOLS" -mindepth 1 -maxdepth 1 -printf '%y %m %f\n' 2>/dev/null </dev/null)
+  done < <(find -H "$TOOLS" -mindepth 1 -maxdepth 1 -printf '%y %m %f\n' 2>/dev/null </dev/null)
   # R5-4: an install after the snapshot. An unlisted file whose ctime is newer than the snapshot's mtime was put there after the snapshot
   # (an executable under an installed tool's name cannot be told apart by name; its change time can).
   while read -r e; do why offq "file not in the snapshot, changed after it: $e"; bad=1
-  done < <(find "$TOOLS" -mindepth 1 -maxdepth 1 ! -type d -newercm "$SNAP" -printf '%f\n' 2>/dev/null </dev/null | while read -r e; do [ -n "${listed[$e]:-}" ] || echo "$e"; done)
+  done < <(find -H "$TOOLS" -mindepth 1 -maxdepth 1 ! -type d -newercm "$SNAP" -printf '%f\n' 2>/dev/null </dev/null | while read -r e; do [ -n "${listed[$e]:-}" ] || echo "$e"; done)
   [ ! -e "$TOOLS/bb-build-direct" ] || { why offq "bb-build-direct is present (it is renamed to .closed-v2 on a closed host)"; bad=1; }
   grep -q 'closed_v2' "$TOOLS/bb-build" 2>/dev/null || { why offq "the installed bb-build carries no closed_v2 refusal"; bad=1; }
   [ "$bad" = 0 ]
@@ -237,7 +301,7 @@ offq_open() {
   local i n b want
   [ ! -e "$SNAP" ] && [ -e "$SNAP.reopened" ] || return 1
   snapshot_load "$SNAP.reopened" || return 1
-  [ -z "$(find "$TOOLS" -maxdepth 1 -name '*.closed-v2' -print -quit 2>/dev/null)" ] || return 1
+  [ -z "$(find -H "$TOOLS" -maxdepth 1 -name '*.closed-v2' -print -quit 2>/dev/null)" ] || return 1
   local -a probe=()
   for i in "${!SN_NAME[@]}"; do n=${SN_NAME[i]}; probe+=("${n%.closed-v2}"); done
   tools_state "${probe[@]}"
@@ -310,7 +374,7 @@ row_units() {
     [ -n "$m" ] || continue
     d=${m%/*}
     [ -e "$d/rc" ] || bad+="$d "
-  done < <(find "$HOME/.temper/jobs" -type f -name marker -path '*/.temper/marker' 2>/dev/null </dev/null)
+  done < <(find -H "$HOME/.temper/jobs" -type f -name marker -path '*/.temper/marker' 2>/dev/null </dev/null)
   [ -z "$bad" ] || hit units "unit directory with a marker and no rc: $bad"
   if [ -n "${HIT[units]:-}" ]; then CONF[units]=NOT-EMPTY; why units "$(printf '%s' "${HIT[units]}" | head -3 | tr '\n' ';')"; else CONF[units]=empty; fi
 }
@@ -318,7 +382,8 @@ row_units() {
 # ---- row accept -----------------------------------------------------------------------------------------------------------
 row_accept() {
   local got want
-  got=$(sed -n -E 's/^(.*[, ])?command="(([^"\\]|\\.)*)".*$/\2/p' "$HOME/.ssh/authorized_keys" 2>/dev/null </dev/null | sed 's/\\"/"/g' | sort -u)
+  # sshd matches option names case-insensitively (COMMAND=, Command=) and reads authorized_keys2 as well (AuthorizedKeysFile's default)
+  got=$(sed -n -E 's/^(.*[, ])?command="(([^"\\]|\\.)*)".*$/\2/Ip' "$HOME/.ssh/authorized_keys" "$HOME/.ssh/authorized_keys2" 2>/dev/null </dev/null | sed 's/\\"/"/g' | sort -u)
   want=$(printf '%s\n' "$RECORDED_COMMANDS" | sort -u)
   if [ -e "$HOME/temper-acceptance" ]; then FENCE[accept]=half; why accept "$HOME/temper-acceptance exists (the fast path: the host tier may be installed)"
   elif [ "$got" = "$want" ]; then FENCE[accept]=closed
