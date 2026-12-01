@@ -225,6 +225,19 @@ class V1QuietShTest {
     }
 
     @Test
+    void writer_schedBaselineItWrites_isNotAChangedEntranceOnTheNextRead() throws Exception {
+        deleteBaselines();
+        Files.delete(queue.resolve("CLOSED-V2.sched"));
+        var w = run("--baseline");
+
+        assertThat(w.rc()).as(w.out()).isZero();
+        assertThat(w.out()).contains("wrote " + queue.resolve("CLOSED-V2.sched"));
+        var r = read();
+
+        assertThat(r.fence()).as(r.out()).containsEntry("entrances", "closed");
+    }
+
+    @Test
     void writer_refusesWhenABaselineExists_andChangesNothing() throws Exception {
         var before = tree();
         var w = run("--baseline");
@@ -1080,7 +1093,8 @@ class V1QuietShTest {
         var r = read();
 
         assertHalf(r, "routes", "entrances");
-        assertNames(r, "routes", "work/alias HEAD");
+        // C-J4.1: a symlink is not walked, its target is, as a real path; the repository is named by where it is, not by the spelling that reached it
+        assertNames(r, "routes", "elsewhere/probes HEAD");
     }
 
     @Test
@@ -1262,9 +1276,10 @@ class V1QuietShTest {
     void sched_aSourceThatStartsAListedTool_readsHalf_evenWhenTheBaselineHoldsIt() throws Exception {
         write(fake.resolve("etc-cron.d/sockwatch"), "@reboot aether " + tools.resolve("bb-sockwatch") + "\n");
         schedBaseline();
+        rebaseline();   // a baseline file rewritten after T_c is itself a changed entrance (C-J4.1); the fixture re-takes T_c
         var r = read();
 
-        assertHalf(r, "sched", "entrances");
+        assertHalf(r, "sched");
         assertThat(r.out()).contains("source etc-cron.d starts bb-sockwatch").doesNotContain("changed since T_c");
     }
 
@@ -1274,9 +1289,10 @@ class V1QuietShTest {
               Files.readString(fake.resolve("list-timers"))
              + "bb-co-gc.timer bb-co-gc.service\n");
         schedBaseline();
+        rebaseline();   // as above: the rewritten baseline file would itself be a changed entrance
         var r = read();
 
-        assertHalf(r, "sched", "entrances");
+        assertHalf(r, "sched");
         assertThat(r.out()).contains("source list-timers starts bb-co-gc").doesNotContain("changed since T_c");
     }
 
