@@ -1038,6 +1038,22 @@ class V1QuietShTest {
     }
 
     @Test
+    void p5_aGitReceivePackOfATildeSpelledSymlinkToTheProbesRepository_isReadAtOnce() throws Exception {
+        Files.createDirectories(home.resolve("work/probes.git"));
+        Files.createSymbolicLink(home.resolve("work/alias.git"), home.resolve("work/probes.git"));
+        process(967, "git-receive-pack\u0000~/work/alias\u0000", "0::/user.slice/session-5.scope");
+        assertFalseNaming(read(), "routed");
+    }
+
+    @Test
+    void p5_aGitReceivePackOfARelativeSymlinkToTheProbesRepository_isReadAtOnce() throws Exception {
+        Files.createDirectories(home.resolve("work/probes.git"));
+        Files.createSymbolicLink(home.resolve("work/alias.git"), home.resolve("work/probes.git"));
+        process(968, "git-receive-pack\u0000work/alias\u0000", "0::/user.slice/session-5.scope");
+        assertFalseNaming(read(), "routed");
+    }
+
+    @Test
     void p5_aGitReceivePackOfAnotherRepositoryWithoutTheGitSuffix_isNotRouted() throws Exception {
         Files.createDirectories(home.resolve("work/probes.git"));
         process(965, "git-receive-pack\u0000" + home + "/work/probes-other\u0000", "0::/user.slice/session-5.scope");

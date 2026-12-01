@@ -101,8 +101,8 @@ exec_arg() {
       case $interp in
         shell)
           case $x in
-            -o|+o|-O|+O|--rcfile|--init-file) i=$((i + 1)); continue ;;
-            -[!-]*[oO]|+[!-]*[oO]) i=$((i + 1)); continue ;;
+            --rcfile|--init-file) i=$((i + 1)); continue ;;
+            -[!-]*[oO]|+[!-]*[oO]) i=$((i + 1)); continue ;;   # -o NAME, -O NAME, and a cluster ending in one (-eo NAME)
             -[!-]*c*) return ;;
             -*|+*) continue ;;
           esac ;;
