@@ -215,8 +215,7 @@ class V1QuietShTest {
         }
 
         assertThat(Files.readString(queue.resolve("CLOSED-V2.entrances")))
-                  .contains(BbFixtures.md5(tools.resolve("bb-build")) + " 755 ")
-                  .contains(" " + tools.resolve("bb-build") + "\n");
+                  .containsPattern(" 755 \\d+ " + BbFixtures.md5(tools.resolve("bb-build")) + " " + Pattern.quote(tools.resolve("bb-build").toString()) + "\n");
         assertThat(Files.readString(queue.resolve("CLOSED-V2.keys")))
                   .contains(BbFixtures.md5(home.resolve(".ssh/authorized_keys")) + " " + home.resolve(".ssh/authorized_keys") + "\n")
                   .contains("absent " + home.resolve(".ssh/authorized_keys2") + "\n");
@@ -555,6 +554,161 @@ class V1QuietShTest {
         assertHalf(read(), "entrances");
     }
 
+    // ---- entrances, C-J4.1: EVERY regular file, identity (path, dev:ino, ctime, mode, size), md5 only under ~/tools -------------
+    // `bash <copy>` and `java -jar <copy>` run a file that is not executable (P2): the set is not the executables
+    @Test
+    void entrances_aNonExecutableFileAddedAfterTc_readsHalf_namingTheFenceAndTheItem() throws Exception {
+        write(home.resolve("work/data.txt"), "plain\n");
+        var r = read();
+
+        assertHalf(r, "entrances");
+        assertNames(r, "entrances", "work/data.txt");
+    }
+
+    @Test
+    void entrances_aNonExecutableCopyOfBbBuild_readsHalf() throws Exception {
+        write(home.resolve("work/co/c1/bb-build.copy"), TOOL_BB_BUILD);
+        var r = read();
+
+        assertHalf(r, "entrances");
+        assertNames(r, "entrances", "work/co/c1/bb-build.copy");
+    }
+
+    // the content changes, the mode and the size do not: only the kernel-set ctime moves
+    @Test
+    void entrances_contentRewrittenInPlaceKeepingModeAndSize_readsHalf() throws Exception {
+        write(home.resolve("work/data.txt"), "aaaa\n");
+        rebaseline();
+        assertTrue(read());
+        Files.writeString(home.resolve("work/data.txt"), "bbbb\n");
+        var r = read();
+
+        assertHalf(r, "entrances");
+        assertNames(r, "entrances", "work/data.txt");
+    }
+
+    // mtime is the caller's to set; ctime is not: the touched file has the same content, mode, size and (rewound) mtime
+    @Test
+    void entrances_anExistingFileTouchedWithMtimeRewound_readsHalf() throws Exception {
+        var f = home.resolve("work/stable");
+
+        exec(f, "#!/bin/sh\n");
+        var before = Files.getLastModifiedTime(f);
+
+        rebaseline();
+        assertTrue(read());
+        Files.setLastModifiedTime(f, java.nio.file.attribute.FileTime.fromMillis(before.toMillis() - 86_400_000L));
+        var r = read();
+
+        assertHalf(r, "entrances");
+        assertNames(r, "entrances", "work/stable");
+    }
+
+    @Test
+    void entrances_aNonExecutableUnderANewHiddenSubdirReachedViaASymlink_readsHalf() throws Exception {
+        Files.createDirectories(dir.resolve("ext"));
+        Files.createSymbolicLink(home.resolve("ext"), dir.resolve("ext"));
+        rebaseline();
+        assertTrue(read());
+        write(dir.resolve("ext/.cache/.run/data"), "x\n");
+        var r = read();
+
+        assertHalf(r, "entrances");
+        assertNames(r, "entrances", "ext/.cache/.run/data");
+    }
+
+    @Test
+    void entrances_aFileReachedOnlyThroughASymlinkToAFileOutsideTheRoots_isFollowed() throws Exception {
+        write(dir.resolve("outside/payload.sh"), "echo one\n");
+        Files.createSymbolicLink(home.resolve("work/link-to-payload"), dir.resolve("outside/payload.sh"));
+        rebaseline();
+        assertTrue(read());
+        Files.writeString(dir.resolve("outside/payload.sh"), "echo two\n");
+        var r = read();
+
+        assertHalf(r, "entrances");
+        assertNames(r, "entrances", "outside/payload.sh");
+    }
+
+    // a cycle and a /proc-like loop (a link to the link's own directory, a link up its own parents) end, and add nothing
+    @Test
+    void entrances_aSymlinkCycleAndAProcLikeSelfLoop_terminate_andReadTrue() throws Exception {
+        Files.createDirectories(home.resolve("work/fakeproc/1"));
+        Files.createSymbolicLink(home.resolve("work/fakeproc/self"), home.resolve("work/fakeproc"));
+        Files.createSymbolicLink(home.resolve("work/fakeproc/1/root"), home.resolve("work"));
+        Files.createSymbolicLink(home.resolve("work/fakeproc/1/cwd"), home.resolve("work/fakeproc/1"));
+        Files.createSymbolicLink(home.resolve("work/a"), home.resolve("work/b"));
+        Files.createSymbolicLink(home.resolve("work/b"), home.resolve("work/a"));
+        Files.createSymbolicLink(home.resolve("up"), home);
+        extraEnv.put("V1Q_WALK_SECS", "60");
+        rebaseline();
+        var r = read();
+
+        assertTrue(r);
+        assertThat(r.out()).doesNotContain("did not finish");
+    }
+
+    // d0..d22 each hold two links to the next directory: a walk that follows links has 2^23 paths to one directory
+    @Test
+    void entrances_aFanOutOfSymlinks_isWalkedOncePerDirectory_andEndsInTime() throws Exception {
+        for (int i = 0; i <= 22; i++) {
+            var d = home.resolve("work/fan/d" + i);
+
+            Files.createDirectories(d);
+
+            if (i < 22) {
+                Files.createSymbolicLink(d.resolve("left"), home.resolve("work/fan/d" + (i + 1)));
+                Files.createSymbolicLink(d.resolve("right"), home.resolve("work/fan/d" + (i + 1)));
+            }
+        }
+
+        extraEnv.put("V1Q_WALK_SECS", "60");
+        rebaseline();
+        write(home.resolve("work/fan/d22/deep.txt"), "x\n");
+        var started = System.nanoTime();
+        var r = read();
+
+        assertHalf(r, "entrances");
+        assertNames(r, "entrances", "work/fan/d22/deep.txt");
+        assertThat(r.out()).doesNotContain("did not finish");
+        assertThat((System.nanoTime() - started) / 1_000_000_000L).as("seconds").isLessThan(50);
+    }
+
+    // the record: <dev:ino> <ctime> <mode> <size> <md5|-> <path>; md5 only under ~/tools
+    @Test
+    void writer_recordsPathDevInoCtimeModeSize_andMd5OnlyUnderTools() throws Exception {
+        var plain = home.resolve("work/plain.txt");
+
+        write(plain, "twelve bytes\n");
+        Files.setPosixFilePermissions(plain, PosixFilePermissions.fromString("rw-r-----"));
+        rebaseline();
+        var base = Files.readAllLines(queue.resolve("CLOSED-V2.entrances"));
+        var line = base.stream().filter(l -> l.endsWith(" " + plain)).findFirst().orElseThrow();
+        var f = line.split(" ", 6);
+        var ctime = (java.nio.file.attribute.FileTime) Files.getAttribute(plain, "unix:ctime");
+
+        assertThat(f[0]).isEqualTo(Files.getAttribute(plain, "unix:dev") + ":" + Files.getAttribute(plain, "unix:ino"));
+        assertThat(f[1]).startsWith(ctime.to(java.util.concurrent.TimeUnit.SECONDS) + ".");
+        assertThat(f[2]).isEqualTo("640");
+        assertThat(f[3]).isEqualTo("13");
+        assertThat(f[4]).as("no md5 outside ~/tools").isEqualTo("-");
+        assertThat(f[5]).isEqualTo(plain.toString());
+        var tool = base.stream().filter(l -> l.endsWith(" " + tools.resolve("bb-build"))).findFirst().orElseThrow().split(" ", 6);
+
+        assertThat(tool[4]).isEqualTo(BbFixtures.md5(tools.resolve("bb-build")));
+    }
+
+    // md5 is read only under ~/tools: a file elsewhere that aether cannot read is recorded by its metadata alone, one in ~/tools is unreadable
+    @Test
+    void entrances_aToolsFileItCannotRead_isUnreadable_neverEmpty() throws Exception {
+        assumeTrue(me != 0);
+        Files.setPosixFilePermissions(tools.resolve("bb-queue"), PosixFilePermissions.fromString("--x------"));
+        var r = read();
+
+        assertThat(r.confirm()).containsEntry("entrances", "UNREADABLE");
+        assertThat(r.out()).contains("bb-queue");
+    }
+
     @Test
     void entrances_anExecutablePresentAtTc_isAllowed() throws Exception {
         exec(home.resolve("work/known"), "#!/bin/sh\n");
@@ -578,15 +732,15 @@ class V1QuietShTest {
         }
     }
 
+    // md5 only under ~/tools (C-J4.1): a file elsewhere that aether cannot read is recorded by its metadata alone
     @Test
-    void entrances_anExecutableItCannotRead_isUnreadable_neverEmpty() throws Exception {
+    void entrances_aFileOutsideToolsItCannotRead_isRecordedByMetadataAlone_readsTrue() throws Exception {
         assumeTrue(me != 0);
         exec(home.resolve("work/blind"), "#!/bin/sh\n");
         Files.setPosixFilePermissions(home.resolve("work/blind"), PosixFilePermissions.fromString("--x------"));
-        var r = read();
+        rebaseline();
 
-        assertFalseNaming(r, "entrances");
-        assertThat(r.confirm()).containsEntry("entrances", "UNREADABLE");
+        assertTrue(read());
     }
 
     @Test

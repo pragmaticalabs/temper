@@ -11,10 +11,16 @@
 # Each fence is a closed set read by EFFECT; the ENFORCER is the per-fence set comparison: a live record that is not in the fence's
 # T_c baseline (anything new or changed) makes the row false and is named. A record gone since T_c is not a finding (it starts
 # nothing), except a key file, whose absence is itself a record.
-#   entrances  every regular file aether can execute (find -L: symlinks followed, any depth, hidden included) that aether owns or can
-#              write, under every directory aether can write (the roots, found by `find / -type d -writable -prune`, /proc and /sys
-#              pruned), as `<md5> <mode> <dev:ino> <path>`; and any directory aether owns or can write that it can enter but not list
-#              (what it hides is reachable by name) is UNREADABLE
+#   entrances  (C-J4.1) every REGULAR file, not only an executable (`bash <copy>` and `java -jar <copy>` run a file that is not one),
+#              that aether owns or can write, under every directory aether can write (the roots, found by `find / -type d -writable
+#              -prune`, /proc and /sys pruned), as `<dev:ino> <ctime> <mode> <size> <md5|-> <path>`: the identity is the metadata, the
+#              md5 is read only for the files under ~/tools (ctime is kernel-set and aether cannot rewind it, so a rewrite in place
+#              under an unchanged mode and size moves it; a symlink under ~/tools is a record of its link text). The walk is physical
+#              (find -P) and follows a symlink by resolving its target and walking each resolved directory not already under a walked
+#              one (a visited set of real paths), so a cycle, a /proc-like self-loop or a fan-out of links ends; a start point is
+#              walked in parallel (V1Q_JOBS, at most 8) and the walk is bounded by V1Q_WALK_SECS (a walk that did not finish is
+#              UNREADABLE); and any directory aether owns or can write that it can enter but not list is UNREADABLE. The five baseline
+#              files of the sets below are the evaluator's own writes and are not entries
 #   keys       the files sshd reads for aether: ~/.ssh/authorized_keys and ~/.ssh/authorized_keys2 (sshd's default AuthorizedKeysFile;
 #              root's `sshd -T` is not readable as aether), md5-pinned, `absent` recorded as such
 #   procs      every process whose /proc status Uid (real, effective, saved or fs) is aether's, by identity: the exe's dev:ino and the
@@ -42,7 +48,12 @@
 # CLOSED-V2.entrances, .keys, .procs, .containers, .routes; CLOSED-V2.sched (C-J1's `<md5> <name>` lines) is written only when absent.
 #
 # Residuals, stated: root's sshd configuration (an AuthorizedKeysFile or AuthorizedKeysCommand set by root) is not read; a writable
-# directory under a directory aether can enter but not list is not found; an entrance present and quiet at T_c and used later is seen
+# directory under a directory aether can enter but not list is not found; any change to ANY regular file of aether's under the roots
+# after T_c (a log, a cache, a checkout's build output) reads not quiet and names the file: the set is every file, by the ruling, and a
+# file written by a process that was running at T_c is that process's doing; a reboot renumbers a tmpfs's dev (a root on tmpfs: re-baseline);
+# the baseline is one record per file (tens of millions of files: gigabytes, and the walk is the cost: see the timing); a root-owned file
+# aether cannot write is not an entry; a new symlink to a file present at T_c under an unchanged identity adds no entry (only the file is
+# an entry; under ~/tools offq names it); an entrance present and quiet at T_c and used later is seen
 # only while it runs (procs); a library upgrade that deletes a file an allowed process maps reads not quiet until a re-baseline;
 # processes of v2 that run as aether read not quiet; a process present at T_c whose identity cannot be read is allowed as that
 # instance only (an exec inside it of an unreadable binary keeps it so; at T_c these are the user manager, (sd-pam) and ssh sessions'
@@ -50,6 +61,9 @@
 # standing of CLOSED-V2.noexec); work started as root or as another uid is outside v1 (risk 15); the read is a poll (risk 15).
 #
 # Inputs (V1Q_* override the defaults; the tests use V1Q_PROC, V1Q_ROOTS, V1Q_SELF and PATH shims):
+#   V1Q_WALK_SECS       the bound of the entrances walk, in seconds (default 1200)
+#   V1Q_JOBS            start points walked at once (default the number of cpus, at most 8)
+#   V1Q_SCRATCH         where the evaluator's private scratch directory is made (default $TMPDIR or /tmp; room for a few copies of the set)
 #   V1Q_PROC            proc root (default /proc)
 #   V1Q_ROOTS           the roots, space-separated (default: found by effect, as above)
 #   V1Q_SELF            the pid whose tree is the evaluator's own (default $$)
@@ -60,7 +74,7 @@
 #   V1Q_CRON_TOOLS      tools whose crontab lines are listed   (default bb-sockwatch)
 #   V1Q_SCHED_PROGRAMS  programs the listed units run          (default bb-co-gc bb-probe-reap)
 #   V1Q_CRONTAB_SAVED   the crontab saved at close, for sched's `open` read (default ~/work/crontab.pre-s0a)
-# bash >= 4.4 (mapfile -d), GNU find/stat/md5sum/timeout/comm, git.
+# bash >= 4.4 (mapfile -d), GNU find (-fprintf)/xargs/stat/md5sum/timeout/comm/sort/sed (-z)/readlink (-z -e), git.
 
 MODE=read
 case $# in
@@ -86,7 +100,7 @@ CRONTAB_SAVED=${V1Q_CRONTAB_SAVED:-$HOME/work/crontab.pre-s0a}
 SETS="entrances keys procs containers routes"   # the C-J4 baselines, $Q/CLOSED-V2.<set>
 
 ROWS=(queue offq sched entrances keys procs routes units routed)
-declare -A FENCE CONF WHY HIT LIVE UNREAD
+declare -A FENCE CONF WHY HIT LIVE UNREAD LIVEFILE
 
 why() { WHY[$1]+="  $1: $2"$'\n'; }
 hit() { HIT[$1]+="$2"$'\n'; }
@@ -96,35 +110,141 @@ md5_of() { local h; h=$(md5sum < "$1" 2>/dev/null) || return 1; h=${h%% *}; [[ $
 mine() { [ -O "$1" ] || [ -w "$1" ]; }   # aether owns it or can write it: aether could have placed or changed it
 
 # ---- the roots and one walk: entrances, hidden directories, repository candidates ------------------------------------------
+# C-J4.1: the entrance set is every REGULAR file (an interpreter runs a file that is not executable: `bash <copy>`) that aether owns or
+# can write, under the roots, as `<dev:ino> <ctime> <mode> <size> <md5|-> <path>` (the identity is the first four fields and the path;
+# md5 only for the files under ~/tools, `-` elsewhere: ctime is kernel-set, aether cannot rewind it, so a content change under an
+# unchanged mode and size still moves it). The walk is physical (find -P, no symlink is followed by find) so it cannot loop; a symlink
+# is followed by resolving its target (readlink -e) and walking each resolved directory (or taking each resolved file) not already
+# under a walked one: a visited set of real paths, so a cycle, a self-loop or a fan-out of links costs one walk per directory.
+# The cost is the walk: the tree is split into start points three levels down and walked V1Q_JOBS at a time; the whole walk is bounded
+# by V1Q_WALK_SECS, and a walk that did not finish is UNREADABLE, never closed. Records go to files in a private scratch directory
+# (excluded from every walk by its exact path), never into shell variables: a host has tens of millions of files.
 declare -a ROOTS
-declare -A GITCAND
+declare -A GITCAND WALKED
+SCR=""
+WALK_SECS=${V1Q_WALK_SECS:-1200}
+JOBS=${V1Q_JOBS:-$(nproc 2>/dev/null || echo 4)}
+[[ $JOBS =~ ^[0-9]+$ ]] && [ "$JOBS" -ge 1 ] || JOBS=4
+[ "$JOBS" -le 8 ] || JOBS=8
+scratch_init() {
+  SCR=$(mktemp -d "${V1Q_SCRATCH:-${TMPDIR:-/tmp}}/v1q.XXXXXX" 2>/dev/null) || { SCR=""; return 1; }
+  trap '[ -n "$SCR" ] && rm -rf -- "$SCR"' EXIT
+  trap 'exit 130' INT TERM HUP
+}
 find_roots() {
-  if [ -n "${V1Q_ROOTS+x}" ]; then read -r -a ROOTS <<< "$V1Q_ROOTS"; return 0; fi
-  local out
-  out=$(timeout -s KILL 600 find / \( -path /proc -o -path /sys \) -prune -o -type d -writable -print -prune 2>/dev/null </dev/null; echo "rc=$?")
-  case ${out##*rc=} in 0|1) ;; *) return 1 ;; esac
-  mapfile -t ROOTS <<< "${out%rc=*}"
-  local -a r=(); local x; for x in "${ROOTS[@]}"; do [ -n "$x" ] && r+=("$x"); done; ROOTS=("${r[@]}")
+  if [ -n "${V1Q_ROOTS+x}" ]; then read -r -a ROOTS <<< "$V1Q_ROOTS"
+  else
+    local out
+    out=$(timeout -s KILL 600 find / \( -path /proc -o -path /sys \) -prune -o -type d -writable -print -prune 2>/dev/null </dev/null; echo "rc=$?")
+    case ${out##*rc=} in 0|1) ;; *) return 1 ;; esac
+    mapfile -t ROOTS <<< "${out%rc=*}"
+  fi
+  local -a r=(); local x y; for x in "${ROOTS[@]}"; do [ -n "$x" ] || continue; y=$(readlink -f -- "$x" 2>/dev/null) && [ -n "$y" ] && r+=("$y"); done
+  ROOTS=("${r[@]}")
   [ "${#ROOTS[@]}" -gt 0 ]
 }
-walk() {
-  local t a b c p h rc=""
-  if ! find_roots; then unread entrances "the writable roots could not be found"; unread routes "the writable roots could not be found"; return; fi
+# walk_expr <out prefix>: EXPR = the find expression that records one start point's tree: .F regular files, .L symlinks, .D directories
+# that can be entered but not listed, .H candidate repository directories, .U every directory with its depth (when V1Q_W_UNITS=1).
+# Reads V1Q_W_ME, V1Q_W_PRUNE (paths, one per line: never walked) and V1Q_W_EXCL (paths, one per line: not recorded as files).
+walk_expr() {
+  local o=$1 p
+  local -a pr=() ex=()
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    p=${p//\\/\\\\}; p=${p//\*/\\*}; p=${p//\?/\\?}; p=${p//\[/\\[}
+    pr+=(-o -path "$p")
+  done <<< "$V1Q_W_PRUNE"
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    p=${p//\\/\\\\}; p=${p//\*/\\*}; p=${p//\?/\\?}; p=${p//\[/\\[}
+    [ "${#ex[@]}" -gt 0 ] && ex+=(-o)
+    ex+=(-path "$p")
+  done <<< "$V1Q_W_EXCL"
+  EXPR=( \( -path /proc -o -path /sys "${pr[@]}" \) -prune -o )
+  [ "${V1Q_W_UNITS:-0}" = 1 ] && EXPR+=( \( -type d -fprintf "$o.U" '%d %p\0' -false \) -o )
+  EXPR+=( \( \( -type f -o -type l \) -name HEAD -fprintf "$o.H" '%h\0' -false \) -o )
+  if [ "${#ex[@]}" -gt 0 ]; then
+    EXPR+=( \( -type f \( -user "$V1Q_W_ME" -o -writable \) ! \( "${ex[@]}" \) -fprintf "$o.F" '%D:%i %C@ %m %s - %p\0' \) -o )
+  else
+    EXPR+=( \( -type f \( -user "$V1Q_W_ME" -o -writable \) -fprintf "$o.F" '%D:%i %C@ %m %s - %p\0' \) -o )
+  fi
+  EXPR+=( \( -type l -fprintf "$o.L" '%p\0' \) -o
+          \( -type d \( -user "$V1Q_W_ME" -o -writable \) -executable ! -readable -fprintf "$o.D" '%p\0' \) )
+}
+export -f walk_expr
+# walk_round <n> <start points...>: record each start point's tree into $SCR/r<n>.*; the shallow part (three levels) in this
+# process, the directories at the third level in parallel; rc 0 when finished, 1 when not
+walk_round() {
+  local n=$1; shift
+  local left=$(( WALK_SECS - SECONDS )) rc
+  [ "$left" -gt 0 ] || return 1
+  local -a EXPR
+  export V1Q_W_ME=$ME V1Q_W_UNITS=1
+  walk_expr "$SCR/r$n.a"
+  timeout -s KILL "$left" find -P "$@" -maxdepth 3 "${EXPR[@]}" 2>/dev/null </dev/null; rc=$?
+  case $rc in 0|1) ;; *) return 1 ;; esac
+  find "$SCR" -maxdepth 1 -name "r$n.a.U" -exec cat {} + 2>/dev/null | sed -z -n 's/^3 //p' > "$SCR/r$n.units"
+  left=$(( WALK_SECS - SECONDS )); [ "$left" -gt 0 ] || return 1
+  export V1Q_W_UNITS=0 V1Q_W_OUT="$SCR/r$n.u"
+  timeout -s KILL "$left" xargs -0 -r -n 1 -P "$JOBS" bash -c 'walk_expr "$V1Q_W_OUT.$$.$RANDOM$RANDOM"; exec find -P "$1" "${EXPR[@]}" 2>/dev/null </dev/null' _ < "$SCR/r$n.units" 2>/dev/null; rc=$?
+  case $rc in 0|123) return 0 ;; *) return 1 ;; esac
+}
+under() {   # under <path> <dir>: the path is the dir or below it
+  [ "$1" = "$2" ] || [[ $1 == "$2"/* ]]
+}
+covered() {   # covered <path>: the path is a walked directory, or below one
+  local a=$1
+  while [ -n "$a" ]; do [ -n "${WALKED[$a]:-}" ] && return 0; a=${a%/*}; done
+  return 1
+}
+record_tools() {   # record_tools: every file and symlink under ~/tools (any owner) as a record; md5 of a file, md5 of a link's text
+  [ -d "$TOOLS_REAL" ] || return 0
+  local t y r a b c d p h
   while IFS= read -r -d '' t; do
-    case $t in
-      rc=*) rc=${t#rc=} ;;
-      F\ *) read -r a b c <<< "${t:2}"; p=${t#F "$a $b "}
-            if h=$(md5_of "$p"); then rec entrances "$h $a $b $(printf '%q' "$p")"
-            else unread entrances "an executable aether controls cannot be read: $(printf '%q' "$p")"; fi ;;
-      D\ *) unread entrances "a directory aether controls can be entered but not listed: $(printf '%q' "${t:2}")" ;;
-      H\ *) GITCAND[${t:2}]=1 ;;
+    y=${t%% *}; r=${t#* }; a=${r%% *}; r=${r#* }; b=${r%% *}; r=${r#* }; c=${r%% *}; r=${r#* }; d=${r%% *}; p=${r#* }
+    case $y in
+      f) if h=$(md5_of "$p"); then printf '%s %s %s %s %s %s\0' "$a" "$b" "$c" "$d" "$h" "$p" >> "$SCR/tools.F"
+         else unread entrances "a file under ~/tools cannot be read: $p"; fi ;;
+      l) h=$(readlink -- "$p" 2>/dev/null | md5sum | cut -c1-32)
+         printf '%s %s %s %s l%s %s\0' "$a" "$b" "$c" "$d" "$h" "$p" >> "$SCR/tools.F" ;;
     esac
-  done < <(timeout -s KILL 1200 find -L "${ROOTS[@]}" \
-             \( -type f -name HEAD -printf 'H %h\0' -false \) \
-             -o \( -type f -executable \( -user "$ME" -o -writable \) -printf 'F %m %D:%i %p\0' \) \
-             -o \( -type d \( -user "$ME" -o -writable \) -executable ! -readable -printf 'D %p\0' \) 2>/dev/null </dev/null
-           printf 'rc=%s\0' "$?")
-  case $rc in 0|1) ;; *) unread entrances "the walk of the roots did not finish (find rc ${rc:-none})"; unread routes "the walk of the roots did not finish" ;; esac
+  done < <(find -P "$TOOLS_REAL" \( -type f -o -type l \) \( -user "$ME" -o -writable \) -printf '%y %D:%i %C@ %m %s %p\0' 2>/dev/null </dev/null)
+}
+walk() {
+  local t n=0 round=0 d p
+  if [ -z "$SCR" ]; then
+    unread entrances "no scratch directory could be made (V1Q_SCRATCH, TMPDIR or /tmp)"; unread routes "no scratch directory could be made"; return
+  fi
+  if ! find_roots; then unread entrances "the writable roots could not be found"; unread routes "the writable roots could not be found"; return; fi
+  TOOLS_REAL=$(readlink -f -- "$TOOLS" 2>/dev/null) || TOOLS_REAL=""
+  local q=$Q qr; qr=$(readlink -f -- "$Q" 2>/dev/null) || qr=$Q
+  local -a todo=("${ROOTS[@]}") next tg
+  local excl="" s
+  for s in $SETS; do excl+="$q/CLOSED-V2.$s"$'\n'"$qr/CLOSED-V2.$s"$'\n'; done
+  export V1Q_W_PRUNE="$SCR"$'\n'"$TOOLS_REAL"$'\n'"$PROC"
+  export V1Q_W_EXCL=${excl%$'\n'}
+  for d in "${ROOTS[@]}"; do WALKED[$d]=1; done
+  [ -z "$TOOLS_REAL" ] || WALKED[$TOOLS_REAL]=1
+  record_tools
+  while [ "${#todo[@]}" -gt 0 ]; do
+    round=$((round + 1))
+    if ! walk_round "$round" "${todo[@]}"; then
+      unread entrances "the walk of the roots did not finish (V1Q_WALK_SECS=$WALK_SECS)"; unread routes "the walk of the roots did not finish"; return
+    fi
+    next=()
+    mapfile -d '' -t tg < <(find "$SCR" -maxdepth 1 -name "r$round.*.L" -exec cat {} + 2>/dev/null | xargs -0 -r readlink -z -e -- 2>/dev/null | sort -zu)
+    for t in "${tg[@]}"; do
+      [ -n "$t" ] || continue
+      under "$t" /proc && continue; under "$t" /sys && continue; under "$t" "$SCR" && continue; under "$t" "$PROC" && continue
+      covered "$t" && continue
+      if [ -d "$t" ] || [ -f "$t" ]; then WALKED[$t]=1; next+=("$t"); fi
+    done
+    todo=("${next[@]}")
+  done
+  find "$SCR" -maxdepth 1 \( -name 'r*.F' -o -name 'tools.F' \) -exec cat {} + 2>/dev/null | tr '\0' '\n' | sort -u -S 1G -T "$SCR" > "$SCR/entrances.live"
+  LIVEFILE[entrances]=$SCR/entrances.live
+  while IFS= read -r -d '' t; do unread entrances "a directory aether controls can be entered but not listed: $t"; done < <(find "$SCR" -maxdepth 1 -name 'r*.D' -exec cat {} + 2>/dev/null | sort -zu)
+  while IFS= read -r -d '' t; do GITCAND[$t]=1; done < <(find "$SCR" -maxdepth 1 -name 'r*.H' -exec cat {} + 2>/dev/null | sort -zu)
 }
 
 # ---- keys ------------------------------------------------------------------------------------------------------------------
@@ -249,20 +369,26 @@ base_ok() {   # base_ok <set>: the baseline exists, is readable and carries its 
   IFS= read -r l < "$b" || return 1
   [[ $l == "# v1-quiet baseline $1 v1 "* ]]
 }
-NEW=""
-set_new() {   # set_new <set>: NEW = the live records not in the baseline
-  NEW=$(comm -13 <(tail -n +2 "$Q/CLOSED-V2.$1" | sort -u) <(printf '%s' "${LIVE[$1]:-}" | sort -u))
+NEWF=""
+NEWN=0
+set_new() {   # set_new <set>: NEWF = a file of the live records not in the baseline, NEWN = how many (the live records are a file for the walk's set)
+  local live=${LIVEFILE[$1]:-}
+  [ -n "$SCR" ] || return 1
+  NEWF=$SCR/new.$1
+  if [ -z "$live" ]; then live=$SCR/live.$1; printf '%s' "${LIVE[$1]:-}" | sort -u > "$live"; fi
+  tail -n +2 "$Q/CLOSED-V2.$1" | sort -u -S 1G -T "$SCR" | comm -13 - "$live" > "$NEWF"
+  NEWN=$(wc -l < "$NEWF")
 }
 set_row() {   # set_row <row> <set>: fence closed iff every live record is in the baseline; confirm UNREADABLE iff a read failed
-  local row=$1 s=$2 l n=0
+  local row=$1 s=$2 l
   if ! base_ok "$s"; then FENCE[$row]=half; why "$row" "no readable baseline $Q/CLOSED-V2.$s with its header: the fence cannot be closed"
+  elif ! set_new "$s"; then FENCE[$row]=half; why "$row" "no scratch directory: the live set cannot be compared"
   else
-    set_new "$s"
-    if [ -z "$NEW" ]; then FENCE[$row]=closed
+    if [ "$NEWN" = 0 ]; then FENCE[$row]=closed
     else
       FENCE[$row]=half
-      while IFS= read -r l; do n=$((n + 1)); [ "$n" -gt 5 ] || why "$row" "new or changed since T_c: $l"; done <<< "$NEW"
-      [ "$n" -le 5 ] || why "$row" "... $((n - 5)) more"
+      while IFS= read -r l; do why "$row" "new or changed since T_c: $l"; done < <(head -n 5 "$NEWF")
+      [ "$NEWN" -le 5 ] || why "$row" "... $((NEWN - 5)) more"
     fi
   fi
   if [ -n "${UNREAD[$s]:-}" ]; then CONF[$row]=UNREADABLE; while IFS= read -r l; do [ -z "$l" ] || why "$row" "$l"; done <<< "${UNREAD[$s]}"
@@ -334,12 +460,15 @@ offq_listing_equals_snapshot() {
     [ "${NOW_MODE[$n]}" = "$want" ] || { why offq "mode of $n is ${NOW_MODE[$n]}, the snapshot's after-mode is $want"; bad=1; }
   done
   if ! base_ok entrances; then why offq "no entrances baseline: the ~/tools closure cannot be read"; return 1; fi
-  while read -r _ _ _ q; do known[$q]=1; done < <(tail -n +2 "$Q/CLOSED-V2.entrances")
-  while IFS= read -r -d '' p; do
-    [ -z "${listed[$p]:-}" ] || continue
-    q=$(printf '%q' "$p")
-    [ -n "${known[$q]:-}" ] || { why offq "a file under ~/tools that is neither listed in the snapshot nor an entrance at T_c: $q"; bad=1; }
-  done < <(find -L "$TOOLS" -type f -print0 2>/dev/null </dev/null)
+  if [ -d "$TOOLS_REAL" ]; then
+    local k
+    for i in "${!SN_NAME[@]}"; do listed[$TOOLS_REAL/${SN_NAME[i]}]=1; done
+    while IFS= read -r l; do k=$l; for i in 1 2 3 4 5; do k=${k#* }; done; known["$k"]=1; done < <(grep -aF -- " $TOOLS_REAL/" "$Q/CLOSED-V2.entrances" 2>/dev/null </dev/null)
+    while IFS= read -r -d '' p; do
+      [ -z "${listed["$p"]:-}" ] || continue
+      [ -n "${known["$p"]:-}" ] || { why offq "a file under ~/tools that is neither listed in the snapshot nor an entrance at T_c: $p"; bad=1; }
+    done < <(find -P "$TOOLS_REAL" \( -type f -o -type l \) -print0 2>/dev/null </dev/null)
+  fi
   [ "$bad" = 0 ]
 }
 # offq_open: the inverse's read: no snapshot, its .reopened twin lists every file back at its md5 and before-mode
@@ -500,7 +629,7 @@ row_keys() {
   if [ -e "$HOME/temper-acceptance" ]; then FENCE[keys]=half; why keys "$HOME/temper-acceptance exists (the fast path: the host tier may be installed)"; fi
 }
 
-collect_all() { walk; collect_keys; collect_procs; collect_routes; collect_containers; }
+collect_all() { scratch_init; walk; collect_keys; collect_procs; collect_routes; collect_containers; }
 
 # ---- the writer: the baselines at T_c, by the same reads ---------------------------------------------------------------------
 v1q_write() {
@@ -522,7 +651,7 @@ v1q_write() {
   host=$(hostname 2>/dev/null); at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   for s in $SETS; do
     f=$Q/CLOSED-V2.$s
-    { echo "# v1-quiet baseline $s v1 host=$host at=$at"; printf '%s' "${LIVE[$s]:-}" | sort -u; } > "$f.tmp.$$" && chmod 0444 "$f.tmp.$$" && mv "$f.tmp.$$" "$f" \
+    { echo "# v1-quiet baseline $s v1 host=$host at=$at"; if [ -n "${LIVEFILE[$s]:-}" ]; then cat "${LIVEFILE[$s]}"; else printf '%s' "${LIVE[$s]:-}" | sort -u; fi; } > "$f.tmp.$$" && chmod 0444 "$f.tmp.$$" && mv "$f.tmp.$$" "$f" \
       || { echo "v1-quiet --baseline: could not write $f"; rm -f "$f.tmp.$$"; return 1; }
     echo "wrote $f: $(($(wc -l < "$f") - 1)) records"
   done
