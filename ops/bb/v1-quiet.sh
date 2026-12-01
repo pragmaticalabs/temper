@@ -1,221 +1,273 @@
 #!/usr/bin/env bash
-# v1-quiet.sh -- the shell evaluator of the h-local rows of temper v2 design 13.2: is this host quiet of v1?
+# v1-quiet.sh -- the shell evaluator of the h-local rows of temper v2 design 13.2, restated by CTO ruling C-J4: is this host quiet of v1?
 #
-#   ssh <h> bash -s < ops/bb/v1-quiet.sh        (as `aether`; no arguments, no --gate mode, reads only, writes nothing)
+#   ssh <h> bash -s < ops/bb/v1-quiet.sh                  the read (as `aether`): reads only, writes nothing
+#   ssh <h> bash -s -- --baseline < ops/bb/v1-quiet.sh    the writer (as `aether`, at T_c): writes the T_c baselines below with the
+#                                                         same reads the read makes; refuses (exit 3, nothing written) when any of
+#                                                         them already exists or any read cannot be made
 #
-# v1_quiet(h) <=> for every row: the fence reads `closed` AND the confirmation reads `empty`. One output line per row:
-#     <row> fence=<closed|open|half|offhost> confirm=<empty|NOT-EMPTY|UNREADABLE>
-# then, for each row that is not closed/empty, indented `<row>: <reason>` lines naming the input that made it so, then
-#     v1_quiet=<true|false> [rows: <the rows that made it false>]
-# exit status: 0 true, 1 false. A read that cannot be made is UNREADABLE, never `empty`; a fence that cannot be read is `half`.
+# What a true read claims (C-J4): no entrance, key, process, unit or route exists that was not present and quiet at T_c. It does not
+# claim "no v1 launch pattern seen": nothing here recognises v1 by the text of a launch (argv, option keys, slice names, file names).
+# Each fence is a closed set read by EFFECT; the ENFORCER is the per-fence set comparison: a live record that is not in the fence's
+# T_c baseline (anything new or changed) makes the row false and is named. A record gone since T_c is not a finding (it starts
+# nothing), except a key file, whose absence is itself a record.
+#   entrances  every regular file aether can execute (find -L: symlinks followed, any depth, hidden included) that aether owns or can
+#              write, under every directory aether can write (the roots, found by `find / -type d -writable -prune`, /proc and /sys
+#              pruned), as `<md5> <mode> <dev:ino> <path>`; and any directory aether owns or can write that it can enter but not list
+#              (what it hides is reachable by name) is UNREADABLE
+#   keys       the files sshd reads for aether: ~/.ssh/authorized_keys and ~/.ssh/authorized_keys2 (sshd's default AuthorizedKeysFile;
+#              root's `sshd -T` is not readable as aether), md5-pinned, `absent` recorded as such
+#   procs      every process whose /proc status Uid (real, effective, saved or fs) is aether's, by identity: the exe's dev:ino and the
+#              dev:ino of every regular file it holds open (fd) or maps (maps) that aether owns or can write, plus every mapping of a
+#              deleted file; never argv. The evaluator's own tree (its ancestors' pids and every descendant of its own pid) is
+#              excluded by pid. And every user unit (types service socket timer path target scope slice) by name with its load,
+#              active and sub state, every unit file's enablement, and the md5 of each file under ~/.config/systemd/user and
+#              ~/.local/share/systemd/user
+#   routes     every git repository under the roots by git's own test (a directory holding a HEAD file that `git --git-dir`
+#              accepts, owned by or writable by aether; bare or not, no `.git` name), with every ref tip and HEAD
+#   units      (confirmation; the fence is off h) the system daemon's containers, `<id> <state>` of `docker ps -a`; and every unit
+#              directory under ~/.temper/jobs holding a `marker` also holds an `rc`
+# The queue fence (directory locks, ticket listing) and C-J1's sched fence (five world-readable sources md5-pinned at T_c) stay as
+# they were; their name and journal reads can only make sched false. offq keeps the closing act's snapshot (CLOSED-V2.noexec: listed
+# files at md5 and after-mode) and adds the ~/tools closure: every regular file under ~/tools (any depth) is snapshot-listed or an
+# entrance of the T_c baseline. C-J2's ClosedV2Scan is an advisory lint for authors, not a fence.
 #
-# Scope: the rows read here are the ones whose evidence lives on h: queue, offq, accept (shell form), sched, resident, and
-# the process/container confirmations of units and routed. The two fences that live off h (units: the controller's
-# [[hosts]] retireAt block on bigboy; routed: the Mac's registry) print `offhost`; the move script reads them and ANDs them in.
+# Output, one line per row, `<row> fence=<closed|open|half|offhost> confirm=<empty|NOT-EMPTY|UNREADABLE|n/a>`, then indented
+# `<row>: <reason>` lines, then `v1_quiet=<true|false> [rows: <rows>]`. Exit 0 true, 1 false. A local row is quiet when its fence
+# reads closed and its confirmation empty or n/a; an offhost row (units: the controller's retireAt on bigboy; routed: the Mac's
+# registry) when its confirmation is empty or n/a; the move script ANDs the off-host fences in. A read that cannot be made is
+# UNREADABLE, never empty.
 #
-# One attribution, by construction (design 13.3.3): a confirmation reads only a mark the row's creator writes at creation: a
-# ticket file (queue), a launcher argv read by offqueue_reactors or a snapshot-listed file's exec identity (offq), a temper.job
-# label or its job id on the SYSTEM daemon (units, accept), a listed program by exec identity (resident, routed, sched), a
-# worker run copy by place (resident inside ~/.temper, accept outside). Every process read starts by excluding temper.slice and
-# every container scope of temper-docker (v2's party). Nothing inherits a mark from an ancestor; a process with no mark of its own
-# is in no row. No read lists "any process" and none carries a per-host allow list: the lists below are the host's v1_entrances
-# and v1_processes (design 13.2), the recorded command= set is the host's pre-state; each can be set by a V1Q_* variable.
+# Baselines (~/work/queue, mode 0444, first line `# v1-quiet baseline <name> v1 host=<h> at=<utc>`, then the records sorted):
+# CLOSED-V2.entrances, .keys, .procs, .containers, .routes; CLOSED-V2.sched (C-J1's `<md5> <name>` lines) is written only when absent.
 #
-# Inputs (defaults are cloudbb-9/cloudbb-10's; V1Q_* variables override them, and the tests use V1Q_PROC / PATH shims):
+# Residuals, stated: root's sshd configuration (an AuthorizedKeysFile or AuthorizedKeysCommand set by root) is not read; a writable
+# directory under a directory aether can enter but not list is not found; an entrance present and quiet at T_c and used later is seen
+# only while it runs (procs); a library upgrade that deletes a file an allowed process maps reads not quiet until a re-baseline;
+# processes of v2 that run as aether read not quiet; a process present at T_c whose identity cannot be read is allowed as that
+# instance only (an exec inside it of an unreadable binary keeps it so; at T_c these are the user manager, (sd-pam) and ssh sessions'
+# sshd, none of which aether can make exec its code); the baselines are aether's files, so a rewrite by aether is a re-baseline (the
+# standing of CLOSED-V2.noexec); work started as root or as another uid is outside v1 (risk 15); the read is a poll (risk 15).
+#
+# Inputs (V1Q_* override the defaults; the tests use V1Q_PROC, V1Q_ROOTS, V1Q_SELF and PATH shims):
 #   V1Q_PROC            proc root (default /proc)
+#   V1Q_ROOTS           the roots, space-separated (default: found by effect, as above)
+#   V1Q_SELF            the pid whose tree is the evaluator's own (default $$)
+#   V1Q_KEY_FILES       key files relative to HOME (default .ssh/authorized_keys .ssh/authorized_keys2)
 #   V1Q_DOCKER_HOST     the system daemon (default unix:///var/run/docker.sock; always passed with -H, never the caller's DOCKER_HOST)
-#   V1Q_V2_DOCKER_SOCK  temper-docker's socket (default /run/temper-docker.sock); its containers' scopes are v2's, not v1's
-#   V1Q_USER_UNITS      the host's listed user timers          (default bb-co-gc.timer bb-co-gc-pressure.timer bb-probe-reap.timer)
-#   V1Q_SYSTEM_UNITS    the host's listed system units         (default none; bigboy: bb-jdk-update.timer kiln.service)
+#   V1Q_USER_UNITS      sched's listed user timers             (default bb-co-gc.timer bb-co-gc-pressure.timer bb-probe-reap.timer)
+#   V1Q_SYSTEM_UNITS    sched's listed system units            (default none; bigboy: bb-jdk-update.timer kiln.service)
 #   V1Q_CRON_TOOLS      tools whose crontab lines are listed   (default bb-sockwatch)
 #   V1Q_SCHED_PROGRAMS  programs the listed units run          (default bb-co-gc bb-probe-reap)
-#   V1Q_RESIDENT_PROGRAMS programs v1 keeps running            (default bb-sockwatch)
-#   V1Q_ROUTED_PROGRAMS programs the lane tools run            (default bb-checkout)
-#   V1Q_COMMANDS        the recorded pre-state set of command= values in ~/.ssh/authorized_keys, one per line
-#                       (default `exec ~/.temper/bin/worker-launch`)
 #   V1Q_CRONTAB_SAVED   the crontab saved at close, for sched's `open` read (default ~/work/crontab.pre-s0a)
-# bash >= 4.4 (mapfile -d), GNU find/stat/md5sum/timeout.
+# bash >= 4.4 (mapfile -d), GNU find/stat/md5sum/timeout/comm, git.
+
+MODE=read
+case $# in
+  0) ;;
+  1) [ "$1" = --baseline ] && MODE=write || { echo "usage: v1-quiet.sh [--baseline]" >&2; exit 2; } ;;
+  *) echo "usage: v1-quiet.sh [--baseline]" >&2; exit 2 ;;
+esac
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE
+export LC_ALL=C
 
 Q=$HOME/work/queue
 TOOLS=$HOME/tools
 PROC=${V1Q_PROC:-/proc}
+SELF=${V1Q_SELF:-$$}
+ME=$(id -u)
 SYSDOCKER=${V1Q_DOCKER_HOST:-unix:///var/run/docker.sock}
-V2SOCK=${V1Q_V2_DOCKER_SOCK:-/run/temper-docker.sock}
+KEY_FILES=${V1Q_KEY_FILES-.ssh/authorized_keys .ssh/authorized_keys2}
 USER_UNITS=${V1Q_USER_UNITS-bb-co-gc.timer bb-co-gc-pressure.timer bb-probe-reap.timer}
 SYSTEM_UNITS=${V1Q_SYSTEM_UNITS-}
 CRON_TOOLS=${V1Q_CRON_TOOLS-bb-sockwatch}
 SCHED_PROGRAMS=${V1Q_SCHED_PROGRAMS-bb-co-gc bb-probe-reap}
-RESIDENT_PROGRAMS=${V1Q_RESIDENT_PROGRAMS-bb-sockwatch}
-ROUTED_PROGRAMS=${V1Q_ROUTED_PROGRAMS-bb-checkout}
-RECORDED_COMMANDS=${V1Q_COMMANDS-exec ~/.temper/bin/worker-launch}
 CRONTAB_SAVED=${V1Q_CRONTAB_SAVED:-$HOME/work/crontab.pre-s0a}
-ACC_JOB_MIN=700000000000   # the acceptance store's job-id offset (AcceptanceStack.java:70)
+SETS="entrances keys procs containers routes"   # the C-J4 baselines, $Q/CLOSED-V2.<set>
 
-ROWS=(queue offq units accept sched resident routed)
-declare -A FENCE CONF WHY HIT
+ROWS=(queue offq sched entrances keys procs routes units routed)
+declare -A FENCE CONF WHY HIT LIVE UNREAD
 
 why() { WHY[$1]+="  $1: $2"$'\n'; }
 hit() { HIT[$1]+="$2"$'\n'; }
-has_x() { local m=${1: -3}; [[ $m == *[1357]* ]]; }
+rec() { LIVE[$1]+="$2"$'\n'; }
+unread() { UNREAD[$1]+="$2"$'\n'; }
+md5_of() { local h; h=$(md5sum < "$1" 2>/dev/null) || return 1; h=${h%% *}; [[ $h =~ ^[0-9a-f]{32}$ ]] || return 1; printf '%s' "$h"; }
+mine() { [ -O "$1" ] || [ -w "$1" ]; }   # aether owns it or can write it: aether could have placed or changed it
 
-# ---- v2's party and the process table ------------------------------------------------------------------------------------
-declare -A V2ID          # container ids of temper-docker's store
-load_v2_ids() {
-  [ -e "$V2SOCK" ] || return 0
-  local id
-  while read -r id; do [[ $id =~ ^[0-9a-f]{64}$ ]] && V2ID[$id]=1; done < <(timeout -s KILL 20 docker -H "unix://$V2SOCK" ps -aq --no-trunc 2>/dev/null </dev/null)
+# ---- the roots and one walk: entrances, hidden directories, repository candidates ------------------------------------------
+declare -a ROOTS
+declare -A GITCAND
+find_roots() {
+  if [ -n "${V1Q_ROOTS+x}" ]; then read -r -a ROOTS <<< "$V1Q_ROOTS"; return 0; fi
+  local out
+  out=$(timeout -s KILL 600 find / \( -path /proc -o -path /sys \) -prune -o -type d -writable -print -prune 2>/dev/null </dev/null; echo "rc=$?")
+  case ${out##*rc=} in 0|1) ;; *) return 1 ;; esac
+  mapfile -t ROOTS <<< "${out%rc=*}"
+  local -a r=(); local x; for x in "${ROOTS[@]}"; do [ -n "$x" ] && r+=("$x"); done; ROOTS=("${r[@]}")
+  [ "${#ROOTS[@]}" -gt 0 ]
 }
-# is_v2 <pid>: in the top-level temper.slice (a cgroup path that BEGINS with it: a user manager's own slice named temper, or any
-# path that only contains the name, is the login partition's), or in a docker-<id>.scope of temper-docker. Place, never a name.
-is_v2() {
-  local cg id l p
-  { cg=$(<"$PROC/$1/cgroup"); } 2>/dev/null || return 1
-  while IFS= read -r l; do
-    p=${l#*:*:}
-    [[ $p == /temper.slice || $p == /temper.slice/* ]] && return 0
-    for id in "${!V2ID[@]}"; do [[ $p == *"/docker-$id.scope"* ]] && return 0; done
-  done <<< "$cg"
+walk() {
+  local t a b c p h rc=""
+  if ! find_roots; then unread entrances "the writable roots could not be found"; unread routes "the writable roots could not be found"; return; fi
+  while IFS= read -r -d '' t; do
+    case $t in
+      rc=*) rc=${t#rc=} ;;
+      F\ *) read -r a b c <<< "${t:2}"; p=${t#F "$a $b "}
+            if h=$(md5_of "$p"); then rec entrances "$h $a $b $(printf '%q' "$p")"
+            else unread entrances "an executable aether controls cannot be read: $(printf '%q' "$p")"; fi ;;
+      D\ *) unread entrances "a directory aether controls can be entered but not listed: $(printf '%q' "${t:2}")" ;;
+      H\ *) GITCAND[${t:2}]=1 ;;
+    esac
+  done < <(timeout -s KILL 1200 find -L "${ROOTS[@]}" \
+             \( -type f -name HEAD -printf 'H %h\0' -false \) \
+             -o \( -type f -executable \( -user "$ME" -o -writable \) -printf 'F %m %D:%i %p\0' \) \
+             -o \( -type d \( -user "$ME" -o -writable \) -executable ! -readable -printf 'D %p\0' \) 2>/dev/null </dev/null
+           printf 'rc=%s\0' "$?")
+  case $rc in 0|1) ;; *) unread entrances "the walk of the roots did not finish (find rc ${rc:-none})"; unread routes "the walk of the roots did not finish" ;; esac
+}
+
+# ---- keys ------------------------------------------------------------------------------------------------------------------
+collect_keys() {
+  local k p h
+  for k in $KEY_FILES; do
+    p=$HOME/$k
+    if [ -e "$p" ] || [ -L "$p" ]; then
+      if h=$(md5_of "$p"); then rec keys "$h $(printf '%q' "$p")"; else unread keys "$(printf '%q' "$p") cannot be read"; fi
+    else rec keys "absent $(printf '%q' "$p")"; fi
+  done
+}
+
+# ---- procs: processes by identity, user units by name ----------------------------------------------------------------------
+declare -A PARENT EXCL
+in_own_tree() {   # in_own_tree <pid>: the evaluator's own pid, one of its ancestors, or a descendant of its own pid
+  local p=$1 n=0
+  [ -z "${EXCL[$p]:-}" ] || return 0
+  while [ -n "$p" ] && [ "$p" != 0 ] && [ "$n" -lt 4096 ]; do
+    [ "$p" != "$SELF" ] || return 0
+    p=${PARENT[$p]:-}; n=$((n + 1))
+  done
   return 1
 }
-
-# exec identity (design 13.3.3 e1): the path the process was started with: argv[0], or the script argument under an interpreter.
-# The script is the first argument that is neither an option nor the argument an option takes: `bash -o pipefail copy`, `bash +x copy`,
-# `bash -O extglob copy`, `bash --rcfile f copy`, `env -u X bash copy`. `--` ends the options. A command string (-c, -e, -m) is no file.
-exec_arg() {
-  local s=0 n=${#argv[@]} a0 b i x interp
-  while ((s < n)); do
-    a0=${argv[s]}; b=${a0##*/}
-    case $b in
-      bash|sh|dash|zsh|ksh) interp=shell ;;
-      python|python[0-9]*) interp=python ;;
-      perl|ruby) interp=$b ;;
-      env) interp=env ;;
-      *) printf '%s' "$a0"; return ;;
+identity() {   # identity <proc dir>: `exe=<dev:ino> held=<sorted dev:ino list>` on stdout; rc 1 when it cannot be read
+  local d=$1 exe f id maps a b c dev ino path
+  local -a held=()
+  exe=$(stat -L -c '%d:%i' "$d/exe" 2>/dev/null) || return 1
+  [ -r "$d/fd" ] && [ -x "$d/fd" ] || return 1
+  for f in "$d"/fd/*; do
+    [ -f "$f" ] || continue
+    mine "$f" || continue
+    id=$(stat -L -c '%d:%i' "$f" 2>/dev/null) && held+=("$id")
+  done
+  { maps=$(<"$d/maps"); } 2>/dev/null || return 1
+  while read -r a b c dev ino path; do
+    [ -n "$ino" ] && [ "$ino" != 0 ] || continue
+    case $path in
+      *' (deleted)') held+=("map:$dev:$ino:deleted") ;;
+      /*) ! mine "$path" || held+=("map:$dev:$ino") ;;
     esac
-    for ((i = s + 1; i < n; i++)); do
-      x=${argv[i]}
-      if [ "$x" = -- ]; then
-        if [ "$interp" = env ]; then s=$((i + 1)); continue 2; fi
-        ((i + 1 < n)) && printf '%s' "${argv[i+1]}"; return
-      fi
-      case $interp in
-        shell)
-          case $x in
-            --rcfile|--init-file) i=$((i + 1)); continue ;;
-            -[!-]*[oO]|+[!-]*[oO]) i=$((i + 1)); continue ;;   # -o NAME, -O NAME, and a cluster ending in one (-eo NAME)
-            -[!-]*c*) return ;;
-            -*|+*) continue ;;
-          esac ;;
-        python)
-          case $x in
-            -W|-X|-Q) i=$((i + 1)); continue ;;
-            -[!-]*[cm]) return ;;
-            -*) continue ;;
-          esac ;;
-        perl)
-          case $x in
-            -I) i=$((i + 1)); continue ;;
-            -[!-]*[eE]) return ;;
-            -*) continue ;;
-          esac ;;
-        ruby)
-          case $x in
-            -I|-r|-C|-E|-F) i=$((i + 1)); continue ;;
-            -[!-]*e) return ;;
-            -*) continue ;;
-          esac ;;
-        env)
-          case $x in
-            -u|-C|--unset|--chdir) i=$((i + 1)); continue ;;
-            -*|*=*) continue ;;
-            *) s=$i; continue 2 ;;
-          esac ;;
-      esac
-      printf '%s' "$x"; return
-    done
-    return
-  done
+  done <<< "$maps"
+  printf 'exe=%s held=%s' "$exe" "$( [ "${#held[@]}" -eq 0 ] || printf '%s\n' "${held[@]}" | sort -u | paste -sd, -)"
 }
-
-declare -A PROG_ID PROG_NAME PROG_ROW
-overlap=""
-# register_programs <row> <names...>: the listed files of ~/tools of one row, by (st_dev, st_ino) and by name
-register_programs() {
-  local row=$1 n line id nm; shift
-  local -a names=()
-  for n in "$@"; do
-    if [ -n "${PROG_ROW[$n]:-}" ] && [ "${PROG_ROW[$n]}" != "$row" ]; then overlap+="$n (${PROG_ROW[$n]}, $row) "; continue; fi
-    PROG_ROW[$n]=$row; PROG_NAME[$n]=$row; names+=("$n")
-  done
-  [ "${#names[@]}" -gt 0 ] || return 0
-  while read -r line; do
-    id=${line%% *}; nm=${line#* }
-    PROG_ID[$id]=$row:${nm##*/}
-  done < <(cd "$TOOLS" 2>/dev/null && stat -L -c '%d:%i %n' -- "${names[@]}" 2>/dev/null </dev/null)
+# instance <proc dir>: a process whose exe, fd or maps aether cannot read (not dumpable: the user manager, (sd-pam), an ssh session's
+# sshd) is identified as that one instance: boot id, pid and start time (/proc/<pid>/stat field 22, world-readable). Only the very
+# process present at T_c matches; a new one, or any process after a reboot, does not.
+BOOT=""
+instance() {
+  local d=$1 st; local -a f
+  { st=$(<"$d/stat"); } 2>/dev/null || return 1
+  read -r -a f <<< "${st##*) }"
+  [[ ${f[19]:-} =~ ^[0-9]+$ && -n $BOOT ]] || return 1
+  printf 'instance boot=%s pid=%s start=%s' "$BOOT" "${d##*/}" "${f[19]}"
 }
-
-# scan_procs: one pass over the process table; each process is tested against every row's own marks
-declare -A PEXE
-scan_procs() {
-  local d pid cg a i row name path line id
-  local -a argv
-  declare -A candidate pathid
-  local pids=()
+collect_procs() {
+  { BOOT=$(<"$PROC/sys/kernel/random/boot_id"); } 2>/dev/null || BOOT=""
+  local d pid st k a b c e uid state p n id
+  local -a scope=()
   for d in "$PROC"/[0-9]*; do
     pid=${d##*/}; [[ $pid =~ ^[0-9]+$ ]] || continue
-    [ "$pid" != "$$" ] || continue
-    { mapfile -d '' -t argv < "$d/cmdline"; } 2>/dev/null || continue
-    [ "${#argv[@]}" -gt 0 ] || continue
-    is_v2 "$pid" && continue
-    a=$(exec_arg)
-    [ -z "$a" ] || PEXE[$pid]=$a
-    [[ $a == /* ]] && candidate[$a]=1
-    ARGV_OF[$pid]=$(printf '%s\x1f' "${argv[@]}")
-    pids+=("$pid")
+    { st=$(<"$d/status"); } 2>/dev/null || continue
+    uid=""; state=""
+    while IFS=$'\t' read -r k a b c e; do
+      case $k in Uid:) uid=" $a $b $c $e " ;; PPid:) PARENT[$pid]=$a ;; State:) state=${a%% *} ;; esac
+    done <<< "$st"
+    [ "$state" != Z ] || continue
+    [[ $uid == *" $ME "* ]] && scope+=("$pid")
   done
-  if [ "${#candidate[@]}" -gt 0 ]; then
-    while read -r line; do pathid[${line#* }]=${line%% *}; done < <(stat -L -c '%d:%i %n' -- "${!candidate[@]}" 2>/dev/null </dev/null)
-  fi
-  for pid in "${pids[@]}"; do
-    a=${PEXE[$pid]:-}
-    if [ -n "$a" ]; then
-      row=""
-      if [[ $a == /* ]]; then id=${pathid[$a]:-}; [ -z "$id" ] || row=${PROG_ID[$id]:-}
-      else name=${a##*/}; [ -z "${PROG_NAME[$name]:-}" ] || row=${PROG_NAME[$name]}:$name; fi
-      [ -z "$row" ] || hit "${row%%:*}" "pid $pid runs ${row#*:} (exec identity of ${a})"
+  p=$SELF; n=0
+  while [ -n "$p" ] && [ "$p" != 0 ] && [ "$n" -lt 4096 ]; do EXCL[$p]=1; p=${PARENT[$p]:-}; n=$((n + 1)); done
+  for pid in "${scope[@]}"; do
+    in_own_tree "$pid" && continue
+    if id=$(identity "$PROC/$pid") || id=$(instance "$PROC/$pid"); then rec procs "proc $id"
+    elif [ -e "$PROC/$pid/status" ]; then unread procs "pid $pid: neither its identity (exe, fd, maps) nor its start time can be read"; fi
+  done
+  [ -n "${XDG_RUNTIME_DIR:-}" ] || export XDG_RUNTIME_DIR=/run/user/$ME
+  local types=service,socket,timer,path,target,scope,slice out f h
+  out=$(timeout -s KILL 30 systemctl --user list-units --all --full --plain --no-legend --no-pager --type=$types 2>/dev/null </dev/null; echo "rc=$?")
+  if [ "${out##*rc=}" = 0 ]; then
+    while read -r a b c e _; do [ -z "$a" ] || rec procs "unit $a $b $c $e"; done <<< "${out%rc=*}"
+  else unread procs "systemctl --user list-units could not be read"; fi
+  out=$(timeout -s KILL 30 systemctl --user list-unit-files --full --no-legend --no-pager --type=$types 2>/dev/null </dev/null; echo "rc=$?")
+  if [ "${out##*rc=}" = 0 ]; then
+    while read -r a b _; do [ -z "$a" ] || rec procs "unitfile $a $b"; done <<< "${out%rc=*}"
+  else unread procs "systemctl --user list-unit-files could not be read"; fi
+  for d in "$HOME/.config/systemd/user" "$HOME/.local/share/systemd/user"; do
+    [ -e "$d" ] || continue
+    while IFS= read -r -d '' f; do
+      if h=$(md5_of "$f"); then rec procs "unitsrc $h $(printf '%q' "$f")"; else unread procs "unit file $(printf '%q' "$f") cannot be read"; fi
+    done < <(find -L "$d" -type f -print0 2>/dev/null </dev/null)
+  done
+}
+
+# ---- routes: repositories by git's own test ------------------------------------------------------------------------------
+collect_routes() {
+  local g q out head
+  for g in "${!GITCAND[@]}"; do
+    mine "$g" || continue
+    git -c safe.directory='*' --git-dir="$g" rev-parse --git-dir >/dev/null 2>&1 </dev/null || continue
+    q=$(printf '%q' "$g")
+    out=$(git -c safe.directory='*' --git-dir="$g" for-each-ref --format='%(refname) %(objectname)' 2>/dev/null </dev/null; echo "rc=$?")
+    if [ "${out##*rc=}" != 0 ]; then unread routes "the refs of $q cannot be read"; continue; fi
+    while IFS= read -r a; do [ -z "$a" ] || rec routes "$q $a"; done <<< "${out%rc=*}"
+    head=$(git -c safe.directory='*' --git-dir="$g" rev-parse -q --verify HEAD 2>/dev/null </dev/null) || head=-
+    rec routes "$q HEAD $head"
+  done
+}
+
+# ---- units' confirmation: the system daemon's containers ---------------------------------------------------------------------
+collect_containers() {
+  local out
+  out=$(timeout -s KILL 30 docker -H "$SYSDOCKER" ps -a --no-trunc --format '{{.ID}} {{.State}}' 2>/dev/null </dev/null; echo "rc=$?")
+  if [ "${out##*rc=}" != 0 ]; then unread containers "docker on $SYSDOCKER could not be read"; return; fi
+  local l; while IFS= read -r l; do [ -z "$l" ] || rec containers "$l"; done <<< "${out%rc=*}"
+}
+
+# ---- the enforcer: a live set against its T_c baseline ---------------------------------------------------------------------
+base_ok() {   # base_ok <set>: the baseline exists, is readable and carries its header
+  local b=$Q/CLOSED-V2.$1 l
+  [ -r "$b" ] || return 1
+  IFS= read -r l < "$b" || return 1
+  [[ $l == "# v1-quiet baseline $1 v1 "* ]]
+}
+NEW=""
+set_new() {   # set_new <set>: NEW = the live records not in the baseline
+  NEW=$(comm -13 <(tail -n +2 "$Q/CLOSED-V2.$1" | sort -u) <(printf '%s' "${LIVE[$1]:-}" | sort -u))
+}
+set_row() {   # set_row <row> <set>: fence closed iff every live record is in the baseline; confirm UNREADABLE iff a read failed
+  local row=$1 s=$2 l n=0
+  if ! base_ok "$s"; then FENCE[$row]=half; why "$row" "no readable baseline $Q/CLOSED-V2.$s with its header: the fence cannot be closed"
+  else
+    set_new "$s"
+    if [ -z "$NEW" ]; then FENCE[$row]=closed
+    else
+      FENCE[$row]=half
+      while IFS= read -r l; do n=$((n + 1)); [ "$n" -gt 5 ] || why "$row" "new or changed since T_c: $l"; done <<< "$NEW"
+      [ "$n" -le 5 ] || why "$row" "... $((n - 5)) more"
     fi
-    mapfile -d $'\x1f' -t argv < <(printf '%s' "${ARGV_OF[$pid]}")   # not `read`: an element may hold a newline
-    for ((i = 0; i < ${#argv[@]} - 1; i++)); do
-      [ "${argv[i]}" = -jar ] || continue
-      path=${argv[i+1]}
-      case $path in
-        "$HOME"/.temper/run/worker-*.jar) hit resident "pid $pid is v1's worker $path" ;;
-        */.temper/run/worker-*.jar) hit accept "pid $pid is a worker run copy outside $HOME/.temper: $path" ;;
-      esac
-    done
-    # routed: a git-receive-pack of the probes repository (a listed program and its subject). git takes the path as the pusher spelled it:
-    # `work/probes.git`, `work/probes` (git appends .git), `~/work/probes`, an absolute path, a trailing slash, quotes, or a symlink to it.
-    case ${argv[0]##*/} in
-      git-receive-pack|git)
-        if [ "${argv[0]##*/}" = git-receive-pack ] || [[ " ${argv[*]:1} " == *" receive-pack "* ]]; then
-          for a in "${argv[@]:1}"; do
-            is_probes_repo "$a" && hit routed "pid $pid is a git-receive-pack of $a"
-          done
-        fi ;;
-    esac
-  done
+  fi
+  if [ -n "${UNREAD[$s]:-}" ]; then CONF[$row]=UNREADABLE; while IFS= read -r l; do [ -z "$l" ] || why "$row" "$l"; done <<< "${UNREAD[$s]}"
+  else CONF[$row]=empty; fi
 }
-# is_probes_repo <argv element>: does it name ~/work/probes.git: by suffix (D names `work/probes.git`, any prefix), or by identity
-# (st_dev, st_ino) when the pusher spelled a symlink to it? git appends .git to a path that has none.
-is_probes_repo() {
-  local a=$1 real=$HOME/work/probes.git
-  a=${a#\'}; a=${a%\'}; a=${a%/}; a=${a%.git}
-  [[ $a == */work/probes || $a == work/probes ]] && return 0
-  case $a in "~/"*) a=$HOME/${a#"~/"} ;; /*) ;; *) a=$HOME/$a ;; esac   # a relative path is relative to the home sshd starts git in
-  [ -d "$real" ] || return 1
-  { [ -d "$a.git" ] && [ "$a.git" -ef "$real" ]; } || { [ -d "$a" ] && [ "$a" -ef "$real" ]; }
-}
-declare -A ARGV_OF
 
 # ---- row queue ------------------------------------------------------------------------------------------------------------
 row_queue() {
@@ -257,7 +309,6 @@ snapshot_load() {
   done < "$1"
   [ "$bad" = 0 ] && [ "${#SN_NAME[@]}" -gt 0 ]
 }
-copy_suffix='(\.(bak|pre|prev|closed-v2|orig|old|save|new|tmp|swp)([.-]|$)|~$)'
 # tools_state <names...>: md5 and mode of those files under ~/tools into NOW_MD5 / NOW_MODE
 declare -A NOW_MD5 NOW_MODE
 tools_state() {
@@ -267,32 +318,28 @@ tools_state() {
   while read -r s n; do NOW_MD5[$n]=$s; done < <(cd "$TOOLS" 2>/dev/null && md5sum -- "$@" 2>/dev/null </dev/null | sed 's/^\([0-9a-f]*\)  /\1 /')
   while read -r s n; do NOW_MODE[$n]=$s; done < <(cd "$TOOLS" 2>/dev/null && stat -L -c '%a %n' -- "$@" 2>/dev/null </dev/null)
 }
-# offq_listing_equals_snapshot: the fence read, as the file that exists records it
+# offq_listing_equals_snapshot: the fence read: every listed file at its recorded md5 and after-mode, and the ~/tools closure (every
+# regular file under ~/tools, any depth, symlinks followed, is a listed file or an entrance of the T_c baseline: an install after
+# T_c changes an entrance's record, which the entrances row names; a non-executable file put there after T_c is named here)
 offq_listing_equals_snapshot() {
-  local i n want bad=0 e t m
+  local i n want bad=0 p q l
   snapshot_load "$SNAP" || { why offq "snapshot $SNAP is absent, unreadable, empty or malformed"; return 1; }
   tools_state "${SN_NAME[@]}"
-  declare -A listed
+  declare -A listed known
   for i in "${!SN_NAME[@]}"; do
-    n=${SN_NAME[i]}; listed[$n]=1
+    n=${SN_NAME[i]}; listed[$TOOLS/$n]=1
     if [ -z "${NOW_MD5[$n]:-}" ]; then why offq "listed file missing: $n"; bad=1; continue; fi
     [ "${NOW_MD5[$n]}" = "${SN_MD5[i]}" ] || { why offq "md5 differs from the snapshot: $n"; bad=1; }
     printf -v want '%o' $(( 8#${SN_MODE[i]} & ~8#111 ))
     [ "${NOW_MODE[$n]}" = "$want" ] || { why offq "mode of $n is ${NOW_MODE[$n]}, the snapshot's after-mode is $want"; bad=1; }
   done
-  # no other file: an unlisted entry is an installed tool (executable, no old-copy suffix) or the listing no longer equals the snapshot
-  while read -r t m e; do
-    [ "$t" != d ] || continue
-    [ -z "${listed[$e]:-}" ] || continue
-    if [[ $e =~ $copy_suffix ]]; then why offq "file not in the snapshot, an old copy: $e"; bad=1
-    elif ! has_x "$m"; then why offq "file not in the snapshot and not an installed tool (not executable): $e"; bad=1; fi
-  done < <(find -H "$TOOLS" -mindepth 1 -maxdepth 1 -printf '%y %m %f\n' 2>/dev/null </dev/null)
-  # R5-4: an install after the snapshot. An unlisted file whose ctime is newer than the snapshot's mtime was put there after the snapshot
-  # (an executable under an installed tool's name cannot be told apart by name; its change time can).
-  while read -r e; do why offq "file not in the snapshot, changed after it: $e"; bad=1
-  done < <(find -H "$TOOLS" -mindepth 1 -maxdepth 1 ! -type d -newercm "$SNAP" -printf '%f\n' 2>/dev/null </dev/null | while read -r e; do [ -n "${listed[$e]:-}" ] || echo "$e"; done)
-  [ ! -e "$TOOLS/bb-build-direct" ] || { why offq "bb-build-direct is present (it is renamed to .closed-v2 on a closed host)"; bad=1; }
-  grep -q 'closed_v2' "$TOOLS/bb-build" 2>/dev/null || { why offq "the installed bb-build carries no closed_v2 refusal"; bad=1; }
+  if ! base_ok entrances; then why offq "no entrances baseline: the ~/tools closure cannot be read"; return 1; fi
+  while read -r _ _ _ q; do known[$q]=1; done < <(tail -n +2 "$Q/CLOSED-V2.entrances")
+  while IFS= read -r -d '' p; do
+    [ -z "${listed[$p]:-}" ] || continue
+    q=$(printf '%q' "$p")
+    [ -n "${known[$q]:-}" ] || { why offq "a file under ~/tools that is neither listed in the snapshot nor an entrance at T_c: $q"; bad=1; }
+  done < <(find -L "$TOOLS" -type f -print0 2>/dev/null </dev/null)
   [ "$bad" = 0 ]
 }
 # offq_open: the inverse's read: no snapshot, its .reopened twin lists every file back at its md5 and before-mode
@@ -311,84 +358,11 @@ offq_open() {
     [ "${NOW_MODE[$b]:-}" = "$(printf '%o' $((8#${SN_MODE[i]})))" ] || return 1
   done
 }
-row_offq() {
+row_offq() {   # its in-flight read is procs' (any process not present at T_c), so it has no confirmation of its own
   if offq_listing_equals_snapshot; then FENCE[offq]=closed
   elif offq_open; then FENCE[offq]=open
   else FENCE[offq]=half; fi
-  # confirmation: no off-queue reactor (offqueue_reactors, LIB_READONLY=1, as `bb-queue offq` reads it); no process whose exec
-  # identity is a file the snapshot lists as made non-executable (hits from scan_procs)
-  local lib=$TOOLS/bb-queue-lib.sh out pid unreadable=0 line
-  if [ ! -r "$lib" ]; then unreadable=1; why offq "$lib is unreadable: the reactor read cannot run"
-  else
-    out=$( ( LIB_READONLY=1; [ -z "${V1Q_PROC:-}" ] || export BB_TEST_PROC=$V1Q_PROC; . "$lib" >/dev/null 2>&1 </dev/null
-             type offqueue_reactors >/dev/null 2>&1 || exit 98; offqueue_reactors; exit 0 ) 2>/dev/null </dev/null; echo "rc=$?")
-    case ${out##*rc=} in
-      0) while IFS=$'\t' read -r pid line; do
-           [[ $pid =~ ^[0-9]+$ ]] || continue
-           is_v2 "$pid" && continue
-           hit offq "pid $pid is an off-queue reactor (${line#*$'\t'})"
-         done <<< "${out%rc=*}" ;;
-      *) unreadable=1; why offq "offqueue_reactors could not be read (rc ${out##*rc=})" ;;
-    esac
-  fi
-  if [ -n "${HIT[offq]:-}" ]; then CONF[offq]=NOT-EMPTY; why offq "$(printf '%s' "${HIT[offq]}" | head -3 | tr '\n' ';')"
-  elif [ "$unreadable" = 1 ]; then CONF[offq]=UNREADABLE
-  else CONF[offq]=empty; fi
-}
-
-# ---- docker: the system daemon, through the root reader's own argv ----------------------------------------------------------
-DOCK_OK=0; DOCK=""
-read_docker() {
-  local out
-  out=$(timeout -s KILL 30 docker -H "$SYSDOCKER" ps -a --no-trunc --filter label=temper.job --format '{{json .}}' 2>/dev/null </dev/null; echo "rc=$?")
-  if [ "${out##*rc=}" = 0 ]; then DOCK_OK=1; DOCK=${out%rc=*}; fi
-}
-# label <labels-string> <key>
-label() { local l=",$1,"; l=${l#*,$2=}; [ "$l" != ",$1," ] || return 0; printf '%s' "${l%%,*}"; }
-# classify_containers: units' = a temper.job container (any state) that is not accept's; accept's = temper.instance=acceptance OR temper.job >= 7e11
-classify_containers() {
-  local line id state names labels job inst acc
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    id=$(sed -n 's/.*"ID":"\([^"]*\)".*/\1/p' <<< "$line"); state=$(sed -n 's/.*"State":"\([^"]*\)".*/\1/p' <<< "$line")
-    names=$(sed -n 's/.*"Names":"\([^"]*\)".*/\1/p' <<< "$line"); labels=$(sed -n 's/.*"Labels":"\([^"]*\)".*/\1/p' <<< "$line")
-    job=$(label "$labels" temper.job); inst=$(label "$labels" temper.instance)
-    acc=0
-    [ "$inst" = acceptance ] && acc=1
-    if [[ $job =~ ^[0-9]{1,15}$ ]] && (( 10#$job >= ACC_JOB_MIN )); then acc=1; fi
-    if [ "$acc" = 1 ]; then
-      case $state in running|restarting|paused) hit accept "container ${id:0:12} $names ($state) is the acceptance stack's: job=$job instance=$inst" ;; esac
-    else
-      hit units "container ${id:0:12} $names ($state) is the live instance's: job=$job instance=${inst:-<none>}"
-    fi
-  done <<< "$DOCK"
-}
-
-# ---- row units ------------------------------------------------------------------------------------------------------------
-row_units() {
-  FENCE[units]=offhost
-  local m bad="" d
-  if [ "$DOCK_OK" != 1 ]; then CONF[units]=UNREADABLE; why units "docker on $SYSDOCKER could not be read"; return; fi
-  while IFS= read -r m; do
-    [ -n "$m" ] || continue
-    d=${m%/*}
-    [ -e "$d/rc" ] || bad+="$d "
-  done < <(find -H "$HOME/.temper/jobs" -type f -name marker -path '*/.temper/marker' 2>/dev/null </dev/null)
-  [ -z "$bad" ] || hit units "unit directory with a marker and no rc: $bad"
-  if [ -n "${HIT[units]:-}" ]; then CONF[units]=NOT-EMPTY; why units "$(printf '%s' "${HIT[units]}" | head -3 | tr '\n' ';')"; else CONF[units]=empty; fi
-}
-
-# ---- row accept -----------------------------------------------------------------------------------------------------------
-row_accept() {
-  local got want
-  # sshd matches option names case-insensitively (COMMAND=, Command=) and reads authorized_keys2 as well (AuthorizedKeysFile's default)
-  got=$(sed -n -E 's/^(.*[, ])?command="(([^"\\]|\\.)*)".*$/\2/Ip' "$HOME/.ssh/authorized_keys" "$HOME/.ssh/authorized_keys2" 2>/dev/null </dev/null | sed 's/\\"/"/g' | sort -u)
-  want=$(printf '%s\n' "$RECORDED_COMMANDS" | sort -u)
-  if [ -e "$HOME/temper-acceptance" ]; then FENCE[accept]=half; why accept "$HOME/temper-acceptance exists (the fast path: the host tier may be installed)"
-  elif [ "$got" = "$want" ]; then FENCE[accept]=closed
-  else FENCE[accept]=half; why accept "the command= set of authorized_keys differs from the recorded set: [$(printf '%s' "$got" | tr '\n' '|')] vs [$(printf '%s' "$want" | tr '\n' '|')]"; fi
-  if [ "$DOCK_OK" != 1 ]; then CONF[accept]=UNREADABLE; why accept "docker on $SYSDOCKER could not be read"; return; fi
-  if [ -n "${HIT[accept]:-}" ]; then CONF[accept]=NOT-EMPTY; why accept "$(printf '%s' "${HIT[accept]}" | head -3 | tr '\n' ';')"; else CONF[accept]=empty; fi
+  CONF[offq]=n/a
 }
 
 # ---- row sched ------------------------------------------------------------------------------------------------------------
@@ -479,7 +453,7 @@ row_sched() {
   if [ "$closed" = 1 ]; then FENCE[sched]=closed
   elif [ ! -e "$Q/CLOSED-V2.since" ] && [ -e "$CRONTAB_SAVED" ] && [ "$ct" = "$(cat "$CRONTAB_SAVED" 2>/dev/null)" ] && [ "$any_enabled" = 1 ]; then FENCE[sched]=open
   else FENCE[sched]=half; fi
-  # confirmation: no running process of a listed program (hits from scan_procs), and no start of a listed unit and no cron command
+  # confirmation (a running process of any program is procs'): no start of a listed unit and no cron command
   # of a listed tool in the journal since T_c (a persisted instant: it survives this evaluator)
   local unreadable=0
   if [ -n "$TC" ]; then
@@ -504,36 +478,77 @@ row_sched() {
   else CONF[sched]=empty; fi
 }
 
-# ---- rows resident and routed ---------------------------------------------------------------------------------------------
-row_resident() {
-  FENCE[resident]=${FENCE[sched]}          # its starter's read-back: sched's cron lines (the worker's starter, units' (i1), is off h)
-  if [ -n "${HIT[resident]:-}" ]; then CONF[resident]=NOT-EMPTY; why resident "$(printf '%s' "${HIT[resident]}" | head -3 | tr '\n' ';')"; else CONF[resident]=empty; fi
+# ---- rows units and routed: their fences are off h ---------------------------------------------------------------------------
+row_units() {
+  FENCE[units]=offhost
+  local m bad="" d l
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    d=${m%/*}
+    [ -e "$d/rc" ] || bad+="$d "
+  done < <(find -H "$HOME/.temper/jobs" -type f -name marker -path '*/.temper/marker' 2>/dev/null </dev/null)
+  [ -z "$bad" ] || hit units "unit directory with a marker and no rc: $bad"
+  if [ -n "${UNREAD[containers]:-}" ]; then CONF[units]=UNREADABLE; why units "${UNREAD[containers]%$'\n'}"; return; fi
+  if ! base_ok containers; then CONF[units]=UNREADABLE; why units "no readable baseline $Q/CLOSED-V2.containers with its header"; return; fi
+  set_new containers
+  while IFS= read -r l; do [ -z "$l" ] || hit units "container new or changed since T_c: $l"; done <<< "$NEW"
+  if [ -n "${HIT[units]:-}" ]; then CONF[units]=NOT-EMPTY; why units "$(printf '%s' "${HIT[units]}" | head -5 | tr '\n' ';')"; else CONF[units]=empty; fi
 }
-row_routed() {
-  FENCE[routed]=offhost
-  if [ -n "${HIT[routed]:-}" ]; then CONF[routed]=NOT-EMPTY; why routed "$(printf '%s' "${HIT[routed]}" | head -3 | tr '\n' ';')"; else CONF[routed]=empty; fi
+row_routed() { FENCE[routed]=offhost; CONF[routed]=n/a; }   # the registry is the Mac's; a push or a checkout shows in routes and procs
+row_keys() {
+  set_row keys keys
+  if [ -e "$HOME/temper-acceptance" ]; then FENCE[keys]=half; why keys "$HOME/temper-acceptance exists (the fast path: the host tier may be installed)"; fi
+}
+
+collect_all() { walk; collect_keys; collect_procs; collect_routes; collect_containers; }
+
+# ---- the writer: the baselines at T_c, by the same reads ---------------------------------------------------------------------
+v1q_write() {
+  local s refused=0 f host at n form frc
+  [ -d "$Q" ] || { echo "v1-quiet --baseline: refused: $Q does not exist"; return 3; }
+  for s in $SETS; do [ ! -e "$Q/CLOSED-V2.$s" ] || { echo "v1-quiet --baseline: refused: $Q/CLOSED-V2.$s exists (a baseline is written once, at T_c)"; refused=1; }; done
+  [ "$refused" = 0 ] || return 3
+  collect_all
+  for s in $SETS; do [ -z "${UNREAD[$s]:-}" ] || { printf '%s' "${UNREAD[$s]}" | sed "s/^/v1-quiet --baseline: refused: $s: /"; refused=1; }; done
+  local sched_form=""
+  if [ ! -e "$SCHED_BASE" ]; then
+    for n in $SCHED_SOURCES; do
+      form=$(src_form $n; echo "rc=$?"); frc=${form##*rc=}; form=${form%rc=*}
+      if [ "$frc" != 0 ]; then echo "v1-quiet --baseline: refused: sched source $n could not be read"; refused=1; continue; fi
+      sched_form+="$(printf '%s' "$form" | md5sum | cut -c1-32) $n"$'\n'
+    done
+  fi
+  [ "$refused" = 0 ] || return 3
+  host=$(hostname 2>/dev/null); at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  for s in $SETS; do
+    f=$Q/CLOSED-V2.$s
+    { echo "# v1-quiet baseline $s v1 host=$host at=$at"; printf '%s' "${LIVE[$s]:-}" | sort -u; } > "$f.tmp.$$" && chmod 0444 "$f.tmp.$$" && mv "$f.tmp.$$" "$f" \
+      || { echo "v1-quiet --baseline: could not write $f"; rm -f "$f.tmp.$$"; return 1; }
+    echo "wrote $f: $(($(wc -l < "$f") - 1)) records"
+  done
+  if [ -n "$sched_form" ]; then
+    printf '%s' "$sched_form" > "$SCHED_BASE.tmp.$$" && chmod 0444 "$SCHED_BASE.tmp.$$" && mv "$SCHED_BASE.tmp.$$" "$SCHED_BASE" && echo "wrote $SCHED_BASE"
+  else echo "kept $SCHED_BASE (C-J1's, written at T_c)"; fi
+  echo "the T_c allow-sets (procs, containers):"
+  tail -n +2 "$Q/CLOSED-V2.procs" | sed 's/^/  /'
+  tail -n +2 "$Q/CLOSED-V2.containers" | sed 's/^/  /'
+  return 0
 }
 
 v1q_main() {
-  export LC_ALL=C
-  local r bad="" local_rows=" queue offq accept sched resident "
-  load_v2_ids
-  # the listed programs, one row each; a name in two rows is a refused host (design 13.3.3: the lists are pairwise disjoint)
-  snapshot_load "$SNAP" && register_programs offq "${SN_NAME[@]}"
-  register_programs sched $SCHED_PROGRAMS
-  register_programs resident $RESIDENT_PROGRAMS
-  register_programs routed $ROUTED_PROGRAMS
-  scan_procs
-  read_docker
-  [ "$DOCK_OK" != 1 ] || classify_containers
-  row_queue; row_offq; row_units; row_accept; row_sched; row_resident; row_routed
-  echo "v1-quiet 1 host=$(hostname 2>/dev/null) at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  local r bad="" local_rows=" queue offq sched entrances keys procs routes "
+  if [ "$MODE" = write ]; then v1q_write; return; fi
+  collect_all
+  row_queue; row_offq; row_sched
+  set_row entrances entrances; row_keys; set_row procs procs; set_row routes routes
+  row_units; row_routed
+  echo "v1-quiet 2 host=$(hostname 2>/dev/null) at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   for r in "${ROWS[@]}"; do
-    printf '%-8s fence=%s confirm=%s\n' "$r" "${FENCE[$r]}" "${CONF[$r]}"
-    if [ "${CONF[$r]}" != empty ] || { [[ $local_rows == *" $r "* ]] && [ "${FENCE[$r]}" != closed ]; }; then bad+="${bad:+,}$r"; fi
+    printf '%-9s fence=%s confirm=%s\n' "$r" "${FENCE[$r]}" "${CONF[$r]}"
+    case ${CONF[$r]} in empty|n/a) ;; *) bad+="${bad:+,}$r"; continue ;; esac
+    if [[ $local_rows == *" $r "* ]] && [ "${FENCE[$r]}" != closed ]; then bad+="${bad:+,}$r"; fi
   done
   for r in "${ROWS[@]}"; do [ -z "${WHY[$r]:-}" ] || printf '%s' "${WHY[$r]}"; done
-  if [ -n "$overlap" ]; then bad+="${bad:+,}lists"; echo "  lists: a program is listed in two rows: $overlap"; fi
   if [ -z "$bad" ]; then echo "v1_quiet=true"; return 0; fi
   echo "v1_quiet=false rows: $bad"; return 1
 }
