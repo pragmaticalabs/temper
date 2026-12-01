@@ -1098,6 +1098,26 @@ class V1QuietShTest {
     }
 
     @Test
+    void routes_aRepositoryWithManyRefs_isReadInSeconds_notQuadraticTime() throws Exception {
+        var g = bare(home.resolve("work/many.git"));
+        var tip = commit(g);
+        var packed = new StringBuilder("# pack-refs with: peeled fully-peeled sorted \n");
+
+        for (var i = 0; i < 60_000; i++) {
+            packed.append(tip).append(" refs/heads/b").append(String.format("%06d", i)).append('\n');
+        }
+
+        write(g.resolve("packed-refs"), packed.toString());
+        var t0 = System.nanoTime();
+        var r = read();
+        var secs = (System.nanoTime() - t0) / 1_000_000_000L;
+
+        // the old collector appended every ref to one bash string (a copy per append): minutes for this repository
+        assertThat(secs).as("seconds for a 60 000-ref repository\n%s", r.out()).isLessThan(30);
+        assertHalf(r, "routes", "entrances");
+    }
+
+    @Test
     void routes_aHeadFileThatGitDoesNotAccept_isNotARepository() throws Exception {
         write(home.resolve("work/junk/HEAD"), "not a repository\n");
         var r = read();
