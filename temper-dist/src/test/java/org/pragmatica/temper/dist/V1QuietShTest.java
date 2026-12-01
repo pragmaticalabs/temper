@@ -251,18 +251,17 @@ class V1QuietShTest {
     }
 
     @Test
-    void writer_refusesAnExecutableItCannotRead_andWritesNoBaseline() throws Exception {
+    void writer_refusesAToolsFileItCannotRead_andWritesNoBaseline() throws Exception {
         assumeTrue(me != 0);
         for (var s : SETS) {
             Files.delete(queue.resolve("CLOSED-V2." + s));
         }
 
-        exec(home.resolve("work/blind"), "#!/bin/sh\n");
-        Files.setPosixFilePermissions(home.resolve("work/blind"), PosixFilePermissions.fromString("--x------"));
+        Files.setPosixFilePermissions(tools.resolve("bb-queue"), PosixFilePermissions.fromString("--x------"));
         var w = run("--baseline");
 
         assertThat(w.rc()).as(w.out()).isEqualTo(3);
-        assertThat(w.out()).contains("refused: entrances: an executable aether controls cannot be read");
+        assertThat(w.out()).contains("refused: entrances: a file under ~/tools cannot be read");
         assertThat(queue.resolve("CLOSED-V2.entrances")).doesNotExist();
     }
 
@@ -298,7 +297,7 @@ class V1QuietShTest {
         place(queue.resolve("waiting/t1"));
         var r = read();
 
-        assertFalseNaming(r, "queue");
+        assertFalseNaming(r, "queue", "entrances");
         assertThat(r.confirm()).containsEntry("queue", "NOT-EMPTY");
         assertThat(r.fence()).containsEntry("queue", "closed");
     }
@@ -306,7 +305,7 @@ class V1QuietShTest {
     @Test
     void queue_aTicketInRunning_isInFlight() throws Exception {
         place(queue.resolve("running/t2"));
-        assertFalseNaming(read(), "queue");
+        assertFalseNaming(read(), "queue", "entrances");
     }
 
     @Test
@@ -365,7 +364,7 @@ class V1QuietShTest {
         write(tools.resolve("notes.txt"), "x\n");
         var r = read();
 
-        assertHalf(r, "offq");
+        assertHalf(r, "offq", "entrances");
         assertNames(r, "offq", "notes.txt");
     }
 
@@ -384,7 +383,7 @@ class V1QuietShTest {
     @Test
     void offq_aSnapshotFileWithAnotherMd5_readsHalf() throws Exception {
         Files.writeString(tools.resolve("old-helper.sh"), "changed\n");
-        assertHalf(read(), "offq");
+        assertHalf(read(), "offq", "entrances");
     }
 
     @Test
@@ -419,7 +418,7 @@ class V1QuietShTest {
     @Test
     void offq_aMalformedSnapshot_readsHalf() throws Exception {
         write(queue.resolve("CLOSED-V2.noexec"), "755 nothex old-helper.sh\n");
-        assertHalf(read(), "offq");
+        assertHalf(read(), "offq", "entrances");
     }
 
     @Test
@@ -452,12 +451,14 @@ class V1QuietShTest {
     @Test
     void p4_aSymlinkedToolsDirectoryWithNothingNew_readsTrue() throws Exception {
         symlinked(tools, "realtools");
+        rebaseline();
         assertTrue(read());
     }
 
     @Test
     void p4_anExecutableAddedToASymlinkedToolsDirectory_readsHalf() throws Exception {
         symlinked(tools, "realtools");
+        rebaseline();
         exec(dir.resolve("realtools/new-tool"), "#!/usr/bin/env bash\n");
         assertHalf(read(), "offq", "entrances");
     }
@@ -465,6 +466,7 @@ class V1QuietShTest {
     @Test
     void p4_anOldCopyNotInTheSnapshot_inASymlinkedToolsDirectory_readsHalf() throws Exception {
         symlinked(tools, "realtools");
+        rebaseline();
         exec(dir.resolve("realtools/bb-queue.bak-9"), "x\n");
         assertHalf(read(), "offq", "entrances");
     }
@@ -490,7 +492,7 @@ class V1QuietShTest {
         write(dir.resolve("realjobs/17/units/u1/.temper/marker"), "123\n");
         Files.createDirectories(home.resolve(".temper"));
         Files.createSymbolicLink(home.resolve(".temper/jobs"), dir.resolve("realjobs"));
-        assertFalseNaming(read(), "units");
+        assertFalseNaming(read(), "units", "entrances");
     }
 
     @Test
@@ -500,7 +502,7 @@ class V1QuietShTest {
         lock(dir.resolve("realwaiting"));
         var r = read();
 
-        assertFalseNaming(r, "queue");
+        assertFalseNaming(r, "queue", "entrances");
         assertThat(r.confirm()).containsEntry("queue", "NOT-EMPTY");
     }
 
@@ -770,7 +772,7 @@ class V1QuietShTest {
                          + "COMMAND=\"TEMPER_WORKER_HOME=/home/aether/lane7/.temper exec /home/aether/lane7/.temper/bin/worker-launch\" ssh-ed25519 AAAA1 other\n");
         var r = read();
 
-        assertHalf(r, "keys");
+        assertHalf(r, "keys", "entrances");
         assertNames(r, "keys", "authorized_keys");
     }
 
@@ -780,7 +782,7 @@ class V1QuietShTest {
         write(home.resolve(".ssh/authorized_keys2"), "ssh-ed25519 AAAA1 other\n");
         var r = read();
 
-        assertHalf(r, "keys");
+        assertHalf(r, "keys", "entrances");
         assertNames(r, "keys", "authorized_keys2");
     }
 
@@ -801,7 +803,7 @@ class V1QuietShTest {
         write(dir.resolve("elsewhere"), "ssh-ed25519 AAAA9 other\n");
         Files.delete(home.resolve(".ssh/authorized_keys"));
         Files.createSymbolicLink(home.resolve(".ssh/authorized_keys"), dir.resolve("elsewhere"));
-        assertHalf(read(), "keys");
+        assertHalf(read(), "keys", "entrances");
     }
 
     @Test
@@ -994,11 +996,11 @@ class V1QuietShTest {
         write(home.resolve(".config/systemd/user/known.service"), "[Service]\nExecStart=/bin/false\n");
         var r = read();
 
-        assertHalf(r, "procs");
+        assertHalf(r, "procs", "entrances");
         assertNames(r, "procs", "unitsrc");
         write(home.resolve(".config/systemd/user/known.service"), "[Service]\nExecStart=/bin/true\n");
         write(home.resolve(".local/share/systemd/user/new.service"), "[Service]\n");
-        assertHalf(read(), "procs");
+        assertHalf(read(), "procs", "entrances");
     }
 
     @Test
@@ -1037,7 +1039,7 @@ class V1QuietShTest {
         commit(g);
         var r = read();
 
-        assertHalf(r, "routes");
+        assertHalf(r, "routes", "entrances");
         assertNames(r, "routes", "work/probes refs/heads/main");
     }
 
@@ -1047,7 +1049,7 @@ class V1QuietShTest {
         bare(home.resolve("work/anything"));
         var r = read();
 
-        assertHalf(r, "routes");
+        assertHalf(r, "routes", "entrances");
         assertNames(r, "routes", "work/anything HEAD");
     }
 
@@ -1056,7 +1058,7 @@ class V1QuietShTest {
         git(dir, "init", "--template=", home.resolve("work/co/x").toString());
         var r = read();
 
-        assertHalf(r, "routes");
+        assertHalf(r, "routes", "entrances");
         assertNames(r, "routes", "work/co/x/.git HEAD");
     }
 
@@ -1068,7 +1070,7 @@ class V1QuietShTest {
         rebaseline();
         assertTrue(read());
         git(dir, "--git-dir=" + g, "update-ref", "refs/heads/other", tip);
-        assertHalf(read(), "routes");
+        assertHalf(read(), "routes", "entrances");
     }
 
     @Test
@@ -1077,14 +1079,17 @@ class V1QuietShTest {
         Files.createSymbolicLink(home.resolve("work/alias"), dir.resolve("elsewhere/probes"));
         var r = read();
 
-        assertHalf(r, "routes");
+        assertHalf(r, "routes", "entrances");
         assertNames(r, "routes", "work/alias HEAD");
     }
 
     @Test
     void routes_aHeadFileThatGitDoesNotAccept_isNotARepository() throws Exception {
         write(home.resolve("work/junk/HEAD"), "not a repository\n");
-        assertTrue(read());
+        var r = read();
+
+        assertThat(r.fence()).as(r.out()).containsEntry("routes", "closed");
+        assertHalf(r, "entrances");
     }
 
     @Test
@@ -1133,9 +1138,11 @@ class V1QuietShTest {
         var unit = home.resolve(".temper/jobs/17/units/u1/.temper");
 
         write(unit.resolve("marker"), "123\n");
-        assertFalseNaming(read(), "units");
+        assertFalseNaming(read(), "units", "entrances");
         write(unit.resolve("rc"), "0\n");
-        assertTrue(read());
+        var r = read();
+
+        assertThat(r.confirm()).as(r.out()).containsEntry("units", "empty");
     }
 
     @Test
@@ -1238,7 +1245,7 @@ class V1QuietShTest {
         write(queue.resolve("CLOSED-V2.sched"), String.join("\n", kept) + "\n");
         var r = read();
 
-        assertHalf(r, "sched");
+        assertHalf(r, "sched", "entrances");
         assertThat(r.out()).contains("baseline has no line for source atq");
     }
 
@@ -1257,7 +1264,7 @@ class V1QuietShTest {
         schedBaseline();
         var r = read();
 
-        assertHalf(r, "sched");
+        assertHalf(r, "sched", "entrances");
         assertThat(r.out()).contains("source etc-cron.d starts bb-sockwatch").doesNotContain("changed since T_c");
     }
 
@@ -1269,7 +1276,7 @@ class V1QuietShTest {
         schedBaseline();
         var r = read();
 
-        assertHalf(r, "sched");
+        assertHalf(r, "sched", "entrances");
         assertThat(r.out()).contains("source list-timers starts bb-co-gc").doesNotContain("changed since T_c");
     }
 
@@ -1313,7 +1320,7 @@ class V1QuietShTest {
     @Test
     void sched_aSinceFileThatIsNotAnInstant_readsHalf() throws Exception {
         write(queue.resolve("CLOSED-V2.since"), "yesterday\n");
-        assertHalf(read(), "sched");
+        assertHalf(read(), "sched", "entrances");
     }
 
     @Test

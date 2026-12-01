@@ -620,7 +620,7 @@ row_units() {
   if [ -n "${UNREAD[containers]:-}" ]; then CONF[units]=UNREADABLE; why units "${UNREAD[containers]%$'\n'}"; return; fi
   if ! base_ok containers; then CONF[units]=UNREADABLE; why units "no readable baseline $Q/CLOSED-V2.containers with its header"; return; fi
   set_new containers
-  while IFS= read -r l; do [ -z "$l" ] || hit units "container new or changed since T_c: $l"; done <<< "$NEW"
+  while IFS= read -r l; do [ -z "$l" ] || hit units "container new or changed since T_c: $l"; done < "$NEWF"
   if [ -n "${HIT[units]:-}" ]; then CONF[units]=NOT-EMPTY; why units "$(printf '%s' "${HIT[units]}" | head -5 | tr '\n' ';')"; else CONF[units]=empty; fi
 }
 row_routed() { FENCE[routed]=offhost; CONF[routed]=n/a; }   # the registry is the Mac's; a push or a checkout shows in routes and procs
