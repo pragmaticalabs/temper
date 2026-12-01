@@ -244,6 +244,27 @@ class BbClosedV2ScanIT {
     }
 
     @Test
+    void aTestThenAndAndALaunchWithAnOption_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\ntest -n \"$v\" && bash -x \"$T/bb-build-direct\"\n");
+
+        assertOneDirectFinding();
+    }
+
+    @Test
+    void aTestThenSemicolonAndALaunchWithAnOption_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\ntest -f x; sh -e \"$T/bb-build-direct\" args\n");
+
+        assertOneDirectFinding();
+    }
+
+    private void assertOneDirectFinding() throws IOException {
+        var direct = ClosedV2Scan.sites(copy).stream().filter(x -> x.kind() == ClosedV2Scan.Kind.DIRECT && x.file().equals("ops/bb/bb-await")).toList();
+
+        assertThat(direct).hasSize(1);
+        assertThat(found().stream().filter(p -> p.contains("ops/bb/bb-await") && p.contains("no closed_v2 call in its block"))).hasSize(1);
+    }
+
+    @Test
     void theNameThroughAVariable_isNotSeen_todaysLimit() throws Exception {
         append("bb-await", "\nN=bb-build-direct\n\"$T/$N\" args\n");
 
