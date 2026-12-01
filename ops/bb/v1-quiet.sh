@@ -340,18 +340,22 @@ collect_procs() {
 }
 
 # ---- routes: repositories by git's own test ------------------------------------------------------------------------------
-collect_routes() {
-  local g q out head
-  for g in "${!GITCAND[@]}"; do
-    mine "$g" || continue
-    git -c safe.directory='*' --git-dir="$g" rev-parse --git-dir >/dev/null 2>&1 </dev/null || continue
-    q=$(printf '%q' "$g")
-    out=$(git -c safe.directory='*' --git-dir="$g" for-each-ref --format='%(refname) %(objectname)' 2>/dev/null </dev/null; echo "rc=$?")
-    if [ "${out##*rc=}" != 0 ]; then unread routes "the refs of $q cannot be read"; continue; fi
-    while IFS= read -r a; do [ -z "$a" ] || rec routes "$q $a"; done <<< "${out%rc=*}"
-    head=$(git -c safe.directory='*' --git-dir="$g" rev-parse -q --verify HEAD 2>/dev/null </dev/null) || head=-
-    rec routes "$q HEAD $head"
-  done
+collect_routes() {   # the records stream to a file: appending each ref to one bash string is quadratic (a host with 1.8k repositories never finished)
+  local g q out head a
+  [ -n "$SCR" ] || return 0
+  {
+    for g in "${!GITCAND[@]}"; do
+      mine "$g" || continue
+      git -c safe.directory='*' --git-dir="$g" rev-parse --git-dir >/dev/null 2>&1 </dev/null || continue
+      q=$(printf '%q' "$g")
+      out=$(git -c safe.directory='*' --git-dir="$g" for-each-ref --format='%(refname) %(objectname)' 2>/dev/null </dev/null; echo "rc=$?")
+      if [ "${out##*rc=}" != 0 ]; then unread routes "the refs of $q cannot be read"; continue; fi
+      while IFS= read -r a; do [ -z "$a" ] || printf '%s\n' "$q $a"; done <<< "${out%rc=*}"
+      head=$(git -c safe.directory='*' --git-dir="$g" rev-parse -q --verify HEAD 2>/dev/null </dev/null) || head=-
+      printf '%s\n' "$q HEAD $head"
+    done
+  } > "$SCR/routes.raw"
+  sort -u -S 1G -T "$SCR" "$SCR/routes.raw" > "$SCR/routes.live" && LIVEFILE[routes]=$SCR/routes.live
 }
 
 # ---- units' confirmation: the system daemon's containers ---------------------------------------------------------------------
