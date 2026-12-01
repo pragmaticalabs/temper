@@ -894,6 +894,42 @@ class V1QuietShTest {
     }
 
     @Test
+    void p2_pythonWithWAndItsArgument_beforeAnOldCopy_readsNotEmpty() throws Exception {
+        oldCopyRunBy("python3", "-W", "ignore");
+        assertFalseNaming(read(), "offq");
+    }
+
+    @Test
+    void p2_perlWithISeparatedFromItsDirectory_beforeAnOldCopy_readsNotEmpty() throws Exception {
+        oldCopyRunBy("perl", "-I", "/opt/lib");
+        assertFalseNaming(read(), "offq");
+    }
+
+    @Test
+    void p2_rubyWithRAndItsLibrary_beforeAnOldCopy_readsNotEmpty() throws Exception {
+        oldCopyRunBy("ruby", "-r", "set");
+        assertFalseNaming(read(), "offq");
+    }
+
+    @Test
+    void p2_pythonDashMWithAModuleName_namesNoRow() throws Exception {
+        process(912, "python3\u0000-m\u0000bb-sockwatch\u0000", "0::/user.slice/session-5.scope");
+        assertTrue(read());
+    }
+
+    @Test
+    void p2_perlDashEWithACommandString_namesNoRow() throws Exception {
+        process(913, "perl\u0000-e\u0000bb-sockwatch\u0000", "0::/user.slice/session-5.scope");
+        assertTrue(read());
+    }
+
+    @Test
+    void p2_rubyDashEWithACommandString_namesNoRow() throws Exception {
+        process(914, "ruby\u0000-e\u0000bb-sockwatch\u0000", "0::/user.slice/session-5.scope");
+        assertTrue(read());
+    }
+
+    @Test
     void p2_bashDashCWithAClusterAndACommandString_namesNoRow() throws Exception {
         process(911, "bash\u0000-xc\u0000bb-sockwatch\u0000", "0::/user.slice/session-5.scope");
         assertTrue(read());
