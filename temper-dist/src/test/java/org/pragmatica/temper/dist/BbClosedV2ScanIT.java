@@ -285,6 +285,70 @@ class BbClosedV2ScanIT {
         assertThat(found()).isEmpty();
     }
 
+    // S1 (verifier of 783c71014): the operand of a test ends at the first command separator, substitution or backtick, spaced or not
+    @Test
+    void s1_aTestThenAnUnspacedAndAndALaunch_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\ntest -x \"$T/bb-build-direct\"&&\"$T/bb-build-direct\"\n");
+
+        assertOneDirectFinding();
+    }
+
+    @Test
+    void s1_aTestThenAnUnspacedOrOrAndALaunch_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\n[ -e x ]||\"$T/bb-build-direct\"\n");
+
+        assertOneDirectFinding();
+    }
+
+    @Test
+    void s1_aTestThenAnUnspacedSemicolonAndALaunchWithArguments_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\ntest -f x;\"$T/bb-build-direct\" args\n");
+
+        assertOneDirectFinding();
+    }
+
+    @Test
+    void s1_aTestThenAnUnspacedPipeAndALaunch_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\ntest -f x|\"$T/bb-build-direct\"\n");
+
+        assertOneDirectFinding();
+    }
+
+    @Test
+    void s1_aLaunchInsideAnUnspacedCommandSubstitutionOfATest_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\n[ -e \"$(\"$T/bb-build-direct\" --print)\" ]\n");
+
+        assertOneDirectFinding();
+    }
+
+    @Test
+    void s1_aLaunchInsideUnspacedBackticksOfATest_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\n[ -s \"`$T/bb-build-direct`\" ]\n");
+
+        assertOneDirectFinding();
+    }
+
+    @Test
+    void s1_aBracketTestClosedThenAnUnspacedSemicolonAndALaunch_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\n[ -e x ];\"$T/bb-build-direct\"\n");
+
+        assertOneDirectFinding();
+    }
+
+    @Test
+    void s1_aLaunchAfterARedirectionOfATest_isExactlyOneFinding() throws Exception {
+        append("bb-await", "\ntest -e x>\"$T/bb-build-direct\"\n");
+
+        assertOneDirectFinding();
+    }
+
+    @Test
+    void s1_aTestOfAQuotedBracedPath_isStillARead_notAFinding() throws Exception {
+        append("bb-await", "\n[[ -e \"${T}/bb-build-direct\" ]] && echo present\n");
+
+        assertThat(found()).isEmpty();
+    }
+
     private void assertOneDirectFinding() throws IOException {
         var direct = ClosedV2Scan.sites(copy).stream().filter(x -> x.kind() == ClosedV2Scan.Kind.DIRECT && x.file().equals("ops/bb/bb-await")).toList();
 

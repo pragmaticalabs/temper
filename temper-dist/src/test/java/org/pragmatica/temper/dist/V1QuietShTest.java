@@ -809,6 +809,273 @@ class V1QuietShTest {
         assertTrue(read());
     }
 
+    // ---- round 1 (verifier REJECT of 783c71014): each input below is one finding's breaking input ----------------------------------
+    // P1: v2's party is the TOP-LEVEL temper.slice; a user unit run with --slice=temper has a cgroup path that merely contains the name
+    @Test
+    void p1_aReactorInAUserManagersTemperSlice_isNotV2s_readsNotEmpty() throws Exception {
+        reactor(900, "0::/user.slice/user-1000.slice/user@1000.service/temper.slice/run-u1.service");
+        var r = read();
+
+        assertFalseNaming(r, "offq");
+        assertThat(r.confirm()).containsEntry("offq", "NOT-EMPTY");
+    }
+
+    @Test
+    void p1_aReactorInASliceWhoseNameEndsInTemperSlice_isNotV2s_readsNotEmpty() throws Exception {
+        reactor(900, "0::/user.slice/user-1000.slice/user@1000.service/mytemper.slice/run-u2.service");
+        assertFalseNaming(read(), "offq");
+    }
+
+    @Test
+    void p1_aSockwatchInAUserManagersTemperSlice_isNotV2s_readsResidentNotEmpty() throws Exception {
+        process(943, "bb-sockwatch\u0000", "0::/user.slice/user-1000.slice/user@1000.service/temper.slice/run-u3.service");
+        assertFalseNaming(read(), "resident");
+    }
+
+    @Test
+    void p1_aProcessInTemperSliceItself_isV2s_andNamesNoRow() throws Exception {
+        process(944, "bb-sockwatch\u0000", "0::/temper.slice");
+        assertTrue(read());
+    }
+
+    // P2: an interpreter's options, and the arguments they take, come before the script
+    private void oldCopyRunBy(String... interpreterArgs) throws IOException {
+        var cmd = new StringBuilder();
+
+        for (var a : interpreterArgs) {
+            cmd.append(a).append('\u0000');
+        }
+        cmd.append(tools.resolve("bb-build.pre-222")).append('\u0000');
+        process(910, cmd.toString(), "0::/user.slice/user-1000.slice/session-5.scope");
+    }
+
+    @Test
+    void p2_bashWithOOptionAndItsArgument_beforeAnOldCopy_readsNotEmpty() throws Exception {
+        oldCopyRunBy("bash", "-o", "pipefail");
+        assertFalseNaming(read(), "offq");
+    }
+
+    @Test
+    void p2_bashWithAPlusOption_beforeAnOldCopy_readsNotEmpty() throws Exception {
+        oldCopyRunBy("bash", "+x");
+        assertFalseNaming(read(), "offq");
+    }
+
+    @Test
+    void p2_bashWithBigOOptionAndItsArgument_beforeAnOldCopy_readsNotEmpty() throws Exception {
+        oldCopyRunBy("bash", "-O", "extglob");
+        assertFalseNaming(read(), "offq");
+    }
+
+    @Test
+    void p2_bashWithRcfileAndItsArgument_beforeAnOldCopy_readsNotEmpty() throws Exception {
+        oldCopyRunBy("bash", "--rcfile", "/dev/null");
+        assertFalseNaming(read(), "offq");
+    }
+
+    @Test
+    void p2_envWithUnsetAndItsArgument_beforeBashAndAnOldCopy_readsNotEmpty() throws Exception {
+        oldCopyRunBy("env", "-u", "FOO", "bash");
+        assertFalseNaming(read(), "offq");
+    }
+
+    @Test
+    void p2_bashWithAClusterEndingInO_beforeAnOldCopy_readsNotEmpty() throws Exception {
+        oldCopyRunBy("bash", "-eo", "pipefail");
+        assertFalseNaming(read(), "offq");
+    }
+
+    @Test
+    void p2_bashWithDoubleDash_beforeAnOldCopy_readsNotEmpty() throws Exception {
+        process(910,
+                "bash\u0000--\u0000" + tools.resolve("bb-build.pre-222") + "\u0000",
+                "0::/user.slice/user-1000.slice/session-5.scope");
+        assertFalseNaming(read(), "offq");
+    }
+
+    @Test
+    void p2_bashDashCWithAClusterAndACommandString_namesNoRow() throws Exception {
+        process(911, "bash\u0000-xc\u0000bb-sockwatch\u0000", "0::/user.slice/session-5.scope");
+        assertTrue(read());
+    }
+
+    // P3: sshd matches option names case-insensitively, and reads authorized_keys2 as well
+    @Test
+    void p3_anUppercaseCommandKey_isAForcedCommand_readsHalf() throws Exception {
+        Files.writeString(home.resolve(".ssh/authorized_keys"),
+                          "command=\"exec ~/.temper/bin/worker-launch\" ssh-ed25519 AAAA0 worker\n"
+                         + "COMMAND=\"TEMPER_WORKER_HOME=/home/aether/lane7/.temper exec /home/aether/lane7/.temper/bin/worker-launch\" ssh-ed25519 AAAA1 other\n");
+        var r = read();
+
+        assertFalseNaming(r, "accept");
+        assertThat(r.fence()).containsEntry("accept", "half");
+    }
+
+    @Test
+    void p3_aMixedCaseCommandAfterRestrict_isAForcedCommand_readsHalf() throws Exception {
+        Files.writeString(home.resolve(".ssh/authorized_keys"),
+                          "command=\"exec ~/.temper/bin/worker-launch\" ssh-ed25519 AAAA0 worker\n"
+                         + "restrict,Command=\"exec /home/aether/lane7/.temper/bin/worker-launch\" ssh-ed25519 AAAA1 other\n");
+        assertHalf(read(), "accept");
+    }
+
+    @Test
+    void p3_aKeyInAuthorizedKeys2_isReadToo_readsHalf() throws Exception {
+        write(home.resolve(".ssh/authorized_keys2"),
+              "command=\"TEMPER_WORKER_HOME=/home/aether/lane7/.temper exec /home/aether/lane7/.temper/bin/worker-launch\" ssh-ed25519 AAAA1 other\n");
+        assertHalf(read(), "accept");
+    }
+
+    @Test
+    void p3_anAbsentAuthorizedKeys2_isNotAFinding() throws Exception {
+        assertThat(Files.exists(home.resolve(".ssh/authorized_keys2"))).isFalse();
+        assertTrue(read());
+    }
+
+    // P4: ~/tools, ~/.temper/jobs and the queue's two directories may be symlinks; find does not enter a symlink named on its command line
+    private void symlinked(Path link, String realName) throws IOException {
+        var real = dir.resolve(realName);
+
+        Files.createDirectories(real.getParent());
+        Files.move(link, real);
+        Files.createSymbolicLink(link, real);
+    }
+
+    @Test
+    void p4_aSymlinkedToolsDirectoryWithNothingNew_readsTrue() throws Exception {
+        symlinked(tools, "realtools");
+        assertTrue(read());
+    }
+
+    @Test
+    void p4_anExecutableAddedAfterTheSnapshot_toASymlinkedToolsDirectory_readsHalf() throws Exception {
+        symlinked(tools, "realtools");
+        Thread.sleep(60);
+        write(dir.resolve("realtools/new-tool"), "#!/usr/bin/env bash\n");
+        Files.setPosixFilePermissions(dir.resolve("realtools/new-tool"), PosixFilePermissions.fromString("rwxr-xr-x"));
+        var r = read();
+
+        assertFalseNaming(r, "offq");
+        assertThat(r.fence()).containsEntry("offq", "half");
+    }
+
+    @Test
+    void p4_anOldCopyNotInTheSnapshot_inASymlinkedToolsDirectory_readsHalf() throws Exception {
+        symlinked(tools, "realtools");
+        write(dir.resolve("realtools/bb-queue.bak-9"), "x\n");
+        snapshotNewerThanEveryFile();
+        Files.setPosixFilePermissions(dir.resolve("realtools/bb-queue.bak-9"), PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertHalf(read(), "offq");
+    }
+
+    @Test
+    void p4_aClosedV2FileLeftInASymlinkedToolsDirectory_isNotOpen() throws Exception {
+        var snapshot = Files.readString(queue.resolve("CLOSED-V2.noexec"));
+
+        Files.delete(queue.resolve("CLOSED-V2.noexec"));
+        write(queue.resolve("CLOSED-V2.noexec.reopened"), snapshot);
+        for (var listed : List.of("bb-build.bak-111", "bb-build.pre-222", "old-helper.sh")) {
+            Files.setPosixFilePermissions(tools.resolve(listed), PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+        symlinked(tools, "realtools");
+        write(dir.resolve("realtools/bb-build-direct.closed-v2"), "x\n");
+        var r = read();
+
+        assertThat(r.fence()).containsEntry("offq", "half");
+    }
+
+    @Test
+    void p4_aUnitMarkerWithNoRc_underASymlinkedJobsDirectory_readsNotEmpty() throws Exception {
+        write(dir.resolve("realjobs/17/units/u1/.temper/marker"), "123\n");
+        Files.createDirectories(home.resolve(".temper"));
+        Files.createSymbolicLink(home.resolve(".temper/jobs"), dir.resolve("realjobs"));
+        assertFalseNaming(read(), "units");
+    }
+
+    @Test
+    void p4_aTicketInASymlinkedWaitingDirectory_readsNotEmpty() throws Exception {
+        symlinked(queue.resolve("waiting"), "realwaiting");
+        write(dir.resolve("realwaiting/t9"), "id=x\n");
+        var r = read();
+
+        assertFalseNaming(r, "queue");
+        assertThat(r.confirm()).containsEntry("queue", "NOT-EMPTY");
+    }
+
+    // P5: git resolves `work/probes` to `work/probes.git`; ssh hands the path as the pusher spelled it
+    @Test
+    void p5_aGitReceivePackOfTheProbesRepositoryWithoutTheGitSuffix_isReadAtOnce() throws Exception {
+        process(960, "git-receive-pack\u0000" + home + "/work/probes\u0000", "0::/user.slice/session-5.scope");
+        assertFalseNaming(read(), "routed");
+    }
+
+    @Test
+    void p5_aGitReceivePackOfARelativeProbesPath_isReadAtOnce() throws Exception {
+        process(961, "git-receive-pack\u0000work/probes\u0000", "0::/user.slice/session-5.scope");
+        assertFalseNaming(read(), "routed");
+    }
+
+    @Test
+    void p5_aGitReceivePackOfATildeProbesPath_isReadAtOnce() throws Exception {
+        process(962, "git-receive-pack\u0000~/work/probes\u0000", "0::/user.slice/session-5.scope");
+        assertFalseNaming(read(), "routed");
+    }
+
+    @Test
+    void p5_aGitReceivePackOfAQuotedProbesPathWithASlash_isReadAtOnce() throws Exception {
+        process(963, "git-receive-pack\u0000'" + home + "/work/probes/'\u0000", "0::/user.slice/session-5.scope");
+        assertFalseNaming(read(), "routed");
+    }
+
+    @Test
+    void p5_aGitReceivePackOfASymlinkToTheProbesRepository_isReadAtOnce() throws Exception {
+        Files.createDirectories(home.resolve("work/probes.git"));
+        Files.createSymbolicLink(home.resolve("work/alias.git"), home.resolve("work/probes.git"));
+        process(964, "git-receive-pack\u0000" + home + "/work/alias\u0000", "0::/user.slice/session-5.scope");
+        assertFalseNaming(read(), "routed");
+    }
+
+    @Test
+    void p5_aGitReceivePackOfAnotherRepositoryWithoutTheGitSuffix_isNotRouted() throws Exception {
+        Files.createDirectories(home.resolve("work/probes.git"));
+        process(965, "git-receive-pack\u0000" + home + "/work/probes-other\u0000", "0::/user.slice/session-5.scope");
+        assertTrue(read());
+    }
+
+    @Test
+    void p5_aGitReceivePackOfSomeOtherHomesProbes_isNotRouted() throws Exception {
+        process(966, "git-receive-pack\u0000/srv/other/work/probes\u0000", "0::/user.slice/session-5.scope");
+        assertTrue(read());
+    }
+
+    // P6: an argv element may hold a newline; the second pass over a process's argv must not stop at it
+    @Test
+    void p6_aNewlineInAnArgvElementBeforeJar_stillReadsTheWorkerRunCopy() throws Exception {
+        process(970,
+                "java\u0000-Dx=a\nb\u0000-jar\u0000/home/aether/acc-probe/.temper/run/worker-probe.1.jar\u0000",
+                "0::/user.slice/session-5.scope");
+        var r = read();
+
+        assertFalseNaming(r, "accept");
+        assertThat(r.confirm()).containsEntry("accept", "NOT-EMPTY");
+    }
+
+    @Test
+    void p6_aNewlineInTheLiveHomesWorkerArgv_stillReadsResident() throws Exception {
+        process(971,
+                "java\u0000-Dx=\n\u0000-jar\u0000" + home + "/.temper/run/worker-1.2.3.4.jar\u0000",
+                "0::/user.slice/session-5.scope");
+        assertFalseNaming(read(), "resident");
+    }
+
+    @Test
+    void p6_aNewlineInAnArgvElementBeforeAReceivePackOfProbes_stillReadsRouted() throws Exception {
+        process(972,
+                "git\u0000-c\u0000a=b\nc\u0000receive-pack\u0000" + home + "/work/probes.git\u0000",
+                "0::/user.slice/session-5.scope");
+        assertFalseNaming(read(), "routed");
+    }
+
     // ---- work that is not v1 ----------------------------------------------------------------------------------------------
     @Test
     void notV1_aSetsidSleep_aTransientUserUnit_andAPersistentOne_changeNoRow() throws Exception {
