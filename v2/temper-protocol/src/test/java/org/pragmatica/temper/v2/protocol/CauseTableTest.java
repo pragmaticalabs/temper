@@ -1,0 +1,112 @@
+package org.pragmatica.temper.v2.protocol;
+
+import org.junit.jupiter.api.Test;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
+import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
+import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
+import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// VR9: the ordered cause table, first match wins; one case per row and one per adjacent pair that can both match.
+class CauseTableTest {
+    private static final long LOW = CauseTable.DISK_LOW_BYTES - 1;
+    private static final long OK = CauseTable.DISK_LOW_BYTES;
+
+    private static TicketCause cause(Verdict verdict, long diskFreeEnd) {
+        return CauseTable.cause(Rec.rec().disk(diskFreeEnd).build(), verdict);
+    }
+
+    private static TicketCause cause(Verdict verdict) {
+        return CauseTable.cause(Rec.rec().build(), verdict);
+    }
+
+    @Test
+    void row1_hostSilent_isHostSilent_evenOnALowDisk() {
+        assertThat(cause(Verdict.Running.running("agent-unreachable"))).isEqualTo(TicketCause.HOST_SILENT);
+        assertThat(cause(Verdict.Running.running("agent-unreachable"), LOW)).isEqualTo(TicketCause.HOST_SILENT);
+    }
+
+    @Test
+    void row2_neverRan() {
+        assertThat(cause(Verdict.Refused.refused(RefusalReason.RAW_SELECTOR))).isEqualTo(TicketCause.REFUSED);
+        assertThat(cause(Verdict.Cancelled.cancelled())).isEqualTo(TicketCause.CANCELLED);
+        assertThat(cause(Verdict.Expired.expired())).isEqualTo(TicketCause.EXPIRED);
+    }
+
+    /// `LOST(host-oom)` is `oom`, not `product` (and not `disk`, whatever the disk says).
+    @Test
+    void row3_oomFamily_isOom() {
+        for (var reason : new LostReason[]{LostReason.HOST_OOM, LostReason.OOMD, LostReason.STANDING_OOM, LostReason.QUEUE_OOM}) {
+            assertThat(cause(Verdict.Lost.lost(reason))).as(reason.text()).isEqualTo(TicketCause.OOM);
+            assertThat(cause(Verdict.Lost.lost(reason), LOW)).as(reason.text() + " low disk").isEqualTo(TicketCause.OOM);
+        }
+    }
+
+    @Test
+    void row4_dockerRestart() {
+        assertThat(cause(Verdict.Lost.lost(LostReason.DOCKER_RESTART))).isEqualTo(TicketCause.DOCKER_RESTART);
+    }
+
+    @Test
+    void row5_orphaned() {
+        for (var reason : new LostReason[]{LostReason.UNIT_VANISHED, LostReason.AGENT_UNKNOWN, LostReason.HOST_RETIRED}) {
+            assertThat(cause(Verdict.Lost.lost(reason))).as(reason.text()).isEqualTo(TicketCause.ORPHANED);
+        }
+    }
+
+    /// A stop without `cancel_requested` is `killed`.
+    @Test
+    void row6_signal_isKilled() {
+        assertThat(cause(Verdict.Lost.lost(LostReason.SIGNAL))).isEqualTo(TicketCause.KILLED);
+    }
+
+    @Test
+    void row7_ownLimits_beforeDisk() {
+        assertThat(cause(Verdict.Failed.failed(FailureKind.TIMEOUT))).isEqualTo(TicketCause.TIMEOUT);
+        assertThat(cause(Verdict.Failed.failed(FailureKind.OOM))).isEqualTo(TicketCause.OOM_OWN);
+        assertThat(cause(Verdict.Failed.failed(FailureKind.TIMEOUT), LOW)).isEqualTo(TicketCause.TIMEOUT);
+        assertThat(cause(Verdict.Failed.failed(FailureKind.OOM), LOW)).isEqualTo(TicketCause.OOM_OWN);
+    }
+
+    /// FAILED(rc) with `disk_free_end` below `disk_low` is `disk`.
+    @Test
+    void row8_redOnALowDisk_isDisk() {
+        assertThat(cause(Verdict.Failed.failed(FailureKind.RC), 0)).isEqualTo(TicketCause.DISK);
+        assertThat(cause(Verdict.Failed.failed(FailureKind.RC), LOW)).isEqualTo(TicketCause.DISK);
+        assertThat(cause(Verdict.Failed.failed(FailureKind.TESTS), LOW)).isEqualTo(TicketCause.DISK);
+        assertThat(cause(Verdict.Failed.failed(FailureKind.MISSING_CLASSES), LOW)).isEqualTo(TicketCause.DISK);
+        assertThat(cause(Verdict.Empty.empty(), LOW)).isEqualTo(TicketCause.DISK);
+    }
+
+    @Test
+    void row9_sameVerdictsOtherwise_isProduct() {
+        assertThat(cause(Verdict.Failed.failed(FailureKind.RC), OK)).isEqualTo(TicketCause.PRODUCT);
+        assertThat(cause(Verdict.Failed.failed(FailureKind.RC))).isEqualTo(TicketCause.PRODUCT);
+        assertThat(cause(Verdict.Failed.failed(FailureKind.TESTS), OK)).isEqualTo(TicketCause.PRODUCT);
+        assertThat(cause(Verdict.Failed.failed(FailureKind.MISSING_CLASSES))).isEqualTo(TicketCause.PRODUCT);
+        assertThat(cause(Verdict.Empty.empty())).isEqualTo(TicketCause.PRODUCT);
+    }
+
+    @Test
+    void row10_passed_hasNoCause_evenOnALowDisk() {
+        assertThat(cause(Verdict.Passed.passed())).isEqualTo(TicketCause.NONE);
+        assertThat(cause(Verdict.Passed.passed(), LOW)).isEqualTo(TicketCause.NONE);
+    }
+
+    @Test
+    void rowNumbers_areTenInOrder() {
+        assertThat(CauseTable.ROWS.stream().map(CauseTable.Row::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+    }
+
+    @Test
+    void diskLow_is512MiB_andAnUnknownDiskIsNotLow() {
+        assertThat(CauseTable.DISK_LOW_BYTES).isEqualTo(512L * 1024 * 1024);
+        TicketRecord noDisk = Rec.rec().build();
+
+        assertThat(CauseTable.cause(noDisk, Verdict.Failed.failed(FailureKind.RC))).isEqualTo(TicketCause.PRODUCT);
+    }
+}
