@@ -9,6 +9,7 @@ import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 
+
 /// How a unit ended (AD5's table): `exited(rc) | oom | timeout | stopped(signal) | refused(reason) | lost(reason)`.
 public sealed interface Exit {
     /// True only for `exited(0)`: the one exit that rule 9 turns into `PASSED`.
@@ -39,11 +40,7 @@ public sealed interface Exit {
         private static final Fn1<Cause, String> NOT_A_SIGNAL = Causes.forOneValue("Not a signal name: %s");
 
         public static Result<Stopped> stopped(String signal) {
-            return Verify.ensure(signal,
-                                 Verify.Is::matches,
-                                 SIGNAL,
-                                 NOT_A_SIGNAL)
-                         .map(Stopped::new);
+            return Verify.ensure(signal, Verify.Is::matches, SIGNAL, NOT_A_SIGNAL).map(Stopped::new);
         }
     }
 

@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.protocol.record;
 import java.util.HashSet;
 import java.util.Set;
 
+
 /// The manifest result (VR3): the test classes the selection was expected to report, and the ones that reported.
 /// `missing = expected − reported` gives rule 8; `drift = reported − expected` is information.
 public record ManifestResult(Set<String> expected, Set<String> reported) {
@@ -20,7 +21,7 @@ public record ManifestResult(Set<String> expected, Set<String> reported) {
     }
 
     public boolean hasExpected() {
-        return !expected.isEmpty();
+        return ! expected.isEmpty();
     }
 
     public Set<String> missing() {
@@ -33,7 +34,9 @@ public record ManifestResult(Set<String> expected, Set<String> reported) {
 
     private static Set<String> difference(Set<String> from, Set<String> minus) {
         var result = new HashSet<>(from);
+
         result.removeAll(minus);
+
         return Set.copyOf(result);
     }
 }

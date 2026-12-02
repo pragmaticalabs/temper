@@ -6,7 +6,6 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.wire.WireName;
 
-import com.fasterxml.jackson.annotation.JsonValue;
 
 /// The reason of `LOST(reason)`: the kill windows AD5a attributes to something other than the run's own limit, the signal of
 /// a stop no cancel asked for (C-V1), and the ways a ticket is orphaned (VR9 row 5).
@@ -20,20 +19,15 @@ public enum LostReason implements WireName {
     UNIT_VANISHED("unit-vanished"),
     AGENT_UNKNOWN("agent-unknown"),
     HOST_RETIRED("host-retired");
-
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown lost reason: %s");
     private final String text;
-
     LostReason(String text) {
         this.text = text;
     }
-
     @Override
-    @JsonValue
     public String text() {
         return text;
     }
-
     public static Result<LostReason> lostReason(String text) {
         return WireName.parse(values(), text, UNKNOWN);
     }

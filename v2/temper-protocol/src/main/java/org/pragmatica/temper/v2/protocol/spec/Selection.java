@@ -5,6 +5,7 @@ import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
 
+
 /// A selection per plugin (VR2, VR4): `-Dtest` for surefire's unit tests, `-Dit.test` for failsafe's integration tests, each
 /// with the failIfNoSpecifiedTests flag of its own plugin. A plugin with no entries gets neither flag.
 public record Selection(Option<String> surefire, Option<String> failsafe) {

@@ -14,6 +14,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
 
+
 /// The sealed, write-once outcome of a ticket (VR1, §2 term 14): the design's `Record`, named `TicketRecord` here so it does
 /// not shadow `java.lang.Record`. It holds the facts the verdict is a function of; the verdict itself is never stored in it
 /// (§2 term 15). Every time is a `UtcInstant`; `submittedAt` is the controller's, `startedAt` and `endedAt` the agent's (the
@@ -62,10 +63,9 @@ public record TicketRecord(TicketId id,
                                                     ManifestResult manifest,
                                                     Summary summary,
                                                     Option<MutateBlock> mutate) {
-        return Verify.ensure(exit,
-                             Verify.Is::notNull,
-                             EXIT_AND_RC_DISAGREE)
-                     .filter(EXIT_AND_RC_DISAGREE, candidate -> agrees(candidate, rc))
+        return Verify.ensure(exit, Verify.Is::notNull, EXIT_AND_RC_DISAGREE)
+                     .filter(EXIT_AND_RC_DISAGREE,
+                             candidate -> agrees(candidate, rc))
                      .map(agreed -> new TicketRecord(id,
                                                      spec,
                                                      host,
@@ -89,7 +89,10 @@ public record TicketRecord(TicketId id,
 
     /// A submit that VR4 refused is a record like any other (VR7: every exit seals): `exit = refused(reason)`, no spec, no
     /// times but `submittedAt`, nothing ran.
-    public static TicketRecord refused(TicketId id, SpecError.Refused refusal, String agentVersion, UtcInstant submittedAt) {
+    public static TicketRecord refused(TicketId id,
+                                       SpecError.Refused refusal,
+                                       String agentVersion,
+                                       UtcInstant submittedAt) {
         return new TicketRecord(id,
                                 none(),
                                 "",

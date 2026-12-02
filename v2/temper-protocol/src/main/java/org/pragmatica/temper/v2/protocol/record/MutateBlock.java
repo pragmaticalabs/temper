@@ -18,6 +18,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// row cannot be counted twice). It is the only result of a mutate run: there is no status line to parse.
 public record MutateBlock(Map<String, MutantOutcome> rows) {
     private static final Fn1<Cause, String> DUPLICATE_ROW = Causes.forOneValue("Two rows for mutant id %s");
+
     private static final Fn1<Cause, Spec> NOT_A_MUTATE_SPEC = Causes.forOneValue("Completeness is defined for a mutate spec only: %s");
 
     public MutateBlock {
@@ -41,19 +42,14 @@ public record MutateBlock(Map<String, MutantOutcome> rows) {
     }
 
     public MutantOutcome outcomeOf(String mutantId) {
-        return Option.option(rows.get(mutantId))
-                     .or(MutantOutcome.NOT_RUN);
+        return Option.option(rows.get(mutantId)).or(MutantOutcome.NOT_RUN);
     }
 
     private MutateStatus statusOver(List<String> specIds) {
-        var outcomes = specIds.stream()
-                              .map(id -> MutantRow.mutantRow(id,
-                                                             outcomeOf(id)))
-                              .toList();
-        var open = outcomes.stream()
-                           .filter(row -> !row.outcome()
-                                              .carriesVerdict())
-                           .count();
+        var outcomes = specIds.stream().map(id -> MutantRow.mutantRow(id, outcomeOf(id))).toList();
+        var open = outcomes.stream().filter(row -> !row.outcome()
+                                                       .carriesVerdict()).count();
+
         return MutateStatus.mutateStatus((int) open, outcomes);
     }
 
@@ -77,7 +73,9 @@ public record MutateBlock(Map<String, MutantOutcome> rows) {
 
     private static MutateBlock keyed(List<MutantRow> rows) {
         var keyed = new LinkedHashMap<String, MutantOutcome>();
+
         rows.forEach(row -> keyed.put(row.id(), row.outcome()));
+
         return new MutateBlock(keyed);
     }
 

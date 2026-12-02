@@ -1,0 +1,128 @@
+package org.pragmatica.temper.v2.protocol.verdict;
+
+import java.util.List;
+import java.util.Set;
+
+import org.pragmatica.lang.Functions.Fn2;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+
+import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.some;
+
+
+/// VR9: the ordered table of causes, first match wins (design §7). `cause` is total over the verdicts and the live
+/// host-silent state: the last row matches every verdict the rows above it did not.
+public sealed interface CauseTable {
+    /// `disk_low`: a guess of 512 MiB (D:1233); a red run whose host ended below it reads `disk`.
+    long DISK_LOW_BYTES = 512L << 20;
+
+    /// One row: its number in VR9 and its match.
+    record Row(int number, Fn2<Option<TicketCause>, TicketRecord, Verdict> match) {
+        public static Row row(int number, Fn2<Option<TicketCause>, TicketRecord, Verdict> match) {
+            return new Row(number, match);
+        }
+    }
+
+    List<Row> ROWS = List.of(Row.row(1, CauseTable::hostSilent),
+                             Row.row(2, CauseTable::unstarted),
+                             Row.row(3, CauseTable::oom),
+                             Row.row(4, CauseTable::dockerRestart),
+                             Row.row(5, CauseTable::orphaned),
+                             Row.row(6, CauseTable::killed),
+                             Row.row(7, CauseTable::ownLimit),
+                             Row.row(8, CauseTable::disk),
+                             Row.row(9, CauseTable::product),
+                             Row.row(10, CauseTable::passedRow));
+
+    /// The first row that matches, over the sealed record and its verdict.
+    static TicketCause cause(TicketRecord record, Verdict verdict) {
+        return Option.from(ROWS.stream()
+                               .map(row -> row.match()
+                                              .apply(record, verdict))
+                               .filter(Option::isPresent)
+                               .findFirst())
+                     .flatMap(found -> found)
+                     .or(TicketCause.PRODUCT);
+    }
+
+    private static Option<TicketCause> matching(boolean applies, TicketCause cause) {
+        return applies
+               ? some(cause)
+               : none();
+    }
+
+    private static boolean lostFor(Verdict verdict, Set<LostReason> reasons) {
+        return verdict instanceof Verdict.Lost lost && reasons.contains(lost.reason());
+    }
+
+    private static Option<TicketCause> hostSilent(TicketRecord record, Verdict verdict) {
+        return matching(verdict instanceof Verdict.Running, TicketCause.HOST_SILENT);
+    }
+
+    private static Option<TicketCause> unstarted(TicketRecord record, Verdict verdict) {
+        return switch (verdict) {
+            case Verdict.Refused _ -> some(TicketCause.REFUSED);
+            case Verdict.Cancelled _ -> some(TicketCause.CANCELLED);
+            case Verdict.Expired _ -> some(TicketCause.EXPIRED);
+            case Verdict.Lost _, Verdict.Failed _, Verdict.Empty _, Verdict.Passed _, Verdict.Running _ -> none();
+        };
+    }
+
+    private static Option<TicketCause> oom(TicketRecord record, Verdict verdict) {
+        return matching(lostFor(verdict,
+                                Set.of(LostReason.HOST_OOM,
+                                       LostReason.OOMD,
+                                       LostReason.STANDING_OOM,
+                                       LostReason.QUEUE_OOM)),
+                        TicketCause.OOM);
+    }
+
+    private static Option<TicketCause> dockerRestart(TicketRecord record, Verdict verdict) {
+        return matching(lostFor(verdict, Set.of(LostReason.DOCKER_RESTART)), TicketCause.DOCKER_RESTART);
+    }
+
+    private static Option<TicketCause> orphaned(TicketRecord record, Verdict verdict) {
+        return matching(lostFor(verdict,
+                                Set.of(LostReason.UNIT_VANISHED, LostReason.AGENT_UNKNOWN, LostReason.HOST_RETIRED)),
+                        TicketCause.ORPHANED);
+    }
+
+    private static Option<TicketCause> killed(TicketRecord record, Verdict verdict) {
+        return matching(lostFor(verdict, Set.of(LostReason.SIGNAL)), TicketCause.KILLED);
+    }
+
+    private static Option<TicketCause> ownLimit(TicketRecord record, Verdict verdict) {
+        return verdict instanceof Verdict.Failed failed
+               ? switch (failed.kind()) {
+            case TIMEOUT -> some(TicketCause.TIMEOUT);
+            case OOM -> some(TicketCause.OOM_OWN);
+            case TESTS, RC, MISSING_CLASSES -> none();
+        }
+               : none();
+    }
+
+    private static Option<TicketCause> disk(TicketRecord record, Verdict verdict) {
+        return matching(isProductRed(verdict) && record.diskFreeEnd().map(free -> free < DISK_LOW_BYTES).or(false),
+                        TicketCause.DISK);
+    }
+
+    private static boolean isProductRed(Verdict verdict) {
+        return switch (verdict) {
+            case Verdict.Failed failed -> failed.kind() == FailureKind.TESTS || failed.kind() == FailureKind.RC || failed.kind() == FailureKind.MISSING_CLASSES;
+            case Verdict.Empty _ -> true;
+            case Verdict.Refused _, Verdict.Cancelled _, Verdict.Expired _, Verdict.Lost _, Verdict.Passed _, Verdict.Running _ -> false;
+        };
+    }
+
+    private static Option<TicketCause> product(TicketRecord record, Verdict verdict) {
+        return matching(isProductRed(verdict), TicketCause.PRODUCT);
+    }
+
+    private static Option<TicketCause> passedRow(TicketRecord record, Verdict verdict) {
+        return matching(verdict instanceof Verdict.Passed, TicketCause.NONE);
+    }
+
+    record unused() implements CauseTable {}
+}

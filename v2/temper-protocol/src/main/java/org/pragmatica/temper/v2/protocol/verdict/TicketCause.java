@@ -1,0 +1,38 @@
+package org.pragmatica.temper.v2.protocol.verdict;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.protocol.wire.WireName;
+
+
+/// VR9's `cause`: why a ticket is red or not finished. The infrastructure classes are `oom`, `docker-restart`, `orphaned`,
+/// `killed` and `disk`; `product` is the default of a red verdict nothing else explains.
+public enum TicketCause implements WireName {
+    HOST_SILENT("host-silent"),
+    REFUSED("refused"),
+    CANCELLED("cancelled"),
+    EXPIRED("expired"),
+    OOM("oom"),
+    DOCKER_RESTART("docker-restart"),
+    ORPHANED("orphaned"),
+    KILLED("killed"),
+    TIMEOUT("timeout"),
+    OOM_OWN("oom-own"),
+    DISK("disk"),
+    PRODUCT("product"),
+    NONE("none");
+    private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown cause: %s");
+    private final String text;
+    TicketCause(String text) {
+        this.text = text;
+    }
+    @Override
+    public String text() {
+        return text;
+    }
+    public static Result<TicketCause> ticketCause(String text) {
+        return WireName.parse(values(), text, UNKNOWN);
+    }
+}

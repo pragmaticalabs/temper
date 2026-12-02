@@ -5,6 +5,7 @@ import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.utils.Causes;
 
+
 /// Why `Spec.parse` fails: a refusal (VR4, a verdict of its own, `REFUSED(reason)`) or a malformed spec (a bad sha, an empty
 /// repo: not a verdict, a usage error, CLI exit 30).
 public sealed interface SpecError extends Cause {
@@ -17,8 +18,9 @@ public sealed interface SpecError extends Cause {
         }
     }
 
-    record Malformed(String field, String message) implements SpecError {
-        static final Fn2<Malformed, String, String> FACTORY = Causes.forTwoValues("Malformed spec, %s: %s", Malformed::new);
+    record Malformed(String field, String reason, String message) implements SpecError {
+        static final Fn2<Malformed, String, String> FACTORY = Causes.forTwoValues("Malformed spec, %s: %s",
+                                                                                  Malformed::new);
 
         public static Malformed malformed(String field, String reason) {
             return FACTORY.apply(field, reason);

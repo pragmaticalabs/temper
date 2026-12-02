@@ -7,10 +7,9 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.wire.WireName;
 
-import com.fasterxml.jackson.annotation.JsonValue;
-
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
+
 
 /// The kill attribution of one run's window, computed by the agent by AD5a's table (the counter deltas it read are the
 /// record's `WindowDeltas`). `lostReason()` is VR1 rule 3's set: the explanations that leave the run's own limit out, each
@@ -24,24 +23,18 @@ public enum WindowKills implements WireName {
     OOMD("oomd"),
     STANDING_OOM("standing-oom"),
     QUEUE_OOM("queue-oom");
-
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown window value: %s");
     private final String text;
-
     WindowKills(String text) {
         this.text = text;
     }
-
     @Override
-    @JsonValue
     public String text() {
         return text;
     }
-
     public static Result<WindowKills> windowKills(String text) {
         return WireName.parse(values(), text, UNKNOWN);
     }
-
     /// The `LOST` reason this window explains; `none` for the windows that leave the run's own outcome.
     public Option<LostReason> lostReason() {
         return switch (this) {
