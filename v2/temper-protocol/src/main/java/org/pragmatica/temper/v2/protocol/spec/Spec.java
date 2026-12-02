@@ -36,7 +36,7 @@ public record Spec(String repo,
                    int repeat,
                    boolean fresh,
                    List<String> mutantIds) {
-    private static final long GIB = 1L << 30;
+    private static final long GIB = 1L<< 30;
     private static final Pattern SHA = Pattern.compile("^[0-9a-f]{40}$");
     private static final Pattern REPO = Pattern.compile("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
     private static final Pattern SELECTION = Pattern.compile("^[\\w$.*]+(#[\\w$*]+)?$");
