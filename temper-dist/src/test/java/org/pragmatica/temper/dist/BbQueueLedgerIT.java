@@ -270,6 +270,7 @@ class BbQueueLedgerIT {
             var waiter = launch.parent().flatMap(ProcessHandle::parent).orElseThrow();
 
             assertThat(waiter.info().commandLine().orElse("")).contains("bb-build __run " + id);
+            // the subject is a root-only kill (the job subshell outlives its waiter): not destroyTree; the reaper removes the survivors after the test
             waiter.destroyForcibly();
             assertThat(within(10_000, () -> !waiter.isAlive())).isTrue();
             assertThat(ledgerCount(Map.of())).as("the job subshell outlives its waiter").isEqualTo("1");
@@ -374,7 +375,7 @@ class BbQueueLedgerIT {
             assertThat(Files.readString(queue.resolve("launches"))).as("reap's prune drops entries that are not live")
                       .isEmpty();
         } finally {
-            live.destroyForcibly();
+            BbFixtures.destroyTree(live);
         }
     }
 
@@ -405,7 +406,7 @@ class BbQueueLedgerIT {
             assertThat(reaped.stdout().strip()).as(reaped.stderr()).isEqualTo("reap=0\n" + id);
             assertThat(waiting).as("reap kept the ticket of a live waiter").exists();
         } finally {
-            waiter.destroyForcibly();
+            BbFixtures.destroyTree(waiter);
         }
     }
 

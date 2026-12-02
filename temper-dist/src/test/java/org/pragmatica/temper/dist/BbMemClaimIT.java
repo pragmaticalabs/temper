@@ -63,7 +63,7 @@ class BbMemClaimIT {
         Files.copy(BbFixtures.OPS_BB.resolve("bb-queue-lib.sh"), tools.resolve("bb-queue-lib.sh"));
         BbFixtures.executable(tools.resolve("bb-cp-record"), "#!/bin/sh\nexit 0\n");
         BbFixtures.executable(tools.resolve("launch"),
-                              "#!/bin/bash\n: > \"$HOLD_DIR/$1.up\"\nwhile [ ! -e \"$HOLD_DIR/$1.go\" ]; do sleep 0.3; done\n");
+                              "#!/bin/bash\n: > \"$HOLD_DIR/$1.up\"\nn=0; while [ ! -e \"$HOLD_DIR/$1.go\" ] && [ $n -lt 1000 ]; do sleep 0.3; n=$((n + 1)); done\n");
         // docker (hangs 25 s when $HOLD_DIR/docker-hangs exists; hangs 25 s AND ignores TERM when $HOLD_DIR/docker-ignores-term exists): only `inspect -f '{{.Name}} {{.State.Pid}}' <name>...`, answered from $HOLD_DIR/container-pids ("<name> <pid>" lines); an unknown name
         // is an error on stderr and exit 1 while the known ones are still printed, as docker does. The format string is pinned: a changed one exits 2.
         BbFixtures.executable(tools.resolve("docker"),
@@ -235,7 +235,7 @@ class BbMemClaimIT {
             Files.writeString(dir.resolve("mem-claim-gb"), "0\nnot a number\n");
             assertThat(lib("queue_claims").stdout().strip()).as("malformed: default 6").endsWith(" 0 " + 6 * GIB_KB);
         } finally {
-            holder.destroyForcibly();
+            BbFixtures.destroyTree(holder);
         }
     }
 
@@ -269,7 +269,7 @@ class BbMemClaimIT {
             Files.writeString(dir.resolve("ps"), "");
             assertThat(lib("mem_held").stdout().strip()).as("without the off-queue JVM: 25 - 6 = 19 >= 8").isEmpty();
         } finally {
-            holder.destroyForcibly();
+            BbFixtures.destroyTree(holder);
         }
     }
 
@@ -346,7 +346,7 @@ class BbMemClaimIT {
             Files.writeString(dir.resolve("mem-claim-gb"), "123456789012\n");
             assertThat(lib("queue_claims").stdout().strip()).endsWith(" 0 " + 123_456_789_012L * GIB_KB);
         } finally {
-            holder.destroyForcibly();
+            BbFixtures.destroyTree(holder);
         }
     }
 
@@ -424,7 +424,7 @@ class BbMemClaimIT {
                                                   + "2000002 2000001 " + GIB_KB + " java\n" + "2000003 2000002 " + GIB_KB + " fork\n");
             assertThat(lib("queue_claims").stdout().strip()).isEqualTo("job-" + BbFixtures.RUN + " " + holder.pid() + " " + 4 * GIB_KB + " " + 2 * GIB_KB);
         } finally {
-            holder.destroyForcibly();
+            BbFixtures.destroyTree(holder);
         }
     }
 
@@ -439,7 +439,7 @@ class BbMemClaimIT {
             Files.writeString(dir.resolve("meminfo"), "MemAvailable:   5 MB\n");
             assertThat(lib("mem_held").stdout().strip()).as("claim 6 GB live, value 5 in an unknown unit: unreadable, never holds").isEmpty();
         } finally {
-            holder.destroyForcibly();
+            BbFixtures.destroyTree(holder);
         }
     }
 
@@ -559,7 +559,7 @@ class BbMemClaimIT {
             assertThat(out).as("the hung docker adds 0: E - tree").isEqualTo(job + " " + holder.pid() + " " + GIB_KB + " " + 5 * GIB_KB);
             assertThat(seconds).as("cut at the 5 s bound, not before (it hung) and not at the 25 s hang").isBetween(4.9, 8.0);
         } finally {
-            holder.destroyForcibly();
+            BbFixtures.destroyTree(holder);
         }
     }
 

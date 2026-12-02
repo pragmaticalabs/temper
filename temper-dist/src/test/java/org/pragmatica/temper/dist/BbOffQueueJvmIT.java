@@ -75,7 +75,7 @@ class BbOffQueueJvmIT {
 
     @AfterEach
     void tearDown() {
-        started.forEach(Process::destroyForcibly);
+        started.forEach(BbFixtures::destroyTree);
         detached.forEach(pid -> ProcessHandle.of(pid).ifPresent(ProcessHandle::destroyForcibly));
     }
 

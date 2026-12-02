@@ -139,6 +139,7 @@ class BbHoldReattachIT {
         var ticket = held.ticket().expect("acceptance setup");
 
         var beforeKill = workerLines().size();
+        // root-only on purpose: the test is the unit's fate when its holder is killed -9
         Shell.ok("kill", "-9", holderPid(job));
 
         var ended = await("VOID within 30 s", Duration.ofSeconds(30), () -> stack.job(job), view -> view.verdict().isPresent());
@@ -232,6 +233,7 @@ class BbHoldReattachIT {
         var sessions = ((RecordingRunner) stack.ssh).sessions;
 
         assertThat(sessions).as("an ssh run session").isNotEmpty();
+        // root-only on purpose: the test is that the unit survives the death of its ssh session; ReapChildrenExtension reaps the rest.
         sessions.getLast().kill();
     }
 

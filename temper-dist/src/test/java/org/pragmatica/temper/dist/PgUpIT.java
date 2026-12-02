@@ -124,8 +124,7 @@ class PgUpIT {
         Files.setPosixFilePermissions(docker, PosixFilePermissions.fromString("rwx------"));
         Files.deleteIfExists(log);
         Files.createFile(log);
-        var builder = HermeticProcess.builder(List.of("bash", SCRIPT.toString()));
-        builder.environment().clear();
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(List.of("bash", SCRIPT.toString())));
         builder.environment().put("HOME", Files.createDirectories(dir.resolve("home")).toString());
         builder.environment().put("PATH", bin + ":/usr/bin:/bin");
         builder.environment().put("FAKE_DOCKER_LOG", log.toString());

@@ -55,8 +55,7 @@ class BbZeroTestcaseIT {
     @AfterEach
     void cleanUp() {
         for (var process : started) {
-            process.descendants().forEach(ProcessHandle::destroyForcibly);
-            process.destroyForcibly();
+            BbFixtures.destroyTree(process);
         }
     }
 

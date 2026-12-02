@@ -385,7 +385,7 @@ class BbResultIT {
         var process = builder.start();
 
         if (!process.waitFor(seconds, TimeUnit.SECONDS)) {
-            process.destroyForcibly();
+            BbFixtures.destroyTree(process);
             throw new AssertionError("bb-result did not finish within " + seconds + " s");
         }
 

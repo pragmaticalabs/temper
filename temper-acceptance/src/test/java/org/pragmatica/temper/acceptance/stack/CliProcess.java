@@ -1,5 +1,6 @@
 package org.pragmatica.temper.acceptance.stack;
 
+import org.pragmatica.temper.testsupport.ChildReaper;
 import org.pragmatica.temper.testsupport.HermeticProcess;
 
 import java.io.BufferedReader;
@@ -98,7 +99,7 @@ final class CliProcess implements AutoCloseable {
 
     @Override
     public void close() {
-        process.destroyForcibly();
+        ChildReaper.destroyTree(process);
         try {
             process.waitFor(10, TimeUnit.SECONDS);
             outReader.join(Duration.ofSeconds(10));

@@ -80,8 +80,9 @@ class BbMutateOrderIT {
         n=${PWD##*/}
         env | grep -E '^BB_(ORDER_AT|DRIVER_|MUTANT_|VIA|OWNER)' > "$HOLD_DIR/env.$n.tmp"; mv "$HOLD_DIR/env.$n.tmp" "$HOLD_DIR/env.$n"
         echo "$n" >> "$HOLD_DIR/runs.log"; k=$(wc -l < "$HOLD_DIR/runs.log")
-        while [ -e "$HOLD_DIR/hold" ] || [ -e "$HOLD_DIR/hold.$n" ] || { [ -e "$HOLD_DIR/hold.mut1" ] && grep -q MUT1 A/src/f.txt; } \\
-          || { [ -e "$HOLD_DIR/step" ] && [ ! -e "$HOLD_DIR/step.$k" ]; }; do sleep 0.2; done
+        w=0
+        while [ $w -lt 1500 ] && { [ -e "$HOLD_DIR/hold" ] || [ -e "$HOLD_DIR/hold.$n" ] || { [ -e "$HOLD_DIR/hold.mut1" ] && grep -q MUT1 A/src/f.txt; } \\
+          || { [ -e "$HOLD_DIR/step" ] && [ ! -e "$HOLD_DIR/step.$k" ]; }; }; do sleep 0.2; w=$((w + 1)); done
         f=0; b=""; if grep -q MUT A/src/f.txt; then f=1; b='<failure message="x">x</failure>'; fi
         mkdir -p A/target/surefire-reports
         echo "<testsuite name=\\"ATest\\" tests=\\"1\\" failures=\\"$f\\" errors=\\"0\\" skipped=\\"0\\"><testcase classname=\\"ATest\\" name=\\"t1\\" time=\\"0\\">$b</testcase></testsuite>" \\
@@ -126,7 +127,7 @@ class BbMutateOrderIT {
 
     @AfterEach
     void cleanUp() throws Exception {
-        processes.forEach(Process::destroyForcibly);
+        processes.forEach(BbFixtures::destroyTree);
         for (var state : List.of("waiting", "running")) {
             for (var id : ids(state)) {
                 for (var pid : BbFixtures.waiters(id)) {
@@ -808,7 +809,8 @@ class BbMutateOrderIT {
         assertThat(run.isAlive()).as(mutateLog("mo-a")).isTrue();
         assertThat(ids("running")).containsExactly("1-planted");
         assertThat(ids("waiting")).containsExactly(mutant);
-        other.destroyForcibly().waitFor();
+        BbFixtures.destroyTree(other);
+        other.waitFor();
         assertThat(run.waitFor(180, TimeUnit.SECONDS)).isTrue();
         assertThat(run.exitValue()).as(mutateLog("mo-a")).isZero();
         assertThat(outcomes("mo-a")).containsExactly("m1 RED");
@@ -1065,7 +1067,7 @@ class BbMutateOrderIT {
     @Test
     void aJobThatEndedBeforeItsBound_isNotHit_thoughItsTicketStillRuns() throws Exception {
         BbFixtures.executable(tools.resolve("bb-cp-record"),
-                              "#!/bin/bash\nwhile [ -e \"$HOLD_DIR/hold.cp\" ]; do sleep 0.2; done\n");
+                              "#!/bin/bash\nn=0; while [ -e \"$HOLD_DIR/hold.cp\" ] && [ $n -lt 1500 ]; do sleep 0.2; n=$((n + 1)); done\n");
         Files.writeString(dir.resolve("hold.cp"), "");
         Files.writeString(dir.resolve("hold.mo-1"), "");
         var id = drive("mo", "mo-1", "BB_MUTANT_BOUND=15").ticket();

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import org.pragmatica.temper.testsupport.ChildReaper;
 import org.pragmatica.temper.testsupport.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -89,9 +90,8 @@ final class BbFixtures {
 
     /// As [#process(List, Map)], but the child sees only `env` and the defaults: the host's PATH, HOME and the rest are cleared.
     static ProcessBuilder processClean(List<String> command, Map<String, String> env) {
-        var builder = HermeticProcess.builder(command);
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
 
-        builder.environment().clear();
         builder.environment().putAll(isolated(env));
 
         return builder;
@@ -222,6 +222,15 @@ final class BbFixtures {
         found.stdout().lines().filter(line -> !line.isBlank()).forEach(line -> pids.add(Long.parseLong(line.strip())));
 
         return pids;
+    }
+
+    /// Kills `process` and everything below it (see [ChildReaper#destroyTree(Process)]).
+    static void destroyTree(Process process) {
+        ChildReaper.destroyTree(process);
+    }
+
+    static void destroyTree(ProcessHandle root) {
+        ChildReaper.destroyTree(root);
     }
 
     static void kill(List<Long> pids) {

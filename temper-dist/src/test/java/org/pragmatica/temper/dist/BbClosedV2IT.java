@@ -83,16 +83,10 @@ class BbClosedV2IT {
         for (var sub : List.of("waiting", "running")) {   // a closed root is read-only: let the temp dir be deleted
             queue.resolve(sub).toFile().setWritable(true);
         }
-        processes.forEach(BbClosedV2IT::destroyTree);
+        processes.forEach(BbFixtures::destroyTree);
         for (var id : tickets) {
             BbFixtures.kill(BbFixtures.waiters(id));
         }
-    }
-
-    /// flock(1) forks its command, so the lock lives as long as the child: stop the descendants with the process.
-    private static void destroyTree(Process process) {
-        process.descendants().forEach(ProcessHandle::destroyForcibly);
-        process.destroyForcibly();
     }
 
     // ---- the harness ---------------------------------------------------------------------------------------------------------
@@ -405,7 +399,7 @@ class BbClosedV2IT {
         var before = snapshot();
 
         close();   // after the caller started and passed everything before its flock, before it got the lock
-        destroyTree(holder);
+        BbFixtures.destroyTree(holder);
         assertThat(call.waitFor(60, TimeUnit.SECONDS)).isTrue();
         assertRefused("bb-build closed while waiting for the lock",
                       call.exitValue(),
@@ -431,7 +425,7 @@ class BbClosedV2IT {
         var before = snapshot();
 
         close();
-        destroyTree(holder);
+        BbFixtures.destroyTree(holder);
         assertThat(call.waitFor(60, TimeUnit.SECONDS)).isTrue();
         assertRefused("bb-hold closed while waiting for the lock",
                       call.exitValue(),
@@ -866,7 +860,7 @@ class BbClosedV2IT {
         assertThat(queue.resolve("CLOSED-V2")).exists();
         assertThat(Files.isWritable(queue.resolve("waiting"))).isTrue();
         assertThat(Files.isWritable(queue.resolve("running"))).isTrue();
-        destroyTree(holder);
+        BbFixtures.destroyTree(holder);
         assertThat(closeHost().rc()).as("once the lock is free it completes").isZero();
         assertThat(Files.isWritable(queue.resolve("waiting"))).isFalse();
     }

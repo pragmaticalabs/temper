@@ -58,8 +58,7 @@ class BbAwaitIT {
     @AfterEach
     void cleanUp() {
         for (var process : started) {
-            process.descendants().forEach(ProcessHandle::destroyForcibly);
-            process.destroyForcibly();
+            BbFixtures.destroyTree(process);
         }
     }
 
@@ -280,7 +279,7 @@ class BbAwaitIT {
                                      Long.toString(sleeper.pid()));
 
         assertThat(wait.process().waitFor(1, TimeUnit.SECONDS)).as("waiting while the process lives").isFalse();
-        sleeper.destroyForcibly();
+        BbFixtures.destroyTree(sleeper);
         sleeper.waitFor();
         assertThat(exit(wait, 20)).isZero();
         assertThat(Files.readString(wait.out())).contains("awaited pid=" + sleeper.pid() + " gone");
@@ -368,8 +367,8 @@ class BbAwaitIT {
                                          unit);
 
             assertThat(wait.process().waitFor(3, TimeUnit.SECONDS)).as(unit + " is still waiting after 3 s").isFalse();
-            wait.process().destroyForcibly();
-            sleeper.destroyForcibly();
+            BbFixtures.destroyTree(wait.process());
+            BbFixtures.destroyTree(sleeper);
         }
     }
 

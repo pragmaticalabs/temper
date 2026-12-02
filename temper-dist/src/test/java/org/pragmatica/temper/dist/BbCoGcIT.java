@@ -140,7 +140,7 @@ class BbCoGcIT {
     }
 
     private static void stop(Process p) throws InterruptedException {
-        p.destroyForcibly();
+        BbFixtures.destroyTree(p);
         p.waitFor(10, TimeUnit.SECONDS);
     }
 
@@ -803,7 +803,7 @@ class BbCoGcIT {
                                            home.resolve("work/queue/.lock").toString(),
                                            "sh",
                                            "-c",
-                                           "touch " + held + "; while [ ! -e " + release + " ]; do sleep 0.1; done").start();
+                                           "touch " + held + "; n=0; while [ ! -e " + release + " ] && [ $n -lt 3000 ]; do sleep 0.1; n=$((n + 1)); done").start();
 
         try {
             for (var i = 0; i < 100 && !Files.exists(held); i++) {
@@ -2251,7 +2251,7 @@ class BbCoGcIT {
     /// Starts a child that holds `flock` on `lock` until `release` exists; returns once it holds it (polled, 5 s bound, no sleep as synchronisation).
     private Process holdFlock(Path lock, Path release) throws Exception {
         var held = lock.resolveSibling(lock.getFileName() + ".held");
-        var holder = BbFixtures.process("flock", lock.toString(), "sh", "-c", "touch " + held + "; while [ ! -e " + release + " ]; do sleep 0.1; done").start();
+        var holder = BbFixtures.process("flock", lock.toString(), "sh", "-c", "touch " + held + "; n=0; while [ ! -e " + release + " ] && [ $n -lt 3000 ]; do sleep 0.1; n=$((n + 1)); done").start();
 
         for (var i = 0; i < 100 && !Files.exists(held); i++) {
             Thread.sleep(50);

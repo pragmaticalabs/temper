@@ -98,14 +98,12 @@ class BbCheckoutLockIT {
         // release anything still parked, then wait for the recorded processes to end before the temp dir goes
         Files.writeString(gate.resolve("release"), "x");
         for (var p : started) {
-            p.descendants().forEach(ProcessHandle::destroyForcibly);
-            p.destroyForcibly();
+            BbFixtures.destroyTree(p);
         }
         // a row that failed before it released its parked git (a mutant run does that on purpose) must not leave it behind: an orphan is
         // reparented to init, so only its handle reaches it, and a shim parks until a file appears that a failed row never wrote
         for (var handle : orphans) {
-            handle.descendants().forEach(ProcessHandle::destroyForcibly);
-            handle.destroyForcibly();
+            BbFixtures.destroyTree(handle);
         }
         for (var handle : orphans) {
             handle.onExit().get(60, TimeUnit.SECONDS);
@@ -425,7 +423,7 @@ class BbCheckoutLockIT {
     /// a git step other than the fetch, parked by a shim: bb-checkout is killed, the parked git alone must keep the lock until it ends
     private void theLockStaysWithAGitParkedIn(String verb) throws Exception {
         var run = start("s1-a", c2, gitShim(verb, "mkdir " + gate.resolve("parked-" + verb) + " 2>/dev/null && { echo $$ > " + gate.resolve("pid-" + verb)
-                                                  + "; while [ ! -e " + gate.resolve("release-" + verb) + " ]; do sleep 0.05; done; }"));
+                                                  + "; n=0; while [ ! -e " + gate.resolve("release-" + verb) + " ] && [ $n -lt 6000 ]; do sleep 0.05; n=$((n + 1)); done; }"));
         var parked = ProcessHandle.of(awaitPid(gate.resolve("pid-" + verb), run)).orElseThrow();
 
         orphans.add(parked);
@@ -567,7 +565,7 @@ class BbCheckoutLockIT {
     /// it and waits for its pid before the real work, so the child is always running when the fetch ends
     private String stray(Path pidFile) {
         return "sh -c 'trap \"\" TERM HUP; echo $$ > " + pidFile + "; exec sleep 600' &\n"
-               + "while [ ! -s " + pidFile + " ]; do sleep 0.02; done\n";
+               + "n=0; while [ ! -s " + pidFile + " ] && [ $n -lt 15000 ]; do sleep 0.02; n=$((n + 1)); done\n";
     }
 
     /// F-a: whatever status the bounded fetch returned with, bb-checkout leaves no process of that fetch holding the lock
@@ -639,7 +637,7 @@ class BbCheckoutLockIT {
         orphans.add(background);
         assertThat(background.isAlive()).as("the child outside the group is still running").isTrue();
         assertThat(lockHeld()).as("the lock is held by it").isTrue();
-        background.destroyForcibly();
+        BbFixtures.destroyTree(background);
         assertThat(ends(background, 20)).isTrue();
         awaitLockFree();
     }
@@ -706,7 +704,7 @@ class BbCheckoutLockIT {
             }
         }
         var script = "#!/bin/sh\nif [ \"$1\" = repack ] && mkdir " + gate.resolve("repack") + " 2>/dev/null; then\n  echo $$ > " + gate.resolve("repack.pid")
-                     + "\n  while [ ! -e " + gate.resolve("release") + " ]; do sleep 0.05; done\nfi\nexec " + real.resolve("git") + " \"$@\"\n";
+                     + "\n  n=0; while [ ! -e " + gate.resolve("release") + " ] && [ $n -lt 6000 ]; do sleep 0.05; n=$((n + 1)); done\nfi\nexec " + real.resolve("git") + " \"$@\"\n";
 
         Files.writeString(wrapper.resolve("git"), script);
         BbFixtures.executable(wrapper.resolve("git"), script);

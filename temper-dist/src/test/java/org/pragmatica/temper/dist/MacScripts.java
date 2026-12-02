@@ -60,7 +60,7 @@ final class MacScripts {
         var process = builder.start();
         var started = process.info().startInstant().orElse(null);
         if (!process.waitFor(60, TimeUnit.SECONDS)) {
-            process.destroyForcibly();
+            BbFixtures.destroyTree(process);
             throw new AssertionError("timed out: " + command);
         }
         return new Result(process.exitValue(), Files.readString(out), Files.readString(err), started, process.pid());
@@ -75,8 +75,7 @@ final class MacScripts {
     }
 
     private static ProcessBuilder builder(List<String> command, Map<String, String> env, Path dir) {
-        var builder = HermeticProcess.builder(new ArrayList<>(command));
-        builder.environment().clear();
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(new ArrayList<>(command)));
         builder.environment().putAll(env);
         builder.directory(dir.toFile());
         return builder;

@@ -1183,6 +1183,7 @@ class BuildToolingIT {
             assertThat(starts.get(0)).isEqualTo(lstartOf(wrapper.pid()));
             assertThat(starts.get(1)).isEqualTo(lstartOf(maven));
 
+            // the subject is a root-only kill (maven keeps the lock after the wrapper dies): not destroyTree; the reaper removes the survivors after the test
             wrapper.destroyForcibly().waitFor();
             assertThat(ProcessHandle.of(maven).map(ProcessHandle::isAlive)).contains(true);
             var reader = ran(HermeticProcess.builder("bash", "-c", ". \"$0\" && lock_held \"$1\"", OPS.resolve("lib.sh").toString(),

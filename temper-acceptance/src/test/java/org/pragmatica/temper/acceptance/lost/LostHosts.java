@@ -1,5 +1,6 @@
 package org.pragmatica.temper.acceptance.lost;
 
+import org.pragmatica.temper.testsupport.ChildReaper;
 import org.pragmatica.temper.testsupport.HermeticProcess;
 
 import java.time.Duration;
@@ -152,7 +153,7 @@ final class LostHosts {
 
         @Override
         public void close() {
-            process.destroy();
+            ChildReaper.destroyTree(process);
         }
     }
 
