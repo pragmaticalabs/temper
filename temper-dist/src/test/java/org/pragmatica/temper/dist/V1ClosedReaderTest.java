@@ -1,0 +1,418 @@
+package org.pragmatica.temper.dist;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.regex.Pattern;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/// `ops/bb/v1-closed.sh` (design §13.2.3, temper v2 S0A) in a box: one arm per fact, each makes ONE fact false and names the line
+/// that must then read not closed; the gate lines of every other key stay closed (an arm that moves a second line is a finding).
+/// `v1_closed(h)` is the exact set of closed lines, so each arm compares the whole non-census listing, not a substring. The census
+/// arms leave every gate line closed. The account `aether` has a per-box uid ([V1Box#uidBase]). Run on a build host (a box needs a
+/// docker daemon); the V11 arms on cloudbb-10 itself are the owner's, this is their container form (S0A.md, `V1ClosedCheck`).
+class V1ClosedReaderTest {
+    private static final String HERE = "/opt/v1";
+    private static final String HOME = "/home/aether";
+    private static final String Q = HOME + "/work/queue";
+    private static final String J = HOME + "/.temper/jobs";
+    private static final String READER = HERE + "/v1-closed.sh";
+    private static final String MARKER = "/etc/temper/v1-closed";
+    // the design rows' md5 (frozen/design-v2-r13j/MD5SUMS): the shipped copies are byte copies
+    private static final String IDENTITY_READ_MD5 = "2bd5ca8718ae4de8a081d0ca7f57d484";
+    private static final String IDENTITY_CHECK_MD5 = "b1c923d2c8ffe19f0a16b7ca5a5d26c0";
+    private static final List<String> DRAIN_CLOSED = List.of("lock closed", "drain.queue empty", "drain.units empty");
+    private static final List<String> CLOSED_CLOSED = List.of("marker closed", "identity closed");
+
+    private static V1Box box;
+    private static String unmet;
+    private static String uid;
+
+    @BeforeAll
+    static void startTheBox() throws Exception {
+        unmet = V1Box.unmet();
+
+        if (unmet != null) {
+            return;
+        }
+
+        box = V1Box.start();
+        uid = Integer.toString(box.uidBase);
+        box.sh("mkdir -p " + HERE + " && chmod 755 " + HERE);
+        box.put(BbFixtures.OPS_BB.resolve("v1-closed.sh"), READER, "755");
+        box.put(BbFixtures.OPS_BB.resolve("identity-read.sh"), HERE + "/identity-read.sh", "755");
+        box.put(BbFixtures.OPS_BB.resolve("identity-check.py"), HERE + "/identity-check.py", "644");
+    }
+
+    @AfterAll
+    static void removeTheBox() {
+        if (box != null) {
+            box.close();
+        }
+    }
+
+    @BeforeEach
+    void freshFixture() throws Exception {
+        if (BbFixtures.buildHost()) {
+            assertThat(unmet).as("a bb build host must run the v1-closed box (no skip on a build host)").isNull();
+        }
+
+        assumeTrue(unmet == null, unmet);
+        var r = box.sh(RESET.replace("@U@", uid));
+
+        assertThat(r.rc()).as("fixture reset: " + r.stderr()).isZero();
+    }
+
+    /// The state both modes read closed: the drained and locked queue, units each with a marker and an rc or neither, the closed
+    /// identity and the marker. Idempotent: each test begins by it.
+    private static final String RESET = """
+        export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+        pkill -KILL -u @U@ 2>/dev/null; sleep 0.3
+        [ -e /usr/bin/systemctl.real ] && mv -f /usr/bin/systemctl.real /usr/bin/systemctl
+        rm -f /usr/bin/docker /var/run/docker.sock /etc/temper/standing /etc/systemd/system/v1plant.service /var/lib/systemd/linger/aether
+        rm -rf /run/user/@U@ /tmp/stub-docker-state
+        getent passwd aether >/dev/null || useradd -u @U@ -m -s /usr/sbin/nologin aether
+        usermod -s /usr/sbin/nologin -e 1 -L aether
+        crontab -u aether -r 2>/dev/null
+        rm -rf /home/aether/.ssh /home/aether/work /home/aether/.temper
+        Q=/home/aether/work/queue; J=/home/aether/.temper/jobs
+        mkdir -p $Q/waiting $Q/running $J/done $J/fresh
+        touch $Q/CLOSED-V2 $J/done/marker $J/done/rc $J/fresh/rc
+        printf 'waiting 755\\nrunning 755\\n' > $Q/CLOSED-V2.modes
+        chown -R aether /home/aether
+        chmod a-w $Q/waiting $Q/running
+        mkdir -p /etc/temper; chown root:root /etc/temper; chmod 755 /etc/temper
+        rm -f /etc/temper/v1-closed; touch /etc/temper/v1-closed; chown root:root /etc/temper/v1-closed; chmod 644 /etc/temper/v1-closed
+        """;
+
+    private List<String> read(String mode) throws Exception {
+        var r = box.sh(READER + " " + mode);
+
+        assertThat(r.rc()).as("reader " + mode + " rc; stderr: " + r.stderr()).isZero();
+        return r.stdout().lines().toList();
+    }
+
+    private static List<String> gate(List<String> lines) {
+        return lines.stream().filter(l -> !l.startsWith("census")).toList();
+    }
+
+    private List<String> drain() throws Exception {
+        return gate(read("drain"));
+    }
+
+    private List<String> closed() throws Exception {
+        return gate(read("closed"));
+    }
+
+    private void sh(String script) throws Exception {
+        var r = box.sh("export PATH=/usr/sbin:/usr/bin:/sbin:/bin; Q=" + Q + "; J=" + J + "; U=" + uid + "\n" + script);
+
+        assertThat(r.rc()).as("arm setup: " + script + " -> " + r.stderr()).isZero();
+    }
+
+    private String uidSleep(String command) {
+        return "setpriv --reuid=" + uid + " --regid=" + uid + " --clear-groups " + command;
+    }
+
+    // ---- the helpers are the design's rows -------------------------------------------------------------------------------------
+
+    @Test
+    void theIdentityHelpersAreTheDesignRowsByteForByte() throws Exception {
+        assertThat(BbFixtures.md5(BbFixtures.OPS_BB.resolve("identity-read.sh"))).isEqualTo(IDENTITY_READ_MD5);
+        assertThat(BbFixtures.md5(BbFixtures.OPS_BB.resolve("identity-check.py"))).isEqualTo(IDENTITY_CHECK_MD5);
+    }
+
+    // ---- drain mode: lock, drain.queue, drain.units ----------------------------------------------------------------------------
+
+    @Test
+    void drain_aDrainedLockedHostReadsTheThreeClosedLines() throws Exception {
+        assertThat(drain()).isEqualTo(DRAIN_CLOSED);
+    }
+
+    @Test
+    void drain_lock_aWriteBitOnWaitingReadsLockWritable() throws Exception {
+        sh("chmod u+w $Q/waiting");
+
+        assertThat(drain()).containsExactly("lock writable " + Q + "/waiting", "drain.queue empty", "drain.units empty");
+    }
+
+    @Test
+    void drain_lock_aWriteBitOnRunningAloneIsEnough() throws Exception {
+        sh("chmod u+w $Q/running");
+
+        assertThat(drain()).containsExactly("lock writable " + Q + "/running", "drain.queue empty", "drain.units empty");
+    }
+
+    @Test
+    void drain_lock_aHandDeletedClosedV2MarkerReadsLockAbsent() throws Exception {
+        sh("rm $Q/CLOSED-V2");
+
+        assertThat(drain()).containsExactly("lock absent " + Q + "/CLOSED-V2", "drain.queue empty", "drain.units empty");
+    }
+
+    @Test
+    void drain_lock_aMissingModeRecordReadsLockAbsent() throws Exception {
+        sh("rm $Q/CLOSED-V2.modes");
+
+        assertThat(drain()).containsExactly("lock absent " + Q + "/CLOSED-V2.modes", "drain.queue empty", "drain.units empty");
+    }
+
+    @Test
+    void drain_lock_aMissingRunningDirectoryReadsLockAbsentAndTheQueueUnreadable() throws Exception {
+        sh("rm -rf $Q/running");
+
+        assertThat(drain()).containsExactly("lock absent " + Q + "/running", "unreadable " + Q + "/running", "drain.units empty");
+    }
+
+    @Test
+    void drain_queue_aWaitingDirectoryThatIsNotADirectoryReadsUnreadable() throws Exception {
+        sh("rm -rf $Q/waiting; touch $Q/waiting");
+
+        assertThat(drain()).containsExactly("lock absent " + Q + "/waiting", "unreadable " + Q + "/waiting", "drain.units empty");
+    }
+
+    @Test
+    void drain_queue_aTicketFileInRunningReadsEntry_andTheLockStaysClosed() throws Exception {
+        sh("touch $Q/running/probe");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue entry " + Q + "/running/probe", "drain.units empty");
+    }
+
+    @Test
+    void drain_queue_aTicketFileInWaitingReadsEntry() throws Exception {
+        sh("touch $Q/waiting/probe");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue entry " + Q + "/waiting/probe", "drain.units empty");
+    }
+
+    @Test
+    void drain_queue_anEntryNameWithANewlineCannotForgeALine() throws Exception {
+        sh("touch \"$Q/running/x\"$'\\n'\"lock closed\"");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue entry " + Q + "/running/x lock closed", "drain.units empty");
+    }
+
+    /// FINDING N13: S0A.md's N13 arm expects `unreadable .../probe-d` for a root:root 0000 file. The reader runs as root, to whom the
+    /// file is readable, so it reads an entry (gate false all the same); `unreadable` is the reader's line for a queue directory it
+    /// cannot walk (the two tests above).
+    @Test
+    void drain_queue_aRootOwnedZeroModeFileReadsEntry_gateFalse() throws Exception {
+        sh("touch $Q/running/probe-d; chown root:root $Q/running/probe-d; chmod 0000 $Q/running/probe-d");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue entry " + Q + "/running/probe-d", "drain.units empty");
+    }
+
+    @Test
+    void drain_units_aUnitWithAMarkerAndNoRcReadsOpen_aUnitWithAnRcAndNoMarkerDoesNot() throws Exception {
+        sh("mkdir -p $J/a $J/b; touch $J/a/marker $J/b/rc");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "drain.units open " + J + "/a");
+    }
+
+    @Test
+    void drain_units_aMissingJobsDirectoryFailsClosedAsUnreadable() throws Exception {
+        sh("rm -rf " + HOME + "/.temper");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "unreadable " + J);
+    }
+
+    // ---- closed mode: marker, identity -----------------------------------------------------------------------------------------
+
+    @Test
+    void closed_aClosedHostReadsTheTwoClosedLines() throws Exception {
+        assertThat(closed()).isEqualTo(CLOSED_CLOSED);
+    }
+
+    @Test
+    void closed_marker_chownedToAetherReadsMarkerOwner() throws Exception {
+        sh("chown aether " + MARKER);
+
+        assertThat(closed()).containsExactly("marker owner=aether " + MARKER, "identity closed");
+    }
+
+    @Test
+    void closed_marker_aWrongGroupReadsMarkerGroup() throws Exception {
+        sh("chgrp aether " + MARKER);
+
+        assertThat(closed()).containsExactly("marker group=aether " + MARKER, "identity closed");
+    }
+
+    @Test
+    void closed_marker_aWrongModeReadsMarkerMode() throws Exception {
+        sh("chmod 664 " + MARKER);
+
+        assertThat(closed()).containsExactly("marker mode=664 " + MARKER, "identity closed");
+    }
+
+    @Test
+    void closed_marker_aLinkIsItsOwnTypeAndNeverFollowed() throws Exception {
+        sh("rm " + MARKER + "; ln -s /etc/hostname " + MARKER);
+
+        assertThat(closed().get(0)).isEqualTo("marker type=symbolic_link " + MARKER);
+    }
+
+    @Test
+    void closed_marker_aDirectoryNotRootsOrNot755ReadsMarkerDirMode() throws Exception {
+        sh("chmod 777 /etc/temper");
+
+        assertThat(closed()).contains("marker dir-mode=777 /etc/temper").doesNotContain("marker closed");
+    }
+
+    @Test
+    void closed_marker_aDeletedMarkerReadsMarkerAbsent() throws Exception {
+        sh("rm " + MARKER);
+
+        assertThat(closed().get(0)).isEqualTo("marker absent " + MARKER);
+    }
+
+    /// The absent case without moving the live marker aside (r13e): the reader in a mount namespace with an empty directory bound
+    /// over /etc/temper; a fixture path through the namespace, the reader has no path option.
+    @Test
+    void closed_marker_anEmptyDirectoryBoundOverEtcTemperReadsMarkerAbsent_theLiveMarkerStays() throws Exception {
+        var r = box.sh("mkdir -p /tmp/empty-v1; unshare -m bash -c 'mount --bind /tmp/empty-v1 /etc/temper && " + READER + " closed'; test -e " + MARKER);
+
+        assertThat(r.rc()).as(r.stderr()).isZero();
+        assertThat(gate(r.stdout().lines().toList()).get(0)).isEqualTo("marker absent " + MARKER);
+    }
+
+    /// C-CLOSE-ACT: the marker is written at `commit`, so a marker over an identity that is not closed must read not closed.
+    @Test
+    void closed_identity_aShellReadsRedAccountShell_evenWithTheMarkerPresent() throws Exception {
+        sh("usermod -s /bin/bash aether");
+
+        assertThat(closed()).containsExactly("marker closed", "identity RED account shell /bin/bash");
+    }
+
+    @Test
+    void closed_identity_anUnexpiredAccountReadsRedAccountExpire() throws Exception {
+        sh("chage -E -1 aether");
+        var lines = closed();
+
+        assertThat(lines).hasSize(2);
+        assertThat(lines.get(0)).isEqualTo("marker closed");
+        assertThat(lines.get(1)).startsWith("identity RED account expire");
+    }
+
+    @Test
+    void closed_identity_aKeyMovedBackReadsRedKeysPresent() throws Exception {
+        sh("install -d -o aether -m 700 " + HOME + "/.ssh; echo 'ssh-ed25519 AAAAprobe probe' > " + HOME + "/.ssh/authorized_keys");
+
+        assertThat(closed()).containsExactly("marker closed", "identity RED keys present " + HOME + "/.ssh/authorized_keys");
+    }
+
+    @Test
+    void closed_identity_aLingerFileReadsRedLingerPresent() throws Exception {
+        sh("install -d /var/lib/systemd/linger; touch /var/lib/systemd/linger/aether");
+
+        assertThat(closed()).containsExactly("marker closed", "identity RED linger present");
+    }
+
+    @Test
+    void closed_identity_aProcessOfTheUidReadsRedProcesses_andIsInTheCensus() throws Exception {
+        sh(uidSleep("sleep 600") + " >/dev/null 2>&1 </dev/null & sleep 0.3");
+        var lines = read("closed");
+
+        assertThat(gate(lines)).containsExactly("marker closed", "identity RED processes with uid " + uid + ": 1");
+        assertThat(lines).anyMatch(l -> l.startsWith("census process ") && l.endsWith(" sleep 600"));
+    }
+
+    @Test
+    void closed_identity_aSystemUnitRunAsAetherReadsRedUnitUser() throws Exception {
+        sh("printf '[Service]\\nUser=aether\\nExecStart=/bin/true\\n' > /etc/systemd/system/v1plant.service");
+        var lines = closed();
+
+        assertThat(lines).hasSize(2);
+        assertThat(lines.get(1)).startsWith("identity RED unit user").contains("/etc/systemd/system/v1plant.service");
+    }
+
+    @Test
+    void closed_identity_aLiveContainerWithoutADispositionReadsRed_aKeptOneReadsClosed() throws Exception {
+        stubDocker("running");
+
+        assertThat(closed()).containsExactly("marker closed", "identity RED container web restart=no state=running: no kept disposition");
+
+        sh("printf 'container web kept standing-service\\n' > /etc/temper/standing");
+
+        assertThat(closed()).isEqualTo(CLOSED_CLOSED);
+    }
+
+    // ---- census arms: presence, never a verdict (each leaves the gate lines closed) --------------------------------------------
+
+    @Test
+    void census_aBackgroundSleepOfTheUidIsListed_andNoGateLineMoves() throws Exception {
+        sh(uidSleep("sleep 600") + " >/dev/null 2>&1 </dev/null & sleep 0.3");
+        var lines = read("drain");
+
+        assertThat(gate(lines)).isEqualTo(DRAIN_CLOSED);
+        assertThat(lines).anyMatch(l -> l.startsWith("census process ") && l.endsWith(" sleep 600"));
+    }
+
+    @Test
+    void census_aUserUnitIsListedWithItsFragmentPath() throws Exception {
+        sh("mkdir -p /run/user/" + uid + "; mv /usr/bin/systemctl /usr/bin/systemctl.real; cat > /usr/bin/systemctl <<'EOS'\n"
+           + "#!/bin/sh\ncase \"$*\" in\n *list-units*) echo 'temper-lq-probe.service loaded active running probe' ;;\n"
+           + " *FragmentPath*) echo /run/user/" + uid + "/systemd/transient/temper-lq-probe.service ;;\nesac\nEOS\nchmod 755 /usr/bin/systemctl");
+        var lines = read("drain");
+
+        assertThat(gate(lines)).isEqualTo(DRAIN_CLOSED);
+        assertThat(lines).contains("census unit temper-lq-probe.service /run/user/" + uid + "/systemd/transient/temper-lq-probe.service");
+    }
+
+    @Test
+    void census_anExitedContainerIsListed_andNoGateLineMoves() throws Exception {
+        stubDocker("exited");
+        var lines = read("drain");
+
+        assertThat(gate(lines)).isEqualTo(DRAIN_CLOSED);
+        assertThat(lines).contains("census container abc123 img k=v");
+    }
+
+    @Test
+    void census_aZombieOfTheUidReadsCensusUnreadable_andNoGateLineMoves() throws Exception {
+        sh(uidSleep("bash -c '(sleep 1 & exec sleep 600)'") + " >/dev/null 2>&1 </dev/null & sleep 3");
+        var lines = read("drain");
+
+        assertThat(gate(lines)).isEqualTo(DRAIN_CLOSED);
+        assertThat(lines).anyMatch(l -> Pattern.matches("census-unreadable [0-9]+", l));
+    }
+
+    // ---- the reader's own contract -------------------------------------------------------------------------------------------
+
+    @Test
+    void reader_asAnotherUserIsRefusedWithRc4_andPrintsNoVerdict() throws Exception {
+        var r = box.sh("runuser -u nobody -- " + READER + " drain");
+
+        assertThat(r.rc()).isEqualTo(4);
+        assertThat(r.stdout()).isEmpty();
+    }
+
+    @Test
+    void reader_withoutAValidModeIsAUsageError() throws Exception {
+        assertThat(box.sh(READER).rc()).isEqualTo(2);
+        assertThat(box.sh(READER + " both").rc()).isEqualTo(2);
+    }
+
+    @Test
+    void reader_writesNothing_neitherModeChangesTheHomeOrTheMarker() throws Exception {
+        var snap = "find " + HOME + " /etc/temper /var/lib/systemd -printf '%p %m %u:%g %s %T@\\n' 2>/dev/null | sort | md5sum";
+        var before = box.sh(snap).stdout();
+
+        read("drain");
+        read("closed");
+
+        assertThat(box.sh(snap).stdout()).isEqualTo(before);
+    }
+
+    /// A docker on the box's PATH and its socket: `ps -aq` one id, `inspect` the line the real format prints, `ps -a` the census row.
+    private void stubDocker(String state) throws Exception {
+        sh("cat > /usr/bin/docker <<'EOS'\n#!/bin/sh\ncase \"$*\" in\n *\"ps -aq\"*) echo abc123 ;;\n"
+           + " *inspect*) echo \"container /web user=image restart=no state=" + state + " image=img\" ;;\n"
+           + " *\"ps -a --no-trunc\"*) echo 'abc123 img k=v' ;;\nesac\nEOS\n"
+           + "chmod 755 /usr/bin/docker; python3 -c \"import socket; s=socket.socket(socket.AF_UNIX); s.bind('/var/run/docker.sock')\"");
+    }
+}
