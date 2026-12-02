@@ -44,6 +44,8 @@ class V1ClosedReaderTest {
         box = V1Box.start();
         uid = Integer.toString(box.uidBase);
         box.sh("mkdir -p " + HERE + " && chmod 755 " + HERE);
+        // C-L2's owner cost, as the close's own arms do: root's and the admin groups' (ALL) runas narrowed to root, else `sudo -l -U` reaches aether
+        box.sh("sed -i -E '/^(root|%sudo|%admin)[[:space:]]/ s/=\\(ALL(:ALL)?\\)/=(root:ALL)/' /etc/sudoers");
         box.put(BbFixtures.OPS_BB.resolve("v1-closed.sh"), READER, "755");
         box.put(BbFixtures.OPS_BB.resolve("identity-read.sh"), HERE + "/identity-read.sh", "755");
         box.put(BbFixtures.OPS_BB.resolve("identity-check.py"), HERE + "/identity-check.py", "644");
