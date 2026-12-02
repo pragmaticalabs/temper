@@ -36,6 +36,7 @@ class RefusalIsRecordTest {
                                                                          org.pragmatica.lang.Option.none(), 1, false, List.of());
         var failure = Spec.parse(raw, 64 * Raw.GIB).fold(cause -> cause, spec -> null);
 
-        assertThat(failure).isInstanceOf(SpecError.Malformed.class);
+        assertThat(failure).isNotInstanceOf(SpecError.Refused.class);
+        assertThat(failure.stream().toList()).isNotEmpty().allMatch(SpecError.Malformed.class::isInstance);
     }
 }

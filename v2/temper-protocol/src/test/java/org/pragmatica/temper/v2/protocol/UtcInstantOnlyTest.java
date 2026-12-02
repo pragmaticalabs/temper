@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// instant `^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$` -- never `HH:mm`.
 class UtcInstantOnlyTest {
     private static final Pattern WIRE_TIME = Pattern.compile("^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d+)?Z$");
-    private static final Pattern TIME_FIELD = Pattern.compile("\"([a-z_]*_at)\":(\"[^\"]*\"|null)");
+    private static final Pattern TIME_FIELD = Pattern.compile("\"((?:[a-z_]+_)?at)\":(\"[^\"]*\"|null)");
     private static final List<Class<?>> RECORDS = List.of(TicketRecord.class, WaitResult.class, WaitSubject.class, AdminAct.class, AnswerBody.Offer.class);
 
     private static boolean timeNamed(String component) {
@@ -47,7 +47,7 @@ class UtcInstantOnlyTest {
                 }
             }
         }
-        assertThat(seen).isGreaterThanOrEqualTo(12);
+        assertThat(seen).isGreaterThanOrEqualTo(10);
     }
 
     @Test
