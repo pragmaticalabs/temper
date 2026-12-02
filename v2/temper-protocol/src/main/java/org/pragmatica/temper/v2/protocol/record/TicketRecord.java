@@ -1,0 +1,141 @@
+package org.pragmatica.temper.v2.protocol.record;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Verify;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
+import org.pragmatica.temper.v2.protocol.spec.SpecError;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+
+import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.some;
+
+/// The sealed, write-once outcome of a ticket (VR1, §2 term 14): the design's `Record`, named `TicketRecord` here so it does
+/// not shadow `java.lang.Record`. It holds the facts the verdict is a function of; the verdict itself is never stored in it
+/// (§2 term 15). Every time is a `UtcInstant`; `submittedAt` is the controller's, `startedAt` and `endedAt` the agent's (the
+/// unit's start and `ExecMainExitTimestamp`), `ingestedAt` the controller's.
+///
+/// `rc` is the build's own return code, a component of its own because a unit that was stopped still has one, or none
+/// (design §15 FI52: `stopped(SIGKILL)` with `rc` absent or 0); `exit = exited(n)` and `rc` must agree, so the factory
+/// refuses a record where they do not.
+public record TicketRecord(TicketId id,
+                           Option<Spec> spec,
+                           String host,
+                           long epoch,
+                           String agentVersion,
+                           UtcInstant submittedAt,
+                           Option<UtcInstant> startedAt,
+                           Option<UtcInstant> endedAt,
+                           Option<UtcInstant> ingestedAt,
+                           Option<Long> diskFreeEnd,
+                           Exit exit,
+                           Option<Integer> rc,
+                           boolean cancelRequested,
+                           WindowKills window,
+                           WindowDeltas deltas,
+                           Counts counts,
+                           ManifestResult manifest,
+                           Summary summary,
+                           Option<MutateBlock> mutate) {
+    private static final Fn1<Cause, Exit> EXIT_AND_RC_DISAGREE = Causes.forOneValue("The exit and the build's return code disagree: %s");
+
+    public static Result<TicketRecord> ticketRecord(TicketId id,
+                                                    Option<Spec> spec,
+                                                    String host,
+                                                    long epoch,
+                                                    String agentVersion,
+                                                    UtcInstant submittedAt,
+                                                    Option<UtcInstant> startedAt,
+                                                    Option<UtcInstant> endedAt,
+                                                    Option<UtcInstant> ingestedAt,
+                                                    Option<Long> diskFreeEnd,
+                                                    Exit exit,
+                                                    Option<Integer> rc,
+                                                    boolean cancelRequested,
+                                                    WindowKills window,
+                                                    WindowDeltas deltas,
+                                                    Counts counts,
+                                                    ManifestResult manifest,
+                                                    Summary summary,
+                                                    Option<MutateBlock> mutate) {
+        return Verify.ensure(exit,
+                             Verify.Is::notNull,
+                             EXIT_AND_RC_DISAGREE)
+                     .filter(EXIT_AND_RC_DISAGREE, candidate -> agrees(candidate, rc))
+                     .map(agreed -> new TicketRecord(id,
+                                                     spec,
+                                                     host,
+                                                     epoch,
+                                                     agentVersion,
+                                                     submittedAt,
+                                                     startedAt,
+                                                     endedAt,
+                                                     ingestedAt,
+                                                     diskFreeEnd,
+                                                     agreed,
+                                                     rc,
+                                                     cancelRequested,
+                                                     window,
+                                                     deltas,
+                                                     counts,
+                                                     manifest,
+                                                     summary,
+                                                     mutate));
+    }
+
+    /// A submit that VR4 refused is a record like any other (VR7: every exit seals): `exit = refused(reason)`, no spec, no
+    /// times but `submittedAt`, nothing ran.
+    public static TicketRecord refused(TicketId id, SpecError.Refused refusal, String agentVersion, UtcInstant submittedAt) {
+        return new TicketRecord(id,
+                                none(),
+                                "",
+                                0,
+                                agentVersion,
+                                submittedAt,
+                                none(),
+                                none(),
+                                none(),
+                                none(),
+                                Exit.Refused.refused(refusal.reason()),
+                                none(),
+                                false,
+                                WindowKills.NONE,
+                                WindowDeltas.quiet(),
+                                Counts.none(),
+                                ManifestResult.unspecified(),
+                                Summary.empty(),
+                                none());
+    }
+
+    public boolean exitedZero() {
+        return exit.exitedZero();
+    }
+
+    public boolean rcIsZero() {
+        return rc.map(code -> code == 0)
+                 .or(false);
+    }
+
+    public boolean rcIsNonZero() {
+        return rc.map(code -> code != 0)
+                 .or(false);
+    }
+
+    private static boolean agrees(Exit exit, Option<Integer> rc) {
+        return switch (exit) {
+            case Exit.Exited exited -> rc.equals(some(exited.rc()));
+            case Exit.Oom _, Exit.Timeout _, Exit.Stopped _, Exit.Refused _, Exit.Lost _ -> true;
+        };
+    }
+
+    /// The refusal reason of this record's exit, when it was refused.
+    public Option<RefusalReason> refusal() {
+        return exit instanceof Exit.Refused refused
+               ? some(refused.reason())
+               : none();
+    }
+}
