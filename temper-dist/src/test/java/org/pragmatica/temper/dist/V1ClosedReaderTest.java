@@ -321,6 +321,7 @@ class V1ClosedReaderTest {
 
         assertThat(gate(lines)).containsExactly("marker closed", "identity RED processes with uid " + uid + ": 1");
         assertThat(lines).anyMatch(l -> l.startsWith("census process ") && l.endsWith(" sleep 600"));
+        assertThat(lines).noneMatch(l -> l.contains("sleep 3600"));
     }
 
     @Test
@@ -352,6 +353,18 @@ class V1ClosedReaderTest {
 
         assertThat(gate(lines)).isEqualTo(DRAIN_CLOSED);
         assertThat(lines).anyMatch(l -> l.startsWith("census process ") && l.endsWith(" sleep 600"));
+        assertThat(lines).as("a process of another uid is never listed (the box's own root sleep)").noneMatch(l -> l.contains("sleep 3600"));
+    }
+
+    /// The reader's own ancestry is not listed: run with a real uid of aether and an effective uid 0 (`bash -p` keeps it), the way a
+    /// root close under an `aether` shell would; the census must not name the reader or its shell, though both carry the uid.
+    @Test
+    void census_theReadersOwnAncestryChainIsNotListed() throws Exception {
+        var r = box.sh("setpriv --ruid=" + uid + " --euid=0 --clear-groups bash -p -c '" + READER + " drain'");
+
+        assertThat(r.rc()).as(r.stderr()).isZero();
+        assertThat(gate(r.stdout().lines().toList())).isEqualTo(DRAIN_CLOSED);
+        assertThat(r.stdout().lines()).noneMatch(l -> l.startsWith("census") && (l.contains("v1-closed.sh") || l.contains("bash -p")));
     }
 
     @Test
