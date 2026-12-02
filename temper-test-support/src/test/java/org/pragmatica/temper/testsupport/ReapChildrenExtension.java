@@ -47,7 +47,28 @@ public final class ReapChildrenExtension implements BeforeAllCallback, AfterAllC
         return thread;
     });
 
-    private record Began(Set<Long> before, ScheduledFuture<?> deadline) {}
+    /// `ended` is guarded by the `Began` itself: the watchdog runs its reap holding that lock, so the test's end waits for a running
+    /// watchdog (`FutureTask.cancel` cannot: it returns true while the task still runs) and a watchdog that has not begun never begins.
+    private static final class Began {
+        final Set<Long> before;
+        ScheduledFuture<?> deadline;
+        private boolean ended;
+
+        Began(Set<Long> before) {
+            this.before = before;
+        }
+
+        synchronized void fire(String where, long bound) {
+            if (!ended) {
+                report("bound of " + bound + " s exceeded by " + where, ChildReaper.reap(before));
+            }
+        }
+
+        synchronized void end() {
+            ended = true;
+            deadline.cancel(false);
+        }
+    }
 
     @Override
     public void beforeAll(ExtensionContext context) {
@@ -64,29 +85,24 @@ public final class ReapChildrenExtension implements BeforeAllCallback, AfterAllC
 
     @Override
     public void beforeEach(ExtensionContext context) {
-        var before = ChildReaper.alive();
+        var began = new Began(ChildReaper.alive());
         var bound = boundSeconds(context);
         var where = nameOf(context);
-        var deadline = WATCHDOG.schedule(() -> report("bound of " + bound + " s exceeded by " + where, ChildReaper.reap(before)), bound, TimeUnit.SECONDS);
 
-        context.getStore(NAMESPACE).put("test", new Began(before, deadline));
+        synchronized (began) {
+            began.deadline = WATCHDOG.schedule(() -> began.fire(where, bound), bound, TimeUnit.SECONDS);
+        }
+        context.getStore(NAMESPACE).put("test", began);
     }
 
     @Override
     public void afterEach(ExtensionContext context) {
         var began = context.getStore(NAMESPACE).get("test", Began.class);
 
-        if (began != null && !began.deadline().cancel(false)) {
-            // the watchdog is running or done: wait it out, or its reap rounds would go on into the next test and kill ITS children
-            try {
-                began.deadline().get();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            } catch (Exception ignored) {
-                // the watchdog's own failure is not the test's
-            }
+        if (began != null) {
+            began.end();
         }
-        report(nameOf(context), ChildReaper.reap(began == null ? Set.of() : began.before()));
+        report(nameOf(context), ChildReaper.reap(began == null ? Set.of() : began.before));
     }
 
     private static String nameOf(ExtensionContext context) {
