@@ -76,8 +76,15 @@ public final class ReapChildrenExtension implements BeforeAllCallback, AfterAllC
     public void afterEach(ExtensionContext context) {
         var began = context.getStore(NAMESPACE).get("test", Began.class);
 
-        if (began != null) {
-            began.deadline().cancel(false);
+        if (began != null && !began.deadline().cancel(false)) {
+            // the watchdog is running or done: wait it out, or its reap rounds would go on into the next test and kill ITS children
+            try {
+                began.deadline().get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception ignored) {
+                // the watchdog's own failure is not the test's
+            }
         }
         report(nameOf(context), ChildReaper.reap(began == null ? Set.of() : began.before()));
     }
