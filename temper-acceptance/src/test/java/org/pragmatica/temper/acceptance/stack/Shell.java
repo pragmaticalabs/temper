@@ -1,5 +1,6 @@
 package org.pragmatica.temper.acceptance.stack;
 
+import org.pragmatica.temper.testsupport.ChildReaper;
 import org.pragmatica.temper.testsupport.HermeticProcess;
 
 import java.io.IOException;
@@ -22,7 +23,7 @@ public final class Shell {
             bytes = in.readAllBytes();
         }
         if (!process.waitFor(seconds, TimeUnit.SECONDS)) {
-            process.destroyForcibly();
+            ChildReaper.destroyTree(process);
             throw new AssertionError(String.join(" ", argv) + " timed out");
         }
         return new Run(process.exitValue(), new String(bytes, StandardCharsets.UTF_8).strip());

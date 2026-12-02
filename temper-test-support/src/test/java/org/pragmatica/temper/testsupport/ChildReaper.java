@@ -8,7 +8,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 
 /// The enforcer of "a test's child processes are gone when the test ends", on every exit path. A test's own cleanup can miss
@@ -16,6 +18,16 @@ import java.util.concurrent.TimeUnit;
 /// failing first). `reap` runs after the test and kills what is left of this JVM's children: its live descendants, and on
 /// Linux every process whose environment carries `HermeticProcess.OWNER` (an orphan is no descendant any more, but the mark
 /// survives the re-parenting). Descendants are killed with the root, repeatedly, so a shell that forks while it dies is caught.
+///
+/// **Platform limit (macOS).** The mark is read from `/proc/<pid>/environ`, which only Linux has. Elsewhere `reap` sees live
+/// descendants only: a child whose parent died first (re-parented to init) is invisible and survives. The tests that depend on
+/// finding such an orphan are named `..._onLinux` and skip elsewhere. Children are not put in a process group of their own
+/// (Java cannot `setpgid`; a `setsid`/`perl` wrapper in front of every child would change the argv the tests assert on), and
+/// every temper build runs on a Linux host, so the limit is stated, not engineered away.
+///
+/// **Scope.** `reap(keep)` spares the pids in `keep`: the extension passes the processes that already existed when the test (or
+/// class) began, so a class-scoped fixture started in `@BeforeAll` survives the tests of its class and goes at `afterAll`.
+/// Pids are not reused within a test in practice; a reused pid of a spared process would be spared too (harmless).
 public final class ChildReaper {
     private static final int ROUNDS = 10;
     private static final long GONE_SECONDS = 10;
@@ -25,10 +37,15 @@ public final class ChildReaper {
 
     /// Kills every process this JVM's tests left behind; returns one line per process killed (pid and command line), empty when none.
     public static List<String> reap() {
+        return reap(Set.of());
+    }
+
+    /// As [#reap()], sparing the processes whose pids are in `keep` (those that existed before the test or class began).
+    public static List<String> reap(Set<Long> keep) {
         var killed = new LinkedHashMap<Long, String>();
 
         for (var round = 0; round < ROUNDS; round++) {
-            var victims = victims();
+            var victims = victims().stream().filter(handle -> !keep.contains(handle.pid())).toList();
 
             if (victims.isEmpty()) {
                 break;
@@ -38,6 +55,32 @@ public final class ChildReaper {
         }
 
         return new ArrayList<>(killed.entrySet().stream().map(Map.Entry::getValue).toList());
+    }
+
+    /// The pids of everything `reap` would kill now: the baseline a test or class begins with.
+    public static Set<Long> alive() {
+        return victims().stream().map(ProcessHandle::pid).collect(Collectors.toUnmodifiableSet());
+    }
+
+    /// Kills `process` and everything below it, descendants first-listed so none is lost when the root dies: a bare `destroy` of
+    /// `flock … sh -c '<loop>'` kills the `flock` and leaves the `sh` re-parented to init (the 7-day orphans of #114). A holder
+    /// or stand-in started by a test is torn down with this, never with `destroy` / `destroyForcibly` alone.
+    public static void destroyTree(Process process) {
+        destroyTree(process.toHandle());
+    }
+
+    public static void destroyTree(ProcessHandle root) {
+        var below = root.descendants().toList();
+
+        below.forEach(ProcessHandle::destroyForcibly);
+        root.destroyForcibly();
+        below.forEach(handle -> {
+            try {
+                handle.onExit().get(GONE_SECONDS, TimeUnit.SECONDS);
+            } catch (Exception ignored) {
+                // gone or unkillable: the reaper after the test lists it
+            }
+        });
     }
 
     /// Live processes that are descendants of this JVM or marked as its tests' children, this JVM excluded.

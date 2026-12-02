@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import org.pragmatica.temper.testsupport.ChildReaper;
 import org.pragmatica.temper.testsupport.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -89,11 +90,9 @@ final class BbFixtures {
 
     /// As [#process(List, Map)], but the child sees only `env` and the defaults: the host's PATH, HOME and the rest are cleared.
     static ProcessBuilder processClean(List<String> command, Map<String, String> env) {
-        var builder = HermeticProcess.builder(command);
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
 
-        builder.environment().clear();
         builder.environment().putAll(isolated(env));
-        builder.environment().put(HermeticProcess.OWNER_VARIABLE, HermeticProcess.OWNER);
 
         return builder;
     }
@@ -225,25 +224,13 @@ final class BbFixtures {
         return pids;
     }
 
-    /// Kills `process` and everything below it, descendants first-listed so none is lost when the root dies: a bare `destroy` of
-    /// `flock … sh -c '<loop>'` kills the `flock` and leaves the `sh` re-parented to init (the 7-day orphans of #114). A holder
-    /// or stand-in started by a test is torn down with this, never with `destroy` / `destroyForcibly` alone.
+    /// Kills `process` and everything below it (see [ChildReaper#destroyTree(Process)]).
     static void destroyTree(Process process) {
-        destroyTree(process.toHandle());
+        ChildReaper.destroyTree(process);
     }
 
     static void destroyTree(ProcessHandle root) {
-        var below = root.descendants().toList();
-
-        below.forEach(ProcessHandle::destroyForcibly);
-        root.destroyForcibly();
-        below.forEach(handle -> {
-            try {
-                handle.onExit().get(10, TimeUnit.SECONDS);
-            } catch (Exception ignored) {
-            // gone or unkillable: the reaper after the test lists it
-            }
-        });
+        ChildReaper.destroyTree(root);
     }
 
     static void kill(List<Long> pids) {

@@ -56,6 +56,8 @@ public final class LocalSsh implements ProcessRunner {
     /// The host goes dark: every `run` session is killed and every ssh to the host fails until [#restore].
     public void blackhole() {
         blackholed = true;
+        // root-only on purpose: a dropped ssh connection is the event under test. The sessions are descendants of the test JVM,
+        // so ReapChildrenExtension reaps what they leave.
         sessions.forEach(Spawned::kill);
     }
 

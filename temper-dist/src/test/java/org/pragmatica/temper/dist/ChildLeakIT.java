@@ -1,16 +1,25 @@
 package org.pragmatica.temper.dist;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
+import org.junit.platform.launcher.core.LauncherFactory;
+import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
+import org.junit.platform.engine.discovery.DiscoverySelectors;
+import org.pragmatica.temper.testsupport.ChildBound;
 import org.pragmatica.temper.testsupport.ChildReaper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -20,7 +29,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /// Test child processes never outlive their test (the bigboy incident of #114: 12 orphan `sh` loops, up to 7 days, from
 /// BbCoGcIT's holder, whose test destroyed the `flock` and not the `sh` below it). Three layers, each pinned here:
 /// `BbFixtures.destroyTree` (the teardown a test calls), `ChildReaper` / `ReapChildrenExtension` (what is left after the
-/// test, on every exit path), and a bound inside every shell wait loop of the tests (the last resort when both are bypassed).
+/// test, on every exit path), and the per-test bound of the same extension (what ends a child that never ends).
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class ChildLeakIT {
     private static final String HOLDER_LOOP = "touch %s; n=0; while [ ! -e %s ] && [ $n -lt 3000 ]; do sleep 0.1; n=$((n + 1)); done";
@@ -54,7 +63,7 @@ class ChildLeakIT {
     /// next tests' "gone" mean something: the instrument sees an orphan. The orphan is reaped here so the control leaks nothing.
     @Test
     @Order(1)
-    void control_destroyingOnlyTheFlock_leavesTheLoopRunning(@TempDir Path dir) throws Exception {
+    void control_destroyingOnlyTheFlock_leavesTheLoopRunning_onLinux(@TempDir Path dir) throws Exception {
         assumeTrue(BbFixtures.linux(), "flock and /proc");
         var holder = holder(dir);
         var pids = pidsOf(holder);
@@ -116,7 +125,7 @@ class ChildLeakIT {
     /// JVM any more), and `reap` still kills it through the mark in its environment. Mutation: reap descendants only -> red.
     @Test
     @Order(4)
-    void theReaper_findsAnOrphanReparentedToInit(@TempDir Path dir) throws Exception {
+    void theReaper_findsAnOrphanReparentedToInit_onLinux(@TempDir Path dir) throws Exception {
         assumeTrue(BbFixtures.linux(), "flock and /proc");
         var holder = holder(dir);
         var loop = holder.descendants().map(ProcessHandle::pid).toList();
@@ -134,7 +143,7 @@ class ChildLeakIT {
     /// Leaves a marked orphan behind on purpose, for the next test to find gone: the extension runs after every test.
     @Test
     @Order(5)
-    void leavesAnOrphanBehind_forTheExtensionToReap(@TempDir Path dir) throws Exception {
+    void leavesAnOrphanBehind_forTheExtensionToReap_onLinux(@TempDir Path dir) throws Exception {
         assumeTrue(BbFixtures.linux(), "flock and /proc");
         var holder = holder(dir);
 
@@ -147,35 +156,85 @@ class ChildLeakIT {
     /// Mutation: drop `ReapChildrenExtension` from the service file (or the autodetection property) -> the orphan lives -> red.
     @Test
     @Order(6)
-    void theExtension_reapedWhatTheLastTestLeft() {
+    void theExtension_reapedWhatTheLastTestLeft_onLinux() {
         assumeTrue(BbFixtures.linux(), "flock and /proc");
         assertThat(leakedForTheNextTest).as("test 5 ran first").isPositive();
         assertThat(ProcessHandle.of(leakedForTheNextTest).filter(ProcessHandle::isAlive)).as("reaped after the test that leaked it").isEmpty();
     }
 
-    /// The last resort: a wait loop of a shell stand-in ends by itself. Every `do sleep` loop in the tests' shell text names a
-    /// counter bound (`-lt N` / `-ge N`) in its condition. Mutation: delete the bound from one loop -> red, naming the file.
-    @Test
+    /// The harness, not the test's text, ends a child that never ends: a shell loop whose condition no scan of the source can
+    /// judge (`while true`, `while :`, `until false`, an OR-ed bound that is no bound) runs under a test that waits for it with no
+    /// timeout of its own. The per-test bound of `ReapChildrenExtension` (`@ChildBound`, 4 s here) kills it, which also frees the
+    /// `waitFor`. Mutation: drop the watchdog (`WATCHDOG.schedule` in `beforeEach`) -> `waitFor` never returns -> the `@Timeout` fires -> red.
+    @ParameterizedTest
+    @ValueSource(strings = {"while true; do sleep 1; done",
+                            "while :; do sleep 1; done",
+                            "until false; do sleep 1; done",
+                            "n=0; while [ ! -e /nonexistent ] || [ $n -lt 3 ]; do n=$((n + 1)); sleep 1; done"})
     @Order(7)
-    void everyShellWaitLoopInTheTests_isBounded() throws IOException {
-        var loop = java.util.regex.Pattern.compile("(?:\\b|(?<=\\\\n))(while|until)\\s+(?=[\\[:{!]|true)((?:(?!\\bdo\\b).){0,400}?)\\bdo\\s+sleep\\s+[0-9.]+", java.util.regex.Pattern.DOTALL);
-        var unbounded = new java.util.ArrayList<String>();
+    @ChildBound(seconds = 4)
+    @Timeout(40)
+    void aChildThatNeverEnds_isKilledAtThePerTestBound(String loop) throws Exception {
+        var began = System.nanoTime();
+        var child = BbFixtures.process("sh", "-c", loop).start();
+        var exit = child.waitFor();
+        var seconds = (System.nanoTime() - began) / 1_000_000_000.0;
 
-        try (var files = Files.walk(Path.of("src/test/java"))) {
-            for (var file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
-                var text = Files.readString(file);
-                var matcher = loop.matcher(text);
+        assertThat(exit).as("killed, not ended by itself").isNotZero();
+        assertThat(seconds).as("killed at the bound (4 s), not before and not much after").isBetween(3.5, 20.0);
+        for (var i = 0; i < 100 && !ChildReaper.alive().isEmpty(); i++) {
+            Thread.sleep(50);
+        }
+        assertThat(ChildReaper.alive()).as("the loop's own children (sleep) went with it").isEmpty();
+    }
 
-                while (matcher.find()) {
-                    var condition = matcher.group(2);
+    /// Class scope: a process a class's fixture starts in `@BeforeAll` survives the tests of its class (the first fixture test
+    /// asserts it, after the per-test reap of the test before) and is killed after the class's `@AfterAll`. The fixture class runs
+    /// through the Launcher inside this test, with the extension autodetected as in any class. Mutation: drop `afterAll`'s reap
+    /// from `ReapChildrenExtension` -> the holder outlives its class -> red.
+    @Test
+    @Order(8)
+    void aClassScopedProcess_survivesItsTests_andIsReapedWithItsClass() {
+        System.setProperty(ClassScopedFixture.ENABLED, "yes");
+        var listener = new SummaryGeneratingListener();
 
-                    if (!condition.contains("-lt") && !condition.contains("-ge")) {
-                        unbounded.add(file.getFileName() + ":" + (1 + text.substring(0, matcher.start()).chars().filter(c -> c == '\n').count()) + " " + matcher.group().replace('\n', ' '));
-                    }
-                }
-            }
+        try {
+            LauncherFactory.create().execute(LauncherDiscoveryRequestBuilder.request()
+                                                                            .selectors(DiscoverySelectors.selectClass(ClassScopedFixture.class))
+                                                                            .configurationParameter("junit.jupiter.extensions.autodetection.enabled", "true")
+                                                                            .build(), listener);
+        } finally {
+            System.clearProperty(ClassScopedFixture.ENABLED);
+        }
+        var summary = listener.getSummary();
+
+        assertThat(summary.getTestsSucceededCount()).as("both fixture tests ran and passed: " + summary.getFailures()).isEqualTo(2);
+        assertThat(ClassScopedFixture.holder).as("control: the fixture started its holder").isNotNull();
+        assertThat(ClassScopedFixture.holder.isAlive()).as("the holder is gone once its class is").isFalse();
+    }
+
+    /// Run by the test above, never by the build (the property gates it).
+    @EnabledIfSystemProperty(named = ClassScopedFixture.ENABLED, matches = "yes")
+    @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+    public static class ClassScopedFixture {
+        static final String ENABLED = "temper.childLeak.fixture";
+        static volatile Process holder;
+
+        @BeforeAll
+        static void start() throws Exception {
+            holder = BbFixtures.process("sleep", "600").start();
         }
 
-        assertThat(unbounded).as("shell wait loops without a counter bound").isEmpty();
+        @Test
+        @Order(1)
+        void first() {
+            assertThat(holder.isAlive()).isTrue();
+        }
+
+        @Test
+        @Order(2)
+        void secondStillSeesTheHolder() {
+            assertThat(holder.isAlive()).as("the per-test reap after test 1 spared the class-scoped holder").isTrue();
+        }
     }
 }

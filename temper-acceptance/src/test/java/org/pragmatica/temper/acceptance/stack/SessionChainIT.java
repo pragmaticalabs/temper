@@ -19,6 +19,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
+import org.pragmatica.temper.testsupport.ChildReaper;
 import org.pragmatica.temper.testsupport.HermeticProcess;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
@@ -115,11 +116,11 @@ class SessionChainIT {
     @AfterEach
     void tearDown() {
         if (standIn != null) {
-            standIn.destroyForcibly();
+            ChildReaper.destroyTree(standIn);
         }
 
         waiters(ticket).forEach(handle -> {
-            handle.destroyForcibly();
+            ChildReaper.destroyTree(handle);
             handle.onExit()
                   .orTimeout(10, TimeUnit.SECONDS)
                   .exceptionally(_ -> null)
@@ -158,6 +159,8 @@ class SessionChainIT {
         assertThat(ticketLine()).contains(" | SESSION-ALIVE | ");
         var receipt = controllerReceipt();
 
+        // root-only on purpose: the root's death is the event under test (the session dies). What it leaves below is reaped by
+        // tearDown's destroyTree where the stand-in is still a parent, and by ReapChildrenExtension (the mark, on Linux) otherwise.
         standIn.destroyForcibly();
         assertThat(standIn.waitFor(10, TimeUnit.SECONDS)).isTrue();
         Thread.sleep(1500);
@@ -211,9 +214,8 @@ class SessionChainIT {
                 Files.writeString(dir.resolve("max-reactors"), "64\n").toString());
         env.put("BB_PORT_GROUP", "0");
         env.put("BB_MAX_REACTORS", "0");
-        var builder = HermeticProcess.builder(claude.toString(), "-c", script);
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(claude.toString(), "-c", script));
 
-        builder.environment().clear();
         builder.environment().putAll(env);
         builder.directory(dir.toFile());
         builder.redirectOutput(ProcessBuilder.Redirect.DISCARD);
@@ -230,11 +232,10 @@ class SessionChainIT {
 
     /// `temper-mac post` as launchd runs it: the real `ps`, the MAC token, the controller's URL.
     private void post() throws Exception {
-        var builder = HermeticProcess.builder("/bin/bash",
-                                              OPS.resolve("mac/temper-mac").toString(),
-                                              "post");
+        var builder = HermeticProcess.cleared(HermeticProcess.builder("/bin/bash",
+                                                                      OPS.resolve("mac/temper-mac").toString(),
+                                                                      "post"));
 
-        builder.environment().clear();
         builder.environment()
                .putAll(Map.of("PATH",
                               "/usr/bin:/bin",

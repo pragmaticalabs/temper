@@ -1,5 +1,6 @@
 package org.pragmatica.temper.acceptance.stack;
 
+import org.pragmatica.temper.testsupport.ChildReaper;
 import org.pragmatica.temper.testsupport.HermeticProcess;
 
 import java.io.IOException;
@@ -197,7 +198,7 @@ public record HostSettings(String name, String address, String user, Path key, P
         stdin.onPresent(file -> builder.redirectInput(file.toFile()));
         var process = builder.start();
         if (!process.waitFor(5, TimeUnit.MINUTES)) {
-            process.destroyForcibly();
+            ChildReaper.destroyTree(process);
             return -1;
         }
         return process.exitValue();

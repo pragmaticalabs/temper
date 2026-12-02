@@ -141,6 +141,15 @@ public final class HermeticProcess {
         return builder;
     }
 
+    /// The builder with its environment emptied (the child sees only what the caller adds next) and the owner mark kept:
+    /// `builder.environment().clear()` alone drops the mark, and `ChildReaper` could not find that child once orphaned.
+    public static ProcessBuilder cleared(ProcessBuilder builder) {
+        builder.environment().clear();
+        builder.environment().put(OWNER_VARIABLE, OWNER);
+
+        return builder;
+    }
+
     /// Removes the host's variable families (HOST_PREFIXES, HOST_NAMES) from a child's environment.
     public static void hermetic(Map<String, String> environment) {
         environment.keySet().removeIf(HermeticProcess::hostVariable);

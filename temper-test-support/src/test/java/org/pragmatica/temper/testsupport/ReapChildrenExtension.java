@@ -5,30 +5,95 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.extension.AfterAllCallback;
 import org.junit.jupiter.api.extension.AfterEachCallback;
+import org.junit.jupiter.api.extension.BeforeAllCallback;
+import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.extension.ExtensionContext.Namespace;
+import org.junit.platform.commons.support.AnnotationSupport;
 
 
-/// Runs `ChildReaper.reap` after every test and every test class, after the test's own `@AfterEach` / `@AfterAll`: what is
-/// left is a leak. Each leak is printed and appended to `target/leaked-children.log`, so a test that depends on the reaper
-/// shows up by name. A module enables it with the service file `META-INF/services/org.junit.jupiter.api.extension.Extension`
-/// and `junit.jupiter.extensions.autodetection.enabled=true`.
-public final class ReapChildrenExtension implements AfterEachCallback, AfterAllCallback {
+/// The enforcer of "a test's child processes do not outlive the test" (#178), run by the harness, not by the tests:
+///
+/// - **per-test bound**: a watchdog started before each test kills the children the test started once it has run
+///   [#BOUND_PROPERTY] seconds (default 900; `@ChildBound` overrides it per test or class). This is what ends a child that never ends
+///   (a `while true` shell loop under a test that waits for it); the kill also unblocks the test's own `waitFor`.
+/// - **after each test**, after its own `@AfterEach`: whatever the test started and left is killed, printed and appended to
+///   `target/leaked-children.log`, so a test that depends on the reaper shows up by name.
+/// - **after each class**, after its own `@AfterAll`: the same for what the class's fixtures started.
+///
+/// "Started by the test" means: not alive when the test (class) began, so a class-scoped fixture (`@BeforeAll`) survives the tests of
+/// its class. A module enables the extension with the service file `META-INF/services/org.junit.jupiter.api.extension.Extension` and
+/// `junit.jupiter.extensions.autodetection.enabled=true` in `junit-platform.properties`. The macOS limit of orphan detection is
+/// stated on [ChildReaper].
+public final class ReapChildrenExtension implements BeforeAllCallback, AfterAllCallback, BeforeEachCallback, AfterEachCallback {
+    /// The configuration parameter (`junit-platform.properties` or `-D`) holding the module's per-test bound in seconds.
+    public static final String BOUND_PROPERTY = "temper.test.childBoundSeconds";
+    static final long DEFAULT_BOUND_SECONDS = 900;
     static final Path LOG = Path.of("target", "leaked-children.log");
+
+    private static final Namespace NAMESPACE = Namespace.create(ReapChildrenExtension.class);
+    private static final ScheduledExecutorService WATCHDOG = Executors.newSingleThreadScheduledExecutor(task -> {
+        var thread = new Thread(task, "child-bound-watchdog");
+
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private record Began(Set<Long> before, ScheduledFuture<?> deadline) {}
+
+    @Override
+    public void beforeAll(ExtensionContext context) {
+        context.getStore(NAMESPACE).put("class", ChildReaper.alive());
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public void afterAll(ExtensionContext context) {
+        var before = (Set<Long>) context.getStore(NAMESPACE).get("class", Set.class);
+
+        report("class " + context.getRequiredTestClass().getName(), ChildReaper.reap(before == null ? Set.of() : before));
+    }
+
+    @Override
+    public void beforeEach(ExtensionContext context) {
+        var before = ChildReaper.alive();
+        var bound = boundSeconds(context);
+        var where = nameOf(context);
+        var deadline = WATCHDOG.schedule(() -> report("bound of " + bound + " s exceeded by " + where, ChildReaper.reap(before)), bound, TimeUnit.SECONDS);
+
+        context.getStore(NAMESPACE).put("test", new Began(before, deadline));
+    }
 
     @Override
     public void afterEach(ExtensionContext context) {
-        report(context.getDisplayName() + " of " + context.getRequiredTestClass().getName(), ChildReaper.reap());
+        var began = context.getStore(NAMESPACE).get("test", Began.class);
+
+        if (began != null) {
+            began.deadline().cancel(false);
+        }
+        report(nameOf(context), ChildReaper.reap(began == null ? Set.of() : began.before()));
     }
 
-    @Override
-    public void afterAll(ExtensionContext context) {
-        report("class " + context.getRequiredTestClass().getName(), ChildReaper.reap());
+    private static String nameOf(ExtensionContext context) {
+        return context.getDisplayName() + " of " + context.getRequiredTestClass().getName();
     }
 
-    private static void report(String where, List<String> leaked) {
+    static long boundSeconds(ExtensionContext context) {
+        return AnnotationSupport.findAnnotation(context.getElement(), ChildBound.class)
+                                .or(() -> AnnotationSupport.findAnnotation(context.getRequiredTestClass(), ChildBound.class))
+                                .map(ChildBound::seconds)
+                                .orElseGet(() -> context.getConfigurationParameter(BOUND_PROPERTY, Long::parseLong).orElse(DEFAULT_BOUND_SECONDS));
+    }
+
+    private static synchronized void report(String where, List<String> leaked) {
         if (leaked.isEmpty()) {
             return;
         }
