@@ -5,6 +5,8 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -59,19 +61,21 @@ class DriftReadFailureUnitTest {
         assertThat(fixture.read().isFailure()).isTrue();
     }
 
-    @Test
-    void aDockerInfoThatCannotBeStartedFailsTheRead(@TempDir Path dir) {
+    @ParameterizedTest
+    @ValueSource(strings = {DriftFixture.DOCKER_SECURITY, DriftFixture.DOCKER_ROOT})
+    void aDockerInfoThatCannotBeStartedFailsTheRead(String call, @TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.commands.unstartable(DriftFixture.DOCKER_INFO);
+        fixture.commands.unstartable(call);
         assertThat(fixture.read().isFailure()).isTrue();
     }
 
-    @Test
-    void aDockerInfoThatFailsToAnswerFailsTheRead(@TempDir Path dir) {
+    @ParameterizedTest
+    @ValueSource(strings = {DriftFixture.DOCKER_SECURITY, DriftFixture.DOCKER_ROOT})
+    void aDockerInfoThatFailsToAnswerFailsTheRead(String call, @TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.commands.on(DriftFixture.DOCKER_INFO, 1, "Cannot connect to the Docker daemon\n");
+        fixture.commands.on(call, 1, "Cannot connect to the Docker daemon\n");
         assertThat(fixture.read().isFailure()).isTrue();
     }
 

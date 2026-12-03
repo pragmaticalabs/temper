@@ -19,7 +19,7 @@ class RootlessDriftUnitTest {
     void aDaemonWithoutTheRootlessOptionIsDrift(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.commands.on(DriftFixture.DOCKER_INFO, 0, "[\"name=seccomp,profile=builtin\"] /var/lib/temper-docker\n");
+        fixture.commands.on(DriftFixture.DOCKER_SECURITY, 0, "[\"name=seccomp,profile=builtin\"]\n");
         assertThat(fixture.readOk().headroomZero()).isTrue();
     }
 
@@ -27,7 +27,7 @@ class RootlessDriftUnitTest {
     void aRootlessDaemonOnAnotherRootIsDrift(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.commands.on(DriftFixture.DOCKER_INFO, 0, "[\"name=rootless\"] /var/lib/docker\n");
+        fixture.commands.on(DriftFixture.DOCKER_ROOT, 0, "/var/lib/docker\n");
         assertThat(fixture.readOk().headroomZero()).isTrue();
     }
 
@@ -35,7 +35,7 @@ class RootlessDriftUnitTest {
     void aRootDirOnlySharingThePrefixIsDrift(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.commands.on(DriftFixture.DOCKER_INFO, 0, "[\"name=rootless\"] /var/lib/temper-docker-old\n");
+        fixture.commands.on(DriftFixture.DOCKER_ROOT, 0, "/var/lib/temper-docker-old\n");
         assertThat(fixture.readOk().headroomZero()).isTrue();
     }
 }

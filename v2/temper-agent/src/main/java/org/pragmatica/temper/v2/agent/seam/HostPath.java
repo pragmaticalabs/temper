@@ -94,6 +94,10 @@ public enum HostPath {
     public boolean program() {
         return program;
     }
+    /// Whether the entry is a text file read against a grammar of its own: not a directory listed, not a program run.
+    public boolean hasText() {
+        return !grammar.equals(Grammar.NO_TEXT);
+    }
     /// Whether the entry is per-process (`of`).
     public boolean perPid() {
         return text.contains("%d");
