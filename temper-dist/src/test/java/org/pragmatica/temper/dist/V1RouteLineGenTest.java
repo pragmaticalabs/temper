@@ -49,6 +49,16 @@ class V1RouteLineGenTest {
         assertThat(bad.stdout()).isEmpty();
     }
 
+    /// L-5: the generator takes exactly a verb and a host; `check cloudbb-10 close --deadman 5` is a usage error and prints no line.
+    @Test
+    void checkWithExtraArgumentsIsAUsageErrorAndEmitsNothing() throws Exception {
+        var r = gen(Map.of(), "check", "cloudbb-10", "close", "--deadman", "5");
+
+        assertThat(r.rc()).isEqualTo(2);
+        assertThat(r.stdout()).as("no line to paste").isEmpty();
+        assertThat(gen(Map.of(), "check", "cloudbb-10", "").rc()).as("an empty extra argument is still an extra argument").isEqualTo(2);
+    }
+
     @Test
     void checkLineStillGenerates() throws Exception {
         var r = gen(Map.of(), "check", "cloudbb-9");
