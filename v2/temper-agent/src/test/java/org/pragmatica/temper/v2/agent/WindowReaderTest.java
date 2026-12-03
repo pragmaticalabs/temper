@@ -212,6 +212,20 @@ class WindowReaderTest {
         assertThat(fixture.reader().baseline().isFailure()).isTrue();
     }
 
+    /// S2 fix list item 4: a `ControlGroup` is a path of names under the root (`HostPath.in`), never hand-parsed into a path.
+    @ParameterizedTest
+    @ValueSource(strings = {"/../../etc", "/../proc/self", "/a/../../etc", "//"})
+    void aControlGroupThatClimbsOutOfTheRootIsUnreadableNotRead(String controlGroup, @TempDir Path root) {
+        var fixture = WindowFixture.under(root)
+                                   .vmstat(10)
+                                   .root("user.slice", 4, 4)
+                                   .queueLocal(0)
+                                   .dockerClimbing(controlGroup);
+
+        assertThat(FakeHost.isUnreadable(fixture.reader().baseline())).as("baseline with ControlGroup " + controlGroup)
+                  .isTrue();
+    }
+
     @Test
     void aMissingVmstatFileFailsTheRead(@TempDir Path root) {
         var fixture = WindowFixture.under(root).root("user.slice", 4, 0).queueLocal(2).dockerQuiet();
