@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.adapter.TreeAdapters;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -13,30 +14,30 @@ class TreeAdaptersTest {
     @Test
     void onlyDirectoriesAreListedAndSorted(@TempDir Path root) {
         FakeHost.under(root)
-                .file("/sys/fs/cgroup/b.slice/memory.max", "1")
-                .file("/sys/fs/cgroup/a.slice/memory.max", "1")
-                .file("/sys/fs/cgroup/cgroup.procs", "");
+                .file(HostPath.CGROUP_MEMORY_MAX.in("b.slice"), "1")
+                .file(HostPath.CGROUP_MEMORY_MAX.in("a.slice"), "1")
+                .file(HostPath.CGROUP_ROOT.path() + "/cgroup.procs", "");
 
-        assertThat(TreeAdapters.rootedTree(root).children("/sys/fs/cgroup").unwrap()).containsExactly("a.slice", "b.slice");
+        assertThat(TreeAdapters.rootedTree(root).children(HostPath.CGROUP_ROOT.path()).unwrap()).containsExactly("a.slice", "b.slice");
     }
 
     @Test
     void aDirectoryWithoutChildrenListsNothing(@TempDir Path root) {
-        FakeHost.under(root).file("/sys/fs/cgroup/a.slice/memory.max", "1");
+        FakeHost.under(root).file(HostPath.CGROUP_MEMORY_MAX.in("a.slice"), "1");
 
-        assertThat(TreeAdapters.rootedTree(root).children("/sys/fs/cgroup/a.slice").unwrap()).isEmpty();
+        assertThat(TreeAdapters.rootedTree(root).children(HostPath.CGROUP_DIR.in("a.slice")).unwrap()).isEmpty();
     }
 
     @Test
     void aDirectoryThatIsNotThereIsAFailure(@TempDir Path root) {
-        assertThat(TreeAdapters.rootedTree(root).children("/sys/fs/cgroup/none").isFailure()).isTrue();
+        assertThat(TreeAdapters.rootedTree(root).children(HostPath.CGROUP_DIR.in("none")).isFailure()).isTrue();
     }
 
     @Test
     void aFileIsNotListedAsADirectory(@TempDir Path root) {
-        FakeHost.under(root).file("/sys/fs/cgroup/memory.max", "1");
+        FakeHost.under(root).file(HostPath.ROOT_MEMORY_STAT.path(), "1");
 
-        assertThat(TreeAdapters.rootedTree(root).children("/sys/fs/cgroup/memory.max").isFailure()).isTrue();
+        assertThat(TreeAdapters.rootedTree(root).children(HostPath.ROOT_MEMORY_STAT.path()).isFailure()).isTrue();
     }
 
     @Test

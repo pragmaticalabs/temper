@@ -7,6 +7,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 
 
@@ -35,7 +36,7 @@ sealed interface UnitReads {
     }
 
     private static Result<List<String>> managerPath(HostFiles files, long managerPid) {
-        return files.read("/proc/" + managerPid + "/cgroup")
+        return files.read(HostPath.PROC_CGROUP.of(managerPid))
                     .flatMap(UnitReads::unifiedPath)
                     .map(path -> Differences.unless(path.startsWith(QUEUE_PREFIX),
                                                     "the user manager is in " + path + ", not under temper.slice"));

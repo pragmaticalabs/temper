@@ -7,6 +7,7 @@ import org.pragmatica.temper.v2.agent.adapter.TreeAdapters;
 import org.pragmatica.temper.v2.agent.drift.Drift;
 import org.pragmatica.temper.v2.agent.drift.DriftReading;
 import org.pragmatica.temper.v2.agent.drift.DriftTerms;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 /// A clean fake host for the drift guard: the three slices at their terms, `init.scope` holding PID 1, the user manager (uid
 /// 1001, pid 4242) in `temper.slice`, eight empty mount units, no docker group on the live sets or in the database, cron and at
@@ -21,7 +22,6 @@ final class DriftFixture {
     static final int MANAGER_PID = 4242;
     static final int DOCKER_GID = 998;
     static final long MIB = 1024L * 1024L;
-    static final String ROOT = "/sys/fs/cgroup/";
     static final String MAIN_PID = "systemctl show user@1001.service --property=MainPID --value";
     static final String DOCKER_ADJ = "systemctl --user show temper-docker.service --property=OOMScoreAdjust --value";
     static final String SOCKET_GID = "stat -c %g /run/docker.sock";
@@ -65,18 +65,18 @@ final class DriftFixture {
 
     /// A cgroup under the root: `cgroup.events`, `memory.current`, `memory.stat` and `memory.oom.group` = 0.
     DriftFixture cgroup(String name, boolean populated, long current) {
-        host.file(ROOT + name + "/cgroup.events", "populated " + (populated ? 1 : 0) + "\nfrozen 0\n");
+        host.file(HostPath.CGROUP_EVENTS.in(name), "populated " + (populated ? 1 : 0) + "\nfrozen 0\n");
         host.cgroup(name, current, FakeHost.stat(0, 0, 0, 0, 0));
         return oomGroup(name, 0);
     }
 
     DriftFixture oomGroup(String name, int value) {
-        host.file(ROOT + name + "/memory.oom.group", value + "\n");
+        host.file(HostPath.CGROUP_OOM_GROUP.in(name), value + "\n");
         return this;
     }
 
     DriftFixture memoryMax(String name, long value) {
-        host.file(ROOT + name + "/memory.max", value + "\n");
+        host.file(HostPath.CGROUP_MEMORY_MAX.in(name), value + "\n");
         return this;
     }
 
@@ -96,11 +96,11 @@ final class DriftFixture {
     }
 
     private void proc() {
-        host.file("/proc/sys/vm/min_free_kbytes", MIN_FREE + "\n")
-            .file("/proc/sys/vm/watermark_scale_factor", WATERMARK_SCALE + "\n")
-            .file("/proc/self/status", statusOf("1001"))
-            .file("/proc/" + MANAGER_PID + "/status", statusOf("1001"))
-            .file("/proc/" + MANAGER_PID + "/cgroup", "0::/temper.slice/user@1001.service\n");
+        host.file(HostPath.VM_MIN_FREE_KBYTES.path(), MIN_FREE + "\n")
+            .file(HostPath.VM_WATERMARK_SCALE_FACTOR.path(), WATERMARK_SCALE + "\n")
+            .file(HostPath.PROC_SELF_STATUS.path(), statusOf("1001"))
+            .file(HostPath.PROC_STATUS.of(MANAGER_PID), statusOf("1001"))
+            .file(HostPath.PROC_CGROUP.of(MANAGER_PID), "0::/temper.slice/user@1001.service\n");
     }
 
     /// A `/proc/<pid>/status` of uid 1001 with the given supplementary gids, as the kernel spells the line.

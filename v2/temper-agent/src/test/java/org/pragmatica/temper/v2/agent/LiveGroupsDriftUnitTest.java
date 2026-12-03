@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.drift.DriftAlarm;
 import org.pragmatica.temper.v2.agent.drift.DriftReading;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -25,7 +26,7 @@ class LiveGroupsDriftUnitTest {
     void theManagersLiveSetHoldingTheGidIsDrift(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file("/proc/" + DriftFixture.MANAGER_PID + "/status", WITH_DOCKER);
+        fixture.host.file(HostPath.PROC_STATUS.of(DriftFixture.MANAGER_PID), WITH_DOCKER);
         assertDrift(fixture.readOk(), "manager");
     }
 
@@ -33,7 +34,7 @@ class LiveGroupsDriftUnitTest {
     void theAgentsOwnLiveSetHoldingTheGidIsDrift(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file("/proc/self/status", WITH_DOCKER);
+        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), WITH_DOCKER);
         assertDrift(fixture.readOk(), "agent");
     }
 

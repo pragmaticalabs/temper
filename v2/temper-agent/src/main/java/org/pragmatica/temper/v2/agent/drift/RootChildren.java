@@ -6,6 +6,7 @@ import java.util.Set;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostTree;
 
 import static org.pragmatica.lang.Result.success;
@@ -18,12 +19,11 @@ import static org.pragmatica.lang.Result.success;
 /// Marked guesses (facts GAP-2, GAP-3): `init.scope` is expected (D673 puts it outside the three, and it holds PID 1);
 /// "holds a process in its subtree" is `cgroup.events populated 1`; "more than 64 MiB" is strictly more.
 sealed interface RootChildren {
-    String ROOT = "/sys/fs/cgroup";
     long PINNED_BOUND = 64L * 1024L * 1024L;
     Set<String> EXPECTED = Set.of(Cgroups.QUEUE, Cgroups.LOGIN, Cgroups.STANDING, "init.scope");
 
     static Result<List<String>> differences(HostFiles files, HostTree tree) {
-        return tree.children(ROOT)
+        return tree.children(HostPath.CGROUP_ROOT.path())
                    .flatMap(names -> holders(files, names))
                    .flatMap(holders -> checked(files, tree, holders));
     }
@@ -53,7 +53,7 @@ sealed interface RootChildren {
     }
 
     private static Result<Boolean> populated(HostFiles files, String name) {
-        return files.read(ROOT + "/" + name + "/cgroup.events")
+        return files.read(HostPath.CGROUP_EVENTS.in(name))
                     .map(text -> text.lines()
                                      .anyMatch(line -> line.trim()
                                                            .equals("populated 1")));

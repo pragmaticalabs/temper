@@ -5,6 +5,7 @@ import java.util.List;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostTree;
 
 
@@ -12,8 +13,6 @@ import org.pragmatica.temper.v2.agent.seam.HostTree;
 /// no exception, so a 1 anywhere is drift. A cgroup with no `memory.oom.group` file has no memory controller, so no group kill
 /// can start there: quiet (facts GAP-5).
 sealed interface OomGroups {
-    String ROOT = "/sys/fs/cgroup/";
-
     static Result<List<String>> walkAll(HostFiles files, HostTree tree, List<String> cgroups) {
         return Result.allOf(cgroups.stream().map(cgroup -> walk(files, tree, cgroup)).toList()).map(Differences::flatten);
     }
@@ -23,7 +22,7 @@ sealed interface OomGroups {
     }
 
     private static Result<List<String>> own(HostFiles files, String cgroup) {
-        return files.find(ROOT + cgroup + "/memory.oom.group")
+        return files.find(HostPath.CGROUP_OOM_GROUP.in(cgroup))
                     .map(found -> oomGroup(cgroup, found));
     }
 
@@ -34,7 +33,7 @@ sealed interface OomGroups {
     }
 
     private static Result<List<String>> below(HostFiles files, HostTree tree, String cgroup) {
-        return tree.children(ROOT + cgroup)
+        return tree.children(HostPath.CGROUP_DIR.in(cgroup))
                    .flatMap(names -> walkEach(files, tree, cgroup, names));
     }
 

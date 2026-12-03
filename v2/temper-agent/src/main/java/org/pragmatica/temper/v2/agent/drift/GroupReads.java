@@ -8,6 +8,7 @@ import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 
 import static org.pragmatica.lang.Result.success;
@@ -40,8 +41,10 @@ sealed interface GroupReads {
     }
 
     private static Result<List<String>> manager(HostFiles files, long managerPid, long gid) {
-        return ProcStatus.procStatus(files, "/proc/" + managerPid + "/status").map(status -> Differences.unless(!status.holds(gid),
-                                                                                                                "live groups of the user manager hold gid " + gid));
+        return ProcStatus.procStatus(files,
+                                     HostPath.PROC_STATUS.of(managerPid))
+                         .map(status -> Differences.unless(!status.holds(gid),
+                                                           "live groups of the user manager hold gid " + gid));
     }
 
     private static Result<List<String>> database(CommandRunner runner, long gid) {
