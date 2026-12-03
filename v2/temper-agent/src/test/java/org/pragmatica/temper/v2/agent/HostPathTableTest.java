@@ -59,6 +59,16 @@ class HostPathTableTest {
         assertThat(HostPath.values()).filteredOn(HostPath::perCgroup)
                                      .containsExactly(HostPath.CGROUP_MEMORY_CURRENT,
                                                       HostPath.CGROUP_MEMORY_STAT,
-                                                      HostPath.CGROUP_MEMORY_MAX);
+                                                      HostPath.CGROUP_MEMORY_MAX,
+                                                      HostPath.CGROUP_MEMORY_EVENTS,
+                                                      HostPath.CGROUP_MEMORY_EVENTS_LOCAL);
+    }
+
+    @Test
+    void theWindowsPathsAreTheKernelsOwn() {
+        assertThat(HostPath.VMSTAT.path()).isEqualTo("/proc/vmstat");
+        assertThat(HostPath.CGROUP_MEMORY_EVENTS.in("temper.slice")).isEqualTo("/sys/fs/cgroup/temper.slice/memory.events");
+        assertThat(HostPath.CGROUP_MEMORY_EVENTS_LOCAL.in("temper.slice")).isEqualTo("/sys/fs/cgroup/temper.slice/memory.events.local");
+        assertThat(HostPath.cgroupRoot()).isEqualTo("/sys/fs/cgroup");
     }
 }
