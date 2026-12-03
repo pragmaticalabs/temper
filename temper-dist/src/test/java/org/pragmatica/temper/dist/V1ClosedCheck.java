@@ -4,11 +4,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/// The checker of a V11 transcript (S0A.md, `V1ClosedCheck`; design §13.2.3, C-J4.3's order): the reader at its recorded md5, and per
+/// The checker of a V11 transcript (frozen/design-v2-r13j/stages/S0A.md, `V1ClosedCheck`; design §13.2.3, C-J4.3's order): the reader at its recorded md5, and per
 /// reader mode every arm first, then ONE clean read, then ONE census listing. It reads a transcript, never a host. Findings are
 /// returned (empty = green); the checker never stops at the first.
 ///
-/// The transcript format is this class's own (S0A.md fixes the order, not the bytes: a guess, marked): lines of
+/// The transcript format is this class's own (frozen/design-v2-r13j/stages/S0A.md fixes the order, not the bytes: a guess, marked): lines of
 ///
 ///     reader-md5 <md5>                    the md5 of the reader the owner ran
 ///     mode drain|closed                   starts a mode

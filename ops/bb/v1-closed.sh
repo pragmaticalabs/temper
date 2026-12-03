@@ -14,6 +14,11 @@
 # option: the account is `aether`, the marker is /etc/temper/v1-closed, the queue is ~aether/work/queue, the units ~aether/.temper/jobs.
 # Optional input: /etc/temper/standing, lines `container <name> kept <reason>`, the census's `kept` dispositions for identity-check.py
 # (absent = none kept: every live container is then red).
+#
+# Window (L-3): the verdict is of a SNAPSHOT over a WINDOW, not of an instant. The gate reads, the identity listings and the census run one
+# after another (the /proc census last); a process that writes and exits between two of them can be missed by both. The reader neither locks
+# nor bounds the window; a caller that needs more than a snapshot reads again.
+# Existence (M-1): every path test is three-way, read / proven absent (ENOENT) / `unreadable`; a failed stat of any other kind is never "absent".
 set -u
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 [ "$(id -u)" = 0 ] || { echo "v1-closed: needs root (uid 0)" >&2; exit 4; }
@@ -33,6 +38,14 @@ H=$(getent passwd "$U" | cut -d: -f6)
 [ -n "$H" ] || { unread "passwd $U"; exit 3; }
 Q=$H/work/queue
 
+# st3 <path>: sets ST to the file type (the path is there, links followed), ABSENT (ENOENT only) or UNREAD (any other failure)
+st3() {
+  local o
+  if o=$(stat -L -c '%F' -- "$1" 2>&1); then ST=$o
+  else case $o in *"No such file or directory"*) ST=ABSENT ;; *) ST=UNREAD ;; esac
+  fi
+}
+
 # entries of one directory, NUL-separated into SOH so a name may hold any byte; rc != 0 is a walk error, never a shorter listing
 entries() { # <dir>: sets ENT (array); returns 1 when the walk failed
   local out; ENT=()
@@ -45,10 +58,13 @@ if [ "$mode" = drain ]; then
   # lock: what makes closed_v2_close return 0 (bb-queue-lib.sh): the marker and its mode record exist, waiting/ and running/ exist, no write bit
   bad=0
   for f in CLOSED-V2 CLOSED-V2.modes; do
-    [ -e "$Q/$f" ] || { put "lock absent $Q/$f"; bad=1; }
+    st3 "$Q/$f"
+    case $ST in ABSENT) put "lock absent $Q/$f"; bad=1 ;; UNREAD) unread "$Q/$f"; bad=1 ;; esac
   done
   for d in waiting running; do
-    if [ ! -d "$Q/$d" ]; then put "lock absent $Q/$d"; bad=1; continue; fi
+    st3 "$Q/$d"
+    if [ "$ST" = UNREAD ]; then unread "$Q/$d"; bad=1; continue; fi
+    if [ "$ST" != directory ]; then put "lock absent $Q/$d"; bad=1; continue; fi
     w=$(find "$Q/$d" -maxdepth 0 -perm /222 2>&1) || { unread "$Q/$d"; bad=1; continue; }
     [ -z "$w" ] || { put "lock writable $Q/$d"; bad=1; }
   done
@@ -69,9 +85,14 @@ if [ "$mode" = drain ]; then
   elif ! entries "$J"; then unread "$J"; bad=1
   else
     for e in "${ENT[@]+"${ENT[@]}"}"; do
-      [ -d "$e" ] || continue
-      [ -e "$e/marker" ] || continue
-      [ -e "$e/rc" ] || { put "drain.units open $e"; bad=1; }
+      st3 "$e"
+      if [ "$ST" = UNREAD ]; then unread "$e"; bad=1; continue; fi
+      [ "$ST" = directory ] || continue
+      st3 "$e/marker"
+      if [ "$ST" = UNREAD ]; then unread "$e/marker"; bad=1; continue; fi
+      [ "$ST" != ABSENT ] || continue
+      st3 "$e/rc"
+      case $ST in ABSENT) put "drain.units open $e"; bad=1 ;; UNREAD) unread "$e/rc"; bad=1 ;; esac
     done
   fi
   [ "$bad" = 1 ] || echo "drain.units empty"
@@ -92,7 +113,12 @@ else
 
   # identity: identity-read.sh's whole listings through identity-check.py's predicate; exactly its five `closed` lines, else its RED lines
   standing=
-  if [ -e "$STANDING" ]; then standing=$(cat "$STANDING" 2>/dev/null) || { unread "$STANDING"; standing=; }; fi
+  st3 "$STANDING"
+  case $ST in
+    ABSENT) ;;
+    UNREAD) unread "$STANDING" ;;
+    *) standing=$(cat "$STANDING" 2>/dev/null) || { unread "$STANDING"; standing=; } ;;
+  esac
   if [ ! -r "$HERE/identity-read.sh" ]; then unread "$HERE/identity-read.sh"
   elif [ ! -r "$HERE/identity-check.py" ]; then unread "$HERE/identity-check.py"
   else
@@ -131,7 +157,9 @@ for s in /proc/[0-9]*/status; do
 done
 { [ "$seen" -ge 1 ] && [ "$one" = yes ]; } || unread /proc
 
-if [ -d "/run/user/$uid" ] && command -v systemctl >/dev/null; then
+st3 "/run/user/$uid"
+if [ "$ST" = UNREAD ]; then unread "/run/user/$uid"; fi
+if [ "$ST" = directory ] && command -v systemctl >/dev/null; then
   if lu=$(systemctl --user --machine="$U@.host" list-units --all --plain --no-legend 2>&1); then
     printf '%s\n' "$lu" | awk 'NF{print $1}' | while IFS= read -r unit; do
       fp=$(systemctl --user --machine="$U@.host" show -p FragmentPath --value "$unit" 2>/dev/null)
@@ -141,10 +169,17 @@ if [ -d "/run/user/$uid" ] && command -v systemctl >/dev/null; then
   fi
 fi
 
-if command -v docker >/dev/null && [ -S /var/run/docker.sock ]; then
-  if cs=$(docker -H unix:///var/run/docker.sock ps -a --no-trunc --format '{{.ID}} {{.Image}} {{.Labels}}' 2>&1); then
-    printf '%s\n' "$cs" | while IFS= read -r l; do [ -z "$l" ] || put "census container $l"; done
-  else unread "docker ps"
-  fi
-fi
+# docker: the socket decides that a daemon is here (M-2); the CLI is only the way to read it. A socket and no CLI on the pinned PATH is a read
+# that cannot be made, never "no daemon".
+st3 /var/run/docker.sock
+case $ST in
+  ABSENT) ;;
+  socket)
+    if ! command -v docker >/dev/null; then unread "docker-cli /var/run/docker.sock"
+    elif cs=$(docker -H unix:///var/run/docker.sock ps -a --no-trunc --format '{{.ID}} {{.Image}} {{.Labels}}' 2>&1); then
+      printf '%s\n' "$cs" | while IFS= read -r l; do [ -z "$l" ] || put "census container $l"; done
+    else unread "docker ps"
+    fi ;;
+  *) unread /var/run/docker.sock ;;
+esac
 exit 0

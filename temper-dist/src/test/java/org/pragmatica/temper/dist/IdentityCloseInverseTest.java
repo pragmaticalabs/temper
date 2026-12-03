@@ -14,7 +14,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/// The identity close and its reopen (design §13.2.2; S0A.md `IdentityCloseInverseTest`), on a probe user in a box: the state line
+/// The identity close and its reopen (design §13.2.2; frozen/design-v2-r13j/stages/S0A.md `IdentityCloseInverseTest`), on a probe user in a box: the state line
 /// (the passwd entry, the shadow fields, `passwd -S`, both key files' md5, the linger file, the crontab's md5, the marker), with the
 /// probe seeded so that every act changes state, before the close equals the line after the reopen, for a full close and for a kill
 /// after each act 1-8. The close script is the design's row as-is (`src/test/resources/v1close/`, md5 pinned below; never edited): its

@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /// that must then read not closed; the gate lines of every other key stay closed (an arm that moves a second line is a finding).
 /// `v1_closed(h)` is the exact set of closed lines, so each arm compares the whole non-census listing, not a substring. The census
 /// arms leave every gate line closed. The account `aether` has a per-box uid ([V1Box#uidBase]). Run on a build host (a box needs a
-/// docker daemon); the V11 arms on cloudbb-10 itself are the owner's, this is their container form (S0A.md, `V1ClosedCheck`).
+/// docker daemon); the V11 arms on cloudbb-10 itself are the owner's, this is their container form (frozen/design-v2-r13j/stages/S0A.md, `V1ClosedCheck`).
 class V1ClosedReaderTest {
     private static final String HERE = "/opt/v1";
     private static final String HOME = "/home/aether";
@@ -65,16 +65,25 @@ class V1ClosedReaderTest {
         }
 
         assumeTrue(unmet == null, unmet);
-        var r = box.sh(RESET.replace("@U@", uid));
+        var r = box.sh(reset());
 
         assertThat(r.rc()).as("fixture reset: " + r.stderr()).isZero();
+
+        var foreign = box.foreignHolders();
+
+        assumeTrue(foreign.isEmpty(), "setup error, not a verdict: a process outside the box holds a uid of its block: " + foreign);
+    }
+
+    /// RESET with its kill confined to the box's mount namespace ([V1Box#killOwn]).
+    private static String reset() {
+        return RESET.replace("@KILL@", V1Box.killOwn(uid)).replace("@U@", uid);
     }
 
     /// The state both modes read closed: the drained and locked queue, units each with a marker and an rc or neither, the closed
     /// identity and the marker. Idempotent: each test begins by it.
     private static final String RESET = """
         export PATH=/usr/sbin:/usr/bin:/sbin:/bin
-        pkill -KILL -u @U@ 2>/dev/null; sleep 0.3
+        @KILL@
         [ -e /usr/bin/systemctl.real ] && mv -f /usr/bin/systemctl.real /usr/bin/systemctl
         [ -e /usr/bin/python3.real ] && mv -f /usr/bin/python3.real /usr/bin/python3
         rm -f /usr/bin/docker /var/run/docker.sock /etc/temper/standing /etc/systemd/system/v1plant.service /var/lib/systemd/linger/aether
@@ -117,6 +126,11 @@ class V1ClosedReaderTest {
 
         assertThat(r.rc()).as("arm setup: " + script + " -> " + r.stderr()).isZero();
     }
+
+    /// Awaits of state, not of time (F-1, F-2, F-3): the `sleep` of the uid is running (its exec done), and a zombie of the uid exists.
+    private static final String AWAIT_SLEEP = "w() { pgrep -u $U -x sleep >/dev/null; }; for i in $(seq 1 100); do w && break; sleep 0.1; done; w";
+    private static final String AWAIT_ZOMBIE = "z() { for p in $(pgrep -u $U); do grep -q '^State:[[:space:]]*Z' /proc/$p/status 2>/dev/null && return 0; done; return 1; }; "
+                                               + "for i in $(seq 1 100); do z && break; sleep 0.1; done; z";
 
     private String uidSleep(String command) {
         return "setpriv --reuid=" + uid + " --regid=" + uid + " --clear-groups " + command;
@@ -212,7 +226,7 @@ class V1ClosedReaderTest {
         assertThat(drain()).containsExactly("lock closed", "drain.queue entry " + Q + "/running/x lock closed", "drain.units empty");
     }
 
-    /// FINDING N13: S0A.md's N13 arm expects `unreadable .../probe-d` for a root:root 0000 file. The reader runs as root, to whom the
+    /// FINDING N13: frozen/design-v2-r13j/stages/S0A.md's N13 arm expects `unreadable .../probe-d` for a root:root 0000 file. The reader runs as root, to whom the
     /// file is readable, so it reads an entry (gate false all the same); `unreadable` is the reader's line for a queue directory it
     /// cannot walk (the two tests above).
     @Test
@@ -359,7 +373,7 @@ class V1ClosedReaderTest {
 
     @Test
     void closed_identity_aProcessOfTheUidReadsRedProcesses_andIsInTheCensus() throws Exception {
-        sh(uidSleep("sleep 600") + " >/dev/null 2>&1 </dev/null & sleep 0.3");
+        sh(uidSleep("sleep 600") + " >/dev/null 2>&1 </dev/null &\n" + AWAIT_SLEEP);
         var lines = read("closed");
 
         assertThat(gate(lines)).containsExactly("marker closed", "identity RED processes with uid " + uid + ": 1");
@@ -400,7 +414,7 @@ class V1ClosedReaderTest {
 
     @Test
     void census_aBackgroundSleepOfTheUidIsListed_andNoGateLineMoves() throws Exception {
-        sh(uidSleep("sleep 600") + " >/dev/null 2>&1 </dev/null & sleep 0.3");
+        sh(uidSleep("sleep 600") + " >/dev/null 2>&1 </dev/null &\n" + AWAIT_SLEEP);
         var lines = read("drain");
 
         assertThat(gate(lines)).isEqualTo(DRAIN_CLOSED);
@@ -441,7 +455,7 @@ class V1ClosedReaderTest {
 
     @Test
     void census_aZombieOfTheUidReadsCensusUnreadable_andNoGateLineMoves() throws Exception {
-        sh(uidSleep("bash -c '(sleep 1 & exec sleep 600)'") + " >/dev/null 2>&1 </dev/null & sleep 3");
+        sh(uidSleep("bash -c '(sleep 1 & exec sleep 600)'") + " >/dev/null 2>&1 </dev/null &\n" + AWAIT_ZOMBIE);
         var lines = read("drain");
 
         assertThat(gate(lines)).isEqualTo(DRAIN_CLOSED);
@@ -468,7 +482,7 @@ class V1ClosedReaderTest {
         assertThat(up.rc()).as("foreign container: " + up.stderr()).isZero();
 
         try {
-            var reset = box.sh(RESET.replace("@U@", uid));
+            var reset = box.sh(reset());
 
             assertThat(reset.rc()).as("fixture reset: " + reset.stderr()).isZero();
             assertThat(V1Box.run(60, null, "docker", "inspect", "--format", "{{.State.Running}}", foreign).stdout().strip())

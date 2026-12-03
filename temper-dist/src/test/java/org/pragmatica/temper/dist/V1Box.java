@@ -11,11 +11,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
-/// A throwaway Ubuntu container for the v1-closed tests (temper v2 S0A): the host's docker CLI drives one `--privileged --pid=host`
-/// container (the reader and the close read /proc in the init pid namespace, C-L3), named `v1box-<jvm pid>-<n>`, bounded by its own
-/// `sleep` and removed by [#close()]. The image is built once per host from `v1box/Dockerfile` (tag = the md5 of the file).
-/// Every account the tests create takes a uid from a per-box random block (`uidBase`), so two boxes sharing the host's pid namespace
-/// never see each other's processes, and a uid-scoped kill reaches only its own box.
+/// A throwaway Ubuntu container for the v1-closed tests (temper v2 S0A): the host's docker CLI drives one `--pid=host` container with
+/// only the capabilities the arms use, SYS_ADMIN and AUDIT_CONTROL (C-S0A-BOX; the reader and the close read /proc in the init pid
+/// namespace, C-L3), named `v1box-<jvm pid>-<n>`, bounded by its own `sleep` and removed by [#close()].
+/// The image is built once per host from `v1box/Dockerfile` (tag = the md5 of the file).
+/// Every account the tests create takes a uid from a per-box random block (`uidBase`). The box sees the host's processes, so the
+/// block does not isolate it: a fixture act that kills reaches only processes in the box's mount namespace ([#CONFINED]), and a
+/// process outside the box holding a uid of the block is a setup error ([#foreignHolders()]), never a verdict.
 final class V1Box implements AutoCloseable {
     private static int seq;
 
@@ -56,7 +58,7 @@ final class V1Box implements AutoCloseable {
 
         var name = "v1box-" + BbFixtures.RUN + "-" + (++seq);
         var base = 40000 + new java.util.Random().nextInt(15000);
-        var up = run(120, null, "docker", "run", "-d", "--rm", "--privileged", "--pid=host", "--name", name, "--label", "v1box=" + BbFixtures.RUN, tag,
+        var up = run(120, null, "docker", "run", "-d", "--rm", "--cap-add", "SYS_ADMIN", "--cap-add", "AUDIT_CONTROL", "--pid=host", "--name", name, "--label", "v1box=" + BbFixtures.RUN, tag,
                      "sleep", "3600");
 
         if (up.rc() != 0) {
@@ -77,9 +79,39 @@ final class V1Box implements AutoCloseable {
         return run(seconds, stdin, "docker", "exec", "-i", name, "bash", "-c", script);
     }
 
-    /// Processes outside the box holding a uid of its block, one `<pid> uid=<uid> <comm>` each; empty when there is none. (Stub: red first.)
-    List<String> foreignHolders() {
-        return List.of();
+    /// Shell functions over the box's mount namespace, told apart by the root mount line of /proc/N/mountinfo (/proc/N/ns/mnt needs
+    /// CAP_SYS_PTRACE, which the box does not have; mountinfo is readable by everyone). A process with no mountinfo (a zombie, one
+    /// that just exited) has no namespace to compare and is skipped. `uidpids <lo> <hi> in|out` prints `<pid> <uid>` of every process
+    /// with a real, effective, saved or fs uid in [lo, hi] whose mount namespace is (in) or is not (out) the box's.
+    static final String CONFINED = """
+        own=$(awk '$5=="/"' /proc/self/mountinfo)
+        uidpids() {
+          for s in /proc/[0-9]*/status; do
+            p=${s#/proc/}; p=${p%/status}
+            u=$(awk -v lo="$1" -v hi="$2" '/^Uid:/{for(i=2;i<=5;i++) if($i+0>=lo && $i+0<=hi){print $i; exit}}' "$s" 2>/dev/null)
+            [ -n "$u" ] || continue
+            m=$(awk '$5=="/"' "/proc/$p/mountinfo" 2>/dev/null)
+            [ -n "$m" ] || continue
+            if [ "$m" = "$own" ]; then [ "$3" = in ] && echo "$p $u"; else [ "$3" = out ] && echo "$p $u"; fi
+          done
+        }
+        """;
+
+    /// Shell: kill every process of `uid` in the box's mount namespace and wait until none is left (fails after ~10 s); outside it, nothing.
+    static String killOwn(String uid) {
+        return CONFINED + "for i in $(seq 1 100); do ps=$(uidpids " + uid + " " + uid + " in | cut -d' ' -f1); [ -z \"$ps\" ] && break; kill -KILL $ps 2>/dev/null; sleep 0.1; done\n"
+               + "[ -z \"$(uidpids " + uid + " " + uid + " in)\" ] || { echo 'processes of uid " + uid + " in the box survive KILL' >&2; exit 1; }\n";
+    }
+
+    /// Processes outside the box holding a uid of its block, one `<pid> uid=<uid> <comm>` each; empty when there is none.
+    List<String> foreignHolders() throws IOException, InterruptedException {
+        var r = sh(CONFINED + "uidpids " + uidBase + " " + (uidBase + 999) + " out | while read p u; do echo \"$p uid=$u $(cat /proc/$p/comm 2>/dev/null)\"; done");
+
+        if (r.rc() != 0) {
+            throw new IllegalStateException("foreign-holder scan rc=" + r.rc() + ": " + tail(r.stderr()));
+        }
+
+        return r.stdout().lines().filter(l -> !l.isBlank()).toList();
     }
 
     /// `docker cp` of `src` to `dest` (a file path inside the box), then `chmod mode`.

@@ -6,7 +6,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// [V1ClosedCheck] over fixture transcripts (S0A.md `V1ClosedCheck`, M18 `op:v11-order`): a green transcript reads green, and each
+/// [V1ClosedCheck] over fixture transcripts (frozen/design-v2-r13j/stages/S0A.md `V1ClosedCheck`, M18 `op:v11-order`): a green transcript reads green, and each
 /// rule of C-J4.3's order is broken alone by one mutation of it, which must read red naming that rule. A transcript is a fixture
 /// here, never a host: the V11 run on cloudbb-10 is the owner's.
 class V1ClosedCheckTest {

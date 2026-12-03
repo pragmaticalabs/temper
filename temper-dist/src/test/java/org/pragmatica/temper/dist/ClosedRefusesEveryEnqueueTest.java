@@ -19,7 +19,7 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/// temper v2 stage S0A, acceptance proof 1 (S0A.md "Acceptance proof", fence table sites (a), (b), (c)): on a closed fixture home every
+/// temper v2 stage S0A, acceptance proof 1 (frozen/design-v2-r13j/stages/S0A.md "Acceptance proof", fence table sites (a), (b), (c)): on a closed fixture home every
 /// enqueue site exits 77 with the exact refusal line and leaves `waiting/` and `running/` empty; a pre-S0A copy's `bb-build` fails its
 /// ticket write and `waiting/` stays empty; on an open home the refusal is inert (the submit proceeds).
 ///
