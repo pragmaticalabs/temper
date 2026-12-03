@@ -13,9 +13,9 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostDirectory;
-import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.Exit;
@@ -23,7 +23,6 @@ import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.pragmatica.lang.Option.none;
-import static org.pragmatica.lang.Option.option;
 import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
 
@@ -37,17 +36,6 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     private static final String GLOBAL_KILL = "Out of memory: Killed process";
 
     private static final DateTimeFormatter JOURNAL_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
-
-    private static final List<String> SHOW = List.of("systemctl",
-                                                     "--user",
-                                                     "show",
-                                                     "temper-docker.service",
-                                                     "-p",
-                                                     "NRestarts",
-                                                     "-p",
-                                                     "ActiveEnterTimestamp",
-                                                     "-p",
-                                                     "ControlGroup");
 
     public WindowReader(HostFiles files, HostDirectory directories, CommandRunner runner, Clock clock) {
         this.files = files;
@@ -86,16 +74,11 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
 
     private Result<WindowSample> sample() {
         return Result.all(UtcInstant.utcInstant(clock.instant()),
-                          vmstat(),
+                          Vmstat.oomKill(files),
                           roots(),
                           queueLocal(),
                           docker())
                      .map(WindowSample::windowSample);
-    }
-
-    private Result<Long> vmstat() {
-        return files.read(HostPath.VMSTAT.path())
-                    .flatMap(text -> CounterText.field("vmstat", text, "oom_kill"));
     }
 
     private Result<Map<String, EventCounts>> roots() {
@@ -109,16 +92,15 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     }
 
     private Result<Option<Entry<String, EventCounts>>> rootEvents(String name) {
-        return files.find(cgroupFile(HostPath.CGROUP_MEMORY_EVENTS, name))
-                    .flatMap(found -> parsed(name, found));
+        return HostText.find(files, HostPath.CGROUP_MEMORY_EVENTS, name).flatMap(found -> named(name, found));
     }
 
-    private static Result<Option<Entry<String, EventCounts>>> parsed(String name, Option<String> found) {
-        return found.fold(() -> success(none()), text -> named(name, text));
+    private static Result<Option<Entry<String, EventCounts>>> named(String name, Option<HostTable> found) {
+        return found.fold(() -> success(none()), table -> counted(name, table));
     }
 
-    private static Result<Option<Entry<String, EventCounts>>> named(String name, String text) {
-        return EventCounts.eventCounts(text).map(counts -> some(Map.entry(name, counts)));
+    private static Result<Option<Entry<String, EventCounts>>> counted(String name, HostTable table) {
+        return EventCounts.eventCounts(table).map(counts -> some(Map.entry(name, counts)));
     }
 
     private static Map<String, EventCounts> present(List<Option<Entry<String, EventCounts>>> entries) {
@@ -132,8 +114,7 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     }
 
     private Result<EventCounts> events(String cgroup, HostPath entry) {
-        return files.read(cgroupFile(entry, cgroup))
-                    .flatMap(EventCounts::eventCounts);
+        return EventCounts.eventCounts(files, entry, underRoot(cgroup));
     }
 
     private Result<EventCounts> ownEvents(List<String> cgroups) {
@@ -146,43 +127,25 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
                             EventCounts::plus);
     }
 
-    /// `systemctl show` spells a cgroup with a leading slash; the table's entry takes the name under the cgroup root.
-    private static String cgroupFile(HostPath entry, String cgroup) {
-        return entry.in(cgroup.replaceAll("^/+", ""));
+    /// `systemctl` spells a cgroup with a leading slash; the table's entry takes the name under the cgroup root. One name token,
+    /// not host text: the slashes are dropped by character, which the grammar parser has no part in (facts: marked guess, the
+    /// home for it would be `HostPath.in`, a WP1 file).
+    private static String underRoot(String cgroup) {
+        return cgroup.chars()
+                     .dropWhile(character -> character == '/')
+                     .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                     .toString();
     }
 
     private Result<DockerMark> docker() {
-        return runner.run(SHOW)
-                     .flatMap(WindowReader::shown)
-                     .flatMap(this::dockerMark);
+        return dockerMark(DockerUnit.dockerUnit(runner));
     }
 
-    private static Result<Map<String, String>> shown(CommandOutput output) {
-        return output.exit() == 0
-               ? success(properties(output.output()))
-               : HostError.NotRun.notRun(String.join(" ", SHOW),
-                                         "exit " + output.exit() + ": " + output.output().strip())
-                                 .result();
-    }
-
-    private static Map<String, String> properties(String text) {
-        return text.lines()
-                   .filter(line -> line.contains("="))
-                   .collect(Collectors.toMap(line -> line.substring(0,
-                                                                    line.indexOf('=')),
-                                             line -> line.substring(line.indexOf('=') + 1),
-                                             (first, second) -> second));
-    }
-
-    private Result<DockerMark> dockerMark(Map<String, String> properties) {
-        return Result.all(property(properties, "ControlGroup").flatMap(this::unitKills),
-                          property(properties, "NRestarts").flatMap(text -> HostText.number("NRestarts", text)),
-                          property(properties, "ActiveEnterTimestamp"))
+    private Result<DockerMark> dockerMark(DockerUnit unit) {
+        return Result.all(unit.controlGroup().flatMap(this::unitKills),
+                          unit.restarts(),
+                          unit.activeEnter())
                      .map(DockerMark::dockerMark);
-    }
-
-    private static Result<String> property(Map<String, String> properties, String key) {
-        return option(properties.get(key)).toResult(HostError.Malformed.malformed("systemctl show", "no property " + key));
     }
 
     private Result<Long> unitKills(String controlGroup) {
