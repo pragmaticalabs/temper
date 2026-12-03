@@ -3,6 +3,8 @@ package org.pragmatica.temper.v2.agent;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -12,8 +14,11 @@ import java.util.function.Supplier;
 import com.sun.management.UnixOperatingSystemMXBean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.TreeAdapters;
+import org.pragmatica.temper.v2.agent.seam.HostError;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -118,6 +123,25 @@ class TreeAdaptersThreeWayTest {
         Files.createSymbolicLink(onDisk(root, TREE + "/dangling"), root.resolve("nowhere"));
 
         assertThat(how(TreeAdapters.rootedTree(root).children(TREE))).isEqualTo("Unreadable");
+    }
+
+    /// An examination that finds the entry named `gone` no longer there, whether it follows links or not (the entry itself is
+    /// removed, which is what a cgroup removed between the listing and the examination is).
+    private static Result<BasicFileAttributes> examined(Path entry, Fn1<HostError, Throwable> failure, LinkOption... options) {
+        return entry.getFileName().toString().equals("gone")
+               ? Result.lift(failure, () -> removed(entry))
+               : HostAdapters.attributes(entry, failure, options);
+    }
+
+    private static BasicFileAttributes removed(Path entry) throws IOException {
+        throw new NoSuchFileException(entry.toString());
+    }
+
+    @Test
+    void anEntryRemovedBetweenTheListingAndTheExaminationIsLeftOutQuietly(@TempDir Path root) {
+        FakeHost.under(root).file(TREE + "/kept/leaf", "1").file(TREE + "/gone/leaf", "1");
+
+        assertThat(how(TreeAdapters.rootedTree(root, TreeAdaptersThreeWayTest::examined).children(TREE))).isEqualTo("listed [kept]");
     }
 
     @Test

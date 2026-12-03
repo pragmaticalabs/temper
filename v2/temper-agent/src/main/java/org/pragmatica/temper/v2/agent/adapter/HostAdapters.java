@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.adapter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileStore;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -74,8 +75,8 @@ public sealed interface HostAdapters {
     /// The attributes of a path, by a read that can fail (never a file-existence probe, which answers `false` for a path it cannot
     /// see): the one place the agent stats a path, for `presence` and for the directory listing of `TreeAdapters`, which is why
     /// the stat sits here, in the adapter file the access gate names, and not in the tree adapter.
-    static Result<BasicFileAttributes> attributes(Path path, Fn1<HostError, Throwable> failure) {
-        return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class));
+    static Result<BasicFileAttributes> attributes(Path path, Fn1<HostError, Throwable> failure, LinkOption... options) {
+        return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class, options));
     }
 
     private static Result<Boolean> absentIsNotThere(Cause cause) {

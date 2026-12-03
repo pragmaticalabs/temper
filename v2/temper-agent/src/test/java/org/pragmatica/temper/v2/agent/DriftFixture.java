@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.pragmatica.lang.Result;
@@ -8,6 +10,7 @@ import org.pragmatica.temper.v2.agent.drift.Drift;
 import org.pragmatica.temper.v2.agent.drift.DriftReading;
 import org.pragmatica.temper.v2.agent.drift.DriftTerms;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.seam.HostTree;
 
 /// A clean fake host for the drift guard: the three slices at their terms, `init.scope` holding PID 1, the user manager (uid
 /// 1001, pid 4242) in `temper.slice`, eight empty mount units, no docker group on the live sets or in the database, cron and at
@@ -65,6 +68,26 @@ final class DriftFixture {
 
     Result<DriftReading> read() {
         return Drift.read(host.files(), TreeAdapters.rootedTree(dir), commands, terms());
+    }
+
+    /// The read through a tree the test altered (a cgroup listed and then gone), over the same fake files.
+    Result<DriftReading> readThrough(HostTree tree) {
+        return Drift.read(host.files(), tree, commands, terms());
+    }
+
+    /// The real tree over the fake files, for a test that alters it.
+    HostTree tree() {
+        return TreeAdapters.rootedTree(dir);
+    }
+
+    /// A host file that is gone (a process that exited, a cgroup removed).
+    DriftFixture remove(String hostPath) {
+        try {
+            Files.delete(dir.resolve("." + hostPath).normalize());
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        return this;
     }
 
     DriftReading readOk() {
