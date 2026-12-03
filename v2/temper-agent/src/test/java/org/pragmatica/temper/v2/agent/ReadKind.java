@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent;
 
+import java.util.stream.Stream;
+
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.HostError;
@@ -17,7 +19,14 @@ final class ReadKind {
     /// Whether the read failed with a `HostError.Absent` among its causes (a composite's members included): the answer a consumer
     /// may read as "not there, carry on". A drift read never ends so.
     static boolean endsAbsent(Result<?> result) {
-        return result.fold(cause -> cause.stream().anyMatch(HostError.Absent.class::isInstance), reading -> false);
+        return result.fold(cause -> leaves(cause).anyMatch(HostError.Absent.class::isInstance), reading -> false);
+    }
+
+    /// The causes at the bottom of a failure: a composite lists its members, which may be composites themselves.
+    private static Stream<Cause> leaves(Cause cause) {
+        return cause.stream().flatMap(member -> member == cause
+                                                ? Stream.of(member)
+                                                : leaves(member));
     }
 
     /// The failure's whole message, or `read` for a read that succeeded.
