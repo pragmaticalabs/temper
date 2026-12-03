@@ -297,6 +297,26 @@ class HostGrammarTest {
         assertThat(problems).isEmpty();
     }
 
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void aNegativeFigureIsRefusedOnAnyDeclaredLineNotReadAsASmallerNumber(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+
+        for (var index : host.declared()) {
+            var columns = host.lines.get(index).trim().split("\\s+");
+            var line = host.lines.get(index).replace(columns[valueColumn(columns)], "-5");
+
+            refused(root, host, "line " + index + " holds -5", text(with(host.lines, index, line)), problems);
+        }
+        assertThat(problems).isEmpty();
+    }
+
+    @Test
+    void aTokenOfCommandTextThatIsNegativeIsRefusedAndZeroIsNot() {
+        assertThat(HostText.number("NRestarts", "-5").isFailure()).isTrue();
+        assertThat(HostText.number("NRestarts", "0").unwrap()).isZero();
+    }
+
     /// The column holding the figure: the last one, or the one before the unit.
     private static int valueColumn(String[] columns) {
         return columns[columns.length - 1].equals("kB")
