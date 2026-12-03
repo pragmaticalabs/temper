@@ -27,7 +27,8 @@ import org.pragmatica.temper.v2.temperd.tickets.TicketsError.CorruptRow;
 public sealed interface HostRows {
     String TABLE = "hosts";
 
-    String SELECT = "SELECT name, state, h_nominal, epoch, last_poll, tunnel::text AS tunnel, report::text AS report FROM hosts";
+    String SELECT = "SELECT name, state, h_nominal, epoch, epoch IS NOT NULL AS epoch_set, last_poll, last_poll IS NOT NULL AS last_poll_set,"
+                  + " tunnel::text AS tunnel, tunnel IS NOT NULL AS tunnel_set, report::text AS report, report IS NOT NULL AS report_set FROM hosts";
 
     /// The columns of one row, before any is parsed.
     record Raw(String name,
