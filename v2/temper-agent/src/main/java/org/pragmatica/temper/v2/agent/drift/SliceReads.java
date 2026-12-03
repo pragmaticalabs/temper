@@ -6,6 +6,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 
 
@@ -34,9 +35,9 @@ sealed interface SliceReads {
     }
 
     private static Result<List<String>> vm(HostFiles files, HostPath path, String name, long expected) {
-        return files.read(path.path())
-                    .flatMap(text -> HostText.number(name, text))
-                    .map(actual -> Differences.unless(actual == expected,
+        return HostText.read(files, path)
+                       .flatMap(HostTable::number)
+                       .map(actual -> Differences.unless(actual == expected,
                                                       name + " is " + actual + ", the terms say " + expected));
     }
 

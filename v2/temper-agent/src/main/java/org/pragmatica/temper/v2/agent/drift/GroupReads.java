@@ -8,7 +8,6 @@ import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
-import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 
 import static org.pragmatica.lang.Result.success;
@@ -21,9 +20,7 @@ sealed interface GroupReads {
     int NO_ROW = 2;
 
     static Result<List<String>> differences(HostFiles files, CommandRunner runner, ProcStatus self, long managerPid) {
-        return Commands.succeeded(runner,
-                                  List.of("stat", "-c", "%g", "/run/docker.sock"))
-                       .flatMap(text -> HostText.number("docker.sock gid", text))
+        return Commands.number(runner, "docker.sock gid", List.of("stat", "-c", "%g", "/run/docker.sock"))
                        .flatMap(gid -> forGid(files, runner, self, managerPid, gid));
     }
 
@@ -41,8 +38,7 @@ sealed interface GroupReads {
     }
 
     private static Result<List<String>> manager(HostFiles files, long managerPid, long gid) {
-        return ProcStatus.procStatus(files,
-                                     HostPath.PROC_STATUS.of(managerPid))
+        return ProcStatus.procStatus(files, managerPid)
                          .map(status -> Differences.unless(!status.holds(gid),
                                                            "live groups of the user manager hold gid " + gid));
     }

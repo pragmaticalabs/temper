@@ -6,7 +6,11 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.seam.HostTable;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.seam.HostTree;
+
+import static org.pragmatica.lang.Result.success;
 
 
 /// D678-680 (IK's one-victim premise, R4-9): `memory.oom.group` = 0 in a cgroup and in every cgroup under it. The terms record
@@ -22,18 +26,19 @@ sealed interface OomGroups {
     }
 
     private static Result<List<String>> own(HostFiles files, String cgroup) {
-        return files.find(HostPath.CGROUP_OOM_GROUP.in(cgroup))
-                    .map(found -> oomGroup(cgroup, found));
+        return HostText.find(files, HostPath.CGROUP_OOM_GROUP, cgroup)
+                       .flatMap(found -> oomGroup(cgroup, found));
     }
 
-    private static List<String> oomGroup(String cgroup, Option<String> found) {
-        return found.fold(List::of,
-                          text -> Differences.unless(text.trim().equals("0"),
-                                                     cgroup + " memory.oom.group is " + text.trim()));
+    private static Result<List<String>> oomGroup(String cgroup, Option<HostTable> found) {
+        return found.fold(() -> success(List.<String> of()),
+                          table -> table.number()
+                                        .map(value -> Differences.unless(value == 0,
+                                                                         cgroup + " memory.oom.group is " + value)));
     }
 
     private static Result<List<String>> below(HostFiles files, HostTree tree, String cgroup) {
-        return tree.children(HostPath.CGROUP_DIR.in(cgroup))
+        return tree.children(HostPath.CGROUP_DIR, cgroup)
                    .flatMap(names -> walkEach(files, tree, cgroup, names));
     }
 

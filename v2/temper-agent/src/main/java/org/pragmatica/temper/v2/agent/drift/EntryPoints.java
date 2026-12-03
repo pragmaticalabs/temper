@@ -2,13 +2,12 @@ package org.pragmatica.temper.v2.agent.drift;
 
 import java.util.List;
 
-import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
-import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.seam.HostPrograms;
 
 import static org.pragmatica.lang.Result.success;
 
@@ -35,8 +34,8 @@ sealed interface EntryPoints {
     /// any start failure is `Unreadable` too, never the fence: no text of a start failure is read, because its wording is not a
     /// contract. A file deleted between the question and the run fails closed.
     private static Result<List<String>> atq(HostFiles files, CommandRunner runner) {
-        return files.present(HostPath.ATQ.path())
-                    .flatMap(installed -> ifInstalled(installed, runner));
+        return HostPrograms.present(files, HostPath.ATQ)
+                           .flatMap(installed -> ifInstalled(installed, runner));
     }
 
     private static Result<List<String>> ifInstalled(boolean installed, CommandRunner runner) {
@@ -46,15 +45,7 @@ sealed interface EntryPoints {
     }
 
     private static Result<List<String>> started(CommandRunner runner) {
-        return runner.run(List.of(HostPath.ATQ.path()))
-                     .fold(EntryPoints::unstartable,
-                           result -> success(refuses(result)));
-    }
-
-    private static Result<List<String>> unstartable(Cause cause) {
-        return Unreadable.unreadable(HostPath.ATQ.path(),
-                                     cause.message())
-                         .result();
+        return HostPrograms.run(runner, HostPath.ATQ).map(EntryPoints::refuses);
     }
 
     /// Marked guess (GAP-4): the design names no refusal text for `atq`; it refuses when it ran and exited non-zero (an empty

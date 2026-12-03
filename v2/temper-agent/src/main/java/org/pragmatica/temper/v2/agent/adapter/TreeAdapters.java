@@ -91,9 +91,8 @@ public sealed interface TreeAdapters {
     }
 
     private static Result<Option<String>> directoryName(Path dir, Path entry, String path) {
-        return Result.lift(entryFailure(path),
-                           () -> Files.readAttributes(entry, BasicFileAttributes.class))
-                     .map(BasicFileAttributes::isDirectory)
+        return HostAdapters.attributes(entry, entryFailure(path))
+                           .map(BasicFileAttributes::isDirectory)
                      .map(directory -> named(dir, entry, directory));
     }
 

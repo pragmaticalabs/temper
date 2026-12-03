@@ -7,6 +7,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.seam.HostTree;
 
 import static org.pragmatica.lang.Result.success;
@@ -23,7 +24,7 @@ sealed interface RootChildren {
     Set<String> EXPECTED = Set.of(Cgroups.QUEUE, Cgroups.LOGIN, Cgroups.STANDING, "init.scope");
 
     static Result<List<String>> differences(HostFiles files, HostTree tree) {
-        return tree.children(HostPath.CGROUP_ROOT.path())
+        return tree.children(HostPath.CGROUP_ROOT)
                    .flatMap(names -> holders(files, names))
                    .flatMap(holders -> checked(files, tree, holders));
     }
@@ -53,10 +54,9 @@ sealed interface RootChildren {
     }
 
     private static Result<Boolean> populated(HostFiles files, String name) {
-        return files.read(HostPath.CGROUP_EVENTS.in(name))
-                    .map(text -> text.lines()
-                                     .anyMatch(line -> line.trim()
-                                                           .equals("populated 1")));
+        return HostText.read(files, HostPath.CGROUP_EVENTS, name)
+                       .flatMap(table -> table.plain("populated"))
+                       .map(populated -> populated == 1);
     }
 
     private static Result<Boolean> pinnedOver(HostFiles files, String name) {

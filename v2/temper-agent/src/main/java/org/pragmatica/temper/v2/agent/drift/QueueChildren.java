@@ -17,7 +17,7 @@ sealed interface QueueChildren {
     String SLICE_SUFFIX = ".slice";
 
     static Result<List<String>> foreign(HostTree tree, long uid) {
-        return tree.children(HostPath.CGROUP_DIR.in(Cgroups.QUEUE))
+        return tree.children(HostPath.CGROUP_DIR, Cgroups.QUEUE)
                    .map(names -> notOurs(names, uid));
     }
 
