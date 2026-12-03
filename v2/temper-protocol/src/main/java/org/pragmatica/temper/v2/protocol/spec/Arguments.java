@@ -23,16 +23,35 @@ import static org.pragmatica.lang.Option.some;
 /// a value that itself begins with `-` is refused, as Maven reads it as an option. `-D` and `--define` are options like the
 /// others: their values are the definitions, and only definitions are read by the selector and local-repository rules. Only
 /// phases and goals are read by the test-once rule.
-public record Arguments(List<Definition> definitions,
+public record Arguments(List<Applied> options,
+                        List<Definition> definitions,
                         List<String> phases,
                         List<String> goals,
                         List<String> unclassified) {
-    public Arguments(List<Definition> definitions, List<String> phases, List<String> goals, List<String> unclassified) {
+    public Arguments(List<Applied> options,
+                     List<Definition> definitions,
+                     List<String> phases,
+                     List<String> goals,
+                     List<String> unclassified) {
+        this.options = options;
         this.definitions = definitions;
         this.phases = phases;
         this.goals = goals;
         this.unclassified = unclassified;
         Components.nonNull(this);
+    }
+
+    /// One option as the split read it: the row of the table and its value (`none` for an option that takes none).
+    public record Applied(MavenOption option, Option<String> value) {
+        public Applied(MavenOption option, Option<String> value) {
+            this.option = option;
+            this.value = value;
+            Components.nonNull(this);
+        }
+
+        public static Applied applied(MavenOption option, Option<String> value) {
+            return new Applied(option, value);
+        }
     }
 
     /// One definition: the property it names.
@@ -191,6 +210,7 @@ public record Arguments(List<Definition> definitions,
                                                               "failsafe");
 
     public static Arguments arguments(List<String> args) {
+        var options = new ArrayList<Applied>();
         var definitions = new ArrayList<Definition>();
         var phases = new ArrayList<String>();
         var goals = new ArrayList<String>();
@@ -204,6 +224,7 @@ public record Arguments(List<Definition> definitions,
 
             if (token.startsWith("-")) {
                 if (isOption(option, value)) {
+                    option.onPresent(row -> options.add(Applied.applied(row, value)));
                     option.filter(MavenOption.DEFINE::equals)
                           .flatMap(define -> value)
                           .onPresent(text -> definitions.add(Definition.definition(propertyName(text))));
@@ -223,7 +244,8 @@ public record Arguments(List<Definition> definitions,
                      : 1;
         }
 
-        return new Arguments(List.copyOf(definitions),
+        return new Arguments(List.copyOf(options),
+                             List.copyOf(definitions),
                              List.copyOf(phases),
                              List.copyOf(goals),
                              List.copyOf(unclassified));
