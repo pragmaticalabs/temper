@@ -14,13 +14,15 @@ import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.cfg.CoercionAction;
 import tools.jackson.databind.cfg.CoercionInputShape;
+import tools.jackson.databind.cfg.EnumFeature;
 import tools.jackson.databind.type.LogicalType;
 
 
 /// The one JSON mapper of the protocol: snake_case names (`artifact_ended_at`), `Option` as the value or absent, the value
 /// types of `WireMixins` as strings. Unknown fields are ignored on read (§5.1: fields may be added). Reads are strict about
 /// scalars, for every number and boolean of the protocol (C-S11-ACCEPT): a float is not an integer, a string is not a number or
-/// a boolean, a number is not a boolean, a number or a boolean is not a string, and a null is not a primitive.
+/// a boolean, a number is not a boolean, a number or a boolean is not a string (an enum's wire name
+/// included: a number is no ordinal), and a null is not a primitive.
 /// A Jackson integer read still refuses a value outside its type's range.
 public sealed interface ProtocolJson {
     static JsonMapper mapper() {
@@ -30,6 +32,7 @@ public sealed interface ProtocolJson {
                                                       .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
                                                       .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
                                                       .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+                                                      .enable(EnumFeature.FAIL_ON_NUMBERS_FOR_ENUMS)
                                                       .withCoercionConfig(LogicalType.Textual,
                                                                           config -> config.setCoercion(CoercionInputShape.Integer,
                                                                                                        CoercionAction.Fail)
