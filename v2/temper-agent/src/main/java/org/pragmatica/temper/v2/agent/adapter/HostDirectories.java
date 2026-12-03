@@ -83,10 +83,9 @@ public sealed interface HostDirectories {
         var name = child.getFileName().toString();
         var childPath = path + "/" + name;
 
-        return Result.lift(failure(childPath),
-                           () -> Files.readAttributes(child, BasicFileAttributes.class))
-                     .fold(HostDirectories::absentIsNotListed,
-                           attributes -> success(directoryName(attributes, name)));
+        return HostAdapters.attributes(child, failure(childPath)).fold(HostDirectories::absentIsNotListed,
+                                                                       attributes -> success(directoryName(attributes,
+                                                                                                           name)));
     }
 
     private static Result<Option<String>> absentIsNotListed(Cause cause) {
