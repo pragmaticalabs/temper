@@ -7,6 +7,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
@@ -37,15 +38,25 @@ class PathTableHostIT {
         assertThat(problems).isEmpty();
     }
 
+    /// The cgroup root is listed, not read: it must list on this host and hold children, or the window has nothing to read.
+    @Test
+    void theCgroupRootListsOnThisHost() {
+        var listed = HostDirectories.rootedDirectories(Path.of("/")).subdirectories(HostPath.cgroupRoot());
+
+        assertThat(listed.fold(cause -> List.of(cause.message()), names -> names)).isNotEmpty();
+        assertThat(listed.isSuccess()).isTrue();
+    }
+
     private static List<String> paths(HostPath entry) {
         return entry.perCgroup()
                ? cgroups(entry).stream().map(cgroup -> entry.in(cgroup).unwrap()).toList()
                : List.of(entry.path());
     }
 
-    /// `memory.max` is the queue's cap; `memory.current` and `memory.stat` are read for the three slices.
+    /// `memory.max` is the queue's cap and `memory.events.local` is the queue's own; `memory.current`, `memory.stat` and
+    /// `memory.events` are read for the three slices.
     private static List<String> cgroups(HostPath entry) {
-        return entry == HostPath.CGROUP_MEMORY_MAX
+        return entry == HostPath.CGROUP_MEMORY_MAX || entry == HostPath.CGROUP_MEMORY_EVENTS_LOCAL
                ? List.of(Cgroups.QUEUE)
                : SLICES;
     }

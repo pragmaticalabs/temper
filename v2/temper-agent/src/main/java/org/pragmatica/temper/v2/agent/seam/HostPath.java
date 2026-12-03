@@ -21,9 +21,13 @@ public enum HostPath {
     ARCSTATS("/proc/spl/kstat/zfs/arcstats", true, Grammar.ARCSTATS),
     CGROUP_MEMORY_CURRENT("/sys/fs/cgroup/%s/memory.current", false, Grammar.MEMORY_CURRENT),
     CGROUP_MEMORY_STAT("/sys/fs/cgroup/%s/memory.stat", false, Grammar.CGROUP_MEMORY_STAT),
-    CGROUP_MEMORY_MAX("/sys/fs/cgroup/%s/memory.max", false, Grammar.MEMORY_MAX);
+    CGROUP_MEMORY_MAX("/sys/fs/cgroup/%s/memory.max", false, Grammar.MEMORY_MAX),
+    VMSTAT("/proc/vmstat", false, Grammar.VMSTAT),
+    CGROUP_MEMORY_EVENTS("/sys/fs/cgroup/%s/memory.events", false, Grammar.MEMORY_EVENTS),
+    CGROUP_MEMORY_EVENTS_LOCAL("/sys/fs/cgroup/%s/memory.events.local", false, Grammar.MEMORY_EVENTS_LOCAL);
     /// A cgroup name: components of names, each not empty, not `.` or `..` and without NUL, after an optional leading `/`.
     private static final String CGROUP_NAME = "/?(?!\\.\\.?(?:/|\\z))[^/\\x00]+(?:/(?!\\.\\.?(?:/|\\z))[^/\\x00]+)*";
+    private static final String CGROUP_ROOT = "/sys/fs/cgroup";
     private final String text;
     private final boolean zfsOnly;
     private final Grammar grammar;
@@ -35,6 +39,10 @@ public enum HostPath {
     /// The path of an entry that has no cgroup in it.
     public String path() {
         return text;
+    }
+    /// The cgroup root directory: listed (its children are every cgroup of the host), never read as a file, so it is not an entry.
+    public static String cgroupRoot() {
+        return CGROUP_ROOT;
     }
     /// The path of a per-cgroup entry, for the named cgroup; `Unreadable` for a name that is not a path of names under the
     /// cgroup root (`/../../etc`, an empty name, a `.` or `..` or empty component, a NUL), so nothing outside the root is
