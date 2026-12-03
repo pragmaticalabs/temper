@@ -247,6 +247,17 @@ class V1ClosedReaderTest {
         assertThat(gate(r.stdout().lines().toList())).containsExactly("lock closed", "drain.queue empty", "unreadable " + J);
     }
 
+    /// P7 (vs0ab M-1): a unit directory the reader cannot search (aether's, mode 700, the reader's root without the two DAC capabilities)
+    /// holds a `marker` and no `rc`. "Cannot see" is not "no marker": the unit is `unreadable`, never `drain.units empty`.
+    @Test
+    void drain_units_aUnitDirectoryTheReaderCannotSearchReadsUnreadable_neverEmpty() throws Exception {
+        sh("chmod 755 " + HOME + " " + HOME + "/.temper; mkdir $J/u1; touch $J/u1/marker; chown aether $J/u1 $J/u1/marker; chmod 700 $J/u1");
+        var r = box.sh("setpriv --bounding-set=-dac_override,-dac_read_search " + READER + " drain");
+
+        assertThat(r.rc()).as(r.stderr()).isZero();
+        assertThat(gate(r.stdout().lines().toList())).containsExactly("lock closed", "drain.queue empty", "unreadable " + J + "/u1/marker");
+    }
+
     /// JobGc.java:41-45: a unit directory is open only with a `marker` and no `rc`; one with neither (just created) is not.
     @Test
     void drain_units_aUnitDirectoryWithNeitherMarkerNorRcIsNotOpen() throws Exception {
@@ -435,6 +446,37 @@ class V1ClosedReaderTest {
 
         assertThat(gate(lines)).isEqualTo(DRAIN_CLOSED);
         assertThat(lines).anyMatch(l -> Pattern.matches("census-unreadable [0-9]+", l));
+    }
+
+    /// vs0ab M-2: a live docker socket decides "a daemon is here"; the CLI missing on the reader's PATH is a read that cannot be made.
+    @Test
+    void census_aDockerSocketWithNoCliReadsUnreadable_neverNoDaemon() throws Exception {
+        sh("python3 -c \"import socket; s=socket.socket(socket.AF_UNIX); s.bind('/var/run/docker.sock')\"");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "drain.units empty", "unreadable docker-cli /var/run/docker.sock");
+        assertThat(closed()).containsExactly("marker closed", "identity closed", "unreadable docker-cli /var/run/docker.sock");
+    }
+
+    /// P8 (vs0ab M-3): the box shares the host's pid namespace, so a foreign container whose process holds a uid of the box's block is
+    /// visible to the box. RESET must not kill it, and the fixture must name it as a setup error (the arm is then skipped, never a verdict).
+    @Test
+    void box_aForeignContainerWithAUidOfTheBlockSurvivesReset_andIsNamedAsASetupError() throws Exception {
+        var foreign = box.name + "-foreign";
+        var image = V1Box.run(60, null, "docker", "inspect", "--format", "{{.Config.Image}}", box.name).stdout().strip();
+        var up = V1Box.run(120, null, "docker", "run", "-d", "--rm", "--user", uid, "--name", foreign, "--label", "v1box=" + BbFixtures.RUN, image, "sleep", "600");
+
+        assertThat(up.rc()).as("foreign container: " + up.stderr()).isZero();
+
+        try {
+            var reset = box.sh(RESET.replace("@U@", uid));
+
+            assertThat(reset.rc()).as("fixture reset: " + reset.stderr()).isZero();
+            assertThat(V1Box.run(60, null, "docker", "inspect", "--format", "{{.State.Running}}", foreign).stdout().strip())
+                .as("the foreign container survives RESET").isEqualTo("true");
+            assertThat(box.foreignHolders()).as("the foreign holder of uid " + uid + " is a setup error").anyMatch(l -> l.contains("uid=" + uid));
+        } finally {
+            V1Box.run(120, null, "docker", "rm", "-f", foreign);
+        }
     }
 
     /// A /proc census that saw no process, or not pid 1, is not a census: the reader in a mount namespace over a tmpfs /proc holding

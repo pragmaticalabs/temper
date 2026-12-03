@@ -77,6 +77,11 @@ final class V1Box implements AutoCloseable {
         return run(seconds, stdin, "docker", "exec", "-i", name, "bash", "-c", script);
     }
 
+    /// Processes outside the box holding a uid of its block, one `<pid> uid=<uid> <comm>` each; empty when there is none. (Stub: red first.)
+    List<String> foreignHolders() {
+        return List.of();
+    }
+
     /// `docker cp` of `src` to `dest` (a file path inside the box), then `chmod mode`.
     void put(Path src, String dest, String mode) throws IOException, InterruptedException {
         var cp = run(120, null, "docker", "cp", src.toString(), name + ":" + dest);
