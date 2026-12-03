@@ -106,6 +106,13 @@ final class TemperdHarness implements AutoCloseable {
                                .POST(HttpRequest.BodyPublishers.noBody()));
     }
 
+    HttpResponse<String> postJson(String path, String key, String body) throws Exception {
+        return send(HttpRequest.newBuilder(URI.create("http://localhost:" + server.port() + path))
+                               .header("X-API-Key", key)
+                               .header("Content-Type", "application/json")
+                               .POST(HttpRequest.BodyPublishers.ofString(body)));
+    }
+
     String queryString(String sql) throws SQLException {
         try (var connection = DriverManager.getConnection(jdbcUrl);
              var statement = connection.createStatement();

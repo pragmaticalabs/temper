@@ -11,6 +11,7 @@ import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.Submission;
 import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.controller.TicketState;
+import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
@@ -43,6 +44,11 @@ public sealed interface TicketRows {
     String UPDATE_STATE = "UPDATE tickets SET state = ?, state_detail = ?::jsonb WHERE id = ?";
     String UPDATE = "UPDATE tickets SET state = ?, state_detail = ?::jsonb, last_seq = ? WHERE id = ?";
     String AUDIT = "UPDATE tickets SET audit = audit || ? WHERE id = ?";
+
+    /// The `submit` row: `pin` and `dedup_key` are written through `NULLIF(?, '')` (none is the empty text, which neither a
+    /// host name nor a key's JSON can be), so no parameter is ever a null.
+    String INSERT = "INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, pin, source, dedup_key, last_seq, state,"
+                  + " state_detail, lane) VALUES (?, ?::jsonb, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), 0, ?, ?::jsonb, ?)";
 
     /// A ticket as stored: the core's row, the lane it was submitted to and its record, when one is stored.
     record Stored(Ticket ticket, String lane, Option<TicketRecord> record) {
@@ -210,6 +216,20 @@ public sealed interface TicketRows {
     static Result<Object[]> stateParameters(Ticket ticket) {
         return StateCodec.encode(ticket.state()).map(columns -> new Object[]{columns.state(), columns.detail(), ticket.id()
                                                                                                                       .text()});
+    }
+
+    /// The values of [#INSERT], in its order: the ticket as `submit` leaves it (`WAITING`, sequence 0) in `lane`.
+    static Result<Object[]> insertParameters(Submission submission, String lane) {
+        return Result.all(ProtocolJson.mapper().writeAsString(submission.spec()),
+                          Parsing.optionally(submission.dedupKey(),
+                                             key -> ProtocolJson.mapper().writeAsString(key)),
+                          StateCodec.encode(Waiting.waiting()))
+                     .map((spec, key, state) -> new Object[]{submission.id()
+                                                                       .text(), spec, submission.priority(), submission.submittedAt()
+                                                                                                                       .value(), submission.deadline()
+                                                                                                                                           .value(), submission.budget(), submission.pin()
+                                                                                                                                                                                    .map(HostName::text)
+                                                                                                                                                                                    .or(""), submission.source(), key.or(""), state.state(), state.detail(), lane});
     }
 
     private static Result<Raw> columns(RowAccessor row) {

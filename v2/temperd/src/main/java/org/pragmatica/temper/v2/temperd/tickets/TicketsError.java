@@ -38,4 +38,19 @@ public sealed interface TicketsError extends HttpError {
             return HttpStatus.BAD_REQUEST;
         }
     }
+
+    /// The 422 of a submit whose source is a sha256 the blob store does not hold: upload it first (`POST /api/v1/sources`).
+    record NoSuchSource(String sha256, String message) implements TicketsError {
+        static final Fn1<NoSuchSource, String> FACTORY = Causes.forOneValue("No source %s in the blob store",
+                                                                            NoSuchSource::new);
+
+        public static NoSuchSource noSuchSource(String sha256) {
+            return FACTORY.apply(sha256);
+        }
+
+        @Override
+        public HttpStatus status() {
+            return HttpStatus.UNPROCESSABLE_ENTITY;
+        }
+    }
 }
