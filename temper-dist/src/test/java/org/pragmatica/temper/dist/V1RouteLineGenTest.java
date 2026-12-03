@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `ops/mac/v1-route-line-gen.sh` (temper v2 S0A, CTO C-R10-PRECOND-2 part A): the owner's close line is never a bare route close.
 /// Until r11 lands the generator emits no close line at all and refuses with a message naming r11; a check line still generates.
 /// Every refusal plant asserts the exit code, the refusal text AND that stdout carries no line (nothing for the owner to paste).
-/// One check per mutant: the close refusal (NOCLOSE), the verb allowlist (VERBS), the host charset (HOST).
+/// One check per mutant: the close refusal (NOCLOSE), the argument count (ARGS), the verb allowlist (VERBS), the host charset (HOST).
 class V1RouteLineGenTest {
     private static final Path GEN = Path.of("..", "ops", "mac", "v1-route-line-gen.sh").toAbsolutePath().normalize();
     private static final Pattern ROUTE_CLOSE = Pattern.compile("v1-admin-route\\S*\\s+close");

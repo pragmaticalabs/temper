@@ -9,7 +9,7 @@
 #
 # <route> is $V1_ADMIN_ROUTE (default `v1-admin-route.sh`). Nothing is read from the host and nothing is run: it only prints.
 # Residual (CTO ruling): an owner who types the route's close by hand bypasses this generator; that is the owner's own act.
-# Exit: 0 line printed; 2 usage (unknown verb, bad or missing host); 3 refused (close).
+# Exit: 0 line printed; 2 usage (unknown verb, bad or missing host, any argument beyond the verb and the host); 3 refused (close).
 set -u
 verb=${1:-}; h=${2:-}
 route=${V1_ADMIN_ROUTE:-v1-admin-route.sh}
@@ -17,6 +17,7 @@ if [ "$verb" = close ]; then   #M:NOCLOSE
   echo "v1-route-line-gen: REFUSED: no close line until r11 (the digest frame before go); a bare '$route close' is never emitted" >&2
   exit 3
 fi
+[ "$#" -le 2 ] || { echo "v1-route-line-gen: takes a verb and a host, nothing more (got $# arguments)" >&2; exit 2; }   #M:ARGS
 case $verb in check) ;; *) echo "usage: v1-route-line-gen.sh check <host> (close is refused until r11)" >&2; exit 2 ;; esac   #M:VERBS
 case $h in ''|-*|*[!a-z0-9-]*) echo "v1-route-line-gen: bad host '$h' (lowercase letters, digits, '-')" >&2; exit 2 ;; esac   #M:HOST
 printf '%q check %s\n' "$route" "$h"
