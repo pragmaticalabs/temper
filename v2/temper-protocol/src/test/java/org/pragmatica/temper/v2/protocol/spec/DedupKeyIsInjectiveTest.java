@@ -53,4 +53,18 @@ class DedupKeyIsInjectiveTest {
     void aSelectionMovedFromTestsToIts_changesTheKey() {
         assertThat(build(List.of("FooTest"), List.of())).isNotEqualTo(build(List.of(), List.of("FooTest")));
     }
+
+    /// Pins the length of an atom: without it `:` and a colon in an id read as the same boundary (`["1", ":a"]` and `["1:", "a"]`
+    /// both flatten to `:2:1::a`).
+    @Test
+    void aColonMovedAcrossTheBoundaryOfTwoIds_changesTheKey() {
+        assertThat(key(List.of("1", ":a"))).isNotEqualTo(key(List.of("1:", "a")));
+    }
+
+    /// Pins the `:` after the length: with digits alone `["0", "2002101012"]` and `["1020021010", "2"]` both flatten to
+    /// `1210102002101012`, a length run that reads two ways.
+    @Test
+    void aLengthRunThatReadsTwoWays_changesTheKey() {
+        assertThat(key(List.of("0", "2002101012"))).isNotEqualTo(key(List.of("1020021010", "2")));
+    }
 }
