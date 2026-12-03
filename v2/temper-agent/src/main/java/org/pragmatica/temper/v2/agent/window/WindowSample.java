@@ -35,7 +35,14 @@ public record WindowSample(UtcInstant at, long vmstat, Map<String, EventCounts> 
     /// The window's deltas, this sample being the end: `own` is the run's own subtree read at the end (a cgroup that did not
     /// exist at the baseline, so its counters are the delta), `journalGlobalKill` the journal's line.
     public WindowDeltas deltasSince(WindowSample baseline, EventCounts own, boolean journalGlobalKill) {
-        return WindowDeltas.quiet();
+        return WindowDeltas.windowDeltas(Counter.since(baseline.vmstat, vmstat),
+                                         rootDeltas(baseline.roots),
+                                         Counter.since(baseline.queueOomLocal, queueOomLocal),
+                                         own.oom(),
+                                         own.oomKill(),
+                                         Counter.since(baseline.docker.oomKill(), docker.oomKill()),
+                                         docker.restartedSince(baseline.docker),
+                                         journalGlobalKill);
     }
 
     private List<RootChild> rootDeltas(Map<String, EventCounts> before) {
