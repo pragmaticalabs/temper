@@ -74,10 +74,10 @@ class HostPresenceTest {
     }
 
     @Test
-    void aDirectoryAboveThatIsAFileIsUnreadableNotNotThere(@TempDir Path root) {
+    void aPathBelowAFileIsNotThere(@TempDir Path root) {
         var files = FakeHost.under(root).file("/work", "a file where a directory should be").files();
 
-        assertThat(answer(files.present("/work/tool"))).isEqualTo("Unreadable");
+        assertThat(answer(files.present("/work/tool"))).isEqualTo("present=false");
     }
 
     @Test
