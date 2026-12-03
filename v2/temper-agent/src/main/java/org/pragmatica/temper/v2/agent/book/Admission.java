@@ -16,7 +16,7 @@ import static org.pragmatica.lang.Result.success;
 
 
 /// AD3: the agent is the authority on admission to its own host. It reads `H`, the book and `MemTotal` at each decision and applies
-/// `AdmissionRule`. `agentCgroup` is the agent unit's cgroup (D711) and `agentTerm` is `A`, a term and not a host reading.
+/// `AdmissionRule`; an offer for an id already in the book is answered from the book, not admitted again (G-h). `agentCgroup` is the agent unit's cgroup (D711) and `agentTerm` is `A`, a term and not a host reading.
 public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, String agentCgroup, long agentTerm) {
     private static final String MEM_TOTAL = "MemTotal";
 
@@ -55,10 +55,19 @@ public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, S
                     .runDeadlineSeconds()
                     .isEmpty()
                ? success(Decision.refused(offer, Refusal.NO_RUN_DEADLINE))
-               : Result.all(memTotal(), standing()).map((total, standing) -> AdmissionRule.decide(offer,
-                                                                                                  hCtlOverride,
-                                                                                                  total,
-                                                                                                  standing));
+               : Result.all(memTotal(),
+                            JobBook.jobBook(tickets)).flatMap((total, book) -> decided(offer, hCtlOverride, total, book));
+    }
+
+    /// G-h: an id already in the book is not admitted again (`Decision.reoffered`); any other offer meets the rules.
+    private Result<Decision> decided(Offer offer, Option<Long> hCtlOverride, long total, JobBook book) {
+        return book.find(offer.id())
+                   .fold(() -> admitted(offer, hCtlOverride, total, book),
+                         entry -> success(Decision.reoffered(offer, entry)));
+    }
+
+    private Result<Decision> admitted(Offer offer, Option<Long> hCtlOverride, long total, JobBook book) {
+        return standingOf(book).map(standing -> AdmissionRule.decide(offer, hCtlOverride, total, standing));
     }
 
     private Result<Standing> standingOf(JobBook book) {
