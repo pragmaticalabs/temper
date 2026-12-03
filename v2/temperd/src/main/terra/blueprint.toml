@@ -8,3 +8,6 @@ artifact = "org.pragmatica.temper.v2:temperd-agents:0.1.0-SNAPSHOT"
 
 [[slices]]
 artifact = "org.pragmatica.temper.v2:temperd-admin:0.1.0-SNAPSHOT"
+
+[[slices]]
+artifact = "org.pragmatica.temper.v2:temperd-fleet-reads:0.1.0-SNAPSHOT"
