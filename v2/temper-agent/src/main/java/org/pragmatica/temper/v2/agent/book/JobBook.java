@@ -8,10 +8,12 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.pragmatica.lang.Option.none;
@@ -29,6 +31,24 @@ import static org.pragmatica.lang.Result.success;
 /// private constructor, and no factory that takes keys, so every key is its entry's own `id()`.
 public final class JobBook {
     private static final Cause DUPLICATE_ID = Causes.cause("The job book holds each ticket id at most once");
+
+    /// An `accept.json` that states another ticket's id than its directory's name: the file is misfiled or its writer is wrong,
+    /// and neither id can be trusted with the budget it states.
+    public record IdDisagrees(String directory, String stated, String message) implements Cause {
+        private static final Fn2<IdDisagrees, String, String> FACTORY = Causes.forTwoValues("accept.json in ticket directory %s states id %s",
+                                                                                            IdDisagrees::new);
+
+        public IdDisagrees(String directory, String stated, String message) {
+            this.directory = directory;
+            this.stated = stated;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        public static IdDisagrees idDisagrees(String directory, String stated) {
+            return FACTORY.apply(directory, stated);
+        }
+    }
 
     private final Map<TicketId, BookEntry> byId;
 
@@ -114,9 +134,25 @@ public final class JobBook {
     }
 
     private static Result<Option<BookEntry>> unsealed(TicketStore store, TicketId id) {
-        return Result.all(store.accept(id),
+        return Result.all(store.accept(id).flatMap(accept -> named(id, accept)),
                           store.grant(id))
                      .flatMap((accept, grant) -> entryOf(id, accept, grant));
+    }
+
+    /// D448: an `accept.json` is the accept of the ticket whose directory holds it; one that states another id is unreadable,
+    /// whatever `TicketStore` read it.
+    private static Result<Option<AcceptRecord>> named(TicketId id, Option<AcceptRecord> accept) {
+        return accept.map(record -> owned(id, record))
+                     .or(success(none()));
+    }
+
+    private static Result<Option<AcceptRecord>> owned(TicketId id, AcceptRecord record) {
+        return Verify.ensure(record,
+                             stated -> stated.id()
+                                             .equals(id),
+                             IdDisagrees.idDisagrees(id.value(),
+                                                     record.id().value()))
+                     .map(Option::some);
     }
 
     /// A ticket with a grant is running, whatever else it keeps; with both files the entry states the accept's `seq` and `b`.

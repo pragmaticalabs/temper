@@ -34,11 +34,6 @@ class AcceptFileNamesItsOwnTicketTest {
     }
 
     @Test
-    void anAcceptFileThatStatesAnotherIdFailsTheStoreRead() {
-        assertThat(BookStores.jsonStore(misfiled()).accept(FakeTickets.id("a1")).isFailure()).isTrue();
-    }
-
-    @Test
     void anAcceptFileThatStatesAnotherIdFailsTheDecisionAndTheStanding(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root), misfiled());
 
