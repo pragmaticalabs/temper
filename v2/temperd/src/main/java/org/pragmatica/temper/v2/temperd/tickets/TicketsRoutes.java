@@ -1,4 +1,4 @@
-package org.pragmatica.temper.v2.temperd;
+package org.pragmatica.temper.v2.temperd.tickets;
 
 import java.util.List;
 
