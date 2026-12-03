@@ -15,6 +15,7 @@ public enum RefusalReason implements WireName {
     REPEATED_TEST_GOAL("repeated-test-goal"),
     WHITESPACE_ARGUMENT("whitespace-argument"),
     UNKNOWN_ARGUMENT("unknown-argument"),
+    NO_PHASE_OR_GOAL("no-phase-or-goal"),
     BUDGET_OVER_SCORE_BOUND("budget-over-score-bound");
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown refusal reason: %s");
     private final String text;

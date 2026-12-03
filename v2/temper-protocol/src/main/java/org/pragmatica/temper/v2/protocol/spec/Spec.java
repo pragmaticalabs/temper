@@ -20,6 +20,7 @@ import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.BUDGET_OVER_S
 import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.RAW_REPO_LOCAL;
 import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.RAW_SELECTOR;
 import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.REPEATED_TEST_GOAL;
+import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.NO_PHASE_OR_GOAL;
 import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.UNKNOWN_ARGUMENT;
 import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.WHITESPACE_ARGUMENT;
 import static org.pragmatica.temper.v2.protocol.spec.SpecError.Refused.refused;
@@ -152,7 +153,7 @@ public record Spec(String repo,
 
     /// The refusals that need nothing from the host, in VR4's order. Every way into a `Spec` makes them. A token with whitespace
     /// is no token, and a token the table does not classify is no option, value, phase or goal: both are refused before any rule
-    /// reads a definition, a phase or a goal, so no rule ever reads an argument list it could not classify.
+    /// reads a definition, a phase or a goal, so no rule ever reads an argument list it could not classify. A build that names no phase and no goal runs nothing and is refused last.
     private static Result<RawSpec> hostFree(RawSpec raw) {
         return success(raw).filter(refused(WHITESPACE_ARGUMENT),
                                    Spec::noWhitespace)
@@ -163,7 +164,9 @@ public record Spec(String repo,
                       .filter(refused(RAW_REPO_LOCAL),
                               r -> !Arguments.arguments(r.args()).defines(REPO_LOCAL_PROPERTIES))
                       .filter(refused(REPEATED_TEST_GOAL),
-                              r -> Arguments.arguments(r.args()).runsTestsAtMostOnce());
+                              r -> Arguments.arguments(r.args()).runsTestsAtMostOnce())
+                      .filter(refused(NO_PHASE_OR_GOAL),
+                              r -> !JobKind.BUILD.text().equals(r.kind()) || Arguments.arguments(r.args()).namesPhaseOrGoal());
     }
 
     /// A raw spec with a part missing (a null, or a null in a list) is malformed, never a NullPointerException.
