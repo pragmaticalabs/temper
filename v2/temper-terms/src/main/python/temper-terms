@@ -15,7 +15,7 @@ The terms file is /etc/temper/terms. Two seams exist for tests and are refused (
 non-root caller can use them: --terms-file <path> (get, derive, check) and --meminfo-file <path> (derive, check, live).
 --terms-file is not a mode: every derive and check still reads live.
 
-Refusals: 83 terms-parse | terms-schema | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a memory bound below 1 MiB) | meminfo-parse | usage | internal |
+Refusals: 83 terms-parse | terms-schema | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a derive written as a limit, below 1 MiB) | meminfo-parse | usage | internal |
 test-seam-at-root; 82 memtotal-drop (live total below the file's memtotal, on every derive and on check).
 """
 import os
