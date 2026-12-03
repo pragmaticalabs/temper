@@ -223,9 +223,10 @@ class WindowReaderTest {
                                    .root("user.slice", 4, 4)
                                    .queueLocal(0)
                                    .dockerClimbing(controlGroup);
+        var read = fixture.reader().baseline();
 
-        assertThat(FakeHost.isUnreadable(fixture.reader().baseline())).as("baseline with ControlGroup " + controlGroup)
-                  .isTrue();
+        assertThat(read.isFailure()).as("baseline with ControlGroup " + controlGroup).isTrue();
+        assertThat(message(read)).contains("Cannot read " + controlGroup).contains("not a cgroup name");
     }
 
     @Test
