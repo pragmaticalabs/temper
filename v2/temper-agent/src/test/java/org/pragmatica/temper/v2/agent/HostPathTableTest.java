@@ -1,11 +1,13 @@
 package org.pragmatica.temper.v2.agent;
 
+import org.pragmatica.temper.v2.agent.seam.HostPath;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
+
 
 /// The table's values, pinned once: OpenZFS exposes the ARC statistics at `/proc/spl/kstat/zfs/arcstats` (checked on
 /// bigboy, C-S2-HOSTREAD H1); `/sys/module/zfs/kstat/arcstats` does not exist. A wrong value here turns the host test
@@ -38,9 +40,8 @@ class HostPathTableTest {
     void theControlGroupTextOfSystemctlWithItsLeadingSlashNamesTheSameFileAsTheNameWithout() {
         var spelt = "/user.slice/user-1001.slice/user@1001.service/app.slice/temper-docker.service";
 
-        assertThat(HostPath.CGROUP_MEMORY_MAX.in(spelt).unwrap())
-            .isEqualTo(HostPath.CGROUP_MEMORY_MAX.in(spelt.substring(1)).unwrap())
-            .isEqualTo("/sys/fs/cgroup" + spelt + "/memory.max");
+        assertThat(HostPath.CGROUP_MEMORY_MAX.in(spelt).unwrap()).isEqualTo(HostPath.CGROUP_MEMORY_MAX.in(spelt.substring(1)).unwrap())
+                  .isEqualTo("/sys/fs/cgroup" + spelt + "/memory.max");
     }
 
     @ParameterizedTest
@@ -57,18 +58,18 @@ class HostPathTableTest {
     void onlyTheZfsEntriesAreZfsOnlyAndOnlyTheCgroupEntriesArePerCgroup() {
         assertThat(HostPath.values()).filteredOn(HostPath::zfsOnly).containsExactly(HostPath.ARC_MAX, HostPath.ARCSTATS);
         assertThat(HostPath.values()).filteredOn(HostPath::perCgroup)
-                                     .containsExactly(HostPath.CGROUP_MEMORY_CURRENT,
-                                                      HostPath.CGROUP_MEMORY_STAT,
-                                                      HostPath.CGROUP_MEMORY_MAX,
-                                                      HostPath.CGROUP_MEMORY_EVENTS,
-                                                      HostPath.CGROUP_MEMORY_EVENTS_LOCAL);
+                  .containsExactly(HostPath.CGROUP_MEMORY_CURRENT,
+                                   HostPath.CGROUP_MEMORY_STAT,
+                                   HostPath.CGROUP_MEMORY_MAX,
+                                   HostPath.CGROUP_MEMORY_EVENTS,
+                                   HostPath.CGROUP_MEMORY_EVENTS_LOCAL);
     }
 
     @Test
     void theWindowsPathsAreTheKernelsOwn() {
         assertThat(HostPath.VMSTAT.path()).isEqualTo("/proc/vmstat");
-        assertThat(HostPath.CGROUP_MEMORY_EVENTS.in("temper.slice")).isEqualTo("/sys/fs/cgroup/temper.slice/memory.events");
-        assertThat(HostPath.CGROUP_MEMORY_EVENTS_LOCAL.in("temper.slice")).isEqualTo("/sys/fs/cgroup/temper.slice/memory.events.local");
+        assertThat(HostPath.CGROUP_MEMORY_EVENTS.in("temper.slice").unwrap()).isEqualTo("/sys/fs/cgroup/temper.slice/memory.events");
+        assertThat(HostPath.CGROUP_MEMORY_EVENTS_LOCAL.in("temper.slice").unwrap()).isEqualTo("/sys/fs/cgroup/temper.slice/memory.events.local");
         assertThat(HostPath.cgroupRoot()).isEqualTo("/sys/fs/cgroup");
     }
 }

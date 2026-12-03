@@ -51,8 +51,9 @@ public sealed interface HostText {
 
     /// Like `find`, for a per-cgroup table entry, for the named cgroup.
     static Result<Option<HostTable>> find(HostFiles files, HostPath file, String cgroup) {
-        return files.find(file.in(cgroup))
-                    .flatMap(found -> parsed(file, found));
+        return file.in(cgroup)
+                   .flatMap(files::find)
+                   .flatMap(found -> parsed(file, found));
     }
 
     private static Result<Option<HostTable>> parsed(HostPath file, Option<String> found) {
