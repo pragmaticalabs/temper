@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.agent.guard;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.seam.ByteCounts;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
@@ -16,10 +17,17 @@ import static org.pragmatica.lang.Result.success;
 /// overshoot is counted inside `pinned_uncharged`, which subtracts only `min(size, arc_cap)`. A host without the ZFS module
 /// has no ARC and no guard.
 public sealed interface ArcGuard {
-    /// The parameter and the current size, in bytes.
+    /// The parameter and the current size, in bytes; neither is negative on any construction path (`ByteCounts`), which is what
+    /// makes `parameter == 0` the whole of "no cap" in `uncapped`.
     record ArcReading(long parameter, long size) {
-        public static ArcReading arcReading(long parameter, long size) {
-            return new ArcReading(parameter, size);
+        public ArcReading(long parameter, long size) {
+            this.parameter = parameter;
+            this.size = size;
+            ByteCounts.check(ArcReading.class, parameter, size).unwrap();
+        }
+
+        public static Result<ArcReading> arcReading(long parameter, long size) {
+            return ByteCounts.check(ArcReading.class, parameter, size).map(_ -> new ArcReading(parameter, size));
         }
     }
 
@@ -41,7 +49,7 @@ public sealed interface ArcGuard {
         return Result.all(HostText.number(HostPath.ARC_MAX.path(),
                                           parameter),
                           files.read(HostPath.ARCSTATS.path()).flatMap(ArcGuard::sizeOf))
-                     .map(ArcReading::arcReading)
+                     .flatMap(ArcReading::arcReading)
                      .map(reading -> some(reading));
     }
 

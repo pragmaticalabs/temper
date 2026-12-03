@@ -47,15 +47,17 @@ public sealed interface ReserveGuard {
                      .map((anon, file, kernel, sock) -> anon + file + kernel + sock);
     }
 
-    /// Marked guess: never below zero (a skew between the two reads must not add bytes).
+    /// May be below zero (a skew between the two reads): `subtracted` clamps it, and with `overlap >= 0` (`GuardTerms`) its one
+    /// clamp covers this case, so there is no second clamp here.
     private static Result<Long> unchargedReclaimable(MemInfo info, MemoryStat root) {
         return Result.all(info.field("KReclaimable"),
                           root.field("slab_reclaimable"))
-                     .map((all, charged) -> Math.max(0, all - charged));
+                     .map((all, charged) -> all - charged);
     }
 
     /// What `pinned_uncharged` takes off for the uncharged reclaimable bytes: all of it less `overlap`; nothing while `overlap`
-    /// is unknown. Marked guess: an `overlap` above the reclaimable bytes subtracts nothing.
+    /// is unknown. Marked guess: an `overlap` above the reclaimable bytes subtracts nothing, and neither does a reclaimable
+    /// figure below zero (a skew between the reads must not add bytes): `max(0, reclaimable - overlap)` with `overlap >= 0`.
     private static long subtracted(long reclaimable, GuardTerms terms) {
         return terms.overlap()
                     .map(overlap -> Math.max(0, reclaimable - overlap))

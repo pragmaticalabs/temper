@@ -9,7 +9,8 @@ import java.util.List;
 /// - `H = Q - A - pinned_residue`
 /// - `free = H - book`
 ///
-/// `Q` is the `memory.max` of `temper.slice`; `A` is a term (the agent unit's pinned peak with its margin), not a host reading;
+/// `Q` is a plain number here: the bound taken from the terms file (C-AG4-R3 (b)), which `Cgroups.memoryMax` measures and the
+/// drift guard (WP6) compares; `A` is a term (the agent unit's pinned peak with its margin), not a host reading;
 /// `book` is the job book's sum of budgets (WP3).
 public sealed interface Headroom {
     /// Marked guess: never below zero. The three pinned figures are read some microseconds apart, so a skew can make the

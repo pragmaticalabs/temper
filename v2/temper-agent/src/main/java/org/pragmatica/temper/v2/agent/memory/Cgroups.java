@@ -32,7 +32,10 @@ public record Cgroups(HostFiles files) {
         return Result.all(current(cgroup), stat(cgroup)).flatMap(Pinned::pinned);
     }
 
-    /// The cap the kernel enforces on the cgroup. `max` (no cap) is not a number, so it fails: there is no `Q` without a cap.
+    /// The cap the kernel enforces on the cgroup, as a measurement. `max` (no cap) is not a number, so it fails: there is no `Q`
+    /// without a cap. Under C-AG4-R3 (b) the bound `Q` is the terms file's value, not this read (a `memory.max` raised out of
+    /// band would raise `H` if it were the bound): WP6's drift guard compares this measurement with the terms value once the
+    /// one terms parser lands (GAP-8: `DriftTerms` takes plain numbers until then).
     public Result<Long> memoryMax(String cgroup) {
         return files.read(HostPath.CGROUP_MEMORY_MAX.in(cgroup))
                     .flatMap(text -> HostText.number("memory.max", text));
