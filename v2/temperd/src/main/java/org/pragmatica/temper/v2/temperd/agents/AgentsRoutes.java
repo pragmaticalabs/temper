@@ -1,4 +1,4 @@
-package org.pragmatica.temper.v2.temperd;
+package org.pragmatica.temper.v2.temperd.agents;
 
 import java.nio.charset.StandardCharsets;
 
@@ -18,8 +18,8 @@ import org.pragmatica.http.routing.RouteSource;
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
-import org.pragmatica.temper.v2.temperd.Agents.PollReply;
-import org.pragmatica.temper.v2.temperd.Agents.PollRequest;
+import org.pragmatica.temper.v2.temperd.agents.Agents.PollReply;
+import org.pragmatica.temper.v2.temperd.agents.Agents.PollRequest;
 
 
 /// The hand-written routes of the Agents slice, role `agent`. The body is read as raw bytes and parsed by the protocol's codecs

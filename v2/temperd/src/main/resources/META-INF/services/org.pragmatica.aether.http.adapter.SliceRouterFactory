@@ -1,2 +1,2 @@
 org.pragmatica.temper.v2.temperd.TicketsRoutes
-org.pragmatica.temper.v2.temperd.AgentsRoutes
+org.pragmatica.temper.v2.temperd.agents.AgentsRoutes

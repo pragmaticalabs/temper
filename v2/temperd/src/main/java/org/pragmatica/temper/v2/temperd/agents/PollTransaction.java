@@ -1,4 +1,4 @@
-package org.pragmatica.temper.v2.temperd;
+package org.pragmatica.temper.v2.temperd.agents;
 
 import java.time.Instant;
 import java.util.List;
@@ -21,8 +21,8 @@ import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
-import org.pragmatica.temper.v2.temperd.Agents.PollReply;
-import org.pragmatica.temper.v2.temperd.Agents.PollRequest;
+import org.pragmatica.temper.v2.temperd.agents.Agents.PollReply;
+import org.pragmatica.temper.v2.temperd.agents.Agents.PollRequest;
 
 
 /// One `POST /agent/v1/poll` in ONE transaction, in the lock order every writer of these tables keeps: the `hosts` rows
