@@ -109,6 +109,7 @@ class KernelTextParsersTest {
                            .file(HostPath.ARC_MAX.path(), "8192000\n")
                            .file(HostPath.ARCSTATS.path(), "name type data\nsize 4 4096");
 
-        assertThat(message(ArcGuard.read(host.files()))).startsWith("Cannot read arcstats");
+        // the guard joins its two reads, so the cause arrives inside a composite
+        assertThat(message(ArcGuard.read(host.files()))).contains("Cannot read arcstats: the last line is cut short");
     }
 }
