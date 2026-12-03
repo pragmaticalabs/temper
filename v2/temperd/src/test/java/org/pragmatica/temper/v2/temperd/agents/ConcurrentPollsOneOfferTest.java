@@ -1,0 +1,51 @@
+package org.pragmatica.temper.v2.temperd.agents;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// S3 Invariant B, "One runner", breaking input "two polls racing for one offer": every ticket is offered to host-a (epoch 1,
+/// seq 1) and host-a's accept races, in one burst, with host-b's claim of the same `(id, seq)`. The CAS is one transaction per
+/// poll under the hosts lock, so exactly one poll turns the row `RUNNING` and the other is told `revoked`.
+class ConcurrentPollsOneOfferTest extends AgentsTestBase {
+    private static final int OFFERS = 8;
+
+    @Test
+    void polls_racingForOneOffer_leaveOneRunnerPerTicket() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertHost(HOST_B, "ACTIVE", 1);
+
+        var ids = new ArrayList<String>();
+        for (var index = 0; index < OFFERS; index++) {
+            ids.add("race-" + index);
+            insertTicket("race-" + index, "OFFERED", offered(HOST_A, 1, 1, 0), 1);
+        }
+        var accepts = ids.stream().map(id -> accepted(id, 1)).toList();
+
+        var answers = postTogether(List.of(HOST_A, HOST_B), List.of(poll(1, accepts), poll(1, accepts)));
+
+        assertThat(answers).extracting(response -> response.statusCode()).containsExactly(200, 200);
+        assertThat(answer(answers.get(0)).running()).extracting(id -> id.value()).containsExactlyInAnyOrderElementsOf(ids);
+        assertThat(answer(answers.get(0)).revoked()).isEmpty();
+        assertThat(answer(answers.get(1)).running()).isEmpty();
+        assertThat(answer(answers.get(1)).revoked()).extracting(id -> id.value()).containsExactlyInAnyOrderElementsOf(ids);
+        assertThat(query("SELECT count(*) FROM tickets WHERE state = 'RUNNING' AND state_detail->>'host' = '" + HOST_A + "'"))
+                .isEqualTo(String.valueOf(OFFERS));
+        assertThat(query("SELECT count(*) FROM tickets WHERE state <> 'RUNNING'")).isEqualTo("0");
+    }
+
+    @Test
+    void polls_sameHostTwiceAtOnce_areBothAnsweredRunningAndTheRowIsRunningOnce() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertTicket("twice", "OFFERED", offered(HOST_A, 1, 1, 0), 1);
+
+        var accepts = List.of(accepted("twice", 1));
+        var answers = postTogether(List.of(HOST_A, HOST_A), List.of(poll(1, accepts), poll(1, accepts)));
+
+        assertThat(answers).allSatisfy(response -> assertThat(answer(response).running()).extracting(id -> id.value())
+                                                                                        .containsExactly("twice"));
+        assertThat(query("SELECT state || '/' || last_seq FROM tickets WHERE id = 'twice'")).isEqualTo("RUNNING/1");
+    }
+}
