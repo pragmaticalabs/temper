@@ -120,7 +120,7 @@ class HostGrammarTest {
         List<String> unlistedWithNoNumber() {
             return switch (this) {
                 case MEMINFO -> List.of("Cached:         lots kB", "HugePages_Free:    lots", "Foo:   99999999999999999999 kB");
-                case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("foo lots", "foo 99999999999999999999");
+                case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT, VMSTAT, CGROUP_MEMORY_EVENTS, CGROUP_MEMORY_EVENTS_LOCAL -> List.of("foo lots", "foo 99999999999999999999");
                 case ARCSTATS -> List.of("foo                             4    lots", "bar                             lots 5");
                 default -> List.<String> of();
             };
@@ -132,6 +132,8 @@ class HostGrammarTest {
                 case MEMINFO -> List.of("Cached:         5 kB", "HugePages_Free:    3");
                 case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("workingset_refault_anon 3");
                 case ARCSTATS -> List.of("other                           4    7");
+                case VMSTAT -> List.of("pgmajfault 4");
+                case CGROUP_MEMORY_EVENTS, CGROUP_MEMORY_EVENTS_LOCAL -> List.of("future_key 5");
                 default -> List.<String> of();
             };
         }
@@ -140,7 +142,7 @@ class HostGrammarTest {
         List<String> breakingTheGenericForm() {
             return switch (this) {
                 case MEMINFO -> List.of("Foo 12", "Foo: 12 xB", "Foo: 1 2 3 kB", "Foo:");
-                case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("Foo", "Foo 1 2");
+                case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT, VMSTAT, CGROUP_MEMORY_EVENTS, CGROUP_MEMORY_EVENTS_LOCAL -> List.of("Foo", "Foo 1 2");
                 case ARCSTATS -> List.of("foo 4", "foo 4 5 6");
                 default -> List.of("Foo 12");
             };
