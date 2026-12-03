@@ -58,6 +58,8 @@ class ProtocolWireRoundTripTest {
                                                                       Map.entry("CauseTable", "a function table, no value"),
                                                                       Map.entry("VerdictRules", "a function table, no value"),
                                                                       Map.entry("ProtocolJson", "the mapper holder"),
+                                                                      Map.entry("Components", "the one non-null check, no value"),
+                                                                      Map.entry("Arguments", "the parsed Maven argument model of a spec, in-process"),
                                                                       Map.entry("WireMixins", "the mapper's mixins"),
                                                                       Map.entry("WireName", "the enum contract, no value"));
 
