@@ -12,8 +12,10 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /// A throwaway Ubuntu container for the v1-closed tests (temper v2 S0A): the host's docker CLI drives one `--pid=host` container with
-/// only the capabilities the arms use, SYS_ADMIN and AUDIT_CONTROL (C-S0A-BOX; the reader and the close read /proc in the init pid
-/// namespace, C-L3), named `v1box-<jvm pid>-<n>`, bounded by its own `sleep` and removed by [#close()].
+/// only the capabilities the arms use (C-S0A-BOX named SYS_ADMIN and AUDIT_CONTROL; run f2 on cloudbb-9 showed the census also needs
+/// SYS_PTRACE, for `stat /proc/N/exe` of another uid, and that docker's AppArmor profile denies the arms' `unshare -m` and `mount --bind`
+/// even with SYS_ADMIN, so the box runs with that one profile unconfined: a deviation to rule on). The reader and the close read /proc
+/// in the init pid namespace, C-L3, named `v1box-<jvm pid>-<n>`, bounded by its own `sleep` and removed by [#close()].
 /// The image is built once per host from `v1box/Dockerfile` (tag = the md5 of the file).
 /// Every account the tests create takes a uid from a per-box random block (`uidBase`). The box sees the host's processes, so the
 /// block does not isolate it: a fixture act that kills reaches only processes in the box's mount namespace ([#CONFINED]), and a
@@ -58,7 +60,7 @@ final class V1Box implements AutoCloseable {
 
         var name = "v1box-" + BbFixtures.RUN + "-" + (++seq);
         var base = 40000 + new java.util.Random().nextInt(15000);
-        var up = run(120, null, "docker", "run", "-d", "--rm", "--cap-add", "SYS_ADMIN", "--cap-add", "AUDIT_CONTROL", "--pid=host", "--name", name, "--label", "v1box=" + BbFixtures.RUN, tag,
+        var up = run(120, null, "docker", "run", "-d", "--rm", "--cap-add", "SYS_ADMIN", "--cap-add", "AUDIT_CONTROL", "--cap-add", "SYS_PTRACE", "--security-opt", "apparmor=unconfined", "--pid=host", "--name", name, "--label", "v1box=" + BbFixtures.RUN, tag,
                      "sleep", "3600");
 
         if (up.rc() != 0) {
