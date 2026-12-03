@@ -1,7 +1,9 @@
 package org.pragmatica.temper.v2.temperd.tickets;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.pragmatica.aether.resource.db.Sql;
@@ -10,24 +12,33 @@ import org.pragmatica.aether.slice.annotation.Slice;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.Verify;
+import org.pragmatica.temper.v2.controller.Admission;
+import org.pragmatica.temper.v2.controller.Dedup;
+import org.pragmatica.temper.v2.controller.Dedup.Candidate;
+import org.pragmatica.temper.v2.controller.Dedup.DedupOf;
 import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.HostSilence;
 import org.pragmatica.temper.v2.controller.ReadClock;
 import org.pragmatica.temper.v2.controller.Reading;
+import org.pragmatica.temper.v2.controller.Submission;
 import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.controller.TicketListing;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows.Stored;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.BadRequest;
+import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchSource;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchTicket;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.Parsing;
@@ -35,7 +46,7 @@ import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 
 
-/// The Tickets slice (design 11.1), read side: one ticket with its record, verdict and cause (VR1, VR9: computed by the core's
+/// The Tickets slice (design 11.1): `submit` (VR8 dedup, F14 guard and the one `WAITING` insert in one transaction), then the read side: one ticket with its record, verdict and cause (VR1, VR9: computed by the core's
 /// [Reading] on every read, never stored), the list with `lane`, `host`, `state` and `since` (sealed and ingested tickets
 /// included: [TicketListing]), and `cancel` (the core's [Ticket#cancelled], acting on `OFFERED` without the agent). Every rule
 /// lives in the core; this slice reads rows, calls the core and writes the one state row in one transaction.
@@ -56,6 +67,78 @@ public interface Tickets {
     record CancelCommand(TicketId id) {
         public static CancelCommand cancelCommand(TicketId id) {
             return new CancelCommand(id);
+        }
+    }
+
+    /// The command of [#submit]: the lane, the spec as the CLI wrote it (parsed by `Spec.parse`, the only reader), the sha256 of the
+    /// source bundle the blob store holds, an optional pin to one host and the agent version VR8's key carries.
+    record SubmitCommand(String lane, RawSpec spec, String source, Option<String> pin, String agentVersion) {
+        /// A spec above `0.75 * MemTotal` is `Spec.parse`'s refusal, but no row of `hosts` carries `MemTotal` (MARKED GUESS: the
+        /// F14 guard, `b <= H_nominal`, bounds `b` by `Q`, which is below `MemTotal`, so the bound is the guard's and this is
+        /// one pebibyte, a value no host reaches).
+        private static final long UNKNOWN_MEM_TOTAL = 1L<< 50;
+        /// MARKED GUESS: `b` of a spec with no `--mem` (the design names no default), in the unit the agent reports `free` in
+        /// (bytes, like `--mem` times 2^30).
+        private static final long DEFAULT_BUDGET = 1L<< 30;
+        /// MARKED GUESS: the queue deadline (AD8) is a day after the submit; S0 measures the real number (design 4.3).
+        private static final Duration QUEUE_DEADLINE = Duration.ofDays(1);
+
+        public static SubmitCommand submitCommand(String lane,
+                                                  RawSpec spec,
+                                                  String source,
+                                                  Option<String> pin,
+                                                  String agentVersion) {
+            return new SubmitCommand(lane, spec, source, pin, agentVersion);
+        }
+
+        /// The request body, read as the protocol's JSON; anything else is a `400` naming the body.
+        public static Result<SubmitCommand> parse(String body) {
+            return ProtocolJson.mapper()
+                               .readString(body, SubmitCommand.class)
+                               .mapError(cause -> BadRequest.badRequest("body",
+                                                                        cause.message()));
+        }
+
+        /// The ticket this command makes at `clock.now()`, in `lane`'s `priority`: a new id, the spec parsed, the budget `b`
+        /// from `--mem`, VR8's key (none for `--fresh`, `--repeat`, `mutate`, `exec`).
+        Result<Submission> submission(int priority, ReadClock clock) {
+            return Result.all(Spec.parse(spec, UNKNOWN_MEM_TOTAL),
+                              TicketId.ticketId(UUID.randomUUID().toString()),
+                              Parsing.optionally(pin, this::pinName),
+                              UtcInstant.utcInstant(clock.now().value().plus(QUEUE_DEADLINE)))
+                         .map((parsed, id, pinned, deadline) -> Submission.submission(id,
+                                                                                      parsed,
+                                                                                      priority,
+                                                                                      clock.now(),
+                                                                                      deadline,
+                                                                                      parsed.memGiB()
+                                                                                            .map(SubmitCommand::bytes)
+                                                                                            .or(DEFAULT_BUDGET),
+                                                                                      pinned,
+                                                                                      source,
+                                                                                      parsed.dedupKey(agentVersion)));
+        }
+
+        private Result<HostName> pinName(String raw) {
+            return HostName.hostName(raw).mapError(cause -> BadRequest.badRequest("pin", cause.message()));
+        }
+
+        private static long bytes(int gib) {
+            return (long) gib << 30;
+        }
+    }
+
+    /// The answer of [#submit]: the id of the ticket, and whether it is the id of an existing one (`dedup`: VR8's `dedup-of <id>`,
+    /// never a new id). `text` is the line a CLI prints: `dedup-of <id>` loud, or `ticket <id>` for a new ticket.
+    record SubmitAnswer(String id, boolean dedup, String text) {
+        public static SubmitAnswer created(TicketId id) {
+            return new SubmitAnswer(id.text(), false, "ticket " + id.text());
+        }
+
+        public static SubmitAnswer dedupOf(DedupOf hit) {
+            return new SubmitAnswer(hit.of().text(),
+                                    true,
+                                    hit.text());
         }
     }
 
@@ -217,6 +300,7 @@ public interface Tickets {
     Promise<Option<TicketServed>> ticket(TicketQuery query);
     Promise<List<TicketServed>> list(ListQuery query);
     Promise<TicketServed> cancel(CancelCommand command);
+    Promise<SubmitAnswer> submit(SubmitCommand command);
 
     static Tickets tickets(@Sql SqlConnector connector) {
         return new tickets(connector, Instant.now());
@@ -227,6 +311,11 @@ public interface Tickets {
         private static final String BY_ID = TicketRows.SELECT + " WHERE t.id = ?";
         private static final String BY_LANE = TicketRows.SELECT + " WHERE t.lane = ?";
         private static final String LOCKED_BY_ID = BY_ID + " FOR UPDATE OF t";
+        private static final String BY_DEDUP_KEY = TicketRows.SELECT + " WHERE t.dedup_key = ?";
+        private static final String TOUCH_SOURCE = "UPDATE blobs SET last_ref_at = now() WHERE sha256 = ?";
+        private static final String LANE_PRIORITY = "SELECT priority FROM lane_prio WHERE lane = ?";
+        /// MARKED GUESS: a lane with no `lane_prio` row is class 0 (the design fixes no default class).
+        private static final int DEFAULT_PRIORITY = 0;
 
         @Override
         public Promise<Option<TicketServed>> ticket(TicketQuery query) {
@@ -252,6 +341,99 @@ public interface Tickets {
                                                                                     command.id().text())
                                                                      .flatMap(found -> found.async(NoSuchTicket.noSuchTicket(command.id())))
                                                                      .flatMap(stored -> cancelled(transaction, stored)));
+        }
+
+        /// VR8, F14 and the insert in one transaction: the source is held (and its `last_ref_at` refreshed), the spec parses, a dedup
+        /// target answers `dedup-of`, else the core's guard admits the budget against the fleet and the one `WAITING` row is written.
+        /// MARKED GUESS: a dedup hit is answered before the fleet guard (a `PASSED` record needs no host), and a refusal writes no row.
+        @Override
+        public Promise<SubmitAnswer> submit(SubmitCommand command) {
+            return connector.transactional(transaction -> sourceHeld(transaction, command.source()).flatMap(_ -> submitted(transaction,
+                                                                                                                           command)));
+        }
+
+        private Promise<Unit> sourceHeld(SqlConnector transaction, String sha256) {
+            return transaction.update(TOUCH_SOURCE, sha256)
+                              .flatMap(touched -> touched > 0
+                                                  ? Promise.success(Unit.unit())
+                                                  : NoSuchSource.noSuchSource(sha256).promise());
+        }
+
+        private Promise<SubmitAnswer> submitted(SqlConnector transaction, SubmitCommand command) {
+            return clockAndFleet(transaction).flatMap((clock, fleet) -> priority(transaction,
+                                                                                 command.lane()).flatMap(priority -> command.submission(priority,
+                                                                                                                                        clock)
+                                                                                                                            .async())
+                                                                                .flatMap(submission -> decided(transaction,
+                                                                                                               submission,
+                                                                                                               command.lane(),
+                                                                                                               fleet,
+                                                                                                               clock)));
+        }
+
+        private Promise<Integer> priority(SqlConnector transaction, String lane) {
+            return transaction.queryOptional(LANE_PRIORITY,
+                                             row -> row.getInt("priority"),
+                                             lane)
+                              .map(found -> found.or(DEFAULT_PRIORITY));
+        }
+
+        private Promise<SubmitAnswer> decided(SqlConnector transaction,
+                                              Submission submission,
+                                              String lane,
+                                              Fleet fleet,
+                                              ReadClock clock) {
+            return candidates(transaction, submission, fleet, clock).map(found -> Dedup.target(submission.dedupKey(),
+                                                                                               found,
+                                                                                               fleet,
+                                                                                               clock))
+                             .flatMap(hit -> hit.fold(() -> admitted(transaction, submission, lane, fleet),
+                                                      target -> Promise.success(SubmitAnswer.dedupOf(target))));
+        }
+
+        private Promise<List<Candidate>> candidates(SqlConnector transaction,
+                                                    Submission submission,
+                                                    Fleet fleet,
+                                                    ReadClock clock) {
+            return Parsing.optionally(submission.dedupKey(),
+                                      key -> ProtocolJson.mapper().writeAsString(key))
+                          .async()
+                          .flatMap(key -> key.fold(() -> Promise.success(List.<Stored> of()),
+                                                   text -> transaction.queryList(BY_DEDUP_KEY, TicketRows::stored, text)))
+                          .flatMap(rows -> candidatesOf(rows, fleet, clock).async());
+        }
+
+        /// A stored ticket as a dedup target: its lazy rows applied, its verdict computed on read (VR1) when it has one.
+        private static Result<List<Candidate>> candidatesOf(List<Stored> rows, Fleet fleet, ReadClock clock) {
+            return Result.allOf(rows.stream()
+                                    .map(row -> candidate(row.withTicket(row.ticket().lapsed(clock)),
+                                                          fleet,
+                                                          clock)));
+        }
+
+        private static Result<Candidate> candidate(Stored row, Fleet fleet, ReadClock clock) {
+            return Reading.served(row.ticket(),
+                                  row.record(),
+                                  fleet,
+                                  clock)
+                          .map(beside -> Candidate.candidate(row.ticket(),
+                                                             beside.verdict()));
+        }
+
+        private Promise<SubmitAnswer> admitted(SqlConnector transaction,
+                                               Submission submission,
+                                               String lane,
+                                               Fleet fleet) {
+            return Admission.admissible(submission, fleet)
+                            .async()
+                            .flatMap(admissible -> inserted(transaction, admissible, lane));
+        }
+
+        private Promise<SubmitAnswer> inserted(SqlConnector transaction, Submission submission, String lane) {
+            return TicketRows.insertParameters(submission, lane)
+                             .async()
+                             .flatMap(parameters -> transaction.update(TicketRows.INSERT, parameters))
+                             .map(_ -> SubmitAnswer.created(submission.id()));
         }
 
         private Promise<List<Stored>> rows(ListQuery query) {
