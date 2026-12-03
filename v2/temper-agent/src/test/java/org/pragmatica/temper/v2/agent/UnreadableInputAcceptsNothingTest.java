@@ -55,7 +55,7 @@ class UnreadableInputAcceptsNothingTest {
 
     @Test
     void aMissingQueueCapFailsTheDecision(@TempDir Path root) {
-        var host = FakeHost.under(root).file(HostPath.MEMINFO.path(), "MemTotal: 16777216 kB\n");
+        var host = FakeHost.under(root).file(HostPath.MEMINFO.path(), BookFixture.memInfo(16 * GIB));
 
         assertThat(fails(host, FakeTickets.empty())).isTrue();
     }
