@@ -16,7 +16,7 @@ import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.pragmatica.temper.v2.temperd.TemperdHarness.*;
+import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.*;
 
 /// VR1 and VR9 through HTTP, against a real PostgreSQL (S3.md `VerdictServedBesideRecordTest`). Breaking input: the verdict is
 /// never a column, so every read computes it: an ingested record is served with the verdict the protocol's rules give it, a

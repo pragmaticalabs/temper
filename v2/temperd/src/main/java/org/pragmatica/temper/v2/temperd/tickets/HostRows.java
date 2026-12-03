@@ -17,7 +17,7 @@ import org.pragmatica.temper.v2.controller.Report;
 import org.pragmatica.temper.v2.controller.TunnelEvent;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
-import org.pragmatica.temper.v2.temperd.TicketsError.CorruptRow;
+import org.pragmatica.temper.v2.temperd.tickets.TicketsError.CorruptRow;
 
 
 /// The `hosts` table as the Tickets slice reads it: the whole [Fleet] (a handful of rows), because a `RUNNING` ticket's

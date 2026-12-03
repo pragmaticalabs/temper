@@ -18,7 +18,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.pragmatica.temper.v2.temperd.TemperdHarness.*;
+import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.*;
 
 /// A1 / VR9 through HTTP (S3.md `CauseServedBesideVerdictTest`). Breaking input: a verdict served without its cause, or one
 /// cause for every red. Each read answers `cause` beside `verdict`: a controller seal answers the cause of its verdict, a red

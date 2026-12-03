@@ -17,7 +17,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.pragmatica.temper.v2.temperd.TemperdHarness.*;
+import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.*;
 
 /// Invariant B, "offers are revocable", through HTTP (S3.md `CancelWhileOfferedNeverRunsTest`; the core's rule is
 /// `CancelWhileOfferedNeverRunsCoreTest`). Breaking input: a cancel while `OFFERED`, with the agent's accept still to come. The
