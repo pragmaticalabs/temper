@@ -6,7 +6,9 @@ package org.pragmatica.temper.v2.agent.window;
 /// (marked guess, facts G-a: the design states monotone counters, not the recreated cgroup).
 public sealed interface Counter {
     static long since(long baseline, long end) {
-        return 0;
+        return end >= baseline
+               ? end - baseline
+               : end;
     }
 
     record unused() implements Counter {}

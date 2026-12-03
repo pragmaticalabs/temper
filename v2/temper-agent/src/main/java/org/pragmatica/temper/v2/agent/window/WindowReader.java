@@ -19,7 +19,6 @@ import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
-import org.pragmatica.temper.v2.protocol.record.WindowKills;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.pragmatica.lang.Option.none;
@@ -62,10 +61,130 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
 
     /// The baseline, read at grant; the caller writes it into `grant.json`.
     public Result<WindowSample> baseline() {
-        return UtcInstant.utcInstant(clock.instant()).map(at -> WindowSample.windowSample(at, 0, Map.of(), 0, DockerMark.dockerMark(0, 0, "")));
+        return sample();
     }
 
+    /// The end, read at seal before the release, and the window it gives. `own` are the cgroups of the run's own subtree
+    /// (the job unit's, and the iso slice's for an isolated job); a cgroup that is gone is a failure, never zero kills (row 3
+    /// would read it as oomd).
     public Result<Window> close(WindowSample baseline, List<String> own, Exit exit) {
-        return success(Window.window(WindowKills.NONE, WindowDeltas.quiet()));
+        return Result.all(sample(), ownEvents(own))
+                     .map((end, ownCounts) -> closed(baseline, end, ownCounts, exit));
+    }
+
+    private Window closed(WindowSample baseline, WindowSample end, EventCounts own, Exit exit) {
+        return window(end.deltasSince(baseline, own, journalGlobalKill(baseline)), exit);
+    }
+
+    private static Window window(WindowDeltas deltas, Exit exit) {
+        return Window.window(WindowTable.window(deltas, exit), deltas);
+    }
+
+    private Result<WindowSample> sample() {
+        return Result.all(UtcInstant.utcInstant(clock.instant()), vmstat(), roots(), queueLocal(), docker())
+                     .map(WindowSample::windowSample);
+    }
+
+    private Result<Long> vmstat() {
+        return files.read(VMSTAT).flatMap(text -> CounterText.field("vmstat", text, "oom_kill"));
+    }
+
+    private Result<Map<String, EventCounts>> roots() {
+        return directories.subdirectories(ROOT)
+                          .flatMap(names -> Result.allOf(names.stream().map(this::rootEvents).toList()))
+                          .map(WindowReader::present);
+    }
+
+    private Result<Option<Entry<String, EventCounts>>> rootEvents(String name) {
+        return files.find(cgroupFile(name, "memory.events")).flatMap(found -> parsed(name, found));
+    }
+
+    private static Result<Option<Entry<String, EventCounts>>> parsed(String name, Option<String> found) {
+        return found.fold(() -> success(none()), text -> named(name, text));
+    }
+
+    private static Result<Option<Entry<String, EventCounts>>> named(String name, String text) {
+        return EventCounts.eventCounts(text).map(counts -> some(Map.entry(name, counts)));
+    }
+
+    private static Map<String, EventCounts> present(List<Option<Entry<String, EventCounts>>> entries) {
+        return entries.stream()
+                      .flatMap(Option::stream)
+                      .collect(Collectors.toMap(Entry::getKey, Entry::getValue));
+    }
+
+    private Result<Long> queueLocal() {
+        return events(QUEUE, "memory.events.local").map(EventCounts::oom);
+    }
+
+    private Result<EventCounts> events(String cgroup, String file) {
+        return files.read(cgroupFile(cgroup, file)).flatMap(EventCounts::eventCounts);
+    }
+
+    private Result<EventCounts> ownEvents(List<String> cgroups) {
+        return Result.allOf(cgroups.stream().map(cgroup -> events(cgroup, "memory.events")).toList())
+                     .map(EventCounts::sum);
+    }
+
+    private static String cgroupFile(String cgroup, String file) {
+        return ROOT + "/" + cgroup.replaceAll("^/+", "") + "/" + file;
+    }
+
+    private Result<DockerMark> docker() {
+        return runner.run(SHOW)
+                     .flatMap(WindowReader::shown)
+                     .flatMap(this::dockerMark);
+    }
+
+    private static Result<Map<String, String>> shown(CommandOutput output) {
+        return output.exit() == 0
+               ? success(properties(output.output()))
+               : HostError.NotRun.notRun(String.join(" ", SHOW), "exit " + output.exit() + ": " + output.output().strip()).result();
+    }
+
+    private static Map<String, String> properties(String text) {
+        return text.lines()
+                   .filter(line -> line.contains("="))
+                   .collect(Collectors.toMap(line -> line.substring(0, line.indexOf('=')),
+                                             line -> line.substring(line.indexOf('=') + 1),
+                                             (first, second) -> second));
+    }
+
+    private Result<DockerMark> dockerMark(Map<String, String> properties) {
+        return Result.all(property(properties, "ControlGroup").flatMap(this::unitKills),
+                          property(properties, "NRestarts").flatMap(text -> HostText.number("NRestarts", text)),
+                          property(properties, "ActiveEnterTimestamp"))
+                     .map(DockerMark::dockerMark);
+    }
+
+    private static Result<String> property(Map<String, String> properties, String key) {
+        return Option.option(properties.get(key)).toResult(HostError.Malformed.malformed("systemctl show", "no property " + key));
+    }
+
+    private Result<Long> unitKills(String controlGroup) {
+        return controlGroup.isBlank()
+               ? success(0L)
+               : events(controlGroup, "memory.events").map(EventCounts::oomKill);
+    }
+
+    /// Strategy DESIGN-OUT (facts G-d): the journal is a tie-break that may only add `host-oom` (D837-838), so a journal that
+    /// cannot be run, exits non-zero or lacks the line is no evidence, and the counters carry the verdict. The guarantee is the
+    /// table's shape (no row reads the journal's absence); `JournalOnlyAddsLostTest` pins it.
+    private boolean journalGlobalKill(WindowSample baseline) {
+        return runner.run(journalCommand(baseline)).fold(_ -> false, WindowReader::holdsGlobalKill);
+    }
+
+    private static List<String> journalCommand(WindowSample baseline) {
+        return List.of("journalctl",
+                       "--no-pager",
+                       "-k",
+                       "-o",
+                       "cat",
+                       "--since",
+                       JOURNAL_TIME.format(baseline.at().value()));
+    }
+
+    private static boolean holdsGlobalKill(CommandOutput output) {
+        return output.exit() == 0 && output.output().contains(GLOBAL_KILL);
     }
 }
