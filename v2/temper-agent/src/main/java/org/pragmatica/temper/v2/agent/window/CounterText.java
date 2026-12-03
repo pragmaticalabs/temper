@@ -15,7 +15,7 @@ public sealed interface CounterText {
     }
 
     static Result<Map<String, Long>> table(String what, String text) {
-        return HostText.table(text, line -> pair(what, line));
+        return HostText.table(what, text, line -> pair(what, line));
     }
 
     private static Result<Map.Entry<String, Long>> pair(String what, String line) {
