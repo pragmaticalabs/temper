@@ -66,6 +66,8 @@ final class FakeTerms {
         write("exit", Integer.toString(exitCode));
         remove("kill");
         remove("hang");
+        remove("pid");
+        remove("childpid");
     }
 
     /// The next run never exits on its own: it records its pid and its `sleep` child's pid, then waits on the child (300 s,
