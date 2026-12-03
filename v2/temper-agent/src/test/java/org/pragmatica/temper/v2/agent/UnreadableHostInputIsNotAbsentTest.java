@@ -69,7 +69,7 @@ class UnreadableHostInputIsNotAbsentTest {
 
     @Test
     void aQueueMemoryMaxThatCannotBeReadIsUnreadableNeverAbsent(@TempDir Path root) throws IOException {
-        var path = HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE);
+        var path = HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE).unwrap();
         var host = BookFixture.host(root);
         var shown = deniedMessage(onDisk(root, path), host, FakeTickets.empty());
 
@@ -78,7 +78,7 @@ class UnreadableHostInputIsNotAbsentTest {
 
     @Test
     void aRunningJobsMemoryCurrentThatCannotBeReadIsUnreadableNeverAbsent(@TempDir Path root) throws IOException {
-        var path = HostPath.CGROUP_MEMORY_CURRENT.in(BookPaths.jobCgroup(TicketId.fromWire("g1")));
+        var path = HostPath.CGROUP_MEMORY_CURRENT.in(BookPaths.jobCgroup(TicketId.fromWire("g1"))).unwrap();
         var host = BookFixture.host(root, BookFixture.DEFAULT_QUEUE_MAX, BookFixture.DEFAULT_MEM_TOTAL, Map.of("g1", GIB));
         var shown = deniedMessage(onDisk(root, path), host, FakeTickets.empty().granted("g1", GIB));
 
