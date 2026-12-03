@@ -60,8 +60,10 @@ class EventCountsTest {
     @ParameterizedTest
     @CsvSource({"CGROUP_MEMORY_EVENTS,memory.events", "CGROUP_MEMORY_EVENTS_LOCAL,memory.events.local"})
     void eachEventsFileIsReadAgainstItsOwnGrammar(HostPath entry, String file, @TempDir Path root) {
-        var files = FakeHost.under(root).file(entry.in(Cgroups.QUEUE), "oom 3\noom_kill 2").files();
+        var files = FakeHost.under(root).file(entry.in(Cgroups.QUEUE).unwrap(),
+                                              "oom 3\noom_kill 2").files();
 
-        assertThat(DeniedHost.message(EventCounts.eventCounts(files, entry, Cgroups.QUEUE))).startsWith("Cannot read " + file + ": ");
+        assertThat(DeniedHost.message(EventCounts.eventCounts(files, entry, Cgroups.QUEUE))).startsWith("Cannot read " + file
+                                                                                                       + ": ");
     }
 }

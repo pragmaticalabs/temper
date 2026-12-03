@@ -63,7 +63,8 @@ final class WindowFixture {
     }
 
     WindowFixture root(String name, long oomKill, long oom) {
-        host.file(HostPath.CGROUP_MEMORY_EVENTS.in(name), events(oom, oomKill));
+        host.file(HostPath.CGROUP_MEMORY_EVENTS.in(name).unwrap(),
+                  events(oom, oomKill));
 
         return this;
     }
@@ -75,13 +76,15 @@ final class WindowFixture {
     }
 
     WindowFixture queueLocal(long oom) {
-        host.file(HostPath.CGROUP_MEMORY_EVENTS_LOCAL.in("temper.slice"), events(oom, 0));
+        host.file(HostPath.CGROUP_MEMORY_EVENTS_LOCAL.in("temper.slice").unwrap(),
+                  events(oom, 0));
 
         return this;
     }
 
     WindowFixture own(String cgroup, long oom, long oomKill) {
-        host.file(HostPath.CGROUP_MEMORY_EVENTS.in(cgroup), events(oom, oomKill));
+        host.file(HostPath.CGROUP_MEMORY_EVENTS.in(cgroup).unwrap(),
+                  events(oom, oomKill));
 
         return this;
     }

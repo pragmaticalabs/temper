@@ -61,9 +61,16 @@ class WindowReaderTest {
         fixture.reader().baseline().unwrap();
         assertThat(fixture.showCalls()).hasSize(3);
         assertThat(fixture.showCalls()).allSatisfy(call -> assertThat(call).startsWith("systemctl")
-                                                                           .contains("--user", "show", "temper-docker.service", "--value"));
-        assertThat(fixture.showCalls().stream().flatMap(List::stream).filter(argument -> argument.startsWith("--property=")))
-                  .containsExactlyInAnyOrder("--property=NRestarts", "--property=ActiveEnterTimestamp", "--property=ControlGroup");
+                                                                     .contains("--user",
+                                                                               "show",
+                                                                               "temper-docker.service",
+                                                                               "--value"));
+        assertThat(fixture.showCalls()
+                          .stream()
+                          .flatMap(List::stream)
+                          .filter(argument -> argument.startsWith("--property="))).containsExactlyInAnyOrder("--property=NRestarts",
+                                                                                                             "--property=ActiveEnterTimestamp",
+                                                                                                             "--property=ControlGroup");
     }
 
     @Test
@@ -247,7 +254,7 @@ class WindowReaderTest {
         var fixture = host(root);
         var cgroupRoot = fixture.onDisk(HostPath.cgroupRoot());
         var read = denied(cgroupRoot,
-                          fixture.onDisk(HostPath.CGROUP_MEMORY_EVENTS.in("user.slice")),
+                          fixture.onDisk(HostPath.CGROUP_MEMORY_EVENTS.in("user.slice").unwrap()),
                           () -> fixture.reader()
                                        .baseline());
 
@@ -258,22 +265,24 @@ class WindowReaderTest {
     void aRootChildWhoseEventsCannotBeReadIsUnreadableNeverSkipped(@TempDir Path root) {
         var fixture = host(root);
         var read = deniedDirectory(fixture,
-                                   HostPath.CGROUP_MEMORY_EVENTS.in("user.slice"),
+                                   HostPath.CGROUP_MEMORY_EVENTS.in("user.slice").unwrap(),
                                    () -> fixture.reader()
                                                 .baseline());
 
-        assertUnreadable(read, HostPath.CGROUP_MEMORY_EVENTS.in("user.slice"));
+        assertUnreadable(read,
+                         HostPath.CGROUP_MEMORY_EVENTS.in("user.slice").unwrap());
     }
 
     @Test
     void aQueueLocalEventsFileThatCannotBeReadIsUnreadableNotAbsent(@TempDir Path root) {
         var fixture = host(root);
         var read = deniedFile(fixture,
-                              HostPath.CGROUP_MEMORY_EVENTS_LOCAL.in("temper.slice"),
+                              HostPath.CGROUP_MEMORY_EVENTS_LOCAL.in("temper.slice").unwrap(),
                               () -> fixture.reader()
                                            .baseline());
 
-        assertUnreadable(read, HostPath.CGROUP_MEMORY_EVENTS_LOCAL.in("temper.slice"));
+        assertUnreadable(read,
+                         HostPath.CGROUP_MEMORY_EVENTS_LOCAL.in("temper.slice").unwrap());
     }
 
     @Test
@@ -281,13 +290,14 @@ class WindowReaderTest {
         var fixture = host(root);
         var baseline = fixture.reader().baseline().unwrap();
         var read = deniedFile(fixture,
-                              HostPath.CGROUP_MEMORY_EVENTS.in(JOB),
+                              HostPath.CGROUP_MEMORY_EVENTS.in(JOB).unwrap(),
                               () -> fixture.reader()
                                            .close(baseline,
                                                   List.of(JOB),
                                                   Exit.Oom.oom()));
 
-        assertUnreadable(read, HostPath.CGROUP_MEMORY_EVENTS.in(JOB));
+        assertUnreadable(read,
+                         HostPath.CGROUP_MEMORY_EVENTS.in(JOB).unwrap());
     }
 
     @Test
@@ -295,11 +305,12 @@ class WindowReaderTest {
         var fixture = host(root);
         var unit = WindowFixture.DOCKER_GROUP.substring(1);
         var read = deniedFile(fixture,
-                              HostPath.CGROUP_MEMORY_EVENTS.in(unit),
+                              HostPath.CGROUP_MEMORY_EVENTS.in(unit).unwrap(),
                               () -> fixture.reader()
                                            .baseline());
 
-        assertUnreadable(read, HostPath.CGROUP_MEMORY_EVENTS.in(unit));
+        assertUnreadable(read,
+                         HostPath.CGROUP_MEMORY_EVENTS.in(unit).unwrap());
     }
 
     /// Pins the path as the table spells it: `systemctl show` gives the unit's cgroup with a leading slash, and the read must
@@ -316,7 +327,7 @@ class WindowReaderTest {
         };
 
         fixture.readerOver(recording).baseline().unwrap();
-        assertThat(asked).contains(HostPath.CGROUP_MEMORY_EVENTS.in(WindowFixture.DOCKER_GROUP.substring(1)))
+        assertThat(asked).contains(HostPath.CGROUP_MEMORY_EVENTS.in(WindowFixture.DOCKER_GROUP.substring(1)).unwrap())
                   .noneMatch(path -> path.contains("//"));
     }
 }
