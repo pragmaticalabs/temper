@@ -14,15 +14,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// Round 2, item 3 (L4): a canonical constructor refuses by exception, so no main-code path may call one except the factory of
 /// the type itself (the JSON read goes through reflection, and has no source site). The scan reads the main sources and fails on
-/// every `new <ProtocolRecord>(` and `<ProtocolRecord>::new` outside the source file that owns the record. The record names come
-/// from the package (`ProtocolTypes`), never from a list.
+/// every `new <ProtocolRecord>(` and `<ProtocolRecord>::new` outside the source file that owns the record, written with the simple
+/// name, an enclosing type or the package in front (`new a.b.Type(`, `a.b.Type::new`). The record names come from the package
+/// (`ProtocolTypes`), never from a list.
+///
+/// Stated limit: the scan reads source text, so a site that reflection builds at run time is out of its reach
+/// (`getDeclaredConstructors()[0].newInstance(...)`, `MethodHandles`, `Class.forName(...)`); only the source tree of main code
+/// is scanned. The canonical constructor's own non-null check, swept by `ComponentsNonNullTest`, is what holds for those.
 class CanonicalConstructorSitesTest {
     private static final Path MAIN = Path.of("src/main/java");
     private static final Pattern SITE = Pattern.compile("\\bnew\\s+([A-Za-z_][\\w.]*)\\s*[(<]|\\b([A-Za-z_][\\w.]*)::new\\b");
     private static final Pattern COMMENT_OR_STRING = Pattern.compile("/\\*.*?\\*/|//[^\\n]*|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])'", Pattern.DOTALL);
 
     /// A protocol record: its simple name, the names it is nested in (outermost first), and the file stem that owns it.
-    private record Owned(String simple, List<String> enclosing, String file) {}
+    private record Owned(String pkg, String simple, List<String> enclosing, String file) {}
 
     private static List<Owned> records() {
         var owned = new ArrayList<Owned>();
@@ -32,7 +37,7 @@ class CanonicalConstructorSitesTest {
                 for (var outer = type.getEnclosingClass(); outer != null; outer = outer.getEnclosingClass()) {
                     enclosing.add(0, outer.getSimpleName());
                 }
-                owned.add(new Owned(type.getSimpleName(), enclosing, enclosing.isEmpty() ? type.getSimpleName() : enclosing.get(0)));
+                owned.add(new Owned(type.getPackageName(), type.getSimpleName(), enclosing, enclosing.isEmpty() ? type.getSimpleName() : enclosing.get(0)));
             }
         }
         return owned;
@@ -47,9 +52,17 @@ class CanonicalConstructorSitesTest {
             var name = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
             var parts = List.of(name.split("\\."));
             var simple = parts.get(parts.size() - 1);
+            // a package is a leading run of lower-case segments; the types follow
+            var firstType = 0;
+            while (firstType < parts.size() - 1 && Character.isLowerCase(parts.get(firstType).charAt(0))) {
+                firstType++;
+            }
+            var pkg = String.join(".", parts.subList(0, firstType));
+            var outer = firstType < parts.size() - 1 ? parts.get(parts.size() - 2) : "";
             var candidates = records.stream()
                                     .filter(owned -> owned.simple().equals(simple))
-                                    .filter(owned -> parts.size() < 2 || owned.enclosing().contains(parts.get(parts.size() - 2)))
+                                    .filter(owned -> pkg.isEmpty() || owned.pkg().equals(pkg))
+                                    .filter(owned -> outer.isEmpty() || owned.enclosing().contains(outer))
                                     .toList();
             if (!candidates.isEmpty() && candidates.stream().noneMatch(owned -> owned.file().equals(stem))) {
                 found.add(stem + ": " + matcher.group());

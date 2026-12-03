@@ -13,17 +13,17 @@ import org.pragmatica.temper.v2.protocol.spec.SpecError;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Round 2, item 2 (L3): an option Maven could expand to `--define` is a definition, in every spelling. Maven 3.8.7 to 3.9.12
-/// read `--define` exactly (a parse-only probe of their CLIManager: `--def=test=X` is an unrecognised option there); a parser
-/// with abbreviation (commons-cli DefaultParser, which Maven 4 may use) expands any unambiguous prefix. `--d` and `--de` also
-/// begin `--debug`, so they are never `--define`; every prefix from `--def` up is. Each is refused whatever the name it defines,
-/// and by the reason of the name when the name is a selector or the local repository.
+/// Round 3, item 1 (L2): an option is read from the table of Maven's options, which has `--define` and no abbreviation of it. A
+/// prefix of it (`--d`, `--de`, `--def` up to `--defin`) is no row, so the token is refused as an unknown argument whatever it
+/// would define: no rule has to guess what a parser with abbreviation (Maven 4, perhaps) would expand it to. The full `--define`
+/// is a row, and is read like `-D`.
 class AbbreviatedDefineRefusedTest {
     private static final String DEFINE = "--define";
 
+    /// Every proper prefix of `--define` that is more than the two dashes: `--d` to `--defin`.
     static List<String> prefixes() {
         var all = new ArrayList<String>();
-        for (var length = "--def".length(); length <= DEFINE.length(); length++) {
+        for (var length = "--d".length(); length < DEFINE.length(); length++) {
             all.add(DEFINE.substring(0, length));
         }
         return all;
@@ -33,16 +33,9 @@ class AbbreviatedDefineRefusedTest {
         return List.of(List.of(prefix + "=" + name + "=" + value), List.of(prefix + "=" + name), List.of(prefix, name + "=" + value), List.of(prefix, name));
     }
 
-    static Stream<List<String>> selectorSpellings() {
-        return prefixes().stream().flatMap(prefix -> Stream.of("test", "it.test").flatMap(name -> spellings(prefix, name, "FooTest").stream()));
-    }
-
-    static Stream<List<String>> repoLocalSpellings() {
-        return prefixes().stream().flatMap(prefix -> spellings(prefix, "maven.repo.local", "/x").stream());
-    }
-
-    static Stream<List<String>> otherSpellings() {
-        return prefixes().stream().filter(prefix -> !prefix.equals(DEFINE)).flatMap(prefix -> spellings(prefix, "skipITs", "true").stream());
+    static Stream<List<String>> abbreviatedSpellings() {
+        return prefixes().stream().flatMap(prefix -> Stream.of(List.of("test", "FooTest"), List.of("it.test", "FooIT"), List.of("maven.repo.local", "/x"), List.of("skipITs", "true"))
+                                                          .flatMap(property -> spellings(prefix, property.get(0), property.get(1)).stream()));
     }
 
     private static Object failureOf(List<String> spelling) {
@@ -53,29 +46,12 @@ class AbbreviatedDefineRefusedTest {
     }
 
     @ParameterizedTest(name = "{0}")
-    @MethodSource("selectorSpellings")
-    void anAbbreviatedDefineOfATestSelector_isRefusedAsRawSelector(List<String> spelling) {
+    @MethodSource("abbreviatedSpellings")
+    void anAbbreviationOfDefine_isRefusedAsAnUnknownArgument_whateverItDefines(List<String> spelling) {
         var failure = failureOf(spelling);
 
         assertThat(failure).as(spelling.toString()).isInstanceOf(SpecError.Refused.class);
-        assertThat(((SpecError.Refused) failure).reason()).as(spelling.toString()).isEqualTo(RefusalReason.RAW_SELECTOR);
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("repoLocalSpellings")
-    void anAbbreviatedDefineOfTheRepoLocal_isRefusedAsRawRepoLocal(List<String> spelling) {
-        var failure = failureOf(spelling);
-
-        assertThat(failure).as(spelling.toString()).isInstanceOf(SpecError.Refused.class);
-        assertThat(((SpecError.Refused) failure).reason()).as(spelling.toString()).isEqualTo(RefusalReason.RAW_REPO_LOCAL);
-    }
-
-    /// An abbreviated define of any other property is refused too: the option itself is the spelling Maven may or may not
-    /// expand, and the property it would define is Maven's, not ours, to read.
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("otherSpellings")
-    void anAbbreviatedDefineOfAnyProperty_isRefused(List<String> spelling) {
-        assertThat(failureOf(spelling)).as(spelling.toString()).isInstanceOf(SpecError.Refused.class);
+        assertThat(((SpecError.Refused) failure).reason()).as(spelling.toString()).isEqualTo(RefusalReason.UNKNOWN_ARGUMENT);
     }
 
     /// The plants of the checklist, spelled out.
@@ -83,13 +59,18 @@ class AbbreviatedDefineRefusedTest {
     void thePlants_areRefused() {
         assertThat(failureOf(List.of("--def=test=X"))).isInstanceOf(SpecError.Refused.class);
         assertThat(failureOf(List.of("--defi", "test=X"))).isInstanceOf(SpecError.Refused.class);
+        assertThat(failureOf(List.of("--d", "test=X"))).isInstanceOf(SpecError.Refused.class);
+        assertThat(failureOf(List.of("--de=test=X"))).isInstanceOf(SpecError.Refused.class);
     }
 
-    /// Controls: the full spelling of a harmless property, and options that begin alike but are other options, are accepted.
+    /// Controls: the full spelling of a harmless property is accepted, and the full spelling of a selector is still refused by
+    /// the reason of the selector.
     @Test
-    void theFullSpellingOfAHarmlessProperty_andOtherOptions_areAccepted() {
-        for (var spelling : List.of(List.of("--define=skipITs=true"), List.of("--define", "skipITs=true"), List.of("--debug"), List.of("--default-foo-is-not-ours"))) {
+    void theFullSpelling_isReadLikeD() {
+        for (var spelling : List.of(List.of("--define=skipITs=true"), List.of("--define", "skipITs=true"), List.of("--debug"))) {
             assertThat(failureOf(spelling)).as(spelling.toString()).isNull();
         }
+        var selector = failureOf(List.of("--define", "test=FooTest"));
+        assertThat(((SpecError.Refused) selector).reason()).isEqualTo(RefusalReason.RAW_SELECTOR);
     }
 }

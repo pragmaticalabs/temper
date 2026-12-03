@@ -183,7 +183,7 @@ class ProtocolWireRoundTripTest {
                 missing.add(type.getName());
             }
         }
-        assertThat(missing).as("wire types of the package with no sample in this test").isEmpty();
+        assertThat(missing).as("%s", ProtocolTypes.addSampleFor(missing, "ProtocolWireRoundTripTest.samples")).isEmpty();
     }
 
     @Test

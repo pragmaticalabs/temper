@@ -36,6 +36,13 @@ final class ProtocolTypes {
         }
     }
 
+    /// The failure message of a sweep that found types with no sample: it names each type and what to do ("add a sample for
+    /// <Type>"), so a new protocol record turns the sweep red until someone writes its sample (round 3, item 3: that is the
+    /// enforcement, no type goes unswept silently).
+    static String addSampleFor(java.util.Collection<String> typeNames, String where) {
+        return typeNames.stream().map(name -> "add a sample for " + name).collect(java.util.stream.Collectors.joining("; ")) + " (in " + where + ")";
+    }
+
     private static List<String> fromDirectory(Path root) throws IOException {
         try (Stream<Path> files = Files.walk(root.resolve(ROOT))) {
             return files.map(root::relativize).map(Path::toString).filter(ProtocolTypes::isType).map(ProtocolTypes::className).toList();

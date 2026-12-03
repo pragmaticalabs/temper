@@ -20,6 +20,7 @@ import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.BUDGET_OVER_S
 import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.RAW_REPO_LOCAL;
 import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.RAW_SELECTOR;
 import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.REPEATED_TEST_GOAL;
+import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.UNKNOWN_ARGUMENT;
 import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.WHITESPACE_ARGUMENT;
 import static org.pragmatica.temper.v2.protocol.spec.SpecError.Refused.refused;
 
@@ -152,19 +153,15 @@ public record Spec(String repo,
     /// The refusals that need nothing from the host, in VR4's order. Every way into a `Spec` makes them.
     private static Result<RawSpec> hostFree(RawSpec raw) {
         return success(raw).filter(refused(RAW_SELECTOR),
-                                   r -> noSelector(Arguments.arguments(r.args())))
+                                   r -> !Arguments.arguments(r.args()).defines(SELECTOR_PROPERTIES))
                       .filter(refused(RAW_REPO_LOCAL),
                               r -> !Arguments.arguments(r.args()).defines(REPO_LOCAL_PROPERTIES))
                       .filter(refused(REPEATED_TEST_GOAL),
                               r -> Arguments.arguments(r.args()).runsTestsAtMostOnce())
                       .filter(refused(WHITESPACE_ARGUMENT),
-                              Spec::noWhitespace);
-    }
-
-    /// No definition names a selector, and `--define` is abbreviated to define nothing but the local repository (which the next
-    /// rule refuses by its own reason): an abbreviated definition is a raw property channel whichever property it names.
-    private static boolean noSelector(Arguments arguments) {
-        return ! arguments.defines(SELECTOR_PROPERTIES) && !arguments.abbreviatesDefineOtherThan(REPO_LOCAL_PROPERTIES);
+                              Spec::noWhitespace)
+                      .filter(refused(UNKNOWN_ARGUMENT),
+                              r -> Arguments.arguments(r.args()).allClassified());
     }
 
     /// A raw spec with a part missing (a null, or a null in a list) is malformed, never a NullPointerException.
