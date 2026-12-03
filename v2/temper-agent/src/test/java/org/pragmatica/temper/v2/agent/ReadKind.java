@@ -13,6 +13,11 @@ final class ReadKind {
         return result.fold(ReadKind::ofFailure, reading -> "read");
     }
 
+    /// The failure's whole message, or `read` for a read that succeeded.
+    static String message(Result<?> result) {
+        return result.fold(Cause::message, reading -> "read");
+    }
+
     private static String ofFailure(Cause cause) {
         var message = cause.message();
 
