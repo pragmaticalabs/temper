@@ -112,12 +112,12 @@ class HostReadThreeWayTest {
 
     @Test
     void aMemoryMaxThatCannotBeReadIsAFailureNotNoCap(@TempDir Path root) {
-        var host = FakeHost.under(root).file(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE), "13958643712\n");
-        var file = onDisk(root, HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE));
+        var host = FakeHost.under(root).file(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE).unwrap(), "13958643712\n");
+        var file = onDisk(root, HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE).unwrap());
 
         var read = denied(file.getParent(), file, () -> Cgroups.cgroups(host.files()).memoryMax(Cgroups.QUEUE));
 
         assertThat(read.isFailure()).isTrue();
-        assertThat(message(read)).startsWith("Cannot read " + HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE));
+        assertThat(message(read)).startsWith("Cannot read " + HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE).unwrap());
     }
 }

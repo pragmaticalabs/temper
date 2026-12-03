@@ -76,14 +76,14 @@ class HeadroomUnitTest {
 
     @Test
     void qIsTheMemoryMaxOfTheQueueSlice(@TempDir Path root) {
-        var host = FakeHost.under(root).file(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE), "13958643712\n");
+        var host = FakeHost.under(root).file(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE).unwrap(), "13958643712\n");
 
         assertThat(Cgroups.cgroups(host.files()).memoryMax(QUEUE).unwrap()).isEqualTo(13_958_643_712L);
     }
 
     @Test
     void anUnlimitedMemoryMaxIsRefusedBecauseThereIsNoQ(@TempDir Path root) {
-        var host = FakeHost.under(root).file(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE), "max\n");
+        var host = FakeHost.under(root).file(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE).unwrap(), "max\n");
 
         assertThat(Cgroups.cgroups(host.files()).memoryMax(QUEUE).isFailure()).isTrue();
     }

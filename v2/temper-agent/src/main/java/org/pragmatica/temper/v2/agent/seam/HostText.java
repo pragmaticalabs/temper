@@ -36,9 +36,10 @@ public sealed interface HostText {
 
     /// The file of a per-cgroup table entry, for the named cgroup, read against the entry's grammar.
     static Result<HostTable> read(HostFiles files, HostPath file, String cgroup) {
-        return files.read(file.in(cgroup))
-                    .flatMap(text -> table(file.grammar(),
-                                           text));
+        return file.in(cgroup)
+                   .flatMap(files::read)
+                   .flatMap(text -> table(file.grammar(),
+                                          text));
     }
 
     /// Like `read`, for a file whose absence is an answer (`none`, the three-way read of `HostFiles.find`); a file that is

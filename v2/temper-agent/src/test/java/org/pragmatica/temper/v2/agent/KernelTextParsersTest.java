@@ -84,7 +84,7 @@ class KernelTextParsersTest {
     // --- memory.max: a number is a cap, anything else is not a cap
     @Test
     void aMemoryMaxThatIsNotANumberIsRefusedNotReadAsMax(@TempDir Path root) {
-        var host = FakeHost.under(root).file(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE), "garbage\n");
+        var host = FakeHost.under(root).file(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE).unwrap(), "garbage\n");
 
         assertThat(message(Cgroups.cgroups(host.files()).memoryMax(Cgroups.QUEUE))).startsWith("Malformed memory.max");
     }

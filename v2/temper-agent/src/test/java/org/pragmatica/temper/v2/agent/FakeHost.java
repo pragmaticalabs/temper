@@ -39,8 +39,8 @@ final class FakeHost {
 
     /// A cgroup, by its name under the cgroup root, with `memory.current` and a `memory.stat` of the given pairs.
     FakeHost cgroup(String name, long current, Map<String, Long> stat) {
-        file(HostPath.CGROUP_MEMORY_CURRENT.in(name), current + "\n");
-        return file(HostPath.CGROUP_MEMORY_STAT.in(name), statText(stat));
+        file(HostPath.CGROUP_MEMORY_CURRENT.in(name).unwrap(), current + "\n");
+        return file(HostPath.CGROUP_MEMORY_STAT.in(name).unwrap(), statText(stat));
     }
 
     static String statText(Map<String, Long> stat) {

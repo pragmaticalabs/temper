@@ -15,6 +15,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.guard.Guards;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.Grammar;
+import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
@@ -51,7 +52,7 @@ class HostGrammarTest {
                          List.of(0, 1, 2, 3, 4),
                          List.of(),
                          Host::guards),
-        CGROUP_MEMORY_STAT(HostPath.CGROUP_MEMORY_STAT.in(Cgroups.QUEUE),
+        CGROUP_MEMORY_STAT(HostPath.CGROUP_MEMORY_STAT.in(Cgroups.QUEUE).unwrap(),
                            List.of("active_file 10",
                                    "inactive_file 20",
                                    "file_dirty 1",
@@ -62,8 +63,8 @@ class HostGrammarTest {
                            List.of(0, 1, 2, 3, 4),
                            List.of(),
                            Host::pinned),
-        CGROUP_MEMORY_CURRENT(HostPath.CGROUP_MEMORY_CURRENT.in(Cgroups.QUEUE), List.of("1000000"), List.of(0), List.of(), Host::pinned),
-        CGROUP_MEMORY_MAX(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE),
+        CGROUP_MEMORY_CURRENT(HostPath.CGROUP_MEMORY_CURRENT.in(Cgroups.QUEUE).unwrap(), List.of("1000000"), List.of(0), List.of(), Host::pinned),
+        CGROUP_MEMORY_MAX(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE).unwrap(),
                           List.of("13958643712"),
                           List.of(0),
                           List.of(),
@@ -313,7 +314,7 @@ class HostGrammarTest {
 
     @Test
     void aTokenOfCommandTextThatIsNegativeIsRefusedAndZeroIsNot() {
-        assertThat(HostText.number("NRestarts", "-5").isFailure()).isTrue();
+        assertThat(HostText.number("NRestarts", "-5").fold(cause -> cause instanceof Unreadable, _ -> false)).isTrue();
         assertThat(HostText.number("NRestarts", "0").unwrap()).isZero();
     }
 
@@ -369,7 +370,7 @@ class HostGrammarTest {
     void theTableOfThisTestCoversEveryEntryOfHostPathWithItsGrammar() {
         for (var entry : HostPath.values()) {
             var host = List.of(Host.values()).stream()
-                           .filter(each -> each.path.equals(entry.perCgroup() ? entry.in(Cgroups.QUEUE) : entry.path()))
+                           .filter(each -> each.path.equals(entry.perCgroup() ? entry.in(Cgroups.QUEUE).unwrap() : entry.path()))
                            .findFirst();
 
             assertThat(host).as(entry + " has a fixture").isPresent();
@@ -381,7 +382,7 @@ class HostGrammarTest {
 
     private static Grammar grammarOf(Host host) {
         return List.of(HostPath.values()).stream()
-                   .filter(entry -> host.path.equals(entry.perCgroup() ? entry.in(Cgroups.QUEUE) : entry.path()))
+                   .filter(entry -> host.path.equals(entry.perCgroup() ? entry.in(Cgroups.QUEUE).unwrap() : entry.path()))
                    .findFirst()
                    .orElseThrow()
                    .grammar();

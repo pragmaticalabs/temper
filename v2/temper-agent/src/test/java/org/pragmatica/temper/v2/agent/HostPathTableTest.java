@@ -1,6 +1,9 @@
 package org.pragmatica.temper.v2.agent;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -27,9 +30,28 @@ class HostPathTableTest {
 
     @Test
     void aCgroupEntryTakesTheCgroupName() {
-        assertThat(HostPath.CGROUP_MEMORY_MAX.in("temper.slice")).isEqualTo("/sys/fs/cgroup/temper.slice/memory.max");
-        assertThat(HostPath.CGROUP_MEMORY_CURRENT.in("a/b.service")).isEqualTo("/sys/fs/cgroup/a/b.service/memory.current");
-        assertThat(HostPath.CGROUP_MEMORY_STAT.in("user.slice")).isEqualTo("/sys/fs/cgroup/user.slice/memory.stat");
+        assertThat(HostPath.CGROUP_MEMORY_MAX.in("temper.slice").unwrap()).isEqualTo("/sys/fs/cgroup/temper.slice/memory.max");
+        assertThat(HostPath.CGROUP_MEMORY_CURRENT.in("a/b.service").unwrap()).isEqualTo("/sys/fs/cgroup/a/b.service/memory.current");
+        assertThat(HostPath.CGROUP_MEMORY_STAT.in("user.slice").unwrap()).isEqualTo("/sys/fs/cgroup/user.slice/memory.stat");
+    }
+
+    @Test
+    void theControlGroupTextOfSystemctlWithItsLeadingSlashNamesTheSameFileAsTheNameWithout() {
+        var spelt = "/user.slice/user-1001.slice/user@1001.service/app.slice/temper-docker.service";
+
+        assertThat(HostPath.CGROUP_MEMORY_MAX.in(spelt).unwrap())
+            .isEqualTo(HostPath.CGROUP_MEMORY_MAX.in(spelt.substring(1)).unwrap())
+            .isEqualTo("/sys/fs/cgroup" + spelt + "/memory.max");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/../../etc", "../x", "x/../../../proc/meminfo", "", "/", ".", "..", "a/./b", "a//b", "a/", "//a", "a\u0000b"})
+    void aNameThatIsNotAPathOfNamesIsUnreadableForEveryPerCgroupEntry(String name) {
+        for (var entry : HostPath.values()) {
+            if (entry.perCgroup()) {
+                assertThat(entry.in(name).fold(cause -> cause instanceof Unreadable, _ -> false)).as(entry + " in " + name).isTrue();
+            }
+        }
     }
 
     @Test

@@ -106,9 +106,9 @@ class HostAdaptersTest {
 
     @Test
     void aDirectoryIsNotReadAsAFile(@TempDir Path root) {
-        var host = FakeHost.under(root).file(HostPath.CGROUP_MEMORY_STAT.in("dir/memory.stat"), "1");
+        var host = FakeHost.under(root).file(HostPath.CGROUP_MEMORY_STAT.in("dir/memory.stat").unwrap(), "1");
 
-        assertThat(host.files().find(HostPath.CGROUP_MEMORY_STAT.in("dir")).isFailure()).isTrue();
+        assertThat(host.files().find(HostPath.CGROUP_MEMORY_STAT.in("dir").unwrap()).isFailure()).isTrue();
     }
 
     @Test
