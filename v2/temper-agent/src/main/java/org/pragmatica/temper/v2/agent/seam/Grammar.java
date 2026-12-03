@@ -192,7 +192,12 @@ public record Grammar(String what,
 
     /// `/proc/vmstat`: `key count` on every line, hundreds of keys that differ between kernels, so none is named; `oom_kill`
     /// (the kernel's own OOM kill counter) is the one the window reads, and required.
-    public static final Grammar VMSTAT = grammar("vmstat", "", List.of(), Map.of(), List.of(Shape.COUNT), List.of("oom_kill"));
+    public static final Grammar VMSTAT = grammar("vmstat",
+                                                 "",
+                                                 List.of(),
+                                                 Map.of(),
+                                                 List.of(Shape.COUNT),
+                                                 List.of("oom_kill"));
 
     /// A cgroup's `memory.events`: `key count` (`low high max oom oom_kill`, and `oom_group_kill` on newer kernels); the two
     /// counters the window reads are required.
