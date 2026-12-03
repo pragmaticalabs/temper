@@ -38,6 +38,14 @@ public sealed interface Decision {
         return Accepted.accepted(AcceptRecord.acceptRecord(offer.id(), offer.seq(), budget));
     }
 
+    /// G-h (IB1 idempotence, D458): the offer's id is already in the book. The same `(id, seq)` is a no-op, answered with the record
+    /// the book holds (its stated `b`, so the budget is unchanged); a different `seq`, or a grant that names none, is refused.
+    static Decision reoffered(Offer offer, BookEntry held) {
+        return held.acceptsOffer(offer.seq())
+               ? Accepted.accepted(AcceptRecord.acceptRecord(offer.id(), offer.seq(), held.budget()))
+               : refused(offer, Refusal.ID_IN_BOOK);
+    }
+
     static Decision refused(Offer offer, Refusal reason) {
         return Refused.refused(offer, reason);
     }

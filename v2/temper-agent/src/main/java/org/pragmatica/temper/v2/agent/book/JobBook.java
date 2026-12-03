@@ -1,9 +1,17 @@
 package org.pragmatica.temper.v2.agent.book;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Verify;
+import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
@@ -15,16 +23,21 @@ import static org.pragmatica.lang.Result.success;
 /// R12-8, D761: the agent's job book, `book = sum b(accept.json or grant.json, not sealed)`. A sealed ticket is out whatever
 /// files it keeps; a ticket with both files counts once, by its `accept.json` (the grant states the same `b`); a directory with
 /// neither is out. Only a ticket with a grant is `running`, so only it names a job cgroup for the residue.
-public record JobBook(List<BookEntry> entries) {
-    public JobBook(List<BookEntry> entries) {
-        entries = List.copyOf(entries);
-        this.entries = entries;
+///
+/// G-h (IB1 idempotence, D458): the book is keyed by ticket id, so it holds each id at most once and no sum counts an id twice;
+/// a second entry for an id cannot be built (`jobBook(List)` fails on it).
+public record JobBook(Map<TicketId, BookEntry> byId) {
+    private static final Cause DUPLICATE_ID = Causes.cause("The job book holds each ticket id at most once");
+
+    public JobBook(Map<TicketId, BookEntry> byId) {
+        byId = Collections.unmodifiableMap(new LinkedHashMap<>(byId));
+        this.byId = byId;
         Components.nonNull(this);
     }
 
-    /// STUB (RED): the keyed type is not built yet.
+    /// The entries keyed by their ids; two entries for one id are a failure, never a book that counts the id twice.
     public static Result<JobBook> jobBook(List<BookEntry> entries) {
-        return success(new JobBook(entries));
+        return Verify.ensure(entries, JobBook::distinctIds, DUPLICATE_ID).map(JobBook::keyed);
     }
 
     /// Reads every ticket directory; one that cannot be read fails the book.
@@ -34,23 +47,42 @@ public record JobBook(List<BookEntry> entries) {
                     .flatMap(JobBook::jobBook);
     }
 
+    /// The entries in the order they were read.
+    public List<BookEntry> entries() {
+        return List.copyOf(byId.values());
+    }
+
+    /// The entry the book holds for `id`, if any.
     public Option<BookEntry> find(TicketId id) {
-        return Option.from(entries.stream()
-                                  .filter(entry -> entry.id().equals(id))
-                                  .findFirst());
+        return Option.option(byId.get(id));
     }
 
     public long sum() {
-        return entries.stream()
-                      .mapToLong(BookEntry::budget)
-                      .sum();
+        return entries().stream()
+                        .mapToLong(BookEntry::budget)
+                        .sum();
     }
 
     public List<String> jobCgroups() {
-        return entries.stream()
+        return entries().stream()
                       .filter(BookEntry::running)
                       .map(BookEntry::cgroup)
                       .toList();
+    }
+
+    private static boolean distinctIds(List<BookEntry> entries) {
+        return entries.stream()
+                      .map(BookEntry::id)
+                      .distinct()
+                      .count() == entries.size();
+    }
+
+    private static JobBook keyed(List<BookEntry> entries) {
+        return new JobBook(entries.stream()
+                                  .collect(Collectors.toMap(BookEntry::id,
+                                                            Function.identity(),
+                                                            (first, second) -> first,
+                                                            LinkedHashMap::new)));
     }
 
     private static Result<List<BookEntry>> entries(TicketStore store, List<TicketId> ids) {
