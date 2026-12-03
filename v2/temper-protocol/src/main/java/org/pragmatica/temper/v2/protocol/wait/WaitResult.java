@@ -1,11 +1,13 @@
 package org.pragmatica.temper.v2.protocol.wait;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
@@ -31,7 +33,13 @@ public record WaitResult(int code,
                                                                  WaitOutcome.EJECTED,
                                                                  WaitOutcome.OK);
 
+    private static final Fn1<Cause, WaitOutcome> INCONSISTENT = Causes.forOneValue("No wait ends with this code and outcome for these subjects: %s");
+
+    /// Every way in is checked by the type itself: the canonical constructor refuses a code that is not the outcome's and an
+    /// outcome that no end of a wait over these subjects yields, so the reader accepts exactly what the factory writes. A
+    /// constructor has no failure channel but an exception; the JSON read turns it into a typed failure.
     public WaitResult {
+        outcome = consistent(code, outcome, subjects).unwrap();
         subjects = List.copyOf(subjects);
         alarms = List.copyOf(alarms);
     }
@@ -47,6 +55,17 @@ public record WaitResult(int code,
                                                                       alarms,
                                                                       startedAt,
                                                                       endedAt));
+    }
+
+    private static Result<WaitOutcome> consistent(int code, WaitOutcome outcome, List<WaitSubject> subjects) {
+        return Verify.ensure(outcome, Verify.Is::notNull, INCONSISTENT)
+                     .filter(INCONSISTENT, found -> ExitCodes.exitCode(found) == code)
+                     .filter(INCONSISTENT, found -> reachable(found, subjects));
+    }
+
+    private static boolean reachable(WaitOutcome outcome, List<WaitSubject> subjects) {
+        return Stream.of(WaitEnd.values())
+                     .anyMatch(end -> outcomeOf(end, subjects).fold(cause -> false, found -> found == outcome));
     }
 
     private static Result<WaitOutcome> outcomeOf(WaitEnd end, List<WaitSubject> subjects) {

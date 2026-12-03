@@ -2,6 +2,11 @@ package org.pragmatica.temper.v2.protocol.record;
 
 import java.util.List;
 
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Verify;
+import org.pragmatica.lang.utils.Causes;
+
 
 /// The record's summary (VR1): the first failures, up to 50 tests, and the first error, up to 4 KiB, cut on a line boundary
 /// (#69): never half a line, so a reader never sees a torn stack frame. A first line that alone exceeds 4 KiB is cut at the
@@ -10,13 +15,24 @@ public record Summary(List<String> failures, String firstError) {
     public static final int MAX_FAILURES = 50;
     public static final int MAX_ERROR_BYTES = 4096;
 
+    private static final Cause UNBOUNDED = Causes.cause("A summary holds at most 50 failures and 4096 bytes of first error");
+
+    /// Every way in is bounded by the type itself: the canonical constructor refuses what `summary` would have cut. A
+    /// constructor has no failure channel but an exception; the JSON read turns it into a typed failure.
     public Summary {
-        failures = List.copyOf(failures);
+        failures = List.copyOf(bounded(failures, firstError).unwrap());
     }
 
     public static Summary summary(List<String> failures, String firstError) {
         return new Summary(failures.stream().limit(MAX_FAILURES).toList(),
                            cutOnLine(firstError, MAX_ERROR_BYTES));
+    }
+
+    private static Result<List<String>> bounded(List<String> failures, String firstError) {
+        return Verify.ensure(firstError, Verify.Is::notNull, UNBOUNDED)
+                     .filter(UNBOUNDED, text -> utf8Length(text) <= MAX_ERROR_BYTES)
+                     .flatMap(_ -> Verify.ensure(failures, Verify.Is::notNull, UNBOUNDED))
+                     .filter(UNBOUNDED, list -> list.size() <= MAX_FAILURES);
     }
 
     public static Summary empty() {

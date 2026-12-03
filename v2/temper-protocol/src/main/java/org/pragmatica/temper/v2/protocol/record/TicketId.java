@@ -15,12 +15,23 @@ public record TicketId(String value) {
     private static final Pattern FORMAT = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
     private static final Fn1<Cause, String> NOT_A_TICKET_ID = Causes.forOneValue("Not a ticket id: %s");
 
+    /// Every way in is checked by the type itself: the canonical constructor refuses what `ticketId` refuses. A constructor
+    /// has no failure channel but an exception; the JSON read turns it into a typed failure.
+    public TicketId {
+        value = checked(value).unwrap();
+    }
+
     public static Result<TicketId> ticketId(String raw) {
-        return Verify.ensure(raw, Verify.Is::matches, FORMAT, NOT_A_TICKET_ID).map(TicketId::new);
+        return checked(raw).map(TicketId::new);
     }
 
     public static TicketId fromWire(String raw) {
         return ticketId(raw).unwrap();
+    }
+
+    private static Result<String> checked(String raw) {
+        return Verify.ensure(raw, Verify.Is::present, NOT_A_TICKET_ID)
+                     .flatMap(text -> Verify.ensure(text, Verify.Is::matches, FORMAT, NOT_A_TICKET_ID));
     }
 
     public String text() {

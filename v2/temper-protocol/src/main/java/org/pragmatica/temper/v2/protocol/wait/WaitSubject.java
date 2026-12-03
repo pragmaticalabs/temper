@@ -1,6 +1,11 @@
 package org.pragmatica.temper.v2.protocol.wait;
 
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Verify;
+import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
@@ -17,6 +22,14 @@ public record WaitSubject(String subject,
                           UtcInstant lastReadAt,
                           Option<UtcInstant> observedAt,
                           Option<UtcInstant> artifactEndedAt) {
+    private static final Fn1<Cause, WaitOutcome> CODE_DISAGREES = Causes.forOneValue("The code is not the exit code of the outcome: %s");
+
+    /// Every way in is checked by the type itself: the canonical constructor refuses a `code` that is not the outcome's.
+    /// A constructor has no failure channel but an exception; the JSON read turns it into a typed failure.
+    public WaitSubject {
+        outcome = agreeing(outcome, code).unwrap();
+    }
+
     public static WaitSubject waitSubject(String subject,
                                           WaitOutcome outcome,
                                           Option<Verdict> verdict,
@@ -32,6 +45,11 @@ public record WaitSubject(String subject,
                                lastReadAt,
                                observedAt,
                                artifactEndedAt);
+    }
+
+    private static Result<WaitOutcome> agreeing(WaitOutcome outcome, int code) {
+        return Verify.ensure(outcome, Verify.Is::notNull, CODE_DISAGREES)
+                     .filter(CODE_DISAGREES, found -> ExitCodes.exitCode(found) == code);
     }
 
     /// True when a ticket subject reads `RUNNING(host-silent: c)` (IB5).

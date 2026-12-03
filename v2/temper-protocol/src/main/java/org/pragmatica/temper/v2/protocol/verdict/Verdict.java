@@ -1,11 +1,13 @@
 package org.pragmatica.temper.v2.protocol.verdict;
 
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
@@ -16,6 +18,9 @@ import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 /// `RUNNING(host-silent: c)` of IB5; `VerdictRules.verdict` yields neither. `text()` is the wire form (`LOST(host-oom)`).
 public sealed interface Verdict {
     Pattern WIRE = Pattern.compile("^([A-Z]+)(?:\\((.*)\\))?$");
+    /// The names a writer emits with no argument: `CANCELLED`, never `CANCELLED(x)`; every other name carries one.
+    Set<String> BARE = Set.of("CANCELLED", "EXPIRED", "EMPTY", "PASSED");
+    String HOST_SILENT = "host-silent: ";
     Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Not a verdict: %s");
     String text();
 
@@ -97,9 +102,27 @@ public sealed interface Verdict {
     }
 
     /// `RUNNING(host-silent: <cause>)`: not a terminal verdict (IB5), the one input of VR9 row 1.
+    ///
+    /// The cause is one line: the reader's `(.*)` stops at a line terminator, so a cause with one would write text the reader
+    /// refuses (L3). The factory flattens each line terminator to a space (design-out: the writer's output stays inside the
+    /// reader's set whatever the cause); the canonical constructor refuses a cause that still has one, and the JSON read
+    /// turns that exception into a typed failure.
     record Running(String hostSilentCause) implements Verdict {
+        private static final Pattern LINE_TERMINATORS = Pattern.compile("[\\n\\r\\u0085\\u2028\\u2029]");
+        private static final Pattern ONE_LINE = Pattern.compile(".*");
+        private static final Fn1<Cause, String> NOT_ONE_LINE = Causes.forOneValue("A host-silent cause is one line: %s");
+
+        public Running {
+            hostSilentCause = oneLine(hostSilentCause).unwrap();
+        }
+
         public static Running running(String hostSilentCause) {
-            return new Running(hostSilentCause);
+            return new Running(LINE_TERMINATORS.matcher(hostSilentCause).replaceAll(" "));
+        }
+
+        private static Result<String> oneLine(String cause) {
+            return Verify.ensure(cause, Verify.Is::notNull, NOT_ONE_LINE)
+                         .flatMap(text -> Verify.ensure(text, Verify.Is::matches, ONE_LINE, NOT_ONE_LINE));
         }
 
         @Override
@@ -114,7 +137,7 @@ public sealed interface Verdict {
 
         return matcher.matches()
                ? named(matcher.group(1),
-                       Option.option(matcher.group(2)).or(""),
+                       Option.option(matcher.group(2)),
                        text)
                : UNKNOWN.apply(text).result();
     }
@@ -124,12 +147,25 @@ public sealed interface Verdict {
         return verdict(text).unwrap();
     }
 
-    private static Result<Verdict> named(String name, String argument, String text) {
+    /// A bare name with an argument and an argued name without one are texts no writer emits.
+    private static Result<Verdict> named(String name, Option<String> argument, String text) {
+        return BARE.contains(name) == argument.isPresent()
+               ? UNKNOWN.apply(text).result()
+               : argued(name, argument.or(""), text);
+    }
+
+    private static Result<Verdict> hostSilent(String argument, String text) {
+        return argument.startsWith(HOST_SILENT)
+               ? Result.success(Running.running(argument.replaceFirst("^host-silent: ", "")))
+               : UNKNOWN.apply(text).result();
+    }
+
+    private static Result<Verdict> argued(String name, String argument, String text) {
         return switch (name) {
             case "REFUSED" -> RefusalReason.refusalReason(argument).map(Refused::refused);
             case "LOST" -> LostReason.lostReason(argument).map(Lost::lost);
             case "FAILED" -> FailureKind.failureKind(argument).map(Failed::failed);
-            case "RUNNING" -> Result.success(Running.running(argument.replaceFirst("^host-silent: ", "")));
+            case "RUNNING" -> hostSilent(argument, text);
             case "CANCELLED" -> Result.success(Cancelled.cancelled());
             case "EXPIRED" -> Result.success(Expired.expired());
             case "EMPTY" -> Result.success(Empty.empty());

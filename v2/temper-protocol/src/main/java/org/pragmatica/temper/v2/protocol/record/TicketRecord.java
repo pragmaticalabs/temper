@@ -44,6 +44,13 @@ public record TicketRecord(TicketId id,
                            Option<MutateBlock> mutate) {
     private static final Fn1<Cause, Exit> EXIT_AND_RC_DISAGREE = Causes.forOneValue("The exit and the build's return code disagree: %s");
 
+    /// Every way in is checked by the type itself: the canonical constructor refuses what `ticketRecord` refuses (no exit, or
+    /// an exit and an rc that disagree). A constructor has no failure channel but an exception; the JSON read turns it into a
+    /// typed failure.
+    public TicketRecord {
+        exit = checked(exit, rc).unwrap();
+    }
+
     public static Result<TicketRecord> ticketRecord(TicketId id,
                                                     Option<Spec> spec,
                                                     String host,
@@ -63,10 +70,7 @@ public record TicketRecord(TicketId id,
                                                     ManifestResult manifest,
                                                     Summary summary,
                                                     Option<MutateBlock> mutate) {
-        return Verify.ensure(exit, Verify.Is::notNull, EXIT_AND_RC_DISAGREE)
-                     .filter(EXIT_AND_RC_DISAGREE,
-                             candidate -> agrees(candidate, rc))
-                     .map(agreed -> new TicketRecord(id,
+        return checked(exit, rc).map(agreed -> new TicketRecord(id,
                                                      spec,
                                                      host,
                                                      epoch,
@@ -126,6 +130,12 @@ public record TicketRecord(TicketId id,
     public boolean rcIsNonZero() {
         return rc.map(code -> code != 0)
                  .or(false);
+    }
+
+    private static Result<Exit> checked(Exit exit, Option<Integer> rc) {
+        return Verify.ensure(exit, Verify.Is::notNull, EXIT_AND_RC_DISAGREE)
+                     .filter(EXIT_AND_RC_DISAGREE,
+                             candidate -> agrees(candidate, rc));
     }
 
     private static boolean agrees(Exit exit, Option<Integer> rc) {

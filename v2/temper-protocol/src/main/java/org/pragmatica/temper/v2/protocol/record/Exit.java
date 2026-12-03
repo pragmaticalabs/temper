@@ -39,8 +39,19 @@ public sealed interface Exit {
         private static final Pattern SIGNAL = Pattern.compile("^SIG[A-Z0-9]+$");
         private static final Fn1<Cause, String> NOT_A_SIGNAL = Causes.forOneValue("Not a signal name: %s");
 
+        /// Every way in is checked by the type itself: the canonical constructor refuses what `stopped` refuses. A constructor
+        /// has no failure channel but an exception; the JSON read turns it into a typed failure.
+        public Stopped {
+            signal = checked(signal).unwrap();
+        }
+
         public static Result<Stopped> stopped(String signal) {
-            return Verify.ensure(signal, Verify.Is::matches, SIGNAL, NOT_A_SIGNAL).map(Stopped::new);
+            return checked(signal).map(Stopped::new);
+        }
+
+        private static Result<String> checked(String signal) {
+            return Verify.ensure(signal, Verify.Is::present, NOT_A_SIGNAL)
+                         .flatMap(text -> Verify.ensure(text, Verify.Is::matches, SIGNAL, NOT_A_SIGNAL));
         }
     }
 

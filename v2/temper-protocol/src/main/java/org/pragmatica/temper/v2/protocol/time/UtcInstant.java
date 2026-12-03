@@ -5,6 +5,7 @@ import java.util.regex.Pattern;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.parse.DateTime;
@@ -19,19 +20,34 @@ public record UtcInstant(Instant value) {
 
     private static final Fn1<Cause, String> NOT_A_UTC_INSTANT = Causes.forOneValue("Not an RFC 3339 UTC instant with seconds: %s");
 
-    public static UtcInstant utcInstant(Instant value) {
-        return new UtcInstant(value);
+    /// Every way in is checked by the type itself: the canonical constructor refuses an instant whose text the one reader
+    /// would refuse (a year past 9999 or before 0, L2), so the writer's output is always the reader's input. A constructor has
+    /// no failure channel but an exception; the JSON read turns it into a typed failure.
+    public UtcInstant {
+        value = checked(value).unwrap();
+    }
+
+    public static Result<UtcInstant> utcInstant(Instant value) {
+        return checked(value).map(UtcInstant::new);
     }
 
     public static Result<UtcInstant> utcInstant(String raw) {
         return Verify.ensure(raw, Verify.Is::matches, RFC_3339_UTC, NOT_A_UTC_INSTANT)
                      .flatMap(DateTime::parseInstant)
-                     .map(UtcInstant::utcInstant);
+                     .map(UtcInstant::new);
     }
 
     /// The reader the JSON mapper calls: a wire value that is not a UTC instant fails the whole read, as a mapper failure.
     public static UtcInstant fromWire(String raw) {
         return utcInstant(raw).unwrap();
+    }
+
+    private static Result<Instant> checked(Instant value) {
+        return Option.option(value)
+                     .map(Instant::toString)
+                     .toResult(NOT_A_UTC_INSTANT.apply("null"))
+                     .flatMap(text -> Verify.ensure(text, Verify.Is::matches, RFC_3339_UTC, NOT_A_UTC_INSTANT))
+                     .map(_ -> value);
     }
 
     public String text() {
