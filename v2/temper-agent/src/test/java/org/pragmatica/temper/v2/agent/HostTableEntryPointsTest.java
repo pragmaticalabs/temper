@@ -33,8 +33,8 @@ class HostTableEntryPointsTest {
     @Test
     void aPerCgroupFileIsFoundAtItsCgroupAbsentIsNoneAndATextThatDoesNotFitIsAFailure(@TempDir Path dir) {
         var files = FakeHost.under(dir)
-                            .file(HostPath.CGROUP_OOM_GROUP.in("a.slice"), "1\n")
-                            .file(HostPath.CGROUP_OOM_GROUP.in("b.slice"), "one\n")
+                            .file(HostPath.CGROUP_OOM_GROUP.in("a.slice").unwrap(), "1\n")
+                            .file(HostPath.CGROUP_OOM_GROUP.in("b.slice").unwrap(), "one\n")
                             .files();
 
         assertThat(HostText.find(files, HostPath.CGROUP_OOM_GROUP, "a.slice").unwrap().map(HostTable::number).unwrap().unwrap()).isEqualTo(1L);
@@ -49,7 +49,7 @@ class HostTableEntryPointsTest {
 
         tree.children(HostPath.CGROUP_ROOT);
         tree.children(HostPath.CGROUP_DIR, "temper.slice/x.service");
-        assertThat(asked).containsExactly(HostPath.CGROUP_ROOT.path(), HostPath.CGROUP_DIR.in("temper.slice/x.service"));
+        assertThat(asked).containsExactly(HostPath.CGROUP_ROOT.path(), HostPath.CGROUP_DIR.in("temper.slice/x.service").unwrap());
     }
 
     private static Result<List<String>> record(List<String> asked, String path) {

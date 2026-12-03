@@ -29,20 +29,20 @@ class DriftUnreadableUnitTest {
                          HostPath.PROC_CGROUP.of(DriftFixture.MANAGER_PID),
                          HostPath.VM_MIN_FREE_KBYTES.path(),
                          HostPath.VM_WATERMARK_SCALE_FACTOR.path(),
-                         HostPath.CGROUP_EVENTS.in(SLICE),
-                         HostPath.CGROUP_OOM_GROUP.in(SLICE),
-                         HostPath.CGROUP_OOM_GROUP.in(SLICE + "/sshd.service"),
-                         HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE),
-                         HostPath.CGROUP_MEMORY_MAX.in(Cgroups.LOGIN),
-                         HostPath.CGROUP_MEMORY_MAX.in(Cgroups.STANDING),
-                         HostPath.CGROUP_MEMORY_CURRENT.in("dev-hugepages.mount"),
-                         HostPath.CGROUP_MEMORY_STAT.in("dev-hugepages.mount"));
+                         HostPath.CGROUP_EVENTS.in(SLICE).unwrap(),
+                         HostPath.CGROUP_OOM_GROUP.in(SLICE).unwrap(),
+                         HostPath.CGROUP_OOM_GROUP.in(SLICE + "/sshd.service").unwrap(),
+                         HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE).unwrap(),
+                         HostPath.CGROUP_MEMORY_MAX.in(Cgroups.LOGIN).unwrap(),
+                         HostPath.CGROUP_MEMORY_MAX.in(Cgroups.STANDING).unwrap(),
+                         HostPath.CGROUP_MEMORY_CURRENT.in("dev-hugepages.mount").unwrap(),
+                         HostPath.CGROUP_MEMORY_STAT.in("dev-hugepages.mount").unwrap());
     }
 
     static Stream<String> listings() {
         return Stream.of(HostPath.CGROUP_ROOT.path(),
-                         HostPath.CGROUP_DIR.in(Cgroups.QUEUE),
-                         HostPath.CGROUP_DIR.in(SLICE + "/sshd.service"));
+                         HostPath.CGROUP_DIR.in(Cgroups.QUEUE).unwrap(),
+                         HostPath.CGROUP_DIR.in(SLICE + "/sshd.service").unwrap());
     }
 
     private static Path onDisk(Path root, String hostPath) {
