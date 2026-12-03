@@ -91,7 +91,7 @@ public sealed interface TreeAdapters {
 
     /// An entry is a directory by its attributes, read (`readAttributes`, a read that can fail), not by `File.isDirectory`, which
     /// answers `false` for an entry it cannot see and would drop it from the listing; the attribute read's failure ends the
-    /// listing as `Unreadable`.
+    /// listing as `Unreadable` (an entry that vanished is the one exception, `unexamined`).
     private static Result<List<String>> directories(Path dir, List<Path> found, String path, Examination examination) {
         return Result.allOf(found.stream().map(child -> directoryName(dir, child, path, examination)).toList())
                      .map(TreeAdapters::sortedNames)
@@ -108,9 +108,37 @@ public sealed interface TreeAdapters {
 
     private static Result<Option<String>> directoryName(Path dir, Path entry, String path, Examination examination) {
         return examination.of(entry,
-                              entryFailure(path))
-                          .map(BasicFileAttributes::isDirectory)
-                          .map(directory -> named(dir, entry, directory));
+                              listFailure(path))
+                          .fold(cause -> unexamined(entry, path, examination, cause),
+                                attributes -> success(named(dir,
+                                                            entry,
+                                                            attributes.isDirectory())));
+    }
+
+    /// An entry that cannot be examined is `Unreadable`, except one that is no longer there: a cgroup removed between the listing and
+    /// the examination is not in the directory any more, and is left out (quiet, as the drift walk's vanish is). It is no longer there
+    /// only when the entry itself is gone, which a second examination that does not follow links tells from a link whose target is
+    /// gone (that one is there, and unexaminable).
+    private static Result<Option<String>> unexamined(Path entry, String path, Examination examination, Cause cause) {
+        return cause instanceof Absent
+               ? examination.of(entry,
+                                listFailure(path),
+                                LinkOption.NOFOLLOW_LINKS)
+                            .fold(probe -> gone(probe),
+                                  _ -> entryUnreadable(path, cause))
+               : cause.result();
+    }
+
+    private static Result<Option<String>> gone(Cause probe) {
+        return probe instanceof Absent
+               ? success(none())
+               : probe.result();
+    }
+
+    private static Result<Option<String>> entryUnreadable(String path, Cause cause) {
+        return Unreadable.unreadable(path,
+                                     "an entry is a link whose target is not there: " + cause.message())
+                         .result();
     }
 
     private static Option<String> named(Path dir, Path entry, boolean directory) {
@@ -124,12 +152,6 @@ public sealed interface TreeAdapters {
                     .flatMap(Option::stream)
                     .sorted()
                     .toList();
-    }
-
-    /// An entry that vanished between the listing and the examination is not the directory being absent: always `Unreadable`.
-    private static Fn1<HostError, Throwable> entryFailure(String path) {
-        return thrown -> Unreadable.unreadable(path,
-                                               Causes.fromThrowable(thrown).message());
     }
 
     private static Fn1<HostError, Throwable> listFailure(String path) {
