@@ -52,6 +52,13 @@ class WindowTableTest {
     }
 
     @Test
+    void row2AKillNoRootChildCountsIsGlobalEvenWhenTheirLimitEventsOutnumberIt() {
+        var counters = DeltaFixture.quiet().vmstat(1).root("user.slice", 0, 2);
+
+        assertThat(of(counters, FAILED)).isEqualTo(WindowKills.HOST_OOM);
+    }
+
+    @Test
     void row2KillsEqualToLimitEventsAtEveryRootChildIsNotGlobal() {
         var counters = DeltaFixture.quiet().vmstat(2).root("user.slice", 1, 1).root("system.slice", 1, 1);
 
@@ -142,5 +149,10 @@ class WindowTableTest {
     @Test
     void row7NoKillAnywhereReadsNone() {
         assertThat(of(DeltaFixture.quiet().root("user.slice", 0, 0), FAILED)).isEqualTo(WindowKills.NONE);
+    }
+
+    @Test
+    void row7ALimitEventWithoutAKillAnywhereIsOtherNotNone() {
+        assertThat(of(DeltaFixture.quiet().root("user.slice", 0, 1), FAILED)).isEqualTo(WindowKills.OTHER);
     }
 }
