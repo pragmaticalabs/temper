@@ -4,6 +4,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
+
 /// The controller's row state of a ticket (§3.1, the ticket table). `RUNNING(host-silent)` is not a state: it is derived on
 /// read (IB5, `HostSilence`). A ticket the agent seals stays `Running` here until its record is ingested (IB4).
 public sealed interface TicketState {

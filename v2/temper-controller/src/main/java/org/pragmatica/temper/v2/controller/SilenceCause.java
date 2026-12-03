@@ -5,11 +5,9 @@ public enum SilenceCause {
     TUNNEL_DOWN("tunnel-down"),
     AGENT_SILENT("agent-silent");
     private final String text;
-
     SilenceCause(String text) {
         this.text = text;
     }
-
     public String text() {
         return text;
     }

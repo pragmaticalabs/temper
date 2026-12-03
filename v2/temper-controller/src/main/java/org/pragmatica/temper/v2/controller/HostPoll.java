@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.controller;
 
 import org.pragmatica.lang.Option;
 
+
 /// The host side of a poll (§3.2): a `RETIRED` host's poll is answered `410` and carries no offers; any other is admitted, a
 /// `NEW` host's with a new epoch the answer carries.
 public sealed interface HostPoll {

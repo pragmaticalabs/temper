@@ -8,6 +8,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
+
 /// §9, the alarm list as a pure function of state: each alarm is computed on read and open while its condition holds.
 ///
 /// | Alarm | Open while |
@@ -37,10 +38,8 @@ public sealed interface Alarms {
                             Option<UtcInstant> cutoverStartedAt,
                             List<HostName> termsHosts,
                             ReadClock clock) {
-        var waiting = tickets.stream()
-                             .map(ticket -> ticket.lapsed(clock))
-                             .filter(Ticket::isWaiting)
-                             .toList();
+        var waiting = tickets.stream().map(ticket -> ticket.lapsed(clock)).filter(Ticket::isWaiting).toList();
+
         return Stream.of(offerRefused(waiting),
                          budgetExceedsFleet(waiting, fleet),
                          hostStale(fleet, clock),
@@ -56,8 +55,7 @@ public sealed interface Alarms {
         return waiting.stream()
                       .filter(ticket -> ticket.state() instanceof Waiting(var refusal) && refusal.isPresent())
                       .map(ticket -> Alarm.about(OFFER_REFUSED,
-                                                 ticket.id()
-                                                       .text()))
+                                                 ticket.id().text()))
                       .toList();
     }
 
@@ -65,8 +63,7 @@ public sealed interface Alarms {
         return waiting.stream()
                       .filter(ticket -> Admission.exceedsFleet(ticket, fleet))
                       .map(ticket -> Alarm.about(BUDGET_EXCEEDS_FLEET,
-                                                 ticket.id()
-                                                       .text()))
+                                                 ticket.id().text()))
                       .toList();
     }
 
@@ -75,8 +72,7 @@ public sealed interface Alarms {
                     .stream()
                     .filter(host -> HostSilence.stale(host, clock))
                     .map(host -> Alarm.about(HOST_STALE,
-                                             host.name()
-                                                 .text()))
+                                             host.name().text()))
                     .toList();
     }
 
@@ -86,18 +82,18 @@ public sealed interface Alarms {
                                                       .flatMap(report -> report.localAlarms()
                                                                                .stream())
                                                       .map(name -> Alarm.about(name,
-                                                                               host.name()
-                                                                                   .text())))
-                                 .toList();
+                                                                               host.name().text())))
+                          .toList();
     }
 
     private static List<Alarm> revokedHeld(Fleet fleet) {
         return liveReports(fleet).flatMap(host -> host.report()
                                                       .stream())
-                                 .flatMap(report -> report.revokedHeld()
-                                                          .stream())
-                                 .map(id -> Alarm.about(REVOKED_HELD, id.text()))
-                                 .toList();
+                          .flatMap(report -> report.revokedHeld()
+                                                   .stream())
+                          .map(id -> Alarm.about(REVOKED_HELD,
+                                                 id.text()))
+                          .toList();
     }
 
     private static List<Alarm> sideBySideOverdue(Fleet fleet,
