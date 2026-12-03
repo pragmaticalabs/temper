@@ -51,7 +51,7 @@ public sealed interface ByteCounts {
 
     private static boolean isNegative(Object held) {
         return switch (held) {
-            case Long count -> count < 0;
+            case Long count -> Verify.Is.negative(count);
             case Option<?> maybe -> maybe.fold(() -> false, ByteCounts::isNegative);
             case null, default -> false;
         };
