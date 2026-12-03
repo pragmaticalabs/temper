@@ -31,7 +31,7 @@ class SpecImmutableHttpTest extends SubmitTestBase {
         var served = json(harness.get("/api/v1/tickets/" + id, SUBMIT_KEY).body());
 
         assertThat(harness.queryString(SPEC_OF + id + "'")).isEqualTo(stored);
-        assertThat(served.get("state").asString()).isEqualTo("SEALED");
+        assertThat(served.get("state").asString()).isEqualTo("SEALED(CANCELLED)");
         assertThat(served.get("spec")).isEqualTo(json(ProtocolJson.mapper().writeAsString(Spec.parse(raw(4), 1L<< 50).unwrap()).unwrap()));
         assertThat(served.get("budget").asLong()).isEqualTo(4 * GIB);
     }
