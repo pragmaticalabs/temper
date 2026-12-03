@@ -44,12 +44,17 @@ final class BookFixture {
     static FakeHost host(Path root, long queueMax, long memTotal, Map<String, Long> runningPinned) {
         var jobs = runningPinned.values().stream().mapToLong(Long::longValue).sum();
         var host = FakeHost.under(root)
-                           .file(HostPath.MEMINFO.path(), "MemTotal:       " + memTotal / 1024 + " kB\n")
+                           .file(HostPath.MEMINFO.path(), memInfo(memTotal))
                            .memoryMax(Cgroups.QUEUE, queueMax)
                            .cgroup(Cgroups.QUEUE, HOLDER + AGENT_PINNED + jobs, zeros())
                            .cgroup(AGENT, AGENT_PINNED, zeros());
         runningPinned.forEach((id, pinned) -> host.cgroup(BookPaths.jobCgroup(FakeTickets.id(id)), pinned, zeros()));
         return host;
+    }
+
+    /// A whole `/proc/meminfo` as the grammar requires it (`MemTotal`, `MemFree`, `KReclaimable`): the admission reads only `MemTotal`.
+    static String memInfo(long memTotal) {
+        return "MemTotal:       " + memTotal / 1024 + " kB\nMemFree:        1 kB\nKReclaimable:   1 kB\n";
     }
 
     /// The queue slice pins `queuePinned` bytes in total: a residue that grows after a decision.
