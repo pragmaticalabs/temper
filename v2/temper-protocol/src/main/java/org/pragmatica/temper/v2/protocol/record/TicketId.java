@@ -30,8 +30,10 @@ public record TicketId(String value) {
     }
 
     private static Result<String> checked(String raw) {
-        return Verify.ensure(raw, Verify.Is::present, NOT_A_TICKET_ID)
-                     .flatMap(text -> Verify.ensure(text, Verify.Is::matches, FORMAT, NOT_A_TICKET_ID));
+        return Verify.ensure(raw, Verify.Is::present, NOT_A_TICKET_ID).flatMap(text -> Verify.ensure(text,
+                                                                                                     Verify.Is::matches,
+                                                                                                     FORMAT,
+                                                                                                     NOT_A_TICKET_ID));
     }
 
     public String text() {

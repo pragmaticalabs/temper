@@ -59,13 +59,15 @@ public record WaitResult(int code,
 
     private static Result<WaitOutcome> consistent(int code, WaitOutcome outcome, List<WaitSubject> subjects) {
         return Verify.ensure(outcome, Verify.Is::notNull, INCONSISTENT)
-                     .filter(INCONSISTENT, found -> ExitCodes.exitCode(found) == code)
-                     .filter(INCONSISTENT, found -> reachable(found, subjects));
+                     .filter(INCONSISTENT,
+                             found -> ExitCodes.exitCode(found) == code)
+                     .filter(INCONSISTENT,
+                             found -> reachable(found, subjects));
     }
 
     private static boolean reachable(WaitOutcome outcome, List<WaitSubject> subjects) {
-        return Stream.of(WaitEnd.values())
-                     .anyMatch(end -> outcomeOf(end, subjects).fold(cause -> false, found -> found == outcome));
+        return Stream.of(WaitEnd.values()).anyMatch(end -> outcomeOf(end, subjects).fold(cause -> false,
+                                                                                         found -> found == outcome));
     }
 
     private static Result<WaitOutcome> outcomeOf(WaitEnd end, List<WaitSubject> subjects) {

@@ -110,6 +110,7 @@ public sealed interface Verdict {
     record Running(String hostSilentCause) implements Verdict {
         private static final Pattern LINE_TERMINATORS = Pattern.compile("[\\n\\r\\u0085\\u2028\\u2029]");
         private static final Pattern ONE_LINE = Pattern.compile(".*");
+
         private static final Fn1<Cause, String> NOT_ONE_LINE = Causes.forOneValue("A host-silent cause is one line: %s");
 
         public Running {
@@ -121,8 +122,10 @@ public sealed interface Verdict {
         }
 
         private static Result<String> oneLine(String cause) {
-            return Verify.ensure(cause, Verify.Is::notNull, NOT_ONE_LINE)
-                         .flatMap(text -> Verify.ensure(text, Verify.Is::matches, ONE_LINE, NOT_ONE_LINE));
+            return Verify.ensure(cause, Verify.Is::notNull, NOT_ONE_LINE).flatMap(text -> Verify.ensure(text,
+                                                                                                        Verify.Is::matches,
+                                                                                                        ONE_LINE,
+                                                                                                        NOT_ONE_LINE));
         }
 
         @Override

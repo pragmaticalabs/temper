@@ -50,8 +50,10 @@ public sealed interface Exit {
         }
 
         private static Result<String> checked(String signal) {
-            return Verify.ensure(signal, Verify.Is::present, NOT_A_SIGNAL)
-                         .flatMap(text -> Verify.ensure(text, Verify.Is::matches, SIGNAL, NOT_A_SIGNAL));
+            return Verify.ensure(signal, Verify.Is::present, NOT_A_SIGNAL).flatMap(text -> Verify.ensure(text,
+                                                                                                         Verify.Is::matches,
+                                                                                                         SIGNAL,
+                                                                                                         NOT_A_SIGNAL));
         }
     }
 

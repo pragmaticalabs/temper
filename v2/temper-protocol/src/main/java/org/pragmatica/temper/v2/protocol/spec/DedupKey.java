@@ -8,7 +8,10 @@ import java.util.stream.Stream;
 /// VR8's key: (repo, sha, normalised spec, agent version). Two submits dedup only when every part is equal.
 public record DedupKey(String repo, String sha, String normalisedSpec, String agentVersion) {
     static DedupKey dedupKey(Spec spec, String agentVersion) {
-        return new DedupKey(spec.repo().toLowerCase(Locale.ROOT), spec.sha(), normalised(spec), agentVersion);
+        return new DedupKey(spec.repo().toLowerCase(Locale.ROOT),
+                            spec.sha(),
+                            normalised(spec),
+                            agentVersion);
     }
 
     private static String normalised(Spec spec) {

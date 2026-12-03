@@ -30,9 +30,11 @@ public record Summary(List<String> failures, String firstError) {
 
     private static Result<List<String>> bounded(List<String> failures, String firstError) {
         return Verify.ensure(firstError, Verify.Is::notNull, UNBOUNDED)
-                     .filter(UNBOUNDED, text -> utf8Length(text) <= MAX_ERROR_BYTES)
+                     .filter(UNBOUNDED,
+                             text -> utf8Length(text) <= MAX_ERROR_BYTES)
                      .flatMap(_ -> Verify.ensure(failures, Verify.Is::notNull, UNBOUNDED))
-                     .filter(UNBOUNDED, list -> list.size() <= MAX_FAILURES);
+                     .filter(UNBOUNDED,
+                             list -> list.size() <= MAX_FAILURES);
     }
 
     public static Summary empty() {

@@ -5,6 +5,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 
+
 /// The counts (VR2): the `<testcase>` elements of `surefire-reports/TEST-*.xml` and `failsafe-reports/TEST-*.xml`, per
 /// plugin; never the `tests=` attribute. `failed` counts the testcases that failed or errored.
 public record Counts(PluginCount surefire, PluginCount failsafe) {

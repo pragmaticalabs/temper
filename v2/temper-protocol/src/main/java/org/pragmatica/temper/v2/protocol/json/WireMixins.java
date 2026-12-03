@@ -54,12 +54,7 @@ sealed interface WireMixins {
     /// The design names no wire form for an exit (MARKED GUESS): one object whose `kind` is the variant, so no two variants
     /// write the same text (Oom and Timeout both wrote `{}`), and the components follow in the same object.
     @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
-    @JsonSubTypes({@JsonSubTypes.Type(value = Exit.Exited.class, name = "exited"),
-                   @JsonSubTypes.Type(value = Exit.Oom.class, name = "oom"),
-                   @JsonSubTypes.Type(value = Exit.Timeout.class, name = "timeout"),
-                   @JsonSubTypes.Type(value = Exit.Stopped.class, name = "stopped"),
-                   @JsonSubTypes.Type(value = Exit.Refused.class, name = "refused"),
-                   @JsonSubTypes.Type(value = Exit.Lost.class, name = "lost")})
+    @JsonSubTypes({@JsonSubTypes.Type(value = Exit.Exited.class, name = "exited"), @JsonSubTypes.Type(value = Exit.Oom.class, name = "oom"), @JsonSubTypes.Type(value = Exit.Timeout.class, name = "timeout"), @JsonSubTypes.Type(value = Exit.Stopped.class, name = "stopped"), @JsonSubTypes.Type(value = Exit.Refused.class, name = "refused"), @JsonSubTypes.Type(value = Exit.Lost.class, name = "lost")})
     interface ExitMixin {}
 
     /// The design's key is `H` (design-v2-r13.md section 5.1), not the snake_case of the field.

@@ -48,8 +48,8 @@ public record WaitSubject(String subject,
     }
 
     private static Result<WaitOutcome> agreeing(WaitOutcome outcome, int code) {
-        return Verify.ensure(outcome, Verify.Is::notNull, CODE_DISAGREES)
-                     .filter(CODE_DISAGREES, found -> ExitCodes.exitCode(found) == code);
+        return Verify.ensure(outcome, Verify.Is::notNull, CODE_DISAGREES).filter(CODE_DISAGREES,
+                                                                                 found -> ExitCodes.exitCode(found) == code);
     }
 
     /// True when a ticket subject reads `RUNNING(host-silent: c)` (IB5).

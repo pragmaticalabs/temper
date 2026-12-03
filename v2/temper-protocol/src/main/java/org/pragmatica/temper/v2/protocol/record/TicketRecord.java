@@ -71,24 +71,24 @@ public record TicketRecord(TicketId id,
                                                     Summary summary,
                                                     Option<MutateBlock> mutate) {
         return checked(exit, rc).map(agreed -> new TicketRecord(id,
-                                                     spec,
-                                                     host,
-                                                     epoch,
-                                                     agentVersion,
-                                                     submittedAt,
-                                                     startedAt,
-                                                     endedAt,
-                                                     ingestedAt,
-                                                     diskFreeEnd,
-                                                     agreed,
-                                                     rc,
-                                                     cancelRequested,
-                                                     window,
-                                                     deltas,
-                                                     counts,
-                                                     manifest,
-                                                     summary,
-                                                     mutate));
+                                                                spec,
+                                                                host,
+                                                                epoch,
+                                                                agentVersion,
+                                                                submittedAt,
+                                                                startedAt,
+                                                                endedAt,
+                                                                ingestedAt,
+                                                                diskFreeEnd,
+                                                                agreed,
+                                                                rc,
+                                                                cancelRequested,
+                                                                window,
+                                                                deltas,
+                                                                counts,
+                                                                manifest,
+                                                                summary,
+                                                                mutate));
     }
 
     /// A submit that VR4 refused is a record like any other (VR7: every exit seals): `exit = refused(reason)`, no spec, no
@@ -133,9 +133,8 @@ public record TicketRecord(TicketId id,
     }
 
     private static Result<Exit> checked(Exit exit, Option<Integer> rc) {
-        return Verify.ensure(exit, Verify.Is::notNull, EXIT_AND_RC_DISAGREE)
-                     .filter(EXIT_AND_RC_DISAGREE,
-                             candidate -> agrees(candidate, rc));
+        return Verify.ensure(exit, Verify.Is::notNull, EXIT_AND_RC_DISAGREE).filter(EXIT_AND_RC_DISAGREE,
+                                                                                    candidate -> agrees(candidate, rc));
     }
 
     private static boolean agrees(Exit exit, Option<Integer> rc) {

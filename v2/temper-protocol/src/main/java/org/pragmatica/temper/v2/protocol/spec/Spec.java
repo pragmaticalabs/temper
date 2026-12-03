@@ -95,15 +95,15 @@ public record Spec(String repo,
                                     boolean fresh,
                                     List<String> mutantIds) {
         return admissible(raw(repo, sha, kind, args, tests, its, memGiB, repeat, fresh, mutantIds)).map(_ -> new Spec(repo,
-                                                                                                                       sha,
-                                                                                                                       kind,
-                                                                                                                       args,
-                                                                                                                       tests,
-                                                                                                                       its,
-                                                                                                                       memGiB,
-                                                                                                                       repeat,
-                                                                                                                       fresh,
-                                                                                                                       mutantIds));
+                                                                                                                      sha,
+                                                                                                                      kind,
+                                                                                                                      args,
+                                                                                                                      tests,
+                                                                                                                      its,
+                                                                                                                      memGiB,
+                                                                                                                      repeat,
+                                                                                                                      fresh,
+                                                                                                                      mutantIds));
     }
 
     /// VR4 and the shape checks. `memTotalBytes` is the target host's `MemTotal`: `--mem` is refused above `0.75·MemTotal`.
@@ -149,9 +149,9 @@ public record Spec(String repo,
 
     private static Result<RawSpec> refusals(RawSpec raw, long memTotalBytes) {
         return complete(raw).flatMap(Spec::hostFree)
-                            .filter(refused(BUDGET_OVER_SCORE_BOUND),
-                                    r -> withinScoreBound(r.memGiB(),
-                                                          memTotalBytes));
+                       .filter(refused(BUDGET_OVER_SCORE_BOUND),
+                               r -> withinScoreBound(r.memGiB(),
+                                                     memTotalBytes));
     }
 
     /// The refusals that need nothing from the host, in VR4's order. Every way into a `Spec` makes them.
@@ -159,19 +159,18 @@ public record Spec(String repo,
         return success(raw).filter(refused(RAW_SELECTOR),
                                    r -> noDefinitionOf(r.args(),
                                                        SELECTOR_PROPERTIES))
-                           .filter(refused(RAW_REPO_LOCAL),
-                                   r -> noDefinitionOf(r.args(),
-                                                       Set.of(REPO_LOCAL_PROPERTY)))
-                           .filter(refused(REPEATED_TEST_GOAL),
-                                   r -> noRepeatedTestGoal(r.args()))
-                           .filter(refused(WHITESPACE_ARGUMENT),
-                                   Spec::noWhitespace);
+                      .filter(refused(RAW_REPO_LOCAL),
+                              r -> noDefinitionOf(r.args(),
+                                                  Set.of(REPO_LOCAL_PROPERTY)))
+                      .filter(refused(REPEATED_TEST_GOAL),
+                              r -> noRepeatedTestGoal(r.args()))
+                      .filter(refused(WHITESPACE_ARGUMENT),
+                              Spec::noWhitespace);
     }
 
     /// A raw spec with a part missing (a null, or a null in a list) is malformed, never a NullPointerException.
     private static Result<RawSpec> complete(RawSpec raw) {
-        return Verify.ensure(raw, Verify.Is::notNull, MISSING_PART)
-                     .filter(MISSING_PART, Spec::nothingMissing);
+        return Verify.ensure(raw, Verify.Is::notNull, MISSING_PART).filter(MISSING_PART, Spec::nothingMissing);
     }
 
     private static boolean nothingMissing(RawSpec raw) {
@@ -183,19 +182,19 @@ public record Spec(String repo,
                          raw.its(),
                          raw.memGiB(),
                          raw.mutantIds())
-                     .allMatch(Objects::nonNull)
-               && Stream.of(raw.args(),
-                            raw.tests(),
-                            raw.its(),
-                            raw.mutantIds())
-                        .flatMap(List::stream)
-                        .noneMatch(Objects::isNull);
+                     .allMatch(Objects::nonNull) && Stream.of(raw.args(),
+                                                              raw.tests(),
+                                                              raw.its(),
+                                                              raw.mutantIds())
+                                                          .flatMap(List::stream)
+                                                          .noneMatch(Objects::isNull);
     }
 
     /// True when no argument defines one of the properties, in any of Maven's spellings: `-Dname[=value]`, `-D name[=value]`,
     /// `--define=name[=value]`, `--define name[=value]`. The property is read by its name, never by a prefix of one argument.
     private static boolean noDefinitionOf(List<String> args, Set<String> names) {
-        return IntStream.range(0, args.size())
+        return IntStream.range(0,
+                               args.size())
                         .mapToObj(index -> definition(args, index))
                         .flatMap(Option::stream)
                         .map(Spec::propertyName)
@@ -229,10 +228,8 @@ public record Spec(String repo,
     }
 
     private static boolean noRepeatedTestGoal(List<String> args) {
-        var goals = args.stream()
-                        .flatMap(arg -> testGoal(arg).filter(TEST_GOALS::contains)
-                                                     .stream())
-                        .toList();
+        var goals = args.stream().flatMap(arg -> testGoal(arg).filter(TEST_GOALS::contains)
+                                                         .stream()).toList();
 
         return goals.size() == goals.stream()
                                     .distinct()
@@ -253,8 +250,7 @@ public record Spec(String repo,
     }
 
     private static Option<String> pluginGoal(String plugin, String goal) {
-        return Option.option(PLUGINS.get(plugin))
-                     .map(canonical -> canonical + ":" + goal);
+        return Option.option(PLUGINS.get(plugin)).map(canonical -> canonical + ":" + goal);
     }
 
     private static boolean noWhitespace(RawSpec raw) {
@@ -291,7 +287,7 @@ public record Spec(String repo,
     /// Everything `parse` checks but the budget, on the raw parts: what the constructor and `spec` ask of every way in.
     private static Result<JobKind> admissible(RawSpec raw) {
         return complete(raw).flatMap(Spec::hostFree)
-                            .flatMap(Spec::wellFormed);
+                       .flatMap(Spec::wellFormed);
     }
 
     private static Result<JobKind> wellFormed(RawSpec raw) {
@@ -329,9 +325,7 @@ public record Spec(String repo,
                                List<String> mutantIds) {
         return RawSpec.rawSpec(repo,
                                sha,
-                               kind == null
-                               ? null
-                               : kind.text(),
+                               Option.option(kind).fold(() -> null, JobKind::text),
                                args,
                                tests,
                                its,
