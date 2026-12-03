@@ -1,3 +1,5 @@
+# provenance: host cloudbb-9, image temper/runner:0.1.0-SNAPSHOT id sha256:563b86ecac22c93080751006cd12887aa1d243dcfbeb8cf8718b09bfe085301f, Maven 3.9.12 (848fbb4bf2d427b72bdb2471c22fced7ebd9a7a1), offline (--network none)
+# provenance: captured 2026-12-03T07:44Z by s1-mvn-split-probe3.sh (md5 2c1240e895fcfd660b8ade7ddd81a674; script kept at ~/temper-wt on the Mac, not in this repository)
 Apache Maven 3.9.12 (848fbb4bf2d427b72bdb2471c22fced7ebd9a7a1)
 [-b zz validate] -> BUILD FAILURE
 [-bzz validate] -> BUILD FAILURE
