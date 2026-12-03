@@ -23,6 +23,12 @@ class DedupKeyIsInjectiveTest {
         return DedupKey.dedupKey(mutate(ids), "v1");
     }
 
+    private static DedupKey build(List<String> tests, List<String> its) {
+        return DedupKey.dedupKey(Spec.spec("pragmaticalabs/temper", SHA, JobKind.BUILD, List.of("verify"), tests, its, Option.none(), 1, false, List.of(), false, NetMode.HOST, Option.none())
+                                     .unwrap(),
+                                 "v1");
+    }
+
     @Test
     void oneIdWithACommaAndTwoIds_haveDifferentKeys() {
         assertThat(key(List.of("a,b"))).isNotEqualTo(key(List.of("a", "b")));
@@ -36,5 +42,15 @@ class DedupKeyIsInjectiveTest {
     @Test
     void theControl_sameIdsInAnotherOrder_haveOneKey() {
         assertThat(key(List.of("a,b", "c"))).isEqualTo(key(List.of("c", "a,b")));
+    }
+
+    @Test
+    void aCharacterMovedAcrossTheBoundaryOfTwoIds_changesTheKey() {
+        assertThat(key(List.of("ab", "c"))).isNotEqualTo(key(List.of("a", "bc")));
+    }
+
+    @Test
+    void aSelectionMovedFromTestsToIts_changesTheKey() {
+        assertThat(build(List.of("FooTest"), List.of())).isNotEqualTo(build(List.of(), List.of("FooTest")));
     }
 }
