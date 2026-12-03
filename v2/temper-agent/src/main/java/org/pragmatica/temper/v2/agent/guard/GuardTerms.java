@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent.guard;
 
 import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
 
@@ -16,11 +17,11 @@ public record GuardTerms(long arcCap, long reserve, Option<Long> overlap, long d
         Components.nonNull(this);
     }
 
-    public static GuardTerms guardTerms(long arcCap,
-                                        long reserve,
-                                        Option<Long> overlap,
-                                        long diskFloor,
-                                        String workspace) {
-        return new GuardTerms(arcCap, reserve, overlap, diskFloor, workspace);
+    public static Result<GuardTerms> guardTerms(long arcCap,
+                                                long reserve,
+                                                Option<Long> overlap,
+                                                long diskFloor,
+                                                String workspace) {
+        return Result.success(new GuardTerms(arcCap, reserve, overlap, diskFloor, workspace));
     }
 }

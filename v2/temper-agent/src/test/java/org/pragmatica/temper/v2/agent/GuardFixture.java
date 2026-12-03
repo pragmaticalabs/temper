@@ -42,7 +42,7 @@ final class GuardFixture {
     }
 
     static GuardTerms terms(long reserve, Option<Long> overlap) {
-        return GuardTerms.guardTerms(ARC_CAP, reserve, overlap, DISK_FLOOR, WORKSPACE);
+        return GuardTerms.guardTerms(ARC_CAP, reserve, overlap, DISK_FLOOR, WORKSPACE).unwrap();
     }
 
     static Result<GuardReading> read(FakeHost host, GuardTerms terms, DiskProbe disk) {
