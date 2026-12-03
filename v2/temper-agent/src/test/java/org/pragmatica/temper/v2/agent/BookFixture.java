@@ -68,8 +68,17 @@ final class BookFixture {
         return offer(id, GIB, true, Option.some(3600));
     }
 
+    /// The offer of `id` as the queue re-offers it with a different `seq` (a new CAS winner).
+    static Offer reoffer(String id, long budget, long seq) {
+        return offer(id, seq, budget, false, Option.some(3600));
+    }
+
     static Offer offer(String id, long budget, boolean exclusive, Option<Integer> runDeadlineSeconds) {
-        return Offer.offer(TicketId.fromWire(id), SEQ, spec(exclusive, runDeadlineSeconds), budget, UtcInstant.fromWire("2026-12-03T12:00:00Z"), "source-sha256");
+        return offer(id, SEQ, budget, exclusive, runDeadlineSeconds);
+    }
+
+    private static Offer offer(String id, long seq, long budget, boolean exclusive, Option<Integer> runDeadlineSeconds) {
+        return Offer.offer(TicketId.fromWire(id), seq, spec(exclusive, runDeadlineSeconds), budget, UtcInstant.fromWire("2026-12-03T12:00:00Z"), "source-sha256");
     }
 
     private static Spec spec(boolean exclusive, Option<Integer> runDeadlineSeconds) {
