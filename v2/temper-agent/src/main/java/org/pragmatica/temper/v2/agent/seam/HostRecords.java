@@ -25,17 +25,14 @@ public sealed interface HostRecords {
         PASSWD("passwd", Grammar.PASSWD_ROW);
         private final String name;
         private final Grammar grammar;
-
         Database(String name, Grammar grammar) {
             this.name = name;
             this.grammar = grammar;
         }
-
         /// The argument vector that asks for the record of `key`.
         public List<String> argv(String key) {
             return List.of("getent", name, key);
         }
-
         /// The grammar of the database's record.
         public Grammar grammar() {
             return grammar;
@@ -57,13 +54,9 @@ public sealed interface HostRecords {
 
     private static Result<Option<HostTable>> answered(Database database, String key, CommandOutput output) {
         return switch (output.exit()) {
-            case 0 -> HostText.table(database.grammar(),
-                                     output.output())
-                              .map(Option::some);
+            case 0 -> HostText.table(database.grammar(), output.output()).map(Option::some);
             case NO_RECORD -> success(Option.<HostTable> none());
-            default -> Unreadable.unreadable(what(database, key),
-                                             "exit " + output.exit())
-                                 .result();
+            default -> Unreadable.unreadable(what(database, key), "exit " + output.exit()).result();
         };
     }
 

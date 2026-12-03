@@ -96,12 +96,14 @@ public sealed interface HostText {
     /// The one line of a text that is a line and no more: a text that ends inside it, holds none, or holds a second is unreadable.
     private static Result<String> theOnlyLine(Grammar grammar, String text) {
         return complete(grammar.what(),
-                        text).map(whole -> whole.lines().toList())
+                        text).map(whole -> whole.lines()
+                                                .toList())
                        .flatMap(lines -> exactlyOne(grammar, lines));
     }
 
     private static Result<String> exactlyOne(Grammar grammar, List<String> lines) {
-        return lines.size() == 1 && !lines.getFirst().isBlank()
+        return lines.size() == 1 && !lines.getFirst()
+                                          .isBlank()
                ? success(lines.getFirst())
                : HostError.Malformed.malformed(grammar.what(),
                                                "not exactly one line: " + lines.size() + " lines")
@@ -111,11 +113,13 @@ public sealed interface HostText {
     /// One line of the lead and an absolute path: the table holds the path.
     private static Result<HostTable> oneText(Grammar grammar, Form.Text form, String text) {
         return theOnlyLine(grammar, text).flatMap(line -> path(grammar, form, line))
-                          .map(path -> HostTable.hostTable(grammar.what(), path));
+                          .map(path -> HostTable.hostTable(grammar.what(),
+                                                           path));
     }
 
     private static Result<String> path(Grammar grammar, Form.Text form, String line) {
-        return line.startsWith(form.lead()) && line.startsWith("/", form.lead().length())
+        return line.startsWith(form.lead()) && line.startsWith("/",
+                                                               form.lead().length())
                ? success(line.substring(form.lead().length()))
                : HostError.Malformed.malformed(grammar.what(),
                                                "not " + form.lead() + " and an absolute path: " + line)
@@ -124,28 +128,31 @@ public sealed interface HostText {
 
     /// One record: its fields at the separator, as many as the grammar declares, each of its kind.
     private static Result<HostTable> oneRecord(Grammar grammar, Form.Records form, String text) {
-        return theOnlyLine(grammar, text).map(line -> List.of(line.split(Pattern.quote(form.separator()), -1)))
+        return theOnlyLine(grammar, text).map(line -> List.of(line.split(Pattern.quote(form.separator()),
+                                                                         - 1)))
                           .flatMap(fields -> withCount(grammar, form, fields))
                           .flatMap(fields -> recorded(grammar, form, fields));
     }
 
     private static Result<List<String>> withCount(Grammar grammar, Form.Records form, List<String> fields) {
-        return fields.size() == form.fields().size()
+        return fields.size() == form.fields()
+                                    .size()
                ? success(fields)
                : HostError.Malformed.malformed(grammar.what(),
-                                               "not a record of " + form.fields().size()
-                                              + " fields: " + fields.size() + " fields")
+                                               "not a record of " + form.fields()
+                                                                        .size()
+                                              + " fields: " + fields.size()
+                                              + " fields")
                                     .result();
     }
 
     private static Result<HostTable> recorded(Grammar grammar, Form.Records form, List<String> fields) {
-        return Result.all(numbered(grammar, form, fields),
-                          listed(grammar, form, fields))
-                     .map((figures, names) -> HostTable.hostTable(grammar.what(),
-                                                                  figures,
-                                                                  Map.of(),
-                                                                  words(form, fields),
-                                                                  names));
+        return Result.all(numbered(grammar, form, fields), listed(grammar, form, fields)).map((figures, names) -> HostTable.hostTable(grammar.what(),
+                                                                                                                                      figures,
+                                                                                                                                      Map.of(),
+                                                                                                                                      words(form,
+                                                                                                                                            fields),
+                                                                                                                                      names));
     }
 
     /// The figures of the NUMBER fields: every one is checked as a number, and the ones with a name are kept.
@@ -180,8 +187,13 @@ public sealed interface HostText {
 
     private static <V> Map<String, V> kept(List<Map.Entry<String, V>> entries) {
         return entries.stream()
-                      .filter(entry -> !entry.getKey().isEmpty())
+                      .filter(HostText::named)
                       .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    private static boolean named(Map.Entry<String, ?> entry) {
+        return ! entry.getKey()
+                      .isEmpty();
     }
 
     /// The words of a comma list: none for an empty one, and no word of it empty.
@@ -190,23 +202,30 @@ public sealed interface HostText {
                     ? List.<String> of()
                     : List.of(field.split(",", -1));
 
-        return words.stream().noneMatch(String::isEmpty)
+        return words.stream()
+                    .noneMatch(String::isEmpty)
                ? success(words)
-               : HostError.Malformed.malformed(what,
-                                               "a name of the list is empty: " + field)
-                                    .result();
+               : HostError.Malformed.malformed(what, "a name of the list is empty: " + field).result();
     }
 
     private static Map<String, String> words(Form.Records form, List<String> fields) {
         return IntStream.range(0,
                                fields.size())
-                        .filter(index -> kindOf(form, index) == Field.Kind.WORD && !form.fields().get(index).name().isEmpty())
+                        .filter(index -> kindOf(form, index) == Field.Kind.WORD && !form.fields()
+                                                                                        .get(index)
+                                                                                        .name()
+                                                                                        .isEmpty())
                         .boxed()
-                        .collect(Collectors.toMap(index -> form.fields().get(index).name(), fields::get));
+                        .collect(Collectors.toMap(index -> form.fields()
+                                                               .get(index)
+                                                               .name(),
+                                                  fields::get));
     }
 
     private static Field.Kind kindOf(Form.Records form, int index) {
-        return form.fields().get(index).kind();
+        return form.fields()
+                   .get(index)
+                   .kind();
     }
 
     /// A decimal number that is not negative: one token of text that is not a host file, and the only parse of a figure of

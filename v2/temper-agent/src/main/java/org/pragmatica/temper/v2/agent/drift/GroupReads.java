@@ -46,11 +46,11 @@ sealed interface GroupReads {
 
     private static Result<List<String>> database(CommandRunner runner, long gid) {
         return Result.all(listsUser(runner, gid), primaryGid(runner)).map((listed, primary) -> Differences.concat(Differences.unless(!listed,
-                                                                                                                                   "group database: getent group " + gid
-                                                                                                                                  + " lists " + USER),
-                                                                                                                Differences.unless(primary != gid,
-                                                                                                                                   "primary gid of " + USER
-                                                                                                                                  + " is " + gid)));
+                                                                                                                                     "group database: getent group " + gid
+                                                                                                                                    + " lists " + USER),
+                                                                                                                  Differences.unless(primary != gid,
+                                                                                                                                     "primary gid of " + USER
+                                                                                                                                    + " is " + gid)));
     }
 
     /// Whether the group database lists the user among the members of the gid's group. A gid with no database record (`getent` exits 2)
@@ -59,11 +59,13 @@ sealed interface GroupReads {
         return HostRecords.find(runner,
                                 Database.GROUP,
                                 String.valueOf(gid))
-                          .flatMap(found -> found.fold(() -> success(false), GroupReads::lists));
+                          .flatMap(found -> found.fold(() -> success(false),
+                                                       GroupReads::lists));
     }
 
     private static Result<Boolean> lists(HostTable group) {
-        return group.names(MEMBERS).map(members -> members.contains(USER));
+        return group.names(MEMBERS)
+                    .map(members -> members.contains(USER));
     }
 
     private static Result<Long> primaryGid(CommandRunner runner) {
