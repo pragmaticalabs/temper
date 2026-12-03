@@ -17,7 +17,7 @@ import static org.pragmatica.lang.Option.some;
 /// host-silent state: the last row matches every verdict the rows above it did not.
 public sealed interface CauseTable {
     /// `disk_low`: a guess of 512 MiB (D:1233); a red run whose host ended below it reads `disk`.
-    long DISK_LOW_BYTES = 512L << 20;
+    long DISK_LOW_BYTES = 512L<< 20;
 
     /// One row: its number in VR9 and its match.
     record Row(int number, Fn2<Option<TicketCause>, TicketRecord, Verdict> match) {
