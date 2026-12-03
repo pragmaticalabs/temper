@@ -45,7 +45,8 @@ class GuardTermsTest {
 
     @Test
     void theRefusalNamesTheField() {
-        assertThat(GuardTerms.guardTerms(CAP, RESERVE, Option.some(-1L), FLOOR, "/work").fold(cause -> cause.message(), _ -> ""))
-                .contains("overlap");
+        var refused = GuardTerms.guardTerms(CAP, RESERVE, Option.some(-1L), FLOOR, "/work");
+
+        assertThat(refused.fold(cause -> cause.message(), _ -> "accepted")).contains("overlap");
     }
 }
