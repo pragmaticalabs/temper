@@ -90,7 +90,8 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
 
     private static Route<TicketServed> cancelRoute(Tickets slice) {
         return Route.<TicketServed> post("/api/v1/tickets/")
-                    .withPath(PathParameter.aString(), PathParameter.spacer("cancel"))
+                    .withPath(PathParameter.aString(),
+                              PathParameter.spacer("cancel"))
                     .to((raw, _) -> cancelling(slice, raw))
                     .withSecurity(SecurityPolicy.roleRequired(SUBMIT_ROLE))
                     .asJson();

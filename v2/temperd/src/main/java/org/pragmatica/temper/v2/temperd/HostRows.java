@@ -26,6 +26,7 @@ import org.pragmatica.temper.v2.temperd.TicketsError.CorruptRow;
 /// never writes a host.
 public sealed interface HostRows {
     String TABLE = "hosts";
+
     String SELECT = "SELECT name, state, h_nominal, epoch, last_poll, tunnel::text AS tunnel, report::text AS report FROM hosts";
 
     /// The columns of one row, before any is parsed.
@@ -53,7 +54,9 @@ public sealed interface HostRows {
                               Parsing.optionally(tunnel, HostRows::tunnel),
                               Parsing.optionally(report, HostRows::report))
                          .map(this::assembled)
-                         .mapError(cause -> CorruptRow.corruptRow(TABLE, name, cause.message()));
+                         .mapError(cause -> CorruptRow.corruptRow(TABLE,
+                                                                  name,
+                                                                  cause.message()));
         }
 
         private Host assembled(HostName hostName,
@@ -89,21 +92,18 @@ public sealed interface HostRows {
 
     private static Result<HostState> hostState(String text) {
         return Option.from(Arrays.stream(HostState.values())
-                                 .filter(candidate -> candidate.name().equals(text))
-                                 .findFirst())
-                     .toResult(CorruptRow.corruptRow(TABLE, text, "Unknown host state"));
+                                 .filter(candidate -> candidate.name()
+                                                               .equals(text))
+                                 .findFirst()).toResult(CorruptRow.corruptRow(TABLE, text, "Unknown host state"));
     }
 
     private static Result<TunnelEvent> tunnel(String json) {
-        return ProtocolJson.mapper()
-                           .readString(json, TunnelEvent.class);
+        return ProtocolJson.mapper().readString(json, TunnelEvent.class);
     }
 
     private static Result<Report> report(String json) {
-        return ProtocolJson.mapper()
-                           .readString(json, Report.class);
+        return ProtocolJson.mapper().readString(json, Report.class);
     }
-
 
     record unused() implements HostRows {}
 }

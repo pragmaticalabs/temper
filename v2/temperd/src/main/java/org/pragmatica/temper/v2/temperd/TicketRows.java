@@ -26,9 +26,11 @@ import org.pragmatica.temper.v2.temperd.TicketsError.CorruptRow;
 /// the same JSON, `state` and `state_detail` are [StateCodec]'s, `lane` is V002's column.
 public sealed interface TicketRows {
     String TABLE = "tickets";
+
     String SELECT = "SELECT t.id, t.spec::text AS spec, t.priority, t.submitted_at, t.deadline, t.budget, t.pin, t.source,"
-                    + " t.dedup_key, t.last_seq, t.state, t.state_detail::text AS state_detail, t.lane,"
-                    + " r.body::text AS record_body FROM tickets t LEFT JOIN records r ON r.id = t.id";
+                  + " t.dedup_key, t.last_seq, t.state, t.state_detail::text AS state_detail, t.lane,"
+                  + " r.body::text AS record_body FROM tickets t LEFT JOIN records r ON r.id = t.id";
+
     String UPDATE_STATE = "UPDATE tickets SET state = ?, state_detail = ?::jsonb WHERE id = ?";
 
     /// A ticket as stored: the core's row, the lane it was submitted to and its record, when one is stored.
@@ -94,10 +96,13 @@ public sealed interface TicketRows {
                               UtcInstant.utcInstant(deadline),
                               Parsing.optionally(pin, HostName::hostName),
                               Parsing.optionally(dedupKey, TicketRows::dedupKey),
-                              StateCodec.decode(state, stateDetail.or("{}")),
+                              StateCodec.decode(state,
+                                                stateDetail.or("{}")),
                               Parsing.optionally(recordBody, TicketRows::record))
                          .map(this::assembled)
-                         .mapError(cause -> CorruptRow.corruptRow(TABLE, id, cause.message()));
+                         .mapError(cause -> CorruptRow.corruptRow(TABLE,
+                                                                  id,
+                                                                  cause.message()));
         }
 
         private Stored assembled(TicketId ticketId,
@@ -146,8 +151,8 @@ public sealed interface TicketRows {
 
     /// The values of [#UPDATE_STATE], in its order.
     static Result<Object[]> stateParameters(Ticket ticket) {
-        return StateCodec.encode(ticket.state())
-                         .map(columns -> new Object[]{columns.state(), columns.detail(), ticket.id().text()});
+        return StateCodec.encode(ticket.state()).map(columns -> new Object[]{columns.state(), columns.detail(), ticket.id()
+                                                                                                                      .text()});
     }
 
     private static Result<Instant> instant(RowAccessor row, String column) {
@@ -156,15 +161,12 @@ public sealed interface TicketRows {
     }
 
     private static Result<DedupKey> dedupKey(String json) {
-        return ProtocolJson.mapper()
-                           .readString(json, DedupKey.class);
+        return ProtocolJson.mapper().readString(json, DedupKey.class);
     }
 
     private static Result<TicketRecord> record(String json) {
-        return ProtocolJson.mapper()
-                           .readString(json, TicketRecord.class);
+        return ProtocolJson.mapper().readString(json, TicketRecord.class);
     }
-
 
     record unused() implements TicketRows {}
 }
