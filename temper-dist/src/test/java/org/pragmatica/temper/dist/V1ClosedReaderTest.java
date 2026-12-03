@@ -76,6 +76,7 @@ class V1ClosedReaderTest {
         export PATH=/usr/sbin:/usr/bin:/sbin:/bin
         pkill -KILL -u @U@ 2>/dev/null; sleep 0.3
         [ -e /usr/bin/systemctl.real ] && mv -f /usr/bin/systemctl.real /usr/bin/systemctl
+        [ -e /usr/bin/python3.real ] && mv -f /usr/bin/python3.real /usr/bin/python3
         rm -f /usr/bin/docker /var/run/docker.sock /etc/temper/standing /etc/systemd/system/v1plant.service /var/lib/systemd/linger/aether
         rm -rf /run/user/@U@ /tmp/stub-docker-state
         getent passwd aether >/dev/null || useradd -u @U@ -m -s /usr/sbin/nologin aether
@@ -176,6 +177,17 @@ class V1ClosedReaderTest {
         sh("rm -rf $Q/waiting; touch $Q/waiting");
 
         assertThat(drain()).containsExactly("lock absent " + Q + "/waiting", "unreadable " + Q + "/waiting", "drain.units empty");
+    }
+
+    /// A walk error is never a shorter listing: `find` cannot open `waiting` (root-owned, mode 000, the reader's root without the two DAC
+    /// capabilities, so the opendir fails as an I/O or access error would), the directory is not named empty and the gate is not closed.
+    @Test
+    void drain_queue_aDirectoryTheWalkCannotOpenReadsUnreadable_neverEmpty() throws Exception {
+        sh("chown root:root $Q/waiting; chmod 000 $Q/waiting");
+        var r = box.sh("setpriv --bounding-set=-dac_override,-dac_read_search " + READER + " drain");
+
+        assertThat(r.rc()).as(r.stderr()).isZero();
+        assertThat(gate(r.stdout().lines().toList())).containsExactly("lock closed", "unreadable " + Q + "/waiting", "drain.units empty");
     }
 
     @Test
@@ -344,6 +356,15 @@ class V1ClosedReaderTest {
         assertThat(closed()).isEqualTo(CLOSED_CLOSED);
     }
 
+    /// Identity is closed on the wanted five lines, not on rc 0 alone: identity-check.py's stderr is merged into the result, so a
+    /// warning it prints while exiting 0 (a python3 that writes one line to stderr first) is a result that is not the five lines.
+    @Test
+    void closed_identity_rcZeroWithAResultThatIsNotTheFiveLinesIsNotClosed() throws Exception {
+        sh("mv /usr/bin/python3 /usr/bin/python3.real; printf '#!/bin/sh\\necho check-warning >&2\\nexec /usr/bin/python3.real \"$@\"\\n' > /usr/bin/python3; chmod 755 /usr/bin/python3");
+
+        assertThat(closed()).containsExactly("marker closed", "unreadable identity-read rc=0");
+    }
+
     // ---- census arms: presence, never a verdict (each leaves the gate lines closed) --------------------------------------------
 
     @Test
@@ -394,6 +415,38 @@ class V1ClosedReaderTest {
 
         assertThat(gate(lines)).isEqualTo(DRAIN_CLOSED);
         assertThat(lines).anyMatch(l -> Pattern.matches("census-unreadable [0-9]+", l));
+    }
+
+    /// A /proc census that saw no process, or not pid 1, is not a census: the reader in a mount namespace over a tmpfs /proc holding
+    /// `pids` (each a `status` with a root Uid line). The gate lines stay closed; the census read is what is reported unreadable.
+    private List<String> drainOverProc(String pids) throws Exception {
+        var mk = pids.isEmpty() ? "" : "for p in " + pids + "; do mkdir /proc/$p && printf \"Uid:\\t0\\t0\\t0\\t0\\n\" > /proc/$p/status; done; ";
+        var r = box.sh("unshare -m sh -c 'mount -t tmpfs none /proc && " + mk + READER + " drain'");
+
+        assertThat(r.rc()).as(r.stderr()).isZero();
+        return r.stdout().lines().toList();
+    }
+
+    @Test
+    void census_aProcWithNoProcessReadsUnreadableProc_andNoGateLineMoves() throws Exception {
+        var lines = drainOverProc("");
+
+        assertThat(gate(lines)).isEqualTo(List.of("lock closed", "drain.queue empty", "drain.units empty", "unreadable /proc"));
+    }
+
+    @Test
+    void census_aProcWithoutPidOneReadsUnreadableProc_andNoGateLineMoves() throws Exception {
+        var lines = drainOverProc("41 42");
+
+        assertThat(gate(lines)).isEqualTo(List.of("lock closed", "drain.queue empty", "drain.units empty", "unreadable /proc"));
+    }
+
+    /// The control of the two above: the same fake /proc holding pid 1 reads no `unreadable /proc`.
+    @Test
+    void census_aProcWithPidOneIsNotReportedUnread() throws Exception {
+        var lines = drainOverProc("1 42");
+
+        assertThat(gate(lines)).isEqualTo(DRAIN_CLOSED);
     }
 
     // ---- the reader's own contract -------------------------------------------------------------------------------------------
