@@ -1,0 +1,49 @@
+package org.pragmatica.temper.v2.protocol.wait;
+
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
+
+
+/// §10.2: one exit code per meaning. `exitCode(Verdict)` maps a verdict onto its `WaitOutcome` and takes that outcome's code,
+/// so the table has one place; `RUNNING(host-silent)` has a code only as the outcome of a wait whose deadline passed, `24`.
+public sealed interface ExitCodes {
+    /// Usage (30), auth (31), protocol (32) and a gate NO (40) are CLI outcomes, not outcomes of a wait or a verdict.
+    int USAGE = 30;
+    int AUTH = 31;
+    int PROTOCOL = 32;
+    int GATE_NO = 40;
+
+    static int exitCode(WaitOutcome outcome) {
+        return switch (outcome) {
+            case OK -> 0;
+            case FAILED -> 10;
+            case EMPTY -> 11;
+            case REFUSED -> 12;
+            case CANCELLED -> 13;
+            case LOST -> 14;
+            case INCOMPLETE -> 15;
+            case DEADLINE -> 20;
+            case UNREACH -> 21;
+            case ORPHANED -> 22;
+            case EJECTED -> 23;
+            case HOST_SILENT -> 24;
+        };
+    }
+
+    static int exitCode(Verdict verdict) {
+        return exitCode(outcomeOf(verdict));
+    }
+
+    static WaitOutcome outcomeOf(Verdict verdict) {
+        return switch (verdict) {
+            case Verdict.Passed _ -> WaitOutcome.OK;
+            case Verdict.Failed _ -> WaitOutcome.FAILED;
+            case Verdict.Empty _ -> WaitOutcome.EMPTY;
+            case Verdict.Refused _ -> WaitOutcome.REFUSED;
+            case Verdict.Cancelled _, Verdict.Expired _ -> WaitOutcome.CANCELLED;
+            case Verdict.Lost _ -> WaitOutcome.LOST;
+            case Verdict.Running _ -> WaitOutcome.HOST_SILENT;
+        };
+    }
+
+    record unused() implements ExitCodes {}
+}

@@ -1,0 +1,29 @@
+package org.pragmatica.temper.v2.protocol.verdict;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.protocol.wire.WireName;
+
+
+/// The parenthesised part of `FAILED(...)` (VR1 rules 4, 6, 7, 8; exit table 10).
+public enum FailureKind implements WireName {
+    TIMEOUT("timeout"),
+    OOM("oom"),
+    TESTS("tests"),
+    RC("rc"),
+    MISSING_CLASSES("missing-classes");
+    private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown failure kind: %s");
+    private final String text;
+    FailureKind(String text) {
+        this.text = text;
+    }
+    @Override
+    public String text() {
+        return text;
+    }
+    public static Result<FailureKind> failureKind(String text) {
+        return WireName.parse(values(), text, UNKNOWN);
+    }
+}

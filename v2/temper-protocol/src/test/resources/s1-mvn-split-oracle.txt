@@ -1,0 +1,17 @@
+# provenance: host cloudbb-9, image temper/runner:0.1.0-SNAPSHOT id sha256:563b86ecac22c93080751006cd12887aa1d243dcfbeb8cf8718b09bfe085301f, Maven 3.9.12 (848fbb4bf2d427b72bdb2471c22fced7ebd9a7a1), offline (--network none)
+# provenance: captured 2026-12-03T07:30Z by s1-mvn-split-probe.sh (md5 2abdaa6f001f86087fc416615da3c5cb; script kept at ~/temper-wt on the Mac, not in this repository)
+Apache Maven 3.9.12 (848fbb4bf2d427b72bdb2471c22fced7ebd9a7a1)
+[-Dmaven.repo.local=/r1 validate] -> BUILD SUCCESS | Using local repository at /r1
+[-D maven.repo.local=/r2 validate] -> BUILD SUCCESS | Using local repository at /r2
+[-D=maven.repo.local=/r3 validate] -> BUILD SUCCESS | Using local repository at /r3
+[--define=maven.repo.local=/r4 validate] -> BUILD SUCCESS | Using local repository at /r4
+[--define maven.repo.local=/r5 validate] -> BUILD SUCCESS | Using local repository at /r5
+[-plzz validate] -> Unrecognized option: -plzz | no-repo-line
+[-pl zz validate] -> Could not find the selected project in the reactor: zz | Using local repository at /root/.m2/repository
+[-pl=zz validate] -> Could not find the selected project in the reactor: zz | Using local repository at /root/.m2/repository
+[--projects=zz validate] -> Could not find the selected project in the reactor: zz | Using local repository at /root/.m2/repository
+[--projects zz validate] -> Could not find the selected project in the reactor: zz | Using local repository at /root/.m2/repository
+[-pl m validate] -> BUILD SUCCESS | Using local repository at /root/.m2/repository
+[-s verify] -> settings file does not exist: /tmp/p/verify | no-repo-line
+[-pl verify] -> Could not find the selected project in the reactor: verify | Using local repository at /root/.m2/repository
+[-pl m] -> No goals have been specified for this build | Using local repository at /root/.m2/repository

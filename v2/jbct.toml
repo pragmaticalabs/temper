@@ -1,0 +1,9 @@
+# JBCT lint layering for temper v2 (S1). The protocol module is a pure library: every package is domain (no JDK I/O imports,
+# no lift) except json, the one adapter boundary, where the wire mapper lives. Fail closed: a package listed nowhere is
+# judged as domain, the strictest layer.
+[lint.layers]
+domain = ["org.pragmatica.temper.v2.**"]
+adapter = ["org.pragmatica.temper.v2.protocol.json.**"]
+
+[lint.rules]
+JBCT-ARCH-02 = "error"

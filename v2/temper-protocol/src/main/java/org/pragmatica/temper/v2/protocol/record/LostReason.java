@@ -1,0 +1,34 @@
+package org.pragmatica.temper.v2.protocol.record;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.protocol.wire.WireName;
+
+
+/// The reason of `LOST(reason)`: the kill windows AD5a attributes to something other than the run's own limit, the signal of
+/// a stop no cancel asked for (C-V1), and the ways a ticket is orphaned (VR9 row 5).
+public enum LostReason implements WireName {
+    DOCKER_RESTART("docker-restart"),
+    HOST_OOM("host-oom"),
+    OOMD("oomd"),
+    STANDING_OOM("standing-oom"),
+    QUEUE_OOM("queue-oom"),
+    SIGNAL("signal"),
+    UNIT_VANISHED("unit-vanished"),
+    AGENT_UNKNOWN("agent-unknown"),
+    HOST_RETIRED("host-retired");
+    private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown lost reason: %s");
+    private final String text;
+    LostReason(String text) {
+        this.text = text;
+    }
+    @Override
+    public String text() {
+        return text;
+    }
+    public static Result<LostReason> lostReason(String text) {
+        return WireName.parse(values(), text, UNKNOWN);
+    }
+}

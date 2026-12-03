@@ -1,0 +1,192 @@
+package org.pragmatica.temper.v2.protocol.verdict;
+
+import java.util.List;
+
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.check.Components;
+
+import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.some;
+
+
+/// VR1: nine rules, in this order, first match wins (design §7). `RULES` is the one ordered list, `verdict` the only reader
+/// of it. A record no rule matches is an error, never `PASSED` (C-V1): rule 9 names `exited(0)`.
+public sealed interface VerdictRules {
+    /// A3 L1: the version of this table; a verdict is stored with it.
+    int VERDICT_RULES_VERSION = 2;
+
+    /// One rule: its number in VR1 and its match, `none` when it does not apply.
+    record Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
+        public Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
+            this.number = number;
+            this.match = match;
+            Components.nonNull(this);
+        }
+
+        public static Rule rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
+            return new Rule(number, match);
+        }
+    }
+
+    /// The rule that fired and what it said.
+    record Match(int rule, Verdict verdict) {
+        public Match(int rule, Verdict verdict) {
+            this.rule = rule;
+            this.verdict = verdict;
+            Components.nonNull(this);
+        }
+
+        public static Match match(int rule, Verdict verdict) {
+            return new Match(rule, verdict);
+        }
+    }
+
+    List<Rule> RULES = List.of(Rule.rule(1, VerdictRules::refused),
+                               Rule.rule(2, VerdictRules::cancelled),
+                               Rule.rule(3, VerdictRules::lost),
+                               Rule.rule(4, VerdictRules::ownLimit),
+                               Rule.rule(5, VerdictRules::empty),
+                               Rule.rule(6, VerdictRules::failedTests),
+                               Rule.rule(7, VerdictRules::failedRc),
+                               Rule.rule(8, VerdictRules::missingClasses),
+                               Rule.rule(9, VerdictRules::passed));
+
+    /// The first rule that matches the record.
+    static Option<Match> firstMatch(TicketRecord record) {
+        return Option.from(RULES.stream()
+                                .map(rule -> rule.match()
+                                                 .apply(record)
+                                                 .map(verdict -> Match.match(rule.number(),
+                                                                             verdict)))
+                                .filter(Option::isPresent)
+                                .findFirst()).flatMap(found -> found);
+    }
+
+    static Result<Verdict> verdict(TicketRecord record) {
+        return firstMatch(record).map(Match::verdict)
+                         .toResult(NoRuleMatches.noRuleMatches(record.id()));
+    }
+
+    static Result<StoredVerdict> stored(TicketRecord record) {
+        return verdict(record).map(found -> StoredVerdict.storedVerdict(found, VERDICT_RULES_VERSION));
+    }
+
+    /// Rule 9's predicate alone: only `exited(0)` earns `PASSED`.
+    static boolean passedRule(TicketRecord record) {
+        return record.exitedZero();
+    }
+
+    /// VR1 rule 5's predicate: `rc = 0` with a non-empty manifest and no testcase at all.
+    static boolean emptyRule(TicketRecord record) {
+        return record.rcIsZero()
+               && record.manifest()
+                        .hasExpected()
+               && record.counts()
+                        .testcases() == 0;
+    }
+
+    /// "Would not pass": the run's own outcome is not a pass, so a kill the run's limit does not explain takes it over.
+    static boolean wouldNotPass(TicketRecord record) {
+        return ! record.exitedZero() || anyTestFailed(record) || emptyRule(record) || hasMissingClasses(record);
+    }
+
+    private static boolean anyTestFailed(TicketRecord record) {
+        return record.counts()
+                     .failed() > 0;
+    }
+
+    private static boolean hasMissingClasses(TicketRecord record) {
+        return ! record.manifest()
+                       .missing()
+                       .isEmpty();
+    }
+
+    private static Option<Verdict> matching(boolean applies, Verdict verdict) {
+        return applies
+               ? some(verdict)
+               : none();
+    }
+
+    private static Option<Verdict> refused(TicketRecord record) {
+        return record.exit() instanceof Exit.Refused refused
+               ? some(Verdict.Refused.refused(refused.reason()))
+               : none();
+    }
+
+    private static Option<Verdict> cancelled(TicketRecord record) {
+        return matching(record.cancelRequested() && record.exit() instanceof Exit.Stopped,
+                        Verdict.Cancelled.cancelled());
+    }
+
+    /// Rule 3, clauses in this order: the exit's own `lost(r)`; a run that would not pass inside a kill window the run's limit
+    /// does not explain; `oom` with no window of the run's own; a stop no cancel asked for (C-V1).
+    private static Option<Verdict> lost(TicketRecord record) {
+        return lostExit(record).orElse(() -> lostInWindow(record))
+                       .orElse(() -> lostOomWithoutOwnWindow(record))
+                       .orElse(() -> lostSignal(record));
+    }
+
+    private static Option<Verdict> lostExit(TicketRecord record) {
+        return record.exit() instanceof Exit.Lost lost
+               ? some(Verdict.Lost.lost(lost.reason()))
+               : none();
+    }
+
+    private static Option<Verdict> lostInWindow(TicketRecord record) {
+        return wouldNotPass(record)
+               ? record.window()
+                       .lostReason()
+                       .map(Verdict.Lost::lost)
+               : none();
+    }
+
+    private static Option<Verdict> lostOomWithoutOwnWindow(TicketRecord record) {
+        return matching(record.exit() instanceof Exit.Oom && isNoneOrOther(record.window()),
+                        Verdict.Lost.lost(LostReason.HOST_OOM));
+    }
+
+    private static boolean isNoneOrOther(WindowKills window) {
+        return window == WindowKills.NONE || window == WindowKills.OTHER;
+    }
+
+    private static Option<Verdict> lostSignal(TicketRecord record) {
+        return matching(record.exit() instanceof Exit.Stopped && !record.cancelRequested(),
+                        Verdict.Lost.lost(LostReason.SIGNAL));
+    }
+
+    private static Option<Verdict> ownLimit(TicketRecord record) {
+        return switch (record.exit()) {
+            case Exit.Timeout _ -> some(Verdict.Failed.failed(FailureKind.TIMEOUT));
+            case Exit.Oom _ -> matching(record.window() == WindowKills.OWN, Verdict.Failed.failed(FailureKind.OOM));
+            case Exit.Exited _, Exit.Stopped _, Exit.Refused _, Exit.Lost _ -> none();
+        };
+    }
+
+    private static Option<Verdict> empty(TicketRecord record) {
+        return matching(emptyRule(record), Verdict.Empty.empty());
+    }
+
+    private static Option<Verdict> failedTests(TicketRecord record) {
+        return matching(anyTestFailed(record), Verdict.Failed.failed(FailureKind.TESTS));
+    }
+
+    private static Option<Verdict> failedRc(TicketRecord record) {
+        return matching(record.rcIsNonZero(), Verdict.Failed.failed(FailureKind.RC));
+    }
+
+    private static Option<Verdict> missingClasses(TicketRecord record) {
+        return matching(hasMissingClasses(record), Verdict.Failed.failed(FailureKind.MISSING_CLASSES));
+    }
+
+    private static Option<Verdict> passed(TicketRecord record) {
+        return matching(passedRule(record), Verdict.Passed.passed());
+    }
+
+    record unused() implements VerdictRules {}
+}
