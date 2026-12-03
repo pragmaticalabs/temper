@@ -132,9 +132,9 @@ class V1ClosedReaderTest {
     private static final String AWAIT_ZOMBIE = "z() { for p in $(pgrep -u $U); do grep -q '^State:[[:space:]]*Z' /proc/$p/status 2>/dev/null && return 0; done; return 1; }; "
                                                + "for i in $(seq 1 100); do z && break; sleep 0.1; done; z";
 
-    /// Awaits a process named `sleep` holding the uid by any of its four ids (the exec of a python3 launcher is done).
-    private static String awaitSleepOfUid() {
-        return "w() { for s in /proc/[0-9]*/status; do awk -v u=" + uid + " '/^Name:/{n=$2} /^Uid:/{for(i=2;i<=5;i++) if($i==u) m=1} END{exit !(m && n==\"sleep\")}' $s 2>/dev/null && return 0; done; return 1; }; "
+    /// Awaits a process named `comm` holding the uid by any of its four ids.
+    private static String awaitProcessOfUid(String comm) {
+        return "w() { for s in /proc/[0-9]*/status; do awk -v u=" + uid + " '/^Name:/{n=$2} /^Uid:/{for(i=2;i<=5;i++) if($i==u) m=1} END{exit !(m && n==\"" + comm + "\")}' $s 2>/dev/null && return 0; done; return 1; }; "
                + "for i in $(seq 1 100); do w && break; sleep 0.1; done; w";
     }
 
@@ -649,16 +649,17 @@ class V1ClosedReaderTest {
     /// vc-xargs: the census lists a process by ANY of its four uids. Real uid root, effective aether; and real root, saved aether.
     @Test
     void census_aProcessWhoseEffectiveUidIsTheUidIsListed() throws Exception {
-        sh("python3 -c 'import os; os.setresuid(0, " + uid + ", 0); os.execvp(\"sleep\", [\"sleep\", \"600\"])' >/dev/null 2>&1 </dev/null &\n" + awaitSleepOfUid());
+        sh("python3 -c 'import os; os.setresuid(0, " + uid + ", 0); os.execvp(\"sleep\", [\"sleep\", \"600\"])' >/dev/null 2>&1 </dev/null &\n" + awaitProcessOfUid("sleep"));
 
         assertThat(read("drain")).anyMatch(l -> l.startsWith("census process ") && l.endsWith(" sleep 600"));
     }
 
+    /// An exec sets the saved uid to the effective one, so this process stays in python3 (no exec) and sleeps there.
     @Test
     void census_aProcessWhoseSavedUidIsTheUidIsListed() throws Exception {
-        sh("python3 -c 'import os; os.setresuid(0, 0, " + uid + "); os.execvp(\"sleep\", [\"sleep\", \"600\"])' >/dev/null 2>&1 </dev/null &\n" + awaitSleepOfUid());
+        sh("python3 -c 'import os, time; os.setresuid(0, 0, " + uid + "); time.sleep(600)' >/dev/null 2>&1 </dev/null &\n" + awaitProcessOfUid("python3"));
 
-        assertThat(read("drain")).anyMatch(l -> l.startsWith("census process ") && l.endsWith(" sleep 600"));
+        assertThat(read("drain")).anyMatch(l -> l.startsWith("census process ") && l.contains("os.setresuid(0, 0, " + uid + ")"));
     }
 
     /// vc-ticks: the census identity is `boot/pid/ticks/dev:ino`, ticks being /proc/<pid>/stat field 22 (the start time).
