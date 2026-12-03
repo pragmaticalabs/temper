@@ -78,8 +78,8 @@ class WireKeysTest {
 
     @Test
     void theDesignKeys_areReadBack() {
-        var read = MAPPER.readString(MAPPER.writeAsString(poll()).unwrap(), PollBody.class).fold(cause -> null, body -> body);
-        var back = MAPPER.readString(MAPPER.writeAsString(answer()).unwrap(), AnswerBody.class).fold(cause -> null, body -> body);
+        var read = MAPPER.readString(MAPPER.writeAsString(poll()).unwrap(), PollBody.class).unwrap();
+        var back = MAPPER.readString(MAPPER.writeAsString(answer()).unwrap(), AnswerBody.class).unwrap();
 
         assertThat(read).isEqualTo(poll());
         assertThat(back).isEqualTo(answer());

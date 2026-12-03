@@ -34,7 +34,7 @@ class VerdictWireRoundTripTest {
     @Test
     void everyVerdict_readsBackAsItself() {
         for (var verdict : everyVerdict()) {
-            assertThat(Verdict.verdict(verdict.text()).fold(cause -> null, found -> found)).as(verdict.text()).isEqualTo(verdict);
+            assertThat(Verdict.verdict(verdict.text()).unwrap()).as(verdict.text()).isEqualTo(verdict);
         }
     }
 
@@ -57,7 +57,7 @@ class VerdictWireRoundTripTest {
 
         if (attempt.outcome() == Probe.Outcome.BUILT) {
             var verdict = (Verdict) attempt.value();
-            assertThat(Verdict.verdict(verdict.text()).fold(cause -> null, found -> found)).isEqualTo(verdict);
+            assertThat(Verdict.verdict(verdict.text()).unwrap()).isEqualTo(verdict);
         }
     }
 }

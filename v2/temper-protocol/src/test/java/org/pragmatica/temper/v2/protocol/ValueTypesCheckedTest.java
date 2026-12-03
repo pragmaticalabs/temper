@@ -199,7 +199,7 @@ class ValueTypesCheckedTest {
         var attempt = Probe.canonical(Verdict.Running.class, "a\nb");
         if (built(attempt)) {
             var verdict = (Verdict) attempt.value();
-            assertThat(Verdict.verdict(verdict.text()).fold(cause -> null, found -> found)).isEqualTo(verdict);
+            assertThat(Verdict.verdict(verdict.text()).unwrap()).isEqualTo(verdict);
         }
     }
 

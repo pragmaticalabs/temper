@@ -123,7 +123,7 @@ class UtcInstantOnlyTest {
             for (var attempt : List.of(Probe.factory(UtcInstant.class, "utcInstant", instant), Probe.canonical(UtcInstant.class, instant))) {
                 if (attempt.outcome() == Probe.Outcome.BUILT) {
                     var written = ((UtcInstant) attempt.value()).text();
-                    assertThat(UtcInstant.utcInstant(written).fold(cause -> null, back -> back)).as("text " + written).isEqualTo(attempt.value());
+                    assertThat(UtcInstant.utcInstant(written).unwrap()).as("text " + written).isEqualTo(attempt.value());
                 }
                 attempted++;
             }

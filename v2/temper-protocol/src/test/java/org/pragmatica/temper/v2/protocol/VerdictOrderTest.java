@@ -108,8 +108,8 @@ class VerdictOrderTest {
     /// vr_can_stop: the cancel flag only counts for a stopped unit; a finished run keeps its own verdict.
     @Test
     void cancelFlagWithAFinishedRun_isNotCancelled() {
-        assertThat(verdictOf(Rec.rec().cancel(true))).isEqualTo("PASSED");
-        assertThat(verdictOf(Rec.rec().exited(1).cancel(true))).isEqualTo("FAILED(rc)");
+        assertThat(verdictOf(Rec.rec().cancel(true).build())).isEqualTo("PASSED");
+        assertThat(verdictOf(Rec.rec().exited(1).cancel(true).build())).isEqualTo("FAILED(rc)");
     }
 
     /// vr_l_order: the exit's own lost(reason) is rule 3's first clause; a window never replaces it.
