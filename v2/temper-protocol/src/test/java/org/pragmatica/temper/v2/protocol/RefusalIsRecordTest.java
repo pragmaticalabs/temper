@@ -39,4 +39,13 @@ class RefusalIsRecordTest {
         assertThat(failure).isNotInstanceOf(SpecError.Refused.class);
         assertThat(failure.stream().toList()).isNotEmpty().allMatch(SpecError.Malformed.class::isInstance);
     }
+
+    /// tr_refusal: a refused record names its reason through `refusal()`; every other record has none.
+    @Test
+    void refusalAccessor_namesTheReasonOfARefusedRecordOnly() {
+        var refusal = (SpecError.Refused) Spec.parse(Raw.build(List.of("verify", "-Dit.test=X")), 64 * Raw.GIB).fold(cause -> cause, spec -> null);
+        var record = TicketRecord.refused(TicketId.ticketId("t9").unwrap(), refusal, "agent-1", Rec.T);
+        assertThat(record.refusal()).isEqualTo(org.pragmatica.lang.Option.some(RefusalReason.RAW_SELECTOR));
+        assertThat(Rec.rec().build().refusal().isPresent()).isFalse();
+    }
 }

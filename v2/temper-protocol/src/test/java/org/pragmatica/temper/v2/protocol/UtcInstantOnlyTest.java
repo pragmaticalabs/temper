@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.protocol;
 
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
+import java.time.Instant;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -91,5 +92,42 @@ class UtcInstantOnlyTest {
         assertThat(UtcInstant.utcInstant("2026-12-01T22:10:05+01:00").isFailure()).isTrue();
         assertThat(UtcInstant.utcInstant("2026-12-01T22:10:05Z").unwrap().text()).isEqualTo("2026-12-01T22:10:05Z");
         assertThat(UtcInstant.utcInstant("2026-12-01T22:10:05.250Z").isSuccess()).isTrue();
+    }
+
+    /// ui_noz: the reader insists on the `Z`; an instant with no zone is not UTC.
+    @Test
+    void aTextWithoutTheZone_isRefused() {
+        assertThat(UtcInstant.utcInstant("2026-12-03T10:00:00").isFailure()).isTrue();
+        assertThat(UtcInstant.utcInstant("2026-12-03T10:00:00z").isFailure()).isTrue();
+    }
+
+    /// ui_before: the order of two instants is the order of time.
+    @Test
+    void isBefore_isTheOrderOfTime() {
+        var early = UtcInstant.utcInstant("2026-12-03T10:00:00Z").unwrap();
+        var late = UtcInstant.utcInstant("2026-12-03T10:00:01Z").unwrap();
+
+        assertThat(early.isBefore(late)).isTrue();
+        assertThat(late.isBefore(early)).isFalse();
+        assertThat(early.isBefore(early)).isFalse();
+    }
+
+    /// L2: the writer's text is always the reader's input: no path builds an instant whose text the one reader refuses (a year
+    /// past 9999 or before 0 writes `+10000-01-01T...`).
+    @Test
+    void noPathBuildsAnInstant_whoseTextTheReaderRefuses() {
+        var instants = List.of(Instant.parse("+10000-01-01T00:00:00Z"), Instant.parse("-0001-12-31T23:59:59Z"), Instant.MAX, Instant.MIN);
+        var attempted = 0;
+
+        for (var instant : instants) {
+            for (var attempt : List.of(Probe.factory(UtcInstant.class, "utcInstant", instant), Probe.canonical(UtcInstant.class, instant))) {
+                if (attempt.outcome() == Probe.Outcome.BUILT) {
+                    var written = ((UtcInstant) attempt.value()).text();
+                    assertThat(UtcInstant.utcInstant(written).fold(cause -> null, back -> back)).as("text " + written).isEqualTo(attempt.value());
+                }
+                attempted++;
+            }
+        }
+        assertThat(attempted).isEqualTo(8);
     }
 }

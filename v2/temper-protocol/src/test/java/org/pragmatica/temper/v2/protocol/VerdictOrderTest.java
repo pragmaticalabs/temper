@@ -11,6 +11,8 @@ import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.lang.Option.some;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
+import static org.pragmatica.lang.Option.none;
 
 /// VR1's first-match-wins order: one record per pair of adjacent rules, matching BOTH, so swapping the pair changes the
 /// verdict. Pair (1,2) is disjoint by their predicates (refused vs stopped), so its case pins rule 1 against a cancel flag.
@@ -55,14 +57,20 @@ class VerdictOrderTest {
         assertThat(ruleOf(record)).isEqualTo(4);
     }
 
-    /// Rules 5 and 6 are disjoint for a well-formed Counts (0 testcases cannot have a failure); the malformed Counts
-    /// (0 testcases, 1 failed) is the only record that matches both.
+    /// Rules 5 and 6 cannot match one record: `Counts` allows only `failed <= testcases` (PluginCountInvariantTest), so a run
+    /// of 0 testcases has no failure and a run with a failure has a testcase. Their order is therefore not observable and the
+    /// swap of the pair is an equivalent mutant (S1.md's "8 swap mutants" are 6 killable + swap12 and swap56 equivalent).
+    /// This case pins the disjointness for every well-formed Counts, which is what the stage row can honestly demand.
     @Test
-    void rule5BeforeRule6() {
-        var record = Rec.rec().testcases(0, 1).manifest(Set.of("A"), Set.of("A")).build();
+    void rule5AndRule6_areDisjointForEveryWellFormedCounts() {
+        for (var testcases = 0; testcases <= 3; testcases++) {
+            for (var failed = 0; failed <= testcases; failed++) {
+                var record = Rec.rec().testcases(testcases, failed).manifest(Set.of("A"), Set.of("A")).build();
+                var expected = testcases == 0 ? 5 : failed > 0 ? 6 : 9;
 
-        assertThat(verdictOf(record)).isEqualTo("EMPTY");
-        assertThat(ruleOf(record)).isEqualTo(5);
+                assertThat(ruleOf(record)).as(testcases + " testcases, " + failed + " failed").isEqualTo(expected);
+            }
+        }
     }
 
     @Test
@@ -95,5 +103,20 @@ class VerdictOrderTest {
     void rule9LastAndOnlyForExitedZero() {
         assertThat(verdictOf(Rec.rec().build())).isEqualTo("PASSED");
         assertThat(ruleOf(Rec.rec().build())).isEqualTo(9);
+    }
+
+    /// vr_can_stop: the cancel flag only counts for a stopped unit; a finished run keeps its own verdict.
+    @Test
+    void cancelFlagWithAFinishedRun_isNotCancelled() {
+        assertThat(verdictOf(Rec.rec().cancel(true))).isEqualTo("PASSED");
+        assertThat(verdictOf(Rec.rec().exited(1).cancel(true))).isEqualTo("FAILED(rc)");
+    }
+
+    /// vr_l_order: the exit's own lost(reason) is rule 3's first clause; a window never replaces it.
+    @Test
+    void lostExitBeforeWindow() {
+        var record = Rec.rec().exit(Exit.Lost.lost(LostReason.SIGNAL)).rc(none()).window(WindowKills.DOCKER_RESTART).build();
+        assertThat(verdictOf(record)).isEqualTo("LOST(signal)");
+        assertThat(ruleOf(record)).isEqualTo(3);
     }
 }

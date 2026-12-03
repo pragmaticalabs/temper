@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.protocol;
 import java.util.Set;
 
 import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
@@ -27,6 +28,8 @@ final class Rec {
     Counts counts = Counts.counts(Counts.PluginCount.pluginCount(1, 0), Counts.PluginCount.pluginCount(0, 0));
     ManifestResult manifest = ManifestResult.unspecified();
     Option<Long> disk = none();
+    String id = "t1";
+    Summary summary = Summary.empty();
 
     static Rec rec() {
         return new Rec();
@@ -68,13 +71,28 @@ final class Rec {
         return this;
     }
 
+    Rec id(String value) {
+        id = value;
+        return this;
+    }
+
+    Rec summary(Summary value) {
+        summary = value;
+        return this;
+    }
+
     Rec disk(long free) {
         disk = some(free);
         return this;
     }
 
     TicketRecord build() {
-        return TicketRecord.ticketRecord(TicketId.ticketId("t1").unwrap(),
+        return tryBuild().unwrap();
+    }
+
+    /// The factory's own answer: a failure when exit and rc disagree.
+    Result<TicketRecord> tryBuild() {
+        return TicketRecord.ticketRecord(TicketId.ticketId(id).unwrap(),
                                          none(),
                                          "host-1",
                                          1,
@@ -91,8 +109,7 @@ final class Rec {
                                          WindowDeltas.quiet(),
                                          counts,
                                          manifest,
-                                         Summary.empty(),
-                                         none())
-                           .unwrap();
+                                         summary,
+                                         none());
     }
 }

@@ -9,6 +9,7 @@ import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.lang.Option.some;
+import java.util.Set;
 
 /// AD5a/VR1 rules 3 and 4: a kill the run's own limit does not explain never reads FAILED. One case per WindowKills value
 /// with a passing and a non-passing run, plus `exit=oom` under each window.
@@ -78,5 +79,26 @@ class OomWindowVerdictTest {
     void timeoutExit_underAnExplainedWindow_readsLost_elseFailedTimeout() {
         assertThat(verdictOf(Rec.rec().exit(Exit.Timeout.timeout()).window(WindowKills.NONE))).isEqualTo("FAILED(timeout)");
         assertThat(verdictOf(Rec.rec().exit(Exit.Timeout.timeout()).window(WindowKills.OOMD))).isEqualTo("LOST(oomd)");
+    }
+
+    /// vr_wnp_fail: an exited(0) run with a failed testcase inside a kill window the run's limit does not explain is LOST.
+    @Test
+    void exitedZeroWithAFailedTestcase_insideAWindow_readsLost() {
+        assertThat(verdictOf(Rec.rec().testcases(2, 1).window(WindowKills.DOCKER_RESTART))).isEqualTo("LOST(docker-restart)");
+    }
+
+    /// vr_wnp_empty: rc=0 with a manifest that reported its class but ran no testcase (rule 5's input, no missing class)
+    /// inside a window is LOST; the window's would-not-pass test must hold the empty clause on its own.
+    @Test
+    void exitedZeroWithNoTestcase_insideAWindow_readsLost() {
+        var rec = Rec.rec().testcases(0, 0).manifest(Set.of("A"), Set.of("A")).window(WindowKills.DOCKER_RESTART);
+        assertThat(verdictOf(rec)).isEqualTo("LOST(docker-restart)");
+    }
+
+    /// vr_wnp_miss: exited(0), every testcase green, a manifest class missing, inside a window: LOST.
+    @Test
+    void exitedZeroWithAMissingClass_insideAWindow_readsLost() {
+        var rec = Rec.rec().testcases(1, 0).manifest(Set.of("A", "B"), Set.of("A")).window(WindowKills.DOCKER_RESTART);
+        assertThat(verdictOf(rec)).isEqualTo("LOST(docker-restart)");
     }
 }

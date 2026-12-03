@@ -60,4 +60,30 @@ class FirstErrorCutTest {
         assertThat(bytes(cut)).isLessThanOrEqualTo(4096);
         assertThat(cut).isEqualTo("é".repeat(2048));
     }
+
+    /// su_gt1: whole lines summing to exactly the byte limit are all kept (the limit is inclusive).
+    @Test
+    void linesSummingExactlyToTheLimit_areKept() {
+        var fits = lines(2, 2048);
+        var cut = Summary.summary(java.util.List.of(), fits + "tail\n").firstError();
+        assertThat(bytes(fits)).isEqualTo(4096);
+        assertThat(cut).isEqualTo(fits);
+    }
+
+    /// su_b2: a code point in U+0800..U+0FFF is three bytes in UTF-8 (the Thai letter U+0E01).
+    @Test
+    void threeByteCodePoints_areCountedAsThree() {
+        var cut = Summary.summary(java.util.List.of(), "\u0e01".repeat(1366)).firstError();
+        assertThat(bytes(cut)).isLessThanOrEqualTo(4096);
+        assertThat(cut).isEqualTo("\u0e01".repeat(1365));
+    }
+
+    /// su_b3: a code point from U+10000 up is four bytes in UTF-8 (an emoji, a surrogate pair in Java).
+    @Test
+    void fourByteCodePoints_areCountedAsFour() {
+        var emoji = new String(Character.toChars(0x1F600));
+        var cut = Summary.summary(java.util.List.of(), emoji.repeat(1025)).firstError();
+        assertThat(bytes(cut)).isLessThanOrEqualTo(4096);
+        assertThat(cut).isEqualTo(emoji.repeat(1024));
+    }
 }
