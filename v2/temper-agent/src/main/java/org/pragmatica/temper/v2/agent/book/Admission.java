@@ -56,14 +56,16 @@ public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, S
                     .isEmpty()
                ? success(Decision.refused(offer, Refusal.NO_RUN_DEADLINE))
                : Result.all(memTotal(),
-                            JobBook.jobBook(tickets)).flatMap((total, book) -> decided(offer, hCtlOverride, total, book));
+                            JobBook.jobBook(tickets))
+                       .flatMap((total, book) -> decided(offer, hCtlOverride, total, book));
     }
 
     /// G-h: an id already in the book is not admitted again (`Decision.reoffered`); any other offer meets the rules.
     private Result<Decision> decided(Offer offer, Option<Long> hCtlOverride, long total, JobBook book) {
         return book.find(offer.id())
-                   .fold(() -> admitted(offer, hCtlOverride, total, book),
-                         entry -> success(Decision.reoffered(offer, entry)));
+                   .map(held -> Decision.reoffered(offer, held))
+                   .map(Result::success)
+                   .or(() -> admitted(offer, hCtlOverride, total, book));
     }
 
     private Result<Decision> admitted(Offer offer, Option<Long> hCtlOverride, long total, JobBook book) {
