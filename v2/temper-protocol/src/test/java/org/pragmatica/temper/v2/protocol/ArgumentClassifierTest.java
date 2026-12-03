@@ -5,6 +5,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.spec.SpecError;
 
@@ -44,5 +45,25 @@ class ArgumentClassifierTest {
     @MethodSource("mustRefuse")
     void theChecklistPlants_thatMustBeRefused_areRefused(List<String> args) {
         assertThat(failureOf(args)).as(args.toString()).isInstanceOf(SpecError.Refused.class);
+    }
+
+    /// The invariant: every token is classified before any rule applies, so an unknown token is refused as such whatever a later
+    /// rule would also say: each of the four rules' own plants, with an unknown token beside.
+    static Stream<List<String>> unknownBesideARulesPlant() {
+        return Stream.of(List.of("--d", "test"),
+                         List.of("--unknown", "-Dtest=X"),
+                         List.of("--unknown", "-Dmaven.repo.local=/x"),
+                         List.of("--unknown", "verify", "test"),
+                         List.of("verify", "test", "--unknown"),
+                         List.of("-Dtest=X", "--unknown"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("unknownBesideARulesPlant")
+    void anUnknownToken_isRefusedAsUnknown_beforeEveryRule(List<String> args) {
+        var failure = failureOf(args);
+
+        assertThat(failure).as(args.toString()).isInstanceOf(SpecError.Refused.class);
+        assertThat(((SpecError.Refused) failure).reason()).as(args.toString()).isEqualTo(RefusalReason.UNKNOWN_ARGUMENT);
     }
 }

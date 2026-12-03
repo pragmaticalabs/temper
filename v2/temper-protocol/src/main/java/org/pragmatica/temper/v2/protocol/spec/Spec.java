@@ -150,18 +150,20 @@ public record Spec(String repo,
                                                      memTotalBytes));
     }
 
-    /// The refusals that need nothing from the host, in VR4's order. Every way into a `Spec` makes them.
+    /// The refusals that need nothing from the host, in VR4's order. Every way into a `Spec` makes them. A token with whitespace
+    /// is no token, and a token the table does not classify is no option, value, phase or goal: both are refused before any rule
+    /// reads a definition, a phase or a goal, so no rule ever reads an argument list it could not classify.
     private static Result<RawSpec> hostFree(RawSpec raw) {
-        return success(raw).filter(refused(RAW_SELECTOR),
-                                   r -> !Arguments.arguments(r.args()).defines(SELECTOR_PROPERTIES))
+        return success(raw).filter(refused(WHITESPACE_ARGUMENT),
+                                   Spec::noWhitespace)
+                      .filter(refused(UNKNOWN_ARGUMENT),
+                              r -> Arguments.arguments(r.args()).allClassified())
+                      .filter(refused(RAW_SELECTOR),
+                              r -> !Arguments.arguments(r.args()).defines(SELECTOR_PROPERTIES))
                       .filter(refused(RAW_REPO_LOCAL),
                               r -> !Arguments.arguments(r.args()).defines(REPO_LOCAL_PROPERTIES))
                       .filter(refused(REPEATED_TEST_GOAL),
-                              r -> Arguments.arguments(r.args()).runsTestsAtMostOnce())
-                      .filter(refused(WHITESPACE_ARGUMENT),
-                              Spec::noWhitespace)
-                      .filter(refused(UNKNOWN_ARGUMENT),
-                              r -> Arguments.arguments(r.args()).allClassified());
+                              r -> Arguments.arguments(r.args()).runsTestsAtMostOnce());
     }
 
     /// A raw spec with a part missing (a null, or a null in a list) is malformed, never a NullPointerException.
