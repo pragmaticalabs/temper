@@ -46,7 +46,9 @@ class PathTableHostIT {
     void theCgroupRootListsOnThisHost() {
         var listed = HostDirectories.rootedDirectories(Path.of("/")).subdirectories(HostPath.cgroupRoot());
 
-        assertThat(listed.isSuccess()).as(listed.fold(cause -> cause.message(), names -> "listed")).isTrue();
+        String outcome = listed.fold(cause -> cause.message(), names -> "listed");
+
+        assertThat(listed.isSuccess()).as(outcome).isTrue();
         assertThat(listed.unwrap()).isNotEmpty();
     }
 
