@@ -26,14 +26,14 @@ final class FakeCommands implements CommandRunner {
         return this;
     }
 
-    /// The program is not installed: the start fails as the JDK spells ENOENT (`error=2`), which is the one failure that reads as absent.
+    /// The program is not installed: the start fails as the JDK spells ENOENT (`error: 2`), which is the one failure that reads as absent.
     FakeCommands absent(String line) {
-        return notStarted(line, "error=2, No such file or directory");
+        return notStarted(line, "Exec failed, error: 2 (No such file or directory)");
     }
 
-    /// The program is there but cannot be started (no permission to run it): the JDK's `error=13`, which is never "absent".
+    /// The program is there but cannot be started (no permission to run it): the JDK's `error: 13`, which is never "absent".
     FakeCommands unreadable(String line) {
-        return notStarted(line, "error=13, Permission denied");
+        return notStarted(line, "Exec failed, error: 13 (Permission denied)");
     }
 
     /// The line is answered by the real runner started with another argument vector (a script of the test's own).
@@ -44,8 +44,9 @@ final class FakeCommands implements CommandRunner {
         return this;
     }
 
-    private FakeCommands notStarted(String line, String errno) {
-        notStarted.put(line, "Cannot run program \"" + line + "\": " + errno);
+    /// The program cannot be started and the JDK says so with the given errno text (`Exec failed, error: 20 (Not a directory)`).
+    FakeCommands notStarted(String line, String errno) {
+        notStarted.put(line, "java.io.IOException: Cannot run program \"" + line + "\": " + errno);
         scripted.remove(line);
         delegated.remove(line);
         return this;
