@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.terms;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
@@ -9,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -38,6 +41,16 @@ class MeminfoRefusedTest {
         for (var command : List.of("live total", "live free", "live kreclaimable", "derive q", "check")) {
             Asserts.refused(Commands.run(command, terms, meminfo), 83, "meminfo-parse", name + " / " + command);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"live total", "derive q", "check"})
+    void invalidUtf8Meminfo_isRefused83MeminfoParse(String command, @TempDir Path dir) throws IOException {
+        var meminfo = dir.resolve("meminfo");
+        Files.write(meminfo, new byte[]{'M', 'e', 'm', 'T', 'o', 't', 'a', 'l', ':', ' ', (byte) 0xff, (byte) 0xfe, '\n'});
+        var terms = Fixtures.write(dir, "terms", Fixtures.CONTROLLER);
+
+        Asserts.refused(Commands.run(command, terms, meminfo), 83, "meminfo-parse", command);
     }
 
     @Test
