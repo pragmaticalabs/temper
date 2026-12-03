@@ -15,13 +15,14 @@ The terms file is /etc/temper/terms. Two seams exist for tests and are refused (
 non-root caller can use them: --terms-file <path> (get, derive, check) and --meminfo-file <path> (derive, check, live).
 --terms-file is not a mode: every derive and check still reads live.
 
-Refusals: 83 terms-parse | terms-schema | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | meminfo-parse | usage | internal |
+Refusals: 83 terms-parse | terms-schema | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a memory bound below 1 MiB) | meminfo-parse | usage | internal |
 test-seam-at-root; 82 memtotal-drop (live total below the file's memtotal, on every derive and on check).
 """
 import os
 import re
 import sys
 import tomllib
+from decimal import Decimal
 
 SCHEMA = 1
 TERMS_PATH = "/etc/temper/terms"
@@ -46,7 +47,8 @@ LIVE_FIELDS = {"total": "MemTotal", "free": "MemFree", "kreclaimable": "KReclaim
 OPTION_USERS = {"--terms-file": ("get", "derive", "check"), "--meminfo-file": ("derive", "check", "live")}
 M_TOKEN = re.compile(r"(?<![A-Za-z0-9_])m=([^\s,;)]+)")
 NUMBER = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|nan|inf)")
-KB_LINE = re.compile(r"\s*([0-9]+) kB\s*")
+# At most 18 digits: a longer number is no MemTotal (and int() of thousands of digits raises, 3.11+); 18 digits of kB is above any host.
+KB_LINE = re.compile(r"\s*([0-9]{1,18}) kB\s*")
 
 
 class Refusal(Exception):
@@ -74,6 +76,13 @@ def emit(number):
     if number > INT64_MAX:
         refuse(83, "internal", "result exceeds int64")
     return "%d\n" % number
+
+
+def bound(number):
+    """A memory bound (xmx, memory_max, memory_min) is at least 1 MiB; 0 or less is no limit anyone meant."""
+    if number < MIB:
+        refuse(83, "terms-too-small", "memory bound %d is below 1 MiB" % number)
+    return number
 
 
 def usage(detail):
@@ -210,9 +219,11 @@ def margin_ppm(document):
     value = document["m"]["value"]
     if value != value or value in (float("inf"), float("-inf")) or value < 0:
         refuse(83, "terms-m", "m.value %r is negative or not finite" % value)
-    scaled = value * 1_000_000
-    ppm = round(scaled)
-    if abs(scaled - ppm) > 1e-6 or ppm > INT64_MAX:
+    # Exact: the decimal the file author wrote (repr is the shortest string that round-trips) times 10^6 must be an integer.
+    # No tolerance, so 1e-13 is never rounded to 0 ppm and 0.1234560000005 never to 123456.
+    scaled = Decimal(repr(value)) * 1_000_000
+    ppm = int(scaled)
+    if scaled != ppm or ppm > INT64_MAX:
         refuse(83, "terms-m", "m.value %r is not a whole number of parts per million" % value)
     return ppm
 
@@ -317,7 +328,7 @@ def derive_value(terms, words):
         return terms["memtotal"] - term_value(terms, "reserve")
     owner, field = words
     base = term_value(terms, "A" if owner == "agent" else "C")
-    return floor_mib(base) if field == "xmx" else base
+    return bound(floor_mib(base) if field == "xmx" else base)
 
 
 def run(argv):
@@ -337,17 +348,33 @@ def run(argv):
     return emit(derive_value(terms, words[1:]))
 
 
+def write_fd(descriptor, text):
+    """Writes straight to a file descriptor (no Python buffer to fail again at exit, and nothing when the stream is None)."""
+    data = text.encode("utf-8", "backslashreplace")
+    while data:
+        data = data[os.write(descriptor, data):]
+
+
+def report(reason, detail, code):
+    """The reason goes to stderr; if stderr itself is closed or full, the exit code alone is left, and it is still 82 or 83."""
+    try:
+        write_fd(2, "temper-terms: refused %s: %s\n" % (reason, " ".join(detail.split())))
+    except OSError:
+        pass
+    return code
+
+
 def main(argv):
     try:
         output = run(argv)
     except Refusal as refusal:
-        sys.stderr.write("temper-terms: refused %s: %s\n" % (refusal.reason, " ".join(refusal.detail.split())))
-        return refusal.code
+        return report(refusal.reason, refusal.detail, refusal.code)
     except Exception as error:
-        sys.stderr.write("temper-terms: refused internal: %s\n" % " ".join(str(error).split()))
-        return 83
-    sys.stdout.write(output)
-    sys.stdout.flush()
+        return report("internal", str(error), 83)
+    try:
+        write_fd(1, output)
+    except OSError as error:
+        return report("internal", "cannot write stdout: %s" % error, 83)
     return 0
 
 
