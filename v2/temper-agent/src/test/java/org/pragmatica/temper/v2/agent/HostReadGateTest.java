@@ -34,10 +34,16 @@ class HostReadGateTest {
                                                          + "|\\bNumber\\s*\\.\\s*parse"
                                                          + "|\\bPattern\\s*\\.\\s*compile"
                                                          + "|\\bnew\\s+(Scanner|StringTokenizer|BufferedReader|StringReader)\\b");
-    /// Reaching for the host's text without the grammar: a JDK file or stream read, or a host path computed from the `HostPath`
-    /// table (the string a caller would hand to a read). Only the `seam` package and the adapter that implements `HostFiles`
-    /// may.
-    private static final Pattern ACCESS = Pattern.compile("\\.\\s*(readString|readAllLines|readAllBytes|newBufferedReader)\\s*\\("
+    /// Reaching for the host's text without `HostFiles`: a raw file read (`Files.read*`, `Files.lines`, `Files.newBufferedReader`,
+    /// `Files.newInputStream`, a file reader or stream, a stream's `readAllBytes`), a raw process read (`ProcessBuilder`, `Runtime
+    /// exec`, a process's output stream or reader), or a host path computed from the `HostPath` table (the string a caller would
+    /// hand to a read). Host text arrives only via `HostFiles`, so only the `seam` package and the adapter that implements it may.
+    /// A reader of JSON text (`JsonMapper`, `ProtocolJson.readString`) is not a host read and is not flagged.
+    private static final Pattern ACCESS = Pattern.compile("\\bFiles\\s*\\.\\s*(read\\w*|lines|newBufferedReader|newInputStream)\\s*\\("
+                                                          + "|\\.\\s*(readAllBytes|readAllLines|newBufferedReader)\\s*\\("
+                                                          + "|\\bnew\\s+(FileReader|FileInputStream|ProcessBuilder)\\b"
+                                                          + "|\\bRuntime\\s*\\.\\s*getRuntime\\s*\\(\\s*\\)\\s*\\.\\s*exec\\b"
+                                                          + "|\\.\\s*(getInputStream|getErrorStream|inputReader|errorReader)\\s*\\("
                                                           + "|\\bHostPath\\s*\\.\\s*\\w+\\s*\\.\\s*(path|in)\\s*\\(");
     /// A value of the type `HostFiles`, by the name its declaration gives it: it is passed to `HostText.read` and `HostText.find`
     /// and never asked for text (`<name>.read(` or `<name>.find(`), which is how the grammar is bypassed.
