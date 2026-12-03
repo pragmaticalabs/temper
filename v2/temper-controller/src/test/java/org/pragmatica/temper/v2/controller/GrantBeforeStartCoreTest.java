@@ -19,14 +19,14 @@ class GrantBeforeStartCoreTest {
     private final Fleet fleet = Fleet.fleet(List.of(h1));
     private final Ticket offer = offered("t1", "h1", 1, 1, 0);
 
-    private Answered poll(Ticket row, long nowAfterT0) {
+    private Answered answer(Ticket row, long nowAfterT0) {
         var body = poll(1, 10, 10, List.of(Accepted.accepted(id("t1"), 1)), List.of(), List.of(), List.of());
         return (Answered) PollRound.round(h1, body, List.of(row), fleet, clock(0, nowAfterT0));
     }
 
     @Test
     void theFirstAccepted_turnsTheRowRunning_andStatesTheId() {
-        var first = poll(offer, 5);
+        var first = answer(offer, 5);
 
         assertThat(first.changed()).containsExactly(offer.accepted(host("h1"), 1, 1));
         assertThat(first.statement().running()).containsExactly(id("t1"));
@@ -35,8 +35,8 @@ class GrantBeforeStartCoreTest {
 
     @Test
     void theSameAcceptedAgain_writesNothing_andStillStatesRunning() {
-        var running = poll(offer, 5).changed().getFirst();
-        var again = poll(running, 10);
+        var running = answer(offer, 5).changed().getFirst();
+        var again = answer(running, 10);
 
         assertThat(again.changed()).isEmpty();
         assertThat(again.statement().running()).containsExactly(id("t1"));
