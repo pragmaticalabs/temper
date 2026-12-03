@@ -21,7 +21,7 @@ import com.tngtech.archunit.lang.ArchRule;
 import static com.tngtech.archunit.base.DescribedPredicate.describe;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
-/// The call gate's rules (CTO, A-G4 r4; r4 §0 claims 2 and 4): a class outside TermsClient's package
+/// The call gate's rules (CTO, A-G4 r4; r4 §0 claims 2 and 4): a class outside the terms client module's classes (`CLIENT_CLASSES`, by name, not by package)
 ///
 /// - ACCESS: depends on the terms package and is not in the pinned set;
 /// - PROGRAM: names `temper-terms` (an exec of it by any spelling that is a literal: `new ProcessBuilder("temper-terms", ..)`,
@@ -50,8 +50,17 @@ final class TermsGate {
     private static final Pattern ENTRY = Pattern.compile("[^\\s:]+\\.java:[^\\s:]+");
     private static final String CEILING_RESOURCE = "/org/pragmatica/temper/v2/arch/meminfo-exception-ceiling.txt";
 
-    /// [RED stub: the exemption is still the whole package.]
-    static final Set<String> CLIENT_CLASSES = Set.of();
+    /// The top-level classes of the terms client module (v2/temper-terms-client): the only classes exempt from the gate, since
+    /// they are what runs the program and holds its names. The exemption is by class name, not by package: a class of
+    /// another module that sits in `TERMS_PACKAGE` is gated like any other. A class added to the client module is gated until
+    /// it is listed here (loud, the safe direction), and `TermsAccessArchTest` fails on a name that no analysed class has.
+    static final Set<String> CLIENT_CLASSES = Set.of(TERMS_PACKAGE + ".Bytes",
+                                                     TERMS_PACKAGE + ".Completed",
+                                                     TERMS_PACKAGE + ".Count",
+                                                     TERMS_PACKAGE + ".Ppm",
+                                                     TERMS_PACKAGE + ".Runner",
+                                                     TERMS_PACKAGE + ".TermsClient",
+                                                     TERMS_PACKAGE + ".TermsError");
 
     private TermsGate() {}
 
@@ -90,7 +99,7 @@ final class TermsGate {
         var outside = new ArrayList<JavaClass>();
 
         classes.forEach(javaClass -> {
-            if (!inTermsPackage(javaClass)) {
+            if (!inTermsClient(javaClass)) {
                 outside.add(javaClass);
             }
         });
@@ -109,8 +118,8 @@ final class TermsGate {
         return text.contains(TERMS_DIRECTORY) || TOML_UNDER_TERMS.matcher(text).find();
     }
 
-    private static boolean inTermsPackage(JavaClass javaClass) {
-        return javaClass.getPackageName().equals(TERMS_PACKAGE) || javaClass.getPackageName().startsWith(TERMS_PACKAGE + ".");
+    private static boolean inTermsClient(JavaClass javaClass) {
+        return CLIENT_CLASSES.contains(topLevel(javaClass));
     }
 
     /// The top-level class a (possibly nested or anonymous) class belongs to.
@@ -122,8 +131,8 @@ final class TermsGate {
     }
 
     private static List<String> access(JavaClasses classes, Set<String> pinned) {
-        DescribedPredicate<JavaClass> subject = describe("outside the terms package and not pinned",
-                                                         javaClass -> !inTermsPackage(javaClass) && !pinned.contains(topLevel(javaClass)));
+        DescribedPredicate<JavaClass> subject = describe("outside the terms client classes and not pinned",
+                                                         javaClass -> !inTermsClient(javaClass) && !pinned.contains(topLevel(javaClass)));
         ArchRule rule = noClasses().that(subject)
                                    .should()
                                    .dependOnClassesThat()
