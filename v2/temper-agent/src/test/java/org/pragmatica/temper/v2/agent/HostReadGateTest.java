@@ -41,7 +41,7 @@ class HostReadGateTest {
     /// A reader of JSON text (`JsonMapper`, `ProtocolJson.readString`) is not a host read and is not flagged.
     private static final Pattern ACCESS = Pattern.compile("\\bFiles\\s*\\.\\s*(read\\w*|lines|newBufferedReader|newInputStream)\\s*\\("
                                                           + "|\\.\\s*(readAllBytes|readAllLines|newBufferedReader)\\s*\\("
-                                                          + "|\\bnew\\s+(FileReader|FileInputStream|ProcessBuilder)\\b"
+                                                          + "|\\bnew\\s+(\\w+\\s*\\.\\s*)*(FileReader|FileInputStream|ProcessBuilder)\\b"
                                                           + "|\\bRuntime\\s*\\.\\s*getRuntime\\s*\\(\\s*\\)\\s*\\.\\s*exec\\b"
                                                           + "|\\.\\s*(getInputStream|getErrorStream|inputReader|errorReader)\\s*\\("
                                                           + "|\\bHostPath\\s*\\.\\s*\\w+\\s*\\.\\s*(path|in)\\s*\\(");
@@ -169,6 +169,8 @@ class HostReadGateTest {
         assertThat(ACCESS.matcher("new String(process.getInputStream().readAllBytes())").find()).isTrue();
         assertThat(ACCESS.matcher("process.inputReader()").find()).isTrue();
         assertThat(ACCESS.matcher("new FileInputStream(file)").find()).isTrue();
+        assertThat(ACCESS.matcher("new java.io.FileInputStream(file)").find()).isTrue();
+        assertThat(ACCESS.matcher("new java.lang.ProcessBuilder(\"df\")").find()).isTrue();
         assertThat(ACCESS.matcher("ProtocolJson.readString(ticket)").find()).isFalse();
         assertThat(ACCESS.matcher("var ticket = JsonMapper.builder().build().readValue(text, Ticket.class);").find()).isFalse();
         assertThat(ACCESS.matcher("HostText.read(files, HostPath.MEMINFO)").find()).isFalse();
@@ -229,7 +231,8 @@ class HostReadGateTest {
                              "Files.readAllLines(file)",
                              "Files.newBufferedReader(file)",
                              "new ProcessBuilder(\"df\").start()",
-                             "process.getInputStream()");
+                             "process.getInputStream()",
+                             "new java.io.FileInputStream(\"x\")");
 
         for (var index = 0; index < bodies.size(); index++) {
             guardClass(root, "Raw" + index, bodies.get(index));
