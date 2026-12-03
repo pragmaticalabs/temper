@@ -138,8 +138,8 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
                : this;
     }
 
-    private Result<Upload> stored(String hash, UtcInstant at) {
-        return Result.success(Upload.Stored.stored(withState(Ingested.ingested(hash, at))));
+    private Upload stored(String hash, UtcInstant at) {
+        return Upload.Stored.stored(withState(Ingested.ingested(hash, at)));
     }
 
     private Ticket withState(TicketState next) {
