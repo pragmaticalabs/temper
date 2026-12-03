@@ -101,6 +101,15 @@ class UtcInstantOnlyTest {
         assertThat(UtcInstant.utcInstant("2026-12-03T10:00:00z").isFailure()).isTrue();
     }
 
+    /// ui_noz is unobservable by accept/refuse alone: the JDK's `Instant.parse` also demands a zone, so the pattern's `Z` is
+    /// a second line of defence. What only the pattern gives is the type's own typed refusal; without it the failure is the
+    /// JDK's parse exception text.
+    @Test
+    void aTextWithoutTheZone_isRefusedByTheTypesOwnCheck() {
+        var cause = UtcInstant.utcInstant("2026-12-03T10:00:00").fold(failure -> failure.message(), built -> "BUILT");
+        assertThat(cause).startsWith("Not an RFC 3339 UTC instant with seconds");
+    }
+
     /// ui_before: the order of two instants is the order of time.
     @Test
     void isBefore_isTheOrderOfTime() {
