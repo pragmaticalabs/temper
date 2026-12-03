@@ -15,8 +15,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// GAP-4 under C-S2-HOSTREAD's three-way read: `atq` is "absent" (the fence by absence, quiet) only when the host answers no such file
 /// or directory (ENOENT); a program that is there and cannot be started is `unreadable`, which fails the read (WP5 turns that into
-/// `H=0` plus an alarm), never the fence and never quiet. The fake answers in the JDK's own spelling of each errno, and the second half
-/// of the class pins that spelling against the real process runner, so the fake cannot drift from what the adapter reports.
+/// `H=0` plus an alarm), never the fence and never quiet. The fake answers in the JDK's own spelling of each errno (JDK 25: `Exec failed, error: 2 (No such file
+/// or directory)`; JDK 17 to 21 spelt `error=2, No such file or directory`), and the last three tests pin that spelling against the real
+/// process runner, so the fake cannot drift from what the adapter reports.
 class AtqStartFailureDriftUnitTest {
     private static String how(Result<?> result) {
         return result.fold(cause -> cause.getClass().getSimpleName(), reading -> "read");
@@ -42,6 +43,15 @@ class AtqStartFailureDriftUnitTest {
 
         assertThat(how(fixture.read())).isEqualTo("Unreadable");
         assertThat(message(fixture.read())).contains(DriftFixture.ATQ);
+    }
+
+    @Test
+    void anErrnoThatMerelyStartsWithTwoIsNotAbsence(@TempDir Path dir) {
+        var fixture = DriftFixture.clean(dir);
+
+        fixture.commands.notStarted(DriftFixture.ATQ, "Exec failed, error: 20 (Not a directory)");
+
+        assertThat(how(fixture.read())).isEqualTo("Unreadable");
     }
 
     @Test
@@ -75,7 +85,7 @@ class AtqStartFailureDriftUnitTest {
     void theJdkSpellsAMissingProgramAsErrorTwoAndAProgramItMayNotRunAsErrorThirteen(@TempDir Path dir) throws IOException {
         var runner = HostAdapters.processRunner();
 
-        assertThat(message(runner.run(List.of(dir.resolve("no-such-atq").toString())))).contains("error=2, No such file or directory");
-        assertThat(message(runner.run(List.of(denied(dir).toString())))).contains("error=13, Permission denied");
+        assertThat(message(runner.run(List.of(dir.resolve("no-such-atq").toString())))).contains("error: 2 (No such file or directory)");
+        assertThat(message(runner.run(List.of(denied(dir).toString())))).contains("error: 13 (Permission denied)");
     }
 }
