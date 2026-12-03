@@ -26,6 +26,22 @@ class HostReadGateTest {
                                                          + "|\\b(Instant|LocalDateTime|LocalDate|LocalTime|ZonedDateTime|OffsetDateTime|UtcInstant)\\s*\\.\\s*now\\b"
                                                          + "|\\bClock\\s*\\.\\s*(system|tick)\\w*\\b"
                                                          + "|\\bnew\\s+Date\\s*\\(\\s*\\)");
+    /// Parsing text by hand: splitting, slicing, searching, number parsing, patterns, readers. Outside `HostText` and `Grammar`
+    /// none of it may appear in agent main code (C-S2-PARSE: the grammar parser is the one reader of host text).
+    private static final Pattern PARSE = Pattern.compile("\\.\\s*(split|lines|indexOf|lastIndexOf|substring|matches|replaceAll|replaceFirst|readLine)\\s*\\("
+                                                         + "|\\bparse(Long|Int|Double|Float|UnsignedLong)\\s*\\("
+                                                         + "|\\bNumber\\s*\\.\\s*parse"
+                                                         + "|\\bPattern\\s*\\.\\s*compile"
+                                                         + "|\\bnew\\s+(Scanner|StringTokenizer|BufferedReader|StringReader)\\b");
+    /// Reaching for the host's text without the grammar: a read or find call, a JDK file read, or a host path computed from the
+    /// `HostPath` table (the string a caller would hand to a read). `HostText.read` and `HostText.find` are the grammar reads,
+    /// so they are not matched. Only the `seam` package and the adapter that implements `HostFiles` may reach further.
+    private static final Pattern ACCESS = Pattern.compile("(?<!HostText)\\.\\s*(read|find|readString|readAllLines|readAllBytes|newBufferedReader)\\s*\\("
+                                                          + "|\\bHostPath\\s*\\.\\s*\\w+\\s*\\.\\s*(path|in)\\s*\\(");
+    /// `HostText.number` reads a token, never a file: a class that holds a `HostFiles` reads files through `HostText.read`.
+    private static final Pattern TOKEN = Pattern.compile("\\bHostText\\s*\\.\\s*number\\b");
+    private static final Pattern FILES = Pattern.compile("\\bHostFiles\\b");
+    private static final List<String> PARSER_HOMES = List.of("HostText.java", "Grammar.java");
     private static final Path MAIN = Path.of("src/main/java");
     private static final Path TEST = Path.of("src/test/java");
     private static final List<String> CLOCK_HOMES = List.of("HostClock.java");
@@ -107,5 +123,65 @@ class HostReadGateTest {
     @Test
     void noHostPathLiteralOutsideTheTableInTestFixtures() throws IOException {
         assertThat(hits(HOST_LITERAL, sources(TEST), LITERAL_HOMES)).isEmpty();
+    }
+
+    private static List<Path> outsideTheSeam(List<Path> files) {
+        return files.stream().filter(file -> !file.toString().contains("/seam/")).toList();
+    }
+
+    @Test
+    void theParsePatternMatchesHandParsingAndNothingElse() {
+        assertThat(PARSE.matcher("var parts = line.trim().split(\"\\\\s+\");").find()).isTrue();
+        assertThat(PARSE.matcher("return text.lines().filter(x)").find()).isTrue();
+        assertThat(PARSE.matcher("key.substring(0, 3)").find()).isTrue();
+        assertThat(PARSE.matcher("Long.parseLong(token)").find()).isTrue();
+        assertThat(PARSE.matcher("return Number.parseLong(text)").find()).isTrue();
+        assertThat(PARSE.matcher("var p = Pattern.compile(x)").find()).isTrue();
+        assertThat(PARSE.matcher("new Scanner(text)").find()).isTrue();
+        assertThat(PARSE.matcher("line.indexOf(':')").find()).isTrue();
+        assertThat(PARSE.matcher("return success(table.get(key))").find()).isFalse();
+        assertThat(PARSE.matcher("Verify.ensure(value, Verify.Is::between, 1, 2, cause)").find()).isFalse();
+    }
+
+    @Test
+    void theAccessPatternMatchesAReadOrAComputedHostPathAndNothingElse() {
+        assertThat(ACCESS.matcher("files.read(path)").find()).isTrue();
+        assertThat(ACCESS.matcher("return host.files().find(x)").find()).isTrue();
+        assertThat(ACCESS.matcher("Files.readString(file)").find()).isTrue();
+        assertThat(ACCESS.matcher("new String(in.readAllBytes())").find()).isTrue();
+        assertThat(ACCESS.matcher("HostPath.MEMINFO.path()").find()).isTrue();
+        assertThat(ACCESS.matcher("HostPath.CGROUP_MEMORY_MAX.in(cgroup)").find()).isTrue();
+        assertThat(ACCESS.matcher("HostText.read(files, HostPath.MEMINFO)").find()).isFalse();
+        assertThat(ACCESS.matcher("HostText.find(files, HostPath.ARC_MAX)").find()).isFalse();
+    }
+
+    @Test
+    void theTokenPatternMatchesTheNumberReadOnly() {
+        assertThat(TOKEN.matcher("HostText.number(\"MainPID\", text)").find()).isTrue();
+        assertThat(TOKEN.matcher("HostText.read(files, HostPath.MEMINFO)").find()).isFalse();
+        assertThat(FILES.matcher("import org.pragmatica.temper.v2.agent.seam.HostFiles;").find()).isTrue();
+    }
+
+    @Test
+    void noHostTextIsParsedByHandOutsideTheGrammarParser() throws IOException {
+        assertThat(hits(PARSE, sources(MAIN), PARSER_HOMES)).isEmpty();
+    }
+
+    @Test
+    void noHostFileIsReachedOutsideTheSeamAndTheAdapterThatImplementsIt() throws IOException {
+        assertThat(hits(ACCESS, outsideTheSeam(sources(MAIN)), List.of("HostAdapters.java"))).isEmpty();
+    }
+
+    @Test
+    void aClassThatHoldsAHostFilesReadsItsTextOnlyThroughTheGrammar() throws IOException {
+        var holders = new ArrayList<Path>();
+
+        for (var file : outsideTheSeam(sources(MAIN))) {
+            if (FILES.matcher(Files.readString(file)).find()) {
+                holders.add(file);
+            }
+        }
+        assertThat(holders).isNotEmpty();
+        assertThat(hits(TOKEN, holders, List.of())).isEmpty();
     }
 }

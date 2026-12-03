@@ -1,0 +1,301 @@
+package org.pragmatica.temper.v2.agent;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Function;
+
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.guard.Guards;
+import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// C-S2-PARSE: every host text file has one grammar, and every line is read against it. The same obligations are asserted for
+/// each of the seven files (`Host`), through the reader that consumes that file, so a grammar cannot be loosened for one file
+/// only: a line that does not match, an unknown unit, a repeated key, a missing required key, a read cut short, and each
+/// required key in the LAST line (a reader that skips its last line reads it as missing). The grammar table is the `Host` list:
+/// its lines, its required lines, its unit lines.
+class HostGrammarTest {
+    private static final long RESERVE = 1L << 40;
+
+    /// One host file: where it is, its valid lines, which of them the reader needs (`required`), which carry the `kB` unit
+    /// (`kilobytes`), and the reader of the agent that consumes it.
+    enum Host {
+        MEMINFO(HostPath.MEMINFO.path(),
+                List.of("MemTotal:       100000 kB",
+                        "MemFree:        10000 kB",
+                        "MemAvailable:   1 kB",
+                        "KReclaimable:   3000 kB",
+                        "HugePages_Total:       0"),
+                List.of(0, 1, 3),
+                List.of(0, 1, 2, 3),
+                Host::guards),
+        ROOT_MEMORY_STAT(HostPath.ROOT_MEMORY_STAT.path(),
+                         List.of("anon 30720000",
+                                 "file 20480000",
+                                 "kernel 5120000",
+                                 "sock 1024000",
+                                 "slab_reclaimable 1024000",
+                                 "shmem 77"),
+                         List.of(0, 1, 2, 3, 4),
+                         List.of(),
+                         Host::guards),
+        CGROUP_MEMORY_STAT(HostPath.CGROUP_MEMORY_STAT.in(Cgroups.QUEUE),
+                           List.of("active_file 10",
+                                   "inactive_file 20",
+                                   "file_dirty 1",
+                                   "file_writeback 1",
+                                   "slab_reclaimable 2",
+                                   "anon 111",
+                                   "file 222"),
+                           List.of(0, 1, 2, 3, 4),
+                           List.of(),
+                           Host::pinned),
+        CGROUP_MEMORY_CURRENT(HostPath.CGROUP_MEMORY_CURRENT.in(Cgroups.QUEUE), List.of("1000000"), List.of(0), List.of(), Host::pinned),
+        CGROUP_MEMORY_MAX(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE),
+                          List.of("13958643712"),
+                          List.of(0),
+                          List.of(),
+                          Host::memoryMax),
+        ARC_MAX(HostPath.ARC_MAX.path(), List.of("8192000"), List.of(0), List.of(), Host::guards),
+        ARCSTATS(HostPath.ARCSTATS.path(),
+                 List.of("13 1 0x01 123 33456 1234 5678",
+                         "name                            type data",
+                         "hits                            4    1000",
+                         "size                            4    4096",
+                         "c_max                           4    9"),
+                 List.of(0, 1, 3),
+                 List.of(),
+                 Host::guards);
+        final String path;
+        final List<String> lines;
+        final List<Integer> required;
+        final List<Integer> kilobytes;
+        final Function<HostFiles, Result<?>> reader;
+
+        Host(String path, List<String> lines, List<Integer> required, List<Integer> kilobytes, Function<HostFiles, Result<?>> reader) {
+            this.path = path;
+            this.lines = lines;
+            this.required = required;
+            this.kilobytes = kilobytes;
+            this.reader = reader;
+        }
+
+        /// The required lines that may stand last: the two header lines of `arcstats` stay first.
+        List<Integer> movable() {
+            return this == ARCSTATS
+                   ? List.of(3)
+                   : required;
+        }
+
+        private static Result<?> guards(HostFiles files) {
+            return Guards.read(files, GuardFixture.PLENTY, GuardFixture.terms(RESERVE, Option.some(0L)));
+        }
+
+        private static Result<?> pinned(HostFiles files) {
+            return Cgroups.cgroups(files).pinned(Cgroups.QUEUE);
+        }
+
+        private static Result<?> memoryMax(HostFiles files) {
+            return Cgroups.cgroups(files).memoryMax(Cgroups.QUEUE);
+        }
+    }
+
+    private static String text(List<String> lines) {
+        return String.join("\n", lines) + "\n";
+    }
+
+    /// Every host file valid, then `host` replaced by `text`.
+    private static HostFiles with(Path root, Host host, String text) {
+        var fake = FakeHost.under(root);
+
+        for (var each : Host.values()) {
+            fake.file(each.path, text(each.lines));
+        }
+        return fake.file(host.path, text).files();
+    }
+
+    private static List<String> with(List<String> lines, int index, String line) {
+        var copy = new ArrayList<>(lines);
+
+        copy.set(index, line);
+        return copy;
+    }
+
+    private static List<String> inserted(List<String> lines, int index, String line) {
+        var copy = new ArrayList<>(lines);
+
+        copy.add(index, line);
+        return copy;
+    }
+
+    private static List<String> removed(List<String> lines, int index) {
+        var copy = new ArrayList<>(lines);
+
+        copy.remove(index);
+        return copy;
+    }
+
+    private static List<String> lastOne(List<String> lines, int index) {
+        var copy = new ArrayList<>(lines);
+
+        copy.add(copy.remove(index));
+        return copy;
+    }
+
+    private static void refused(Path root, Host host, String label, String text, List<String> problems) {
+        if (host.reader.apply(with(root, host, text)).isSuccess()) {
+            problems.add(host + " read despite: " + label);
+        }
+    }
+
+    private static void read(Path root, Host host, String label, String text, List<String> problems) {
+        if (host.reader.apply(with(root, host, text)).isFailure()) {
+            problems.add(host + " refused though valid: " + label);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void theValidFileIsRead(Host host, @TempDir Path root) {
+        assertThat(host.reader.apply(with(root, host, text(host.lines))).isSuccess()).isTrue();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void eachRequiredLineAsTheLastLineIsStillRead(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+
+        for (var index : host.movable()) {
+            read(root, host, "line " + index + " last", text(lastOne(host.lines, index)), problems);
+        }
+        assertThat(problems).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void eachRequiredLineMissingIsRefused(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+
+        for (var index : host.required) {
+            refused(root, host, "line " + index + " removed", text(removed(host.lines, index)), problems);
+        }
+        assertThat(problems).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void aReadCutShortInItsLastLineIsRefusedWhicheverLineIsLast(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+
+        refused(root, host, "no line end", String.join("\n", host.lines), problems);
+        refused(root, host, "empty", "", problems);
+        for (var index : host.movable()) {
+            var whole = text(lastOne(host.lines, index));
+
+            refused(root, host, "required line " + index + " last, no line end", whole.substring(0, whole.length() - 1), problems);
+        }
+        assertThat(problems).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void anExtraColumnOnAnyLineIsRefused(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+
+        for (var index = 0; index < host.lines.size(); index++) {
+            refused(root, host, "extra column on line " + index, text(with(host.lines, index, host.lines.get(index) + " extra")), problems);
+        }
+        assertThat(problems).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void aLineOutsideTheGrammarIsRefusedAtAnyPosition(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+
+        for (var index = 0; index <= host.lines.size(); index++) {
+            refused(root, host, "garbage at " + index, text(inserted(host.lines, index, "garbage")), problems);
+            refused(root, host, "blank line at " + index, text(inserted(host.lines, index, "")), problems);
+        }
+        assertThat(problems).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void aRepeatedLineIsRefusedNotReadAsItsLastValue(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+
+        for (var index = 0; index < host.lines.size(); index++) {
+            refused(root, host, "line " + index + " twice", text(inserted(host.lines, index, host.lines.get(index))), problems);
+        }
+        assertThat(problems).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void aFigureThatIsNotANumberIsRefusedOnAnyLine(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+
+        for (var index = host == Host.ARCSTATS ? 2 : 0; index < host.lines.size(); index++) {
+            var columns = host.lines.get(index).trim().split("\\s+");
+            var line = host.lines.get(index).replace(columns[valueColumn(columns)], "lots");
+
+            refused(root, host, "line " + index + " holds no number", text(with(host.lines, index, line)), problems);
+        }
+        assertThat(problems).isEmpty();
+    }
+
+    /// The column holding the figure: the last one, or the one before the unit.
+    private static int valueColumn(String[] columns) {
+        return columns[columns.length - 1].equals("kB")
+               ? columns.length - 2
+               : columns.length - 1;
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void aUnitOtherThanKbIsRefusedAndACountHasNone(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+
+        for (var index : host.kilobytes) {
+            var line = host.lines.get(index);
+
+            refused(root, host, "xB on line " + index, text(with(host.lines, index, line.replace(" kB", " xB"))), problems);
+            refused(root, host, "MB on line " + index, text(with(host.lines, index, line.replace(" kB", " MB"))), problems);
+        }
+        if (host == Host.MEMINFO) {
+            refused(root, host, "a count with the kB unit", text(with(host.lines, 4, "HugePages_Total:       7 kB")), problems);
+            refused(root, host, "a count with an unknown unit", text(with(host.lines, 4, "HugePages_Total:       7 xB")), problems);
+            refused(root, host, "MemFree with no unit", text(with(host.lines, 1, "MemFree:        10000")), problems);
+            refused(root, host, "MemTotal with no unit", text(with(host.lines, 0, "MemTotal:       100000")), problems);
+            refused(root, host, "KReclaimable with no unit", text(with(host.lines, 3, "KReclaimable:   3000")), problems);
+            refused(root, host, "a key with no colon", text(with(host.lines, 0, "MemTotal       100000 kB")), problems);
+        }
+        assertThat(problems).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void aWellFormedLineOfAKeyTheGrammarDoesNotNameIsAccepted(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+        var extra = switch (host) {
+            case MEMINFO -> List.of("Cached:         5 kB", "Active(anon):    7 kB", "HugePages_Free:    3");
+            case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("workingset_refault_anon 3");
+            case ARCSTATS -> List.of("other                           4    7");
+            default -> List.<String> of();
+        };
+
+        for (var line : extra) {
+            read(root, host, "unlisted " + line, text(inserted(host.lines, host.lines.size(), line)), problems);
+        }
+        assertThat(problems).isEmpty();
+    }
+}
