@@ -42,10 +42,23 @@ public sealed interface HostText {
                                           text));
     }
 
+    /// The file of a per-process table entry, for the pid (`/proc/<pid>/status`), read against the entry's grammar.
+    static Result<HostTable> read(HostFiles files, HostPath file, long pid) {
+        return files.read(file.of(pid))
+                    .flatMap(text -> table(file.grammar(),
+                                           text));
+    }
+
     /// Like `read`, for a file whose absence is an answer (`none`, the three-way read of `HostFiles.find`); a file that is
     /// there is read against its grammar, and a text that does not fit it is a failure.
     static Result<Option<HostTable>> find(HostFiles files, HostPath file) {
         return files.find(file.path())
+                    .flatMap(found -> parsed(file, found));
+    }
+
+    /// Like `find`, for a per-cgroup table entry, for the named cgroup.
+    static Result<Option<HostTable>> find(HostFiles files, HostPath file, String cgroup) {
+        return files.find(file.in(cgroup))
                     .flatMap(found -> parsed(file, found));
     }
 

@@ -12,4 +12,14 @@ public interface HostTree {
     /// The names of the directories directly under `path`, sorted; files are not listed. A directory that is not there is a
     /// failure: a cgroup the agent expects to walk is never quietly empty.
     Result<List<String>> children(String path);
+
+    /// The directories under a listed table entry that has no cgroup in it (`HostPath.CGROUP_ROOT`).
+    default Result<List<String>> children(HostPath directory) {
+        return children(directory.path());
+    }
+
+    /// The directories under a listed per-cgroup table entry, for the named cgroup (`HostPath.CGROUP_DIR`).
+    default Result<List<String>> children(HostPath directory, String cgroup) {
+        return children(directory.in(cgroup));
+    }
 }
