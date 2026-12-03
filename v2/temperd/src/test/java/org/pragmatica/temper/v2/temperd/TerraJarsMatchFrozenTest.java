@@ -49,9 +49,11 @@ class TerraJarsMatchFrozenTest {
     void aJarOfAnotherBuildInTheSeed_isReported() throws IOException {
         var jar = jar("core/1.0.0-rc5/core-1.0.0-rc5.jar", "another build");
         var frozen = Set.of(sha(jar.bytes) + "  " + jar.relative);
-        var otherBuild = jar("core/1.0.0-rc5/core-1.0.0-rc5.jar", "a different build");
 
         assertThat(differing(List.of(jar.path.toString()), frozen)).isEmpty();
+
+        var otherBuild = jar("core/1.0.0-rc5/core-1.0.0-rc5.jar", "a different build");
+
         assertThat(differing(List.of(otherBuild.path.toString()), frozen)).hasSize(1)
                                                                           .first()
                                                                           .asString()
