@@ -43,7 +43,8 @@ public sealed interface TicketsError extends HttpError {
     /// The 500 of a stored row the slice cannot read back as a ticket or a host: the database holds what no write of this
     /// application produces. The row's id and the reason stay components.
     record CorruptRow(String table, String key, String reason, String message) implements TicketsError {
-        static final Fn3<CorruptRow, String, String, String> FACTORY = Causes.forThreeValues("Corrupt row %s/%s: %s", CorruptRow::new);
+        static final Fn3<CorruptRow, String, String, String> FACTORY = Causes.forThreeValues("Corrupt row %s/%s: %s",
+                                                                                             CorruptRow::new);
 
         public static CorruptRow corruptRow(String table, String key, String reason) {
             return FACTORY.apply(table, key, reason);

@@ -137,14 +137,14 @@ public sealed interface TicketRows {
                           instant(row, "submitted_at"),
                           instant(row, "deadline"),
                           row.getLong("budget"),
-                          row.getOptional("pin", String.class),
+                          Parsing.nullable(row, "pin", String.class),
                           row.getString("source"),
-                          row.getOptional("dedup_key", String.class),
+                          Parsing.nullable(row, "dedup_key", String.class),
                           row.getLong("last_seq"),
                           row.getString("state"),
-                          row.getOptional("state_detail", String.class),
+                          Parsing.nullable(row, "state_detail", String.class),
                           row.getString("lane"),
-                          row.getOptional("record_body", String.class))
+                          Parsing.nullable(row, "record_body", String.class))
                      .map(Raw::raw)
                      .flatMap(Raw::parsed);
     }
