@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.option;
 import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
 
@@ -35,9 +36,15 @@ public record JobBook(Map<TicketId, BookEntry> byId) {
         Components.nonNull(this);
     }
 
+    public static JobBook jobBook(Map<TicketId, BookEntry> byId) {
+        return new JobBook(byId);
+    }
+
     /// The entries keyed by their ids; two entries for one id are a failure, never a book that counts the id twice.
     public static Result<JobBook> jobBook(List<BookEntry> entries) {
-        return Verify.ensure(entries, JobBook::distinctIds, DUPLICATE_ID).map(JobBook::keyed);
+        return Verify.ensure(entries, JobBook::distinctIds, DUPLICATE_ID)
+                     .map(JobBook::indexed)
+                     .map(JobBook::jobBook);
     }
 
     /// Reads every ticket directory; one that cannot be read fails the book.
@@ -54,13 +61,13 @@ public record JobBook(Map<TicketId, BookEntry> byId) {
 
     /// The entry the book holds for `id`, if any.
     public Option<BookEntry> find(TicketId id) {
-        return Option.option(byId.get(id));
+        return option(byId.get(id));
     }
 
     public long sum() {
         return entries().stream()
-                        .mapToLong(BookEntry::budget)
-                        .sum();
+                      .mapToLong(BookEntry::budget)
+                      .sum();
     }
 
     public List<String> jobCgroups() {
@@ -77,12 +84,12 @@ public record JobBook(Map<TicketId, BookEntry> byId) {
                       .count() == entries.size();
     }
 
-    private static JobBook keyed(List<BookEntry> entries) {
-        return new JobBook(entries.stream()
-                                  .collect(Collectors.toMap(BookEntry::id,
-                                                            Function.identity(),
-                                                            (first, second) -> first,
-                                                            LinkedHashMap::new)));
+    private static Map<TicketId, BookEntry> indexed(List<BookEntry> entries) {
+        return entries.stream()
+                      .collect(Collectors.toMap(BookEntry::id,
+                                                Function.identity(),
+                                                (first, second) -> first,
+                                                LinkedHashMap::new));
     }
 
     private static Result<List<BookEntry>> entries(TicketStore store, List<TicketId> ids) {

@@ -30,10 +30,14 @@ public record BookEntry(TicketId id, Option<Long> seq, long budget, boolean runn
 
     /// Whether the entry is the accept of offer `(id, offered)`: a grant-only entry names no `seq`, so it is none.
     public boolean acceptsOffer(long offered) {
-        return seq.map(stated -> stated == offered).or(false);
+        return seq.map(stated -> stated == offered)
+                  .or(false);
     }
 
     public static Result<BookEntry> bookEntry(TicketId id, Option<Long> seq, long budget, boolean running) {
-        return Verify.ensure(budget, Verify.Is::positive, NON_POSITIVE).map(stated -> new BookEntry(id, seq, stated, running));
+        return Verify.ensure(budget, Verify.Is::positive, NON_POSITIVE).map(stated -> new BookEntry(id,
+                                                                                                    seq,
+                                                                                                    stated,
+                                                                                                    running));
     }
 }
