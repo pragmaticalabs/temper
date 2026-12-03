@@ -28,6 +28,7 @@ record StateDetail(Option<String> host,
                    Option<String> verdict,
                    Option<String> hash) {
     private static final Cause UNKNOWN_STATE = Causes.cause("A tickets row names a state the controller does not know");
+
     private static final Fn1<Cause, String> MISSING = Causes.forOneValue("A tickets row of this state has no %s");
 
     static StateDetail stateDetail(Option<String> host,
@@ -100,8 +101,7 @@ record StateDetail(Option<String> host,
     /// The state the row (`name`, this detail) holds, or the failure of a row that does not hold one.
     Result<TicketState> state(String name) {
         return switch (name) {
-            case "WAITING" -> Result.success(refusal.<TicketState> map(Waiting::waitingAfterRefusal)
-                                                    .or(Waiting.waiting()));
+            case "WAITING" -> Result.success(refusal.<TicketState> map(Waiting::waitingAfterRefusal).or(Waiting.waiting()));
             case "OFFERED" -> offered();
             case "RUNNING" -> running();
             case "SEALED" -> sealed();
@@ -111,23 +111,23 @@ record StateDetail(Option<String> host,
     }
 
     private Result<TicketState> offered() {
-        return Result.all(hostName(), required(epoch, "epoch"), required(seq, "seq"), required(at, "at"))
-                     .<TicketState> map(Offered::offered);
+        return Result.all(hostName(), required(epoch, "epoch"), required(seq, "seq"), required(at, "at")).<TicketState> map(Offered::offered);
     }
 
     private Result<TicketState> running() {
-        return Result.all(hostName(), required(epoch, "epoch"))
-                     .<TicketState> map((name, number) -> Running.running(name, number, cancelRequested));
+        return Result.all(hostName(), required(epoch, "epoch")).<TicketState> map((name, number) -> Running.running(name,
+                                                                                                                    number,
+                                                                                                                    cancelRequested));
     }
 
     private Result<TicketState> sealed() {
-        return Result.all(required(verdict, "verdict").flatMap(Verdict::verdict), required(at, "at"))
+        return Result.all(required(verdict, "verdict").flatMap(Verdict::verdict),
+                          required(at, "at"))
                      .<TicketState> map(Sealed::sealed);
     }
 
     private Result<TicketState> ingested() {
-        return Result.all(required(hash, "hash"), required(at, "at"))
-                     .<TicketState> map(Ingested::ingested);
+        return Result.all(required(hash, "hash"), required(at, "at")).<TicketState> map(Ingested::ingested);
     }
 
     private Result<HostName> hostName() {
