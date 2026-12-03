@@ -1,0 +1,56 @@
+Apache Maven 3.9.12 (848fbb4bf2d427b72bdb2471c22fced7ebd9a7a1)
+[-b zz validate] -> BUILD FAILURE
+[-bzz validate] -> BUILD FAILURE
+[-b=zz validate] -> BUILD FAILURE
+[--builder=zz validate] -> BUILD FAILURE
+[--builder zz validate] -> BUILD FAILURE
+[-f zz.xml validate] -> POM file zz.xml specified with the -f/--file command line argument does not exist
+[-fzz.xml validate] -> ?: [INFO] Scanning for projects...
+[-f=zz.xml validate] -> ?: [INFO] Scanning for projects...
+[--file=zz.xml validate] -> ?: [INFO] Scanning for projects...
+[--file zz.xml validate] -> POM file zz.xml specified with the -f/--file command line argument does not exist
+[-gs zz.xml validate] -> settings file does not exist: /tmp/p/zz.xml
+[-gszz.xml validate] -> Unrecognized option: -gszz.xml
+[-gs=zz.xml validate] -> settings file does not exist: /tmp/p/zz.xml
+[--global-settings=zz.xml validate] -> settings file does not exist: /tmp/p/zz.xml
+[--global-settings zz.xml validate] -> settings file does not exist: /tmp/p/zz.xml
+[-gt zz.xml validate] -> toolchains file does not exist: /tmp/p/zz.xml
+[-gtzz.xml validate] -> Unrecognized option: -gtzz.xml
+[-gt=zz.xml validate] -> toolchains file does not exist: /tmp/p/zz.xml
+[--global-toolchains=zz.xml validate] -> toolchains file does not exist: /tmp/p/zz.xml
+[--global-toolchains zz.xml validate] -> toolchains file does not exist: /tmp/p/zz.xml
+[-t zz.xml validate] -> toolchains file does not exist: /tmp/p/zz.xml
+[-tzz.xml validate] -> toolchains file does not exist: /tmp/p/zz.xml
+[-t=zz.xml validate] -> toolchains file does not exist: /tmp/p/zz.xml
+[--toolchains=zz.xml validate] -> toolchains file does not exist: /tmp/p/zz.xml
+[--toolchains zz.xml validate] -> toolchains file does not exist: /tmp/p/zz.xml
+[-l /tmp/zz.log validate] -> ?: 
+/tmp/zz.log 
+[-l/tmp/zz.log validate] -> ?: 
+/tmp/zz.log 
+[-l=/tmp/zz.log validate] -> ?: 
+/tmp/zz.log 
+[--log-file=/tmp/zz.log validate] -> ?: 
+/tmp/zz.log 
+[--log-file /tmp/zz.log validate] -> ?: 
+/tmp/zz.log 
+[-emp x] -> ?: {LNJmmX1y+c0H1UMIVmesXCYZiMssbyxHTEsIiRBv/tM=}
+[-empx] -> BUILD FAILURE
+[-emp=x] -> ?: {obo5NgmL/fQH+Ay0cedEo0wnZ//l3Wz9L19OU9s1+K8=}
+[--encrypt-master-password=x] -> ?: {9NdO4lYXUUAHxh8o+vFeqHEYsZkcks1vPX7SNgGAQ78=}
+[--encrypt-master-password x] -> ?: {p1o0dyaODYMHtsEPxQX+1HRj+LEw2ai6ylDc+AIgLSs=}
+[-ep x] -> ?: [ERROR] Error executing Maven.
+[-epx] -> BUILD FAILURE
+[-ep=x] -> ?: [ERROR] Error executing Maven.
+[--encrypt-password=x] -> ?: [ERROR] Error executing Maven.
+[--encrypt-password x] -> ?: [ERROR] Error executing Maven.
+[--color=never validate] -> BUILD SUCCESS
+[--color never validate] -> BUILD SUCCESS
+[--colornever validate] -> Unrecognized option: --colornever
+# follow-up (parent, same image), the ambiguous lines above with their ERROR line:
+[-b zz | -bzz | -b=zz validate] -> The builder requested using id = zz cannot be found (all three: value zz)
+[-fzz.xml | -f=zz.xml | --file=zz.xml validate] -> Some problems were encountered while processing the POMs / could not read 1 project (value zz.xml taken as the POM; the launcher script only resolves the basedir for the separate form)
+[-l forms] -> all five wrote /tmp/zz.log (value /tmp/zz.log)
+[-empx | -epx] -> "Building p 1" then BUILD FAILURE: not read as -emp/-ep with value x (attached form refused for multi-letter rows; the bundle ran a build)
+[-ep x | -ep=x | --encrypt-password(=| )x] -> Error executing Maven: settings-security.xml missing (value x taken)
+[-emp x | -emp=x | --encrypt-master-password(=| )x] -> prints an encrypted password (value x taken); no build runs
