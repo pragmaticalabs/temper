@@ -40,12 +40,14 @@ public sealed interface HostSilence {
                    .live() && silence(host, clock).isPresent();
     }
 
-    /// Reservation and offers: an ACTIVE host that is not `STALE` and has a live epoch.
+    /// Reservation and offers: an ACTIVE host that is not `STALE`, has a live epoch and does not report an unreadable OOM window
+    /// (C-S2-ALARM-INTEG: the admission refusal that goes with the `window-unreadable(h)` alarm).
     static boolean offerable(Host host, ReadClock clock) {
         return host.state() == HostState.ACTIVE
                && host.liveEpoch()
                       .isPresent()
-               && silence(host, clock).isEmpty();
+               && silence(host, clock).isEmpty()
+               && !host.windowUnreadable();
     }
 
     /// `RUNNING(host-silent: <cause>)` of a ticket: its lease's host is silent. A ticket that is not `RUNNING` is never
