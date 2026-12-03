@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.seam;
 
+import java.util.List;
 import java.util.Map;
 
 import org.pragmatica.lang.Result;
@@ -49,6 +50,11 @@ public record HostTable(String what, Map<String, Figure> figures) {
     /// The figure of a key written in `kB`, in bytes.
     public Result<Long> bytes(String key) {
         return figure(key, Unit.KILOBYTES);
+    }
+
+    /// The figures of a key declared variadic: 0..n of them.
+    public Result<List<Long>> tokens(String key) {
+        return HostError.Unreadable.unreadable(what, "tokens of " + key + " are not read yet").result();
     }
 
     /// The one figure of a one-number file.

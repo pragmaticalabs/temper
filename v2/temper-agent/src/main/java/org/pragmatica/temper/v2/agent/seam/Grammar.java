@@ -45,7 +45,7 @@ public record Grammar(String what,
 
     /// The columns of one line: `arity` of them, the figure in column `value`, the unit (if any) the last. `keyed` lines open
     /// with the key; a line that is not keyed is one bare figure.
-    public record Shape(boolean keyed, int arity, int value, Unit unit) {
+    public record Shape(boolean keyed, int arity, int value, Unit unit, boolean variadic) {
         /// `key figure`: a count, or the bytes `memory.stat` writes without a unit.
         public static final Shape COUNT = shape(true, 2, 1, Unit.NONE);
         /// `key figure kB`.
@@ -54,17 +54,26 @@ public record Grammar(String what,
         public static final Shape ROW = shape(true, 3, 2, Unit.NONE);
         /// One figure and nothing else: `memory.current`, `memory.max`, `zfs_arc_max`.
         public static final Shape NUMBER = shape(false, 1, 0, Unit.NONE);
+        /// `key figure figure ...`: the key and then 0..n counts (`Groups:` of `/proc/<pid>/status`); `arity` is the least
+        /// number of columns (the key), `value` the column of the first figure.
+        public static final Shape VARIADIC = variadic(true, 1, 1, Unit.NONE);
 
-        public Shape(boolean keyed, int arity, int value, Unit unit) {
+        public Shape(boolean keyed, int arity, int value, Unit unit, boolean variadic) {
             this.keyed = keyed;
             this.arity = arity;
             this.value = value;
             this.unit = unit;
+            this.variadic = variadic;
             Components.nonNull(this);
         }
 
         public static Shape shape(boolean keyed, int arity, int value, Unit unit) {
-            return new Shape(keyed, arity, value, unit);
+            return new Shape(keyed, arity, value, unit, false);
+        }
+
+        /// A shape of `arity` columns at least: the columns from `value` on are each one figure of `unit`.
+        public static Shape variadic(boolean keyed, int arity, int value, Unit unit) {
+            return new Shape(keyed, arity, value, unit, true);
         }
     }
 
