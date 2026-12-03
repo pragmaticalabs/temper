@@ -41,7 +41,7 @@ class AtqStartFailureDriftUnitTest {
         fixture.commands.unstartable(DriftFixture.ATQ);
 
         assertThat(ReadKind.of(fixture.read())).isEqualTo("unreadable");
-        assertThat(ReadKind.message(fixture.read())).contains(HostPath.ATQ.path());
+        assertThat(ReadKind.message(fixture.read())).startsWith("Cannot read " + HostPath.ATQ.path() + ": ");
     }
 
     @Test

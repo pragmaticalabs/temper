@@ -13,6 +13,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /// The three-way presence read for a file that is not read as text (C-S2-HOSTREAD M2, lead's decision for the program `atq`):
@@ -83,6 +84,11 @@ class HostPresenceTest {
     @Test
     void aPathLeavingTheRootIsRefused(@TempDir Path root) {
         assertThat(answer(HostAdapters.rootedFiles(root).present("/../outside"))).isEqualTo("Malformed");
+    }
+
+    @Test
+    void aRootThatIsNullIsRefusedWhereTheSeamIsBuilt() {
+        assertThatThrownBy(() -> HostAdapters.rootedFiles(null)).hasMessageContaining("Rooted.root");
     }
 
     private static boolean cannotStat(Path file) {
