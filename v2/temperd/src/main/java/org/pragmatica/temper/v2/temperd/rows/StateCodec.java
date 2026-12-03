@@ -1,4 +1,4 @@
-package org.pragmatica.temper.v2.temperd.tickets;
+package org.pragmatica.temper.v2.temperd.rows;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
@@ -24,7 +24,8 @@ import static org.pragmatica.lang.Result.success;
 /// The two `tickets` columns that hold a [TicketState]: `state` is the variant's name (`WAITING`, `OFFERED`, `RUNNING`,
 /// `SEALED`, `INGESTED`; the name a list filters on) and `state_detail` is the variant's fields as one JSON object (V001's
 /// column; MARKED GUESS: the design names neither). Every writer of a state and every reader of it goes through here, so the
-/// row has one form: a sibling slice that writes a ticket state calls [#encode].
+/// row has one form: a sibling slice that writes a ticket state calls [#encode]. An absent `cancel_requested` reads as false
+/// (a `RUNNING` row written without it, e.g. by a fixture or an older writer, is not corrupt).
 public sealed interface StateCodec {
     String WAITING = "WAITING";
     String OFFERED = "OFFERED";
@@ -175,10 +176,10 @@ public sealed interface StateCodec {
     private static Result<TicketState> running(Detail fields) {
         return Result.all(host(fields),
                           required(fields.epoch(),
-                                   "epoch"),
-                          required(fields.cancelRequested(),
-                                   "cancel_requested"))
-                     .map(Running::running);
+                                   "epoch"))
+                     .map((name, number) -> Running.running(name,
+                                                            number,
+                                                            fields.cancelRequested().or(false)));
     }
 
     private static Result<TicketState> sealed(Detail fields) {

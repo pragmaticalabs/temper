@@ -1,7 +1,8 @@
-package org.pragmatica.temper.v2.temperd.tickets;
+package org.pragmatica.temper.v2.temperd.rows;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.List;
 
 import org.pragmatica.aether.resource.db.RowMapper.RowAccessor;
 import org.pragmatica.lang.Option;
@@ -16,23 +17,32 @@ import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.spec.DedupKey;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
-import org.pragmatica.temper.v2.temperd.tickets.TicketsError.CorruptRow;
+import org.pragmatica.temper.v2.temperd.rows.RowsError.CorruptRow;
 
 
-/// The `tickets` table as the Tickets slice reads and writes it: one SELECT (the ticket joined to its stored record, when the
-/// ticket is `INGESTED`), one row decode that turns the columns into the controller core's [Ticket], and the one UPDATE of a
-/// state. A row the decode cannot read is a [CorruptRow] (500): no write of this application produces it.
+/// The `tickets` table as the slices read and write it: the one column list, two SELECTs over it ([#SELECT] joins the stored
+/// record, for the Tickets slice; [#SELECT_ROWS] does not, so a poll can lock the rows with `FOR UPDATE`, which PostgreSQL refuses
+/// on the nullable side of an outer join), the one row decode that turns the columns into the controller core's [Ticket], and the
+/// UPDATEs of a state ([#UPDATE_STATE]) and of a state with the sequence a poll bumps ([#UPDATE]). A row the decode cannot read is
+/// a [CorruptRow] (500): no write of this application produces it.
 /// MARKED GUESSES (V001 does not fix them): `spec` is [Spec] as the protocol's JSON writes it, `dedup_key` is [DedupKey] as
-/// the same JSON, `state` and `state_detail` are [StateCodec]'s, `lane` is V002's column.
+/// the same JSON, `state` and `state_detail` are [StateCodec]'s, `lane` is V002's column, `audit` is V003's append-only text.
 public sealed interface TicketRows {
     String TABLE = "tickets";
 
-    String SELECT = "SELECT t.id, t.spec::text AS spec, t.priority, t.submitted_at, t.deadline, t.budget, t.pin, t.pin IS NOT NULL AS pin_set, t.source,"
-                  + " t.dedup_key, t.dedup_key IS NOT NULL AS dedup_key_set, t.last_seq, t.state, t.state_detail::text AS state_detail,"
-                  + " t.state_detail IS NOT NULL AS state_detail_set, t.lane,"
-                  + " r.body::text AS record_body, r.body IS NOT NULL AS record_body_set FROM tickets t LEFT JOIN records r ON r.id = t.id";
+    String COLUMNS = "t.id, t.spec::text AS spec, t.priority, t.submitted_at, t.deadline, t.budget, t.pin, t.pin IS NOT NULL AS pin_set, t.source,"
+                   + " t.dedup_key, t.dedup_key IS NOT NULL AS dedup_key_set, t.last_seq, t.state, t.state_detail::text AS state_detail,"
+                   + " t.state_detail IS NOT NULL AS state_detail_set, t.lane";
+
+    String SELECT_ROWS = "SELECT " + COLUMNS + " FROM tickets t";
+
+    String SELECT = "SELECT " + COLUMNS
+                  + ", r.body::text AS record_body, r.body IS NOT NULL AS record_body_set"
+                  + " FROM tickets t LEFT JOIN records r ON r.id = t.id";
 
     String UPDATE_STATE = "UPDATE tickets SET state = ?, state_detail = ?::jsonb WHERE id = ?";
+    String UPDATE = "UPDATE tickets SET state = ?, state_detail = ?::jsonb, last_seq = ? WHERE id = ?";
+    String AUDIT = "UPDATE tickets SET audit = audit || ? WHERE id = ?";
 
     /// A ticket as stored: the core's row, the lane it was submitted to and its record, when one is stored.
     record Stored(Ticket ticket, String lane, Option<TicketRecord> record) {
@@ -90,6 +100,53 @@ public sealed interface TicketRows {
                            recordBody);
         }
 
+        /// The columns of a row read without its record (the [#SELECT_ROWS] shape).
+        public static Raw columns(String id,
+                                  String spec,
+                                  int priority,
+                                  Instant submittedAt,
+                                  Instant deadline,
+                                  long budget,
+                                  Option<String> pin,
+                                  String source,
+                                  Option<String> dedupKey,
+                                  long lastSeq,
+                                  String state,
+                                  Option<String> stateDetail,
+                                  String lane) {
+            return raw(id,
+                       spec,
+                       priority,
+                       submittedAt,
+                       deadline,
+                       budget,
+                       pin,
+                       source,
+                       dedupKey,
+                       lastSeq,
+                       state,
+                       stateDetail,
+                       lane,
+                       Option.none());
+        }
+
+        Raw withRecord(Option<String> body) {
+            return raw(id,
+                       spec,
+                       priority,
+                       submittedAt,
+                       deadline,
+                       budget,
+                       pin,
+                       source,
+                       dedupKey,
+                       lastSeq,
+                       state,
+                       stateDetail,
+                       lane,
+                       body);
+        }
+
         Result<Stored> parsed() {
             return Result.all(TicketId.ticketId(id),
                               ProtocolJson.mapper().readString(spec, Spec.class),
@@ -132,6 +189,30 @@ public sealed interface TicketRows {
 
     /// The row mapper of [#SELECT].
     static Result<Stored> stored(RowAccessor row) {
+        return Result.all(columns(row),
+                          Parsing.nullable(row, "record_body", String.class))
+                     .map(Raw::withRecord)
+                     .flatMap(Raw::parsed);
+    }
+
+    /// The row mapper of [#SELECT_ROWS]: the core's ticket, no record.
+    static Result<Ticket> ticket(RowAccessor row) {
+        return columns(row).flatMap(Raw::parsed)
+                      .map(Stored::ticket);
+    }
+
+    /// The UPDATE parameters of every row of `rows`, for one `batch` of [#UPDATE].
+    static Result<List<Object[]>> updates(List<Ticket> rows) {
+        return Result.allOf(rows.stream().map(TicketRows::update).toList());
+    }
+
+    /// The values of [#UPDATE_STATE], in its order.
+    static Result<Object[]> stateParameters(Ticket ticket) {
+        return StateCodec.encode(ticket.state()).map(columns -> new Object[]{columns.state(), columns.detail(), ticket.id()
+                                                                                                                      .text()});
+    }
+
+    private static Result<Raw> columns(RowAccessor row) {
         return Result.all(row.getString("id"),
                           row.getString("spec"),
                           row.getInt("priority"),
@@ -144,16 +225,13 @@ public sealed interface TicketRows {
                           row.getLong("last_seq"),
                           row.getString("state"),
                           Parsing.nullable(row, "state_detail", String.class),
-                          row.getString("lane"),
-                          Parsing.nullable(row, "record_body", String.class))
-                     .map(Raw::raw)
-                     .flatMap(Raw::parsed);
+                          row.getString("lane"))
+                     .map(Raw::columns);
     }
 
-    /// The values of [#UPDATE_STATE], in its order.
-    static Result<Object[]> stateParameters(Ticket ticket) {
-        return StateCodec.encode(ticket.state()).map(columns -> new Object[]{columns.state(), columns.detail(), ticket.id()
-                                                                                                                      .text()});
+    private static Result<Object[]> update(Ticket row) {
+        return StateCodec.encode(row.state()).map(columns -> new Object[]{columns.state(), columns.detail(), row.lastSeq(), row.id()
+                                                                                                                               .text()});
     }
 
     private static Result<Instant> instant(RowAccessor row, String column) {
