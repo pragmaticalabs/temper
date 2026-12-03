@@ -13,8 +13,10 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.guard.Guards;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.seam.Grammar;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -314,5 +316,24 @@ class HostGrammarTest {
                                            .hasSize(entry.grammar().required().size() + entry.grammar().header().size());
         }
         assertThat(Host.values()).hasSize(HostPath.values().length);
+    }
+
+    private static Grammar grammarOf(Host host) {
+        return List.of(HostPath.values()).stream()
+                   .filter(entry -> host.path.equals(entry.perCgroup() ? entry.in(Cgroups.QUEUE) : entry.path()))
+                   .findFirst()
+                   .orElseThrow()
+                   .grammar();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void theParserItselfRefusesATextThatLacksARequiredKey(Host host) {
+        var grammar = grammarOf(host);
+
+        assertThat(HostText.table(grammar, text(host.lines)).isSuccess()).isTrue();
+        for (var index : host.required) {
+            assertThat(HostText.table(grammar, text(removed(host.lines, index))).isFailure()).as(host + " without line " + index).isTrue();
+        }
     }
 }

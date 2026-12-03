@@ -129,7 +129,11 @@ public sealed interface HostText {
     /// The results of every line in file order, or the first one that failed: the cause names the first bad line.
     private static <T> Result<List<T>> inOrder(List<Result<T>> results) {
         return Option.from(results.stream().filter(Result::isFailure).findFirst()).fold(() -> Result.allOf(results),
-                                                                                        failed -> failed.map(List::of));
+                                                                                        failed -> failed.map(HostText::single));
+    }
+
+    private static <T> List<T> single(T value) {
+        return List.of(value);
     }
 
     private static Result<Map<String, Figure>> figures(Grammar grammar, List<String> lines) {
