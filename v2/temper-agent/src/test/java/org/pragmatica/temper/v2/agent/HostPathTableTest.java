@@ -3,7 +3,6 @@ package org.pragmatica.temper.v2.agent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -49,7 +48,7 @@ class HostPathTableTest {
     void aNameThatIsNotAPathOfNamesIsUnreadableForEveryPerCgroupEntry(String name) {
         for (var entry : HostPath.values()) {
             if (entry.perCgroup()) {
-                assertThat(entry.in(name).fold(cause -> cause instanceof Unreadable, _ -> false)).as(entry + " in " + name).isTrue();
+                assertThat(FakeHost.isUnreadable(entry.in(name))).as(entry + " in " + name).isTrue();
             }
         }
     }

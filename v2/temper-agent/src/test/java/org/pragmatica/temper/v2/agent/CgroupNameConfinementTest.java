@@ -7,9 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
-import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -18,10 +16,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class CgroupNameConfinementTest {
     private static final String OUTSIDE = "/tmp/outside/memory.max";
 
-    private static boolean isUnreadable(Result<Long> read) {
-        return read.fold(cause -> cause instanceof Unreadable, _ -> false);
-    }
-
     @ParameterizedTest
     @ValueSource(strings = {"../../../tmp/outside", "temper.slice/../../../../tmp/outside", "/../../../tmp/outside", "a/./../../../../tmp/outside"})
     void aNameThatClimbsOutOfTheCgroupRootReadsNothingOutsideIt(String name, @TempDir Path root) {
@@ -29,7 +23,7 @@ class CgroupNameConfinementTest {
 
         var read = Cgroups.cgroups(host.files()).memoryMax(name);
 
-        assertThat(isUnreadable(read)).as("memory.max read through " + name + ", refused as Unreadable").isTrue();
+        assertThat(FakeHost.isUnreadable(read)).as("memory.max read through " + name + ", refused as Unreadable").isTrue();
     }
 
     /// Valid cgroups sit where each odd spelling would still land (the root, and `a/b`), so a name that is read anyway is seen.

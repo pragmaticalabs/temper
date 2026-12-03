@@ -39,7 +39,7 @@ class PathTableHostIT {
 
     private static List<String> paths(HostPath entry) {
         return entry.perCgroup()
-               ? cgroups(entry).stream().map(entry::in).toList()
+               ? cgroups(entry).stream().map(cgroup -> entry.in(cgroup).unwrap()).toList()
                : List.of(entry.path());
     }
 

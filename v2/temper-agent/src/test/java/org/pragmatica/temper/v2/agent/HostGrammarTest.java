@@ -15,7 +15,6 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.guard.Guards;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.Grammar;
-import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
@@ -314,7 +313,7 @@ class HostGrammarTest {
 
     @Test
     void aTokenOfCommandTextThatIsNegativeIsRefusedAndZeroIsNot() {
-        assertThat(HostText.number("NRestarts", "-5").fold(cause -> cause instanceof Unreadable, _ -> false)).isTrue();
+        assertThat(FakeHost.isUnreadable(HostText.number("NRestarts", "-5"))).isTrue();
         assertThat(HostText.number("NRestarts", "0").unwrap()).isZero();
     }
 

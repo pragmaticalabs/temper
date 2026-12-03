@@ -6,7 +6,9 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.TreeMap;
 
+import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 
@@ -24,6 +26,11 @@ final class FakeHost {
 
     HostFiles files() {
         return HostAdapters.rootedFiles(root);
+    }
+
+    /// Whether the read failed as `Unreadable` (not wrapped, not another kind of failure).
+    static <T> boolean isUnreadable(Result<T> read) {
+        return read.fold(cause -> cause instanceof Unreadable, _ -> false);
     }
 
     FakeHost file(String hostPath, String text) {
