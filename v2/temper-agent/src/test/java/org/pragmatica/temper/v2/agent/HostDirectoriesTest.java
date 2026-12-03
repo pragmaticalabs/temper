@@ -1,6 +1,9 @@
 package org.pragmatica.temper.v2.agent;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.stream.IntStream;
 
 import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
 
@@ -27,6 +30,22 @@ class HostDirectoriesTest {
         var names = HostDirectories.rootedDirectories(root).subdirectories(TREE).unwrap();
 
         assertThat(names).containsExactly("init.scope", "user.slice");
+    }
+
+    @Test
+    void manyNamesComeBackSortedWhateverOrderTheHostListsThem(@TempDir Path root) {
+        var host = FakeHost.under(root);
+        var expected = IntStream.range(0, 30).mapToObj(index -> String.format("unit-%02d.service", index)).toList();
+
+        expected.forEach(name -> host.file(TREE + "/" + name + "/a", "x"));
+        assertThat(HostDirectories.rootedDirectories(root).subdirectories(TREE).unwrap()).containsExactlyElementsOf(expected);
+    }
+
+    @Test
+    void aChildThatIsGoneWhenItIsReadIsNotListed(@TempDir Path root) throws IOException {
+        FakeHost.under(root).file(TREE + "/alive.slice/a", "x");
+        Files.createSymbolicLink(root.resolve("." + TREE + "/gone.slice"), root.resolve("nowhere"));
+        assertThat(HostDirectories.rootedDirectories(root).subdirectories(TREE).unwrap()).containsExactly("alive.slice");
     }
 
     @Test

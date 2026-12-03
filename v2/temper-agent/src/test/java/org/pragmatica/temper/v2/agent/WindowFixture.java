@@ -12,6 +12,7 @@ import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostError;
+import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.window.WindowReader;
 
@@ -36,6 +37,10 @@ final class WindowFixture {
 
     static WindowFixture under(Path root) {
         return new WindowFixture(root);
+    }
+
+    HostFiles files() {
+        return host.files();
     }
 
     /// Where a host path sits on disk under the fixture's root, for the tests that deny access to it.
@@ -140,7 +145,12 @@ final class WindowFixture {
     }
 
     WindowReader reader() {
-        return WindowReader.windowReader(host.files(),
+        return readerOver(host.files());
+    }
+
+    /// The reader over the given file seam (a recording wrapper of the fixture's own files, for the tests that pin the paths asked).
+    WindowReader readerOver(HostFiles files) {
+        return WindowReader.windowReader(files,
                                          HostDirectories.rootedDirectories(root),
                                          (CommandRunner) this::answer,
                                          Clock.fixed(START, ZoneOffset.UTC));

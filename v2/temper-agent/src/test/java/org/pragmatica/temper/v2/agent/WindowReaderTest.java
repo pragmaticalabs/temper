@@ -1,10 +1,12 @@
 package org.pragmatica.temper.v2.agent;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.window.DockerMark;
 import org.pragmatica.temper.v2.agent.window.EventCounts;
@@ -296,5 +298,23 @@ class WindowReaderTest {
                                            .baseline());
 
         assertUnreadable(read, HostPath.CGROUP_MEMORY_EVENTS.in(unit));
+    }
+
+    /// Pins the path as the table spells it: `systemctl show` gives the unit's cgroup with a leading slash, and the read must
+    /// not carry it into the path (the rooted adapter would normalise `//` away, so only the recorded path shows it).
+    @Test
+    void theDockerUnitsEventsAreAskedAtTheTablePathWithoutADoubledSlash(@TempDir Path root) {
+        var fixture = host(root);
+        var asked = new ArrayList<String>();
+        HostFiles recording = path -> {
+            asked.add(path);
+
+            return fixture.files()
+                          .find(path);
+        };
+
+        fixture.readerOver(recording).baseline().unwrap();
+        assertThat(asked).contains(HostPath.CGROUP_MEMORY_EVENTS.in(WindowFixture.DOCKER_GROUP.substring(1)))
+                  .noneMatch(path -> path.contains("//"));
     }
 }
