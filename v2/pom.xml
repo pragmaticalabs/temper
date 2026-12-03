@@ -16,6 +16,7 @@
     <modules>
         <module>temper-protocol</module>
         <module>temper-agent</module>
+        <module>temper-controller</module>
     </modules>
 
     <properties>
