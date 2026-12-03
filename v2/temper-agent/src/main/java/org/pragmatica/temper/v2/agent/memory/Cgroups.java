@@ -5,6 +5,7 @@ import java.util.List;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
@@ -37,8 +38,7 @@ public record Cgroups(HostFiles files) {
     /// band would raise `H` if it were the bound): WP6's drift guard compares this measurement with the terms value once the
     /// one terms parser lands (GAP-8: `DriftTerms` takes plain numbers until then).
     public Result<Long> memoryMax(String cgroup) {
-        return files.read(HostPath.CGROUP_MEMORY_MAX.in(cgroup))
-                    .flatMap(text -> HostText.number("memory.max", text));
+        return HostText.read(files, HostPath.CGROUP_MEMORY_MAX, cgroup).flatMap(HostTable::number);
     }
 
     /// D712: what the queue partition holds beyond the agent and the job cgroups the book names. Never negative (see
@@ -57,12 +57,10 @@ public record Cgroups(HostFiles files) {
     }
 
     private Result<Long> current(String cgroup) {
-        return files.read(HostPath.CGROUP_MEMORY_CURRENT.in(cgroup))
-                    .flatMap(text -> HostText.number("memory.current", text));
+        return HostText.read(files, HostPath.CGROUP_MEMORY_CURRENT, cgroup).flatMap(HostTable::number);
     }
 
     private Result<MemoryStat> stat(String cgroup) {
-        return files.read(HostPath.CGROUP_MEMORY_STAT.in(cgroup))
-                    .flatMap(MemoryStat::memoryStat);
+        return MemoryStat.memoryStat(files, cgroup);
     }
 }

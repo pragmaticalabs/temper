@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -9,6 +10,7 @@ import java.util.List;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.ThrowingFn0;
+import org.pragmatica.lang.Functions.ThrowingFn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.utils.Causes;
@@ -37,7 +39,14 @@ public sealed interface HostAdapters {
 
     /// The usable bytes of the filesystem holding the path (`FileStore.getUsableSpace`, statfs's `f_bavail`).
     static DiskProbe fileStoreDisk() {
-        return HostAdapters::usableSpace;
+        return fileStoreDisk(Files::getFileStore);
+    }
+
+    /// The same read over the given lookup of the filesystem holding a path: the seam a test fills with a statfs-shaped
+    /// store whose usable, total and unallocated bytes differ, so the figure that is read is the one the disk guard needs
+    /// (the bytes an unprivileged job can still write, not the filesystem's size).
+    static DiskProbe fileStoreDisk(ThrowingFn1<FileStore, Path> stores) {
+        return path -> usableSpace(stores, path);
     }
 
     /// Starts the argument vector, merges standard error into standard output and waits for the exit. It sets no deadline:
@@ -88,9 +97,10 @@ public sealed interface HostAdapters {
                                        Causes.fromThrowable(thrown).message());
     }
 
-    private static Result<Long> usableSpace(String path) {
+    private static Result<Long> usableSpace(ThrowingFn1<FileStore, Path> stores, String path) {
         return Result.lift(unreadable(path),
-                           () -> Files.getFileStore(Path.of(path)).getUsableSpace());
+                           () -> stores.apply(Path.of(path))
+                                       .getUsableSpace());
     }
 
     private static Result<CommandOutput> run(List<String> argv) {

@@ -3,9 +3,9 @@ package org.pragmatica.temper.v2.agent.guard;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.ByteCounts;
-import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 
 import static org.pragmatica.lang.Option.some;
@@ -35,9 +35,8 @@ public sealed interface ArcGuard {
     /// that cannot be entered included) or not a number, an `arcstats` that is absent on a host whose parameter is there, cut
     /// short or without a `size` row, is a failure: a guard that cannot read its input must not read as quiet.
     static Result<Option<ArcReading>> read(HostFiles files) {
-        return files.find(HostPath.ARC_MAX.path())
-                    .flatMap(found -> found.fold(() -> success(Option.<ArcReading> none()),
-                                                 parameter -> zfs(files, parameter)));
+        return HostText.find(files, HostPath.ARC_MAX).flatMap(found -> found.fold(() -> success(Option.<ArcReading> none()),
+                                                                                  parameter -> zfs(files, parameter)));
     }
 
     /// The alarm condition: no cap at all, or a cap above the term.
@@ -45,37 +44,11 @@ public sealed interface ArcGuard {
         return reading.parameter() == 0 || reading.parameter() > arcCap;
     }
 
-    private static Result<Option<ArcReading>> zfs(HostFiles files, String parameter) {
-        return Result.all(HostText.number(HostPath.ARC_MAX.path(),
-                                          parameter),
-                          files.read(HostPath.ARCSTATS.path()).flatMap(ArcGuard::sizeOf))
+    private static Result<Option<ArcReading>> zfs(HostFiles files, HostTable parameter) {
+        return Result.all(parameter.number(),
+                          HostText.read(files, HostPath.ARCSTATS).flatMap(arcstats -> arcstats.plain("size")))
                      .flatMap(ArcReading::arcReading)
                      .map(reading -> some(reading));
-    }
-
-    /// The `size` row of `arcstats`: `size  <type>  <bytes>`; the two header lines above the rows are not rows.
-    private static Result<Long> sizeOf(String text) {
-        return HostText.complete("arcstats", text)
-                       .flatMap(ArcGuard::sizeRow)
-                       .flatMap(ArcGuard::sizeData);
-    }
-
-    private static Result<String> sizeRow(String text) {
-        return Option.from(text.lines().map(String::trim).filter(ArcGuard::isSizeRow).findFirst()).toResult(HostError.Unreadable.unreadable("arcstats",
-                                                                                                                                            "no size row, the read is cut short"));
-    }
-
-    private static boolean isSizeRow(String line) {
-        return line.split("\\s+") [0]
-                   .equals("size");
-    }
-
-    private static Result<Long> sizeData(String row) {
-        var parts = row.split("\\s+");
-
-        return parts.length == 3
-               ? HostText.number("arcstats size", parts[2])
-               : HostError.Malformed.malformed("arcstats", "size row is not name, type, data: " + row).result();
     }
 
     record unused() implements ArcGuard {}

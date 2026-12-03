@@ -11,6 +11,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.memory.MemoryStat;
 import org.pragmatica.temper.v2.agent.memory.Pinned;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -19,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// (drop file_dirty/file_writeback) and 14 (current - (file - shmem) - slab_reclaimable) must go red here.
 class PinnedFormulaTest {
     private static long pinnedOf(long current, Map<String, Long> stat) {
-        var read = MemoryStat.memoryStat(FakeHost.statText(stat)).flatMap(parsed -> Pinned.pinned(current, parsed));
+        var read = MemoryStat.memoryStat(HostPath.CGROUP_MEMORY_STAT, FakeHost.statText(stat)).flatMap(parsed -> Pinned.pinned(current, parsed));
         return read.unwrap();
     }
 
@@ -67,17 +68,17 @@ class PinnedFormulaTest {
         var stat = new TreeMap<>(FakeHost.stat(300, 200, 50, 30, 40));
         stat.remove(missing);
 
-        assertThat(MemoryStat.memoryStat(FakeHost.statText(stat)).flatMap(parsed -> Pinned.pinned(1000, parsed)).isFailure()).isTrue();
+        assertThat(MemoryStat.memoryStat(HostPath.CGROUP_MEMORY_STAT, FakeHost.statText(stat)).flatMap(parsed -> Pinned.pinned(1000, parsed)).isFailure()).isTrue();
     }
 
     @Test
     void aNonNumericValueIsRefused() {
-        assertThat(MemoryStat.memoryStat("anon 12\nactive_file lots\n").isFailure()).isTrue();
+        assertThat(MemoryStat.memoryStat(HostPath.CGROUP_MEMORY_STAT, "anon 12\nactive_file lots\n").isFailure()).isTrue();
     }
 
     @Test
     void aLineWithoutValueIsRefused() {
-        assertThat(MemoryStat.memoryStat("anon\n").isFailure()).isTrue();
+        assertThat(MemoryStat.memoryStat(HostPath.CGROUP_MEMORY_STAT, "anon\n").isFailure()).isTrue();
     }
 
     @Test

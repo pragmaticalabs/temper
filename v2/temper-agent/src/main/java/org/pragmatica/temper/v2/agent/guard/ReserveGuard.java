@@ -4,7 +4,6 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.memory.MemInfo;
 import org.pragmatica.temper.v2.agent.memory.MemoryStat;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
-import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 
 /// AD2 (D753-755) over the `pinned_uncharged` of AD1 (D740ff), the `reserve` instrument:
@@ -18,8 +17,8 @@ import org.pragmatica.temper.v2.agent.seam.HostPath;
 public sealed interface ReserveGuard {
     /// `pinned_uncharged` in bytes. `arcSize` is 0 on a host without ARC.
     static Result<Long> pinnedUncharged(HostFiles files, long arcSize, GuardTerms terms) {
-        return Result.all(files.read(HostPath.MEMINFO.path()).flatMap(MemInfo::memInfo),
-                          files.read(HostPath.ROOT_MEMORY_STAT.path()).flatMap(MemoryStat::memoryStat))
+        return Result.all(MemInfo.memInfo(files),
+                          MemoryStat.memoryStat(files))
                      .flatMap((info, root) -> figures(info, root, arcSize, terms));
     }
 

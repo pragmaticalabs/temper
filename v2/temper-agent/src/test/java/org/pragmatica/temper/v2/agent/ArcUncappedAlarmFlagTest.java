@@ -115,7 +115,7 @@ class ArcUncappedAlarmFlagTest {
     void aZfsHostWhoseArcstatsHasNoSizeRefusesTheRead(@TempDir Path root) {
         var host = GuardFixture.host(root, 20_000, 3000)
                                .file(HostPath.ARC_MAX.path(), GuardFixture.ARC_CAP + "\n")
-                               .file(HostPath.ARCSTATS.path(), "name type data\nhits 4 1000\n");
+                               .file(HostPath.ARCSTATS.path(), "13 1 0x01 123 33456 1234 5678\nname type data\nhits 4 1000\n");
 
         assertThat(GuardFixture.read(host, GuardFixture.terms(RESERVE, Option.some(0L)), GuardFixture.PLENTY).isFailure()).isTrue();
     }

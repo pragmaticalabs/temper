@@ -1,0 +1,148 @@
+package org.pragmatica.temper.v2.agent.seam;
+
+import java.util.List;
+import java.util.Map;
+
+import org.pragmatica.temper.v2.protocol.check.Components;
+
+
+/// The grammar of one host text file, the one table `HostText` reads every line of that file against (C-S2-PARSE). A line is
+/// read when its key has a shape here and its columns fit it exactly; any other line, an unknown unit, a repeated key or a
+/// `required` key the text lacks makes the whole read fail. There is no per-file check beside this table.
+///
+/// - `suffix`: what the kernel writes after the key (`:` in meminfo, nothing elsewhere)
+/// - `header`: the column count of each line before the first row (the two lines `arcstats` opens with)
+/// - `keys`: the keys named here, each with its own shape; an unnamed key takes the first of `others` that fits (a table
+///   whose keys the agent does not read, and that differ between kernels)
+/// - `required`: the keys the reader needs; a text without one was cut short
+public record Grammar(String what,
+                      String suffix,
+                      List<Integer> header,
+                      Map<String, Shape> keys,
+                      List<Shape> others,
+                      List<String> required) {
+    /// The unit column of a line: a count has none (its `token` is empty), `kB` is times 1024.
+    public enum Unit {
+        NONE("", 1),
+        KILOBYTES("kB", 1024);
+        private final String token;
+        private final long factor;
+        Unit(String token, long factor) {
+            this.token = token;
+            this.factor = factor;
+        }
+        /// The text of the unit column.
+        public String token() {
+            return token;
+        }
+        /// What a figure of this unit is multiplied by to give bytes.
+        public long factor() {
+            return factor;
+        }
+    }
+
+    /// The columns of one line: `arity` of them, the figure in column `value`, the unit (if any) the last. `keyed` lines open
+    /// with the key; a line that is not keyed is one bare figure.
+    public record Shape(boolean keyed, int arity, int value, Unit unit) {
+        /// `key figure`: a count, or the bytes `memory.stat` writes without a unit.
+        public static final Shape COUNT = shape(true, 2, 1, Unit.NONE);
+        /// `key figure kB`.
+        public static final Shape KILOBYTES = shape(true, 3, 1, Unit.KILOBYTES);
+        /// `name type figure`: a kstat row.
+        public static final Shape ROW = shape(true, 3, 2, Unit.NONE);
+        /// One figure and nothing else: `memory.current`, `memory.max`, `zfs_arc_max`.
+        public static final Shape NUMBER = shape(false, 1, 0, Unit.NONE);
+
+        public Shape(boolean keyed, int arity, int value, Unit unit) {
+            this.keyed = keyed;
+            this.arity = arity;
+            this.value = value;
+            this.unit = unit;
+            Components.nonNull(this);
+        }
+
+        public static Shape shape(boolean keyed, int arity, int value, Unit unit) {
+            return new Shape(keyed, arity, value, unit);
+        }
+    }
+
+    public Grammar(String what,
+                   String suffix,
+                   List<Integer> header,
+                   Map<String, Shape> keys,
+                   List<Shape> others,
+                   List<String> required) {
+        this.what = what;
+        this.suffix = suffix;
+        this.header = List.copyOf(header);
+        this.keys = Map.copyOf(keys);
+        this.others = List.copyOf(others);
+        this.required = List.copyOf(required);
+        Components.nonNull(this);
+    }
+
+    public static Grammar grammar(String what,
+                                  String suffix,
+                                  List<Integer> header,
+                                  Map<String, Shape> keys,
+                                  List<Shape> others,
+                                  List<String> required) {
+        return new Grammar(what, suffix, header, keys, others, required);
+    }
+
+    /// A file of one number and a line end.
+    public static Grammar grammar(String what) {
+        return grammar(what, "", List.of(), Map.of(), List.of(Shape.NUMBER), List.of(what));
+    }
+
+    /// `/proc/meminfo`: `Key:   123 kB` bytes, `HugePages_Total:  0` a count. The three byte figures the reserve reads are
+    /// required; a key not named here is read when it is a count or a kB figure (marked guess: the kernel's list of keys
+    /// differs between versions, so only the keys the agent reads, and the one count it pins, are named).
+    public static final Grammar MEMINFO = grammar("meminfo",
+                                                  ":",
+                                                  List.of(),
+                                                  Map.of("MemTotal",
+                                                         Shape.KILOBYTES,
+                                                         "MemFree",
+                                                         Shape.KILOBYTES,
+                                                         "KReclaimable",
+                                                         Shape.KILOBYTES,
+                                                         "HugePages_Total",
+                                                         Shape.COUNT),
+                                                  List.of(Shape.COUNT, Shape.KILOBYTES),
+                                                  List.of("MemTotal", "MemFree", "KReclaimable"));
+
+    /// The root cgroup's `memory.stat`: `key bytes`; the five figures the reserve charges and subtracts are required.
+    public static final Grammar ROOT_MEMORY_STAT = grammar("memory.stat",
+                                                           "",
+                                                           List.of(),
+                                                           Map.of(),
+                                                           List.of(Shape.COUNT),
+                                                           List.of("anon", "file", "kernel", "sock", "slab_reclaimable"));
+
+    /// A job or slice cgroup's `memory.stat`: the five figures of the pinned formula are required.
+    public static final Grammar CGROUP_MEMORY_STAT = grammar("memory.stat",
+                                                             "",
+                                                             List.of(),
+                                                             Map.of(),
+                                                             List.of(Shape.COUNT),
+                                                             List.of("active_file",
+                                                                     "inactive_file",
+                                                                     "file_dirty",
+                                                                     "file_writeback",
+                                                                     "slab_reclaimable"));
+
+    public static final Grammar MEMORY_CURRENT = grammar("memory.current");
+    public static final Grammar MEMORY_MAX = grammar("memory.max");
+    public static final Grammar ARC_MAX = grammar("zfs_arc_max");
+
+    /// OpenZFS `arcstats`: a kstat header of seven columns, the line `name type data`, then `name type figure` rows, of which
+    /// `size` is required (marked guess: the seven-column first line is the kstat header `kid type flags ndata size crtime
+    /// snaptime`; `PathTableHostIT` reading a real ZFS host settles it).
+    public static final Grammar ARCSTATS = grammar("arcstats",
+                                                   "",
+                                                   List.of(7, 3),
+                                                   Map.of("size", Shape.ROW),
+                                                   List.of(Shape.ROW),
+                                                   List.of("size"));
+}

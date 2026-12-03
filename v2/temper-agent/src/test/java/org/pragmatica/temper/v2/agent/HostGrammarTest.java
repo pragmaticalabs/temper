@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -297,5 +298,19 @@ class HostGrammarTest {
             read(root, host, "unlisted " + line, text(inserted(host.lines, host.lines.size(), line)), problems);
         }
         assertThat(problems).isEmpty();
+    }
+
+    @Test
+    void theTableOfThisTestCoversEveryEntryOfHostPathWithItsGrammar() {
+        for (var entry : HostPath.values()) {
+            var host = List.of(Host.values()).stream()
+                           .filter(each -> each.path.equals(entry.perCgroup() ? entry.in(Cgroups.QUEUE) : entry.path()))
+                           .findFirst();
+
+            assertThat(host).as(entry + " has a fixture").isPresent();
+            assertThat(host.get().required).as(entry + " required lines")
+                                           .hasSize(entry.grammar().required().size() + entry.grammar().header().size());
+        }
+        assertThat(Host.values()).hasSize(HostPath.values().length);
     }
 }
