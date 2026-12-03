@@ -25,7 +25,7 @@ public enum HostPath {
     CGROUP_MEMORY_MAX("/sys/fs/cgroup/%s/memory.max", false, Grammar.MEMORY_MAX),
     PROC_SELF_STATUS("/proc/self/status", false, Grammar.PROC_STATUS),
     PROC_STATUS("/proc/%d/status", false, Grammar.PROC_STATUS),
-    PROC_CGROUP("/proc/%d/cgroup", false, Grammar.NO_TEXT),
+    PROC_CGROUP("/proc/%d/cgroup", false, Grammar.PROC_CGROUP),
     VM_MIN_FREE_KBYTES("/proc/sys/vm/min_free_kbytes", false, Grammar.MIN_FREE_KBYTES),
     VM_WATERMARK_SCALE_FACTOR("/proc/sys/vm/watermark_scale_factor", false, Grammar.WATERMARK_SCALE_FACTOR),
     CGROUP_EVENTS("/sys/fs/cgroup/%s/cgroup.events", false, Grammar.CGROUP_EVENTS),

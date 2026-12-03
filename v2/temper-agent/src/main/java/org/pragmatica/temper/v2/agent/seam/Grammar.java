@@ -36,7 +36,8 @@ public record Grammar(String what,
                       List<List<String>> header,
                       Map<String, Shape> keys,
                       List<Shape> generic,
-                      List<String> required) {
+                      List<String> required,
+                      Form form) {
     /// The unit column of a line: a count has none (its `token` is empty), `kB` is times 1024.
     public enum Unit {
         NONE("", 1),
@@ -91,18 +92,106 @@ public record Grammar(String what,
         }
     }
 
+    /// How a file lays its text out. `Lines` is every file above (keyed or bare lines, the rule of this record); the other two are
+    /// the files that are not lines of figures (C-S2-PARSE-4, C-S2-PARSE-5), each read by the same one parser.
+    public sealed interface Form {
+        /// Lines of keyed or bare figures, read against `keys`, `generic` and `required`.
+        Form LINES = new Lines();
+
+        /// One line of text: `lead` and then an absolute path (`0::/temper.slice/user@1001.service`, a unified cgroup of
+        /// `/proc/<pid>/cgroup`). More than one line (a hybrid or v1 host), a line without `lead`, an empty path and a path that is
+        /// not absolute are each unreadable.
+        static Form text(String lead) {
+            return new Text(lead);
+        }
+
+        /// One record of `fields`, split at `separator` (`getent` rows): exactly that many fields, each of its kind, and exactly
+        /// one record in the text.
+        static Form records(String separator, List<Field> fields) {
+            return new Records(separator, fields);
+        }
+
+        record Lines() implements Form {}
+
+        record Text(String lead) implements Form {
+            public Text(String lead) {
+                this.lead = lead;
+                Components.nonNull(this);
+            }
+        }
+
+        record Records(String separator, List<Field> fields) implements Form {
+            public Records(String separator, List<Field> fields) {
+                this.separator = separator;
+                this.fields = List.copyOf(fields);
+                Components.nonNull(this);
+            }
+        }
+    }
+
+    /// One field of a record. A field with a name is kept in the table; one with no name is checked for its kind and its value is
+    /// never read (the rule of this record, for a record).
+    public record Field(String name, Kind kind) {
+        /// What a field holds.
+        public enum Kind {
+            /// Any text (it holds no separator, and no line end).
+            WORD,
+            /// A decimal number.
+            NUMBER,
+            /// No text or comma-separated words, none of them empty: the members of a group.
+            LIST
+        }
+
+        public Field(String name, Kind kind) {
+            this.name = name;
+            this.kind = kind;
+            Components.nonNull(this);
+        }
+
+        public static Field field(String name, Kind kind) {
+            return new Field(name, kind);
+        }
+
+        /// A word that is kept under `name`.
+        public static Field word(String name) {
+            return field(name, Kind.WORD);
+        }
+
+        /// A word whose value is never read.
+        public static Field word() {
+            return word("");
+        }
+
+        /// A number that is kept under `name`.
+        public static Field number(String name) {
+            return field(name, Kind.NUMBER);
+        }
+
+        /// A number whose value is never read.
+        public static Field number() {
+            return number("");
+        }
+
+        /// A comma list that is kept under `name`.
+        public static Field list(String name) {
+            return field(name, Kind.LIST);
+        }
+    }
+
     public Grammar(String what,
                    String suffix,
                    List<List<String>> header,
                    Map<String, Shape> keys,
                    List<Shape> generic,
-                   List<String> required) {
+                   List<String> required,
+                   Form form) {
         this.what = what;
         this.suffix = suffix;
         this.header = List.copyOf(header);
         this.keys = Map.copyOf(keys);
         this.generic = List.copyOf(generic);
         this.required = List.copyOf(required);
+        this.form = form;
         Components.nonNull(this);
     }
 
@@ -112,7 +201,17 @@ public record Grammar(String what,
                                   Map<String, Shape> keys,
                                   List<Shape> generic,
                                   List<String> required) {
-        return new Grammar(what, suffix, header, keys, generic, required);
+        return new Grammar(what, suffix, header, keys, generic, required, Form.LINES);
+    }
+
+    /// A file of one line of text: `lead` and an absolute path; its one key is `what`.
+    public static Grammar text(String what, String lead) {
+        return new Grammar(what, "", List.of(), Map.of(), List.of(), List.of(), Form.text(lead));
+    }
+
+    /// The output of a command that is one record of `fields`, split at `separator`.
+    public static Grammar records(String what, String separator, List<Field> fields) {
+        return new Grammar(what, "", List.of(), Map.of(), List.of(), List.of(), Form.records(separator, fields));
     }
 
     /// The shape the grammar declares for the key, if it names it.
@@ -216,6 +315,26 @@ public record Grammar(String what,
                                                         counts("populated"),
                                                         List.of(Shape.COUNT),
                                                         List.of("populated"));
+
+    /// `/proc/<pid>/cgroup` of a host that is cgroup v2 only: the one line `0::<path>`, the path absolute. The kernel writes one row
+    /// per hierarchy, so a hybrid or v1 host (more than one line) is unreadable, never read as its first or last row.
+    public static final Grammar PROC_CGROUP = text("cgroup", "0::");
+
+    /// `getent group <gid>`: `name:passwd:gid:members`, `members` a comma list that is empty for a group with no member. One row.
+    public static final Grammar GROUP_ROW = records("getent group",
+                                                    ":",
+                                                    List.of(Field.word(), Field.word(), Field.number("gid"), Field.list("members")));
+
+    /// `getent passwd <name>`: `name:passwd:uid:gid:gecos:home:shell`; the numbers are checked and `gid` is read. One row.
+    public static final Grammar PASSWD_ROW = records("getent passwd",
+                                                     ":",
+                                                     List.of(Field.word(),
+                                                             Field.word(),
+                                                             Field.number(),
+                                                             Field.number("gid"),
+                                                             Field.word(),
+                                                             Field.word(),
+                                                             Field.word()));
 
     /// The grammar of an entry that is not read as text (a directory the agent lists, a program it runs): it names no key and has
     /// no generic form, so any line of text read against it is malformed.
