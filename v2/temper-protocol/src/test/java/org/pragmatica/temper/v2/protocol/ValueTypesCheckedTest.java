@@ -79,9 +79,9 @@ class ValueTypesCheckedTest {
     void spec_isCheckedOnTheFactoryThatSaysItIs() {
         var repo = "pragmaticalabs/temper";
         var bad = Probe.factory(Spec.class, "spec", repo, Raw.SHA, org.pragmatica.temper.v2.protocol.spec.JobKind.BUILD, List.of("verify", "-Dtest=X"), List.<String>of(),
-                                List.<String>of(), Option.<Integer>none(), 1, false, List.<String>of());
+                                List.<String>of(), Option.<Integer>none(), 1, false, List.<String>of(), false, org.pragmatica.temper.v2.protocol.spec.NetMode.HOST, Option.<Integer>none());
         var shaBad = Probe.factory(Spec.class, "spec", repo, "zz", org.pragmatica.temper.v2.protocol.spec.JobKind.BUILD, List.of("verify"), List.<String>of(),
-                                   List.<String>of(), Option.<Integer>none(), 1, false, List.<String>of());
+                                   List.<String>of(), Option.<Integer>none(), 1, false, List.<String>of(), false, org.pragmatica.temper.v2.protocol.spec.NetMode.HOST, Option.<Integer>none());
         assertThat(built(bad)).as("raw selector through spec(...)").isFalse();
         assertThat(built(shaBad)).as("sha through spec(...)").isFalse();
     }
@@ -99,13 +99,15 @@ class ValueTypesCheckedTest {
     @Test
     void parse_neverThrowsOnANullPart() {
         var good = Raw.build(List.of("verify"));
-        var nulls = Stream.of(RawSpec.rawSpec(null, Raw.SHA, "build", List.of("verify"), List.of(), List.of(), none(), 1, false, List.of()),
-                              RawSpec.rawSpec("pragmaticalabs/temper", null, "build", List.of("verify"), List.of(), List.of(), none(), 1, false, List.of()),
-                              RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, null, List.of("verify"), List.of(), List.of(), none(), 1, false, List.of()),
-                              RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", null, List.of(), List.of(), none(), 1, false, List.of()),
+        var nulls = Stream.of(RawSpec.rawSpec(null, Raw.SHA, "build", List.of("verify"), List.of(), List.of(), none(), 1, false, List.of(), false, "host", none()),
+                              RawSpec.rawSpec("pragmaticalabs/temper", null, "build", List.of("verify"), List.of(), List.of(), none(), 1, false, List.of(), false, "host", none()),
+                              RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, null, List.of("verify"), List.of(), List.of(), none(), 1, false, List.of(), false, "host", none()),
+                              RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", null, List.of(), List.of(), none(), 1, false, List.of(), false, "host", none()),
                               RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", java.util.Arrays.asList("verify", null), List.of(), List.of(), none(), 1,
-                                              false, List.of()),
-                              RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", List.of("verify"), null, List.of(), none(), 1, false, List.of()))
+                                              false, List.of(), false, "host", none()),
+                              RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", List.of("verify"), null, List.of(), none(), 1, false, List.of(), false, "host", none()),
+                              RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", List.of("verify"), List.of(), List.of(), none(), 1, false, List.of(), false, null, none()),
+                              RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", List.of("verify"), List.of(), List.of(), none(), 1, false, List.of(), false, "host", null))
                           .toList();
         assertThat(Spec.parse(good, 64 * Raw.GIB).isSuccess()).as("control").isTrue();
         for (var raw : nulls) {

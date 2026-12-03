@@ -23,14 +23,14 @@ class WireKeysTest {
     private static final TicketId ID = TicketId.ticketId("t1").unwrap();
 
     private static PollBody poll() {
-        return new PollBody(7, "agent-1", "sha256:terms", 8L << 30, 4L << 30, List.of("residue/a"), 1L << 30, 1L << 20,
+        return new PollBody(7, "agent-1", "sha256:terms", 8L << 30, 4L << 30, 3L << 20, 1L << 30, 1L << 20,
                                  PollBody.Partitions.partitions(1, 2, 3),
                                  List.of(PollBody.Accepted.accepted(ID, 5)), List.of(ID), List.of(PollBody.Refused.refused(ID, "raw-selector")),
                                  List.of(ID), List.of(PollBody.Sealed.sealed(ID, "sha256:rec")), List.of("disk-low"));
     }
 
     private static AnswerBody answer() {
-        var spec = Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", List.of("verify"), List.of(), List.of(), Option.none(), 1, false, List.of()),
+        var spec = Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", List.of("verify"), List.of(), List.of(), Option.none(), 1, false, List.of(), false, "host", Option.none()),
                               64 * Raw.GIB)
                        .unwrap();
         var deadline = Rec.T;
@@ -64,6 +64,16 @@ class WireKeysTest {
         assertThat(keys(first(body.get("accepted")))).containsExactlyInAnyOrder("id", "seq");
         assertThat(keys(first(body.get("refused")))).containsExactlyInAnyOrder("id", "reason");
         assertThat(keys(first(body.get("sealed")))).containsExactlyInAnyOrder("id", "hash");
+    }
+
+    @Test
+    void spec_writesTheRunShapeKeys() {
+        var body = object(Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", List.of("verify"), List.of(), List.of(), Option.none(), 1, false, List.of(), true, "isolated", Option.some(900)),
+                                       64 * Raw.GIB)
+                                .unwrap());
+
+        assertThat(keys(body)).contains("exclusive", "net", "run_deadline_seconds");
+        assertThat(body.get("net")).isEqualTo("isolated");
     }
 
     @Test

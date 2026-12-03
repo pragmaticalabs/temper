@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// told them apart would only miss a dedup; the other reading is "case-sensitive", chosen by nobody).
 class DedupKeyTest {
     private static Spec spec(String repo, String kind, int repeat, boolean fresh, List<String> ids) {
-        return Spec.parse(RawSpec.rawSpec(repo, Raw.SHA, kind, List.of("verify"), List.of(), List.of(), Option.none(), repeat, fresh, ids),
+        return Spec.parse(RawSpec.rawSpec(repo, Raw.SHA, kind, List.of("verify"), List.of(), List.of(), Option.none(), repeat, fresh, ids, false, "host", Option.none()),
                           64 * Raw.GIB)
                    .unwrap();
     }

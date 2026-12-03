@@ -7,6 +7,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
+import org.pragmatica.temper.v2.protocol.spec.NetMode;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.spec.SpecError;
@@ -21,7 +22,7 @@ class MutantIdsFitTest {
     }
 
     private static RawSpec of(String kind, List<String> ids) {
-        return RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, kind, kind.equals("mutate") ? List.of() : List.of("verify"), List.of(), List.of(), Option.none(), 1, false, ids);
+        return RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, kind, kind.equals("mutate") ? List.of() : List.of("verify"), List.of(), List.of(), Option.none(), 1, false, ids, false, "host", Option.none());
     }
 
     @Test
@@ -62,8 +63,8 @@ class MutantIdsFitTest {
     void theTypedFactory_followsTheSameRule() {
         var args = List.<String>of();
 
-        assertThat(Spec.spec("pragmaticalabs/temper", Raw.SHA, JobKind.MUTATE, args, args, args, Option.none(), 1, false, List.of()).isFailure()).isTrue();
-        assertThat(Spec.spec("pragmaticalabs/temper", Raw.SHA, JobKind.BUILD, args, args, args, Option.none(), 1, false, List.of("m1")).isFailure()).isTrue();
-        assertThat(Spec.spec("pragmaticalabs/temper", Raw.SHA, JobKind.MUTATE, args, args, args, Option.none(), 1, false, List.of("m1")).isSuccess()).isTrue();
+        assertThat(Spec.spec("pragmaticalabs/temper", Raw.SHA, JobKind.MUTATE, args, args, args, Option.none(), 1, false, List.of(), false, NetMode.HOST, Option.none()).isFailure()).isTrue();
+        assertThat(Spec.spec("pragmaticalabs/temper", Raw.SHA, JobKind.BUILD, args, args, args, Option.none(), 1, false, List.of("m1"), false, NetMode.HOST, Option.none()).isFailure()).isTrue();
+        assertThat(Spec.spec("pragmaticalabs/temper", Raw.SHA, JobKind.MUTATE, args, args, args, Option.none(), 1, false, List.of("m1"), false, NetMode.HOST, Option.none()).isSuccess()).isTrue();
     }
 }

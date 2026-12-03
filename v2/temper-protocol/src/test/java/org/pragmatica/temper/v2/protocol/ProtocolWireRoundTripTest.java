@@ -64,7 +64,9 @@ class ProtocolWireRoundTripTest {
                                                                       Map.entry("WireName", "the enum contract, no value"));
 
     private static Spec spec() {
-        return Spec.parse(Raw.build(List.of("verify"), List.of("FooTest#bar"), List.of(), some(8)), 64 * Raw.GIB).unwrap();
+        return Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", List.of("verify"), List.of("FooTest#bar"), List.of(), some(8), 1, false, List.of(), true, "isolated", some(900)),
+                          64 * Raw.GIB)
+                   .unwrap();
     }
 
     private static Spec mutateSpec() {
@@ -142,7 +144,7 @@ class ProtocolWireRoundTripTest {
     }
 
     private static PollBody poll() {
-        return new PollBody(7, "agent-1", "sha256:terms", 8L << 30, 4L << 30, List.of("residue/a"), 1L << 30, 1L << 20,
+        return new PollBody(7, "agent-1", "sha256:terms", 8L << 30, 4L << 30, 3L << 20, 1L << 30, 1L << 20,
                             PollBody.Partitions.partitions(1, 2, 3), List.of(PollBody.Accepted.accepted(ID, 5)), List.of(ID),
                             List.of(PollBody.Refused.refused(ID, "raw-selector")), List.of(ID), List.of(PollBody.Sealed.sealed(ID, "sha256:rec")),
                             List.of("disk-low"));
