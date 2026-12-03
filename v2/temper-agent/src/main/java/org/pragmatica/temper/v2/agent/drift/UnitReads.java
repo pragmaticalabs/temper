@@ -20,7 +20,7 @@ sealed interface UnitReads {
     }
 
     private static Result<List<String>> dockerAdjust(CommandRunner runner) {
-        return Commands.number(runner,
+        return Commands.signed(runner,
                                "temper-docker OOMScoreAdjust",
                                List.of("systemctl",
                                        "--user",

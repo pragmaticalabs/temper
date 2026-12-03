@@ -25,6 +25,11 @@ sealed interface Commands {
         return succeeded(runner, argv).flatMap(text -> HostText.number(what, text));
     }
 
+    /// Like `number`, for a signed property (`OOMScoreAdjust`): a negative number is its value, not an unreadable figure.
+    static Result<Long> signed(CommandRunner runner, String what, List<String> argv) {
+        return succeeded(runner, argv).flatMap(text -> HostText.signed(what, text));
+    }
+
     private static Result<String> exited(List<String> argv, CommandOutput result) {
         return result.exit() == 0
                ? success(result.output().trim())

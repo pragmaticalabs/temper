@@ -234,10 +234,15 @@ public sealed interface HostText {
     /// any host file (`figure` goes through it). Every figure of the agent is a byte count or an event count, which no kernel
     /// prints below zero; a negative one is unreadable, never a smaller bound (a negative `memory.current` raises `H`).
     static Result<Long> number(String what, String text) {
+        return signed(what, text).flatMap(value -> nonNegative(what, value));
+    }
+
+    /// A decimal number of either sign, for the output of a command whose property is signed (`OOMScoreAdjust` is -950): not a
+    /// figure of a host file, so the byte-count rule of `number` does not apply to it.
+    static Result<Long> signed(String what, String text) {
         return Number.parseLong(text.trim())
                      .mapError(cause -> HostError.Malformed.malformed(what,
-                                                                      cause.message()))
-                     .flatMap(value -> nonNegative(what, value));
+                                                                      cause.message()));
     }
 
     private static Result<Long> nonNegative(String what, long value) {
