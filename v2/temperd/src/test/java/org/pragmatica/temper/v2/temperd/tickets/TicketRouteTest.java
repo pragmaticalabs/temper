@@ -12,7 +12,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.pragmatica.temper.v2.temperd.TemperdHarness.*;
+import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.*;
 
 /// The S3 first-slice proof, against a real PostgreSQL (see [TemperdHarness]): the launch is the shipped one, so Terra applies
 /// the migrations, the slice is built over a real `SqlConnector` and the hand-written routes sit behind the real key validator.
