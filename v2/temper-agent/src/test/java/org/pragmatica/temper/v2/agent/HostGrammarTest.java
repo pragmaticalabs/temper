@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
@@ -457,11 +458,18 @@ class HostGrammarTest {
     }
 
     @Test
-    void theSecondArcstatsHeaderLineRepeatedIsAnUnlistedRowWhoseValueIsNeverRead(@TempDir Path root) {
+    void theSecondArcstatsHeaderLineRepeatedIsAnUnlistedRowWhoseValueIsNeverRead() {
         var host = Host.ARCSTATS;
         var table = HostText.table(grammarOf(host), text(inserted(host.lines, 1, host.lines.get(1)))).unwrap();
 
         assertThat(table.figures()).containsOnlyKeys("size");
         assertThat(table.plain("name").isFailure()).isTrue();
+    }
+
+    @Test
+    void aRequiredKeyThatTheGrammarDoesNotDeclareIsNeverSatisfiedByAnUnlistedLine() {
+        var grammar = Grammar.grammar("t", ":", List.of(), Map.of(), List.of(Grammar.Shape.COUNT), List.of("Need"));
+
+        assertThat(HostText.table(grammar, "Need: 5\n").isFailure()).isTrue();
     }
 }

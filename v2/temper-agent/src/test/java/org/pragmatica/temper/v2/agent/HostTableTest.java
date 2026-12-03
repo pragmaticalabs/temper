@@ -42,4 +42,11 @@ class HostTableTest {
     void theOneFigureOfAOneNumberFileIsTheKeyNamedByTheFile() {
         assertThat(TABLE.number().unwrap()).isEqualTo(5L);
     }
+
+    @Test
+    void aTableOfFixedFiguresHoldsNoTokensAndNoKeyReadsAsTokens() {
+        assertThat(TABLE.lists()).isEmpty();
+        assertThat(TABLE.tokens("bytes").isFailure()).isTrue();
+        assertThat(TABLE.tokens("absent").isFailure()).isTrue();
+    }
 }

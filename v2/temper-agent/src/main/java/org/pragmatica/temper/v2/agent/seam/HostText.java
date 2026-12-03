@@ -153,13 +153,8 @@ public sealed interface HostText {
 
     /// The shape the grammar declares for the line: that of its key, or the one a file without keys has.
     private static Option<Shape> declared(Grammar grammar, Option<String> key) {
-        return key.flatMap(name -> keyedShape(grammar, name))
+        return key.flatMap(grammar::declared)
                   .orElse(() -> bareShape(grammar));
-    }
-
-    private static Option<Shape> keyedShape(Grammar grammar, String name) {
-        return grammar.declared(name)
-                      .filter(Shape::keyed);
     }
 
     private static Option<Shape> bareShape(Grammar grammar) {
