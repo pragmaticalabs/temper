@@ -21,15 +21,15 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// host; the agent reads it as `answer_seq`). The poll writes `state`, `epoch`, `last_poll`, `report` and `answer_seq`; `tunnel`
 /// and `h_nominal` belong to other writers, so the UPDATE leaves them alone.
 record HostRows(Host host, long answerSeq) {
-    static final String SELECT = "SELECT name, state, h_nominal, COALESCE(epoch, 0) AS epoch, COALESCE("
-                                 + TicketRows.utc("last_poll") + ", '') AS last_poll, COALESCE(tunnel::text, '') AS tunnel,"
-                                 + " COALESCE(report::text, '') AS report, answer_seq FROM hosts";
+    static final String SELECT = "SELECT name, state, h_nominal, COALESCE(epoch, 0) AS epoch, COALESCE(" + TicketRows.utc("last_poll")
+                               + ", '') AS last_poll, COALESCE(tunnel::text, '') AS tunnel,"
+                               + " COALESCE(report::text, '') AS report, answer_seq FROM hosts";
 
     static final String UPDATE = "UPDATE hosts SET state = ?, epoch = ?, last_poll = ?, report = ?::jsonb, answer_seq = ?"
-                                 + " WHERE name = ?";
+                               + " WHERE name = ?";
 
     static final String INSERT = "INSERT INTO hosts(name, state, h_nominal, answer_seq) VALUES (?, 'NEW', ?, 0)"
-                                 + " ON CONFLICT (name) DO NOTHING";
+                               + " ON CONFLICT (name) DO NOTHING";
 
     private static final Fn1<Cause, String> UNKNOWN_HOST_STATE = Causes.forOneValue("A hosts row names a state the controller does not know: %s");
 
@@ -40,19 +40,19 @@ record HostRows(Host host, long answerSeq) {
     }
 
     static Result<HostRows> hostRows(RowAccessor row) {
-        return Result.all(host(row), row.getLong("answer_seq"))
+        return Result.all(host(row),
+                          row.getLong("answer_seq"))
                      .map(HostRows::hostRows);
     }
 
     /// The UPDATE parameters of the host this poll left: `answerSeq` is the one the answer carries.
     static Result<Object[]> update(Host host, long answerSeq) {
-        return Result.all(host.report()
-                              .toResult(NOT_POLLED)
-                              .flatMap(report -> Wire.MAPPER.writeAsString(report)),
-                          host.lastPoll()
-                              .toResult(NOT_POLLED)
-                              .map(UtcInstant::value))
-                     .map((report, at) -> new Object[]{host.state().name(), host.epoch().or(0L), at, report, answerSeq, host.name().text()});
+        return Result.all(host.report().toResult(NOT_POLLED).flatMap(report -> Wire.MAPPER.writeAsString(report)),
+                          host.lastPoll().toResult(NOT_POLLED).map(UtcInstant::value))
+                     .map((report, at) -> new Object[]{host.state()
+                                                           .name(), host.epoch()
+                                                                        .or(0L), at, report, answerSeq, host.name()
+                                                                                                            .text()});
     }
 
     private static Result<Host> host(RowAccessor row) {
@@ -67,15 +67,12 @@ record HostRows(Host host, long answerSeq) {
     }
 
     private static Result<HostState> state(String text) {
-        return Option.from(Arrays.stream(HostState.values())
-                                 .filter(state -> state.name().equals(text))
-                                 .findFirst())
-                     .toResult(UNKNOWN_HOST_STATE.apply(text));
+        return Option.from(Arrays.stream(HostState.values()).filter(state -> state.name()
+                                                                                  .equals(text)).findFirst()).toResult(UNKNOWN_HOST_STATE.apply(text));
     }
 
     private static Option<Long> epoch(long stored) {
-        return Option.option(stored)
-                     .filter(Verify.Is::positive);
+        return Option.option(stored).filter(Verify.Is::positive);
     }
 
     private static Result<Option<UtcInstant>> lastPoll(String text) {

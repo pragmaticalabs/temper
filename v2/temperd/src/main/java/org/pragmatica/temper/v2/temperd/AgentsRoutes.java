@@ -27,7 +27,6 @@ import org.pragmatica.temper.v2.temperd.Agents.PollRequest;
 public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     static final String AGENT_ROLE = "agent";
     static final String KEY_PREFIX = "api-key:";
-
     /// The answer is the protocol's JSON, already written: a BINARY content type sends the text as it is.
     static final ContentType JSON_TEXT = ContentType.contentType("application/json", ContentCategory.BINARY);
 
@@ -75,7 +74,8 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
 
     private static Promise<String> poll(Agents slice, RequestContext request) {
         return slice.poll(PollRequest.pollRequest(hostOf(request),
-                                                  new String(request.body(), StandardCharsets.UTF_8)))
+                                                  new String(request.body(),
+                                                             StandardCharsets.UTF_8)))
                     .flatMap(AgentsRoutes::answered);
     }
 
@@ -90,7 +90,9 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     private static Promise<String> answered(PollReply reply) {
         return reply.status() == PollReply.OK
                ? Promise.success(reply.body())
-               : Refused.refused(status(reply.status()), reply.body()).promise();
+               : Refused.refused(status(reply.status()),
+                                 reply.body())
+                        .promise();
     }
 
     private static HttpStatus status(int code) {

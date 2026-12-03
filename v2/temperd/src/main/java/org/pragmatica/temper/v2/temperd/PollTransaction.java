@@ -35,7 +35,7 @@ sealed interface PollTransaction {
     Instant STARTED = Instant.now();
 
     String ROWS_WHERE = " WHERE id = ANY (string_to_array(?, ',')) OR state IN ('WAITING', 'OFFERED')"
-                        + " OR (state = 'RUNNING' AND state_detail->>'host' = ?) ORDER BY id FOR UPDATE";
+                      + " OR (state = 'RUNNING' AND state_detail->>'host' = ?) ORDER BY id FOR UPDATE";
 
     String AUDIT = "UPDATE tickets SET audit = audit || ? WHERE id = ?";
 
@@ -53,24 +53,19 @@ sealed interface PollTransaction {
         }
 
         Fleet fleet() {
-            return Fleet.fleet(hosts.stream()
-                                    .map(HostRows::host)
-                                    .toList());
+            return Fleet.fleet(hosts.stream().map(HostRows::host).toList());
         }
 
         Host host() {
             return fleet().host(parsed.host())
-                          .or(Host.newHost(parsed.host(),
-                                           parsed.poll()
-                                                 .h()));
+                        .or(Host.newHost(parsed.host(),
+                                         parsed.poll().h()));
         }
 
         long answerSeq() {
-            return Option.from(hosts.stream()
-                                    .filter(row -> row.host()
-                                                      .name()
-                                                      .equals(parsed.host()))
-                                    .findFirst())
+            return Option.from(hosts.stream().filter(row -> row.host()
+                                                               .name()
+                                                               .equals(parsed.host())).findFirst())
                          .map(HostRows::answerSeq)
                          .or(0L);
         }
@@ -90,7 +85,8 @@ sealed interface PollTransaction {
 
     private static Result<Parsed> parsed(PollRequest request) {
         return Result.all(HostName.hostName(request.host()),
-                          Wire.MAPPER.readString(request.body(), PollBody.class),
+                          Wire.MAPPER.readString(request.body(),
+                                                 PollBody.class),
                           clock())
                      .map(Parsed::parsed);
     }
@@ -142,21 +138,25 @@ sealed interface PollTransaction {
 
     private static Promise<PollReply> stored(SqlConnector tx, Locked locked, Answered answered) {
         return writes(locked, answered).async()
-                                       .flatMap(writes -> write(tx, writes))
-                                       .flatMap(_ -> reply(locked, answered));
+                     .flatMap(writes -> write(tx, writes))
+                     .flatMap(_ -> reply(locked, answered));
     }
 
     private static Result<Writes> writes(Locked locked, Answered answered) {
-        return Result.all(HostRows.update(answered.host(), locked.answerSeq() + 1),
+        return Result.all(HostRows.update(answered.host(),
+                                          locked.answerSeq() + 1),
                           TicketRows.updates(answered.changed()),
                           Result.success(audit(locked, answered)))
                      .map(Writes::writes);
     }
 
     private static Promise<int[]> write(SqlConnector tx, Writes writes) {
-        return tx.update(HostRows.UPDATE, writes.host())
-                 .flatMap(_ -> tx.batch(TicketRows.UPDATE, writes.tickets()))
-                 .flatMap(_ -> tx.batch(AUDIT, writes.audit()));
+        return tx.update(HostRows.UPDATE,
+                         writes.host())
+                 .flatMap(_ -> tx.batch(TicketRows.UPDATE,
+                                        writes.tickets()))
+                 .flatMap(_ -> tx.batch(AUDIT,
+                                        writes.audit()));
     }
 
     private static List<Object[]> audit(Locked locked, Answered answered) {
@@ -168,8 +168,16 @@ sealed interface PollTransaction {
     }
 
     private static Object[] auditRow(Locked locked, Revocation revocation) {
-        return new Object[]{"revoked from " + locked.parsed().host().text() + " at " + locked.parsed().clock().now().text()
-                            + ": " + revocation.rowState() + "\n", revocation.id().value()};
+        return new Object[]{"revoked from " + locked.parsed()
+                                                    .host()
+                                                    .text()
+                           + " at " + locked.parsed()
+                                            .clock()
+                                            .now()
+                                            .text()
+                           + ": " + revocation.rowState()
+                           + "\n", revocation.id()
+                                             .value()};
     }
 
     private static Promise<PollReply> reply(Locked locked, Answered answered) {
