@@ -5,8 +5,11 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
@@ -27,7 +30,8 @@ final class WindowFixture {
     private final Path root;
     private final FakeHost host;
     private final List<List<String>> calls = new ArrayList<>();
-    private Result<CommandOutput> show = Result.success(CommandOutput.commandOutput(0, ""));
+    private final Map<String, String> properties = new HashMap<>();
+    private Option<CommandOutput> showFailure = Option.none();
     private Result<CommandOutput> journal = Result.success(CommandOutput.commandOutput(0, ""));
 
     private WindowFixture(Path root) {
@@ -83,11 +87,9 @@ final class WindowFixture {
     }
 
     WindowFixture docker(long restarts, String activeEnter, String controlGroup, long oomKill) {
-        show = Result.success(CommandOutput.commandOutput(0,
-                                                          "NRestarts=" + restarts
-                                                         + "\nControlGroup=" + controlGroup
-                                                         + "\nActiveEnterTimestamp=" + activeEnter
-                                                         + "\n"));
+        properties.put("NRestarts", Long.toString(restarts));
+        properties.put("ControlGroup", controlGroup);
+        properties.put("ActiveEnterTimestamp", activeEnter);
 
         return controlGroup.isEmpty()
                ? this
@@ -99,7 +101,7 @@ final class WindowFixture {
     }
 
     WindowFixture showFails(int exit, String output) {
-        show = Result.success(CommandOutput.commandOutput(exit, output));
+        showFailure = Option.some(CommandOutput.commandOutput(exit, output));
 
         return this;
     }
@@ -141,7 +143,20 @@ final class WindowFixture {
         return argv.getFirst()
                    .equals("journalctl")
                ? journal
-               : show;
+               : Result.success(show(argv));
+    }
+
+    /// `systemctl show --property=<name> --value`: the property's value alone and a line end, as systemctl writes it.
+    private CommandOutput show(List<String> argv) {
+        return showFailure.or(() -> CommandOutput.commandOutput(0, properties.getOrDefault(propertyOf(argv), "") + "\n"));
+    }
+
+    private static String propertyOf(List<String> argv) {
+        return argv.stream()
+                   .filter(argument -> argument.startsWith("--property="))
+                   .findFirst()
+                   .map(argument -> argument.substring("--property=".length()))
+                   .orElseThrow();
     }
 
     WindowReader reader() {

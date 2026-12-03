@@ -59,9 +59,11 @@ class WindowReaderTest {
         var fixture = host(root);
 
         fixture.reader().baseline().unwrap();
-        assertThat(fixture.showCalls()).hasSize(1);
-        assertThat(fixture.showCalls().getFirst()).startsWith("systemctl")
-                  .contains("--user", "show", "temper-docker.service");
+        assertThat(fixture.showCalls()).hasSize(3);
+        assertThat(fixture.showCalls()).allSatisfy(call -> assertThat(call).startsWith("systemctl")
+                                                                           .contains("--user", "show", "temper-docker.service", "--value"));
+        assertThat(fixture.showCalls().stream().flatMap(List::stream).filter(argument -> argument.startsWith("--property=")))
+                  .containsExactlyInAnyOrder("--property=NRestarts", "--property=ActiveEnterTimestamp", "--property=ControlGroup");
     }
 
     @Test

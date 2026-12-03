@@ -18,11 +18,13 @@ import org.pragmatica.temper.v2.agent.seam.Grammar;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
+import org.pragmatica.temper.v2.agent.window.EventCounts;
+import org.pragmatica.temper.v2.agent.window.Vmstat;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-S2-PARSE: every host text file has one grammar, and every line is read against it. The same obligations are asserted for
-/// each of the seven files (`Host`), through the reader that consumes that file, so a grammar cannot be loosened for one file
+/// each of the ten files (`Host`), through the reader that consumes that file, so a grammar cannot be loosened for one file
 /// only: a line that does not match, an unknown unit, a repeated key, a missing required key, a read cut short, and each
 /// required key in the LAST line (a reader that skips its last line reads it as missing). The grammar table is the `Host` list:
 /// its lines, its required lines, its unit lines.
@@ -77,7 +79,22 @@ class HostGrammarTest {
                          "c_max                           4    9"),
                  List.of(0, 1, 3),
                  List.of(),
-                 Host::guards);
+                 Host::guards),
+        VMSTAT(HostPath.VMSTAT.path(),
+               List.of("nr_free_pages 123", "oom_kill 2", "pgfault 9"),
+               List.of(1),
+               List.of(),
+               Vmstat::oomKill),
+        CGROUP_MEMORY_EVENTS(HostPath.CGROUP_MEMORY_EVENTS.in(Cgroups.QUEUE),
+                             List.of("low 0", "high 0", "max 4", "oom 3", "oom_kill 2", "oom_group_kill 0"),
+                             List.of(3, 4),
+                             List.of(),
+                             files -> Host.events(files, HostPath.CGROUP_MEMORY_EVENTS)),
+        CGROUP_MEMORY_EVENTS_LOCAL(HostPath.CGROUP_MEMORY_EVENTS_LOCAL.in(Cgroups.QUEUE),
+                                   List.of("low 0", "high 0", "max 4", "oom 3", "oom_kill 2", "oom_group_kill 0"),
+                                   List.of(3, 4),
+                                   List.of(),
+                                   files -> Host.events(files, HostPath.CGROUP_MEMORY_EVENTS_LOCAL));
         final String path;
         final List<String> lines;
         final List<Integer> required;
@@ -142,6 +159,10 @@ class HostGrammarTest {
 
         private static Result<?> pinned(HostFiles files) {
             return Cgroups.cgroups(files).pinned(Cgroups.QUEUE);
+        }
+
+        private static Result<?> events(HostFiles files, HostPath file) {
+            return EventCounts.eventCounts(files, file, Cgroups.QUEUE);
         }
 
         private static Result<?> memoryMax(HostFiles files) {
@@ -335,6 +356,12 @@ class HostGrammarTest {
             refused(root, host, "xB on line " + index, text(with(host.lines, index, line.replace(" kB", " xB"))), problems);
             refused(root, host, "MB on line " + index, text(with(host.lines, index, line.replace(" kB", " MB"))), problems);
         }
+        for (var index = 0; index < host.lines.size() && host.kilobytes.isEmpty(); index++) {
+            var line = host.lines.get(index);
+
+            refused(root, host, "a kB unit on line " + index, text(with(host.lines, index, line + " kB")), problems);
+            refused(root, host, "an unknown unit on line " + index, text(with(host.lines, index, line + " xB")), problems);
+        }
         if (host == Host.MEMINFO) {
             refused(root, host, "a count with the kB unit", text(with(host.lines, 4, "HugePages_Total:       7 kB")), problems);
             refused(root, host, "a count with an unknown unit", text(with(host.lines, 4, "HugePages_Total:       7 xB")), problems);
@@ -356,6 +383,8 @@ class HostGrammarTest {
             case MEMINFO -> List.of("Cached:         5 kB", "Active(anon):    7 kB", "HugePages_Free:    3");
             case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("workingset_refault_anon 3");
             case ARCSTATS -> List.of("other                           4    7");
+            case VMSTAT -> List.of("pgmajfault 4");
+            case CGROUP_MEMORY_EVENTS, CGROUP_MEMORY_EVENTS_LOCAL -> List.of("future_key 5");
             default -> List.<String> of();
         };
 
