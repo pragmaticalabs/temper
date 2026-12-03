@@ -4,12 +4,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.stream.Collectors;
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.parse.Number;
+import org.pragmatica.temper.v2.agent.seam.Grammar.Field;
+import org.pragmatica.temper.v2.agent.seam.Grammar.Form;
 import org.pragmatica.temper.v2.agent.seam.Grammar.Shape;
 import org.pragmatica.temper.v2.agent.seam.Grammar.Unit;
 import org.pragmatica.temper.v2.agent.seam.HostTable.Figure;
@@ -24,7 +27,8 @@ import static org.pragmatica.lang.Result.success;
 /// of a file against the file's `Grammar`, and `read` and `find` are the only ways a host file's text enters the agent. A
 /// line the grammar does not fit, an unknown unit, a repeated key or a read cut short is a failure, never a zero or a smaller
 /// number; a key the grammar does not name is checked against the generic line form and its value is never read (the one rule
-/// of `Grammar`); `number` reads one token of text that is not a file (a command's output). `HostReadGateTest` refuses any other
+/// of `Grammar`); a file of one line of text and a command's one record are read by the same parser against the grammar's form
+/// (C-S2-PARSE-4, C-S2-PARSE-5); `number` reads one token of text that is not a file (a command's output). `HostReadGateTest` refuses any other
 /// parsing of host text in the agent's main code.
 public sealed interface HostText {
     /// The file of a table entry that has no cgroup in it, read against the entry's grammar.
@@ -71,14 +75,139 @@ public sealed interface HostText {
         return table(file.grammar(), text).map(table -> some(table));
     }
 
-    /// The text read against the grammar: a text that ends inside a line is unreadable, then the header, then every line, then
-    /// the required keys. The table holds the figures of the keys the grammar names and nothing of any other key.
+    /// The text read against the grammar, by the grammar's form: lines (a text that ends inside a line is unreadable, then the header,
+    /// then every line, then the required keys; the table holds the figures of the keys the grammar names and nothing of any other
+    /// key), one line of text, or one record.
     static Result<HostTable> table(Grammar grammar, String text) {
+        return switch (grammar.form()) {
+            case Form.Lines _ -> lines(grammar, text);
+            case Form.Text form -> oneText(grammar, form, text);
+            case Form.Records form -> oneRecord(grammar, form, text);
+        };
+    }
+
+    private static Result<HostTable> lines(Grammar grammar, String text) {
         return complete(grammar.what(),
                         text).flatMap(whole -> body(grammar, whole))
                        .flatMap(lines -> readings(grammar, lines))
                        .flatMap(readings -> present(grammar, readings))
                        .map(readings -> assembled(grammar, readings));
+    }
+
+    /// The one line of a text that is a line and no more: a text that ends inside it, holds none, or holds a second is unreadable.
+    private static Result<String> theOnlyLine(Grammar grammar, String text) {
+        return complete(grammar.what(),
+                        text).map(whole -> whole.lines().toList())
+                       .flatMap(lines -> exactlyOne(grammar, lines));
+    }
+
+    private static Result<String> exactlyOne(Grammar grammar, List<String> lines) {
+        return lines.size() == 1 && !lines.getFirst().isBlank()
+               ? success(lines.getFirst())
+               : HostError.Malformed.malformed(grammar.what(),
+                                               "not exactly one line: " + lines.size() + " lines")
+                                    .result();
+    }
+
+    /// One line of the lead and an absolute path: the table holds the path.
+    private static Result<HostTable> oneText(Grammar grammar, Form.Text form, String text) {
+        return theOnlyLine(grammar, text).flatMap(line -> path(grammar, form, line))
+                          .map(path -> HostTable.hostTable(grammar.what(), path));
+    }
+
+    private static Result<String> path(Grammar grammar, Form.Text form, String line) {
+        return line.startsWith(form.lead()) && line.startsWith("/", form.lead().length())
+               ? success(line.substring(form.lead().length()))
+               : HostError.Malformed.malformed(grammar.what(),
+                                               "not " + form.lead() + " and an absolute path: " + line)
+                                    .result();
+    }
+
+    /// One record: its fields at the separator, as many as the grammar declares, each of its kind.
+    private static Result<HostTable> oneRecord(Grammar grammar, Form.Records form, String text) {
+        return theOnlyLine(grammar, text).map(line -> List.of(line.split(Pattern.quote(form.separator()), -1)))
+                          .flatMap(fields -> withCount(grammar, form, fields))
+                          .flatMap(fields -> recorded(grammar, form, fields));
+    }
+
+    private static Result<List<String>> withCount(Grammar grammar, Form.Records form, List<String> fields) {
+        return fields.size() == form.fields().size()
+               ? success(fields)
+               : HostError.Malformed.malformed(grammar.what(),
+                                               "not a record of " + form.fields().size()
+                                              + " fields: " + fields.size() + " fields")
+                                    .result();
+    }
+
+    private static Result<HostTable> recorded(Grammar grammar, Form.Records form, List<String> fields) {
+        return Result.all(numbered(grammar, form, fields),
+                          listed(grammar, form, fields))
+                     .map((figures, names) -> HostTable.hostTable(grammar.what(),
+                                                                  figures,
+                                                                  Map.of(),
+                                                                  words(form, fields),
+                                                                  names));
+    }
+
+    /// The figures of the NUMBER fields: every one is checked as a number, and the ones with a name are kept.
+    private static Result<Map<String, Figure>> numbered(Grammar grammar, Form.Records form, List<String> fields) {
+        return inOrder(IntStream.range(0,
+                                       fields.size())
+                                .filter(index -> kindOf(form, index) == Field.Kind.NUMBER)
+                                .mapToObj(index -> numberCell(grammar.what(),
+                                                              form.fields().get(index).name(),
+                                                              fields.get(index)))
+                                .toList()).map(HostText::kept);
+    }
+
+    private static Result<Map.Entry<String, Figure>> numberCell(String what, String name, String field) {
+        return figure(what, name, Shape.NUMBER, field).map(figure -> Map.entry(name, figure));
+    }
+
+    /// The comma lists of the LIST fields: every one is checked (none of its words empty), and the ones with a name are kept.
+    private static Result<Map<String, List<String>>> listed(Grammar grammar, Form.Records form, List<String> fields) {
+        return inOrder(IntStream.range(0,
+                                       fields.size())
+                                .filter(index -> kindOf(form, index) == Field.Kind.LIST)
+                                .mapToObj(index -> listCell(grammar.what(),
+                                                            form.fields().get(index).name(),
+                                                            fields.get(index)))
+                                .toList()).map(HostText::kept);
+    }
+
+    private static Result<Map.Entry<String, List<String>>> listCell(String what, String name, String field) {
+        return names(what, field).map(names -> Map.entry(name, names));
+    }
+
+    private static <V> Map<String, V> kept(List<Map.Entry<String, V>> entries) {
+        return entries.stream()
+                      .filter(entry -> !entry.getKey().isEmpty())
+                      .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    /// The words of a comma list: none for an empty one, and no word of it empty.
+    private static Result<List<String>> names(String what, String field) {
+        var words = field.isEmpty()
+                    ? List.<String> of()
+                    : List.of(field.split(",", -1));
+
+        return words.stream().noneMatch(String::isEmpty)
+               ? success(words)
+               : HostError.Malformed.malformed(what,
+                                               "a name of the list is empty: " + field)
+                                    .result();
+    }
+
+    private static Map<String, String> words(Form.Records form, List<String> fields) {
+        return IntStream.range(0,
+                               fields.size())
+                        .filter(index -> kindOf(form, index) == Field.Kind.WORD && !form.fields().get(index).name().isEmpty())
+                        .boxed()
+                        .collect(Collectors.toMap(index -> form.fields().get(index).name(), fields::get));
+    }
+
+    private static Field.Kind kindOf(Form.Records form, int index) {
+        return form.fields().get(index).kind();
     }
 
     /// A decimal number that is not negative: one token of text that is not a host file, and the only parse of a figure of
