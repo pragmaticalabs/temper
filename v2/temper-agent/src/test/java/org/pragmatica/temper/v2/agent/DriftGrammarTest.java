@@ -232,4 +232,25 @@ class DriftGrammarTest {
         fixture.host.file(HostPath.CGROUP_OOM_GROUP.in("temper.slice"), "yes\n");
         assertThat(fixture.read().isFailure()).isTrue();
     }
+
+    @Test
+    void theRealUidIsTheFirstOfTheFourIds(@TempDir Path dir) {
+        var fixture = DriftFixture.clean(dir);
+
+        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), "Uid:\t1001\t5\t6\t7\nGroups:\t\n");
+        assertThat(fixture.readOk().headroomZero()).isFalse();
+    }
+
+    @Test
+    void aPopulatedFlagOtherThanOneIsNoProcessInTheSubtree(@TempDir Path dir) {
+        var fixture = DriftFixture.clean(dir).cgroup("cache.mount", false, DriftFixture.MIB);
+
+        fixture.host.file(HostPath.CGROUP_EVENTS.in("cache.mount"), "populated 2\n");
+        assertThat(fixture.readOk().headroomZero()).isFalse();
+    }
+
+    @Test
+    void anOomGroupOtherThanZeroIsDrift(@TempDir Path dir) {
+        assertThat(DriftFixture.clean(dir).oomGroup("init.scope", 2).readOk().headroomZero()).isTrue();
+    }
 }
