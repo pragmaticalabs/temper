@@ -2,13 +2,17 @@ package org.pragmatica.temper.v2.agent.memory;
 
 import java.util.List;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
+
+import static org.pragmatica.lang.Result.success;
 
 
 /// The cgroup v2 tree as the agent reads it. A cgroup is named by its path under the cgroup root (`temper.slice`,
@@ -42,11 +46,12 @@ public record Cgroups(HostFiles files) {
     }
 
     /// D712: what the queue partition holds beyond the agent and the job cgroups the book names. Never negative (see
-    /// `Headroom.residue`).
+    /// `Headroom.residue`). A job cgroup that is not there (the grant is written and the unit not started, or the unit is gone
+    /// before the seal) is a job that pins nothing (`jobPinned`).
     public Result<Long> residue(String queue, String agent, List<String> jobs) {
         return Result.all(pinned(queue),
                           pinned(agent),
-                          Result.allOf(jobs.stream().map(this::pinned).toList()))
+                          Result.allOf(jobs.stream().map(this::jobPinned).toList()))
                      .map(Headroom::residue);
     }
 
@@ -54,6 +59,21 @@ public record Cgroups(HostFiles files) {
     /// the design names the fields, D1005, not their unit; swap is not added).
     public Result<Partitions> partitions() {
         return Result.all(pinned(QUEUE), pinned(LOGIN), pinned(STANDING)).map(Partitions::partitions);
+    }
+
+    /// The pinned bytes of a job's cgroup. A cgroup the host answers "no such file" for holds no bytes of the queue slice, so it
+    /// subtracts zero from the residue: the host's proof of absence is a measurement, not an absorbed failure (design-out, no
+    /// recovery). The guarantee is that the job still counts its granted `b` in the book, so nothing is admitted against its
+    /// size; every other way the read can end (`Unreadable`, a text that is not the kernel's) stays a failure, since a cgroup
+    /// that cannot be seen is not an empty one (C-S2-HOSTREAD).
+    private Result<Long> jobPinned(String cgroup) {
+        return pinned(cgroup).fold(Cgroups::absentPinsNothing, Result::success);
+    }
+
+    private static Result<Long> absentPinsNothing(Cause cause) {
+        return cause instanceof Absent
+               ? success(0L)
+               : cause.result();
     }
 
     private Result<Long> current(String cgroup) {
