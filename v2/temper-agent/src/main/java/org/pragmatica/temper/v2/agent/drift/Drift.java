@@ -13,7 +13,9 @@ import org.pragmatica.temper.v2.agent.seam.HostTree;
 /// only. A read that cannot be made fails the whole read: the poll loop (WP5) turns that into `H=0`, never into a quiet guard.
 public sealed interface Drift {
     static Result<DriftReading> read(HostFiles files, HostTree tree, CommandRunner runner, DriftTerms terms) {
-        return ProcStatus.procStatus(files).flatMap(self -> withSelf(files, tree, runner, terms, self));
+        return ProcStatus.procStatus(files)
+                         .flatMap(self -> withSelf(files, tree, runner, terms, self))
+                         .mapError(Absence::required);
     }
 
     private static Result<DriftReading> withSelf(HostFiles files,
