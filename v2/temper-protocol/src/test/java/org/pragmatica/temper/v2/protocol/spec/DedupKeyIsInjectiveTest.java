@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -66,5 +67,19 @@ class DedupKeyIsInjectiveTest {
     @Test
     void aLengthRunThatReadsTwoWays_changesTheKey() {
         assertThat(key(List.of("0", "2002101012"))).isNotEqualTo(key(List.of("1020021010", "2")));
+    }
+
+    private static Result<Spec> exec(List<String> args) {
+        return Spec.spec("pragmaticalabs/temper", SHA, JobKind.EXEC, args, List.of(), List.of(), Option.none(), 1, false, List.of(), false, NetMode.HOST, Option.none());
+    }
+
+    /// The old key joined `args` with a space, so `[]` and `[""]` (or a token holding a space) read alike. `Spec` refuses a token
+    /// with whitespace and a token the argument table does not classify, which is why this is no live collision today; the
+    /// encoding does not rely on it. Either the spec with the empty token is refused or its key differs.
+    @Test
+    void anEmptyArgument_isRefusedOrHasItsOwnKey() {
+        var withEmpty = exec(List.of(""));
+
+        assertThat(withEmpty.isFailure() || !DedupKey.dedupKey(withEmpty.unwrap(), "v1").equals(DedupKey.dedupKey(exec(List.of()).unwrap(), "v1"))).isTrue();
     }
 }
