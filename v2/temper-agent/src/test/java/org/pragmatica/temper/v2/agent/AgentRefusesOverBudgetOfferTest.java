@@ -6,8 +6,10 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.book.AcceptRecord;
 import org.pragmatica.temper.v2.agent.book.Decision;
 import org.pragmatica.temper.v2.agent.book.Refusal;
+import org.pragmatica.temper.v2.protocol.poll.PollBody;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.BookFixture.GIB;
@@ -30,6 +32,18 @@ class AgentRefusesOverBudgetOfferTest {
         var offer = BookFixture.offer("t1", 8 * GIB);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.accepted(offer, 8 * GIB));
+    }
+
+    @Test
+    void theDecisionsCarryTheOffersIdAndSeqAndTheStatedBudget(@TempDir Path root) {
+        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
+        var id = FakeTickets.id("t1");
+        var accepted = (Decision.Accepted) admission.decide(BookFixture.offer("t1", 8 * GIB), Option.none()).unwrap();
+        var refused = (Decision.Refused) admission.decide(BookFixture.offer("t1", 9 * GIB), Option.none()).unwrap();
+
+        assertThat(accepted.record()).isEqualTo(AcceptRecord.acceptRecord(id, BookFixture.SEQ, 8 * GIB));
+        assertThat(accepted.listed()).isEqualTo(PollBody.Accepted.accepted(id, BookFixture.SEQ));
+        assertThat(refused.listed()).isEqualTo(PollBody.Refused.refused(id, "over-headroom"));
     }
 
     @Test
