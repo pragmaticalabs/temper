@@ -130,7 +130,7 @@ public record Grammar(String what,
     }
 
     /// One field of a record. A field with a name is kept in the table; one with no name is checked for its kind and its value is
-    /// never read (the rule of this record, for a record).
+    /// never read (the unlisted key's rule, for a record).
     public record Field(String name, Kind kind) {
         /// What a field holds.
         public enum Kind {
