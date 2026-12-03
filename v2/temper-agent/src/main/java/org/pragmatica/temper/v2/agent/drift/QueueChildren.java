@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostTree;
 
 
@@ -16,7 +17,7 @@ sealed interface QueueChildren {
     String SLICE_SUFFIX = ".slice";
 
     static Result<List<String>> foreign(HostTree tree, long uid) {
-        return tree.children("/sys/fs/cgroup/" + Cgroups.QUEUE)
+        return tree.children(HostPath.CGROUP_DIR.in(Cgroups.QUEUE))
                    .map(names -> notOurs(names, uid));
     }
 

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.drift.DriftAlarm;
 import org.pragmatica.temper.v2.agent.drift.DriftReading;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -63,7 +64,7 @@ class PartitionDriftUnitTest {
     void theManagerOutsideTheQueueSliceIsDrift(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file("/proc/" + DriftFixture.MANAGER_PID + "/cgroup", "0::/user.slice/user-1001.slice/user@1001.service\n");
+        fixture.host.file(HostPath.PROC_CGROUP.of(DriftFixture.MANAGER_PID), "0::/user.slice/user-1001.slice/user@1001.service\n");
         assertDrift(fixture.readOk());
     }
 
@@ -71,7 +72,7 @@ class PartitionDriftUnitTest {
     void minFreeKbytesChangedIsDrift(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file("/proc/sys/vm/min_free_kbytes", "67585\n");
+        fixture.host.file(HostPath.VM_MIN_FREE_KBYTES.path(), "67585\n");
         assertDrift(fixture.readOk());
     }
 
@@ -79,7 +80,7 @@ class PartitionDriftUnitTest {
     void watermarkScaleFactorChangedIsDrift(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file("/proc/sys/vm/watermark_scale_factor", "11\n");
+        fixture.host.file(HostPath.VM_WATERMARK_SCALE_FACTOR.path(), "11\n");
         assertDrift(fixture.readOk());
     }
 
@@ -152,7 +153,7 @@ class PartitionDriftUnitTest {
     void aCgroupWithoutAnOomGroupFileHoldsNoGroupKill(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file("/sys/fs/cgroup/system.slice/nomem.service/cgroup.procs", "77\n");
+        fixture.host.file(HostPath.CGROUP_EVENTS.in("system.slice/nomem.service"), "populated 1\n");
         assertThat(fixture.readOk().headroomZero()).isFalse();
     }
 

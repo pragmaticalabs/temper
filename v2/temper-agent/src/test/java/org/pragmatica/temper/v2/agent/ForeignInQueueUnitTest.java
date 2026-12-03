@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.drift.DriftAlarm;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -75,7 +76,7 @@ class ForeignInQueueUnitTest {
         var fixture = DriftFixture.clean(dir);
 
         fixture.cgroup("temper.slice/docker-abc123.scope", true, DriftFixture.MIB);
-        var foreign = dir.resolve("./sys/fs/cgroup/temper.slice/docker-abc123.scope").normalize();
+        var foreign = dir.resolve("." + HostPath.CGROUP_DIR.in("temper.slice/docker-abc123.scope")).normalize();
         var before = Files.readString(foreign.resolve("memory.current"));
 
         for (var poll = 0; poll < 3; poll++) {

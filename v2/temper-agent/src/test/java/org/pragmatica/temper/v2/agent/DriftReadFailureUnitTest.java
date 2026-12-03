@@ -5,6 +5,7 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -14,7 +15,7 @@ class DriftReadFailureUnitTest {
     void aMissingSliceCapFailsTheRead(@TempDir Path dir) throws Exception {
         var fixture = DriftFixture.clean(dir);
 
-        Files.delete(dir.resolve("./sys/fs/cgroup/system.slice/memory.max").normalize());
+        Files.delete(dir.resolve("." + HostPath.CGROUP_MEMORY_MAX.in("system.slice")).normalize());
         assertThat(fixture.read().isFailure()).isTrue();
     }
 
@@ -22,7 +23,7 @@ class DriftReadFailureUnitTest {
     void aMaxThatIsNotANumberFailsTheRead(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file("/sys/fs/cgroup/temper.slice/memory.max", "max\n");
+        fixture.host.file(HostPath.CGROUP_MEMORY_MAX.in("temper.slice"), "max\n");
         assertThat(fixture.read().isFailure()).isTrue();
     }
 
@@ -30,7 +31,7 @@ class DriftReadFailureUnitTest {
     void aMissingVmFileFailsTheRead(@TempDir Path dir) throws Exception {
         var fixture = DriftFixture.clean(dir);
 
-        Files.delete(dir.resolve("./proc/sys/vm/min_free_kbytes").normalize());
+        Files.delete(dir.resolve("." + HostPath.VM_MIN_FREE_KBYTES.path()).normalize());
         assertThat(fixture.read().isFailure()).isTrue();
     }
 
@@ -78,7 +79,7 @@ class DriftReadFailureUnitTest {
     void aStatusWithoutAGroupsLineFailsTheRead(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file("/proc/self/status", "Name:\tjava\nUid:\t1001\t1001\t1001\t1001\n");
+        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), "Name:\tjava\nUid:\t1001\t1001\t1001\t1001\n");
         assertThat(fixture.read().isFailure()).isTrue();
     }
 }

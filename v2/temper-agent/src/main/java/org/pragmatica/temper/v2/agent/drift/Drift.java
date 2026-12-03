@@ -5,6 +5,7 @@ import java.util.List;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostTree;
 
 
@@ -12,10 +13,10 @@ import org.pragmatica.temper.v2.agent.seam.HostTree;
 /// terms sets `H=0` and raises `partition-drift`; a child of `temper.slice` that is not the party's is counted and alarmed
 /// only. A read that cannot be made fails the whole read: the poll loop (WP5) turns that into `H=0`, never into a quiet guard.
 public sealed interface Drift {
-    String SELF = "/proc/self/status";
-
     static Result<DriftReading> read(HostFiles files, HostTree tree, CommandRunner runner, DriftTerms terms) {
-        return ProcStatus.procStatus(files, SELF).flatMap(self -> withSelf(files, tree, runner, terms, self));
+        return ProcStatus.procStatus(files,
+                                     HostPath.PROC_SELF_STATUS.path())
+                         .flatMap(self -> withSelf(files, tree, runner, terms, self));
     }
 
     private static Result<DriftReading> withSelf(HostFiles files,
