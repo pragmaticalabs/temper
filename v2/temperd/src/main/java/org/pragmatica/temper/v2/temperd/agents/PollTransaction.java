@@ -1,0 +1,205 @@
+package org.pragmatica.temper.v2.temperd.agents;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.stream.Stream;
+
+import org.pragmatica.aether.resource.db.SqlConnector;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Promise;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.controller.Fleet;
+import org.pragmatica.temper.v2.controller.Host;
+import org.pragmatica.temper.v2.controller.HostName;
+import org.pragmatica.temper.v2.controller.PollRound;
+import org.pragmatica.temper.v2.controller.PollRound.Answered;
+import org.pragmatica.temper.v2.controller.PollRound.Gone;
+import org.pragmatica.temper.v2.controller.ReadClock;
+import org.pragmatica.temper.v2.controller.Statement.Revocation;
+import org.pragmatica.temper.v2.controller.Ticket;
+import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
+import org.pragmatica.temper.v2.protocol.poll.PollBody;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.temperd.agents.Agents.PollReply;
+import org.pragmatica.temper.v2.temperd.agents.Agents.PollRequest;
+
+
+/// One `POST /agent/v1/poll` in ONE transaction, in the lock order every writer of these tables keeps: the `hosts` rows
+/// `FOR UPDATE` (in name order), then the `tickets` rows the poll reads `FOR UPDATE` (in id order). Two polls therefore never
+/// interleave their CAS on one offer: the second reads the row the first committed. The rules are `PollRound`'s; this class reads
+/// the rows, calls it, and writes what it changed: the host, the changed tickets, the audit line of every revocation.
+/// MARKED GUESSES: a host with no row is inserted `NEW` with `H_nominal` = its reported `H` (the Fleet slice may pre-create it);
+/// the controller's start is the load time of this class; a revocation is audited on every poll that states it.
+sealed interface PollTransaction {
+    Instant STARTED = Instant.now();
+
+    String ROWS_WHERE = " WHERE id = ANY (string_to_array(?, ',')) OR state IN ('WAITING', 'OFFERED')"
+                      + " OR (state = 'RUNNING' AND state_detail->>'host' = ?) ORDER BY id FOR UPDATE";
+
+    String AUDIT = "UPDATE tickets SET audit = audit || ? WHERE id = ?";
+
+    /// The poll as read: who, what, and the clock of this poll.
+    record Parsed(HostName host, PollBody poll, ReadClock clock) {
+        static Parsed parsed(HostName host, PollBody poll, ReadClock clock) {
+            return new Parsed(host, poll, clock);
+        }
+    }
+
+    /// The rows the transaction holds locked.
+    record Locked(Parsed parsed, List<HostRows> hosts, List<Ticket> rows) {
+        static Locked locked(Parsed parsed, List<HostRows> hosts, List<Ticket> rows) {
+            return new Locked(parsed, hosts, rows);
+        }
+
+        Fleet fleet() {
+            return Fleet.fleet(hosts.stream().map(HostRows::host).toList());
+        }
+
+        Host host() {
+            return fleet().host(parsed.host())
+                        .or(Host.newHost(parsed.host(),
+                                         parsed.poll().h()));
+        }
+
+        long answerSeq() {
+            return Option.from(hosts.stream().filter(row -> row.host()
+                                                               .name()
+                                                               .equals(parsed.host())).findFirst())
+                         .map(HostRows::answerSeq)
+                         .or(0L);
+        }
+    }
+
+    /// The parameters of every statement the poll writes.
+    record Writes(Object[] host, List<Object[]> tickets, List<Object[]> audit) {
+        static Writes writes(Object[] host, List<Object[]> tickets, List<Object[]> audit) {
+            return new Writes(host, tickets, audit);
+        }
+    }
+
+    static Promise<PollReply> poll(SqlConnector connector, PollRequest request) {
+        return parsed(request).fold(cause -> Promise.success(PollReply.badRequest(cause.message())),
+                                    parsed -> connector.transactional(tx -> round(tx, parsed)));
+    }
+
+    private static Result<Parsed> parsed(PollRequest request) {
+        return Result.all(HostName.hostName(request.host()),
+                          Wire.MAPPER.readString(request.body(),
+                                                 PollBody.class),
+                          clock())
+                     .map(Parsed::parsed);
+    }
+
+    private static Result<ReadClock> clock() {
+        return Result.all(UtcInstant.utcInstant(STARTED),
+                          UtcInstant.utcInstant(Instant.now()))
+                     .map(ReadClock::readClock);
+    }
+
+    private static Promise<PollReply> round(SqlConnector tx, Parsed parsed) {
+        return tx.update(HostRows.INSERT,
+                         parsed.host().text(),
+                         parsed.poll().h())
+                 .flatMap(_ -> tx.queryList(HostRows.SELECT + " ORDER BY name FOR UPDATE", HostRows::hostRows))
+                 .flatMap(hosts -> lockRows(tx, parsed, hosts))
+                 .flatMap(locked -> answered(tx, locked));
+    }
+
+    private static Promise<Locked> lockRows(SqlConnector tx, Parsed parsed, List<HostRows> hosts) {
+        return tx.queryList(TicketRows.SELECT + ROWS_WHERE,
+                            TicketRows::ticket,
+                            reportedIds(parsed.poll()),
+                            parsed.host().text())
+                 .map(rows -> Locked.locked(parsed, hosts, rows));
+    }
+
+    private static String reportedIds(PollBody poll) {
+        return Stream.of(poll.accepted().stream().map(PollBody.Accepted::id),
+                         poll.held().stream(),
+                         poll.refused().stream().map(PollBody.Refused::id),
+                         poll.unknown().stream())
+                     .flatMap(ids -> ids)
+                     .map(TicketId::value)
+                     .reduce((left, right) -> left + "," + right)
+                     .orElse("");
+    }
+
+    private static Promise<PollReply> answered(SqlConnector tx, Locked locked) {
+        return switch (PollRound.round(locked.host(),
+                                       locked.parsed().poll(),
+                                       locked.rows(),
+                                       locked.fleet(),
+                                       locked.parsed().clock())) {
+            case Gone _ -> Promise.success(PollReply.gone());
+            case Answered answered -> stored(tx, locked, answered);
+        };
+    }
+
+    private static Promise<PollReply> stored(SqlConnector tx, Locked locked, Answered answered) {
+        return writes(locked, answered).async()
+                     .flatMap(writes -> write(tx, writes))
+                     .flatMap(_ -> reply(locked, answered));
+    }
+
+    private static Result<Writes> writes(Locked locked, Answered answered) {
+        return Result.all(HostRows.update(answered.host(),
+                                          locked.answerSeq() + 1),
+                          TicketRows.updates(answered.changed()),
+                          Result.success(audit(locked, answered)))
+                     .map(Writes::writes);
+    }
+
+    private static Promise<int[]> write(SqlConnector tx, Writes writes) {
+        return tx.update(HostRows.UPDATE,
+                         writes.host())
+                 .flatMap(_ -> tx.batch(TicketRows.UPDATE,
+                                        writes.tickets()))
+                 .flatMap(_ -> tx.batch(AUDIT,
+                                        writes.audit()));
+    }
+
+    private static List<Object[]> audit(Locked locked, Answered answered) {
+        return answered.statement()
+                       .audit()
+                       .stream()
+                       .map(revocation -> auditRow(locked, revocation))
+                       .toList();
+    }
+
+    private static Object[] auditRow(Locked locked, Revocation revocation) {
+        return new Object[]{"revoked from " + locked.parsed()
+                                                    .host()
+                                                    .text()
+                           + " at " + locked.parsed()
+                                            .clock()
+                                            .now()
+                                            .text()
+                           + ": " + revocation.rowState()
+                           + "\n", revocation.id()
+                                             .value()};
+    }
+
+    private static Promise<PollReply> reply(Locked locked, Answered answered) {
+        return Wire.MAPPER.writeAsString(answer(locked, answered))
+                          .map(PollReply::ok)
+                          .async();
+    }
+
+    /// `acks`, `H_ctl_override`, `desired_agent` and `alarms` are not this lane's (the records upload, the admin and the alarm
+    /// slices): empty.
+    private static AnswerBody answer(Locked locked, Answered answered) {
+        return new AnswerBody(locked.answerSeq() + 1,
+                              answered.issued(),
+                              answered.admission().offers(),
+                              answered.statement().running(),
+                              answered.statement().revoked(),
+                              answered.statement().cancels(),
+                              List.of(),
+                              Option.none(),
+                              Option.none(),
+                              List.of());
+    }
+
+    record unused() implements PollTransaction {}
+}
