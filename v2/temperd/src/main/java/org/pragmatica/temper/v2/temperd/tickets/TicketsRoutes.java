@@ -31,6 +31,7 @@ import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitAnswer;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitCommand;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.TicketQuery;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.TicketServed;
+import org.pragmatica.temper.v2.temperd.tickets.TicketsError.MethodNotAllowed;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchTicket;
 
 
@@ -69,7 +70,8 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
         return SliceRouter.sliceRouter(RouteSource.routeSource(submitRoute(slice),
                                                                ticketRoute(slice),
                                                                listRoute(slice),
-                                                               cancelRoute(slice)),
+                                                               cancelRoute(slice),
+                                                               refusedRoute()),
                                        errors(),
                                        ProtocolJson.mapper(),
                                        mountMode);
@@ -119,6 +121,21 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
                     .to((raw, _) -> cancelling(slice, raw))
                     .withSecurity(SecurityPolicy.roleRequired(SUBMIT_ROLE))
                     .asJson();
+    }
+
+    /// The router reads `POST /api/v1/tickets/<id>` as the submit route (it matches the base `/api/v1/tickets/` whatever follows);
+    /// this route of the same base and the arity of one answers it `405`, so a request to rewrite a ticket is refused, not served.
+    private static Route<TicketServed> refusedRoute() {
+        return Route.<TicketServed> post("/api/v1/tickets/")
+                    .withPath(PathParameter.aString())
+                    .to(TicketsRoutes::refused)
+                    .withSecurity(SecurityPolicy.roleRequired(SUBMIT_ROLE))
+                    .asJson();
+    }
+
+    private static Promise<TicketServed> refused(String raw) {
+        return MethodNotAllowed.methodNotAllowed(raw)
+                               .promise();
     }
 
     private static Promise<SubmitAnswer> submitting(Tickets slice, RequestContext request) {

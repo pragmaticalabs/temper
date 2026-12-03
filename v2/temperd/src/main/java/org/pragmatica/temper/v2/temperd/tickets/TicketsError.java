@@ -25,6 +25,21 @@ public sealed interface TicketsError extends HttpError {
         }
     }
 
+    /// The 405 of a POST on a ticket path that is not the cancel route: no route of the slice rewrites or re-submits a ticket there.
+    record MethodNotAllowed(String path, String message) implements TicketsError {
+        static final Fn1<MethodNotAllowed, String> FACTORY = Causes.forOneValue("POST %s is not a route: a ticket is cancelled by POST .../cancel, submitted by POST /api/v1/tickets",
+                                                                                MethodNotAllowed::new);
+
+        public static MethodNotAllowed methodNotAllowed(String path) {
+            return FACTORY.apply(path);
+        }
+
+        @Override
+        public HttpStatus status() {
+            return HttpStatus.METHOD_NOT_ALLOWED;
+        }
+    }
+
     /// The 400 of a request part that is not what the route reads (a lane, a state, a host name, a time, a version).
     record BadRequest(String field, String reason, String message) implements TicketsError {
         static final Fn2<BadRequest, String, String> FACTORY = Causes.forTwoValues("Bad %s: %s", BadRequest::new);
