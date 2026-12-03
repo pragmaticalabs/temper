@@ -34,10 +34,11 @@ sealed interface UnitReads {
     }
 
     private static Result<List<String>> managerPath(HostFiles files, long managerPid) {
-        return HostText.read(files, HostPath.PROC_CGROUP, managerPid)
-                       .flatMap(HostTable::text)
-                       .map(path -> Differences.unless(path.startsWith(QUEUE_PREFIX),
-                                                       "the user manager is in " + path + ", not under temper.slice"));
+        return Manager.alive(managerPid,
+                             HostText.read(files, HostPath.PROC_CGROUP, managerPid))
+                      .flatMap(HostTable::text)
+                      .map(path -> Differences.unless(path.startsWith(QUEUE_PREFIX),
+                                                      "the user manager is in " + path + ", not under temper.slice"));
     }
 
     record unused() implements UnitReads {}
