@@ -1,9 +1,11 @@
 package org.pragmatica.temper.v2.agent;
 
-import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.v2.agent.window.EventCounts;
 
+import org.junit.jupiter.api.Test;
+
 import static org.assertj.core.api.Assertions.assertThat;
+
 
 /// `memory.events` read by name: `oom` and `oom_kill`, any other key ignored, a missing key a failure (never zero).
 class EventCountsTest {
@@ -27,7 +29,16 @@ class EventCountsTest {
     }
 
     @Test
+    void aTextCutShortIsUnreadableAndNamesTheFile() {
+        var cut = EventCounts.eventCounts("oom 3\noom_kill 2");
+
+        assertThat(cut.isFailure()).isTrue();
+        assertThat(cut.fold(cause -> cause.message(), value -> "success")).startsWith("Cannot read memory.events");
+    }
+
+    @Test
     void plusAddsBothCounters() {
-        assertThat(EventCounts.eventCounts(1, 2).plus(EventCounts.eventCounts(3, 4))).isEqualTo(EventCounts.eventCounts(4, 6));
+        assertThat(EventCounts.eventCounts(1, 2).plus(EventCounts.eventCounts(3, 4))).isEqualTo(EventCounts.eventCounts(4,
+                                                                                                                        6));
     }
 }

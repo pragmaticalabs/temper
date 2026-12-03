@@ -4,7 +4,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
@@ -13,7 +12,10 @@ import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 
+import org.junit.jupiter.api.Test;
+
 import static org.assertj.core.api.Assertions.assertThat;
+
 
 /// H-host group (WP12c), compile only until c10: reads every path of the `HostPath` table on the machine it runs on, through
 /// the production adapter rooted at `/`. A path that cannot be read, or is absent where the design requires it, fails. Named
@@ -35,6 +37,7 @@ class PathTableHostIT {
                 problems.addAll(problem(files, entry, path, !entry.zfsOnly() || zfs));
             }
         }
+
         assertThat(problems).isEmpty();
     }
 
@@ -43,13 +46,15 @@ class PathTableHostIT {
     void theCgroupRootListsOnThisHost() {
         var listed = HostDirectories.rootedDirectories(Path.of("/")).subdirectories(HostPath.cgroupRoot());
 
-        assertThat(listed.fold(cause -> List.of(cause.message()), names -> names)).isNotEmpty();
-        assertThat(listed.isSuccess()).isTrue();
+        assertThat(listed.isSuccess()).as(listed.fold(cause -> cause.message(), names -> "listed")).isTrue();
+        assertThat(listed.unwrap()).isNotEmpty();
     }
 
     private static List<String> paths(HostPath entry) {
         return entry.perCgroup()
-               ? cgroups(entry).stream().map(cgroup -> entry.in(cgroup).unwrap()).toList()
+               ? cgroups(entry).stream()
+                         .map(cgroup -> entry.in(cgroup).unwrap())
+                         .toList()
                : List.of(entry.path());
     }
 
@@ -62,7 +67,9 @@ class PathTableHostIT {
     }
 
     private static boolean present(HostFiles files, String path) {
-        return files.find(path).fold(_ -> false, text -> text.isPresent());
+        return files.find(path)
+                    .fold(_ -> false,
+                          text -> text.isPresent());
     }
 
     private static List<String> problem(HostFiles files, HostPath entry, String path, boolean required) {
