@@ -190,21 +190,22 @@ public record Grammar(String what,
                                                    List.of(Shape.ROW),
                                                    List.of("size"));
 
-    /// `/proc/vmstat`: `key count` on every line, hundreds of keys that differ between kernels, so none is named; `oom_kill`
-    /// (the kernel's own OOM kill counter) is the one the window reads, and required.
+    /// `/proc/vmstat`: `key count` on every line, hundreds of keys that differ between kernels, so only `oom_kill`
+    /// (the kernel's own OOM kill counter), the one the window reads, is named and required; every other line is an unlisted key
+    /// (its value is never read).
     public static final Grammar VMSTAT = grammar("vmstat",
                                                  "",
                                                  List.of(),
-                                                 Map.of(),
+                                                 counts("oom_kill"),
                                                  List.of(Shape.COUNT),
                                                  List.of("oom_kill"));
 
     /// A cgroup's `memory.events`: `key count` (`low high max oom oom_kill`, and `oom_group_kill` on newer kernels); the two
-    /// counters the window reads are required.
+    /// counters the window reads are named and required; every other key is unlisted (its value is never read).
     public static final Grammar MEMORY_EVENTS = grammar("memory.events",
                                                         "",
                                                         List.of(),
-                                                        Map.of(),
+                                                        counts("oom_kill", "oom"),
                                                         List.of(Shape.COUNT),
                                                         List.of("oom_kill", "oom"));
 
@@ -212,7 +213,7 @@ public record Grammar(String what,
     public static final Grammar MEMORY_EVENTS_LOCAL = grammar("memory.events.local",
                                                               "",
                                                               List.of(),
-                                                              Map.of(),
+                                                              counts("oom_kill", "oom"),
                                                               List.of(Shape.COUNT),
                                                               List.of("oom_kill", "oom"));
 }
