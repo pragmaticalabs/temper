@@ -6,13 +6,20 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.memory.Headroom;
+import org.pragmatica.temper.v2.agent.memory.MemInfo;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 
+import static org.pragmatica.lang.Result.success;
 
-/// AD3: the agent is the authority on admission to its own host.
+
+/// AD3: the agent is the authority on admission to its own host. It reads `H`, the book and `MemTotal` at each decision and applies
+/// `AdmissionRule`. `agentCgroup` is the agent unit's cgroup (D711) and `agentTerm` is `A`, a term and not a host reading.
 public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, String agentCgroup, long agentTerm) {
+    private static final String MEM_TOTAL = "MemTotal";
+
     private static final Cause NEGATIVE_TERM = Causes.cause("The agent term A is a byte count and cannot be negative");
 
     public Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, String agentCgroup, long agentTerm) {
@@ -35,11 +42,38 @@ public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, S
                                                                                                          term));
     }
 
+    /// D761-762: `H = Q - A - pinned_residue` and the book, read now. `free = H - book` is what a poll reports.
     public Result<Standing> standing() {
-        return NEGATIVE_TERM.result();
+        return JobBook.jobBook(tickets).flatMap(this::standingOf);
     }
 
+    /// AD3: accepts or refuses one offer. A refusal is a `Decision`; a failure means an input could not be read, and the caller
+    /// accepts nothing (C-S2-HOSTREAD). An offer whose Spec has no run deadline is refused before any input is read
+    /// (C-S11-DEADLINE: every unit starts bounded).
     public Result<Decision> decide(Offer offer, Option<Long> hCtlOverride) {
-        return NEGATIVE_TERM.result();
+        return offer.spec()
+                    .runDeadlineSeconds()
+                    .isEmpty()
+               ? success(Decision.refused(offer, Refusal.NO_RUN_DEADLINE))
+               : Result.all(memTotal(), standing()).map((total, standing) -> AdmissionRule.decide(offer,
+                                                                                                  hCtlOverride,
+                                                                                                  total,
+                                                                                                  standing));
+    }
+
+    private Result<Standing> standingOf(JobBook book) {
+        return Result.all(cgroups.memoryMax(Cgroups.QUEUE),
+                          cgroups.residue(Cgroups.QUEUE,
+                                          agentCgroup,
+                                          book.jobCgroups()))
+                     .map((queue, residue) -> Standing.standing(Headroom.h(queue, agentTerm, residue),
+                                                                residue,
+                                                                book.sum()));
+    }
+
+    private Result<Long> memTotal() {
+        return files.read(BookPaths.MEMINFO)
+                    .flatMap(MemInfo::memInfo)
+                    .flatMap(info -> info.field(MEM_TOTAL));
     }
 }
