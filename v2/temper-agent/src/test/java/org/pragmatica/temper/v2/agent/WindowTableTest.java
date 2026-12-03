@@ -126,7 +126,7 @@ class WindowTableTest {
 
     @Test
     void conservativeEdgeOwnOverrunBesideAStandingKillReadsStandingOom() {
-        var counters = DeltaFixture.quiet().own(1, 1).dep(1).root("temper.slice", 1, 1).vmstat(2);
+        var counters = DeltaFixture.quiet().own(1, 1).dep(1).root("temper.slice", 1, 1).root("user.slice", 1, 1).vmstat(2);
 
         assertThat(of(counters, OOM)).isEqualTo(WindowKills.STANDING_OOM);
     }
