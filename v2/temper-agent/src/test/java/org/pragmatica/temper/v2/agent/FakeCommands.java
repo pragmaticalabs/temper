@@ -2,10 +2,9 @@ package org.pragmatica.temper.v2.agent;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
+import java.util.function.Supplier;
 
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
@@ -16,19 +15,39 @@ import org.pragmatica.temper.v2.agent.seam.HostError;
 /// is a loud failure, never a quiet empty answer. Every call is recorded, in order.
 final class FakeCommands implements CommandRunner {
     private final Map<String, CommandOutput> scripted = new HashMap<>();
-    private final Set<String> absent = new HashSet<>();
+    private final Map<String, String> notStarted = new HashMap<>();
+    private final Map<String, Supplier<Result<CommandOutput>>> delegated = new HashMap<>();
     private final List<String> calls = new ArrayList<>();
 
     FakeCommands on(String line, int exit, String output) {
         scripted.put(line, CommandOutput.commandOutput(exit, output));
-        absent.remove(line);
+        notStarted.remove(line);
+        delegated.remove(line);
         return this;
     }
 
-    /// The program cannot be started (it is not installed).
+    /// The program is not installed: the start fails as the JDK spells ENOENT (`error=2`), which is the one failure that reads as absent.
     FakeCommands absent(String line) {
-        absent.add(line);
+        return notStarted(line, "error=2, No such file or directory");
+    }
+
+    /// The program is there but cannot be started (no permission to run it): the JDK's `error=13`, which is never "absent".
+    FakeCommands unreadable(String line) {
+        return notStarted(line, "error=13, Permission denied");
+    }
+
+    /// The line is answered by the real runner started with another argument vector (a script of the test's own).
+    FakeCommands via(String line, CommandRunner real, List<String> argv) {
+        delegated.put(line, () -> real.run(argv));
         scripted.remove(line);
+        notStarted.remove(line);
+        return this;
+    }
+
+    private FakeCommands notStarted(String line, String errno) {
+        notStarted.put(line, "Cannot run program \"" + line + "\": " + errno);
+        scripted.remove(line);
+        delegated.remove(line);
         return this;
     }
 
@@ -41,8 +60,11 @@ final class FakeCommands implements CommandRunner {
         var line = String.join(" ", argv);
 
         calls.add(line);
-        if (absent.contains(line)) {
-            return HostError.NotRun.notRun(line, "No such file or directory").result();
+        if (delegated.containsKey(line)) {
+            return delegated.get(line).get();
+        }
+        if (notStarted.containsKey(line)) {
+            return HostError.NotRun.notRun(line, notStarted.get(line)).result();
         }
         var answer = scripted.get(line);
 
