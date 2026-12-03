@@ -1,0 +1,77 @@
+package org.pragmatica.temper.v2.agent.adapter;
+
+import java.util.List;
+
+import org.pragmatica.json.JsonMapper;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.book.AcceptRecord;
+import org.pragmatica.temper.v2.agent.book.BookPaths;
+import org.pragmatica.temper.v2.agent.book.GrantBudget;
+import org.pragmatica.temper.v2.agent.book.TicketFiles;
+import org.pragmatica.temper.v2.agent.book.TicketStore;
+import org.pragmatica.temper.v2.protocol.check.Components;
+import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+
+import static org.pragmatica.lang.Result.success;
+
+
+/// The job book's JSON boundary: `accept.json` and `grant.json` read from the text a `TicketFiles` returns, and `accept.json`
+/// written as text. A text that is not a record is a failure, never an absent file.
+public sealed interface BookStores {
+    JsonMapper MAPPER = ProtocolJson.mapper();
+
+    static TicketStore jsonStore(TicketFiles files) {
+        return new JsonTickets(files);
+    }
+
+    /// The text of `accept.json` (WP5 writes the file).
+    static Result<String> acceptText(AcceptRecord record) {
+        return MAPPER.writeAsString(record);
+    }
+
+    /// The reading `acceptText` inverts.
+    static Result<AcceptRecord> acceptRecord(String text) {
+        return MAPPER.readString(text, AcceptRecord.class);
+    }
+
+    /// The budget of a `grant.json`; the other fields are ignored.
+    static Result<GrantBudget> grantBudget(String text) {
+        return MAPPER.readString(text, GrantBudget.class);
+    }
+
+    record JsonTickets(TicketFiles files) implements BookStores, TicketStore {
+        public JsonTickets(TicketFiles files) {
+            this.files = files;
+            Components.nonNull(this);
+        }
+
+        @Override
+        public Result<List<TicketId>> tickets() {
+            return files.tickets();
+        }
+
+        @Override
+        public Result<Boolean> sealed(TicketId id) {
+            return files.find(id, BookPaths.SEALED)
+                        .map(Option::isPresent);
+        }
+
+        @Override
+        public Result<Option<AcceptRecord>> accept(TicketId id) {
+            return files.find(id, BookPaths.ACCEPT)
+                        .flatMap(text -> text.fold(() -> success(Option.<AcceptRecord> none()),
+                                                   body -> acceptRecord(body).map(Option::some)));
+        }
+
+        @Override
+        public Result<Option<GrantBudget>> grant(TicketId id) {
+            return files.find(id, BookPaths.GRANT)
+                        .flatMap(text -> text.fold(() -> success(Option.<GrantBudget> none()),
+                                                   body -> grantBudget(body).map(Option::some)));
+        }
+    }
+
+    record unused() implements BookStores {}
+}
