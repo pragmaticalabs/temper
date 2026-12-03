@@ -50,7 +50,7 @@ class ProtocolWireRoundTripTest {
     private static final TicketId ID = TicketId.ticketId("t1").unwrap();
 
     /// Top-level types that never cross the wire, with the reason. Nested types follow their top-level owner.
-    private static final Map<String, String> NOT_WIRE = Map.ofEntries(Map.entry("SpecError", "a refusal's in-process cause; the wire carries RefusalReason"),
+    static final Map<String, String> NOT_WIRE = Map.ofEntries(Map.entry("SpecError", "a refusal's in-process cause; the wire carries RefusalReason"),
                                                                       Map.entry("NoRuleMatches", "an in-process failure of the verdict rules"),
                                                                       Map.entry("DedupKey", "an in-process map key (VR8)"),
                                                                       Map.entry("Selection", "an in-process rendering of Spec's selection"),
@@ -69,7 +69,7 @@ class ProtocolWireRoundTripTest {
         return Spec.parse(Raw.mutate(List.of("m1", "m2")), 64 * Raw.GIB).unwrap();
     }
 
-    private static Map<Class<?>, List<Object>> samples() {
+    static Map<Class<?>, List<Object>> samples() {
         var samples = new LinkedHashMap<Class<?>, List<Object>>();
         var at = Rec.T;
         samples.put(Spec.class, List.of(spec(), mutateSpec()));
@@ -158,14 +158,14 @@ class ProtocolWireRoundTripTest {
         return cut < 0 ? name : name.substring(0, cut);
     }
 
-    private static boolean isWireValue(Class<?> type) {
+    static boolean isWireValue(Class<?> type) {
         var simple = type.getName().substring(type.getName().lastIndexOf('.') + 1);
         // MutateStatus is derived from the rows by `completeness`, never written or read.
         return !type.isInterface() && !type.isEnum() && !NOT_WIRE.containsKey(top(type)) && !simple.contains("$MutateStatus");
     }
 
     /// The type a field of that type is read as: a sealed variant is read as its sealed parent.
-    private static Class<?> declared(Class<?> type) {
+    static Class<?> declared(Class<?> type) {
         var owner = type.getEnclosingClass();
         return owner != null && owner.isSealed() ? owner : type;
     }

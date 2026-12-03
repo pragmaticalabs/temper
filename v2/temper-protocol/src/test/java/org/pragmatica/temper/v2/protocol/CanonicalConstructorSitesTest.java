@@ -1,0 +1,91 @@
+package org.pragmatica.temper.v2.protocol;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Round 2, item 3 (L4): a canonical constructor refuses by exception, so no main-code path may call one except the factory of
+/// the type itself (the JSON read goes through reflection, and has no source site). The scan reads the main sources and fails on
+/// every `new <ProtocolRecord>(` and `<ProtocolRecord>::new` outside the source file that owns the record. The record names come
+/// from the package (`ProtocolTypes`), never from a list.
+class CanonicalConstructorSitesTest {
+    private static final Path MAIN = Path.of("src/main/java");
+    private static final Pattern SITE = Pattern.compile("\\bnew\\s+([A-Za-z_][\\w.]*)\\s*[(<]|\\b([A-Za-z_][\\w.]*)::new\\b");
+    private static final Pattern COMMENT_OR_STRING = Pattern.compile("/\\*.*?\\*/|//[^\\n]*|\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])'", Pattern.DOTALL);
+
+    /// A protocol record: its simple name, the names it is nested in (outermost first), and the file stem that owns it.
+    private record Owned(String simple, List<String> enclosing, String file) {}
+
+    private static List<Owned> records() {
+        var owned = new ArrayList<Owned>();
+        for (var type : ProtocolTypes.all()) {
+            if (type.isRecord()) {
+                var enclosing = new ArrayList<String>();
+                for (var outer = type.getEnclosingClass(); outer != null; outer = outer.getEnclosingClass()) {
+                    enclosing.add(0, outer.getSimpleName());
+                }
+                owned.add(new Owned(type.getSimpleName(), enclosing, enclosing.isEmpty() ? type.getSimpleName() : enclosing.get(0)));
+            }
+        }
+        return owned;
+    }
+
+    /// The sites in one source file (its text and the stem of its name) that construct a protocol record owned by another file.
+    static List<String> foreignSites(String stem, String source, List<Owned> records) {
+        var code = COMMENT_OR_STRING.matcher(source).replaceAll(" ");
+        var found = new ArrayList<String>();
+        var matcher = SITE.matcher(code);
+        while (matcher.find()) {
+            var name = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+            var parts = List.of(name.split("\\."));
+            var simple = parts.get(parts.size() - 1);
+            var candidates = records.stream()
+                                    .filter(owned -> owned.simple().equals(simple))
+                                    .filter(owned -> parts.size() < 2 || owned.enclosing().contains(parts.get(parts.size() - 2)))
+                                    .toList();
+            if (!candidates.isEmpty() && candidates.stream().noneMatch(owned -> owned.file().equals(stem))) {
+                found.add(stem + ": " + matcher.group());
+            }
+        }
+        return found;
+    }
+
+    @Test
+    void noMainCodeConstructsAProtocolRecord_outsideItsOwnFile() throws IOException {
+        var records = records();
+        // control: the enumeration and the sources were found (a scan over nothing is green)
+        assertThat(records).extracting(Owned::simple).contains("TicketRecord", "Spec", "Exited", "Passed");
+        var violations = new ArrayList<String>();
+        var scanned = 0;
+        try (Stream<Path> files = Files.walk(MAIN)) {
+            for (var file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
+                var name = file.getFileName().toString();
+                violations.addAll(foreignSites(name.substring(0, name.length() - ".java".length()), Files.readString(file), records));
+                scanned++;
+            }
+        }
+        assertThat(scanned).isGreaterThan(30);
+        assertThat(violations).as("canonical-constructor sites outside the owning type").isEmpty();
+    }
+
+    /// The instrument can go red: a foreign site, in either spelling, is found; the owner's own site, a comment and a string are not.
+    @Test
+    void theScan_findsAForeignSite_andOnlyThat() {
+        var records = records();
+        var foreign = "class Other { Object a() { return new StoredVerdict(null, 0); } Object b() { return Exit.Exited::new; } Object c() { return new Exit.Oom(); } }";
+        var own = "class StoredVerdict { Object a() { return new StoredVerdict(null, 0); } }";
+        var quiet = "class Other { /* new TicketRecord(1) */ // new Spec(2)\n String s = \"new Counts(3)\"; Object o = new java.util.ArrayList<String>(); }";
+
+        assertThat(foreignSites("Other", foreign, records)).hasSize(3);
+        assertThat(foreignSites("StoredVerdict", own, records)).isEmpty();
+        assertThat(foreignSites("Other", quiet, records)).isEmpty();
+    }
+}
