@@ -33,7 +33,7 @@ class EventCountsTest {
         var cut = EventCounts.eventCounts("oom 3\noom_kill 2");
 
         assertThat(cut.isFailure()).isTrue();
-        assertThat(cut.fold(cause -> cause.message(), value -> "success")).startsWith("Cannot read memory.events");
+        assertThat(DeniedHost.message(cut)).startsWith("Cannot read memory.events");
     }
 
     @Test
