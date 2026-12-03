@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.temperd.agents;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -20,9 +19,9 @@ import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
-import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollRequest;
+import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.HostRows.Stored;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
@@ -33,10 +32,8 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 /// interleave their CAS on one offer: the second reads the row the first committed. The rules are `PollRound`'s; this class reads
 /// the rows, calls it, and writes what it changed: the host, the changed tickets, the audit line of every revocation.
 /// MARKED GUESSES: a host with no row is inserted `NEW` with `H_nominal` = its reported `H` (the Fleet slice may pre-create it);
-/// the controller's start is the load time of this class; a revocation is audited on every poll that states it.
+/// the controller's start is `ControllerClock`'s (the process start); a revocation is audited on every poll that states it.
 sealed interface PollTransaction {
-    Instant STARTED = Instant.now();
-
     String ROWS_WHERE = " WHERE id = ANY (string_to_array(?, ',')) OR state IN ('WAITING', 'OFFERED')"
                       + " OR (state = 'RUNNING' AND state_detail->>'host' = ?) ORDER BY id FOR UPDATE";
 
@@ -88,14 +85,8 @@ sealed interface PollTransaction {
         return Result.all(HostName.hostName(request.host()),
                           Wire.MAPPER.readString(request.body(),
                                                  PollBody.class),
-                          clock())
+                          ControllerClock.read())
                      .map(Parsed::parsed);
-    }
-
-    private static Result<ReadClock> clock() {
-        return Result.all(UtcInstant.utcInstant(STARTED),
-                          UtcInstant.utcInstant(Instant.now()))
-                     .map(ReadClock::readClock);
     }
 
     private static Promise<PollReply> round(SqlConnector tx, Parsed parsed) {
