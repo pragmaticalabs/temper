@@ -189,4 +189,35 @@ public record Grammar(String what,
                                                    Map.of("size", Shape.ROW),
                                                    List.of(Shape.ROW),
                                                    List.of("size"));
+
+    /// `/proc/<pid>/status` (and `/proc/self/status`): `Key:\tvalue...`. `Uid:` is required with its four ids (real, effective, saved,
+    /// filesystem; the agent reads the first) and `Groups:` with 0..n group ids (an empty `Groups:` is no group). Every other key
+    /// (`Name:`, `State:`, `Cpus_allowed_list:` which holds `0-3,5`, which is not a number) is any `Key:` line, and its value is
+    /// never read: `Cpus_allowed_list` stays unlisted until something reads it (C-S2-PARSE-3).
+    public static final Grammar PROC_STATUS = grammar("status",
+                                                      ":",
+                                                      List.of(),
+                                                      Map.of("Uid",
+                                                             Shape.shape(true, 5, 1, Unit.NONE),
+                                                             "Groups",
+                                                             Shape.VARIADIC),
+                                                      List.of(Shape.VARIADIC),
+                                                      List.of("Uid", "Groups"));
+
+    public static final Grammar MIN_FREE_KBYTES = grammar("min_free_kbytes");
+    public static final Grammar WATERMARK_SCALE_FACTOR = grammar("watermark_scale_factor");
+    public static final Grammar OOM_GROUP = grammar("memory.oom.group");
+
+    /// A cgroup's `cgroup.events`: `key figure`; `populated` is required (the flag the root-children check reads), any other key
+    /// (`frozen`, a later kernel's) is a count line whose figure is never read.
+    public static final Grammar CGROUP_EVENTS = grammar("cgroup.events",
+                                                        "",
+                                                        List.of(),
+                                                        counts("populated"),
+                                                        List.of(Shape.COUNT),
+                                                        List.of("populated"));
+
+    /// The grammar of an entry that is not read as text (a directory the agent lists, a program it runs): it names no key and has
+    /// no generic form, so any line of text read against it is malformed.
+    public static final Grammar NO_TEXT = grammar("no text", "", List.of(), Map.of(), List.of(), List.of());
 }

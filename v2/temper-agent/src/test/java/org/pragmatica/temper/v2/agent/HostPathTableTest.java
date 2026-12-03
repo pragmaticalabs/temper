@@ -59,6 +59,29 @@ class HostPathTableTest {
         assertThat(HostPath.values()).filteredOn(HostPath::perCgroup)
                                      .containsExactly(HostPath.CGROUP_MEMORY_CURRENT,
                                                       HostPath.CGROUP_MEMORY_STAT,
-                                                      HostPath.CGROUP_MEMORY_MAX);
+                                                      HostPath.CGROUP_MEMORY_MAX,
+                                                      HostPath.CGROUP_EVENTS,
+                                                      HostPath.CGROUP_OOM_GROUP,
+                                                      HostPath.CGROUP_DIR);
+    }
+
+    /// The entries the drift guard (WP6) reads, pinned as the kernel spells them.
+    @Test
+    void theDriftEntriesAreTheKernelsOwn() {
+        assertThat(HostPath.PROC_SELF_STATUS.path()).isEqualTo("/proc/self/status");
+        assertThat(HostPath.PROC_STATUS.of(4242)).isEqualTo("/proc/4242/status");
+        assertThat(HostPath.PROC_CGROUP.of(4242)).isEqualTo("/proc/4242/cgroup");
+        assertThat(HostPath.VM_MIN_FREE_KBYTES.path()).isEqualTo("/proc/sys/vm/min_free_kbytes");
+        assertThat(HostPath.VM_WATERMARK_SCALE_FACTOR.path()).isEqualTo("/proc/sys/vm/watermark_scale_factor");
+        assertThat(HostPath.CGROUP_EVENTS.in("temper.slice")).isEqualTo("/sys/fs/cgroup/temper.slice/cgroup.events");
+        assertThat(HostPath.CGROUP_OOM_GROUP.in("a/b.service")).isEqualTo("/sys/fs/cgroup/a/b.service/memory.oom.group");
+        assertThat(HostPath.CGROUP_ROOT.path()).isEqualTo("/sys/fs/cgroup");
+        assertThat(HostPath.CGROUP_DIR.in("temper.slice")).isEqualTo("/sys/fs/cgroup/temper.slice");
+    }
+
+    @Test
+    void onlyThePidEntriesArePerPidAndOnlyTheDirectoriesAreListed() {
+        assertThat(HostPath.values()).filteredOn(HostPath::perPid).containsExactly(HostPath.PROC_STATUS, HostPath.PROC_CGROUP);
+        assertThat(HostPath.values()).filteredOn(HostPath::listed).containsExactly(HostPath.CGROUP_ROOT, HostPath.CGROUP_DIR);
     }
 }
