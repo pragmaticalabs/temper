@@ -91,6 +91,43 @@ class HostGrammarTest {
             this.reader = reader;
         }
 
+        /// The lines whose key the grammar names, so the figure is read: the required ones, and the count `HugePages_Total`.
+        List<Integer> declared() {
+            return this == MEMINFO
+                   ? List.of(0, 1, 3, 4)
+                   : movable();
+        }
+
+        /// Well-formed lines of keys the grammar does not name, each with a value that is not a number.
+        List<String> unlistedWithNoNumber() {
+            return switch (this) {
+                case MEMINFO -> List.of("Cached:         lots kB", "HugePages_Free:    lots", "Foo:   99999999999999999999 kB");
+                case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("foo lots", "foo 99999999999999999999");
+                case ARCSTATS -> List.of("foo                             4    lots", "bar                             lots 5");
+                default -> List.<String> of();
+            };
+        }
+
+        /// Well-formed lines of keys the grammar does not name, with a number.
+        List<String> unlisted() {
+            return switch (this) {
+                case MEMINFO -> List.of("Cached:         5 kB", "HugePages_Free:    3");
+                case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("workingset_refault_anon 3");
+                case ARCSTATS -> List.of("other                           4    7");
+                default -> List.<String> of();
+            };
+        }
+
+        /// Lines that break the file's generic line form (the key's suffix, the column count, the unit column).
+        List<String> breakingTheGenericForm() {
+            return switch (this) {
+                case MEMINFO -> List.of("Foo 12", "Foo: 12 xB", "Foo: 1 2 3 kB", "Foo:");
+                case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("Foo", "Foo 1 2");
+                case ARCSTATS -> List.of("foo 4", "foo 4 5 6");
+                default -> List.of("Foo 12");
+            };
+        }
+
         /// The required lines that may stand last: the two header lines of `arcstats` stay first.
         List<Integer> movable() {
             return this == ARCSTATS
@@ -244,10 +281,10 @@ class HostGrammarTest {
 
     @ParameterizedTest
     @EnumSource(Host.class)
-    void aFigureThatIsNotANumberIsRefusedOnAnyLine(Host host, @TempDir Path root) {
+    void aFigureThatIsNotANumberIsRefusedOnAnyDeclaredLine(Host host, @TempDir Path root) {
         var problems = new ArrayList<String>();
 
-        for (var index = host == Host.ARCSTATS ? 2 : 0; index < host.lines.size(); index++) {
+        for (var index : host.declared()) {
             var columns = host.lines.get(index).trim().split("\\s+");
             var line = host.lines.get(index).replace(columns[valueColumn(columns)], "lots");
 
@@ -335,5 +372,84 @@ class HostGrammarTest {
         for (var index : host.required) {
             assertThat(HostText.table(grammar, text(removed(host.lines, index))).isFailure()).as(host + " without line " + index).isTrue();
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void anUnlistedKeysValueIsNeverReadSoANonNumberOrAnOverflowOnItsLineIsNotAnError(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+
+        for (var line : host.unlistedWithNoNumber()) {
+            read(root, host, "unlisted " + line, text(inserted(host.lines, host.lines.size(), line)), problems);
+        }
+        assertThat(problems).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void theTableHoldsNoValueOfAnUnlistedKeyAndAsksForNone(Host host) {
+        var grammar = grammarOf(host);
+
+        for (var line : host.unlisted()) {
+            var table = HostText.table(grammar, text(inserted(host.lines, host.lines.size(), line))).unwrap();
+            var key = line.trim().split("[:\\s]+")[0];
+
+            assertThat(grammar.keys().keySet()).as(host + " names every key the table holds").containsAll(table.figures().keySet());
+            assertThat(table.figures()).as(host + " holds " + key).doesNotContainKey(key);
+            assertThat(table.plain(key).isFailure()).as(host + " plain " + key).isTrue();
+            assertThat(table.bytes(key).isFailure()).as(host + " bytes " + key).isTrue();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void everyRequiredKeyIsDeclaredWithItsShape(Host host) {
+        var grammar = grammarOf(host);
+
+        assertThat(grammar.keys().keySet()).containsAll(grammar.required());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void aRequiredKeyWithTheWrongArityIsRefusedWhicheverColumnIsMissingOrExtra(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+
+        for (var index : host.movable()) {
+            var line = host.lines.get(index);
+            var cut = line.substring(0, line.trim().lastIndexOf(' ') < 0 ? 0 : line.trim().lastIndexOf(' '));
+
+            refused(root, host, "line " + index + " lacks its last column", text(with(host.lines, index, cut)), problems);
+            refused(root, host, "line " + index + " has one more column", text(with(host.lines, index, line + " 1")), problems);
+            refused(root, host, "line " + index + " has one more kB column", text(with(host.lines, index, line + " kB")), problems);
+        }
+        assertThat(problems).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void aLineBreakingTheGenericFormMakesTheWholeFileUnreadableWhereverItStands(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+        var first = host == Host.ARCSTATS ? 2 : 0;
+
+        for (var line : host.breakingTheGenericForm()) {
+            for (var index = first; index <= host.lines.size(); index++) {
+                refused(root, host, "`" + line + "` at " + index, text(inserted(host.lines, index, line)), problems);
+            }
+        }
+        assertThat(problems).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void aWellFormedUnlistedLineIsReadAtAnyPositionAndNeverRefusedMerelyForBeingUnlisted(Host host, @TempDir Path root) {
+        var problems = new ArrayList<String>();
+        var first = host == Host.ARCSTATS ? 2 : 0;
+
+        for (var line : host.unlisted()) {
+            for (var index = first; index <= host.lines.size(); index++) {
+                read(root, host, "`" + line + "` at " + index, text(inserted(host.lines, index, line)), problems);
+            }
+        }
+        assertThat(problems).isEmpty();
     }
 }
