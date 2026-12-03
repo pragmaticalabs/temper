@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -29,11 +30,12 @@ class CgroupNameConfinementTest {
     /// Valid cgroups sit where each odd spelling would still land (the root, and `a/b`), so a name that is read anyway is seen.
     private static FakeHost cgroupsAt(Path root) {
         var host = FakeHost.under(root);
+        var cgroupRoot = Path.of(HostPath.ROOT_MEMORY_STAT.path()).getParent();
 
-        for (var at : List.of("/sys/fs/cgroup", "/sys/fs/cgroup/a", "/sys/fs/cgroup/a/b")) {
-            host.file(at + "/memory.max", "100\n")
-                .file(at + "/memory.current", "10\n")
-                .file(at + "/memory.stat", FakeHost.statText(FakeHost.stat(1, 1, 1, 1, 1)));
+        for (var at : List.of(cgroupRoot, cgroupRoot.resolve("a"), cgroupRoot.resolve("a/b"))) {
+            host.file(at.resolve("memory.max").toString(), "100\n")
+                .file(at.resolve("memory.current").toString(), "10\n")
+                .file(at.resolve("memory.stat").toString(), FakeHost.statText(FakeHost.stat(1, 1, 1, 1, 1)));
         }
         return host;
     }
@@ -52,8 +54,8 @@ class CgroupNameConfinementTest {
         var nested = "temper.slice/temper-job-7.service";
         var docker = "user.slice/user-1001.slice/user@1001.service/app.slice/temper-docker.service";
         var host = FakeHost.under(root)
-                           .file("/sys/fs/cgroup/" + nested + "/memory.max", "100\n")
-                           .file("/sys/fs/cgroup/" + docker + "/memory.max", "200\n");
+                           .file(HostPath.CGROUP_MEMORY_MAX.in(nested).unwrap(), "100\n")
+                           .file(HostPath.CGROUP_MEMORY_MAX.in(docker).unwrap(), "200\n");
 
         assertThat(Cgroups.cgroups(host.files()).memoryMax(nested).unwrap()).isEqualTo(100L);
         assertThat(Cgroups.cgroups(host.files()).memoryMax("/" + docker).unwrap()).isEqualTo(200L);
