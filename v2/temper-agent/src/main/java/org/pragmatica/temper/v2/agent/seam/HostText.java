@@ -66,9 +66,20 @@ public sealed interface HostText {
                        .map(readings -> assembled(grammar, readings));
     }
 
-    /// A decimal number: one token of text that is not a host file.
+    /// A decimal number that is not negative: one token of text that is not a host file, and the only parse of a figure of
+    /// any host file (`figure` goes through it). Every figure of the agent is a byte count or an event count, which no kernel
+    /// prints below zero; a negative one is unreadable, never a smaller bound (a negative `memory.current` raises `H`).
     static Result<Long> number(String what, String text) {
-        return Number.parseLong(text.trim()).mapError(cause -> HostError.Malformed.malformed(what, cause.message()));
+        return Number.parseLong(text.trim())
+                     .mapError(cause -> HostError.Malformed.malformed(what,
+                                                                      cause.message()))
+                     .flatMap(value -> nonNegative(what, value));
+    }
+
+    private static Result<Long> nonNegative(String what, long value) {
+        return Verify.ensure(value,
+                             Verify.Is::nonNegative,
+                             HostError.Unreadable.unreadable(what, "the figure " + value + " is negative"));
     }
 
     /// The named figure of a table. A table that lacks it was read short: unreadable, never a zero.
