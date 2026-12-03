@@ -3,14 +3,21 @@ package org.pragmatica.temper.v2.agent.memory;
 import java.util.List;
 
 import org.pragmatica.lang.Result;
-import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
 
 
-/// The cgroup v2 tree as the agent reads it.
+/// The cgroup v2 tree as the agent reads it. A cgroup is named by its path under `/sys/fs/cgroup` (`temper.slice`,
+/// `temper.slice/temper-job-7.service`); the agent names a job's cgroups from its job book, so nothing is matched by a label
+/// (D714).
 public record Cgroups(HostFiles files) {
+    public static final String QUEUE = "temper.slice";
+    public static final String LOGIN = "user.slice";
+    public static final String STANDING = "system.slice";
+    private static final String ROOT = "/sys/fs/cgroup/";
+
     public Cgroups(HostFiles files) {
         this.files = files;
         Components.nonNull(this);
@@ -20,19 +27,39 @@ public record Cgroups(HostFiles files) {
         return new Cgroups(files);
     }
 
+    /// IA'' pinned bytes of one cgroup, from its `memory.current` and `memory.stat`.
     public Result<Long> pinned(String cgroup) {
-        return Result.success(0L);
+        return Result.all(current(cgroup), stat(cgroup)).flatMap(Pinned::pinned);
     }
 
+    /// The cap the kernel enforces on the cgroup. `max` (no cap) is not a number, so it fails: there is no `Q` without a cap.
     public Result<Long> memoryMax(String cgroup) {
-        return HostError.Malformed.malformed("memory.max", "not read yet").result();
+        return files.read(ROOT + cgroup + "/memory.max")
+                    .flatMap(text -> HostText.number("memory.max", text));
     }
 
+    /// D712: what the queue partition holds beyond the agent and the job cgroups the book names. Never negative (see
+    /// `Headroom.residue`).
     public Result<Long> residue(String queue, String agent, List<String> jobs) {
-        return Result.success(0L);
+        return Result.all(pinned(queue),
+                          pinned(agent),
+                          Result.allOf(jobs.stream().map(this::pinned).toList()))
+                     .map(Headroom::residue);
     }
 
+    /// The `partitions{queue,login,standing}` of the poll body, read as the pinned bytes of the three slices (marked guess:
+    /// the design names the fields, D1005, not their unit; swap is not added).
     public Result<Partitions> partitions() {
-        return Result.success(Partitions.partitions(0, 0, 0));
+        return Result.all(pinned(QUEUE), pinned(LOGIN), pinned(STANDING)).map(Partitions::partitions);
+    }
+
+    private Result<Long> current(String cgroup) {
+        return files.read(ROOT + cgroup + "/memory.current")
+                    .flatMap(text -> HostText.number("memory.current", text));
+    }
+
+    private Result<MemoryStat> stat(String cgroup) {
+        return files.read(ROOT + cgroup + "/memory.stat")
+                    .flatMap(MemoryStat::memoryStat);
     }
 }

@@ -3,18 +3,30 @@ package org.pragmatica.temper.v2.agent.memory;
 import java.util.List;
 
 
-/// AD1 (D710-712): the agent's bound at each decision.
+/// AD1 (D710-712) and D762: the agent's bound at each decision.
+///
+/// - `pinned_residue = pinned(temper.slice) - pinned(temper-agent.service) - sum pinned(job cgroups)`
+/// - `H = Q - A - pinned_residue`
+/// - `free = H - book`
+///
+/// `Q` is the `memory.max` of `temper.slice`; `A` is a term (the agent unit's pinned peak with its margin), not a host reading;
+/// `book` is the job book's sum of budgets (WP3).
 public sealed interface Headroom {
+    /// Marked guess: never below zero. The three pinned figures are read some microseconds apart, so a skew can make the
+    /// difference negative; a negative residue would raise `H` above `H_nominal = Q - A` (D710), the one direction that
+    /// admits more.
     static long residue(long queue, long agent, List<Long> jobs) {
-        return 0L;
+        return Math.max(0,
+                        queue - agent - jobs.stream().mapToLong(Long::longValue).sum());
     }
 
+    /// Not clamped: `H <= 0` is a value the design reads (the AD1 illustration: r3's residue gave cloudbb-9 `H <= 0`).
     static long h(long q, long a, long residue) {
-        return 0L;
+        return q - a - residue;
     }
 
     static long free(long h, long book) {
-        return 0L;
+        return h - book;
     }
 
     record unused() implements Headroom {}

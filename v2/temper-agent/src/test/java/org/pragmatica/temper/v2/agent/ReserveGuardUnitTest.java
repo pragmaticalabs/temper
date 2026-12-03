@@ -73,6 +73,14 @@ class ReserveGuardUnitTest {
     }
 
     @Test
+    void anOverlapAboveTheReclaimableBytesSubtractsNothing(@TempDir Path root) {
+        // marked guess: overlap 5,000,000 > uncharged reclaimable 2,048,000 is clamped, not added back
+        var host = GuardFixture.zfs(GuardFixture.host(root, 20_000, 3000), String.valueOf(GuardFixture.ARC_CAP), 4_096_000);
+
+        assertThat(GuardFixture.readOk(host, GuardFixture.terms(RESERVE, Option.some(5_000_000L))).reserveUsed()).isEqualTo(20_480_000);
+    }
+
+    @Test
     void anUnknownOverlapUsesTheUpperBoundWhichIsUncharged(@TempDir Path root) {
         var host = GuardFixture.zfs(GuardFixture.host(root, 20_000, 3000), String.valueOf(GuardFixture.ARC_CAP), 4_096_000);
 
