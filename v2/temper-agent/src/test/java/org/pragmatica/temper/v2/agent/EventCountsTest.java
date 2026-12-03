@@ -1,11 +1,18 @@
 package org.pragmatica.temper.v2.agent;
 
+import java.nio.file.Path;
+
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.Grammar;
+import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.window.EventCounts;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -47,5 +54,14 @@ class EventCountsTest {
     void plusAddsBothCounters() {
         assertThat(EventCounts.eventCounts(1, 2).plus(EventCounts.eventCounts(3, 4))).isEqualTo(EventCounts.eventCounts(4,
                                                                                                                         6));
+    }
+
+    /// Each events file is read against its own grammar: a file cut short names the file it is, not its sibling.
+    @ParameterizedTest
+    @EnumSource(value = HostPath.class, names = {"CGROUP_MEMORY_EVENTS", "CGROUP_MEMORY_EVENTS_LOCAL"})
+    void eachEventsFileIsReadAgainstItsOwnGrammar(HostPath entry, @TempDir Path root) {
+        var files = FakeHost.under(root).file(entry.in(Cgroups.QUEUE), "oom 3\noom_kill 2").files();
+
+        assertThat(DeniedHost.message(EventCounts.eventCounts(files, entry, Cgroups.QUEUE))).startsWith("Cannot read " + entry.grammar().what());
     }
 }
