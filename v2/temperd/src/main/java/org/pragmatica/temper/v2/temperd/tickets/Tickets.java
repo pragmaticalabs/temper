@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.temperd.tickets;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -29,6 +28,7 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows.Stored;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.BadRequest;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchTicket;
+import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.Parsing;
 import org.pragmatica.temper.v2.temperd.rows.StateCodec;
@@ -219,11 +219,11 @@ public interface Tickets {
     Promise<TicketServed> cancel(CancelCommand command);
 
     static Tickets tickets(@Sql SqlConnector connector) {
-        return new tickets(connector, Instant.now());
+        return new tickets(connector);
     }
 
-    /// `startedAt` is the start of this running process: the other time every derived state is read against (IB5).
-    record tickets(SqlConnector connector, Instant startedAt) implements Tickets {
+    /// Every derived state is read against `ControllerClock` (IB5: the process start and the time of the read).
+    record tickets(SqlConnector connector) implements Tickets {
         private static final String BY_ID = TicketRows.SELECT + " WHERE t.id = ?";
         private static final String BY_LANE = TicketRows.SELECT + " WHERE t.lane = ?";
         private static final String LOCKED_BY_ID = BY_ID + " FOR UPDATE OF t";
@@ -292,10 +292,7 @@ public interface Tickets {
         }
 
         private Promise<ReadClock> readClock() {
-            return Result.all(UtcInstant.utcInstant(startedAt),
-                              UtcInstant.utcInstant(Instant.now()))
-                         .map(ReadClock::readClock)
-                         .async();
+            return ControllerClock.read().async();
         }
     }
 }
