@@ -1,17 +1,25 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.io.File;
+import java.io.IOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.Arrays;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
+import java.util.stream.StreamSupport;
 
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.seam.HostError;
+import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
 import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 import org.pragmatica.temper.v2.agent.seam.HostTree;
 
-import static org.pragmatica.lang.Option.option;
+import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
 
 
@@ -36,24 +44,70 @@ public sealed interface TreeAdapters {
                : HostError.Malformed.malformed("host path", path + " leaves the root").result();
     }
 
+    /// The three-way listing (C-S2-HOSTREAD M2), by listing and classifying how the listing ended; the directory is never probed
+    /// first, because a probe answers `false` for a directory it cannot see. Design-out, not absorption: the one failure turned
+    /// into another is the JDK's `NoSuchFileException`, the host's own "no such file or directory", which is `Absent` (still a
+    /// failure here, a cgroup the agent expects to walk is never quietly empty). Every other `IOException` (access denied,
+    /// a file listed as a directory, an entry that cannot be examined) is `Unreadable`.
     private static Result<List<String>> names(Path dir, String path) {
-        return Files.isDirectory(dir)
-               ? listed(dir, path)
-               : HostError.Absent.absent(path).result();
+        return Result.lift(listFailure(path),
+                           () -> Files.newDirectoryStream(dir))
+                     .flatMap(entries -> collected(dir, entries, path));
     }
 
-    /// `listFiles` answers null when the directory cannot be listed: that is an unreadable directory, not an empty one.
-    private static Result<List<String>> listed(Path dir, String path) {
-        return option(dir.toFile().listFiles(File::isDirectory)).map(directories -> sortedNames(dir, directories))
-                     .toResult(Unreadable.unreadable(path, "the directory cannot be listed"));
+    /// The listing is made, then the stream is closed, and the listing is the answer unless the close failed.
+    private static Result<List<String>> collected(Path dir, DirectoryStream<Path> entries, String path) {
+        return closing(entries,
+                       path,
+                       Result.lift(listFailure(path),
+                                   () -> StreamSupport.stream(entries.spliterator(),
+                                                              false)
+                                                      .toList())
+                             .flatMap(found -> directories(dir, found, path)));
     }
 
-    private static List<String> sortedNames(Path dir, File[] directories) {
-        return Arrays.stream(directories)
-                     .map(directory -> dir.relativize(directory.toPath())
-                                          .toString())
-                     .sorted()
-                     .toList();
+    private static Result<List<String>> closing(DirectoryStream<Path> entries,
+                                                String path,
+                                                Result<List<String>> listed) {
+        return Result.lift(listFailure(path), entries::close).flatMap(_ -> listed);
+    }
+
+    /// An entry is a directory by its attributes, read (`readAttributes`, a read that can fail), not by `File.isDirectory`, which
+    /// answers `false` for an entry it cannot see and would drop it from the listing; the attribute read's failure ends the
+    /// listing as `Unreadable`.
+    private static Result<List<String>> directories(Path dir, List<Path> found, String path) {
+        return Result.allOf(found.stream().map(child -> directoryName(dir, child, path)).toList()).map(TreeAdapters::sortedNames);
+    }
+
+    private static Result<Option<String>> directoryName(Path dir, Path entry, String path) {
+        return Result.lift(listFailure(path),
+                           () -> Files.readAttributes(entry, BasicFileAttributes.class))
+                     .map(BasicFileAttributes::isDirectory)
+                     .map(directory -> named(dir, entry, directory));
+    }
+
+    private static Option<String> named(Path dir, Path entry, boolean directory) {
+        return directory
+               ? some(dir.relativize(entry).toString())
+               : none();
+    }
+
+    private static List<String> sortedNames(List<Option<String>> names) {
+        return names.stream()
+                    .flatMap(Option::stream)
+                    .sorted()
+                    .toList();
+    }
+
+    private static Fn1<HostError, Throwable> listFailure(String path) {
+        return thrown -> failure(thrown, path);
+    }
+
+    private static HostError failure(Throwable thrown, String path) {
+        return thrown instanceof NoSuchFileException
+               ? Absent.absent(path)
+               : Unreadable.unreadable(path,
+                                       Causes.fromThrowable(thrown).message());
     }
 
     record unused() implements TreeAdapters {}
