@@ -16,6 +16,10 @@ import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
+import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.some;
+import static org.pragmatica.lang.Result.success;
+
 
 /// The two `tickets` columns that hold a [TicketState]: `state` is the variant's name (`WAITING`, `OFFERED`, `RUNNING`,
 /// `SEALED`, `INGESTED`; the name a list filters on) and `state_detail` is the variant's fields as one JSON object (V001's
@@ -63,10 +67,10 @@ public sealed interface StateCodec {
 
         static Detail ofOffered(Offered offered) {
             return detail(none(),
-                          Option.some(offered.host().text()),
-                          Option.some(offered.epoch()),
-                          Option.some(offered.seq()),
-                          Option.some(offered.at().text()),
+                          some(offered.host().text()),
+                          some(offered.epoch()),
+                          some(offered.seq()),
+                          some(offered.at().text()),
                           none(),
                           none(),
                           none());
@@ -74,11 +78,11 @@ public sealed interface StateCodec {
 
         static Detail ofRunning(Running running) {
             return detail(none(),
-                          Option.some(running.host().text()),
-                          Option.some(running.epoch()),
+                          some(running.host().text()),
+                          some(running.epoch()),
                           none(),
                           none(),
-                          Option.some(running.cancelRequested()),
+                          some(running.cancelRequested()),
                           none(),
                           none());
         }
@@ -88,9 +92,9 @@ public sealed interface StateCodec {
                           none(),
                           none(),
                           none(),
-                          Option.some(sealed.at().text()),
+                          some(sealed.at().text()),
                           none(),
-                          Option.some(sealed.verdict().text()),
+                          some(sealed.verdict().text()),
                           none());
         }
 
@@ -99,14 +103,10 @@ public sealed interface StateCodec {
                           none(),
                           none(),
                           none(),
-                          Option.some(ingested.at().text()),
+                          some(ingested.at().text()),
                           none(),
                           none(),
-                          Option.some(ingested.hash()));
-        }
-
-        private static <T> Option<T> none() {
-            return Option.none();
+                          some(ingested.hash()));
         }
     }
 
@@ -153,7 +153,7 @@ public sealed interface StateCodec {
 
     private static Result<TicketState> decoded(String state, Detail fields) {
         return switch (state) {
-            case WAITING -> Result.success(fields.refusal().map(Waiting::waitingAfterRefusal).or(Waiting::waiting));
+            case WAITING -> success(fields.refusal().map(Waiting::waitingAfterRefusal).or(Waiting::waiting));
             case OFFERED -> offered(fields);
             case RUNNING -> running(fields);
             case SEALED -> sealed(fields);
