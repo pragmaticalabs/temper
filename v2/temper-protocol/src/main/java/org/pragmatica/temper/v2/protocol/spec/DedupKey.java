@@ -2,7 +2,7 @@ package org.pragmatica.temper.v2.protocol.spec;
 
 import java.util.List;
 import java.util.Locale;
-import java.util.stream.Stream;
+import java.util.stream.Collectors;
 
 import org.pragmatica.temper.v2.protocol.check.Components;
 
@@ -31,26 +31,37 @@ public record DedupKey(String repo, String sha, String normalisedSpec, String ag
     /// (`tests`, `its`, `mutantIds`) are keyed sorted and distinct; `args` keeps the caller's order. `repeat`, `fresh` and
     /// `mutantIds` are read too, though `Spec.dedupKey` gates them out today: the gate is a rule about who may dedup, and
     /// the key must still tell any two specs apart.
+    /// The encoding is injective (C-S11-FINAL): every part is an atom, its length then `:` then its text, and a list is its
+    /// count then its atoms, so no text, whatever characters it holds, can read as a boundary. Fixed arity then makes the
+    /// concatenation of the fields unambiguous. An absent number is the atom `-`, which no number's text equals.
     private static String normalised(Spec spec) {
         return switch (spec) {
-            case Spec(_, _, var kind, var args, var tests, var its, var memGiB, var repeat, var fresh, var mutantIds, var exclusive, var net, var runDeadlineSeconds) -> String.join("\n",
-                                                                                                                                                                                     kind.text(),
-                                                                                                                                                                                     String.join(" ",
-                                                                                                                                                                                                 args),
-                                                                                                                                                                                     sortedDistinct(tests),
-                                                                                                                                                                                     sortedDistinct(its),
-                                                                                                                                                                                     memGiB.map(String::valueOf).or("-"),
-                                                                                                                                                                                     String.valueOf(repeat),
-                                                                                                                                                                                     String.valueOf(fresh),
-                                                                                                                                                                                     sortedDistinct(mutantIds),
-                                                                                                                                                                                     String.valueOf(exclusive),
-                                                                                                                                                                                     net.text(),
-                                                                                                                                                                                     runDeadlineSeconds.map(String::valueOf).or("-"));
+            case Spec(_, _, var kind, var args, var tests, var its, var memGiB, var repeat, var fresh, var mutantIds, var exclusive, var net, var runDeadlineSeconds) -> String.join("",
+                                                                                                                                                                                     atom(kind.text()),
+                                                                                                                                                                                     list(args),
+                                                                                                                                                                                     set(tests),
+                                                                                                                                                                                     set(its),
+                                                                                                                                                                                     atom(memGiB.map(String::valueOf).or("-")),
+                                                                                                                                                                                     atom(String.valueOf(repeat)),
+                                                                                                                                                                                     atom(String.valueOf(fresh)),
+                                                                                                                                                                                     set(mutantIds),
+                                                                                                                                                                                     atom(String.valueOf(exclusive)),
+                                                                                                                                                                                     atom(net.text()),
+                                                                                                                                                                                     atom(runDeadlineSeconds.map(String::valueOf).or("-")));
         };
     }
 
-    private static String sortedDistinct(List<String> entries) {
-        return String.join(",",
-                           entries.stream().distinct().sorted().toList());
+    private static String atom(String text) {
+        return text.length() + ":" + text;
+    }
+
+    private static String list(List<String> entries) {
+        return atom(String.valueOf(entries.size())) + entries.stream()
+                                                             .map(DedupKey::atom)
+                                                             .collect(Collectors.joining());
+    }
+
+    private static String set(List<String> entries) {
+        return list(entries.stream().distinct().sorted().toList());
     }
 }
