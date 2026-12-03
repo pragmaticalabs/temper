@@ -50,6 +50,9 @@ final class TermsGate {
     private static final Pattern ENTRY = Pattern.compile("[^\\s:]+\\.java:[^\\s:]+");
     private static final String CEILING_RESOURCE = "/org/pragmatica/temper/v2/arch/meminfo-exception-ceiling.txt";
 
+    /// [RED stub: the exemption is still the whole package.]
+    static final Set<String> CLIENT_CLASSES = Set.of();
+
     private TermsGate() {}
 
     /// What the gate allows: the pinned classes, the meminfo exception entries (`<package path>/<File>.java:<symbol>`), the

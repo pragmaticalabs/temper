@@ -18,6 +18,8 @@ import org.pragmatica.temper.archfixtures.ReadsMeminfo;
 import org.pragmatica.temper.archfixtures.RuntimeExecsProgram;
 import org.pragmatica.temper.v2.agent.fixture.AgentMarker;
 import org.pragmatica.temper.v2.arch.TermsGate.Policy;
+import org.pragmatica.temper.v2.terms.SplitPackageExecsProgram;
+import org.pragmatica.temper.v2.terms.SplitPackageReadsMeminfo;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -42,6 +44,20 @@ class TermsGateTest {
     @Test
     void aCleanClass_isGreen() {
         assertThat(TermsGate.violations(classes(Clean.class), nothingAllowed())).isEmpty();
+    }
+
+    // ---- the exemption names the client module's classes, not the package
+
+    @Test
+    void aClassOfAnotherModule_inTheClientsPackage_thatExecsTheProgram_isRed() {
+        assertThat(TermsGate.violations(classes(SplitPackageExecsProgram.class), nothingAllowed())).anyMatch(text -> text.startsWith("PROGRAM"))
+                                                                                                    .anyMatch(text -> text.contains(SplitPackageExecsProgram.class.getName()));
+    }
+
+    @Test
+    void aClassOfAnotherModule_inTheClientsPackage_thatReadsMeminfo_isRed() {
+        assertThat(TermsGate.violations(classes(SplitPackageReadsMeminfo.class), nothingAllowed())).anyMatch(text -> text.startsWith("MEMINFO"))
+                                                                                                    .anyMatch(text -> text.contains(SplitPackageReadsMeminfo.class.getName()));
     }
 
     // ---- ACCESS and the pinned set
