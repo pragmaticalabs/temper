@@ -93,7 +93,7 @@ class TicketRouteTest {
 
     @Test
     void get_storedTicket_answers200WithTheRow() throws Exception {
-        execute("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state)"
+        executeInSchema("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state)"
                 + " VALUES ('t-1', '{}'::jsonb, 5, now(), now(), 1024, 'abc123', 3, 'WAITING')");
 
         var response = get("/api/v1/tickets/t-1", SUBMIT_KEY);
@@ -112,7 +112,7 @@ class TicketRouteTest {
 
     @Test
     void get_keyWithoutTheSubmitRole_isRefusedWith403() throws Exception {
-        execute("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state)"
+        executeInSchema("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state)"
                 + " VALUES ('t-2', '{}'::jsonb, 1, now(), now(), 1, 'abc', 0, 'WAITING')");
 
         var response = get("/api/v1/tickets/t-2", AGENT_KEY);
@@ -138,7 +138,15 @@ class TicketRouteTest {
     }
 
     private void execute(String sql) throws SQLException {
-        try (var connection = DriverManager.getConnection(baseUrl);
+        execute(baseUrl, sql);
+    }
+
+    private void executeInSchema(String sql) throws SQLException {
+        execute(jdbcUrl, sql);
+    }
+
+    private static void execute(String url, String sql) throws SQLException {
+        try (var connection = DriverManager.getConnection(url);
              var statement = connection.createStatement()) {
             statement.execute(sql);
         }
