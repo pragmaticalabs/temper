@@ -274,6 +274,9 @@ class HostGrammarTest {
         var problems = new ArrayList<String>();
 
         for (var index = 0; index < host.lines.size(); index++) {
+            if (host == Host.ARCSTATS && index == 1) {
+                continue; // the second header line repeated is an unlisted row `name type data`: see theSecondArcstatsHeaderLineRepeatedIsAnUnlistedRow
+            }
             refused(root, host, "line " + index + " twice", text(inserted(host.lines, index, host.lines.get(index))), problems);
         }
         assertThat(problems).isEmpty();
@@ -451,5 +454,14 @@ class HostGrammarTest {
             }
         }
         assertThat(problems).isEmpty();
+    }
+
+    @Test
+    void theSecondArcstatsHeaderLineRepeatedIsAnUnlistedRowWhoseValueIsNeverRead(@TempDir Path root) {
+        var host = Host.ARCSTATS;
+        var table = HostText.table(grammarOf(host), text(inserted(host.lines, 1, host.lines.get(1)))).unwrap();
+
+        assertThat(table.figures()).containsOnlyKeys("size");
+        assertThat(table.plain("name").isFailure()).isTrue();
     }
 }
