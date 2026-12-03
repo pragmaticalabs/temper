@@ -4,6 +4,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.memory.MemInfo;
 import org.pragmatica.temper.v2.agent.memory.MemoryStat;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 
 /// AD2 (D753-755) over the `pinned_uncharged` of AD1 (D740ff), the `reserve` instrument:
@@ -15,13 +16,10 @@ import org.pragmatica.temper.v2.agent.seam.HostFiles;
 /// Until C17 reads `overlap` the upper bound is used: `pinned_uncharged = uncharged`. Above `reserve` the agent sets `H=0` and
 /// raises `reserve-low`; at or below it nothing.
 public sealed interface ReserveGuard {
-    String MEMINFO = "/proc/meminfo";
-    String ROOT_STAT = "/sys/fs/cgroup/memory.stat";
-
     /// `pinned_uncharged` in bytes. `arcSize` is 0 on a host without ARC.
     static Result<Long> pinnedUncharged(HostFiles files, long arcSize, GuardTerms terms) {
-        return Result.all(files.read(MEMINFO).flatMap(MemInfo::memInfo),
-                          files.read(ROOT_STAT).flatMap(MemoryStat::memoryStat))
+        return Result.all(files.read(HostPath.MEMINFO.path()).flatMap(MemInfo::memInfo),
+                          files.read(HostPath.ROOT_MEMORY_STAT.path()).flatMap(MemoryStat::memoryStat))
                      .flatMap((info, root) -> figures(info, root, arcSize, terms));
     }
 

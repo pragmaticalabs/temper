@@ -4,19 +4,19 @@ import java.util.List;
 
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
 
 
-/// The cgroup v2 tree as the agent reads it. A cgroup is named by its path under `/sys/fs/cgroup` (`temper.slice`,
+/// The cgroup v2 tree as the agent reads it. A cgroup is named by its path under the cgroup root (`temper.slice`,
 /// `temper.slice/temper-job-7.service`); the agent names a job's cgroups from its job book, so nothing is matched by a label
 /// (D714).
 public record Cgroups(HostFiles files) {
     public static final String QUEUE = "temper.slice";
     public static final String LOGIN = "user.slice";
     public static final String STANDING = "system.slice";
-    private static final String ROOT = "/sys/fs/cgroup/";
 
     public Cgroups(HostFiles files) {
         this.files = files;
@@ -34,7 +34,7 @@ public record Cgroups(HostFiles files) {
 
     /// The cap the kernel enforces on the cgroup. `max` (no cap) is not a number, so it fails: there is no `Q` without a cap.
     public Result<Long> memoryMax(String cgroup) {
-        return files.read(ROOT + cgroup + "/memory.max")
+        return files.read(HostPath.CGROUP_MEMORY_MAX.in(cgroup))
                     .flatMap(text -> HostText.number("memory.max", text));
     }
 
@@ -54,12 +54,12 @@ public record Cgroups(HostFiles files) {
     }
 
     private Result<Long> current(String cgroup) {
-        return files.read(ROOT + cgroup + "/memory.current")
+        return files.read(HostPath.CGROUP_MEMORY_CURRENT.in(cgroup))
                     .flatMap(text -> HostText.number("memory.current", text));
     }
 
     private Result<MemoryStat> stat(String cgroup) {
-        return files.read(ROOT + cgroup + "/memory.stat")
+        return files.read(HostPath.CGROUP_MEMORY_STAT.in(cgroup))
                     .flatMap(MemoryStat::memoryStat);
     }
 }

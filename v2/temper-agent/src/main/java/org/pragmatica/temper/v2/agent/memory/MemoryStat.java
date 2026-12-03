@@ -21,7 +21,7 @@ public record MemoryStat(Map<String, Long> fields) {
     }
 
     public static Result<MemoryStat> memoryStat(String text) {
-        return HostText.table(text, MemoryStat::pair).map(MemoryStat::new);
+        return HostText.table(WHAT, text, MemoryStat::pair).map(MemoryStat::new);
     }
 
     public Result<Long> field(String key) {

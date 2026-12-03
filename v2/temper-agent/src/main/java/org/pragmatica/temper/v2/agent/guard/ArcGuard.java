@@ -4,6 +4,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 
 import static org.pragmatica.lang.Option.some;
@@ -15,9 +16,6 @@ import static org.pragmatica.lang.Result.success;
 /// overshoot is counted inside `pinned_uncharged`, which subtracts only `min(size, arc_cap)`. A host without the ZFS module
 /// has no ARC and no guard.
 public sealed interface ArcGuard {
-    String PARAMETER = "/sys/module/zfs/parameters/zfs_arc_max";
-    String ARCSTATS = "/sys/module/zfs/kstat/arcstats";
-
     /// The parameter and the current size, in bytes.
     record ArcReading(long parameter, long size) {
         public static ArcReading arcReading(long parameter, long size) {
@@ -25,10 +23,11 @@ public sealed interface ArcGuard {
         }
     }
 
-    /// `none` when the parameter file is not there (no ZFS). A parameter that is there but unreadable or not a number, or an
-    /// `arcstats` without a `size` row, is a failure: a guard that cannot read its input must not read as quiet.
+    /// `none` when the parameter file is proven absent (no ZFS). A parameter that is there but unreadable (a directory above it
+    /// that cannot be entered included) or not a number, an `arcstats` that is absent on a host whose parameter is there, cut
+    /// short or without a `size` row, is a failure: a guard that cannot read its input must not read as quiet.
     static Result<Option<ArcReading>> read(HostFiles files) {
-        return files.find(PARAMETER)
+        return files.find(HostPath.ARC_MAX.path())
                     .flatMap(found -> found.fold(() -> success(Option.<ArcReading> none()),
                                                  parameter -> zfs(files, parameter)));
     }
@@ -39,17 +38,23 @@ public sealed interface ArcGuard {
     }
 
     private static Result<Option<ArcReading>> zfs(HostFiles files, String parameter) {
-        return Result.all(HostText.number(PARAMETER, parameter),
-                          files.read(ARCSTATS).flatMap(ArcGuard::sizeOf))
+        return Result.all(HostText.number(HostPath.ARC_MAX.path(),
+                                          parameter),
+                          files.read(HostPath.ARCSTATS.path()).flatMap(ArcGuard::sizeOf))
                      .map(ArcReading::arcReading)
                      .map(reading -> some(reading));
     }
 
     /// The `size` row of `arcstats`: `size  <type>  <bytes>`; the two header lines above the rows are not rows.
     private static Result<Long> sizeOf(String text) {
-        return Option.from(text.lines().map(String::trim).filter(ArcGuard::isSizeRow).findFirst())
-                     .toResult(HostError.Malformed.malformed("arcstats", "no size row"))
-                     .flatMap(ArcGuard::sizeData);
+        return HostText.complete("arcstats", text)
+                       .flatMap(ArcGuard::sizeRow)
+                       .flatMap(ArcGuard::sizeData);
+    }
+
+    private static Result<String> sizeRow(String text) {
+        return Option.from(text.lines().map(String::trim).filter(ArcGuard::isSizeRow).findFirst()).toResult(HostError.Unreadable.unreadable("arcstats",
+                                                                                                                                            "no size row, the read is cut short"));
     }
 
     private static boolean isSizeRow(String line) {

@@ -10,33 +10,28 @@ public enum HostPath {
     MEMINFO("/proc/meminfo", false),
     ROOT_MEMORY_STAT("/sys/fs/cgroup/memory.stat", false),
     ARC_MAX("/sys/module/zfs/parameters/zfs_arc_max", true),
-    ARCSTATS("/sys/module/zfs/kstat/arcstats", true),
+    ARCSTATS("/proc/spl/kstat/zfs/arcstats", true),
     CGROUP_MEMORY_CURRENT("/sys/fs/cgroup/%s/memory.current", false),
     CGROUP_MEMORY_STAT("/sys/fs/cgroup/%s/memory.stat", false),
     CGROUP_MEMORY_MAX("/sys/fs/cgroup/%s/memory.max", false);
     private final String text;
     private final boolean zfsOnly;
-
     HostPath(String text, boolean zfsOnly) {
         this.text = text;
         this.zfsOnly = zfsOnly;
     }
-
     /// The path of an entry that has no cgroup in it.
     public String path() {
         return text;
     }
-
     /// The path of a per-cgroup entry, for the named cgroup.
     public String in(String cgroup) {
         return text.formatted(cgroup);
     }
-
     /// Whether the entry is per-cgroup (`in`) rather than fixed (`path`).
     public boolean perCgroup() {
         return text.contains("%s");
     }
-
     /// Whether the entry exists only on a host with the ZFS module: both are absent without it, both are required with it.
     public boolean zfsOnly() {
         return zfsOnly;

@@ -11,9 +11,10 @@ import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// AD2 (D749-752): zfs_arc_max 0 or above arc_cap drives H=0 and the alarm arc-uncapped. Runs as a unit test over fake files
-/// under the name of the S2.md 100 row (CTO ruling G9); the host row stays for later.
-class ArcUncappedRefusesAllTest {
+/// AD2 (D749-752): zfs_arc_max 0 or above arc_cap sets the alarm arc-uncapped and the flag H=0 (`headroomZero`). Runs as a
+/// unit test over fake files. It checks those two flags only; that H=0 refuses every offer is WP5's, where the
+/// "refuses all" test belongs (C-S2-HOSTREAD M3: a test's name claims only what the test reaches).
+class ArcUncappedAlarmFlagTest {
     private static final long RESERVE = 1_000_000_000L;
 
     private static GuardReading readWithParam(Path root, String param) {

@@ -2,9 +2,11 @@ package org.pragmatica.temper.v2.agent.adapter;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.List;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Option;
@@ -14,6 +16,7 @@ import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.DiskProbe;
 import org.pragmatica.temper.v2.agent.seam.HostError;
+import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
 import org.pragmatica.temper.v2.agent.seam.HostError.NotRun;
 import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
@@ -56,10 +59,33 @@ public sealed interface HostAdapters {
                : HostError.Malformed.malformed("host path", path + " leaves the root").result();
     }
 
+    /// The three-way read (C-S2-HOSTREAD M2), by reading and classifying how the read ended; the file is never probed first,
+    /// because a probe answers `false` for a file it cannot see. Design-out, not absorption: the one failure turned into
+    /// a value is the JDK's `NoSuchFileException`, the host's own "no such file or directory" (a missing parent included),
+    /// which is `none`. Every other `IOException` (`AccessDeniedException` under a directory that cannot be entered, a
+    /// directory read as a file, an I/O error) stays `Unreadable`. `HostReadThreeWayTest` pins both sides.
     private static Result<Option<String>> readIfPresent(Path file, String path) {
-        return Files.exists(file)
-               ? Result.lift(unreadable(path), () -> some(Files.readString(file)))
-               : success(none());
+        return Result.lift(readFailure(path),
+                           () -> Files.readString(file))
+                     .fold(HostAdapters::absentIsAnAnswer,
+                           text -> success(some(text)));
+    }
+
+    private static Result<Option<String>> absentIsAnAnswer(Cause cause) {
+        return cause instanceof Absent
+               ? success(none())
+               : cause.result();
+    }
+
+    private static Fn1<HostError, Throwable> readFailure(String path) {
+        return thrown -> failure(thrown, path);
+    }
+
+    private static HostError failure(Throwable thrown, String path) {
+        return thrown instanceof NoSuchFileException
+               ? Absent.absent(path)
+               : Unreadable.unreadable(path,
+                                       Causes.fromThrowable(thrown).message());
     }
 
     private static Result<Long> usableSpace(String path) {
