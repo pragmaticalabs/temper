@@ -88,4 +88,17 @@ class CanonicalConstructorSitesTest {
         assertThat(foreignSites("StoredVerdict", own, records)).isEmpty();
         assertThat(foreignSites("Other", quiet, records)).isEmpty();
     }
+
+    /// Round 3, item 2 (L1): a package-qualified site, `new a.b.Type(` and `a.b.Type::new`, is a site too; the same simple name in
+    /// another package is not.
+    @Test
+    void theScan_findsAPackageQualifiedSite_inBothSpellings() {
+        var records = records();
+        var foreign = "class Other { Object a() { return new org.pragmatica.temper.v2.protocol.spec.Spec(null); } "
+                      + "Object b() { return org.pragmatica.temper.v2.protocol.spec.Spec::new; } }";
+        var otherPackage = "class Other { Object a() { return new elsewhere.pkg.Spec(null); } Object b() { return elsewhere.pkg.Spec::new; } }";
+
+        assertThat(foreignSites("Other", foreign, records)).hasSize(2);
+        assertThat(foreignSites("Other", otherPackage, records)).isEmpty();
+    }
 }
