@@ -1,19 +1,16 @@
 package org.pragmatica.temper.v2.temperd.admin;
 
-import java.time.Instant;
-
 import org.pragmatica.aether.resource.db.SqlConnector;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.lang.Result;
-import org.pragmatica.temper.v2.controller.ReadClock;
 import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.protocol.admin.AdminAct;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
-import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.admin.Admin.Acted;
 import org.pragmatica.temper.v2.temperd.admin.Admin.CancelCommand;
 import org.pragmatica.temper.v2.temperd.admin.AdminError.BadRequest;
 import org.pragmatica.temper.v2.temperd.admin.AdminError.NoSuchTicket;
+import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 
@@ -22,9 +19,8 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 /// lazy lapse the Tickets slice's cancel applies (an offer older than `K` or a queue deadline past is read as the lapse it is: the
 /// cancel never acts on a lease that has already ended), the state written, and the one `admin_acts` row. A sealed ticket is the
 /// core's `TicketAlreadySealed` (`409`); nothing is written then, row included. Who may cancel is the route's check: role `admin`.
-/// MARKED GUESS: the controller's start for the lapse is the load time of this class, as the Tickets slice and the poll read it.
+/// The controller's start for the lapse is `ControllerClock`'s, the one source the Tickets slice, the poll and the fleet reads share.
 sealed interface CancelAct {
-    Instant STARTED = Instant.now();
     String LOCKED = TicketRows.SELECT_ROWS + " WHERE t.id = ? FOR UPDATE";
 
     static Promise<Acted> cancel(SqlConnector connector, CancelCommand command) {
@@ -53,14 +49,9 @@ sealed interface CancelAct {
     }
 
     private static Result<Ticket> transition(Ticket row) {
-        return clock().flatMap(read -> row.lapsed(read)
-                                          .cancelled(read.now()));
-    }
-
-    private static Result<ReadClock> clock() {
-        return Result.all(UtcInstant.utcInstant(STARTED),
-                          UtcInstant.utcInstant(Instant.now()))
-                     .map(ReadClock::readClock);
+        return ControllerClock.read()
+                              .flatMap(read -> row.lapsed(read)
+                                                  .cancelled(read.now()));
     }
 
     private static Promise<String> written(SqlConnector transaction, Ticket next) {
