@@ -26,7 +26,7 @@ record ProcStatus(long uid, List<Long> groups) {
     }
 
     /// The agent's own status, `/proc/self/status`.
-    static Result<ProcStatus> self(HostFiles files) {
+    static Result<ProcStatus> procStatus(HostFiles files) {
         return HostText.read(files, HostPath.PROC_SELF_STATUS).flatMap(ProcStatus::procStatus);
     }
 
@@ -40,6 +40,8 @@ record ProcStatus(long uid, List<Long> groups) {
     }
 
     private static Result<ProcStatus> procStatus(HostTable table) {
-        return Result.all(table.plain("Uid"), table.tokens("Groups")).map((uid, groups) -> procStatus(uid, groups));
+        return Result.all(table.plain("Uid"),
+                          table.tokens("Groups"))
+                     .map((uid, groups) -> procStatus(uid, groups));
     }
 }

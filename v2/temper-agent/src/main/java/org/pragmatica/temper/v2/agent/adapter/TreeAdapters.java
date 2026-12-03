@@ -91,9 +91,10 @@ public sealed interface TreeAdapters {
     }
 
     private static Result<Option<String>> directoryName(Path dir, Path entry, String path) {
-        return HostAdapters.attributes(entry, entryFailure(path))
+        return HostAdapters.attributes(entry,
+                                       entryFailure(path))
                            .map(BasicFileAttributes::isDirectory)
-                     .map(directory -> named(dir, entry, directory));
+                           .map(directory -> named(dir, entry, directory));
     }
 
     private static Option<String> named(Path dir, Path entry, boolean directory) {

@@ -34,8 +34,7 @@ sealed interface EntryPoints {
     /// any start failure is `Unreadable` too, never the fence: no text of a start failure is read, because its wording is not a
     /// contract. A file deleted between the question and the run fails closed.
     private static Result<List<String>> atq(HostFiles files, CommandRunner runner) {
-        return HostPrograms.present(files, HostPath.ATQ)
-                           .flatMap(installed -> ifInstalled(installed, runner));
+        return HostPrograms.present(files, HostPath.ATQ).flatMap(installed -> ifInstalled(installed, runner));
     }
 
     private static Result<List<String>> ifInstalled(boolean installed, CommandRunner runner) {

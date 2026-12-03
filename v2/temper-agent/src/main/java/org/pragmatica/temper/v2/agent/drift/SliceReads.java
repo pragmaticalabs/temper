@@ -38,7 +38,7 @@ sealed interface SliceReads {
         return HostText.read(files, path)
                        .flatMap(HostTable::number)
                        .map(actual -> Differences.unless(actual == expected,
-                                                      name + " is " + actual + ", the terms say " + expected));
+                                                         name + " is " + actual + ", the terms say " + expected));
     }
 
     record unused() implements SliceReads {}

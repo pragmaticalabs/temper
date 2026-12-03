@@ -15,8 +15,7 @@ sealed interface Rootless {
     String ROOT_DIR = "/var/lib/temper-docker";
 
     static Result<List<String>> differences(CommandRunner runner, long uid) {
-        return Result.all(info(runner, uid, "{{json .SecurityOptions}}"), info(runner, uid, "{{.DockerRootDir}}"))
-                     .map(Rootless::compare);
+        return Result.all(info(runner, uid, "{{json .SecurityOptions}}"), info(runner, uid, "{{.DockerRootDir}}")).map(Rootless::compare);
     }
 
     private static Result<String> info(CommandRunner runner, long uid, String template) {
