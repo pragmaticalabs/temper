@@ -9,6 +9,7 @@ import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.memory.Headroom;
 import org.pragmatica.temper.v2.agent.memory.MemInfo;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 
@@ -83,7 +84,7 @@ public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, S
     }
 
     private Result<Long> memTotal() {
-        return files.read(BookPaths.MEMINFO)
+        return files.read(HostPath.MEMINFO.path())
                     .flatMap(MemInfo::memInfo)
                     .flatMap(info -> info.field(MEM_TOTAL));
     }
