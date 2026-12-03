@@ -9,6 +9,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -154,6 +155,16 @@ class HostReadGateTest {
         assertThat(ACCESS.matcher("HostPath.MEMINFO.path()").find()).isTrue();
         assertThat(ACCESS.matcher("HostPath.CGROUP_MEMORY_MAX.in(cgroup)").find()).isTrue();
         assertThat(ACCESS.matcher("org.pragmatica.temper.v2.agent.seam.HostPath.MEMINFO.path()").find()).isTrue();
+        assertThat(ACCESS.matcher("Files.lines(file)").find()).isTrue();
+        assertThat(ACCESS.matcher("Files . newBufferedReader(file)").find()).isTrue();
+        assertThat(ACCESS.matcher("Files.readString(Path.of(\"/proc/meminfo\"))").find()).isTrue();
+        assertThat(ACCESS.matcher("var process = new ProcessBuilder(\"df\").start();").find()).isTrue();
+        assertThat(ACCESS.matcher("Runtime.getRuntime().exec(\"df\")").find()).isTrue();
+        assertThat(ACCESS.matcher("new String(process.getInputStream().readAllBytes())").find()).isTrue();
+        assertThat(ACCESS.matcher("process.inputReader()").find()).isTrue();
+        assertThat(ACCESS.matcher("new FileInputStream(file)").find()).isTrue();
+        assertThat(ACCESS.matcher("ProtocolJson.readString(ticket)").find()).isFalse();
+        assertThat(ACCESS.matcher("var ticket = JsonMapper.builder().build().readValue(text, Ticket.class);").find()).isFalse();
         assertThat(ACCESS.matcher("HostText.read(files, HostPath.MEMINFO)").find()).isFalse();
         assertThat(ACCESS.matcher("HostText.find(files, HostPath.ARC_MAX)").find()).isFalse();
         assertThat(ACCESS.matcher("return ArcGuard.read(files)").find()).isFalse();
@@ -183,9 +194,58 @@ class HostReadGateTest {
         assertThat(hits(PARSE, sources(MAIN), PARSER_HOMES)).isEmpty();
     }
 
+    private static List<String> accessHits(Path dir) throws IOException {
+        return hits(ACCESS, outsideTheSeam(sources(dir)), List.of("HostAdapters.java"));
+    }
+
     @Test
     void noHostFileIsReachedOutsideTheSeamAndTheAdapterThatImplementsIt() throws IOException {
-        assertThat(hits(ACCESS, outsideTheSeam(sources(MAIN)), List.of("HostAdapters.java"))).isEmpty();
+        assertThat(accessHits(MAIN)).isEmpty();
+    }
+
+    private static Path guardClass(Path root, String name, String body) throws IOException {
+        var dir = Files.createDirectories(root.resolve("guard"));
+
+        Files.writeString(dir.resolve(name + ".java"), "class " + name + " { Object read() { return " + body + "; } }\n");
+        return root;
+    }
+
+    @Test
+    void aRawFileReadOfAHostFileInAGuardClassIsRedAndTheGateNamesTheLine(@TempDir Path root) throws IOException {
+        guardClass(root, "RawRead", "Files.readString(Path.of(\"/proc/meminfo\"))");
+
+        assertThat(accessHits(root)).hasSize(1).first().asString().endsWith("RawRead.java:1");
+    }
+
+    @Test
+    void aRawFileOrProcessReadInAGuardClassIsRedWhicheverCallItUses(@TempDir Path root) throws IOException {
+        var bodies = List.of("Files.lines(file)",
+                             "Files.readAllLines(file)",
+                             "Files.newBufferedReader(file)",
+                             "new ProcessBuilder(\"df\").start()",
+                             "process.getInputStream()");
+
+        for (var index = 0; index < bodies.size(); index++) {
+            guardClass(root, "Raw" + index, bodies.get(index));
+        }
+        assertThat(accessHits(root)).hasSize(bodies.size());
+    }
+
+    @Test
+    void aProtocolJsonReadOfATicketStringInAGuardClassIsGreen(@TempDir Path root) throws IOException {
+        guardClass(root, "TicketRead", "ProtocolJson.readString(ticket)");
+        guardClass(root, "ValueRead", "JsonMapper.builder().build().readValue(text, Ticket.class)");
+
+        assertThat(accessHits(root)).isEmpty();
+    }
+
+    @Test
+    void theSeamAndTheHostAdaptersMayReadRawFiles(@TempDir Path root) throws IOException {
+        var seam = Files.createDirectories(root.resolve("seam"));
+
+        Files.writeString(seam.resolve("Raw.java"), "class Raw { Object r() { return Files.readString(file); } }\n");
+        Files.writeString(root.resolve("HostAdapters.java"), "class HostAdapters { Object r() { return Files.lines(file); } }\n");
+        assertThat(accessHits(root)).isEmpty();
     }
 
     @Test
