@@ -217,7 +217,7 @@ class HostFormsTest {
         assertThat(group.word("name").isFailure()).isTrue();
         assertThat(group.plain("passwd").isFailure()).isTrue();
         assertThat(passwd.word("home").isFailure()).isTrue();
-        assertThat(passwd.plain("uid").isFailure()).isTrue();
+        assertThat(passwd.plain("shell").isFailure()).isTrue();
     }
 
     @Test
@@ -252,7 +252,7 @@ class HostFormsTest {
         assertThat(group.figures()).containsOnlyKeys("gid");
         assertThat(group.names()).containsOnlyKeys("members");
         assertThat(group.words()).isEmpty();
-        assertThat(passwd.figures()).containsOnlyKeys("gid");
+        assertThat(passwd.figures()).containsOnlyKeys("uid", "gid");
         assertThat(passwd.names()).isEmpty();
         assertThat(passwd.words()).isEmpty();
     }

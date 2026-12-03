@@ -114,12 +114,4 @@ class DriftFormsReadUnitTest {
         fixture.commands.unstartable(DriftFixture.GROUP_ROW);
         assertThat(ReadKind.of(fixture.read())).isEqualTo("unreadable");
     }
-
-    @Test
-    void aUserWithNoPasswdRowFailsTheReadAsAbsent(@TempDir Path dir) {
-        var fixture = DriftFixture.clean(dir);
-
-        fixture.commands.on(DriftFixture.PASSWD_ROW, 2, "");
-        assertThat(ReadKind.of(fixture.read())).isEqualTo("absent");
-    }
 }

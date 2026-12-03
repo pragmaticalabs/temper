@@ -329,12 +329,12 @@ public record Grammar(String what,
                                                                          Field.field("gid", Field.Kind.NUMBER),
                                                                          Field.field("members", Field.Kind.LIST))));
 
-    /// `getent passwd <name>`: `name:passwd:uid:gid:gecos:home:shell`; the numbers are checked and `gid` is read. One row.
+    /// `getent passwd <name>`: `name:passwd:uid:gid:gecos:home:shell`; the numbers are checked and `uid` and `gid` are read. One row.
     public static final Grammar PASSWD_ROW = grammar("getent passwd",
                                                      Form.records(":",
                                                                   List.of(Field.ANY_WORD,
                                                                           Field.ANY_WORD,
-                                                                          Field.ANY_NUMBER,
+                                                                          Field.field("uid", Field.Kind.NUMBER),
                                                                           Field.field("gid", Field.Kind.NUMBER),
                                                                           Field.ANY_WORD,
                                                                           Field.ANY_WORD,

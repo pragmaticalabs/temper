@@ -4,7 +4,6 @@ import java.util.List;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
-import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
 import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 
 import static org.pragmatica.lang.Result.success;
@@ -45,11 +44,6 @@ public sealed interface HostRecords {
                      .mapError(cause -> Unreadable.unreadable(what(database, key),
                                                               cause.message()))
                      .flatMap(output -> answered(database, key, output));
-    }
-
-    /// The record of `key`; a database that has none is a failure `Absent`.
-    static Result<HostTable> read(CommandRunner runner, Database database, String key) {
-        return find(runner, database, key).flatMap(found -> found.toResult(Absent.absent(what(database, key))));
     }
 
     private static Result<Option<HostTable>> answered(Database database, String key, CommandOutput output) {
