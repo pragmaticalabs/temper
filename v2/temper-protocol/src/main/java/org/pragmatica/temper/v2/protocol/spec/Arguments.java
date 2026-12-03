@@ -325,15 +325,14 @@ public record Arguments(List<Applied> options,
                : oneLetterRow(body).flatMap(row -> attached(some(row), body.substring(1)));
     }
 
-    /// `-x=v` and `-pl=v` (the head names a row), else `-Dn=v` (a define whose name is the rest of the head).
+    /// `-x=v` and `-pl=v` (the head names a row), else `-Ov` whose value has an `=` inside: `-Dn=v`, and `-Pa=b` (Maven reads the
+    /// profile `a=b`).
     private static Option<Applied> readShortEquals(String head, String tail) {
         var row = MavenOption.byShort(head);
 
         return row.isPresent()
                ? attached(row, tail)
-               : oneLetterRow(head).filter(MavenOption.DEFINE::equals)
-                             .flatMap(define -> attached(some(define),
-                                                         head.substring(1) + "=" + tail));
+               : oneLetterRow(head).flatMap(one -> attached(some(one), head.substring(1) + "=" + tail));
     }
 
     private static Option<MavenOption> oneLetterRow(String body) {

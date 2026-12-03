@@ -34,9 +34,13 @@ class MavenSplitAgreementTest {
         }
     }
 
-    static Stream<Line> lines() throws IOException {
-        try (var in = MavenSplitAgreementTest.class.getResourceAsStream("/s1-mvn-split-oracle.txt")) {
-            assertThat(in).as("the oracle resource").isNotNull();
+    static Stream<Line> lines() {
+        return Stream.of("/s1-mvn-split-oracle.txt", "/s1-mvn-split-oracle2.txt").flatMap(MavenSplitAgreementTest::linesOf);
+    }
+
+    private static Stream<Line> linesOf(String resource) {
+        try (var in = MavenSplitAgreementTest.class.getResourceAsStream(resource)) {
+            assertThat(in).as(resource).isNotNull();
 
             return new String(in.readAllBytes(), StandardCharsets.UTF_8).lines()
                                                                         .map(LINE::matcher)
@@ -47,6 +51,8 @@ class MavenSplitAgreementTest {
                                                                                            m.group(3)))
                                                                         .toList()
                                                                         .stream();
+        } catch (IOException e) {
+            throw new IllegalStateException(resource, e);
         }
     }
 
@@ -70,8 +76,8 @@ class MavenSplitAgreementTest {
     }
 
     @Test
-    void theOracleHasFourteenLines() throws IOException {
-        assertThat(lines().count()).isEqualTo(14);
+    void theOraclesHaveThirtySevenLines() {
+        assertThat(lines().count()).isEqualTo(37);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -79,6 +85,10 @@ class MavenSplitAgreementTest {
     void theClassifier_splitsEveryLineAsMavenDid(Line line) {
         var arguments = Arguments.arguments(line.args());
         var hasPhase = line.args().get(line.args().size() - 1).equals("validate");
+
+        if (line.outcome().equals("BUILD FAILURE")) {
+            return;
+        }
 
         if (line.outcome().startsWith("Unrecognized option")) {
             assertThat(arguments.allClassified()).as(line.toString()).isFalse();
@@ -102,8 +112,13 @@ class MavenSplitAgreementTest {
                                            .substring("Could not find the selected project in the reactor: ".length()));
         }
 
-        if (line.outcome().startsWith("settings file does not exist: /tmp/p/")) {
-            assertThat(split(arguments, MavenOption.SETTINGS)).as(line.toString()).containsExactly("verify");
+        agrees(line, arguments, "settings file does not exist: /tmp/p/", MavenOption.SETTINGS);
+        agrees(line, arguments, "thread count of ", MavenOption.THREADS);
+        agrees(line, arguments, "Could not find project to resume reactor build from: ", MavenOption.RESUME_FROM);
+        if (line.outcome().startsWith("profile \"")) {
+            assertThat(split(arguments, MavenOption.ACTIVATE_PROFILES)).as(line.toString())
+                      .containsExactly(line.outcome().replaceFirst("^profile \"(.*)\" could not be activated$",
+                                                                   "$1"));
         }
 
         if (line.args().contains("-pl") && line.args().contains("m")) {
@@ -112,6 +127,26 @@ class MavenSplitAgreementTest {
 
         if (!hasPhase) {
             assertThat(refusal(line.args())).as(line.toString()).isEqualTo("no-phase-or-goal");
+        }
+    }
+
+    /// Maven failed on the list (a flag bundle or a flag given a value turns the rest into a phase): the classifier refuses it.
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("failures")
+    void aListMavenFailedOn_isRefusedAsUnknown(Line line) {
+        assertThat(Arguments.arguments(line.args()).allClassified()).as(line.toString()).isFalse();
+        assertThat(refusal(line.args())).as(line.toString()).isEqualTo("unknown-argument");
+    }
+
+    static Stream<Line> failures() {
+        return lines().filter(line -> line.outcome()
+                                          .equals("BUILD FAILURE"));
+    }
+
+    private static void agrees(Line line, Arguments arguments, String prefix, MavenOption row) {
+        if (line.outcome().startsWith(prefix)) {
+            assertThat(split(arguments, row)).as(line.toString())
+                      .containsExactly(line.outcome().substring(prefix.length()));
         }
     }
 

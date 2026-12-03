@@ -1,0 +1,27 @@
+Apache Maven 3.9.12 (848fbb4bf2d427b72bdb2471c22fced7ebd9a7a1)
+[-T 2 validate] -> thread count of 2 | no-repo-line
+[-T2 validate] -> thread count of 2 | no-repo-line
+[-T=2 validate] -> thread count of 2 | no-repo-line
+[--threads=2 validate] -> thread count of 2 | no-repo-line
+[--threads 2 validate] -> thread count of 2 | no-repo-line
+[-P foo validate] -> profile "foo" could not be activated | no-repo-line
+[-Pfoo validate] -> profile "foo" could not be activated | no-repo-line
+[-P=foo validate] -> profile "foo" could not be activated | no-repo-line
+[--activate-profiles=foo validate] -> profile "foo" could not be activated | no-repo-line
+[--activate-profiles foo validate] -> profile "foo" could not be activated | no-repo-line
+[-Pa=b validate] -> profile "a=b" could not be activated | no-repo-line
+[-rf zz validate] -> Could not find project to resume reactor build from: zz | no-repo-line
+[-rf=zz validate] -> Could not find project to resume reactor build from: zz | no-repo-line
+[-rfzz validate] -> Unrecognized option: -rfzz | no-repo-line
+[--resume-from=zz validate] -> Could not find project to resume reactor build from: zz | no-repo-line
+[--resume-from zz validate] -> Could not find project to resume reactor build from: zz | no-repo-line
+[-s x.xml validate] -> settings file does not exist: /tmp/p/x.xml | no-repo-line
+[-s=x.xml validate] -> settings file does not exist: /tmp/p/x.xml | no-repo-line
+[-sx.xml validate] -> settings file does not exist: /tmp/p/x.xml | no-repo-line
+[--settings=x.xml validate] -> settings file does not exist: /tmp/p/x.xml | no-repo-line
+[--settings x.xml validate] -> settings file does not exist: /tmp/p/x.xml | no-repo-line
+[-BDfoo=1 validate] -> BUILD FAILURE | no-repo-line
+[--batch-mode=x validate] -> BUILD FAILURE | no-repo-line
+# follow-up (parent, same image): the two BUILD FAILURE lines above, with their ERROR line
+[-BDfoo=1 validate] -> Unknown lifecycle phase "Dfoo=1" (-B is a flag; the rest of the bundle becomes a phase)
+[--batch-mode=x validate] -> Unknown lifecycle phase "x" (a flag given =value: the value becomes a phase)
