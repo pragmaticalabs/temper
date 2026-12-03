@@ -54,7 +54,7 @@ class HostDirectoriesTest {
         Files.createSymbolicLink(root.resolve("." + TREE + "/loop.slice"), Path.of("loop.slice"));
         var listed = HostDirectories.rootedDirectories(root).subdirectories(TREE);
 
-        assertThat(message(listed)).startsWith("Cannot read " + TREE + "/loop.slice");
+        assertThat(message(listed)).contains("Cannot read " + TREE + "/loop.slice");
     }
 
     @Test

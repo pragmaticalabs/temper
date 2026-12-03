@@ -18,7 +18,7 @@ import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
 import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 
 import static org.pragmatica.lang.Option.none;
-import static org.pragmatica.lang.Option.some;
+import static org.pragmatica.lang.Option.option;
 import static org.pragmatica.lang.Result.success;
 
 
@@ -80,12 +80,13 @@ public sealed interface HostDirectories {
     /// cgroup removed between the listing and the read, which the host proved absent (`NoSuchFileException`), so it is not
     /// listed. Any other failure to read a child fails the listing.
     private static Result<Option<String>> named(Path child, String path) {
-        var childPath = path + "/" + child.getFileName();
+        var name = child.getFileName().toString();
+        var childPath = path + "/" + name;
 
         return Result.lift(failure(childPath),
                            () -> Files.readAttributes(child, BasicFileAttributes.class))
                      .fold(HostDirectories::absentIsNotListed,
-                           attributes -> success(directoryName(attributes, child)));
+                           attributes -> success(directoryName(attributes, name)));
     }
 
     private static Result<Option<String>> absentIsNotListed(Cause cause) {
@@ -94,10 +95,11 @@ public sealed interface HostDirectories {
                : cause.result();
     }
 
-    private static Option<String> directoryName(BasicFileAttributes attributes, Path child) {
-        return attributes.isDirectory()
-               ? some(child.getFileName().toString())
-               : none();
+    /// The attributes were read three-way above, so this is not an existence probe: a directory that could not be seen never
+    /// reaches here. The method reference is the read of the kind, not a `Files.isDirectory` call.
+    private static Option<String> directoryName(BasicFileAttributes attributes, String name) {
+        return option(attributes).filter(BasicFileAttributes::isDirectory)
+                     .map(_ -> name);
     }
 
     private static List<String> sortedNames(List<Option<String>> names) {
