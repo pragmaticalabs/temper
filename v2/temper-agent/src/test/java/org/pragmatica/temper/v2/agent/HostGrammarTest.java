@@ -15,8 +15,10 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.guard.Guards;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.Grammar;
+import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,6 +30,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// its lines, its required lines, its unit lines.
 class HostGrammarTest {
     private static final long RESERVE = 1L << 40;
+    private static final int PID = 4242;
+    /// `/proc/<pid>/status`: `Uid:` with its four ids and `Groups:` are the keys read.
+    private static final List<String> STATUS = List.of("Uid:\t1000\t1000\t1000\t1000", "Groups:\t4 24 27");
 
     /// One host file: where it is, its valid lines, which of them the reader needs (`required`), which carry the `kB` unit
     /// (`kilobytes`), and the reader of the agent that consumes it.
@@ -77,7 +82,21 @@ class HostGrammarTest {
                          "c_max                           4    9"),
                  List.of(0, 1, 3),
                  List.of(),
-                 Host::guards);
+                 Host::guards),
+        PROC_SELF_STATUS(HostPath.PROC_SELF_STATUS.path(), STATUS, List.of(0, 1), List.of(), Host::selfStatus),
+        PROC_STATUS(HostPath.PROC_STATUS.of(PID), STATUS, List.of(0, 1), List.of(), Host::pidStatus),
+        VM_MIN_FREE_KBYTES(HostPath.VM_MIN_FREE_KBYTES.path(), List.of("67584"), List.of(0), List.of(), Host::minFreeKbytes),
+        VM_WATERMARK_SCALE_FACTOR(HostPath.VM_WATERMARK_SCALE_FACTOR.path(),
+                                  List.of("10"),
+                                  List.of(0),
+                                  List.of(),
+                                  Host::watermarkScaleFactor),
+        CGROUP_EVENTS(HostPath.CGROUP_EVENTS.in(Cgroups.QUEUE),
+                      List.of("populated 1", "frozen 0"),
+                      List.of(0),
+                      List.of(),
+                      Host::events),
+        CGROUP_OOM_GROUP(HostPath.CGROUP_OOM_GROUP.in(Cgroups.QUEUE), List.of("0"), List.of(0), List.of(), Host::oomGroup);
         final String path;
         final List<String> lines;
         final List<Integer> required;
@@ -105,6 +124,11 @@ class HostGrammarTest {
                 case MEMINFO -> List.of("Cached:         lots kB", "HugePages_Free:    lots", "Foo:   99999999999999999999 kB");
                 case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("foo lots", "foo 99999999999999999999");
                 case ARCSTATS -> List.of("foo                             4    lots", "bar                             lots 5");
+                case PROC_SELF_STATUS, PROC_STATUS -> List.of("Name:\tnot a number",
+                                                              "Cpus_allowed_list:\t0-3,5",
+                                                              "State:\tS (sleeping)",
+                                                              "VmPeak:\t99999999999999999999 kB");
+                case CGROUP_EVENTS -> List.of("frozen lots", "other 99999999999999999999");
                 default -> List.<String> of();
             };
         }
@@ -115,6 +139,8 @@ class HostGrammarTest {
                 case MEMINFO -> List.of("Cached:         5 kB", "HugePages_Free:    3");
                 case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("workingset_refault_anon 3");
                 case ARCSTATS -> List.of("other                           4    7");
+                case PROC_SELF_STATUS, PROC_STATUS -> List.of("Name:\ttemper", "Cpus_allowed_list:\t0-3,5", "Threads:\t4");
+                case CGROUP_EVENTS -> List.of("other 7");
                 default -> List.<String> of();
             };
         }
@@ -125,6 +151,8 @@ class HostGrammarTest {
                 case MEMINFO -> List.of("Foo 12", "Foo: 12 xB", "Foo: 1 2 3 kB", "Foo:");
                 case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("Foo", "Foo 1 2");
                 case ARCSTATS -> List.of("foo 4", "foo 4 5 6");
+                case PROC_SELF_STATUS, PROC_STATUS -> List.of("Foo 12", "Foo");
+                case CGROUP_EVENTS -> List.of("Foo", "Foo 1 2");
                 default -> List.of("Foo 12");
             };
         }
@@ -134,6 +162,14 @@ class HostGrammarTest {
             return this == ARCSTATS
                    ? List.of(3)
                    : required;
+        }
+
+        /// The required lines of a fixed number of columns: `Groups:` takes 0..n figures, so it has no wrong arity (a token that is
+        /// not a number is refused, which `anExtraColumnOnAnyLineIsRefused` pins).
+        List<Integer> fixedArity() {
+            return this == PROC_SELF_STATUS || this == PROC_STATUS
+                   ? List.of(0)
+                   : movable();
         }
 
         private static Result<?> guards(HostFiles files) {
@@ -146,6 +182,38 @@ class HostGrammarTest {
 
         private static Result<?> memoryMax(HostFiles files) {
             return Cgroups.cgroups(files).memoryMax(Cgroups.QUEUE);
+        }
+
+        /// The keys the drift guard reads of a status file: the real uid and the supplementary groups.
+        private static Result<?> fields(HostTable table) {
+            return Result.all(table.plain("Uid"), table.tokens("Groups")).map((uid, groups) -> groups);
+        }
+
+        private static Result<?> selfStatus(HostFiles files) {
+            return HostText.read(files, HostPath.PROC_SELF_STATUS).flatMap(Host::fields);
+        }
+
+        private static Result<?> pidStatus(HostFiles files) {
+            return HostText.read(files, HostPath.PROC_STATUS, PID).flatMap(Host::fields);
+        }
+
+        private static Result<?> minFreeKbytes(HostFiles files) {
+            return HostText.read(files, HostPath.VM_MIN_FREE_KBYTES).flatMap(HostTable::number);
+        }
+
+        private static Result<?> watermarkScaleFactor(HostFiles files) {
+            return HostText.read(files, HostPath.VM_WATERMARK_SCALE_FACTOR).flatMap(HostTable::number);
+        }
+
+        private static Result<?> events(HostFiles files) {
+            return HostText.read(files, HostPath.CGROUP_EVENTS, Cgroups.QUEUE).flatMap(table -> table.plain("populated"));
+        }
+
+        /// The file is there in every case of this test, so `find` answers its text: the figure, or no table.
+        private static Result<?> oomGroup(HostFiles files) {
+            return HostText.find(files, HostPath.CGROUP_OOM_GROUP, Cgroups.QUEUE)
+                           .flatMap(found -> found.toResult(HostError.Absent.absent("memory.oom.group")))
+                           .flatMap(HostTable::number);
         }
     }
 
@@ -356,6 +424,8 @@ class HostGrammarTest {
             case MEMINFO -> List.of("Cached:         5 kB", "Active(anon):    7 kB", "HugePages_Free:    3");
             case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("workingset_refault_anon 3");
             case ARCSTATS -> List.of("other                           4    7");
+            case PROC_SELF_STATUS, PROC_STATUS -> List.of("Name:\ttemper", "Cpus_allowed_list:\t0-3,5");
+            case CGROUP_EVENTS -> List.of("other 7");
             default -> List.<String> of();
         };
 
@@ -367,21 +437,34 @@ class HostGrammarTest {
 
     @Test
     void theTableOfThisTestCoversEveryEntryOfHostPathWithItsGrammar() {
-        for (var entry : HostPath.values()) {
+        for (var entry : textEntries()) {
             var host = List.of(Host.values()).stream()
-                           .filter(each -> each.path.equals(entry.perCgroup() ? entry.in(Cgroups.QUEUE).unwrap() : entry.path()))
+                           .filter(each -> each.path.equals(pathOf(entry)))
                            .findFirst();
 
             assertThat(host).as(entry + " has a fixture").isPresent();
             assertThat(host.get().required).as(entry + " required lines")
                                            .hasSize(entry.grammar().required().size() + entry.grammar().header().size());
         }
-        assertThat(Host.values()).hasSize(HostPath.values().length);
+        assertThat(Host.values()).hasSize(textEntries().size());
+    }
+
+    /// The entries read as text: a listed directory and a program have no grammar of their own.
+    private static List<HostPath> textEntries() {
+        return List.of(HostPath.values()).stream().filter(HostPath::hasText).toList();
+    }
+
+    private static String pathOf(HostPath entry) {
+        return entry.perPid()
+               ? entry.of(PID)
+               : entry.perCgroup()
+                 ? entry.in(Cgroups.QUEUE).unwrap()
+                 : entry.path();
     }
 
     private static Grammar grammarOf(Host host) {
-        return List.of(HostPath.values()).stream()
-                   .filter(entry -> host.path.equals(entry.perCgroup() ? entry.in(Cgroups.QUEUE).unwrap() : entry.path()))
+        return textEntries().stream()
+                   .filter(entry -> host.path.equals(pathOf(entry)))
                    .findFirst()
                    .orElseThrow()
                    .grammar();
@@ -438,7 +521,7 @@ class HostGrammarTest {
     void aRequiredKeyWithTheWrongArityIsRefusedWhicheverColumnIsMissingOrExtra(Host host, @TempDir Path root) {
         var problems = new ArrayList<String>();
 
-        for (var index : host.movable()) {
+        for (var index : host.fixedArity()) {
             var line = host.lines.get(index);
             var cut = line.substring(0, line.trim().lastIndexOf(' ') < 0 ? 0 : line.trim().lastIndexOf(' '));
 

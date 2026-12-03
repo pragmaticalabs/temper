@@ -29,9 +29,11 @@ final class DriftFixture {
     static final String PASSWD_ROW = "getent passwd temper";
     static final String CRONTAB = "crontab -l";
     static final String ATQ = HostPath.ATQ.path();
-    static final String DOCKER_INFO = "docker -H unix:///run/user/1001/docker.sock info --format {{json .SecurityOptions}} {{.DockerRootDir}}";
+    static final String DOCKER_SECURITY = "docker -H unix:///run/user/1001/docker.sock info --format {{json .SecurityOptions}}";
+    static final String DOCKER_ROOT = "docker -H unix:///run/user/1001/docker.sock info --format {{.DockerRootDir}}";
     static final String CRON_REFUSAL = "You (temper) are not allowed to use this program (crontab)\nSee crontab(1) for more information\n";
-    static final String ROOTLESS = "[\"name=seccomp,profile=builtin\",\"name=rootless\"] /var/lib/temper-docker\n";
+    static final String ROOTLESS = "[\"name=seccomp,profile=builtin\",\"name=rootless\"]\n";
+    static final String TEMPER_ROOT = "/var/lib/temper-docker\n";
 
     final Path dir;
     final FakeHost host;
@@ -121,6 +123,7 @@ final class DriftFixture {
                 .on(GROUP_ROW, 0, "docker:x:998:aether\n")
                 .on(PASSWD_ROW, 0, "temper:x:1001:1001::/home/temper:/bin/bash\n")
                 .on(CRONTAB, 1, CRON_REFUSAL)
-                .on(DOCKER_INFO, 0, ROOTLESS);
+                .on(DOCKER_SECURITY, 0, ROOTLESS)
+                .on(DOCKER_ROOT, 0, TEMPER_ROOT);
     }
 }
