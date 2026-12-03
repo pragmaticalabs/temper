@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `Class#method` with no list syntax, and a positive `--repeat` and `--mem`. A malformed spec is a typed failure.
 class SpecShapeRefusedTest {
     private static RawSpec raw(String repo, String sha, List<String> tests, int repeat, Option<Integer> mem) {
-        return RawSpec.rawSpec(repo, sha, "build", List.of("verify"), tests, List.of(), mem, repeat, false, List.of());
+        return RawSpec.rawSpec(repo, sha, "build", List.of("verify"), tests, List.of(), mem, repeat, false, List.of(), false, "host", Option.none());
     }
 
     private static boolean refused(RawSpec raw) {

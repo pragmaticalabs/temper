@@ -11,7 +11,7 @@ final class Raw {
     static final long GIB = 1L << 30;
 
     static RawSpec build(List<String> args, List<String> tests, List<String> its, Option<Integer> memGiB) {
-        return RawSpec.rawSpec("pragmaticalabs/temper", SHA, "build", args, tests, its, memGiB, 1, false, List.of());
+        return RawSpec.rawSpec("pragmaticalabs/temper", SHA, "build", args, tests, its, memGiB, 1, false, List.of(), false, "host", Option.none());
     }
 
     static RawSpec build(List<String> args) {
@@ -19,6 +19,6 @@ final class Raw {
     }
 
     static RawSpec mutate(List<String> ids) {
-        return RawSpec.rawSpec("pragmaticalabs/temper", SHA, "mutate", List.of(), List.of(), List.of(), Option.none(), 1, false, ids);
+        return RawSpec.rawSpec("pragmaticalabs/temper", SHA, "mutate", List.of(), List.of(), List.of(), Option.none(), 1, false, ids, false, "host", Option.none());
     }
 }

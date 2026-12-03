@@ -33,7 +33,7 @@ class RefusalIsRecordTest {
     @Test
     void malformedSpec_isNotARefusal() {
         var raw = org.pragmatica.temper.v2.protocol.spec.RawSpec.rawSpec("no-slash", Raw.SHA, "build", List.of("verify"), List.of(), List.of(),
-                                                                         org.pragmatica.lang.Option.none(), 1, false, List.of());
+                                                                         org.pragmatica.lang.Option.none(), 1, false, List.of(), false, "host", org.pragmatica.lang.Option.none());
         var failure = Spec.parse(raw, 64 * Raw.GIB).fold(cause -> cause, spec -> null);
 
         assertThat(failure).isNotInstanceOf(SpecError.Refused.class);
