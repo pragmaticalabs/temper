@@ -98,8 +98,8 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     /// other upload is not the lease holder's. Both are `409`.
     public Result<Upload> uploaded(HostName host, long epoch, String hash, UtcInstant at) {
         return switch (state) {
-            case Running(var holder, var holderEpoch, _) when holder.equals(host) && holderEpoch == epoch -> stored(hash,
-                                                                                                                    at);
+            case Running(var holder, var holderEpoch, _) when holder.equals(host) && holderEpoch == epoch -> Result.success(stored(hash,
+                                                                                                                                   at));
             case Ingested(var stored, _) when stored.equals(hash) -> Result.success(Upload.Repeat.repeat(this));
             case Ingested _ -> RecordConflict.recordConflict(id()).result();
             case Waiting _, Offered _, Running _, Sealed _ -> NotLeaseHolder.notLeaseHolder(id()).result();
