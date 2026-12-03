@@ -15,6 +15,7 @@
 
     <modules>
         <module>temper-protocol</module>
+        <module>temper-terms</module>
     </modules>
 
     <properties>

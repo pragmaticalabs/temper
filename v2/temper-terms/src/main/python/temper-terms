@@ -1,0 +1,5 @@
+#!/usr/bin/python3 -I
+# STUB (RED step): refuses everything. The real program replaces this file.
+import sys
+sys.stderr.write("temper-terms: refused stub: not implemented\n")
+sys.exit(83)
