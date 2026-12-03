@@ -6,17 +6,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
+import org.pragmatica.temper.v2.agent.guard.GuardReading;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// AD2 (D753-755) and the pinned-uncharged formula (D740ff). FI38: pinned uncharged at 0.9 and 1.01 of reserve (a fake
-/// meminfo); above reserve the agent sets H=0 and raises reserve-low, at or below it nothing. The host test of the same row is
-/// ReserveLowAbovePeakTest (S2.md 101); this is its unit form (G9).
-class ReserveGuardUnitTest {
+/// meminfo); above reserve the agent sets H=0 and raises reserve-low, at or below it nothing. Runs as a unit test over fake files
+/// under the name of the S2.md 101 row (CTO ruling G9); the host row stays for later.
+class ReserveLowAbovePeakTest {
     private static final long RESERVE_KB = 20_000;
     private static final long RESERVE = RESERVE_KB * 1024;
 
-    private static org.pragmatica.temper.v2.agent.guard.GuardReading atKb(Path root, long usedKb) {
+    private static GuardReading atKb(Path root, long usedKb) {
         return GuardFixture.readOk(GuardFixture.pinnedUncharged(root, usedKb), GuardFixture.terms(RESERVE, Option.some(0L)));
     }
 

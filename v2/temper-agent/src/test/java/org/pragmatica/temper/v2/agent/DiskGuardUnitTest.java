@@ -8,16 +8,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// AD9 (D936): the agent refuses offers while disk_free < disk_floor. A refusal guard, not an admission model: H is not
-/// changed and no alarm is raised. The host test of the same row is LowDiskRefusesTest (S2.md 101); this is its unit form (G9).
+/// changed and no alarm is raised. The host test of the same row is LowDiskRefusesTest (S2.md 101, host-only; CTO ruling G8); this is its unit twin.
 class DiskGuardUnitTest {
     private static final long RESERVE = 1_000_000_000L;
 
-    private static org.pragmatica.temper.v2.agent.guard.GuardReading withFree(Path root, long free) {
+    private static GuardReading withFree(Path root, long free) {
         return GuardFixture.read(GuardFixture.host(root, 20_000, 3000),
                                  GuardFixture.terms(RESERVE, Option.some(0L)),
                                  _ -> Result.success(free)).unwrap();

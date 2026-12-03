@@ -6,15 +6,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
+import org.pragmatica.temper.v2.agent.guard.GuardReading;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// AD2 (D749-752): zfs_arc_max 0 or above arc_cap drives H=0 and the alarm arc-uncapped. The host test of the same row is
-/// ArcUncappedRefusesAllTest (S2.md 100); this is its unit form over fake files (G9: the names stay apart).
-class ArcGuardUnitTest {
+/// AD2 (D749-752): zfs_arc_max 0 or above arc_cap drives H=0 and the alarm arc-uncapped. Runs as a unit test over fake files
+/// under the name of the S2.md 100 row (CTO ruling G9); the host row stays for later.
+class ArcUncappedRefusesAllTest {
     private static final long RESERVE = 1_000_000_000L;
 
-    private static org.pragmatica.temper.v2.agent.guard.GuardReading readWithParam(Path root, String param) {
+    private static GuardReading readWithParam(Path root, String param) {
         var host = GuardFixture.zfs(GuardFixture.host(root, 20_000, 3000), param, 4_096_000);
 
         return GuardFixture.readOk(host, GuardFixture.terms(RESERVE, Option.some(0L)));
