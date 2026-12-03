@@ -1,17 +1,24 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.io.File;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.Arrays;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
+import java.util.stream.Stream;
 
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.seam.HostDirectory;
 import org.pragmatica.temper.v2.agent.seam.HostError;
+import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
 import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 
-import static org.pragmatica.lang.Option.option;
+import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
 
 
@@ -36,22 +43,68 @@ public sealed interface HostDirectories {
                : HostError.Malformed.malformed("host path", path + " leaves the root").result();
     }
 
+    /// The three-way listing (C-S2-HOSTREAD M2), by listing and classifying how it ended; the directory is never probed first,
+    /// because a probe answers `false` for a directory it cannot see. Only the JDK's `NoSuchFileException` is `Absent`; every
+    /// other `IOException` (`AccessDeniedException` under a directory that cannot be entered, a file listed as a directory)
+    /// is `Unreadable`. `HostDirectoriesTest` pins both sides.
     private static Result<List<String>> listed(Path directory, String path) {
-        return Files.isDirectory(directory)
-               ? listing(directory, path)
-               : HostError.Absent.absent(path).result();
+        return Result.lift(failure(path),
+                           () -> drained(Files.list(directory)))
+                     .flatMap(children -> classified(children, path))
+                     .map(HostDirectories::sortedNames);
     }
 
-    private static Result<List<String>> listing(Path directory, String path) {
-        return option(directory.toFile().listFiles(File::isDirectory)).map(HostDirectories::sortedNames)
-                     .toResult(Unreadable.unreadable(path, "the directory cannot be listed"));
+    /// The listing's children, read to the end and the stream closed (`Stream.close` throws nothing checked).
+    private static List<Path> drained(Stream<Path> children) {
+        try (children) {
+            return children.toList();
+        }
     }
 
-    private static List<String> sortedNames(File[] directories) {
-        return Arrays.stream(directories)
-                     .map(File::getName)
-                     .sorted()
-                     .toList();
+    private static Result<List<Option<String>>> classified(List<Path> children, String path) {
+        return Result.allOf(children.stream().map(child -> named(child, path)).toList());
+    }
+
+    private static Fn1<HostError, Throwable> failure(String path) {
+        return thrown -> failure(thrown, path);
+    }
+
+    private static HostError failure(Throwable thrown, String path) {
+        return thrown instanceof NoSuchFileException
+               ? Absent.absent(path)
+               : Unreadable.unreadable(path,
+                                       Causes.fromThrowable(thrown).message());
+    }
+
+    /// The child's name when it is a directory, else `none`. Design-out: a child that is gone by the time it is read is a
+    /// cgroup removed between the listing and the read, which the host proved absent (`NoSuchFileException`), so it is not
+    /// listed. Any other failure to read a child fails the listing.
+    private static Result<Option<String>> named(Path child, String path) {
+        var childPath = path + "/" + child.getFileName();
+
+        return Result.lift(failure(childPath),
+                           () -> Files.readAttributes(child, BasicFileAttributes.class))
+                     .fold(HostDirectories::absentIsNotListed,
+                           attributes -> success(directoryName(attributes, child)));
+    }
+
+    private static Result<Option<String>> absentIsNotListed(Cause cause) {
+        return cause instanceof Absent
+               ? success(none())
+               : cause.result();
+    }
+
+    private static Option<String> directoryName(BasicFileAttributes attributes, Path child) {
+        return attributes.isDirectory()
+               ? some(child.getFileName().toString())
+               : none();
+    }
+
+    private static List<String> sortedNames(List<Option<String>> names) {
+        return names.stream()
+                    .flatMap(Option::stream)
+                    .sorted()
+                    .toList();
     }
 
     record unused() implements HostDirectories {}

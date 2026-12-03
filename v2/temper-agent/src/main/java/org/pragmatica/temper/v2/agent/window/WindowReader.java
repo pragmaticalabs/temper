@@ -15,6 +15,7 @@ import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostDirectory;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.Exit;
@@ -32,8 +33,6 @@ import static org.pragmatica.lang.Result.success;
 /// other unit: the root children carry the other units' kills (the propagation fact, D872-875), and `own(r)` is the caller's
 /// set of the run's own cgroups.
 public record WindowReader(HostFiles files, HostDirectory directories, CommandRunner runner, Clock clock) {
-    private static final String ROOT = "/sys/fs/cgroup";
-    private static final String VMSTAT = "/proc/vmstat";
     private static final String QUEUE = "temper.slice";
     private static final String GLOBAL_KILL = "Out of memory: Killed process";
 
@@ -95,12 +94,12 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     }
 
     private Result<Long> vmstat() {
-        return files.read(VMSTAT)
+        return files.read(HostPath.VMSTAT.path())
                     .flatMap(text -> CounterText.field("vmstat", text, "oom_kill"));
     }
 
     private Result<Map<String, EventCounts>> roots() {
-        return directories.subdirectories(ROOT)
+        return directories.subdirectories(HostPath.cgroupRoot())
                           .flatMap(this::allRootEvents)
                           .map(WindowReader::present);
     }
@@ -110,7 +109,7 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     }
 
     private Result<Option<Entry<String, EventCounts>>> rootEvents(String name) {
-        return files.find(cgroupFile(name, "memory.events"))
+        return files.find(cgroupFile(HostPath.CGROUP_MEMORY_EVENTS, name))
                     .flatMap(found -> parsed(name, found));
     }
 
@@ -129,16 +128,16 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     }
 
     private Result<Long> queueLocal() {
-        return events(QUEUE, "memory.events.local").map(EventCounts::oom);
+        return events(QUEUE, HostPath.CGROUP_MEMORY_EVENTS_LOCAL).map(EventCounts::oom);
     }
 
-    private Result<EventCounts> events(String cgroup, String file) {
-        return files.read(cgroupFile(cgroup, file))
+    private Result<EventCounts> events(String cgroup, HostPath entry) {
+        return files.read(cgroupFile(entry, cgroup))
                     .flatMap(EventCounts::eventCounts);
     }
 
     private Result<EventCounts> ownEvents(List<String> cgroups) {
-        return Result.allOf(cgroups.stream().map(cgroup -> events(cgroup, "memory.events")).toList()).map(WindowReader::total);
+        return Result.allOf(cgroups.stream().map(cgroup -> events(cgroup, HostPath.CGROUP_MEMORY_EVENTS)).toList()).map(WindowReader::total);
     }
 
     private static EventCounts total(List<EventCounts> parts) {
@@ -147,8 +146,9 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
                             EventCounts::plus);
     }
 
-    private static String cgroupFile(String cgroup, String file) {
-        return ROOT + "/" + cgroup.replaceAll("^/+", "") + "/" + file;
+    /// `systemctl show` spells a cgroup with a leading slash; the table's entry takes the name under the cgroup root.
+    private static String cgroupFile(HostPath entry, String cgroup) {
+        return entry.in(cgroup.replaceAll("^/+", ""));
     }
 
     private Result<DockerMark> docker() {
@@ -188,7 +188,7 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     private Result<Long> unitKills(String controlGroup) {
         return controlGroup.isBlank()
                ? success(0L)
-               : events(controlGroup, "memory.events").map(EventCounts::oomKill);
+               : events(controlGroup, HostPath.CGROUP_MEMORY_EVENTS).map(EventCounts::oomKill);
     }
 
     /// Strategy DESIGN-OUT (facts G-d): the journal is a tie-break that may only add `host-oom` (D837-838), so a journal that
