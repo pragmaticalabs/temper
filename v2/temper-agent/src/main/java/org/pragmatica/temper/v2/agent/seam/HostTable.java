@@ -10,9 +10,10 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 import static org.pragmatica.lang.Result.success;
 
 
-/// A host text file read against its `Grammar`: every figure by key, each with the unit its column carried. A figure is asked
-/// for in its own unit: a count is not read as bytes, nor bytes as a count.
-public record HostTable(String what, Map<String, Figure> figures) {
+/// A host text file read against its `Grammar`: the figure of every key the grammar names, each with the unit its column carried,
+/// and the figures of every variadic key. A key the grammar does not name is not in the table: its value was never read, and no
+/// accessor asks for it (C-S2-PARSE-2). A figure is asked for in its own unit: a count is not read as bytes, nor bytes as a count.
+public record HostTable(String what, Map<String, Figure> figures, Map<String, List<Figure>> lists) {
     /// One figure: `value` in bytes when the column was `kB`, as written otherwise.
     public record Figure(long value, Unit unit) {
         public Figure(long value, Unit unit) {
@@ -32,14 +33,20 @@ public record HostTable(String what, Map<String, Figure> figures) {
         }
     }
 
-    public HostTable(String what, Map<String, Figure> figures) {
+    public HostTable(String what, Map<String, Figure> figures, Map<String, List<Figure>> lists) {
         this.what = what;
         this.figures = Map.copyOf(figures);
+        this.lists = Map.copyOf(lists);
         Components.nonNull(this);
     }
 
+    public static HostTable hostTable(String what, Map<String, Figure> figures, Map<String, List<Figure>> lists) {
+        return new HostTable(what, figures, lists);
+    }
+
+    /// A table of fixed figures only.
     public static HostTable hostTable(String what, Map<String, Figure> figures) {
-        return new HostTable(what, figures);
+        return hostTable(what, figures, Map.of());
     }
 
     /// The figure of a key written without a unit (`HugePages_Total`, a `memory.stat` field).
@@ -52,9 +59,15 @@ public record HostTable(String what, Map<String, Figure> figures) {
         return figure(key, Unit.KILOBYTES);
     }
 
-    /// The figures of a key declared variadic: 0..n of them.
+    /// The figures of a key declared variadic: 0..n of them, in the order of the line.
     public Result<List<Long>> tokens(String key) {
-        return HostError.Unreadable.unreadable(what, "tokens of " + key + " are not read yet").result();
+        return HostText.field(what, lists, key).map(HostTable::values);
+    }
+
+    private static List<Long> values(List<Figure> figures) {
+        return figures.stream()
+                      .map(Figure::value)
+                      .toList();
     }
 
     /// The one figure of a one-number file.

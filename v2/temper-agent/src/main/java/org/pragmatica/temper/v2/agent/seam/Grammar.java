@@ -1,27 +1,41 @@
 package org.pragmatica.temper.v2.agent.seam;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
+import static org.pragmatica.lang.Option.option;
 
-/// The grammar of one host text file, the one table `HostText` reads every line of that file against (C-S2-PARSE). A line is
-/// read when its key has a shape here and its columns fit it exactly; any other line, an unknown unit, a repeated key or a
-/// `required` key the text lacks makes the whole read fail. There is no per-file check beside this table.
+
+/// The grammar of one host text file, the one table `HostText` reads every line of that file against (C-S2-PARSE). There is no
+/// per-file check beside this table, and one rule for every file (C-S2-PARSE-2):
+///
+/// Required keys match their declared shape exactly; an unlisted key is checked only against the file's generic line form and its
+/// value is never read; a malformed line anywhere makes the whole file unreadable.
+///
+/// A line of a named key is read when its columns fit that key's shape exactly (a variadic shape: at least its columns); a
+/// line of any other key must fit one of the generic forms, and then it is dropped, so the table holds nothing of it. A line
+/// that fits no form, an unknown unit, a repeated key or a `required` key the text lacks makes the whole read fail. A kernel
+/// that adds a field does not make a file unreadable, because an unlisted key is never refused for being unlisted.
 ///
 /// - `suffix`: what the kernel writes after the key (`:` in meminfo, nothing elsewhere)
 /// - `header`: the columns of each line before the first row (the two lines `arcstats` opens with), a column that is empty
 ///   being any text
-/// - `keys`: the keys named here, each with its own shape; an unnamed key takes the first of `others` that fits (a table
-///   whose keys the agent does not read, and that differ between kernels)
+/// - `keys`: the keys named here, each with its own shape, every `required` key among them; a file of a bare figure names its
+///   one key as the grammar's `what`
+/// - `generic`: the generic line forms, the shapes a line of an unnamed key may take (a table whose keys the agent does not
+///   read, and that differ between kernels); only their columns are checked, never their value
 /// - `required`: the keys the reader needs; a text without one was cut short
 public record Grammar(String what,
                       String suffix,
                       List<List<String>> header,
                       Map<String, Shape> keys,
-                      List<Shape> others,
+                      List<Shape> generic,
                       List<String> required) {
     /// The unit column of a line: a count has none (its `token` is empty), `kB` is times 1024.
     public enum Unit {
@@ -56,7 +70,7 @@ public record Grammar(String what,
         public static final Shape NUMBER = shape(false, 1, 0, Unit.NONE);
         /// `key figure figure ...`: the key and then 0..n counts (`Groups:` of `/proc/<pid>/status`); `arity` is the least
         /// number of columns (the key), `value` the column of the first figure.
-        public static final Shape VARIADIC = variadic(true, 1, 1, Unit.NONE);
+        public static final Shape VARIADIC = shape(true, 1, 1, Unit.NONE, true);
 
         public Shape(boolean keyed, int arity, int value, Unit unit, boolean variadic) {
             this.keyed = keyed;
@@ -68,12 +82,12 @@ public record Grammar(String what,
         }
 
         public static Shape shape(boolean keyed, int arity, int value, Unit unit) {
-            return new Shape(keyed, arity, value, unit, false);
+            return shape(keyed, arity, value, unit, false);
         }
 
-        /// A shape of `arity` columns at least: the columns from `value` on are each one figure of `unit`.
-        public static Shape variadic(boolean keyed, int arity, int value, Unit unit) {
-            return new Shape(keyed, arity, value, unit, true);
+        /// A shape of `arity` columns, or at least `arity` when `variadic`: the columns from `value` on are each one figure.
+        public static Shape shape(boolean keyed, int arity, int value, Unit unit, boolean variadic) {
+            return new Shape(keyed, arity, value, unit, variadic);
         }
     }
 
@@ -81,13 +95,13 @@ public record Grammar(String what,
                    String suffix,
                    List<List<String>> header,
                    Map<String, Shape> keys,
-                   List<Shape> others,
+                   List<Shape> generic,
                    List<String> required) {
         this.what = what;
         this.suffix = suffix;
         this.header = List.copyOf(header);
         this.keys = Map.copyOf(keys);
-        this.others = List.copyOf(others);
+        this.generic = List.copyOf(generic);
         this.required = List.copyOf(required);
         Components.nonNull(this);
     }
@@ -96,9 +110,19 @@ public record Grammar(String what,
                                   String suffix,
                                   List<List<String>> header,
                                   Map<String, Shape> keys,
-                                  List<Shape> others,
+                                  List<Shape> generic,
                                   List<String> required) {
-        return new Grammar(what, suffix, header, keys, others, required);
+        return new Grammar(what, suffix, header, keys, generic, required);
+    }
+
+    /// The shape the grammar declares for the key, if it names it.
+    public Option<Shape> declared(String key) {
+        return option(keys.get(key));
+    }
+
+    /// Each of the keys declared as a count.
+    public static Map<String, Shape> counts(String... keys) {
+        return Arrays.stream(keys).collect(Collectors.toMap(key -> key, _ -> Shape.COUNT));
     }
 
     /// `count` columns of any text.
@@ -106,13 +130,13 @@ public record Grammar(String what,
         return Collections.nCopies(count, "");
     }
 
-    /// A file of one number and a line end.
+    /// A file of one number and a line end: its one key is `what`, and it has no generic form (any other line is malformed).
     public static Grammar grammar(String what) {
-        return grammar(what, "", List.of(), Map.of(), List.of(Shape.NUMBER), List.of(what));
+        return grammar(what, "", List.of(), Map.of(what, Shape.NUMBER), List.of(), List.of(what));
     }
 
     /// `/proc/meminfo`: `Key:   123 kB` bytes, `HugePages_Total:  0` a count. The three byte figures the reserve reads are
-    /// required; a key not named here is read when it is a count or a kB figure (marked guess: the kernel's list of keys
+    /// required; any other key need only be a count line or a kB line and its figure is never read (the kernel's list of keys
     /// differs between versions, so only the keys the agent reads, and the one count it pins, are named).
     public static final Grammar MEMINFO = grammar("meminfo",
                                                   ":",
@@ -132,7 +156,7 @@ public record Grammar(String what,
     public static final Grammar ROOT_MEMORY_STAT = grammar("memory.stat",
                                                            "",
                                                            List.of(),
-                                                           Map.of(),
+                                                           counts("anon", "file", "kernel", "sock", "slab_reclaimable"),
                                                            List.of(Shape.COUNT),
                                                            List.of("anon", "file", "kernel", "sock", "slab_reclaimable"));
 
@@ -140,7 +164,11 @@ public record Grammar(String what,
     public static final Grammar CGROUP_MEMORY_STAT = grammar("memory.stat",
                                                              "",
                                                              List.of(),
-                                                             Map.of(),
+                                                             counts("active_file",
+                                                                    "inactive_file",
+                                                                    "file_dirty",
+                                                                    "file_writeback",
+                                                                    "slab_reclaimable"),
                                                              List.of(Shape.COUNT),
                                                              List.of("active_file",
                                                                      "inactive_file",
