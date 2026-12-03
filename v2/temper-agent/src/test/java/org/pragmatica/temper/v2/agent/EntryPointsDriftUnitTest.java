@@ -45,16 +45,16 @@ class EntryPointsDriftUnitTest {
     }
 
     @Test
-    void anAtqThatCannotBeStartedIsTheFenceByAbsence(@TempDir Path dir) {
+    void anAtqThatIsNotInstalledIsTheFenceByAbsenceAndIsNeverRun(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.commands.absent(DriftFixture.ATQ);
         assertThat(fixture.readOk().headroomZero()).isFalse();
+        assertThat(fixture.commands.calls()).doesNotContain(DriftFixture.ATQ);
     }
 
     @Test
     void anAtqThatRefusesIsQuiet(@TempDir Path dir) {
-        var fixture = DriftFixture.clean(dir);
+        var fixture = DriftFixture.clean(dir).atqInstalled();
 
         fixture.commands.on(DriftFixture.ATQ, 1, "You do not have permission to use at.\n");
         assertThat(fixture.readOk().headroomZero()).isFalse();
@@ -62,7 +62,7 @@ class EntryPointsDriftUnitTest {
 
     @Test
     void anAtqThatListsIsDrift(@TempDir Path dir) {
-        var fixture = DriftFixture.clean(dir);
+        var fixture = DriftFixture.clean(dir).atqInstalled();
 
         fixture.commands.on(DriftFixture.ATQ, 0, "");
         assertThat(fixture.readOk().headroomZero()).isTrue();

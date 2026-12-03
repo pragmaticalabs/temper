@@ -55,7 +55,7 @@ class DriftReadFailureUnitTest {
     void aCrontabThatCannotBeStartedFailsTheRead(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.commands.absent(DriftFixture.CRONTAB);
+        fixture.commands.unstartable(DriftFixture.CRONTAB);
         assertThat(fixture.read().isFailure()).isTrue();
     }
 
@@ -63,7 +63,7 @@ class DriftReadFailureUnitTest {
     void aDockerInfoThatCannotBeStartedFailsTheRead(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.commands.absent(DriftFixture.DOCKER_INFO);
+        fixture.commands.unstartable(DriftFixture.DOCKER_INFO);
         assertThat(fixture.read().isFailure()).isTrue();
     }
 

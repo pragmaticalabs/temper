@@ -28,7 +28,7 @@ final class DriftFixture {
     static final String GROUP_ROW = "getent group 998";
     static final String PASSWD_ROW = "getent passwd temper";
     static final String CRONTAB = "crontab -l";
-    static final String ATQ = "atq";
+    static final String ATQ = HostPath.ATQ.path();
     static final String DOCKER_INFO = "docker -H unix:///run/user/1001/docker.sock info --format {{json .SecurityOptions}} {{.DockerRootDir}}";
     static final String CRON_REFUSAL = "You (temper) are not allowed to use this program (crontab)\nSee crontab(1) for more information\n";
     static final String ROOTLESS = "[\"name=seccomp,profile=builtin\",\"name=rootless\"] /var/lib/temper-docker\n";
@@ -53,6 +53,12 @@ final class DriftFixture {
         fixture.proc();
         fixture.scriptCommands();
         return fixture;
+    }
+
+    /// `atq` is installed: its file is on the fake host (the fence by absence is the clean fixture's state, no file).
+    DriftFixture atqInstalled() {
+        host.file(ATQ, "#!/bin/sh\n");
+        return this;
     }
 
     Result<DriftReading> read() {
@@ -115,7 +121,6 @@ final class DriftFixture {
                 .on(GROUP_ROW, 0, "docker:x:998:aether\n")
                 .on(PASSWD_ROW, 0, "temper:x:1001:1001::/home/temper:/bin/bash\n")
                 .on(CRONTAB, 1, CRON_REFUSAL)
-                .absent(ATQ)
                 .on(DOCKER_INFO, 0, ROOTLESS);
     }
 }

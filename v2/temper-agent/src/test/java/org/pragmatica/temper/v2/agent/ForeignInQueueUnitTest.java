@@ -89,6 +89,6 @@ class ForeignInQueueUnitTest {
 
     private static boolean isARead(String line) {
         return line.startsWith("systemctl show ") || line.startsWith("systemctl --user show ") || line.startsWith("stat ")
-               || line.startsWith("getent ") || line.equals("crontab -l") || line.equals("atq") || line.startsWith("docker -H ") && line.contains(" info ");
+               || line.startsWith("getent ") || line.equals("crontab -l") || line.equals(DriftFixture.ATQ) || line.startsWith("docker -H ") && line.contains(" info ");
     }
 }
