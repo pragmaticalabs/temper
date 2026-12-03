@@ -19,10 +19,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// or directory)`; JDK 17 to 21 spelt `error=2, No such file or directory`), and the last three tests pin that spelling against the real
 /// process runner, so the fake cannot drift from what the adapter reports.
 class AtqStartFailureDriftUnitTest {
-    private static String how(Result<?> result) {
-        return result.fold(cause -> cause.getClass().getSimpleName(), reading -> "read");
-    }
-
     private static String message(Result<?> result) {
         return result.fold(cause -> cause.message(), reading -> "read");
     }
@@ -41,7 +37,7 @@ class AtqStartFailureDriftUnitTest {
 
         fixture.commands.unreadable(DriftFixture.ATQ);
 
-        assertThat(how(fixture.read())).isEqualTo("Unreadable");
+        assertThat(ReadKind.of(fixture.read())).isEqualTo("unreadable");
         assertThat(message(fixture.read())).contains(DriftFixture.ATQ);
     }
 
@@ -51,7 +47,7 @@ class AtqStartFailureDriftUnitTest {
 
         fixture.commands.notStarted(DriftFixture.ATQ, "Exec failed, error: 20 (Not a directory)");
 
-        assertThat(how(fixture.read())).isEqualTo("Unreadable");
+        assertThat(ReadKind.of(fixture.read())).isEqualTo("unreadable");
     }
 
     @Test
@@ -69,7 +65,7 @@ class AtqStartFailureDriftUnitTest {
 
         fixture.commands.via(DriftFixture.ATQ, HostAdapters.processRunner(), List.of(denied(dir).toString()));
 
-        assertThat(how(fixture.read())).isEqualTo("Unreadable");
+        assertThat(ReadKind.of(fixture.read())).isEqualTo("unreadable");
     }
 
     @Test

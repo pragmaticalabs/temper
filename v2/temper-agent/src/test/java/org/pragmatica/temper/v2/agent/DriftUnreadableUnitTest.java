@@ -9,7 +9,6 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 
@@ -50,10 +49,6 @@ class DriftUnreadableUnitTest {
         return root.resolve("." + hostPath).normalize();
     }
 
-    private static String how(Result<?> result) {
-        return result.fold(cause -> cause.getClass().getSimpleName(), reading -> "read");
-    }
-
     private static void mode(Path path, String mode) throws IOException {
         Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(mode));
     }
@@ -67,7 +62,7 @@ class DriftUnreadableUnitTest {
         Files.delete(file);
         Files.createDirectory(file);
 
-        assertThat(how(fixture.read())).isEqualTo("Unreadable");
+        assertThat(ReadKind.of(fixture.read())).isEqualTo("unreadable");
     }
 
     @ParameterizedTest
@@ -79,7 +74,7 @@ class DriftUnreadableUnitTest {
         try {
             mode(file, "---------");
             assumeTrue(readFails(file), "mode 000 does not stop this user from reading " + file);
-            assertThat(how(fixture.read())).isEqualTo("Unreadable");
+            assertThat(ReadKind.of(fixture.read())).isEqualTo("unreadable");
         } finally {
             mode(file, "rw-r--r--");
         }
@@ -94,7 +89,7 @@ class DriftUnreadableUnitTest {
         try {
             mode(directory, "--x------");
             assumeTrue(listFails(directory), "mode --x does not stop this user from listing " + directory);
-            assertThat(how(fixture.read())).isEqualTo("Unreadable");
+            assertThat(ReadKind.of(fixture.read())).isEqualTo("unreadable");
         } finally {
             mode(directory, "rwxr-xr-x");
         }

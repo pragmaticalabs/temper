@@ -9,6 +9,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.stream.StreamSupport;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -76,11 +77,21 @@ public sealed interface TreeAdapters {
     /// answers `false` for an entry it cannot see and would drop it from the listing; the attribute read's failure ends the
     /// listing as `Unreadable`.
     private static Result<List<String>> directories(Path dir, List<Path> found, String path) {
-        return Result.allOf(found.stream().map(child -> directoryName(dir, child, path)).toList()).map(TreeAdapters::sortedNames);
+        return Result.allOf(found.stream().map(child -> directoryName(dir, child, path)).toList())
+                     .map(TreeAdapters::sortedNames)
+                     .fold(cause -> entriesUnreadable(path, cause),
+                           names -> success(names));
+    }
+
+    /// The members of a failed `allOf` are collected into one cause; the listing's failure keeps the one kind the seam promises.
+    private static Result<List<String>> entriesUnreadable(String path, Cause cause) {
+        return Unreadable.unreadable(path,
+                                     "an entry cannot be examined: " + cause.message())
+                         .result();
     }
 
     private static Result<Option<String>> directoryName(Path dir, Path entry, String path) {
-        return Result.lift(listFailure(path),
+        return Result.lift(entryFailure(path),
                            () -> Files.readAttributes(entry, BasicFileAttributes.class))
                      .map(BasicFileAttributes::isDirectory)
                      .map(directory -> named(dir, entry, directory));
@@ -97,6 +108,12 @@ public sealed interface TreeAdapters {
                     .flatMap(Option::stream)
                     .sorted()
                     .toList();
+    }
+
+    /// An entry that vanished between the listing and the examination is not the directory being absent: always `Unreadable`.
+    private static Fn1<HostError, Throwable> entryFailure(String path) {
+        return thrown -> Unreadable.unreadable(path,
+                                               Causes.fromThrowable(thrown).message());
     }
 
     private static Fn1<HostError, Throwable> listFailure(String path) {
