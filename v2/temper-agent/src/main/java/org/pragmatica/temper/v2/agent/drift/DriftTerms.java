@@ -2,8 +2,9 @@ package org.pragmatica.temper.v2.agent.drift;
 
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
-import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.check.Components;
+
+import static org.pragmatica.lang.utils.Causes.cause;
 
 
 /// The terms the drift read compares the host with (D675-679): the `memory.max` of the three slices (`Q`, `L`, `S`) and the
@@ -36,6 +37,6 @@ public record DriftTerms(long queueMax,
     }
 
     private static Result<Long> count(String field, long value) {
-        return Verify.ensure(value, Verify.Is::nonNegative, Causes.cause("Drift term " + field + " cannot be negative"));
+        return Verify.ensure(value, Verify.Is::nonNegative, cause("Drift term " + field + " cannot be negative"));
     }
 }
