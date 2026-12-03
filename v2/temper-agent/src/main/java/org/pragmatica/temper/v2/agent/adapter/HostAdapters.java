@@ -65,7 +65,7 @@ public sealed interface HostAdapters {
         return confined(root, path).flatMap(file -> presence(file, path));
     }
 
-    /// The three-way presence read, by reading the file's attributes and classifying how the read ended (never `Files.exists`,
+    /// The three-way presence read, by reading the file's attributes and classifying how the read ended (never a file-existence probe,
     /// which answers `false` for a file it cannot see): `NoSuchFileException` is `false`, any other `IOException` is `Unreadable`.
     private static Result<Boolean> presence(Path file, String path) {
         return Result.lift(readFailure(path),
