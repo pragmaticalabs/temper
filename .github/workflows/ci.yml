@@ -95,6 +95,9 @@ jobs:
       - name: Build and test v2
         run: mvn -B -ntp -f v2/pom.xml install
 
+      - name: v2 ran at least one testcase
+        run: v2/check-testcases.sh
+
       - name: Test reports
         if: failure()
         uses: actions/upload-artifact@v7
