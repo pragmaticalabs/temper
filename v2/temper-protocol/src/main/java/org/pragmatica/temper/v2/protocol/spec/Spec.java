@@ -254,28 +254,33 @@ public record Spec(String repo,
     }
 
     private static Result<Spec> shaped(RawSpec raw) {
-        return wellFormed(raw).map(shape -> new Spec(raw.repo(),
-                                                     raw.sha(),
-                                                     shape.kind(),
-                                                     raw.args(),
-                                                     raw.tests(),
-                                                     raw.its(),
-                                                     raw.memGiB(),
-                                                     raw.repeat(),
-                                                     raw.fresh(),
-                                                     raw.mutantIds(),
-                                                     raw.exclusive(),
-                                                     shape.net(),
-                                                     raw.runDeadlineSeconds()));
+        return wellFormed(raw).flatMap(kind -> typed(raw, kind));
+    }
+
+    /// The net text of a raw spec that `wellFormed` has passed, read as its type; the one place a raw spec becomes a `Spec`.
+    private static Result<Spec> typed(RawSpec raw, JobKind kind) {
+        return netMode(raw).map(net -> new Spec(raw.repo(),
+                                                raw.sha(),
+                                                kind,
+                                                raw.args(),
+                                                raw.tests(),
+                                                raw.its(),
+                                                raw.memGiB(),
+                                                raw.repeat(),
+                                                raw.fresh(),
+                                                raw.mutantIds(),
+                                                raw.exclusive(),
+                                                net,
+                                                raw.runDeadlineSeconds()));
     }
 
     /// Everything `parse` checks but the budget, on the raw parts: what the constructor and `spec` ask of every way in.
-    private static Result<Shape> admissible(RawSpec raw) {
+    private static Result<JobKind> admissible(RawSpec raw) {
         return complete(raw).flatMap(Spec::hostFree)
                        .flatMap(Spec::wellFormed);
     }
 
-    private static Result<Shape> wellFormed(RawSpec raw) {
+    private static Result<JobKind> wellFormed(RawSpec raw) {
         return Result.all(matching("repo",
                                    raw.repo(),
                                    REPO),
@@ -291,14 +296,13 @@ public record Spec(String repo,
                           positive("repeat",
                                    raw.repeat()),
                           memory(raw.memGiB()),
-                          NetMode.netMode(raw.net()).mapError(cause -> malformed("net",
-                                                                                 cause.message())),
+                          netMode(raw),
                           runDeadline(raw.runDeadlineSeconds()))
-                     .flatMap((_, _, kind, _, _, _, _, net, _) -> Verify.ensure(raw.mutantIds(),
-                                                                                ids -> mutantIdsFit(kind, ids),
-                                                                                malformed("mutantIds",
-                                                                                          "a mutate spec lists its distinct mutant ids without whitespace; no other kind lists any"))
-                                                                        .map(_ -> new Shape(kind, net)));
+                     .flatMap((_, _, kind, _, _, _, _, _, _) -> Verify.ensure(raw.mutantIds(),
+                                                                              ids -> mutantIdsFit(kind, ids),
+                                                                              malformed("mutantIds",
+                                                                                        "a mutate spec lists its distinct mutant ids without whitespace; no other kind lists any"))
+                                                                      .map(_ -> kind));
     }
 
     private static RawSpec raw(String repo,
@@ -350,8 +354,9 @@ public record Spec(String repo,
         return Verify.ensureOption(seconds, Verify.Is::positive, malformed("runDeadlineSeconds", "must be positive"));
     }
 
-    /// What the shape check settles that the raw text does not carry: the job kind and the net mode as types.
-    private record Shape(JobKind kind, NetMode net) {}
+    private static Result<NetMode> netMode(RawSpec raw) {
+        return NetMode.netMode(raw.net()).mapError(cause -> malformed("net", cause.message()));
+    }
 
     private static Malformed malformed(String field, String reason) {
         return Malformed.malformed(field, reason);
