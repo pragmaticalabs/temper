@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -8,6 +9,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.function.Supplier;
 
+import com.sun.management.UnixOperatingSystemMXBean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Result;
@@ -108,5 +110,44 @@ class TreeAdaptersThreeWayTest {
         FakeHost.under(root).file(TREE + "/b/leaf", "1").file(TREE + "/a/leaf", "1").file(TREE + "/file", "1");
 
         assertThat(how(TreeAdapters.rootedTree(root).children(TREE))).isEqualTo("listed [a, b]");
+    }
+
+    @Test
+    void anEntryThatIsADanglingLinkIsUnreadableNeverTheDirectoryAbsent(@TempDir Path root) throws IOException {
+        FakeHost.under(root).file(TREE + "/child/leaf", "1");
+        Files.createSymbolicLink(onDisk(root, TREE + "/dangling"), root.resolve("nowhere"));
+
+        assertThat(how(TreeAdapters.rootedTree(root).children(TREE))).isEqualTo("Unreadable");
+    }
+
+    @Test
+    void directoriesAreSortedWhateverOrderTheHostListsThem(@TempDir Path root) {
+        var host = FakeHost.under(root);
+
+        for (var name : List.of("m", "c", "x", "a", "q", "f", "z", "b", "k", "d")) {
+            host.file(TREE + "/" + name + "/leaf", "1");
+        }
+
+        assertThat(TreeAdapters.rootedTree(root).children(TREE).unwrap()).containsExactly("a", "b", "c", "d", "f", "k", "m", "q", "x", "z");
+    }
+
+    /// The directory stream is closed after every listing: thousands of listings leave the process's open descriptors where they were.
+    @Test
+    void aListingClosesItsDirectoryStream(@TempDir Path root) {
+        FakeHost.under(root).file(TREE + "/a/leaf", "1");
+        var tree = TreeAdapters.rootedTree(root);
+        var before = openDescriptors();
+
+        for (var poll = 0; poll < 3000; poll++) {
+            tree.children(TREE);
+        }
+
+        assertThat(openDescriptors() - before).isLessThan(100);
+    }
+
+    private static long openDescriptors() {
+        var os = (UnixOperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
+
+        return os.getOpenFileDescriptorCount();
     }
 }
