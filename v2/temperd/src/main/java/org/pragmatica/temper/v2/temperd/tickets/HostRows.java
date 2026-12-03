@@ -77,17 +77,16 @@ public sealed interface HostRows {
         return Result.all(row.getString("name"),
                           row.getString("state"),
                           row.getLong("h_nominal"),
-                          row.getOptional("epoch", Long.class),
+                          Parsing.nullable(row, "epoch", Long.class),
                           instant(row),
-                          row.getOptional("tunnel", String.class),
-                          row.getOptional("report", String.class))
+                          Parsing.nullable(row, "tunnel", String.class),
+                          Parsing.nullable(row, "report", String.class))
                      .map(Raw::raw)
                      .flatMap(Raw::parsed);
     }
 
     private static Result<Option<Instant>> instant(RowAccessor row) {
-        return row.getOptional("last_poll", OffsetDateTime.class)
-                  .map(found -> found.map(OffsetDateTime::toInstant));
+        return Parsing.nullable(row, "last_poll", OffsetDateTime.class).map(found -> found.map(OffsetDateTime::toInstant));
     }
 
     private static Result<HostState> hostState(String text) {
