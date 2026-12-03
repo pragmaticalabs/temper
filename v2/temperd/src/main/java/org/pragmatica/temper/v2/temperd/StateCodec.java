@@ -1,0 +1,197 @@
+package org.pragmatica.temper.v2.temperd;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.controller.HostName;
+import org.pragmatica.temper.v2.controller.TicketState;
+import org.pragmatica.temper.v2.controller.TicketState.Ingested;
+import org.pragmatica.temper.v2.controller.TicketState.Offered;
+import org.pragmatica.temper.v2.controller.TicketState.Running;
+import org.pragmatica.temper.v2.controller.TicketState.Sealed;
+import org.pragmatica.temper.v2.controller.TicketState.Waiting;
+import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
+
+
+/// The two `tickets` columns that hold a [TicketState]: `state` is the variant's name (`WAITING`, `OFFERED`, `RUNNING`,
+/// `SEALED`, `INGESTED`; the name a list filters on) and `state_detail` is the variant's fields as one JSON object (V001's
+/// column; MARKED GUESS: the design names neither). Every writer of a state and every reader of it goes through here, so the
+/// row has one form: a sibling slice that writes a ticket state calls [#encode].
+public sealed interface StateCodec {
+    String WAITING = "WAITING";
+    String OFFERED = "OFFERED";
+    String RUNNING = "RUNNING";
+    String SEALED = "SEALED";
+    String INGESTED = "INGESTED";
+    Fn1<Cause, String> LACKS = Causes.forOneValue("State detail lacks %s");
+    Fn1<Cause, String> UNKNOWN_STATE = Causes.forOneValue("Unknown ticket state %s");
+
+    /// The two column values of one state.
+    record Columns(String state, String detail) {
+        public static Columns columns(String state, String detail) {
+            return new Columns(state, detail);
+        }
+    }
+
+    /// The fields of every variant in one object; a field the variant has not is absent.
+    record Detail(Option<String> refusal,
+                  Option<String> host,
+                  Option<Long> epoch,
+                  Option<Long> seq,
+                  Option<String> at,
+                  Option<Boolean> cancelRequested,
+                  Option<String> verdict,
+                  Option<String> hash) {
+        public static Detail detail(Option<String> refusal,
+                                    Option<String> host,
+                                    Option<Long> epoch,
+                                    Option<Long> seq,
+                                    Option<String> at,
+                                    Option<Boolean> cancelRequested,
+                                    Option<String> verdict,
+                                    Option<String> hash) {
+            return new Detail(refusal, host, epoch, seq, at, cancelRequested, verdict, hash);
+        }
+
+        static Detail ofWaiting(Waiting waiting) {
+            return detail(waiting.refusal(), none(), none(), none(), none(), none(), none(), none());
+        }
+
+        static Detail ofOffered(Offered offered) {
+            return detail(none(),
+                          Option.some(offered.host().text()),
+                          Option.some(offered.epoch()),
+                          Option.some(offered.seq()),
+                          Option.some(offered.at().text()),
+                          none(),
+                          none(),
+                          none());
+        }
+
+        static Detail ofRunning(Running running) {
+            return detail(none(),
+                          Option.some(running.host().text()),
+                          Option.some(running.epoch()),
+                          none(),
+                          none(),
+                          Option.some(running.cancelRequested()),
+                          none(),
+                          none());
+        }
+
+        static Detail ofSealed(Sealed sealed) {
+            return detail(none(),
+                          none(),
+                          none(),
+                          none(),
+                          Option.some(sealed.at().text()),
+                          none(),
+                          Option.some(sealed.verdict().text()),
+                          none());
+        }
+
+        static Detail ofIngested(Ingested ingested) {
+            return detail(none(),
+                          none(),
+                          none(),
+                          none(),
+                          Option.some(ingested.at().text()),
+                          none(),
+                          none(),
+                          Option.some(ingested.hash()));
+        }
+
+        private static <T> Option<T> none() {
+            return Option.none();
+        }
+    }
+
+    /// The variant's name, the value of the `state` column.
+    static String name(TicketState state) {
+        return switch (state) {
+            case Waiting _ -> WAITING;
+            case Offered _ -> OFFERED;
+            case Running _ -> RUNNING;
+            case Sealed _ -> SEALED;
+            case Ingested _ -> INGESTED;
+        };
+    }
+
+    static boolean isName(String text) {
+        return switch (text) {
+            case WAITING, OFFERED, RUNNING, SEALED, INGESTED -> true;
+            default -> false;
+        };
+    }
+
+    static Result<Columns> encode(TicketState state) {
+        return ProtocolJson.mapper()
+                           .writeAsString(detailOf(state))
+                           .map(json -> Columns.columns(name(state), json));
+    }
+
+    static Result<TicketState> decode(String state, String detail) {
+        return ProtocolJson.mapper()
+                           .readString(detail, Detail.class)
+                           .flatMap(fields -> decoded(state, fields));
+    }
+
+    private static Detail detailOf(TicketState state) {
+        return switch (state) {
+            case Waiting waiting -> Detail.ofWaiting(waiting);
+            case Offered offered -> Detail.ofOffered(offered);
+            case Running running -> Detail.ofRunning(running);
+            case Sealed sealed -> Detail.ofSealed(sealed);
+            case Ingested ingested -> Detail.ofIngested(ingested);
+        };
+    }
+
+    private static Result<TicketState> decoded(String state, Detail fields) {
+        return switch (state) {
+            case WAITING -> Result.success(fields.refusal().map(Waiting::waitingAfterRefusal).or(Waiting::waiting));
+            case OFFERED -> offered(fields);
+            case RUNNING -> running(fields);
+            case SEALED -> sealed(fields);
+            case INGESTED -> ingested(fields);
+            default -> UNKNOWN_STATE.apply(state).result();
+        };
+    }
+
+    private static Result<TicketState> offered(Detail fields) {
+        return Result.all(host(fields), required(fields.epoch(), "epoch"), required(fields.seq(), "seq"), instant(fields))
+                     .map(Offered::offered);
+    }
+
+    private static Result<TicketState> running(Detail fields) {
+        return Result.all(host(fields), required(fields.epoch(), "epoch"), required(fields.cancelRequested(), "cancel_requested"))
+                     .map(Running::running);
+    }
+
+    private static Result<TicketState> sealed(Detail fields) {
+        return Result.all(required(fields.verdict(), "verdict").flatMap(Verdict::verdict), instant(fields))
+                     .map(Sealed::sealed);
+    }
+
+    private static Result<TicketState> ingested(Detail fields) {
+        return Result.all(required(fields.hash(), "hash"), instant(fields))
+                     .map(Ingested::ingested);
+    }
+
+    private static Result<HostName> host(Detail fields) {
+        return required(fields.host(), "host").flatMap(HostName::hostName);
+    }
+
+    private static Result<UtcInstant> instant(Detail fields) {
+        return required(fields.at(), "at").flatMap(UtcInstant::utcInstant);
+    }
+
+    private static <T> Result<T> required(Option<T> value, String field) {
+        return value.toResult(LACKS.apply(field));
+    }
+
+    record unused() implements StateCodec {}
+}

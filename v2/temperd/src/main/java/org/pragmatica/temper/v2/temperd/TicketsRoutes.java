@@ -1,44 +1,39 @@
 package org.pragmatica.temper.v2.temperd;
 
+import java.util.List;
+
 import org.pragmatica.aether.http.adapter.ErrorMapper;
 import org.pragmatica.aether.http.adapter.SliceRouter;
 import org.pragmatica.aether.http.adapter.SliceRouterFactory;
 import org.pragmatica.aether.http.handler.security.SecurityPolicy;
-import org.pragmatica.http.HttpError;
 import org.pragmatica.http.HttpStatus;
 import org.pragmatica.http.routing.PathParameter;
+import org.pragmatica.http.routing.QueryParameter;
 import org.pragmatica.http.routing.Route;
 import org.pragmatica.http.routing.RouteMountMode;
 import org.pragmatica.http.routing.RouteSource;
 import org.pragmatica.json.JsonMapper;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
+import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
+import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.temperd.Tickets.CancelCommand;
+import org.pragmatica.temper.v2.temperd.Tickets.ListQuery;
 import org.pragmatica.temper.v2.temperd.Tickets.TicketQuery;
-import org.pragmatica.temper.v2.temperd.Tickets.TicketView;
+import org.pragmatica.temper.v2.temperd.Tickets.TicketServed;
+import org.pragmatica.temper.v2.temperd.TicketsError.NoSuchTicket;
 
 
 /// The hand-written routes of the Tickets slice, registered through `META-INF/services` (the SPI Terra's generated routes use
 /// too). Hand-written because a generated route cannot take a raw JSON body beside a path parameter (S3 recon). The pattern the
 /// later routes copy: one [Route] per method, a role policy on each, [RouteSource#routeSource] over them.
+/// Every answer is written with the protocol's one mapper ([ProtocolJson#mapper]: snake_case names, `Option` as the value or
+/// absent), not the mapper the server hands in: the record, the verdict and the cause of a ticket are the protocol's own types,
+/// and one wire form serves every reader.
+/// The core's refusals keep their own types and get their status here: a cancel of a sealed ticket is `409`.
 public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
     static final String SUBMIT_ROLE = "submit";
-
-    /// The 404 of a ticket id no row has: the id stays a component of the cause.
-    record NoSuchTicket(TicketId id) implements HttpError {
-        static NoSuchTicket noSuchTicket(TicketId id) {
-            return new NoSuchTicket(id);
-        }
-
-        @Override
-        public HttpStatus status() {
-            return HttpStatus.NOT_FOUND;
-        }
-
-        @Override
-        public String message() {
-            return "No ticket " + id.value();
-        }
-    }
 
     @Override
     public Class<Tickets> sliceType() {
@@ -52,7 +47,7 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
 
     @Override
     public SliceRouter create(Tickets slice) {
-        return create(slice, JsonMapper.defaultJsonMapper());
+        return create(slice, ProtocolJson.mapper());
     }
 
     @Override
@@ -62,28 +57,69 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
 
     @Override
     public SliceRouter create(Tickets slice, JsonMapper jsonMapper, RouteMountMode mountMode) {
-        return SliceRouter.sliceRouter(RouteSource.routeSource(ticketRoute(slice)),
-                                       ErrorMapper.defaultMapper(),
-                                       jsonMapper,
+        return SliceRouter.sliceRouter(RouteSource.routeSource(ticketRoute(slice), listRoute(slice), cancelRoute(slice)),
+                                       errors(),
+                                       ProtocolJson.mapper(),
                                        mountMode);
     }
 
-    private static Route<TicketView> ticketRoute(Tickets slice) {
-        return Route.<TicketView> get("/api/v1/tickets/")
+    static ErrorMapper errors() {
+        return cause -> cause instanceof TicketAlreadySealed
+                        ? HttpStatus.CONFLICT.with(cause)
+                        : ErrorMapper.defaultMapper().map(cause);
+    }
+
+    private static Route<TicketServed> ticketRoute(Tickets slice) {
+        return Route.<TicketServed> get("/api/v1/tickets/")
                     .withPath(PathParameter.aString())
                     .to(raw -> lookup(slice, raw))
                     .withSecurity(SecurityPolicy.roleRequired(SUBMIT_ROLE))
                     .asJson();
     }
 
-    private static Promise<TicketView> lookup(Tickets slice, String raw) {
+    private static Route<List<TicketServed>> listRoute(Tickets slice) {
+        return Route.<List<TicketServed>> get("/api/v1/tickets")
+                    .withQuery(QueryParameter.aString("lane"),
+                               QueryParameter.aString("host"),
+                               QueryParameter.aString("state"),
+                               QueryParameter.aString("since"))
+                    .to((lane, host, state, since) -> listing(slice, lane, host, state, since))
+                    .withSecurity(SecurityPolicy.roleRequired(SUBMIT_ROLE))
+                    .asJson();
+    }
+
+    private static Route<TicketServed> cancelRoute(Tickets slice) {
+        return Route.<TicketServed> post("/api/v1/tickets/")
+                    .withPath(PathParameter.aString(), PathParameter.spacer("cancel"))
+                    .to((raw, _) -> cancelling(slice, raw))
+                    .withSecurity(SecurityPolicy.roleRequired(SUBMIT_ROLE))
+                    .asJson();
+    }
+
+    private static Promise<TicketServed> lookup(Tickets slice, String raw) {
         return TicketId.ticketId(raw)
                        .async()
                        .flatMap(id -> found(slice, id));
     }
 
-    private static Promise<TicketView> found(Tickets slice, TicketId id) {
+    private static Promise<TicketServed> found(Tickets slice, TicketId id) {
         return slice.ticket(TicketQuery.ticketQuery(id))
                     .flatMap(row -> row.async(NoSuchTicket.noSuchTicket(id)));
+    }
+
+    private static Promise<List<TicketServed>> listing(Tickets slice,
+                                                       Option<String> lane,
+                                                       Option<String> host,
+                                                       Option<String> state,
+                                                       Option<String> since) {
+        return ListQuery.parse(lane, host, state, since)
+                        .async()
+                        .flatMap(slice::list);
+    }
+
+    private static Promise<TicketServed> cancelling(Tickets slice, String raw) {
+        return TicketId.ticketId(raw)
+                       .async()
+                       .flatMap(id -> slice.cancel(CancelCommand.cancelCommand(id)));
     }
 }
