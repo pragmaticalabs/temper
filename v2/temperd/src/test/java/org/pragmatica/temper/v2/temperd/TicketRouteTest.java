@@ -118,7 +118,7 @@ class TicketRouteTest {
         var response = get("/api/v1/tickets/t-2", AGENT_KEY);
 
         assertThat(response.statusCode()).isEqualTo(403);
-        assertThat(response.body()).doesNotContain("t-2");
+        assertThat(response.body()).as("no row data in a refusal").doesNotContain("\"state\"", "\"source\"");
     }
 
     @Test
