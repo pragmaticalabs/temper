@@ -13,7 +13,13 @@ import static org.pragmatica.lang.Result.success;
 /// A host text file read against its `Grammar`: the figure of every key the grammar names, each with the unit its column carried,
 /// and the figures of every variadic key. A key the grammar does not name is not in the table: its value was never read, and no
 /// accessor asks for it (C-S2-PARSE-2). A figure is asked for in its own unit: a count is not read as bytes, nor bytes as a count.
-public record HostTable(String what, Map<String, Figure> figures, Map<String, List<Figure>> lists) {
+/// A file of one line of text holds that text under its `what` (`text`), a record holds the words and comma lists of its named fields
+/// (`word`, `names`) beside its figures (C-S2-PARSE-4, C-S2-PARSE-5).
+public record HostTable(String what,
+                        Map<String, Figure> figures,
+                        Map<String, List<Figure>> lists,
+                        Map<String, String> words,
+                        Map<String, List<String>> names) {
     /// One figure: `value` in bytes when the column was `kB`, as written otherwise.
     public record Figure(long value, Unit unit) {
         public Figure(long value, Unit unit) {
@@ -33,15 +39,34 @@ public record HostTable(String what, Map<String, Figure> figures, Map<String, Li
         }
     }
 
-    public HostTable(String what, Map<String, Figure> figures, Map<String, List<Figure>> lists) {
+    public HostTable(String what,
+                     Map<String, Figure> figures,
+                     Map<String, List<Figure>> lists,
+                     Map<String, String> words,
+                     Map<String, List<String>> names) {
         this.what = what;
         this.figures = Map.copyOf(figures);
         this.lists = Map.copyOf(lists);
+        this.words = Map.copyOf(words);
+        this.names = Map.copyOf(names);
         Components.nonNull(this);
     }
 
+    public static HostTable hostTable(String what,
+                                      Map<String, Figure> figures,
+                                      Map<String, List<Figure>> lists,
+                                      Map<String, String> words,
+                                      Map<String, List<String>> names) {
+        return new HostTable(what, figures, lists, words, names);
+    }
+
     public static HostTable hostTable(String what, Map<String, Figure> figures, Map<String, List<Figure>> lists) {
-        return new HostTable(what, figures, lists);
+        return hostTable(what, figures, lists, Map.of(), Map.of());
+    }
+
+    /// A table of one line of text.
+    public static HostTable hostTable(String what, String text) {
+        return hostTable(what, Map.of(), Map.of(), Map.of(what, text), Map.of());
     }
 
     /// A table of fixed figures only.
@@ -68,6 +93,21 @@ public record HostTable(String what, Map<String, Figure> figures, Map<String, Li
         return figures.stream()
                       .map(Figure::value)
                       .toList();
+    }
+
+    /// The text of a file of one line of text: its path, after the lead.
+    public Result<String> text() {
+        return word(what);
+    }
+
+    /// The word of a named field of a record.
+    public Result<String> word(String key) {
+        return HostText.field(what, words, key);
+    }
+
+    /// The words of a named comma list of a record: none for an empty list.
+    public Result<List<String>> names(String key) {
+        return HostText.field(what, names, key);
     }
 
     /// The one figure of a one-number file.
