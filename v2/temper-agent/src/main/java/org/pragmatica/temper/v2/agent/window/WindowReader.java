@@ -10,7 +10,6 @@ import java.util.stream.Collectors;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
-import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostDirectory;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
@@ -33,7 +32,7 @@ import static org.pragmatica.lang.Result.success;
 /// set of the run's own cgroups.
 public record WindowReader(HostFiles files, HostDirectory directories, CommandRunner runner, Clock clock) {
     private static final String QUEUE = "temper.slice";
-    private static final String GLOBAL_KILL = "Out of memory: Killed process";
+    private static final String JOURNAL = "journalctl -k";
 
     private static final DateTimeFormatter JOURNAL_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
 
@@ -61,11 +60,19 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     /// (the job unit's, and the iso slice's for an isolated job); a cgroup that is gone is a failure, never zero kills (row 3
     /// would read it as oomd).
     public Result<Window> close(WindowSample baseline, List<String> own, Exit exit) {
-        return Result.all(sample(), ownEvents(own)).map((end, ownCounts) -> closed(baseline, end, ownCounts, exit));
+        return Result.all(sample(), ownEvents(own), journalGlobalKill(baseline)).map((end, ownCounts, journal) -> closed(baseline,
+                                                                                                                         end,
+                                                                                                                         ownCounts,
+                                                                                                                         journal,
+                                                                                                                         exit));
     }
 
-    private Window closed(WindowSample baseline, WindowSample end, EventCounts own, Exit exit) {
-        return window(end.deltasSince(baseline, own, journalGlobalKill(baseline)), exit);
+    private Window closed(WindowSample baseline,
+                          WindowSample end,
+                          EventCounts own,
+                          boolean journalGlobalKill,
+                          Exit exit) {
+        return window(end.deltasSince(baseline, own, journalGlobalKill), exit);
     }
 
     private static Window window(WindowDeltas deltas, Exit exit) {
@@ -113,8 +120,10 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
         return events(QUEUE, HostPath.CGROUP_MEMORY_EVENTS_LOCAL).map(EventCounts::oom);
     }
 
+    /// `cgroup` as `systemctl` spells it (one leading slash) or as a name under the root: `HostPath.in` takes both and refuses
+    /// anything that is not a path of names.
     private Result<EventCounts> events(String cgroup, HostPath entry) {
-        return EventCounts.eventCounts(files, entry, underRoot(cgroup));
+        return EventCounts.eventCounts(files, entry, cgroup);
     }
 
     private Result<EventCounts> ownEvents(List<String> cgroups) {
@@ -125,16 +134,6 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
         return parts.stream()
                     .reduce(EventCounts.eventCounts(0, 0),
                             EventCounts::plus);
-    }
-
-    /// `systemctl` spells a cgroup with a leading slash; the table's entry takes the name under the cgroup root. One name token,
-    /// not host text: the slashes are dropped by character, which the grammar parser has no part in (facts: marked guess, the
-    /// home for it would be `HostPath.in`, a WP1 file).
-    private static String underRoot(String cgroup) {
-        return cgroup.chars()
-                     .dropWhile(character -> character == '/')
-                     .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
-                     .toString();
     }
 
     private Result<DockerMark> docker() {
@@ -154,12 +153,16 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
                : events(controlGroup, HostPath.CGROUP_MEMORY_EVENTS).map(EventCounts::oomKill);
     }
 
-    /// Strategy DESIGN-OUT (facts G-d): the journal is a tie-break that may only add `host-oom` (D837-838), so a journal that
-    /// cannot be run, exits non-zero or lacks the line is no evidence, and the counters carry the verdict. The guarantee is the
-    /// table's shape (no row reads the journal's absence); `JournalOnlyAddsLostTest` pins it.
-    private boolean journalGlobalKill(WindowSample baseline) {
-        return runner.run(journalCommand(baseline))
-                     .fold(_ -> false, WindowReader::holdsGlobalKill);
+    /// The journal is a tie-break that may only add `host-oom` (D837-838), but a read of it that fails is not "no line": uid
+    /// `temper` is in `systemd-journal` (D837), so a journal that cannot be run, exits non-zero or whose kill line fits no shape is
+    /// `Unreadable` and fails the close, the way every other host read does (C-S2-HOSTREAD M2); the caller alarms. The line is
+    /// matched by `HostText.globalKill` (a grammar shape), not by a substring.
+    private Result<Boolean> journalGlobalKill(WindowSample baseline) {
+        var command = journalCommand(baseline);
+
+        return runner.run(command)
+                     .flatMap(output -> output.stdout(command))
+                     .flatMap(text -> HostText.globalKill(JOURNAL, text));
     }
 
     private static List<String> journalCommand(WindowSample baseline) {
@@ -170,10 +173,5 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
                        "cat",
                        "--since",
                        JOURNAL_TIME.format(baseline.at().value()));
-    }
-
-    private static boolean holdsGlobalKill(CommandOutput output) {
-        return output.exit() == 0 && output.output()
-                                           .contains(GLOBAL_KILL);
     }
 }
