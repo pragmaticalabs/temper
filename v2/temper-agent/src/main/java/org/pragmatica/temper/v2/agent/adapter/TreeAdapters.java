@@ -109,10 +109,9 @@ public sealed interface TreeAdapters {
     private static Result<Option<String>> directoryName(Path dir, Path entry, String path, Examination examination) {
         return examination.of(entry,
                               listFailure(path))
+                          .map(BasicFileAttributes::isDirectory)
                           .fold(cause -> unexamined(entry, path, examination, cause),
-                                attributes -> success(named(dir,
-                                                            entry,
-                                                            attributes.isDirectory())));
+                                directory -> success(named(dir, entry, directory)));
     }
 
     /// An entry that cannot be examined is `Unreadable`, except one that is no longer there: a cgroup removed between the listing and

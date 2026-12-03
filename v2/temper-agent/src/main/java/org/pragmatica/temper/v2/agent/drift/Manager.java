@@ -33,8 +33,8 @@ sealed interface Manager {
     /// a failure, only its kind and reason are the exit's. Pinned by `DriftNeverAbsentUnitTest`.
     static <T> Result<T> alive(long pid, Result<T> read) {
         return Absence.answered(read,
-                                () -> Unreadable.unreadable("/proc/" + pid,
-                                                            "the user manager (pid " + pid + ") exited during the read").result());
+                                () -> Unreadable.unreadable("user manager pid " + pid,
+                                                            "the user manager exited during the read").result());
     }
 
     private static Result<Long> running(long pid) {
