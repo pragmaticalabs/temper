@@ -18,7 +18,8 @@ import static org.pragmatica.lang.Result.success;
 /// cgroup of the subtree of each such child.
 ///
 /// Marked guesses (facts GAP-2, GAP-3): `init.scope` is expected (D673 puts it outside the three, and it holds PID 1);
-/// "holds a process in its subtree" is `cgroup.events populated 1`; "more than 64 MiB" is strictly more.
+/// "holds a process in its subtree" is `cgroup.events populated 1`; "more than 64 MiB" is strictly more. A child that vanished
+/// between the listing and the read holds nothing (`Absence.quiet`).
 sealed interface RootChildren {
     long PINNED_BOUND = 64L * 1024L * 1024L;
     Set<String> EXPECTED = Set.of(Cgroups.QUEUE, Cgroups.LOGIN, Cgroups.STANDING, "init.scope");
@@ -54,15 +55,15 @@ sealed interface RootChildren {
     }
 
     private static Result<Boolean> populated(HostFiles files, String name) {
-        return HostText.read(files, HostPath.CGROUP_EVENTS, name)
-                       .flatMap(table -> table.plain("populated"))
-                       .map(populated -> populated == 1);
+        return Absence.quiet(HostText.read(files, HostPath.CGROUP_EVENTS, name)
+                                     .flatMap(table -> table.plain("populated"))
+                                     .map(populated -> populated == 1),
+                             false);
     }
 
     private static Result<Boolean> pinnedOver(HostFiles files, String name) {
-        return Cgroups.cgroups(files)
-                      .pinned(name)
-                      .map(pinned -> pinned > PINNED_BOUND);
+        return Absence.quiet(Cgroups.cgroups(files).pinned(name).map(pinned -> pinned > PINNED_BOUND),
+                             false);
     }
 
     private static List<String> unexpected(List<String> holders) {

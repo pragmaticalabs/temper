@@ -15,7 +15,7 @@ import static org.pragmatica.lang.Result.success;
 
 /// D678-680 (IK's one-victim premise, R4-9): `memory.oom.group` = 0 in a cgroup and in every cgroup under it. The terms record
 /// no exception, so a 1 anywhere is drift. A cgroup with no `memory.oom.group` file has no memory controller, so no group kill
-/// can start there: quiet (facts GAP-5).
+/// can start there: quiet (facts GAP-5); so is a cgroup that vanished while the walk was under it (`Absence.quiet`).
 sealed interface OomGroups {
     static Result<List<String>> walkAll(HostFiles files, HostTree tree, List<String> cgroups) {
         return Result.allOf(cgroups.stream().map(cgroup -> walk(files, tree, cgroup)).toList()).map(Differences::flatten);
@@ -39,8 +39,9 @@ sealed interface OomGroups {
     }
 
     private static Result<List<String>> below(HostFiles files, HostTree tree, String cgroup) {
-        return tree.children(HostPath.CGROUP_DIR, cgroup)
-                   .flatMap(names -> walkEach(files, tree, cgroup, names));
+        return Absence.quiet(tree.children(HostPath.CGROUP_DIR, cgroup),
+                             List.<String> of())
+                      .flatMap(names -> walkEach(files, tree, cgroup, names));
     }
 
     private static Result<List<String>> walkEach(HostFiles files, HostTree tree, String cgroup, List<String> names) {
