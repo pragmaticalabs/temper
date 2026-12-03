@@ -17,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 class BoundedCallTest {
     private static final Duration BOUND = Duration.ofMillis(500);
     private static final Duration SLACK = Duration.ofSeconds(5);
+    /// The healthy case never meets its bound: the program answers at once, so this only has to exceed any scheduling stall.
+    private static final Duration HEALTHY_BOUND = Duration.ofMinutes(1);
 
     private final FakeTerms fake = FakeTerms.shared();
 
@@ -59,7 +61,7 @@ class BoundedCallTest {
     void aProgramThatAnswersInTime_isNotAffectedByTheBound() {
         fake.behaves(0, "7\n");
 
-        TermsClient.termsClient(fake.program(), Runner.bounded(BOUND)).memtotal()
+        TermsClient.termsClient(fake.program(), Runner.bounded(HEALTHY_BOUND)).memtotal()
                    .onFailure(cause -> fail(cause.message()))
                    .onSuccess(bytes -> assertThat(bytes).isEqualTo(new Bytes(7)));
     }
