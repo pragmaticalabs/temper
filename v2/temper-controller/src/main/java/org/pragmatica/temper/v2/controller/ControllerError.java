@@ -77,4 +77,15 @@ public sealed interface ControllerError extends Cause {
             return FACTORY.apply(host);
         }
     }
+
+    /// An `INGESTED` row whose record the `records` table does not hold: the verdict has nothing to be computed from (IB4 writes
+    /// the record and the row in one transaction, so this is a broken database, not a request).
+    record RecordMissing(TicketId id, String message) implements ControllerError {
+        static final Fn1<RecordMissing, TicketId> FACTORY = Causes.forOneValue("No record is stored for the ingested ticket %s",
+                                                                               RecordMissing::new);
+
+        public static RecordMissing recordMissing(TicketId id) {
+            return FACTORY.apply(id);
+        }
+    }
 }
