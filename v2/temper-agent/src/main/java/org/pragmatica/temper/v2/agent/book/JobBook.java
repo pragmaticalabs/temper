@@ -8,6 +8,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
 
 
@@ -21,15 +22,22 @@ public record JobBook(List<BookEntry> entries) {
         Components.nonNull(this);
     }
 
-    public static JobBook jobBook(List<BookEntry> entries) {
-        return new JobBook(entries);
+    /// STUB (RED): the keyed type is not built yet.
+    public static Result<JobBook> jobBook(List<BookEntry> entries) {
+        return success(new JobBook(entries));
     }
 
     /// Reads every ticket directory; one that cannot be read fails the book.
     public static Result<JobBook> jobBook(TicketStore store) {
         return store.tickets()
                     .flatMap(ids -> entries(store, ids))
-                    .map(JobBook::jobBook);
+                    .flatMap(JobBook::jobBook);
+    }
+
+    public Option<BookEntry> find(TicketId id) {
+        return Option.from(entries.stream()
+                                  .filter(entry -> entry.id().equals(id))
+                                  .findFirst());
     }
 
     public long sum() {
@@ -75,6 +83,7 @@ public record JobBook(List<BookEntry> entries) {
                                                                TicketId id,
                                                                Option<AcceptRecord> accept) {
         return accept.map(record -> stated(id,
+                                           some(record.seq()),
                                            record.b(),
                                            false))
                      .or(() -> granted(store, id));
@@ -87,12 +96,13 @@ public record JobBook(List<BookEntry> entries) {
 
     private static Result<Option<BookEntry>> grantedOrNone(TicketId id, Option<GrantBudget> grant) {
         return grant.map(stated -> stated(id,
+                                          none(),
                                           stated.b(),
                                           true))
                     .or(success(none()));
     }
 
-    private static Result<Option<BookEntry>> stated(TicketId id, long budget, boolean running) {
-        return BookEntry.bookEntry(id, budget, running).map(Option::some);
+    private static Result<Option<BookEntry>> stated(TicketId id, Option<Long> seq, long budget, boolean running) {
+        return BookEntry.bookEntry(id, seq, budget, running).map(Option::some);
     }
 }
