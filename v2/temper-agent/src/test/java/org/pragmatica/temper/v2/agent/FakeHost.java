@@ -1,0 +1,63 @@
+package org.pragmatica.temper.v2.agent;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.TreeMap;
+
+import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.seam.HostFiles;
+
+/// A fake host: files under a temp root, written at the paths the kernel uses.
+final class FakeHost {
+    private final Path root;
+
+    private FakeHost(Path root) {
+        this.root = root;
+    }
+
+    static FakeHost under(Path root) {
+        return new FakeHost(root);
+    }
+
+    HostFiles files() {
+        return HostAdapters.rootedFiles(root);
+    }
+
+    FakeHost file(String hostPath, String text) {
+        try {
+            var target = root.resolve("." + hostPath).normalize();
+            Files.createDirectories(target.getParent());
+            Files.writeString(target, text);
+            return this;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /// A cgroup under `/sys/fs/cgroup/<name>` with `memory.current` and a `memory.stat` of the given pairs.
+    FakeHost cgroup(String name, long current, Map<String, Long> stat) {
+        file("/sys/fs/cgroup/" + name + "/memory.current", current + "\n");
+        return file("/sys/fs/cgroup/" + name + "/memory.stat", statText(stat));
+    }
+
+    static String statText(Map<String, Long> stat) {
+        var text = new StringBuilder();
+        stat.forEach((key, value) -> text.append(key).append(' ').append(value).append('\n'));
+        return text.toString();
+    }
+
+    /// The five fields the formula reads, in the kernel's key names, plus anything extra.
+    static Map<String, Long> stat(long activeFile, long inactiveFile, long dirty, long writeback, long slabReclaimable) {
+        var stat = new TreeMap<String, Long>();
+        stat.put("anon", 111L);
+        stat.put("file", 222L);
+        stat.put("active_file", activeFile);
+        stat.put("inactive_file", inactiveFile);
+        stat.put("file_dirty", dirty);
+        stat.put("file_writeback", writeback);
+        stat.put("slab_reclaimable", slabReclaimable);
+        return stat;
+    }
+}

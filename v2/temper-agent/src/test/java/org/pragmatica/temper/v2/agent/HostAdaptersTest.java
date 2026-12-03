@@ -1,0 +1,63 @@
+package org.pragmatica.temper.v2.agent;
+
+import java.nio.file.Path;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// The seams' production adapters: files under a root, statfs, and a process.
+class HostAdaptersTest {
+    @Test
+    void aFileUnderTheRootIsRead(@TempDir Path root) {
+        var host = FakeHost.under(root).file("/proc/meminfo", "MemTotal: 1 kB\n");
+
+        assertThat(host.files().read("/proc/meminfo").unwrap()).isEqualTo("MemTotal: 1 kB\n");
+    }
+
+    @Test
+    void aFileThatIsNotThereIsNoneForFindAndAFailureForRead(@TempDir Path root) {
+        var files = FakeHost.under(root).files();
+
+        assertThat(files.find("/proc/meminfo").unwrap().isEmpty()).isTrue();
+        assertThat(files.read("/proc/meminfo").isFailure()).isTrue();
+    }
+
+    @Test
+    void aPathLeavingTheRootIsRefused(@TempDir Path root) {
+        assertThat(FakeHost.under(root).files().find("/../outside").isFailure()).isTrue();
+    }
+
+    @Test
+    void aDirectoryIsNotReadAsAFile(@TempDir Path root) {
+        var host = FakeHost.under(root).file("/sys/dir/x", "1");
+
+        assertThat(host.files().find("/sys/dir").isFailure()).isTrue();
+    }
+
+    @Test
+    void fileStoreDiskReportsPositiveUsableSpace(@TempDir Path root) {
+        assertThat(HostAdapters.fileStoreDisk().freeBytes(root.toString()).unwrap()).isPositive();
+    }
+
+    @Test
+    void fileStoreDiskRefusesAPathThatIsNotThere(@TempDir Path root) {
+        assertThat(HostAdapters.fileStoreDisk().freeBytes(root.resolve("nope").toString()).isFailure()).isTrue();
+    }
+
+    @Test
+    void aCommandThatExitsNonZeroIsASuccessCarryingItsExitAndBothStreams() {
+        var output = HostAdapters.processRunner().run(List.of("sh", "-c", "echo out; echo err 1>&2; exit 3")).unwrap();
+
+        assertThat(output.exit()).isEqualTo(3);
+        assertThat(output.output()).contains("out").contains("err");
+    }
+
+    @Test
+    void aCommandThatCannotBeStartedIsAFailure() {
+        assertThat(HostAdapters.processRunner().run(List.of("/nonexistent/temper-no-such-command")).isFailure()).isTrue();
+    }
+}

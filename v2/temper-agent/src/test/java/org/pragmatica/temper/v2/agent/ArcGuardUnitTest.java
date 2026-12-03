@@ -1,0 +1,89 @@
+package org.pragmatica.temper.v2.agent;
+
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.guard.Alarm;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// AD2 (D749-752): zfs_arc_max 0 or above arc_cap drives H=0 and the alarm arc-uncapped. The host test of the same row is
+/// ArcUncappedRefusesAllTest (S2.md 100); this is its unit form over fake files (G9: the names stay apart).
+class ArcGuardUnitTest {
+    private static final long RESERVE = 1_000_000_000L;
+
+    private static org.pragmatica.temper.v2.agent.guard.GuardReading readWithParam(Path root, String param) {
+        var host = GuardFixture.zfs(GuardFixture.host(root, 20_000, 3000), param, 4_096_000);
+
+        return GuardFixture.readOk(host, GuardFixture.terms(RESERVE, Option.some(0L)));
+    }
+
+    @Test
+    void anUnlimitedParameterRaisesTheAlarmAndZeroesH(@TempDir Path root) {
+        var reading = readWithParam(root, "0");
+
+        assertThat(reading.alarms()).containsExactly(Alarm.ARC_UNCAPPED);
+        assertThat(reading.headroomZero()).isTrue();
+    }
+
+    @Test
+    void aParameterAboveTheCapRaisesTheAlarm(@TempDir Path root) {
+        var reading = readWithParam(root, String.valueOf(GuardFixture.ARC_CAP + 1));
+
+        assertThat(reading.alarms()).containsExactly(Alarm.ARC_UNCAPPED);
+        assertThat(reading.headroomZero()).isTrue();
+    }
+
+    @Test
+    void aParameterAtTheCapIsQuiet(@TempDir Path root) {
+        var reading = readWithParam(root, String.valueOf(GuardFixture.ARC_CAP));
+
+        assertThat(reading.alarms()).isEmpty();
+        assertThat(reading.headroomZero()).isFalse();
+    }
+
+    @Test
+    void aParameterBelowTheCapIsQuiet(@TempDir Path root) {
+        var reading = readWithParam(root, String.valueOf(GuardFixture.ARC_CAP - 1));
+
+        assertThat(reading.alarms()).isEmpty();
+        assertThat(reading.headroomZero()).isFalse();
+    }
+
+    @Test
+    void aHostWithoutTheZfsModuleHasNoArcGuard(@TempDir Path root) {
+        var reading = GuardFixture.readOk(GuardFixture.host(root, 20_000, 3000), GuardFixture.terms(RESERVE, Option.some(0L)));
+
+        assertThat(reading.alarms()).isEmpty();
+        assertThat(reading.headroomZero()).isFalse();
+    }
+
+    @Test
+    void sizeAboveTheCapAloneIsNotThisAlarmButIsCountedAsUncharged(@TempDir Path root) {
+        // size 10,000,000 > cap 8,192,000 with a valid parameter: only min(size, cap) is subtracted, so the overshoot stays in
+        // pinned_uncharged: 24,576,000 - 8,192,000 - 2,048,000 (uncharged reclaimable, overlap 0) = 14,336,000
+        var host = GuardFixture.zfs(GuardFixture.host(root, 20_000, 3000), String.valueOf(GuardFixture.ARC_CAP), 10_000_000);
+        var reading = GuardFixture.readOk(host, GuardFixture.terms(RESERVE, Option.some(0L)));
+
+        assertThat(reading.alarms()).isEmpty();
+        assertThat(reading.reserveUsed()).isEqualTo(14_336_000);
+    }
+
+    @Test
+    void anUnparsableParameterRefusesTheReadInsteadOfPassingAsCapped(@TempDir Path root) {
+        var host = GuardFixture.zfs(GuardFixture.host(root, 20_000, 3000), "lots", 4_096_000);
+
+        assertThat(GuardFixture.read(host, GuardFixture.terms(RESERVE, Option.some(0L)), GuardFixture.PLENTY).isFailure()).isTrue();
+    }
+
+    @Test
+    void aZfsHostWhoseArcstatsHasNoSizeRefusesTheRead(@TempDir Path root) {
+        var host = GuardFixture.host(root, 20_000, 3000)
+                               .file("/sys/module/zfs/parameters/zfs_arc_max", GuardFixture.ARC_CAP + "\n")
+                               .file("/sys/module/zfs/kstat/arcstats", "name type data\nhits 4 1000\n");
+
+        assertThat(GuardFixture.read(host, GuardFixture.terms(RESERVE, Option.some(0L)), GuardFixture.PLENTY).isFailure()).isTrue();
+    }
+}
