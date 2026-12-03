@@ -49,6 +49,15 @@ class HostDirectoriesTest {
     }
 
     @Test
+    void aChildThatCannotBeReadForAnyOtherReasonFailsTheListingNotSkipped(@TempDir Path root) throws IOException {
+        FakeHost.under(root).file(TREE + "/alive.slice/a", "x");
+        Files.createSymbolicLink(root.resolve("." + TREE + "/loop.slice"), Path.of("loop.slice"));
+        var listed = HostDirectories.rootedDirectories(root).subdirectories(TREE);
+
+        assertThat(message(listed)).startsWith("Cannot read " + TREE + "/loop.slice");
+    }
+
+    @Test
     void aDirectoryThatIsNotThereIsAbsent(@TempDir Path root) {
         var listed = HostDirectories.rootedDirectories(root).subdirectories(TREE);
 
