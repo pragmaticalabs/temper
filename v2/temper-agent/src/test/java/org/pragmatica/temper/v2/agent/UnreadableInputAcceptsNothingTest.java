@@ -61,8 +61,18 @@ class UnreadableInputAcceptsNothingTest {
     }
 
     @Test
-    void aRunningJobWhoseCgroupIsNotThereFailsTheDecision(@TempDir Path root) {
-        assertThat(fails(BookFixture.host(root), FakeTickets.empty().granted("g1", GIB))).isTrue();
+    void aRunningJobWhoseCgroupCannotBeReadFailsTheDecision(@TempDir Path root) {
+        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_CURRENT.in(BookPaths.jobCgroup(FakeTickets.id("g1"))));
+
+        assertThat(fails(host, FakeTickets.empty().granted("g1", GIB))).isTrue();
+    }
+
+    @Test
+    void aRunningJobWhoseMemoryStatCannotBeReadFailsTheDecision(@TempDir Path root) {
+        var cgroup = BookPaths.jobCgroup(FakeTickets.id("g1"));
+        var host = BookFixture.host(root).file(HostPath.CGROUP_MEMORY_CURRENT.in(cgroup), "1\n").unreadable(HostPath.CGROUP_MEMORY_STAT.in(cgroup));
+
+        assertThat(fails(host, FakeTickets.empty().granted("g1", GIB))).isTrue();
     }
 
     @Test
