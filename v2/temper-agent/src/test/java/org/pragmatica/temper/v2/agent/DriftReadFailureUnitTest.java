@@ -17,7 +17,7 @@ class DriftReadFailureUnitTest {
     void aMissingSliceCapFailsTheRead(@TempDir Path dir) throws Exception {
         var fixture = DriftFixture.clean(dir);
 
-        Files.delete(dir.resolve("." + HostPath.CGROUP_MEMORY_MAX.in("system.slice")).normalize());
+        Files.delete(dir.resolve("." + HostPath.CGROUP_MEMORY_MAX.in("system.slice").unwrap()).normalize());
         assertThat(fixture.read().isFailure()).isTrue();
     }
 
@@ -25,7 +25,7 @@ class DriftReadFailureUnitTest {
     void aMaxThatIsNotANumberFailsTheRead(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file(HostPath.CGROUP_MEMORY_MAX.in("temper.slice"), "max\n");
+        fixture.host.file(HostPath.CGROUP_MEMORY_MAX.in("temper.slice").unwrap(), "max\n");
         assertThat(fixture.read().isFailure()).isTrue();
     }
 

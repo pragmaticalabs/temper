@@ -32,8 +32,8 @@ class DriftGrammarTest {
                                List.of(0),
                                List.of(0),
                                List.of()),
-        EVENTS(HostPath.CGROUP_EVENTS.in("system.slice"), List.of("populated 1", "frozen 0"), List.of(0), List.of(0), List.of("other 7", "other_two lots")),
-        OOM_GROUP(HostPath.CGROUP_OOM_GROUP.in("temper.slice"), List.of("0"), List.of(0), List.of(0), List.of());
+        EVENTS(HostPath.CGROUP_EVENTS.in("system.slice").unwrap(), List.of("populated 1", "frozen 0"), List.of(0), List.of(0), List.of("other 7", "other_two lots")),
+        OOM_GROUP(HostPath.CGROUP_OOM_GROUP.in("temper.slice").unwrap(), List.of("0"), List.of(0), List.of(0), List.of());
         final String path;
         final List<String> lines;
         final List<Integer> required;
@@ -229,7 +229,7 @@ class DriftGrammarTest {
     void anOomGroupThatIsNotANumberMakesTheReadFailInsteadOfReadingAsDrift(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file(HostPath.CGROUP_OOM_GROUP.in("temper.slice"), "yes\n");
+        fixture.host.file(HostPath.CGROUP_OOM_GROUP.in("temper.slice").unwrap(), "yes\n");
         assertThat(fixture.read().isFailure()).isTrue();
     }
 
@@ -245,7 +245,7 @@ class DriftGrammarTest {
     void aPopulatedFlagOtherThanOneIsNoProcessInTheSubtree(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir).cgroup("cache.mount", false, DriftFixture.MIB);
 
-        fixture.host.file(HostPath.CGROUP_EVENTS.in("cache.mount"), "populated 2\n");
+        fixture.host.file(HostPath.CGROUP_EVENTS.in("cache.mount").unwrap(), "populated 2\n");
         assertThat(fixture.readOk().headroomZero()).isFalse();
     }
 

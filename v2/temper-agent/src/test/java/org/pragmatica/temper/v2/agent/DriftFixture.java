@@ -96,18 +96,18 @@ final class DriftFixture {
 
     /// A cgroup under the root: `cgroup.events`, `memory.current`, `memory.stat` and `memory.oom.group` = 0.
     DriftFixture cgroup(String name, boolean populated, long current) {
-        host.file(HostPath.CGROUP_EVENTS.in(name), "populated " + (populated ? 1 : 0) + "\nfrozen 0\n");
+        host.file(HostPath.CGROUP_EVENTS.in(name).unwrap(), "populated " + (populated ? 1 : 0) + "\nfrozen 0\n");
         host.cgroup(name, current, FakeHost.stat(0, 0, 0, 0, 0));
         return oomGroup(name, 0);
     }
 
     DriftFixture oomGroup(String name, int value) {
-        host.file(HostPath.CGROUP_OOM_GROUP.in(name), value + "\n");
+        host.file(HostPath.CGROUP_OOM_GROUP.in(name).unwrap(), value + "\n");
         return this;
     }
 
     DriftFixture memoryMax(String name, long value) {
-        host.file(HostPath.CGROUP_MEMORY_MAX.in(name), value + "\n");
+        host.file(HostPath.CGROUP_MEMORY_MAX.in(name).unwrap(), value + "\n");
         return this;
     }
 

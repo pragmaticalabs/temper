@@ -24,7 +24,7 @@ class DriftVanishUnitTest {
 
     /// The real tree, except that listing the cgroup answers as `answer` does.
     private static HostTree answering(HostTree real, String cgroup, Result<List<String>> answer) {
-        var path = HostPath.CGROUP_DIR.in(cgroup);
+        var path = HostPath.CGROUP_DIR.in(cgroup).unwrap();
 
         return listed -> listed.equals(path)
                          ? answer
@@ -50,7 +50,7 @@ class DriftVanishUnitTest {
     @Test
     void aCgroupListedAndGoneBeforeItsOwnListingIsQuiet(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
-        var tree = answering(fixture.tree(), SSHD, Absent.absent(HostPath.CGROUP_DIR.in(SSHD)).result());
+        var tree = answering(fixture.tree(), SSHD, Absent.absent(HostPath.CGROUP_DIR.in(SSHD).unwrap()).result());
         var reading = fixture.readThrough(tree).unwrap();
 
         assertThat(reading.differences()).isEmpty();
@@ -70,7 +70,7 @@ class DriftVanishUnitTest {
     void aRootChildGoneBetweenItsEventsAndItsMemoryReadIsQuiet(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file(HostPath.CGROUP_EVENTS.in(GONE), "populated 0\nfrozen 0\n");
+        fixture.host.file(HostPath.CGROUP_EVENTS.in(GONE).unwrap(), "populated 0\nfrozen 0\n");
         var reading = fixture.readThrough(withGhostRootChild(fixture.tree())).unwrap();
 
         assertThat(reading.differences()).isEmpty();
@@ -80,7 +80,7 @@ class DriftVanishUnitTest {
     @Test
     void aListingThatFailsAnyOtherWayStillFailsTheRead(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
-        var tree = answering(fixture.tree(), SSHD, Unreadable.unreadable(HostPath.CGROUP_DIR.in(SSHD), "access denied").result());
+        var tree = answering(fixture.tree(), SSHD, Unreadable.unreadable(HostPath.CGROUP_DIR.in(SSHD).unwrap(), "access denied").result());
 
         assertThat(fixture.readThrough(tree).isFailure()).isTrue();
     }
@@ -88,7 +88,7 @@ class DriftVanishUnitTest {
     @Test
     void aVanishDoesNotHideDriftElsewhere(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir).oomGroup("system.slice", 1);
-        var tree = answering(fixture.tree(), SSHD, Absent.absent(HostPath.CGROUP_DIR.in(SSHD)).result());
+        var tree = answering(fixture.tree(), SSHD, Absent.absent(HostPath.CGROUP_DIR.in(SSHD).unwrap()).result());
         var reading = fixture.readThrough(tree).unwrap();
 
         assertThat(reading.headroomZero()).isTrue();

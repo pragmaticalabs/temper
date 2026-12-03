@@ -73,10 +73,10 @@ class HostPathTableTest {
         assertThat(HostPath.PROC_CGROUP.of(4242)).isEqualTo("/proc/4242/cgroup");
         assertThat(HostPath.VM_MIN_FREE_KBYTES.path()).isEqualTo("/proc/sys/vm/min_free_kbytes");
         assertThat(HostPath.VM_WATERMARK_SCALE_FACTOR.path()).isEqualTo("/proc/sys/vm/watermark_scale_factor");
-        assertThat(HostPath.CGROUP_EVENTS.in("temper.slice")).isEqualTo("/sys/fs/cgroup/temper.slice/cgroup.events");
-        assertThat(HostPath.CGROUP_OOM_GROUP.in("a/b.service")).isEqualTo("/sys/fs/cgroup/a/b.service/memory.oom.group");
+        assertThat(HostPath.CGROUP_EVENTS.in("temper.slice").unwrap()).isEqualTo("/sys/fs/cgroup/temper.slice/cgroup.events");
+        assertThat(HostPath.CGROUP_OOM_GROUP.in("a/b.service").unwrap()).isEqualTo("/sys/fs/cgroup/a/b.service/memory.oom.group");
         assertThat(HostPath.CGROUP_ROOT.path()).isEqualTo("/sys/fs/cgroup");
-        assertThat(HostPath.CGROUP_DIR.in("temper.slice")).isEqualTo("/sys/fs/cgroup/temper.slice");
+        assertThat(HostPath.CGROUP_DIR.in("temper.slice").unwrap()).isEqualTo("/sys/fs/cgroup/temper.slice");
     }
 
     @Test

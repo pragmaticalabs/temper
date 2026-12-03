@@ -20,6 +20,7 @@ public interface HostTree {
 
     /// The directories under a listed per-cgroup table entry, for the named cgroup (`HostPath.CGROUP_DIR`).
     default Result<List<String>> children(HostPath directory, String cgroup) {
-        return children(directory.in(cgroup));
+        return directory.in(cgroup)
+                        .flatMap(this::children);
     }
 }

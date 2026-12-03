@@ -92,12 +92,12 @@ class HostGrammarTest {
                                   List.of(0),
                                   List.of(),
                                   Host::watermarkScaleFactor),
-        CGROUP_EVENTS(HostPath.CGROUP_EVENTS.in(Cgroups.QUEUE),
+        CGROUP_EVENTS(HostPath.CGROUP_EVENTS.in(Cgroups.QUEUE).unwrap(),
                       List.of("populated 1", "frozen 0"),
                       List.of(0),
                       List.of(),
                       Host::events),
-        CGROUP_OOM_GROUP(HostPath.CGROUP_OOM_GROUP.in(Cgroups.QUEUE), List.of("0"), List.of(0), List.of(), Host::oomGroup);
+        CGROUP_OOM_GROUP(HostPath.CGROUP_OOM_GROUP.in(Cgroups.QUEUE).unwrap(), List.of("0"), List.of(0), List.of(), Host::oomGroup);
         final String path;
         final List<String> lines;
         final List<Integer> required;

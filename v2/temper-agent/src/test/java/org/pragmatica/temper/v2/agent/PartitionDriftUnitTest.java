@@ -153,7 +153,7 @@ class PartitionDriftUnitTest {
     void aCgroupWithoutAnOomGroupFileHoldsNoGroupKill(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file(HostPath.CGROUP_EVENTS.in("system.slice/nomem.service"), "populated 1\n");
+        fixture.host.file(HostPath.CGROUP_EVENTS.in("system.slice/nomem.service").unwrap(), "populated 1\n");
         assertThat(fixture.readOk().headroomZero()).isFalse();
     }
 

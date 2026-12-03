@@ -16,9 +16,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// A manager that exited during the read is told apart from a file that is simply not there.
 class DriftNeverAbsentUnitTest {
     static Stream<String> requiredFiles() {
-        return Stream.of(HostPath.CGROUP_MEMORY_MAX.in("temper.slice"),
-                         HostPath.CGROUP_MEMORY_MAX.in("user.slice"),
-                         HostPath.CGROUP_MEMORY_MAX.in("system.slice"),
+        return Stream.of(HostPath.CGROUP_MEMORY_MAX.in("temper.slice").unwrap(),
+                         HostPath.CGROUP_MEMORY_MAX.in("user.slice").unwrap(),
+                         HostPath.CGROUP_MEMORY_MAX.in("system.slice").unwrap(),
                          HostPath.VM_MIN_FREE_KBYTES.path(),
                          HostPath.VM_WATERMARK_SCALE_FACTOR.path(),
                          HostPath.PROC_SELF_STATUS.path());

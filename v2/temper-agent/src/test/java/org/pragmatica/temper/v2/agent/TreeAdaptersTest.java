@@ -14,8 +14,8 @@ class TreeAdaptersTest {
     @Test
     void onlyDirectoriesAreListedAndSorted(@TempDir Path root) {
         FakeHost.under(root)
-                .file(HostPath.CGROUP_MEMORY_MAX.in("b.slice"), "1")
-                .file(HostPath.CGROUP_MEMORY_MAX.in("a.slice"), "1")
+                .file(HostPath.CGROUP_MEMORY_MAX.in("b.slice").unwrap(), "1")
+                .file(HostPath.CGROUP_MEMORY_MAX.in("a.slice").unwrap(), "1")
                 .file(HostPath.CGROUP_ROOT.path() + "/cgroup.procs", "");
 
         assertThat(TreeAdapters.rootedTree(root).children(HostPath.CGROUP_ROOT.path()).unwrap()).containsExactly("a.slice", "b.slice");
@@ -23,14 +23,14 @@ class TreeAdaptersTest {
 
     @Test
     void aDirectoryWithoutChildrenListsNothing(@TempDir Path root) {
-        FakeHost.under(root).file(HostPath.CGROUP_MEMORY_MAX.in("a.slice"), "1");
+        FakeHost.under(root).file(HostPath.CGROUP_MEMORY_MAX.in("a.slice").unwrap(), "1");
 
-        assertThat(TreeAdapters.rootedTree(root).children(HostPath.CGROUP_DIR.in("a.slice")).unwrap()).isEmpty();
+        assertThat(TreeAdapters.rootedTree(root).children(HostPath.CGROUP_DIR.in("a.slice").unwrap()).unwrap()).isEmpty();
     }
 
     @Test
     void aDirectoryThatIsNotThereIsAFailure(@TempDir Path root) {
-        assertThat(TreeAdapters.rootedTree(root).children(HostPath.CGROUP_DIR.in("none")).isFailure()).isTrue();
+        assertThat(TreeAdapters.rootedTree(root).children(HostPath.CGROUP_DIR.in("none").unwrap()).isFailure()).isTrue();
     }
 
     @Test
