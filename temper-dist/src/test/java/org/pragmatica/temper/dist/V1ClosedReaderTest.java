@@ -86,6 +86,7 @@ class V1ClosedReaderTest {
         @KILL@
         [ -e /usr/bin/systemctl.real ] && mv -f /usr/bin/systemctl.real /usr/bin/systemctl
         [ -e /usr/bin/python3.real ] && mv -f /usr/bin/python3.real /usr/bin/python3
+        [ -e /usr/bin/id.real ] && mv -f /usr/bin/id.real /usr/bin/id
         rm -f /usr/bin/docker /var/run/docker.sock /etc/temper/standing /etc/systemd/system/v1plant.service /var/lib/systemd/linger/aether
         rm -rf /run/user/@U@ /tmp/stub-docker-state
         getent passwd aether >/dev/null || useradd -u @U@ -m -s /usr/sbin/nologin aether
@@ -247,6 +248,15 @@ class V1ClosedReaderTest {
         sh("mkdir -p $J/a $J/b; touch $J/a/marker $J/b/rc");
 
         assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "drain.units open " + J + "/a");
+    }
+
+    /// vc-units-notdir: a stray non-directory entry in the jobs directory is no unit (`continue`), never a unit whose `marker` cannot be
+    /// stated: `stat stray/marker` is ENOTDIR (UNREAD), so a walk that does not skip it prints `unreadable <stray>/marker`.
+    @Test
+    void drain_units_aRegularFileInTheJobsDirectoryIsNotAUnit_neverUnreadable() throws Exception {
+        sh("touch $J/stray");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "drain.units empty");
     }
 
     @Test
@@ -620,6 +630,18 @@ class V1ClosedReaderTest {
     @Test
     void reader_withNoAetherAccountReadsUnreadablePasswd_rc3() throws Exception {
         sh("userdel aether");
+        var r = box.sh(READER + " drain");
+
+        assertThat(r.rc()).as(r.stderr()).isEqualTo(3);
+        assertThat(r.stdout().lines().toList()).containsExactly("unreadable passwd aether");
+    }
+
+    /// The two tests above fail later in the script too (an absent account has no home), so they cannot tell a refused `id -u` from a
+    /// tolerated one. Here the account and its home are intact and only `id -u aether` fails: the reader refuses (rc 3), it does not read on with an empty uid.
+    @Test
+    void reader_whenIdOfTheAccountFailsButThePasswdEntryIsIntactReadsUnreadablePasswd_rc3() throws Exception {
+        sh("mv /usr/bin/id /usr/bin/id.real; printf '#!/bin/sh\\n[ \"$1\" = -u ] && [ -n \"${2:-}\" ] && exit 1\\nexec /usr/bin/id.real \"$@\"\\n' > /usr/bin/id; chmod 755 /usr/bin/id; "
+           + "getent passwd aether | cut -d: -f6 | grep -qx /home/aether");
         var r = box.sh(READER + " drain");
 
         assertThat(r.rc()).as(r.stderr()).isEqualTo(3);
