@@ -20,7 +20,7 @@ sealed interface Commands {
     }
 
     /// The number a command prints: it must exit 0, and what it prints is one number. A command's output is not a host file, so the
-    /// number is read here, in a class that holds no `HostFiles` (`HostReadGateTest`, TOKEN).
+    /// number is read here, in a class that holds no host file handle (`HostReadGateTest`, TOKEN).
     static Result<Long> number(CommandRunner runner, String what, List<String> argv) {
         return succeeded(runner, argv).flatMap(text -> HostText.number(what, text));
     }

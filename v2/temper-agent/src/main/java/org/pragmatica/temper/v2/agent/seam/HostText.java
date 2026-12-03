@@ -102,8 +102,7 @@ public sealed interface HostText {
     }
 
     private static Result<String> exactlyOne(Grammar grammar, List<String> lines) {
-        return lines.size() == 1 && !lines.getFirst()
-                                          .isBlank()
+        return lines.size() == 1
                ? success(lines.getFirst())
                : HostError.Malformed.malformed(grammar.what(),
                                                "not exactly one line: " + lines.size() + " lines")
