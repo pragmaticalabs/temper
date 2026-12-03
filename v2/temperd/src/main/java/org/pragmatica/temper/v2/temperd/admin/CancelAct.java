@@ -49,9 +49,8 @@ sealed interface CancelAct {
     }
 
     private static Result<Ticket> transition(Ticket row) {
-        return ControllerClock.read()
-                              .flatMap(read -> row.lapsed(read)
-                                                  .cancelled(read.now()));
+        return ControllerClock.read().flatMap(read -> row.lapsed(read)
+                                                         .cancelled(read.now()));
     }
 
     private static Promise<String> written(SqlConnector transaction, Ticket next) {
