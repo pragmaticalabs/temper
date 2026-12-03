@@ -167,12 +167,26 @@ class MalformedTermsRefusedTest {
         Asserts.refused(Commands.run(command, terms, meminfo), 83, "terms-parse", command);
     }
 
+    /// C-T1-PATH enforcer: a host without a terms file (the bare call form's /etc/temper/terms, here the --terms-file seam)
+    /// is refused 83 terms-absent, not terms-parse: the file is not malformed, it is missing.
     @ParameterizedTest
     @ValueSource(strings = {"check", "get L", "derive q"})
-    void missingFile_isRefused83TermsParse(String command, @TempDir Path dir) {
+    void missingFile_isRefused83TermsAbsent(String command, @TempDir Path dir) {
         var meminfo = Fixtures.write(dir, "meminfo", Fixtures.liveMeminfo());
 
-        Asserts.refused(Commands.run(command, dir.resolve("absent"), meminfo), 83, "terms-parse", command);
+        Asserts.refused(Commands.run(command, dir.resolve("absent"), meminfo), 83, "terms-absent", command);
+    }
+
+    /// Only a file that is not there is terms-absent. A path that exists but cannot be read as a file (here a symlink loop,
+    /// ELOOP, which fails the same way for every uid; EACCES is the same branch) stays terms-parse.
+    @ParameterizedTest
+    @ValueSource(strings = {"check", "get L", "derive q"})
+    void existingButUnreadablePath_staysRefused83TermsParse(String command, @TempDir Path dir) throws IOException {
+        var meminfo = Fixtures.write(dir, "meminfo", Fixtures.liveMeminfo());
+        var loop = dir.resolve("loop");
+        Files.createSymbolicLink(loop, loop);
+
+        Asserts.refused(Commands.run(command, loop, meminfo), 83, "terms-parse", command);
     }
 
     @Test
