@@ -76,6 +76,13 @@ class UnreadableInputAcceptsNothingTest {
     }
 
     @Test
+    void aRunningJobWithOneCgroupFileAbsentAndTheOtherUnreadableFailsTheDecision(@TempDir Path root) {
+        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_STAT.in(BookPaths.jobCgroup(FakeTickets.id("g1"))));
+
+        assertThat(fails(host, FakeTickets.empty().granted("g1", GIB))).isTrue();
+    }
+
+    @Test
     void aNegativeAgentTermIsRefusedAtConstruction(@TempDir Path root) {
         var host = BookFixture.host(root, 10 * GIB, 16 * GIB, Map.of());
 

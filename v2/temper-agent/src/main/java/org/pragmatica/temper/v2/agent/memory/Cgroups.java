@@ -63,15 +63,17 @@ public record Cgroups(HostFiles files) {
 
     /// The pinned bytes of a job's cgroup. A cgroup the host answers "no such file" for holds no bytes of the queue slice, so it
     /// subtracts zero from the residue: the host's proof of absence is a measurement, not an absorbed failure (design-out, no
-    /// recovery). The guarantee is that the job still counts its granted `b` in the book, so nothing is admitted against its
-    /// size; every other way the read can end (`Unreadable`, a text that is not the kernel's) stays a failure, since a cgroup
-    /// that cannot be seen is not an empty one (C-S2-HOSTREAD).
+    /// recovery). Both files report the absence, so the failure is a composite whose every leaf is `Absent`. The guarantee is
+    /// that the job still counts its granted `b` in the book, so nothing is admitted against its size; every other way the
+    /// read can end (`Unreadable`, a text that is not the kernel's, one file absent and the other unreadable) stays a failure,
+    /// since a cgroup that cannot be seen is not an empty one (C-S2-HOSTREAD).
     private Result<Long> jobPinned(String cgroup) {
         return pinned(cgroup).fold(Cgroups::absentPinsNothing, Result::success);
     }
 
     private static Result<Long> absentPinsNothing(Cause cause) {
-        return cause instanceof Absent
+        return cause.stream()
+                    .allMatch(Absent.class::isInstance)
                ? success(0L)
                : cause.result();
     }
