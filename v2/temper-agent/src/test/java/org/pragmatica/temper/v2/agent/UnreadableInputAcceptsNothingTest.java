@@ -62,7 +62,7 @@ class UnreadableInputAcceptsNothingTest {
 
     @Test
     void aRunningJobWhoseCgroupCannotBeReadFailsTheDecision(@TempDir Path root) {
-        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_CURRENT.in(BookPaths.jobCgroup(FakeTickets.id("g1"))));
+        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_CURRENT.in(BookPaths.jobCgroup(FakeTickets.id("g1"))).unwrap());
 
         assertThat(fails(host, FakeTickets.empty().granted("g1", GIB))).isTrue();
     }
@@ -70,14 +70,14 @@ class UnreadableInputAcceptsNothingTest {
     @Test
     void aRunningJobWhoseMemoryStatCannotBeReadFailsTheDecision(@TempDir Path root) {
         var cgroup = BookPaths.jobCgroup(FakeTickets.id("g1"));
-        var host = BookFixture.host(root).file(HostPath.CGROUP_MEMORY_CURRENT.in(cgroup), "1\n").unreadable(HostPath.CGROUP_MEMORY_STAT.in(cgroup));
+        var host = BookFixture.host(root).file(HostPath.CGROUP_MEMORY_CURRENT.in(cgroup).unwrap(), "1\n").unreadable(HostPath.CGROUP_MEMORY_STAT.in(cgroup).unwrap());
 
         assertThat(fails(host, FakeTickets.empty().granted("g1", GIB))).isTrue();
     }
 
     @Test
     void aRunningJobWithOneCgroupFileAbsentAndTheOtherUnreadableFailsTheDecision(@TempDir Path root) {
-        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_STAT.in(BookPaths.jobCgroup(FakeTickets.id("g1"))));
+        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_STAT.in(BookPaths.jobCgroup(FakeTickets.id("g1"))).unwrap());
 
         assertThat(fails(host, FakeTickets.empty().granted("g1", GIB))).isTrue();
     }

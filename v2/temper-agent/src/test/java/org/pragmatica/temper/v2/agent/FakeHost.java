@@ -62,7 +62,7 @@ final class FakeHost {
 
     /// The cap the kernel enforces on a cgroup (`memory.max`), written beside the files `cgroup` writes.
     FakeHost memoryMax(String name, long bytes) {
-        return file(HostPath.CGROUP_MEMORY_MAX.in(name), bytes + "\n");
+        return file(HostPath.CGROUP_MEMORY_MAX.in(name).unwrap(), bytes + "\n");
     }
 
     static String statText(Map<String, Long> stat) {

@@ -51,7 +51,7 @@ class HeadroomUnitTest {
 
     @Test
     void aJobCgroupThatCannotBeReadRefusesTheResidue(@TempDir Path root) {
-        var host = host(root).unreadable(HostPath.CGROUP_MEMORY_CURRENT.in("temper.slice/stuck.service"));
+        var host = host(root).unreadable(HostPath.CGROUP_MEMORY_CURRENT.in("temper.slice/stuck.service").unwrap());
 
         assertThat(Cgroups.cgroups(host.files()).residue(QUEUE, AGENT, List.of(JOB, "temper.slice/stuck.service")).isFailure()).isTrue();
     }
