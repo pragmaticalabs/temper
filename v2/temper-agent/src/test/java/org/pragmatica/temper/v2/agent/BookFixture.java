@@ -23,6 +23,7 @@ final class BookFixture {
     static final String AGENT = "temper.slice/temper-agent.service";
     static final long A = GIB;
     static final long HOLDER = GIB;
+    static final long SEQ = 7;
     static final long DEFAULT_QUEUE_MAX = 10 * GIB;
     static final long DEFAULT_MEM_TOTAL = 16 * GIB;
     private static final long AGENT_PINNED = GIB;
@@ -68,7 +69,7 @@ final class BookFixture {
     }
 
     static Offer offer(String id, long budget, boolean exclusive, Option<Integer> runDeadlineSeconds) {
-        return Offer.offer(TicketId.fromWire(id), 7, spec(exclusive, runDeadlineSeconds), budget, UtcInstant.fromWire("2026-12-03T12:00:00Z"), "source-sha256");
+        return Offer.offer(TicketId.fromWire(id), SEQ, spec(exclusive, runDeadlineSeconds), budget, UtcInstant.fromWire("2026-12-03T12:00:00Z"), "source-sha256");
     }
 
     private static Spec spec(boolean exclusive, Option<Integer> runDeadlineSeconds) {
