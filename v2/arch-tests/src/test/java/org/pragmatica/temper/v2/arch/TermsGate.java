@@ -75,7 +75,12 @@ final class TermsGate {
 
     /// Whether the S2 agent module is among the analysed classes: from then on a ceiling entry without a site is stale.
     static boolean agentPresent(JavaClasses classes) {
-        return false; // STUB (RED commit)
+        for (var javaClass : classes) {
+            if (javaClass.getPackageName().equals(AGENT_PACKAGE) || javaClass.getPackageName().startsWith(AGENT_PACKAGE + ".")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static List<String> violations(JavaClasses classes, Policy policy) {
@@ -161,7 +166,7 @@ final class TermsGate {
             listed.stream().filter(entry -> !sites.contains(entry)).sorted()
                   .forEach(entry -> found.add("STALE-EXCEPTION entry " + entry + " names no " + MEMINFO + " site any more: remove it from the list and the ceiling"));
         }
-        // STUB (RED commit): ceiling not enforced
+        found.addAll(ceiling(policy.meminfoExceptions(), policy.ceiling()));
         return found;
     }
 
@@ -175,9 +180,17 @@ final class TermsGate {
         return found;
     }
 
-    /// STUB (RED commit): literal sites only, no callers.
+    /// The sites that name the literal, plus the methods that directly call one of those methods (one hop).
     private static Set<String> meminfoSites(List<JavaClass> classes) {
-        return sites(classes, text -> text.contains(MEMINFO));
+        var sites = sites(classes, text -> text.contains(MEMINFO));
+        var withCallers = new TreeSet<>(sites);
+
+        classes.forEach(javaClass -> javaClass.getMethods().forEach(method -> {
+            if (method.getMethodCallsFromSelf().stream().anyMatch(call -> sites.contains(file(call.getTargetOwner()) + ":" + call.getTarget().getName()))) {
+                withCallers.add(file(javaClass) + ":" + method.getName());
+            }
+        }));
+        return withCallers;
     }
 
     /// Every `<path>/<File>.java:<symbol>` at which one of the classes holds a string for which `naming` is true.
