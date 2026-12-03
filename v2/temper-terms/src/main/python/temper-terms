@@ -79,7 +79,13 @@ def emit(number):
 
 
 def bound(number):
-    """A memory bound (xmx, memory_max, memory_min) is at least 1 MiB; 0 or less is no limit anyone meant."""
+    """C-T1-FLOOR: a derive WRITTEN as a kernel or JVM limit is at least 1 MiB; 0 is no limit anyone meant.
+
+    The LIMIT class: q (temper.slice memory.max), agent memory_max and xmx, temperd memory_max, memory_min and xmx. The
+    CAPACITY class (bmax, h_nominal, headroom_base) is only compared by its consumer, never written, so it is not floored:
+    0 admits nothing, which is loud and safe. A negative value is still terms-negative (emit's reason), not too-small."""
+    if number < 0:
+        refuse(83, "terms-negative", "result is negative")
     if number < MIB:
         refuse(83, "terms-too-small", "memory bound %d is below 1 MiB" % number)
     return number
@@ -319,7 +325,7 @@ def get_value(terms, name):
 
 def derive_value(terms, words):
     if words == ["q"]:
-        return closed_sum(terms)
+        return bound(closed_sum(terms))
     if words == ["bmax"]:
         return terms["memtotal"] * 3 // 4
     if words == ["h_nominal"]:
