@@ -13,22 +13,25 @@ import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-S11-ACCEPT: every protocol number and boolean is read strictly, for the whole protocol and not only the fields S1.1 added:
-/// no float for an integer, no string for a number or a boolean, no number for a boolean, and no integer outside its type's
-/// range. The paths are not a hand list: they are the number and boolean fields of every sample of
+/// no float for an integer, no string for a number or a boolean, no number for a boolean, no number or boolean for a string,
+/// no null for a primitive, and no integer outside its type's range. The paths are not a hand list: they are the number and boolean fields of every sample of
 /// `ProtocolWireRoundTripTest.samples()` (the enumeration of the protocol's wire types), so a numeric field added to any type
 /// is swept the day its sample exists. The mapper configuration (`ProtocolJson`) is the one place that decides it.
 class StrictReadsTest {
     private static final JsonMapper MAPPER = ProtocolJson.mapper();
     private static final ObjectMapper TREES = tools.jackson.databind.json.JsonMapper.shared();
 
-    private record Leaf(Class<?> type, ObjectNode tree, String key, JsonNode value, RecordComponent component) {
+    /// One scalar of a sample's JSON: a top-level property (`element` is -1) or the first element of a top-level array of strings.
+    /// `component` is the record component the key names, or null for a key that is no component (a type id).
+    private record Leaf(Class<?> type, ObjectNode tree, String key, int element, JsonNode value, RecordComponent component) {
         String where() {
-            return type.getSimpleName() + "." + key;
+            return type.getSimpleName() + "." + key + (element < 0 ? "" : "[" + element + "]");
         }
 
         boolean integral() {
@@ -39,9 +42,29 @@ class StrictReadsTest {
             return value.isBoolean();
         }
 
+        boolean text() {
+            return value.isString();
+        }
+
+        boolean primitive() {
+            return component != null && component.getType().isPrimitive();
+        }
+
         boolean intTyped() {
-            return component.getType() == int.class || component.getType() == Integer.class
-                   || component.getGenericType().getTypeName().equals("org.pragmatica.lang.Option<java.lang.Integer>");
+            return component != null
+                   && (component.getType() == int.class || component.getType() == Integer.class
+                       || component.getGenericType().getTypeName().equals("org.pragmatica.lang.Option<java.lang.Integer>"));
+        }
+
+        ObjectNode with(String json) {
+            var copy = tree.deepCopy();
+            var hostile = TREES.readTree(json);
+            if (element < 0) {
+                copy.replace(key, hostile);
+            } else {
+                ((ArrayNode) copy.get(key)).set(element, hostile);
+            }
+            return copy;
         }
     }
 
@@ -52,8 +75,12 @@ class StrictReadsTest {
                 var tree = TREES.readTree(MAPPER.writeAsString(sample).unwrap());
                 if (tree instanceof ObjectNode object) {
                     for (var property : object.properties()) {
-                        if (property.getValue().isNumber() || property.getValue().isBoolean()) {
-                            leaves.add(new Leaf(entry.getKey(), object, property.getKey(), property.getValue(), componentOf(entry.getKey(), property.getKey())));
+                        var value = property.getValue();
+                        var component = componentOf(entry.getKey(), property.getKey());
+                        if (value.isNumber() || value.isBoolean() || value.isString()) {
+                            leaves.add(new Leaf(entry.getKey(), object, property.getKey(), -1, value, component));
+                        } else if (value.isArray() && value.size() > 0 && value.get(0).isString()) {
+                            leaves.add(new Leaf(entry.getKey(), object, property.getKey(), 0, value.get(0), component));
                         }
                     }
                 }
@@ -62,12 +89,13 @@ class StrictReadsTest {
         return leaves;
     }
 
-    /// The component a JSON key names, wherever the key is the snake_case of it or a design-named override (`H`).
+    /// The component a JSON key names, wherever the key is the snake_case of it or a design-named override (`H`); null for a key
+    /// that names none (the `kind` type id of an exit).
     private static RecordComponent componentOf(Class<?> type, String key) {
         return Arrays.stream(type.getRecordComponents())
                      .filter(component -> component.getName().equalsIgnoreCase(key.replace("_", "")))
                      .findFirst()
-                     .orElseThrow(() -> new IllegalStateException(type.getSimpleName() + "." + key + " names no record component"));
+                     .orElse(null);
     }
 
     private static List<String> accepted(List<Leaf> applicable, Function<Leaf, String> hostile) {
@@ -78,9 +106,7 @@ class StrictReadsTest {
                 accepted.add(leaf.where() + ": the unmodified sample does not read, the sweep proves nothing");
                 continue;
             }
-            var copy = leaf.tree().deepCopy();
-            copy.replace(leaf.key(), TREES.readTree(hostile.apply(leaf)));
-            var read = MAPPER.readString(copy.toString(), ProtocolWireRoundTripTest.declared(leaf.type()));
+            var read = MAPPER.readString(leaf.with(hostile.apply(leaf)).toString(), ProtocolWireRoundTripTest.declared(leaf.type()));
             if (read.isSuccess()) {
                 accepted.add(leaf.where() + " <- " + hostile.apply(leaf) + " was read as " + read.unwrap());
             }
@@ -95,7 +121,7 @@ class StrictReadsTest {
     @Test
     void theSweepFindsTheNumbersAndBooleansOfTheProtocol() {
         var found = leaves().stream().map(Leaf::where).toList();
-        assertThat(found).contains("Spec.repeat", "Spec.run_deadline_seconds", "Spec.fresh", "Spec.exclusive", "PollBody.pinned_residue", "WindowDeltas.docker_restarted");
+        assertThat(found).contains("Spec.repeat", "Spec.run_deadline_seconds", "Spec.fresh", "Spec.exclusive", "PollBody.pinned_residue", "WindowDeltas.docker_restarted", "Spec.repo", "Spec.args[0]");
         assertThat(leavesWhere(Leaf::intTyped)).as("int-typed paths").isNotEmpty();
     }
 
@@ -131,5 +157,22 @@ class StrictReadsTest {
     void anIntegerAboveLong_isRefusedEverywhere() {
         assertThat(accepted(leavesWhere(Leaf::integral), leaf -> "9223372036854775808")).isEmpty();
         assertThat(accepted(leavesWhere(Leaf::integral), leaf -> "-9223372036854775809")).isEmpty();
+    }
+
+    @Test
+    void aNull_isNotAPrimitive() {
+        assertThat(leavesWhere(Leaf::primitive)).as("primitive paths").isNotEmpty();
+        assertThat(accepted(leavesWhere(Leaf::primitive), leaf -> "null")).isEmpty();
+    }
+
+    @Test
+    void aNumber_isNotAString() {
+        assertThat(accepted(leavesWhere(Leaf::text), leaf -> "5")).as("an integer").isEmpty();
+        assertThat(accepted(leavesWhere(Leaf::text), leaf -> "5.5")).as("a float").isEmpty();
+    }
+
+    @Test
+    void aBoolean_isNotAString() {
+        assertThat(accepted(leavesWhere(Leaf::text), leaf -> "true")).isEmpty();
     }
 }
