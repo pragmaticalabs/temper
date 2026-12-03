@@ -128,7 +128,7 @@ class HostGrammarTest {
                                                               "Cpus_allowed_list:\t0-3,5",
                                                               "State:\tS (sleeping)",
                                                               "VmPeak:\t99999999999999999999 kB");
-                case CGROUP_EVENTS -> List.of("frozen lots", "other 99999999999999999999");
+                case CGROUP_EVENTS -> List.of("other_a lots", "other_b 99999999999999999999");
                 default -> List.<String> of();
             };
         }

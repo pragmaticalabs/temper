@@ -49,7 +49,7 @@ class HostTableEntryPointsTest {
 
         tree.children(HostPath.CGROUP_ROOT);
         tree.children(HostPath.CGROUP_DIR, "temper.slice/x.service");
-        assertThat(asked).containsExactly("/sys/fs/cgroup", "/sys/fs/cgroup/temper.slice/x.service");
+        assertThat(asked).containsExactly(HostPath.CGROUP_ROOT.path(), HostPath.CGROUP_DIR.in("temper.slice/x.service"));
     }
 
     private static Result<List<String>> record(List<String> asked, String path) {
