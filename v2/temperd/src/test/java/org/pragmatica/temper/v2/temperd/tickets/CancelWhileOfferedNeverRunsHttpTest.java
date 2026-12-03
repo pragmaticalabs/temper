@@ -67,7 +67,7 @@ class CancelWhileOfferedNeverRunsHttpTest {
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(stored("t-running")).isEqualTo(Running.running(host("h1"), 1, true));
-        assertThat(json(response.body()).has("verdict")).isFalse();
+        assertThat(absent(json(response.body()), "verdict")).isTrue();
     }
 
     @Test
