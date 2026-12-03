@@ -134,8 +134,7 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
     }
 
     private static Promise<TicketServed> refused(String raw) {
-        return MethodNotAllowed.methodNotAllowed(raw)
-                               .promise();
+        return MethodNotAllowed.methodNotAllowed(raw).promise();
     }
 
     private static Promise<SubmitAnswer> submitting(Tickets slice, RequestContext request) {
