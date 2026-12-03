@@ -7,6 +7,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
+import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Result.success;
 
 
@@ -27,8 +28,8 @@ public record JobBook(List<BookEntry> entries) {
     /// Reads every ticket directory; one that cannot be read fails the book.
     public static Result<JobBook> jobBook(TicketStore store) {
         return store.tickets()
-                    .flatMap(ids -> Result.allOf(ids.stream().map(id -> entry(store, id)).toList()))
-                    .map(found -> jobBook(found.stream().flatMap(Option::stream).toList()));
+                    .flatMap(ids -> entries(store, ids))
+                    .map(JobBook::jobBook);
     }
 
     public long sum() {
@@ -40,31 +41,55 @@ public record JobBook(List<BookEntry> entries) {
     public List<String> jobCgroups() {
         return entries.stream()
                       .filter(BookEntry::running)
-                      .map(entry -> BookPaths.jobCgroup(entry.id()))
+                      .map(BookEntry::cgroup)
                       .toList();
+    }
+
+    private static Result<List<BookEntry>> entries(TicketStore store, List<TicketId> ids) {
+        return Result.allOf(ids.stream().map(id -> entry(store, id)).toList()).map(JobBook::present);
+    }
+
+    private static List<BookEntry> present(List<Option<BookEntry>> found) {
+        return found.stream()
+                    .flatMap(Option::stream)
+                    .toList();
     }
 
     private static Result<Option<BookEntry>> entry(TicketStore store, TicketId id) {
         return store.sealed(id)
-                    .flatMap(sealed -> sealed
-                                       ? success(Option.<BookEntry> none())
-                                       : unsealed(store, id));
+                    .flatMap(sealed -> unlessSealed(store, id, sealed));
+    }
+
+    private static Result<Option<BookEntry>> unlessSealed(TicketStore store, TicketId id, boolean sealed) {
+        return sealed
+               ? success(none())
+               : unsealed(store, id);
     }
 
     private static Result<Option<BookEntry>> unsealed(TicketStore store, TicketId id) {
         return store.accept(id)
-                    .flatMap(accept -> accept.fold(() -> granted(store, id),
-                                                   record -> stated(id,
-                                                                    record.b(),
-                                                                    false)));
+                    .flatMap(accept -> acceptedOrGranted(store, id, accept));
+    }
+
+    private static Result<Option<BookEntry>> acceptedOrGranted(TicketStore store,
+                                                               TicketId id,
+                                                               Option<AcceptRecord> accept) {
+        return accept.map(record -> stated(id,
+                                           record.b(),
+                                           false))
+                     .or(() -> granted(store, id));
     }
 
     private static Result<Option<BookEntry>> granted(TicketStore store, TicketId id) {
         return store.grant(id)
-                    .flatMap(grant -> grant.fold(() -> success(Option.<BookEntry> none()),
-                                                 stated -> stated(id,
-                                                                  stated.b(),
-                                                                  true)));
+                    .flatMap(grant -> grantedOrNone(id, grant));
+    }
+
+    private static Result<Option<BookEntry>> grantedOrNone(TicketId id, Option<GrantBudget> grant) {
+        return grant.map(stated -> stated(id,
+                                          stated.b(),
+                                          true))
+                    .or(success(none()));
     }
 
     private static Result<Option<BookEntry>> stated(TicketId id, long budget, boolean running) {

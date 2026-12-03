@@ -20,6 +20,11 @@ public record BookEntry(TicketId id, long budget, boolean running) {
         Components.nonNull(this);
     }
 
+    /// The cgroup of the entry's unit, once it runs (`BookPaths.jobCgroup`).
+    public String cgroup() {
+        return BookPaths.jobCgroup(id);
+    }
+
     public static Result<BookEntry> bookEntry(TicketId id, long budget, boolean running) {
         return Verify.ensure(budget, Verify.Is::positive, NON_POSITIVE).map(stated -> new BookEntry(id, stated, running));
     }
