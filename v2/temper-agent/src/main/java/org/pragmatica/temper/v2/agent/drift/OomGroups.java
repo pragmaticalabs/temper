@@ -1,0 +1,46 @@
+package org.pragmatica.temper.v2.agent.drift;
+
+import java.util.List;
+
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostTree;
+
+
+/// D678-680 (IK's one-victim premise, R4-9): `memory.oom.group` = 0 in a cgroup and in every cgroup under it. The terms record
+/// no exception, so a 1 anywhere is drift. A cgroup with no `memory.oom.group` file has no memory controller, so no group kill
+/// can start there: quiet (facts GAP-5).
+sealed interface OomGroups {
+    String ROOT = "/sys/fs/cgroup/";
+
+    static Result<List<String>> walkAll(HostFiles files, HostTree tree, List<String> cgroups) {
+        return Result.allOf(cgroups.stream().map(cgroup -> walk(files, tree, cgroup)).toList()).map(Differences::flatten);
+    }
+
+    private static Result<List<String>> walk(HostFiles files, HostTree tree, String cgroup) {
+        return Result.all(own(files, cgroup), below(files, tree, cgroup)).map(Differences::concat);
+    }
+
+    private static Result<List<String>> own(HostFiles files, String cgroup) {
+        return files.find(ROOT + cgroup + "/memory.oom.group")
+                    .map(found -> oomGroup(cgroup, found));
+    }
+
+    private static List<String> oomGroup(String cgroup, Option<String> found) {
+        return found.fold(List::of,
+                          text -> Differences.unless(text.trim().equals("0"),
+                                                     cgroup + " memory.oom.group is " + text.trim()));
+    }
+
+    private static Result<List<String>> below(HostFiles files, HostTree tree, String cgroup) {
+        return tree.children(ROOT + cgroup)
+                   .flatMap(names -> walkEach(files, tree, cgroup, names));
+    }
+
+    private static Result<List<String>> walkEach(HostFiles files, HostTree tree, String cgroup, List<String> names) {
+        return Result.allOf(names.stream().map(name -> walk(files, tree, cgroup + "/" + name)).toList()).map(Differences::flatten);
+    }
+
+    record unused() implements OomGroups {}
+}
