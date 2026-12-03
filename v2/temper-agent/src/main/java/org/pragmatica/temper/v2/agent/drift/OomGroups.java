@@ -26,15 +26,16 @@ sealed interface OomGroups {
     }
 
     private static Result<List<String>> own(HostFiles files, String cgroup) {
-        return HostText.find(files, HostPath.CGROUP_OOM_GROUP, cgroup)
-                       .flatMap(found -> oomGroup(cgroup, found));
+        return HostText.find(files, HostPath.CGROUP_OOM_GROUP, cgroup).flatMap(found -> oomGroup(cgroup, found));
     }
 
     private static Result<List<String>> oomGroup(String cgroup, Option<HostTable> found) {
-        return found.fold(() -> success(List.<String> of()),
-                          table -> table.number()
-                                        .map(value -> Differences.unless(value == 0,
-                                                                         cgroup + " memory.oom.group is " + value)));
+        return found.fold(() -> success(List.<String> of()), table -> differences(cgroup, table));
+    }
+
+    private static Result<List<String>> differences(String cgroup, HostTable table) {
+        return table.number()
+                    .map(value -> Differences.unless(value == 0, cgroup + " memory.oom.group is " + value));
     }
 
     private static Result<List<String>> below(HostFiles files, HostTree tree, String cgroup) {

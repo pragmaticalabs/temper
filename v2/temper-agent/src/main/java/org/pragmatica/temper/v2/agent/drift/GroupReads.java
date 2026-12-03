@@ -20,7 +20,9 @@ sealed interface GroupReads {
     int NO_ROW = 2;
 
     static Result<List<String>> differences(HostFiles files, CommandRunner runner, ProcStatus self, long managerPid) {
-        return Commands.number(runner, "docker.sock gid", List.of("stat", "-c", "%g", "/run/docker.sock"))
+        return Commands.number(runner,
+                               "docker.sock gid",
+                               List.of("stat", "-c", "%g", "/run/docker.sock"))
                        .flatMap(gid -> forGid(files, runner, self, managerPid, gid));
     }
 
@@ -38,9 +40,8 @@ sealed interface GroupReads {
     }
 
     private static Result<List<String>> manager(HostFiles files, long managerPid, long gid) {
-        return ProcStatus.procStatus(files, managerPid)
-                         .map(status -> Differences.unless(!status.holds(gid),
-                                                           "live groups of the user manager hold gid " + gid));
+        return ProcStatus.procStatus(files, managerPid).map(status -> Differences.unless(!status.holds(gid),
+                                                                                         "live groups of the user manager hold gid " + gid));
     }
 
     private static Result<List<String>> database(CommandRunner runner, long gid) {

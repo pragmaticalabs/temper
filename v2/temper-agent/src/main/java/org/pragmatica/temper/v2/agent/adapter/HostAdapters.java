@@ -68,16 +68,14 @@ public sealed interface HostAdapters {
     /// The three-way presence read, by reading the file's attributes and classifying how the read ended (never a file-existence probe,
     /// which answers `false` for a file it cannot see): `NoSuchFileException` is `false`, any other `IOException` is `Unreadable`.
     private static Result<Boolean> presence(Path file, String path) {
-        return attributes(file, readFailure(path)).fold(HostAdapters::absentIsNotThere,
-                                                        _ -> success(true));
+        return attributes(file, readFailure(path)).fold(HostAdapters::absentIsNotThere, _ -> success(true));
     }
 
     /// The attributes of a path, by a read that can fail (never a file-existence probe, which answers `false` for a path it cannot
     /// see): the one place the agent stats a path, for `presence` and for the directory listing of `TreeAdapters`, which is why
     /// the stat sits here, in the adapter file the access gate names, and not in the tree adapter.
     static Result<BasicFileAttributes> attributes(Path path, Fn1<HostError, Throwable> failure) {
-        return Result.lift(failure,
-                           () -> Files.readAttributes(path, BasicFileAttributes.class));
+        return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class));
     }
 
     private static Result<Boolean> absentIsNotThere(Cause cause) {
