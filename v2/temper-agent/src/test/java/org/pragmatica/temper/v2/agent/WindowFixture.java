@@ -99,6 +99,17 @@ final class WindowFixture {
                : own(controlGroup.substring(1), 0, oomKill);
     }
 
+    /// The unit's `ControlGroup` climbs out of the cgroup root, and an events file sits where that climb would land.
+    WindowFixture dockerClimbing(String controlGroup) {
+        properties.put("NRestarts", "0");
+        properties.put("ControlGroup", controlGroup);
+        properties.put("ActiveEnterTimestamp", "Thu 2026-12-03 09:00:00 UTC");
+        host.file(Path.of(HostPath.cgroupRoot() + controlGroup + "/memory.events").normalize().toString(),
+                  events(0, 0));
+
+        return this;
+    }
+
     WindowFixture dockerQuiet() {
         return docker(0, "Thu 2026-12-03 09:00:00 UTC", DOCKER_GROUP, 0);
     }
