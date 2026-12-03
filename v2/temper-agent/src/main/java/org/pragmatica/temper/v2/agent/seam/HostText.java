@@ -97,29 +97,44 @@ public sealed interface HostText {
     }
 
     private static Result<List<String>> headers(Grammar grammar, List<String> lines) {
-        return Result.allOf(IntStream.range(0,
-                                            lines.size())
-                                     .mapToObj(index -> header(grammar,
-                                                               index,
-                                                               lines.get(index)))
-                                     .toList());
+        return inOrder(IntStream.range(0,
+                                       lines.size())
+                                .mapToObj(index -> header(grammar,
+                                                          index,
+                                                          lines.get(index)))
+                                .toList());
     }
 
     private static Result<String> header(Grammar grammar, int index, String line) {
-        return columns(line).size() == grammar.header()
-                                              .get(index)
+        return headerFits(grammar.header().get(index),
+                          columns(line))
                ? success(line)
                : HostError.Malformed.malformed(grammar.what(),
                                                "header line " + (index + 1)
                                               + " is not " + grammar.header()
                                                                     .get(index)
-                                              + " columns: " + line)
+                                              + ": " + line)
                                     .result();
     }
 
+    /// The same columns as the header's, each equal to its header column unless that is empty (any text).
+    private static boolean headerFits(List<String> expected, List<String> columns) {
+        return expected.size() == columns.size() && IntStream.range(0,
+                                                                    expected.size())
+                                                             .allMatch(index -> expected.get(index)
+                                                                                        .isEmpty() || expected.get(index)
+                                                                                                              .equals(columns.get(index)));
+    }
+
+    /// The results of every line in file order, or the first one that failed: the cause names the first bad line.
+    private static <T> Result<List<T>> inOrder(List<Result<T>> results) {
+        return Option.from(results.stream().filter(Result::isFailure).findFirst()).fold(() -> Result.allOf(results),
+                                                                                        failed -> failed.map(List::of));
+    }
+
     private static Result<Map<String, Figure>> figures(Grammar grammar, List<String> lines) {
-        return Result.allOf(lines.stream().map(line -> entry(grammar, line)).toList()).flatMap(entries -> unique(grammar,
-                                                                                                                 entries));
+        return inOrder(lines.stream().map(line -> entry(grammar, line)).toList()).flatMap(entries -> unique(grammar,
+                                                                                                            entries));
     }
 
     private static Result<Entry<String, Figure>> entry(Grammar grammar, String line) {

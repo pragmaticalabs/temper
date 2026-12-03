@@ -279,6 +279,8 @@ class HostGrammarTest {
             refused(root, host, "MemTotal with no unit", text(with(host.lines, 0, "MemTotal:       100000")), problems);
             refused(root, host, "KReclaimable with no unit", text(with(host.lines, 3, "KReclaimable:   3000")), problems);
             refused(root, host, "a key with no colon", text(with(host.lines, 0, "MemTotal       100000 kB")), problems);
+            refused(root, host, "an unlisted key with no colon", text(with(host.lines, 2, "MemAvailable   1 kB")), problems);
+            refused(root, host, "an unlisted count with no colon", text(inserted(host.lines, 5, "HugePages_Free 3")), problems);
         }
         assertThat(problems).isEmpty();
     }

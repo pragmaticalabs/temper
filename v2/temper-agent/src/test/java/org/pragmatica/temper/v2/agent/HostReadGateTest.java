@@ -33,11 +33,14 @@ class HostReadGateTest {
                                                          + "|\\bNumber\\s*\\.\\s*parse"
                                                          + "|\\bPattern\\s*\\.\\s*compile"
                                                          + "|\\bnew\\s+(Scanner|StringTokenizer|BufferedReader|StringReader)\\b");
-    /// Reaching for the host's text without the grammar: a read or find call, a JDK file read, or a host path computed from the
-    /// `HostPath` table (the string a caller would hand to a read). `HostText.read` and `HostText.find` are the grammar reads,
-    /// so they are not matched. Only the `seam` package and the adapter that implements `HostFiles` may reach further.
-    private static final Pattern ACCESS = Pattern.compile("(?<!HostText)\\.\\s*(read|find|readString|readAllLines|readAllBytes|newBufferedReader)\\s*\\("
+    /// Reaching for the host's text without the grammar: a JDK file or stream read, or a host path computed from the `HostPath`
+    /// table (the string a caller would hand to a read). Only the `seam` package and the adapter that implements `HostFiles`
+    /// may.
+    private static final Pattern ACCESS = Pattern.compile("\\.\\s*(readString|readAllLines|readAllBytes|newBufferedReader)\\s*\\("
                                                           + "|\\bHostPath\\s*\\.\\s*\\w+\\s*\\.\\s*(path|in)\\s*\\(");
+    /// A value of the type `HostFiles`, by the name its declaration gives it: it is passed to `HostText.read` and `HostText.find`
+    /// and never asked for text (`<name>.read(` or `<name>.find(`), which is how the grammar is bypassed.
+    private static final Pattern HANDLE = Pattern.compile("\\bHostFiles\\s+(\\w+)");
     /// `HostText.number` reads a token, never a file: a class that holds a `HostFiles` reads files through `HostText.read`.
     private static final Pattern TOKEN = Pattern.compile("\\bHostText\\s*\\.\\s*number\\b");
     private static final Pattern FILES = Pattern.compile("\\bHostFiles\\b");
@@ -144,15 +147,28 @@ class HostReadGateTest {
     }
 
     @Test
-    void theAccessPatternMatchesAReadOrAComputedHostPathAndNothingElse() {
-        assertThat(ACCESS.matcher("files.read(path)").find()).isTrue();
-        assertThat(ACCESS.matcher("return host.files().find(x)").find()).isTrue();
+    void theAccessPatternMatchesAJdkReadOrAComputedHostPathAndNothingElse() {
         assertThat(ACCESS.matcher("Files.readString(file)").find()).isTrue();
         assertThat(ACCESS.matcher("new String(in.readAllBytes())").find()).isTrue();
+        assertThat(ACCESS.matcher("Files.readAllLines(file)").find()).isTrue();
         assertThat(ACCESS.matcher("HostPath.MEMINFO.path()").find()).isTrue();
         assertThat(ACCESS.matcher("HostPath.CGROUP_MEMORY_MAX.in(cgroup)").find()).isTrue();
+        assertThat(ACCESS.matcher("org.pragmatica.temper.v2.agent.seam.HostPath.MEMINFO.path()").find()).isTrue();
         assertThat(ACCESS.matcher("HostText.read(files, HostPath.MEMINFO)").find()).isFalse();
         assertThat(ACCESS.matcher("HostText.find(files, HostPath.ARC_MAX)").find()).isFalse();
+        assertThat(ACCESS.matcher("return ArcGuard.read(files)").find()).isFalse();
+    }
+
+    @Test
+    void theHandlePatternNamesTheHostFilesValuesOfAFile() {
+        var named = HANDLE.matcher("static Result<X> read(HostFiles files, DiskProbe disk) { Cgroups(HostFiles fs)");
+        var names = new ArrayList<String>();
+
+        while (named.find()) {
+            names.add(named.group(1));
+        }
+        assertThat(names).containsExactly("files", "fs");
+        assertThat(HANDLE.matcher("import org.pragmatica.temper.v2.agent.seam.HostFiles;").find()).isFalse();
     }
 
     @Test
@@ -170,6 +186,31 @@ class HostReadGateTest {
     @Test
     void noHostFileIsReachedOutsideTheSeamAndTheAdapterThatImplementsIt() throws IOException {
         assertThat(hits(ACCESS, outsideTheSeam(sources(MAIN)), List.of("HostAdapters.java"))).isEmpty();
+    }
+
+    @Test
+    void noHostFilesValueIsAskedForTextOutsideTheSeamAndTheAdapterThatImplementsIt() throws IOException {
+        var found = new ArrayList<String>();
+        var holders = 0;
+
+        for (var file : outsideTheSeam(sources(MAIN))) {
+            if (file.getFileName().toString().equals("HostAdapters.java")) {
+                continue;
+            }
+            var source = Files.readString(file);
+            var handles = HANDLE.matcher(source);
+
+            while (handles.find()) {
+                holders++;
+                var asked = Pattern.compile("\\b" + handles.group(1) + "\\s*\\.\\s*(read|find)\\s*\\(").matcher(source);
+
+                if (asked.find()) {
+                    found.add(file + ": " + handles.group(1) + "." + asked.group(1) + "(");
+                }
+            }
+        }
+        assertThat(holders).as("the gate sees the HostFiles values it guards").isGreaterThanOrEqualTo(4);
+        assertThat(found).isEmpty();
     }
 
     @Test

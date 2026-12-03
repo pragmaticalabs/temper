@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.seam;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -11,13 +12,14 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// `required` key the text lacks makes the whole read fail. There is no per-file check beside this table.
 ///
 /// - `suffix`: what the kernel writes after the key (`:` in meminfo, nothing elsewhere)
-/// - `header`: the column count of each line before the first row (the two lines `arcstats` opens with)
+/// - `header`: the columns of each line before the first row (the two lines `arcstats` opens with), a column that is empty
+///   being any text
 /// - `keys`: the keys named here, each with its own shape; an unnamed key takes the first of `others` that fits (a table
 ///   whose keys the agent does not read, and that differ between kernels)
 /// - `required`: the keys the reader needs; a text without one was cut short
 public record Grammar(String what,
                       String suffix,
-                      List<Integer> header,
+                      List<List<String>> header,
                       Map<String, Shape> keys,
                       List<Shape> others,
                       List<String> required) {
@@ -68,7 +70,7 @@ public record Grammar(String what,
 
     public Grammar(String what,
                    String suffix,
-                   List<Integer> header,
+                   List<List<String>> header,
                    Map<String, Shape> keys,
                    List<Shape> others,
                    List<String> required) {
@@ -83,11 +85,16 @@ public record Grammar(String what,
 
     public static Grammar grammar(String what,
                                   String suffix,
-                                  List<Integer> header,
+                                  List<List<String>> header,
                                   Map<String, Shape> keys,
                                   List<Shape> others,
                                   List<String> required) {
         return new Grammar(what, suffix, header, keys, others, required);
+    }
+
+    /// `count` columns of any text.
+    public static List<String> anything(int count) {
+        return Collections.nCopies(count, "");
     }
 
     /// A file of one number and a line end.
@@ -141,7 +148,7 @@ public record Grammar(String what,
     /// snaptime`; `PathTableHostIT` reading a real ZFS host settles it).
     public static final Grammar ARCSTATS = grammar("arcstats",
                                                    "",
-                                                   List.of(7, 3),
+                                                   List.of(anything(7), List.of("name", "type", "data")),
                                                    Map.of("size", Shape.ROW),
                                                    List.of(Shape.ROW),
                                                    List.of("size"));
