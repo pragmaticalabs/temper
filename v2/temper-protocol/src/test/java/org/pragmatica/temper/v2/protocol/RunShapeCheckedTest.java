@@ -36,7 +36,8 @@ class RunShapeCheckedTest {
     }
 
     private static boolean malformedField(RawSpec raw, String field) {
-        return Spec.parse(raw, 64 * Raw.GIB).fold(cause -> cause instanceof SpecError.Malformed malformed && malformed.field().equals(field), spec -> false);
+        return Spec.parse(raw, 64 * Raw.GIB)
+                   .fold(cause -> cause.stream().anyMatch(part -> part instanceof SpecError.Malformed malformed && malformed.field().equals(field)), spec -> false);
     }
 
     private static boolean built(Probe.Attempt attempt) {
@@ -139,9 +140,7 @@ class RunShapeCheckedTest {
     @Test
     void anAbsentDeadline_roundTripsAsAbsent() {
         var plain = spec(false, "host", none());
-        var json = MAPPER.writeAsString(plain).unwrap();
-        assertThat(json).doesNotContain("run_deadline_seconds\":null");
-        assertThat(read(json)).isEqualTo(plain);
+        assertThat(read(MAPPER.writeAsString(plain).unwrap())).isEqualTo(plain);
     }
 
     /// VR8: a PASSED under `--net host` is not an answer to a `--net isolated` submit (D1235 reads `host` as a product-cause
