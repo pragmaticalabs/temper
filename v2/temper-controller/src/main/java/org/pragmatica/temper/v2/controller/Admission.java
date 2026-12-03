@@ -13,6 +13,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
+
 /// AD3-AD4 and AD8: `offers(queue, hosts, poll) -> offers`, called by the Agents slice in the poll's transaction, and the
 /// submit's guard (F14). Pure: the caller reads the rows and writes `changed`.
 ///
@@ -32,7 +33,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// for the tickets it fits (offers are made only to the caller of a poll); `free` and `b` are one unit (the agent's).
 public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reservation> reservation) {
     private static final Comparator<Ticket> ORDER = Comparator.comparing((Ticket ticket) -> ticket.submission()
-                                                                                                 .priority(),
+                                                                                                  .priority(),
                                                                          Comparator.reverseOrder())
                                                               .thenComparing(ticket -> ticket.submission()
                                                                                              .submittedAt()
@@ -54,13 +55,10 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     /// `queue` is every `WAITING` and `OFFERED` row; `polling` the host whose poll this is, already `reported` in `fleet`.
     /// `changed` are the rows this poll writes: the lapsed ones and the new offers.
     public static Admission offers(List<Ticket> queue, Fleet fleet, HostName polling, ReadClock clock) {
-        var lapsed = queue.stream()
-                          .map(ticket -> ticket.lapsed(clock))
-                          .toList();
+        var lapsed = queue.stream().map(ticket -> ticket.lapsed(clock)).toList();
         var walk = walked(lapsed, Field.field(fleet, polling, lapsed, clock));
-        var after = lapsed.stream()
-                          .map(ticket -> walk.offeredRow(ticket))
-                          .toList();
+        var after = lapsed.stream().map(ticket -> walk.offeredRow(ticket)).toList();
+
         return admission(changedRows(queue, after), walk.offers(), walk.reservation());
     }
 
@@ -86,22 +84,24 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     private static Result<Submission> pinnedAdmissible(Submission submission, HostName pin, Fleet fleet) {
         return fleet.host(pin)
                     .toResult(PinnedHostUnknown.pinnedHostUnknown(pin))
-                    .filter(BudgetExceedsHost.budgetExceedsHost(pin, submission.budget()),
+                    .filter(BudgetExceedsHost.budgetExceedsHost(pin,
+                                                                submission.budget()),
                             host -> host.hNominal() >= submission.budget())
                     .map(_ -> submission);
     }
 
     private static Result<Submission> fleetAdmissible(Submission submission, Fleet fleet) {
-        return Result.success(submission)
-                     .filter(BudgetExceedsFleet.budgetExceedsFleet(submission.budget()),
-                             _ -> !exceedsFleet(Ticket.waiting(submission), fleet));
+        return Result.success(submission).filter(BudgetExceedsFleet.budgetExceedsFleet(submission.budget()),
+                                                 _ -> !exceedsFleet(Ticket.waiting(submission), fleet));
     }
 
     private static Walk walked(List<Ticket> lapsed, Field field) {
         return lapsed.stream()
                      .filter(Ticket::isWaiting)
                      .sorted(ORDER)
-                     .reduce(Walk.start(field), Walk::step, (left, right) -> right);
+                     .reduce(Walk.start(field),
+                             Walk::step,
+                             (left, right) -> right);
     }
 
     private static List<Ticket> changedRows(List<Ticket> before, List<Ticket> after) {
@@ -120,14 +120,11 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
                                  .filter(host -> host.report()
                                                      .isPresent())
                                  .toList();
-            return new Field(Option.from(offerable.stream()
-                                                  .filter(host -> host.name()
-                                                                      .equals(polling))
-                                                  .findFirst()),
+
+            return new Field(Option.from(offerable.stream().filter(host -> host.name()
+                                                                               .equals(polling)).findFirst()),
                              offerable,
-                             lapsed.stream()
-                                   .filter(ticket -> ticket.state() instanceof Offered)
-                                   .toList(),
+                             lapsed.stream().filter(ticket -> ticket.state() instanceof Offered).toList(),
                              clock);
         }
 
@@ -135,24 +132,24 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
             return host.report()
                        .map(Report::free)
                        .or(0L) - openOffersOn(host).mapToLong(ticket -> ticket.submission()
-                                                                               .budget())
-                                                   .sum();
+                                                                              .budget())
+                                             .sum();
         }
 
         boolean bookEmpty(Host host) {
             return host.report()
                        .filter(Report::bookEmpty)
                        .isPresent() && openOffersOn(host).findAny()
-                                                         .isEmpty();
+                                                   .isEmpty();
         }
 
         boolean fitsOther(Ticket ticket, Host host) {
-            return !ticket.submission()
-                          .pinnedElsewhere(host.name()) && (ticket.submission()
-                                                                  .exclusive()
-                                                            ? bookEmpty(host)
-                                                            : ticket.submission()
-                                                                    .budget() <= free(host));
+            return ! ticket.submission()
+                           .pinnedElsewhere(host.name()) && (ticket.submission()
+                                                                   .exclusive()
+                                                             ? bookEmpty(host)
+                                                             : ticket.submission()
+                                                                     .budget() <= free(host));
         }
 
         Option<Host> reservable(Ticket ticket) {
@@ -175,9 +172,11 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     /// (an `--exclusive` ticket needs an empty book), the reservation, and the offered rows.
     record Walk(Field field, long free, boolean offeredHere, Option<Reservation> reservation, List<Ticket> offered) {
         static Walk start(Field field) {
-            return new Walk(field, field.polling()
-                                        .map(field::free)
-                                        .or(0L), false, Option.none(), List.of());
+            return new Walk(field,
+                            field.polling().map(field::free).or(0L),
+                            false,
+                            Option.none(),
+                            List.of());
         }
 
         Walk step(Ticket ticket) {
@@ -193,11 +192,8 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         }
 
         Ticket offeredRow(Ticket ticket) {
-            return Option.from(offered.stream()
-                                      .filter(row -> row.id()
-                                                        .equals(ticket.id()))
-                                      .findFirst())
-                         .or(ticket);
+            return Option.from(offered.stream().filter(row -> row.id()
+                                                                 .equals(ticket.id())).findFirst()).or(ticket);
         }
 
         private Walk placed(Ticket ticket) {
@@ -215,40 +211,37 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         }
 
         private boolean fitsHere(Ticket ticket, Host host) {
-            return !ticket.submission()
-                          .pinnedElsewhere(host.name()) && (ticket.submission()
-                                                                  .exclusive()
-                                                            ? !offeredHere && field.bookEmpty(host)
-                                                            : ticket.submission()
-                                                                    .budget() <= free);
+            return ! ticket.submission()
+                           .pinnedElsewhere(host.name()) && (ticket.submission()
+                                                                   .exclusive()
+                                                             ? !offeredHere && field.bookEmpty(host)
+                                                             : ticket.submission()
+                                                                     .budget() <= free);
         }
 
         private Option<Walk> offeredOn(Ticket ticket, Host host) {
             return host.liveEpoch()
                        .map(epoch -> withOffer(ticket.offeredTo(host.name(),
                                                                 epoch,
-                                                                field.clock()
-                                                                     .now())));
+                                                                field.clock().now())));
         }
 
         private Walk withOffer(Ticket row) {
             return new Walk(field,
-                            row.submission()
-                               .exclusive()
+                            row.submission().exclusive()
                             ? 0
-                            : free - row.submission()
-                                        .budget(),
+                            : free - row.submission().budget(),
                             true,
                             reservation,
-                            Stream.concat(offered.stream(), Stream.of(row))
-                                  .toList());
+                            Stream.concat(offered.stream(), Stream.of(row)).toList());
         }
 
         private Walk reservedFor(Ticket ticket) {
             return reservation.isEmpty() && fitsNoOtherHost(ticket)
-                   ? new Walk(field, free, offeredHere, field.reservable(ticket)
-                                                              .map(host -> Reservation.reservation(ticket.id(),
-                                                                                                    host.name())),
+                   ? new Walk(field,
+                              free,
+                              offeredHere,
+                              field.reservable(ticket).map(host -> Reservation.reservation(ticket.id(), host.name())),
                               offered)
                    : this;
         }
@@ -266,14 +259,10 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
         private static Offer offer(Ticket row) {
             return Offer.offer(row.id(),
                                row.lastSeq(),
-                               row.submission()
-                                  .spec(),
-                               row.submission()
-                                  .budget(),
-                               row.submission()
-                                  .deadline(),
-                               row.submission()
-                                  .source());
+                               row.submission().spec(),
+                               row.submission().budget(),
+                               row.submission().deadline(),
+                               row.submission().source());
         }
     }
 }

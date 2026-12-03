@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
+
 /// One `tickets` row and the controller's rows of the ticket table (§3.1). Every transition is a pure function from the row
 /// read in the caller's transaction to the row it writes; a transition whose guard does not hold returns the row unchanged, so
 /// a repeat is idempotent (IB1: the agent re-lists, the CAS is idempotent for the same `(id, seq, epoch)`).
@@ -54,8 +55,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     /// IB1 step 2, the CAS `OFFERED(h, epoch, seq) -> RUNNING(h, epoch)`: all three must match the row. Any other row is
     /// returned unchanged; the answer then states the id from that row (`Statement`).
     public Ticket accepted(HostName host, long epoch, long seq) {
-        return state instanceof Offered(var offeredHost, var offeredEpoch, var offeredSeq, _) && offeredHost.equals(host)
-               && offeredEpoch == epoch && offeredSeq == seq
+        return state instanceof Offered(var offeredHost, var offeredEpoch, var offeredSeq, _) && offeredHost.equals(host) && offeredEpoch == epoch && offeredSeq == seq
                ? withState(Running.running(host, epoch, false))
                : this;
     }
@@ -78,7 +78,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     /// the retired epoch's `accepted[]` never reaches the CAS, its poll answers `410`.
     public Ticket retiredFrom(HostName host, UtcInstant at) {
         return state instanceof Running running && running.host()
-                                                           .equals(host)
+                                                          .equals(host)
                ? withState(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_RETIRED), at))
                : this;
     }
@@ -89,8 +89,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
         return switch (state) {
             case Waiting _, Offered _ -> Result.success(withState(Sealed.sealed(Verdict.Cancelled.cancelled(), at)));
             case Running running -> Result.success(withState(Running.running(running.host(), running.epoch(), true)));
-            case Sealed _, Ingested _ -> TicketAlreadySealed.ticketAlreadySealed(id())
-                                                            .result();
+            case Sealed _, Ingested _ -> TicketAlreadySealed.ticketAlreadySealed(id()).result();
         };
     }
 
@@ -99,21 +98,23 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     /// other upload is not the lease holder's. Both are `409`.
     public Result<Upload> uploaded(HostName host, long epoch, String hash, UtcInstant at) {
         return switch (state) {
-            case Running(var holder, var holderEpoch, _) when holder.equals(host) && holderEpoch == epoch -> stored(hash, at);
+            case Running(var holder, var holderEpoch, _) when holder.equals(host) && holderEpoch == epoch -> stored(hash,
+                                                                                                                    at);
             case Ingested(var stored, _) when stored.equals(hash) -> Result.success(Upload.Repeat.repeat(this));
-            case Ingested _ -> RecordConflict.recordConflict(id())
-                                             .result();
-            case Waiting _, Offered _, Running _, Sealed _ -> NotLeaseHolder.notLeaseHolder(id())
-                                                                            .result();
+            case Ingested _ -> RecordConflict.recordConflict(id()).result();
+            case Waiting _, Offered _, Running _, Sealed _ -> NotLeaseHolder.notLeaseHolder(id()).result();
         };
     }
 
     public boolean isRunningOn(HostName host, long epoch) {
-        return state instanceof Running(var holder, var holderEpoch, _) && holder.equals(host) && holderEpoch == epoch;
+        return state instanceof Running(var holder, var holderEpoch, _)
+               && holder.equals(host)
+               && holderEpoch == epoch;
     }
 
     public boolean isOfferedTo(HostName host, long epoch) {
-        return state instanceof Offered(var offeredHost, var offeredEpoch, _, _) && offeredHost.equals(host)
+        return state instanceof Offered(var offeredHost, var offeredEpoch, _, _)
+               && offeredHost.equals(host)
                && offeredEpoch == epoch;
     }
 

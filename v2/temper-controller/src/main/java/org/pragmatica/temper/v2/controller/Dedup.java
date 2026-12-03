@@ -10,6 +10,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.DedupKey;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
+
 /// VR8: a submit with key (repo, sha, normalised spec, agent version) hits only an `INGESTED` ticket whose verdict is
 /// `PASSED`, or a `RUNNING` ticket with the same key that is not host-silent (IB5's dedup row, `HostSilence.ticketSilence`).
 /// A submit with no key (`--fresh`, `--repeat`, `mutate`, `exec`: `Spec.dedupKey` is empty) never dedups. A hit is loud: the
@@ -44,11 +45,12 @@ public sealed interface Dedup {
         return latest(candidates.stream()
                                 .filter(candidate -> sameKey(candidate, key))
                                 .filter(Dedup::passedRecord)
-                                .toList())
-                     .orElse(() -> latest(candidates.stream()
-                                                    .filter(candidate -> sameKey(candidate, key))
-                                                    .filter(candidate -> liveRunning(candidate, fleet, clock))
-                                                    .toList()));
+                                .toList()).orElse(() -> latest(candidates.stream()
+                                                                         .filter(candidate -> sameKey(candidate, key))
+                                                                         .filter(candidate -> liveRunning(candidate,
+                                                                                                          fleet,
+                                                                                                          clock))
+                                                                         .toList()));
     }
 
     private static boolean sameKey(Candidate candidate, DedupKey key) {
@@ -68,7 +70,9 @@ public sealed interface Dedup {
 
     private static boolean liveRunning(Candidate candidate, Fleet fleet, ReadClock clock) {
         return candidate.ticket()
-                        .state() instanceof Running && HostSilence.ticketSilence(candidate.ticket(), fleet, clock)
+                        .state() instanceof Running && HostSilence.ticketSilence(candidate.ticket(),
+                                                                                 fleet,
+                                                                                 clock)
                                                                   .isEmpty();
     }
 

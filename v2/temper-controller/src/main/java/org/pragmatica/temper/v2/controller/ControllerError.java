@@ -6,12 +6,13 @@ import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
+
 /// The controller core's refusals. Each is a positive answer of the controller's own state, never a guess about a host.
 public sealed interface ControllerError extends Cause {
     /// IB4: an upload from an epoch that does not hold the ticket's lease (`409`).
     record NotLeaseHolder(TicketId id, String message) implements ControllerError {
         static final Fn1<NotLeaseHolder, TicketId> FACTORY = Causes.forOneValue("Not the lease holder of %s",
-                                                                                 NotLeaseHolder::new);
+                                                                                NotLeaseHolder::new);
 
         public static NotLeaseHolder notLeaseHolder(TicketId id) {
             return FACTORY.apply(id);
@@ -21,7 +22,7 @@ public sealed interface ControllerError extends Cause {
     /// IB4: a second, different hash for a record already stored (`409`); the first one is kept.
     record RecordConflict(TicketId id, String message) implements ControllerError {
         static final Fn1<RecordConflict, TicketId> FACTORY = Causes.forOneValue("A different record is stored for %s",
-                                                                                 RecordConflict::new);
+                                                                                RecordConflict::new);
 
         public static RecordConflict recordConflict(TicketId id) {
             return FACTORY.apply(id);
@@ -31,7 +32,7 @@ public sealed interface ControllerError extends Cause {
     /// The ticket table has no `cancel` row for a sealed ticket.
     record TicketAlreadySealed(TicketId id, String message) implements ControllerError {
         static final Fn1<TicketAlreadySealed, TicketId> FACTORY = Causes.forOneValue("Ticket %s is already sealed",
-                                                                                      TicketAlreadySealed::new);
+                                                                                     TicketAlreadySealed::new);
 
         public static TicketAlreadySealed ticketAlreadySealed(TicketId id) {
             return FACTORY.apply(id);
@@ -41,7 +42,7 @@ public sealed interface ControllerError extends Cause {
     /// §3.2: an admin verb with no row from the host's state (`undrain` of an ACTIVE host, `readmit` of a live one).
     record HostTransitionRefused(HostName host, String verb, String message) implements ControllerError {
         static final Fn2<HostTransitionRefused, HostName, String> FACTORY = Causes.forTwoValues("Host %s: no %s from its state",
-                                                                                                 HostTransitionRefused::new);
+                                                                                                HostTransitionRefused::new);
 
         public static HostTransitionRefused hostTransitionRefused(HostName host, String verb) {
             return FACTORY.apply(host, verb);
@@ -51,7 +52,7 @@ public sealed interface ControllerError extends Cause {
     /// F14, the submit's guard: `b` above every ACTIVE, non-draining host's `H_nominal`.
     record BudgetExceedsFleet(Long budget, String message) implements ControllerError {
         static final Fn1<BudgetExceedsFleet, Long> FACTORY = Causes.forOneValue("Budget %d exceeds every ACTIVE host's H_nominal",
-                                                                                 BudgetExceedsFleet::new);
+                                                                                BudgetExceedsFleet::new);
 
         public static BudgetExceedsFleet budgetExceedsFleet(long budget) {
             return FACTORY.apply(budget);
@@ -61,7 +62,7 @@ public sealed interface ControllerError extends Cause {
     /// F14 for a pinned ticket: `b` above the pinned host's `H_nominal`.
     record BudgetExceedsHost(HostName host, Long budget, String message) implements ControllerError {
         static final Fn2<BudgetExceedsHost, HostName, Long> FACTORY = Causes.forTwoValues("Budget on %s exceeds its H_nominal: %d",
-                                                                                           BudgetExceedsHost::new);
+                                                                                          BudgetExceedsHost::new);
 
         public static BudgetExceedsHost budgetExceedsHost(HostName host, long budget) {
             return FACTORY.apply(host, budget);
