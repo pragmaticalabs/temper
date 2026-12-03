@@ -1,18 +1,19 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.io.IOException;
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 
-import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Result;
-import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.seam.HostDirectory;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 
+import static org.pragmatica.lang.Option.option;
 import static org.pragmatica.lang.Result.success;
+
 
 /// The directory-listing adapter: the JDK file calls behind `HostDirectory`. Confinement to the root is the same rule as
 /// `HostAdapters.rootedFiles` (a path that leaves the root after normalisation is refused).
@@ -37,22 +38,20 @@ public sealed interface HostDirectories {
 
     private static Result<List<String>> listed(Path directory, String path) {
         return Files.isDirectory(directory)
-               ? Result.lift(unreadable(path), () -> names(directory))
+               ? listing(directory, path)
                : HostError.Absent.absent(path).result();
     }
 
-    private static List<String> names(Path directory) throws IOException {
-        try (var children = Files.list(directory)) {
-            return children.filter(Files::isDirectory)
-                           .map(child -> child.getFileName().toString())
-                           .sorted()
-                           .toList();
-        }
+    private static Result<List<String>> listing(Path directory, String path) {
+        return option(directory.toFile().listFiles(File::isDirectory)).map(HostDirectories::sortedNames)
+                     .toResult(Unreadable.unreadable(path, "the directory cannot be listed"));
     }
 
-    private static Fn1<Unreadable, Throwable> unreadable(String path) {
-        return thrown -> Unreadable.unreadable(path,
-                                               Causes.fromThrowable(thrown).message());
+    private static List<String> sortedNames(File[] directories) {
+        return Arrays.stream(directories)
+                     .map(File::getName)
+                     .sorted()
+                     .toList();
     }
 
     record unused() implements HostDirectories {}

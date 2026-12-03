@@ -6,6 +6,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 
+
 /// A kernel counter file: one `key number` pair per line (`/proc/vmstat`, `memory.events`). A line that is not a pair is a
 /// failure naming the file; a key the file lacks is a failure, never zero.
 public sealed interface CounterText {

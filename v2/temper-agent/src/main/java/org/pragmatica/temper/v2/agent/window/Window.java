@@ -4,6 +4,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
 
+
 /// A run's closed window: the value the seven-row table gave, and the counter deltas it was computed from (both are fields of
 /// the ticket record).
 public record Window(WindowKills kills, WindowDeltas deltas) {
