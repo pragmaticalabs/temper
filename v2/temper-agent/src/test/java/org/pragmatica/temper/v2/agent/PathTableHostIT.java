@@ -41,7 +41,9 @@ class PathTableHostIT {
             for (var path : paths(entry)) {
                 problems.addAll(entry.listed()
                                 ? listing(tree, path)
-                                : problem(files, entry, path, !entry.zfsOnly() || zfs));
+                                : entry.program()
+                                  ? presence(files, path)
+                                  : problem(files, entry, path, !entry.zfsOnly() || zfs));
             }
         }
 
@@ -66,6 +68,11 @@ class PathTableHostIT {
                : entry.perCgroup()
                  ? cgroups(entry).stream().map(cgroup -> entry.in(cgroup).unwrap()).toList()
                  : List.of(entry.path());
+    }
+
+    /// A program is asked about, not read: it may be absent (the fence by absence is a design answer, `atq` absent), but never unreadable.
+    private static List<String> presence(HostFiles files, String path) {
+        return files.present(path).fold(cause -> List.of(path + ": " + cause.message()), _ -> List.of());
     }
 
     private static List<String> listing(HostTree tree, String path) {

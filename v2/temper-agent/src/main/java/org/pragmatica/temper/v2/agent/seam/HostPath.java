@@ -34,21 +34,27 @@ public enum HostPath {
     CGROUP_EVENTS("/sys/fs/cgroup/%s/cgroup.events", false, Grammar.CGROUP_EVENTS),
     CGROUP_OOM_GROUP("/sys/fs/cgroup/%s/memory.oom.group", false, Grammar.OOM_GROUP),
     CGROUP_ROOT("/sys/fs/cgroup", false, Grammar.NO_TEXT, true),
-    CGROUP_DIR("/sys/fs/cgroup/%s", false, Grammar.NO_TEXT, true);
+    CGROUP_DIR("/sys/fs/cgroup/%s", false, Grammar.NO_TEXT, true),
+    ATQ("/usr/bin/atq", false, Grammar.NO_TEXT, false, true);
     /// A cgroup name: components of names, each not empty, not `.` or `..` and without NUL, after an optional leading `/`.
     private static final String CGROUP_NAME = "/?(?!\\.\\.?(?:/|\\z))[^/\\x00]+(?:/(?!\\.\\.?(?:/|\\z))[^/\\x00]+)*";
     private final String text;
     private final boolean zfsOnly;
     private final Grammar grammar;
     private final boolean listed;
+    private final boolean program;
     HostPath(String text, boolean zfsOnly, Grammar grammar) {
         this(text, zfsOnly, grammar, false);
     }
     HostPath(String text, boolean zfsOnly, Grammar grammar, boolean listed) {
+        this(text, zfsOnly, grammar, listed, false);
+    }
+    HostPath(String text, boolean zfsOnly, Grammar grammar, boolean listed, boolean program) {
         this.text = text;
         this.zfsOnly = zfsOnly;
         this.grammar = grammar;
         this.listed = listed;
+        this.program = program;
     }
     /// The path of an entry that has no cgroup in it.
     public String path() {
@@ -83,6 +89,10 @@ public enum HostPath {
     /// Whether the entry is a directory the agent lists, not a file it reads.
     public boolean listed() {
         return listed;
+    }
+    /// Whether the entry is a program the agent runs by this path, asked about with `HostFiles.present` and never read as text.
+    public boolean program() {
+        return program;
     }
     /// Whether the entry is per-process (`of`).
     public boolean perPid() {
