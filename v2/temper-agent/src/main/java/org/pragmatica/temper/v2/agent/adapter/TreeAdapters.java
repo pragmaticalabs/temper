@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.adapter;
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -29,11 +30,23 @@ public sealed interface TreeAdapters {
     /// Lists directories under `root`, the host path `/sys/fs/cgroup` being `<root>/sys/fs/cgroup`. Production passes `/`. A path
     /// that leaves the root after normalisation (`/../x`) is refused.
     static HostTree rootedTree(Path root) {
-        return path -> list(root, path);
+        return rootedTree(root, HostAdapters::attributes);
     }
 
-    private static Result<List<String>> list(Path root, String path) {
-        return confined(root, path).flatMap(dir -> names(dir, path));
+    /// The attributes of one entry of a listing, read the way `HostAdapters.attributes` reads them (`options` as `Files.readAttributes`
+    /// takes them). A test passes its own to make an entry vanish between the listing and the examination, which the host does
+    /// not do on request.
+    interface Examination {
+        Result<BasicFileAttributes> of(Path entry, Fn1<HostError, Throwable> failure, LinkOption... options);
+    }
+
+    /// `rootedTree`, examining the entries of a listing as `examination` does.
+    static HostTree rootedTree(Path root, Examination examination) {
+        return path -> list(root, path, examination);
+    }
+
+    private static Result<List<String>> list(Path root, String path, Examination examination) {
+        return confined(root, path).flatMap(dir -> names(dir, path, examination));
     }
 
     private static Result<Path> confined(Path root, String path) {
@@ -50,21 +63,24 @@ public sealed interface TreeAdapters {
     /// into another is the JDK's `NoSuchFileException`, the host's own "no such file or directory", which is `Absent` (still a
     /// failure here, a cgroup the agent expects to walk is never quietly empty). Every other `IOException` (access denied,
     /// a file listed as a directory, an entry that cannot be examined) is `Unreadable`.
-    private static Result<List<String>> names(Path dir, String path) {
+    private static Result<List<String>> names(Path dir, String path, Examination examination) {
         return Result.lift(listFailure(path),
                            () -> Files.newDirectoryStream(dir))
-                     .flatMap(entries -> collected(dir, entries, path));
+                     .flatMap(entries -> collected(dir, entries, path, examination));
     }
 
     /// The listing is made, then the stream is closed, and the listing is the answer unless the close failed.
-    private static Result<List<String>> collected(Path dir, DirectoryStream<Path> entries, String path) {
+    private static Result<List<String>> collected(Path dir,
+                                                  DirectoryStream<Path> entries,
+                                                  String path,
+                                                  Examination examination) {
         return closing(entries,
                        path,
                        Result.lift(listFailure(path),
                                    () -> StreamSupport.stream(entries.spliterator(),
                                                               false)
                                                       .toList())
-                             .flatMap(found -> directories(dir, found, path)));
+                             .flatMap(found -> directories(dir, found, path, examination)));
     }
 
     private static Result<List<String>> closing(DirectoryStream<Path> entries,
@@ -76,8 +92,8 @@ public sealed interface TreeAdapters {
     /// An entry is a directory by its attributes, read (`readAttributes`, a read that can fail), not by `File.isDirectory`, which
     /// answers `false` for an entry it cannot see and would drop it from the listing; the attribute read's failure ends the
     /// listing as `Unreadable`.
-    private static Result<List<String>> directories(Path dir, List<Path> found, String path) {
-        return Result.allOf(found.stream().map(child -> directoryName(dir, child, path)).toList())
+    private static Result<List<String>> directories(Path dir, List<Path> found, String path, Examination examination) {
+        return Result.allOf(found.stream().map(child -> directoryName(dir, child, path, examination)).toList())
                      .map(TreeAdapters::sortedNames)
                      .fold(cause -> entriesUnreadable(path, cause),
                            names -> success(names));
@@ -90,11 +106,11 @@ public sealed interface TreeAdapters {
                          .result();
     }
 
-    private static Result<Option<String>> directoryName(Path dir, Path entry, String path) {
-        return HostAdapters.attributes(entry,
-                                       entryFailure(path))
-                           .map(BasicFileAttributes::isDirectory)
-                           .map(directory -> named(dir, entry, directory));
+    private static Result<Option<String>> directoryName(Path dir, Path entry, String path, Examination examination) {
+        return examination.of(entry,
+                              entryFailure(path))
+                          .map(BasicFileAttributes::isDirectory)
+                          .map(directory -> named(dir, entry, directory));
     }
 
     private static Option<String> named(Path dir, Path entry, boolean directory) {

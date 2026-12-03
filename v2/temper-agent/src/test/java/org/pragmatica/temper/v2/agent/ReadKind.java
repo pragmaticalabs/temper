@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.agent;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.seam.HostError;
 
 /// How a drift read ended, by the `HostError` messages in its cause (a failed read of several inputs is a composite that lists
 /// each member's message, so the kind is read from the text, never from the cause's class). `unreadable` means a "Cannot read"
@@ -11,6 +12,12 @@ final class ReadKind {
 
     static String of(Result<?> result) {
         return result.fold(ReadKind::ofFailure, reading -> "read");
+    }
+
+    /// Whether the read failed with a `HostError.Absent` among its causes (a composite's members included): the answer a consumer
+    /// may read as "not there, carry on". A drift read never ends so.
+    static boolean endsAbsent(Result<?> result) {
+        return result.fold(cause -> cause.stream().anyMatch(HostError.Absent.class::isInstance), reading -> false);
     }
 
     /// The failure's whole message, or `read` for a read that succeeded.
