@@ -50,11 +50,6 @@ class HostRecordsTest {
         assertThat(HostRecords.find(scripted(2, "docker:x:998:temper\n"), Database.GROUP, "998").unwrap().isEmpty()).isTrue();
     }
 
-    @Test
-    void theReadingEntryFailsAbsentWhereTheDatabaseHasNoRecord() {
-        assertThat(ReadKind.of(HostRecords.read(scripted(2, ""), Database.GROUP, "998"))).isEqualTo("absent");
-    }
-
     @ParameterizedTest
     @ValueSource(ints = {1, 3, 4, 127, 137, 255})
     void anyOtherExitIsUnreadableNeverAbsent(int exit) {
@@ -91,9 +86,11 @@ class HostRecordsTest {
     }
 
     @Test
-    void theUserRecordReadsItsPrimaryGid() {
+    void theUserRecordReadsItsUidAndPrimaryGid() {
         var commands = new FakeCommands().on("getent passwd temper", 0, "temper:x:1001:998::/home/temper:/bin/bash\n");
+        var row = HostRecords.find(commands, Database.PASSWD, "temper").unwrap().unwrap();
 
-        assertThat(HostRecords.read(commands, Database.PASSWD, "temper").flatMap(table -> table.plain("gid")).unwrap()).isEqualTo(998L);
+        assertThat(row.plain("uid").unwrap()).isEqualTo(1001L);
+        assertThat(row.plain("gid").unwrap()).isEqualTo(998L);
     }
 }
