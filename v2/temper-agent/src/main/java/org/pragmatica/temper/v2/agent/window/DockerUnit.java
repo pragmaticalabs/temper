@@ -5,11 +5,8 @@ import java.util.List;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
-import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.protocol.check.Components;
-
-import static org.pragmatica.lang.Result.success;
 
 
 /// The queue's standing dependency, the user unit `temper-docker.service`, as `systemctl` reports it: one run per property,
@@ -51,10 +48,7 @@ public record DockerUnit(CommandRunner runner) {
     }
 
     private static Result<String> shown(List<String> command, CommandOutput output) {
-        return output.exit() == 0
-               ? success(output.output().strip())
-               : HostError.NotRun.notRun(String.join(" ", command),
-                                         "exit " + output.exit() + ": " + output.output().strip())
-                                 .result();
+        return output.stdout(command)
+                     .map(String::strip);
     }
 }
