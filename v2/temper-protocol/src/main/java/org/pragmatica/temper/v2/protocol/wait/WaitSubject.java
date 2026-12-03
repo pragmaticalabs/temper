@@ -8,6 +8,7 @@ import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
 
 /// One subject of a wait (§10.3), from one read each: `lastReadAt` is the instant of the last successful read of it,
@@ -22,12 +23,47 @@ public record WaitSubject(String subject,
                           UtcInstant lastReadAt,
                           Option<UtcInstant> observedAt,
                           Option<UtcInstant> artifactEndedAt) {
+    public WaitSubject(String subject,
+                       WaitOutcome outcome,
+                       int code,
+                       Option<Verdict> verdict,
+                       Option<String> recordHash,
+                       UtcInstant lastReadAt,
+                       Option<UtcInstant> observedAt,
+                       Option<UtcInstant> artifactEndedAt) {
+        this.subject = subject;
+        this.outcome = outcome;
+        this.code = code;
+        this.verdict = verdict;
+        this.recordHash = recordHash;
+        this.lastReadAt = lastReadAt;
+        this.observedAt = observedAt;
+        this.artifactEndedAt = artifactEndedAt;
+        Components.nonNull(this);
+    }
+
     private static final Fn1<Cause, WaitOutcome> CODE_DISAGREES = Causes.forOneValue("The code is not the exit code of the outcome: %s");
 
     /// Every way in is checked by the type itself: the canonical constructor refuses a `code` that is not the outcome's.
     /// A constructor has no failure channel but an exception; the JSON read turns it into a typed failure.
-    public WaitSubject {
+    public WaitSubject(String subject,
+                       WaitOutcome outcome,
+                       int code,
+                       Option<Verdict> verdict,
+                       Option<String> recordHash,
+                       UtcInstant lastReadAt,
+                       Option<UtcInstant> observedAt,
+                       Option<UtcInstant> artifactEndedAt) {
         outcome = agreeing(outcome, code).unwrap();
+        this.subject = subject;
+        this.outcome = outcome;
+        this.code = code;
+        this.verdict = verdict;
+        this.recordHash = recordHash;
+        this.lastReadAt = lastReadAt;
+        this.observedAt = observedAt;
+        this.artifactEndedAt = artifactEndedAt;
+        Components.nonNull(this);
     }
 
     public static WaitSubject waitSubject(String subject,

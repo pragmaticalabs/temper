@@ -10,6 +10,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
 
 /// The result file of `temper wait` (§10.3): `code`, `outcome`, every subject, the alarms and the times. The code of a
@@ -22,6 +23,21 @@ public record WaitResult(int code,
                          List<String> alarms,
                          UtcInstant startedAt,
                          UtcInstant endedAt) {
+    public WaitResult(int code,
+                      WaitOutcome outcome,
+                      List<WaitSubject> subjects,
+                      List<String> alarms,
+                      UtcInstant startedAt,
+                      UtcInstant endedAt) {
+        this.code = code;
+        this.outcome = outcome;
+        this.subjects = subjects;
+        this.alarms = alarms;
+        this.startedAt = startedAt;
+        this.endedAt = endedAt;
+        Components.nonNull(this);
+    }
+
     private static final Fn1<Cause, String> NO_TERMINAL_SUBJECT = Causes.forOneValue("No subject reached a terminal outcome: %s");
 
     private static final List<WaitOutcome> FIXED_ORDER = List.of(WaitOutcome.LOST,
@@ -38,10 +54,22 @@ public record WaitResult(int code,
     /// Every way in is checked by the type itself: the canonical constructor refuses a code that is not the outcome's and an
     /// outcome that no end of a wait over these subjects yields, so the reader accepts exactly what the factory writes. A
     /// constructor has no failure channel but an exception; the JSON read turns it into a typed failure.
-    public WaitResult {
+    public WaitResult(int code,
+                      WaitOutcome outcome,
+                      List<WaitSubject> subjects,
+                      List<String> alarms,
+                      UtcInstant startedAt,
+                      UtcInstant endedAt) {
         outcome = consistent(code, outcome, subjects).unwrap();
         subjects = List.copyOf(subjects);
         alarms = List.copyOf(alarms);
+        this.code = code;
+        this.outcome = outcome;
+        this.subjects = subjects;
+        this.alarms = alarms;
+        this.startedAt = startedAt;
+        this.endedAt = endedAt;
+        Components.nonNull(this);
     }
 
     public static Result<WaitResult> waitResult(WaitEnd end,

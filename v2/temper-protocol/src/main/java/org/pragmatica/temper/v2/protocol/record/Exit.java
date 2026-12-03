@@ -8,6 +8,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
 
 /// How a unit ended (AD5's table): `exited(rc) | oom | timeout | stopped(signal) | refused(reason) | lost(reason)`.
@@ -36,13 +37,20 @@ public sealed interface Exit {
     }
 
     record Stopped(String signal) implements Exit {
+        public Stopped(String signal) {
+            this.signal = signal;
+            Components.nonNull(this);
+        }
+
         private static final Pattern SIGNAL = Pattern.compile("^SIG[A-Z0-9]+$");
         private static final Fn1<Cause, String> NOT_A_SIGNAL = Causes.forOneValue("Not a signal name: %s");
 
         /// Every way in is checked by the type itself: the canonical constructor refuses what `stopped` refuses. A constructor
         /// has no failure channel but an exception; the JSON read turns it into a typed failure.
-        public Stopped {
+        public Stopped(String signal) {
             signal = checked(signal).unwrap();
+            this.signal = signal;
+            Components.nonNull(this);
         }
 
         public static Result<Stopped> stopped(String signal) {
@@ -58,12 +66,32 @@ public sealed interface Exit {
     }
 
     record Refused(RefusalReason reason) implements Exit {
+        public Refused(RefusalReason reason) {
+            this.reason = reason;
+            Components.nonNull(this);
+        }
+
+        public Refused(RefusalReason reason) {
+            this.reason = reason;
+            Components.nonNull(this);
+        }
+
         public static Refused refused(RefusalReason reason) {
             return new Refused(reason);
         }
     }
 
     record Lost(LostReason reason) implements Exit {
+        public Lost(LostReason reason) {
+            this.reason = reason;
+            Components.nonNull(this);
+        }
+
+        public Lost(LostReason reason) {
+            this.reason = reason;
+            Components.nonNull(this);
+        }
+
         public static Lost lost(LostReason reason) {
             return new Lost(reason);
         }

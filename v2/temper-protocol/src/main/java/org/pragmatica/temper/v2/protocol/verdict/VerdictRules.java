@@ -9,6 +9,7 @@ import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
@@ -22,6 +23,18 @@ public sealed interface VerdictRules {
 
     /// One rule: its number in VR1 and its match, `none` when it does not apply.
     record Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
+        public Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
+            this.number = number;
+            this.match = match;
+            Components.nonNull(this);
+        }
+
+        public Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
+            this.number = number;
+            this.match = match;
+            Components.nonNull(this);
+        }
+
         public static Rule rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
             return new Rule(number, match);
         }
@@ -29,6 +42,18 @@ public sealed interface VerdictRules {
 
     /// The rule that fired and what it said.
     record Match(int rule, Verdict verdict) {
+        public Match(int rule, Verdict verdict) {
+            this.rule = rule;
+            this.verdict = verdict;
+            Components.nonNull(this);
+        }
+
+        public Match(int rule, Verdict verdict) {
+            this.rule = rule;
+            this.verdict = verdict;
+            Components.nonNull(this);
+        }
+
         public static Match match(int rule, Verdict verdict) {
             return new Match(rule, verdict);
         }

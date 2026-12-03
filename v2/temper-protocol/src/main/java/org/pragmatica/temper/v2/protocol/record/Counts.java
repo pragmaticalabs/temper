@@ -4,11 +4,24 @@ import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
 
 /// The counts (VR2): the `<testcase>` elements of `surefire-reports/TEST-*.xml` and `failsafe-reports/TEST-*.xml`, per
 /// plugin; never the `tests=` attribute. `failed` counts the testcases that failed or errored.
 public record Counts(PluginCount surefire, PluginCount failsafe) {
+    public Counts(PluginCount surefire, PluginCount failsafe) {
+        this.surefire = surefire;
+        this.failsafe = failsafe;
+        Components.nonNull(this);
+    }
+
+    public Counts(PluginCount surefire, PluginCount failsafe) {
+        this.surefire = surefire;
+        this.failsafe = failsafe;
+        Components.nonNull(this);
+    }
+
     public static Counts counts(PluginCount surefire, PluginCount failsafe) {
         return new Counts(surefire, failsafe);
     }

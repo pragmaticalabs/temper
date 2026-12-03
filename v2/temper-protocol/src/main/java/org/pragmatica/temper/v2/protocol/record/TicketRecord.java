@@ -10,6 +10,7 @@ import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.spec.SpecError;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
@@ -42,13 +43,92 @@ public record TicketRecord(TicketId id,
                            ManifestResult manifest,
                            Summary summary,
                            Option<MutateBlock> mutate) {
+    public TicketRecord(TicketId id,
+                        Option<Spec> spec,
+                        String host,
+                        long epoch,
+                        String agentVersion,
+                        UtcInstant submittedAt,
+                        Option<UtcInstant> startedAt,
+                        Option<UtcInstant> endedAt,
+                        Option<UtcInstant> ingestedAt,
+                        Option<Long> diskFreeEnd,
+                        Exit exit,
+                        Option<Integer> rc,
+                        boolean cancelRequested,
+                        WindowKills window,
+                        WindowDeltas deltas,
+                        Counts counts,
+                        ManifestResult manifest,
+                        Summary summary,
+                        Option<MutateBlock> mutate) {
+        this.id = id;
+        this.spec = spec;
+        this.host = host;
+        this.epoch = epoch;
+        this.agentVersion = agentVersion;
+        this.submittedAt = submittedAt;
+        this.startedAt = startedAt;
+        this.endedAt = endedAt;
+        this.ingestedAt = ingestedAt;
+        this.diskFreeEnd = diskFreeEnd;
+        this.exit = exit;
+        this.rc = rc;
+        this.cancelRequested = cancelRequested;
+        this.window = window;
+        this.deltas = deltas;
+        this.counts = counts;
+        this.manifest = manifest;
+        this.summary = summary;
+        this.mutate = mutate;
+        Components.nonNull(this);
+    }
+
     private static final Fn1<Cause, Exit> EXIT_AND_RC_DISAGREE = Causes.forOneValue("The exit and the build's return code disagree: %s");
 
     /// Every way in is checked by the type itself: the canonical constructor refuses what `ticketRecord` refuses (no exit, or
     /// an exit and an rc that disagree). A constructor has no failure channel but an exception; the JSON read turns it into a
     /// typed failure.
-    public TicketRecord {
+    public TicketRecord(TicketId id,
+                        Option<Spec> spec,
+                        String host,
+                        long epoch,
+                        String agentVersion,
+                        UtcInstant submittedAt,
+                        Option<UtcInstant> startedAt,
+                        Option<UtcInstant> endedAt,
+                        Option<UtcInstant> ingestedAt,
+                        Option<Long> diskFreeEnd,
+                        Exit exit,
+                        Option<Integer> rc,
+                        boolean cancelRequested,
+                        WindowKills window,
+                        WindowDeltas deltas,
+                        Counts counts,
+                        ManifestResult manifest,
+                        Summary summary,
+                        Option<MutateBlock> mutate) {
         exit = checked(exit, rc).unwrap();
+        this.id = id;
+        this.spec = spec;
+        this.host = host;
+        this.epoch = epoch;
+        this.agentVersion = agentVersion;
+        this.submittedAt = submittedAt;
+        this.startedAt = startedAt;
+        this.endedAt = endedAt;
+        this.ingestedAt = ingestedAt;
+        this.diskFreeEnd = diskFreeEnd;
+        this.exit = exit;
+        this.rc = rc;
+        this.cancelRequested = cancelRequested;
+        this.window = window;
+        this.deltas = deltas;
+        this.counts = counts;
+        this.manifest = manifest;
+        this.summary = summary;
+        this.mutate = mutate;
+        Components.nonNull(this);
     }
 
     public static Result<TicketRecord> ticketRecord(TicketId id,

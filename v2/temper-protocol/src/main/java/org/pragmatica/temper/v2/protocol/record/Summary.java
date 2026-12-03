@@ -6,12 +6,19 @@ import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
 
 /// The record's summary (VR1): the first failures, up to 50 tests, and the first error, up to 4 KiB, cut on a line boundary
 /// (#69): never half a line, so a reader never sees a torn stack frame. A first line that alone exceeds 4 KiB is cut at the
 /// largest code-point boundary that fits (marked guess: the design names no rule for it).
 public record Summary(List<String> failures, String firstError) {
+    public Summary(List<String> failures, String firstError) {
+        this.failures = failures;
+        this.firstError = firstError;
+        Components.nonNull(this);
+    }
+
     public static final int MAX_FAILURES = 50;
     public static final int MAX_ERROR_BYTES = 4096;
 
@@ -19,8 +26,11 @@ public record Summary(List<String> failures, String firstError) {
 
     /// Every way in is bounded by the type itself: the canonical constructor refuses what `summary` would have cut. A
     /// constructor has no failure channel but an exception; the JSON read turns it into a typed failure.
-    public Summary {
+    public Summary(List<String> failures, String firstError) {
         failures = List.copyOf(bounded(failures, firstError).unwrap());
+        this.failures = failures;
+        this.firstError = firstError;
+        Components.nonNull(this);
     }
 
     public static Summary summary(List<String> failures, String firstError) {

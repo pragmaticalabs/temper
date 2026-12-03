@@ -2,11 +2,9 @@ package org.pragmatica.temper.v2.protocol.spec;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
-import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.pragmatica.lang.Cause;
@@ -15,8 +13,8 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.protocol.spec.SpecError.Malformed;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
-import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.BUDGET_OVER_SCORE_BOUND;
 import static org.pragmatica.temper.v2.protocol.spec.RefusalReason.RAW_REPO_LOCAL;
@@ -43,43 +41,63 @@ public record Spec(String repo,
                    int repeat,
                    boolean fresh,
                    List<String> mutantIds) {
+    public Spec(String repo,
+                String sha,
+                JobKind kind,
+                List<String> args,
+                List<String> tests,
+                List<String> its,
+                Option<Integer> memGiB,
+                int repeat,
+                boolean fresh,
+                List<String> mutantIds) {
+        this.repo = repo;
+        this.sha = sha;
+        this.kind = kind;
+        this.args = args;
+        this.tests = tests;
+        this.its = its;
+        this.memGiB = memGiB;
+        this.repeat = repeat;
+        this.fresh = fresh;
+        this.mutantIds = mutantIds;
+        Components.nonNull(this);
+    }
+
     private static final long GIB = 1L<< 30;
     private static final Pattern SHA = Pattern.compile("^[0-9a-f]{40}$");
     private static final Pattern REPO = Pattern.compile("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
     private static final Pattern SELECTION = Pattern.compile("^[\\w$.*]+(#[\\w$*]+)?$");
-
-    private static final Set<String> TEST_GOALS = Set.of("test",
-                                                         "package",
-                                                         "verify",
-                                                         "install",
-                                                         "integration-test",
-                                                         "surefire:test",
-                                                         "failsafe:integration-test",
-                                                         "failsafe:verify");
-
     private static final Set<String> SELECTOR_PROPERTIES = Set.of("test", "it.test");
-    private static final String REPO_LOCAL_PROPERTY = "maven.repo.local";
+    private static final Set<String> REPO_LOCAL_PROPERTIES = Set.of("maven.repo.local");
     private static final Cause MISSING_PART = Malformed.malformed("spec", "a part is missing");
-    private static final String DEFINE_LONG = "--define";
-    private static final String DEFINE_LONG_INLINE = "--define=";
-    private static final String DEFINE_SHORT = "-D";
 
-    /// The ways a goal is spelled with its plugin: by prefix, by artifactId, with a groupId and a version in front.
-    private static final Map<String, String> PLUGINS = Map.of("surefire",
-                                                              "surefire",
-                                                              "maven-surefire-plugin",
-                                                              "surefire",
-                                                              "failsafe",
-                                                              "failsafe",
-                                                              "maven-failsafe-plugin",
-                                                              "failsafe");
-
-    public Spec {
+    public Spec(String repo,
+                String sha,
+                JobKind kind,
+                List<String> args,
+                List<String> tests,
+                List<String> its,
+                Option<Integer> memGiB,
+                int repeat,
+                boolean fresh,
+                List<String> mutantIds) {
         admissible(raw(repo, sha, kind, args, tests, its, memGiB, repeat, fresh, mutantIds)).unwrap();
         args = List.copyOf(args);
         tests = List.copyOf(tests);
         its = List.copyOf(its);
         mutantIds = List.copyOf(mutantIds);
+        this.repo = repo;
+        this.sha = sha;
+        this.kind = kind;
+        this.args = args;
+        this.tests = tests;
+        this.its = its;
+        this.memGiB = memGiB;
+        this.repeat = repeat;
+        this.fresh = fresh;
+        this.mutantIds = mutantIds;
+        Components.nonNull(this);
     }
 
     /// A spec that has passed every check `parse` makes but the host's budget; the factory for a spec whose parts are already
@@ -157,15 +175,19 @@ public record Spec(String repo,
     /// The refusals that need nothing from the host, in VR4's order. Every way into a `Spec` makes them.
     private static Result<RawSpec> hostFree(RawSpec raw) {
         return success(raw).filter(refused(RAW_SELECTOR),
-                                   r -> noDefinitionOf(r.args(),
-                                                       SELECTOR_PROPERTIES))
+                                   r -> noSelector(Arguments.arguments(r.args())))
                       .filter(refused(RAW_REPO_LOCAL),
-                              r -> noDefinitionOf(r.args(),
-                                                  Set.of(REPO_LOCAL_PROPERTY)))
+                              r -> !Arguments.arguments(r.args()).defines(REPO_LOCAL_PROPERTIES))
                       .filter(refused(REPEATED_TEST_GOAL),
-                              r -> noRepeatedTestGoal(r.args()))
+                              r -> Arguments.arguments(r.args()).runsTestsAtMostOnce())
                       .filter(refused(WHITESPACE_ARGUMENT),
                               Spec::noWhitespace);
+    }
+
+    /// No definition names a selector, and `--define` is abbreviated to define nothing but the local repository (which the next
+    /// rule refuses by its own reason): an abbreviated definition is a raw property channel whichever property it names.
+    private static boolean noSelector(Arguments arguments) {
+        return ! arguments.defines(SELECTOR_PROPERTIES) && !arguments.abbreviatesDefineOtherThan(REPO_LOCAL_PROPERTIES);
     }
 
     /// A raw spec with a part missing (a null, or a null in a list) is malformed, never a NullPointerException.
@@ -188,69 +210,6 @@ public record Spec(String repo,
                                                               raw.mutantIds())
                                                           .flatMap(List::stream)
                                                           .noneMatch(Objects::isNull);
-    }
-
-    /// True when no argument defines one of the properties, in any of Maven's spellings: `-Dname[=value]`, `-D name[=value]`,
-    /// `--define=name[=value]`, `--define name[=value]`. The property is read by its name, never by a prefix of one argument.
-    private static boolean noDefinitionOf(List<String> args, Set<String> names) {
-        return IntStream.range(0,
-                               args.size())
-                        .mapToObj(index -> definition(args, index))
-                        .flatMap(Option::stream)
-                        .map(Spec::propertyName)
-                        .noneMatch(names::contains);
-    }
-
-    private static Option<String> definition(List<String> args, int index) {
-        var arg = args.get(index);
-
-        return arg.startsWith(DEFINE_LONG_INLINE)
-               ? some(arg.substring(DEFINE_LONG_INLINE.length()))
-               : arg.startsWith(DEFINE_SHORT) && arg.length() > DEFINE_SHORT.length()
-                 ? some(arg.substring(DEFINE_SHORT.length()))
-                 : separateDefinition(args, index);
-    }
-
-    private static Option<String> separateDefinition(List<String> args, int index) {
-        var arg = args.get(index);
-
-        return (arg.equals(DEFINE_SHORT) || arg.equals(DEFINE_LONG)) && index + 1 < args.size()
-               ? some(args.get(index + 1))
-               : Option.none();
-    }
-
-    private static String propertyName(String definition) {
-        var equals = definition.indexOf('=');
-
-        return equals < 0
-               ? definition
-               : definition.substring(0, equals);
-    }
-
-    private static boolean noRepeatedTestGoal(List<String> args) {
-        var goals = args.stream().flatMap(arg -> testGoal(arg).filter(TEST_GOALS::contains)
-                                                         .stream()).toList();
-
-        return goals.size() == goals.stream()
-                                    .distinct()
-                                    .count();
-    }
-
-    /// The goal an argument names, in one spelling whichever way it is written: a phase, or a plugin goal by prefix
-    /// (`surefire:test`), by `groupId:artifactId:goal` or by `groupId:artifactId:version:goal`.
-    private static Option<String> testGoal(String arg) {
-        var parts = arg.split(":");
-
-        return switch (parts.length) {
-            case 1 -> some(arg);
-            case 2 -> pluginGoal(parts[0], parts[1]);
-            case 3, 4 -> pluginGoal(parts[1], parts[parts.length - 1]);
-            default -> Option.none();
-        };
-    }
-
-    private static Option<String> pluginGoal(String plugin, String goal) {
-        return Option.option(PLUGINS.get(plugin)).map(canonical -> canonical + ":" + goal);
     }
 
     private static boolean noWhitespace(RawSpec raw) {

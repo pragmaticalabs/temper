@@ -7,6 +7,7 @@ import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
@@ -20,6 +21,18 @@ public sealed interface CauseTable {
 
     /// One row: its number in VR9 and its match.
     record Row(int number, Fn2<Option<TicketCause>, TicketRecord, Verdict> match) {
+        public Row(int number, Fn2<Option<TicketCause>, TicketRecord, Verdict> match) {
+            this.number = number;
+            this.match = match;
+            Components.nonNull(this);
+        }
+
+        public Row(int number, Fn2<Option<TicketCause>, TicketRecord, Verdict> match) {
+            this.number = number;
+            this.match = match;
+            Components.nonNull(this);
+        }
+
         public static Row row(int number, Fn2<Option<TicketCause>, TicketRecord, Verdict> match) {
             return new Row(number, match);
         }

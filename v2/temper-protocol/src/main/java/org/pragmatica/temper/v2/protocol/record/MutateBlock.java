@@ -12,17 +12,25 @@ import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
 
 /// The record's typed `mutate` block (§8): one outcome per mutant id, keyed by it (a second row for one id is refused, so a
 /// row cannot be counted twice). It is the only result of a mutate run: there is no status line to parse.
 public record MutateBlock(Map<String, MutantOutcome> rows) {
+    public MutateBlock(Map<String, MutantOutcome> rows) {
+        this.rows = rows;
+        Components.nonNull(this);
+    }
+
     private static final Fn1<Cause, String> DUPLICATE_ROW = Causes.forOneValue("Two rows for mutant id %s");
 
     private static final Fn1<Cause, Spec> NOT_A_MUTATE_SPEC = Causes.forOneValue("Completeness is defined for a mutate spec only: %s");
 
-    public MutateBlock {
+    public MutateBlock(Map<String, MutantOutcome> rows) {
         rows = Map.copyOf(rows);
+        this.rows = rows;
+        Components.nonNull(this);
     }
 
     public static Result<MutateBlock> mutateBlock(List<MutantRow> rows) {
@@ -81,6 +89,18 @@ public record MutateBlock(Map<String, MutantOutcome> rows) {
 
     /// One row of the block.
     public record MutantRow(String id, MutantOutcome outcome) {
+        public MutantRow(String id, MutantOutcome outcome) {
+            this.id = id;
+            this.outcome = outcome;
+            Components.nonNull(this);
+        }
+
+        public MutantRow(String id, MutantOutcome outcome) {
+            this.id = id;
+            this.outcome = outcome;
+            Components.nonNull(this);
+        }
+
         public static MutantRow mutantRow(String id, MutantOutcome outcome) {
             return new MutantRow(id, outcome);
         }
@@ -90,12 +110,34 @@ public record MutateBlock(Map<String, MutantOutcome> rows) {
     /// outcome.
     public sealed interface MutateStatus {
         record Complete(List<MutantRow> outcomes) implements MutateStatus {
+            public Complete(List<MutantRow> outcomes) {
+                this.outcomes = outcomes;
+                Components.nonNull(this);
+            }
+
+            public Complete(List<MutantRow> outcomes) {
+                this.outcomes = outcomes;
+                Components.nonNull(this);
+            }
+
             public static Complete complete(List<MutantRow> outcomes) {
                 return new Complete(List.copyOf(outcomes));
             }
         }
 
         record Incomplete(int open, List<MutantRow> outcomes) implements MutateStatus {
+            public Incomplete(int open, List<MutantRow> outcomes) {
+                this.open = open;
+                this.outcomes = outcomes;
+                Components.nonNull(this);
+            }
+
+            public Incomplete(int open, List<MutantRow> outcomes) {
+                this.open = open;
+                this.outcomes = outcomes;
+                Components.nonNull(this);
+            }
+
             public static Incomplete incomplete(int open, List<MutantRow> outcomes) {
                 return new Incomplete(open, List.copyOf(outcomes));
             }

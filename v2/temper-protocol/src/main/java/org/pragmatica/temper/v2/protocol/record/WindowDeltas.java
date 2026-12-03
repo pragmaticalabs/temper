@@ -2,6 +2,8 @@ package org.pragmatica.temper.v2.protocol.record;
 
 import java.util.List;
 
+import org.pragmatica.temper.v2.protocol.check.Components;
+
 
 /// The counter deltas a window value was computed from (AD5a, "the inputs"), carried beside it in the record: `vmstatOomKill`
 /// is `V`, `rootChildren` the hierarchical `memory.events` of each root child X, `queueOomLocal` the `oom` of
@@ -17,8 +19,43 @@ public record WindowDeltas(long vmstatOomKill,
                            long depOomKill,
                            boolean dockerRestarted,
                            boolean journalGlobalKill) {
-    public WindowDeltas {
+    public WindowDeltas(long vmstatOomKill,
+                        List<RootChild> rootChildren,
+                        long queueOomLocal,
+                        long ownOom,
+                        long ownOomKill,
+                        long depOomKill,
+                        boolean dockerRestarted,
+                        boolean journalGlobalKill) {
+        this.vmstatOomKill = vmstatOomKill;
+        this.rootChildren = rootChildren;
+        this.queueOomLocal = queueOomLocal;
+        this.ownOom = ownOom;
+        this.ownOomKill = ownOomKill;
+        this.depOomKill = depOomKill;
+        this.dockerRestarted = dockerRestarted;
+        this.journalGlobalKill = journalGlobalKill;
+        Components.nonNull(this);
+    }
+
+    public WindowDeltas(long vmstatOomKill,
+                        List<RootChild> rootChildren,
+                        long queueOomLocal,
+                        long ownOom,
+                        long ownOomKill,
+                        long depOomKill,
+                        boolean dockerRestarted,
+                        boolean journalGlobalKill) {
         rootChildren = List.copyOf(rootChildren);
+        this.vmstatOomKill = vmstatOomKill;
+        this.rootChildren = rootChildren;
+        this.queueOomLocal = queueOomLocal;
+        this.ownOom = ownOom;
+        this.ownOomKill = ownOomKill;
+        this.depOomKill = depOomKill;
+        this.dockerRestarted = dockerRestarted;
+        this.journalGlobalKill = journalGlobalKill;
+        Components.nonNull(this);
     }
 
     public static WindowDeltas windowDeltas(long vmstatOomKill,
@@ -46,6 +83,20 @@ public record WindowDeltas(long vmstatOomKill,
 
     /// One root child X (a top-level slice or `init.scope`): `Δk` and `Δo` of its hierarchical `memory.events`.
     public record RootChild(String name, long oomKill, long oom) {
+        public RootChild(String name, long oomKill, long oom) {
+            this.name = name;
+            this.oomKill = oomKill;
+            this.oom = oom;
+            Components.nonNull(this);
+        }
+
+        public RootChild(String name, long oomKill, long oom) {
+            this.name = name;
+            this.oomKill = oomKill;
+            this.oom = oom;
+            Components.nonNull(this);
+        }
+
         public static RootChild rootChild(String name, long oomKill, long oom) {
             return new RootChild(name, oomKill, oom);
         }

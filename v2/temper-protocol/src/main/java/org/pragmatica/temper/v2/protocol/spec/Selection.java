@@ -4,11 +4,24 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
 
 /// A selection per plugin (VR2, VR4): `-Dtest` for surefire's unit tests, `-Dit.test` for failsafe's integration tests, each
 /// with the failIfNoSpecifiedTests flag of its own plugin. A plugin with no entries gets neither flag.
 public record Selection(Option<String> surefire, Option<String> failsafe) {
+    public Selection(Option<String> surefire, Option<String> failsafe) {
+        this.surefire = surefire;
+        this.failsafe = failsafe;
+        Components.nonNull(this);
+    }
+
+    public Selection(Option<String> surefire, Option<String> failsafe) {
+        this.surefire = surefire;
+        this.failsafe = failsafe;
+        Components.nonNull(this);
+    }
+
     public static Selection selection(List<String> tests, List<String> its) {
         return new Selection(joined(tests), joined(its));
     }

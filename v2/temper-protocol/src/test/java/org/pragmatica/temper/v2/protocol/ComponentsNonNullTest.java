@@ -13,8 +13,11 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.spec.Arguments;
 import org.pragmatica.temper.v2.protocol.spec.DedupKey;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
@@ -49,6 +52,10 @@ class ComponentsNonNullTest {
         samples.put(NoRuleMatches.class, List.of(new NoRuleMatches(ID, "no rule")));
         samples.put(VerdictRules.Rule.class, List.of(new VerdictRules.Rule(1, ticket -> Option.none())));
         samples.put(VerdictRules.Match.class, List.of(new VerdictRules.Match(1, Verdict.Passed.passed())));
+        samples.put(MutateBlock.MutateStatus.Complete.class, List.of(new MutateBlock.MutateStatus.Complete(List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED)))));
+        samples.put(MutateBlock.MutateStatus.Incomplete.class, List.of(new MutateBlock.MutateStatus.Incomplete(1, List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED)))));
+        samples.put(Arguments.class, List.of(Arguments.arguments(List.of("clean", "-Dx=1", "verify"))));
+        samples.put(Arguments.Definition.class, List.of(Arguments.Definition.definition("x", false)));
         samples.put(CauseTable.Row.class, List.of(new CauseTable.Row(1, (ticket, verdict) -> Option.none())));
         return samples;
     }
