@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,14 +24,18 @@ import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Accepted;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
+import org.pragmatica.temper.v2.protocol.spec.SpecError;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.terra.http.TerraHttpServer;
 import org.pragmatica.terra.launcher.TerraLaunchPlan;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.lang.io.TimeSpan.timeSpan;
 
 /// The launch of the Agents HTTP tests: a Testcontainers `postgres:16-alpine`, the shipped `src/main/terra` copied to a directory
@@ -67,6 +72,7 @@ abstract class AgentsTestBase {
                 [http]
                 port = 0
                 security_mode = "api-key"
+                max_content_length = %s
 
                 [api_keys.%s]
                 key = "%s"
@@ -82,7 +88,7 @@ abstract class AgentsTestBase {
                 key = "%s"
                 roles = ["submit"]
                 authorization_role = "VIEWER"
-                """.formatted(HOST_A, KEY_A, HOST_B, KEY_B, SUBMIT_KEY));
+                """.formatted(shippedBodyCap(), HOST_A, KEY_A, HOST_B, KEY_B, SUBMIT_KEY));
         Files.writeString(directory.resolve("resources.toml"), "[database]\njdbc_url = \"" + jdbcUrl + "\"\n");
         server = TerraLaunchPlan.load(directory).await(timeSpan(15).seconds()).unwrap()
                                 .start().await(timeSpan(60).seconds()).unwrap();
@@ -94,6 +100,15 @@ abstract class AgentsTestBase {
             server.close().await(timeSpan(10).seconds()).unwrap();
         }
         execute(baseUrl, "DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+    }
+
+    /// The body cap of the SHIPPED `terra.toml` (the test file above replaces the keys, not the cap): a test that sends 64 MiB passes
+    /// only when the shipped file lifts the default 10 MiB cap, and one that sends 64 MiB + 1 only while it stops there.
+    private static String shippedBodyCap() throws IOException {
+        var found = Pattern.compile("(?m)^max_content_length\\s*=\\s*(\\d+)").matcher(Files.readString(Path.of("src/main/terra/terra.toml")));
+
+        assertThat(found.find()).as("src/main/terra/terra.toml sets max_content_length").isTrue();
+        return found.group(1);
     }
 
     static String keyOf(String host) {
@@ -179,6 +194,67 @@ abstract class AgentsTestBase {
 
     static AnswerBody answer(HttpResponse<String> response) {
         return Wire.MAPPER.readString(response.body(), AnswerBody.class).unwrap();
+    }
+
+    /// A `TicketRecord` of `host` on `epoch` as the agent uploads it (JSON): a refused record rewritten to name the host and the epoch;
+    /// `version` is the agent version, so two versions of one ticket are two hashes.
+    static String recordJson(String id, String host, long epoch, String version) {
+        var refusal = (SpecError.Refused) Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper",
+                                                                     SHA,
+                                                                     "build",
+                                                                     List.of("verify", "-Dtest=X"),
+                                                                     List.of(),
+                                                                     List.of(),
+                                                                     Option.none(),
+                                                                     1,
+                                                                     false,
+                                                                     List.of(),
+                                                                     false,
+                                                                     "host",
+                                                                     Option.none()),
+                                                   64L << 30)
+                                              .fold(cause -> cause, spec -> null);
+        var json = Wire.MAPPER.writeAsString(TicketRecord.refused(TicketId.fromWire(id),
+                                                                  refusal,
+                                                                  version,
+                                                                  UtcInstant.utcInstant("2026-12-02T10:00:00Z").unwrap()))
+                             .unwrap();
+
+        assertThat(json).contains("\"host\":\"\"", "\"epoch\":0");
+        return json.replace("\"host\":\"\"", "\"host\":\"" + host + "\"").replace("\"epoch\":0", "\"epoch\":" + epoch);
+    }
+
+    /// `RUNNING(host, epoch)` as `state_detail`.
+    static String running(String host, long epoch) {
+        return "{\"host\":\"" + host + "\",\"epoch\":" + epoch + "}";
+    }
+
+    /// `POST /agent/v1/records/{id}` with `key`.
+    HttpResponse<String> uploadRecord(String key, String id, String body) throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            return client.send(authorized(key, "/agent/v1/records/" + id)
+                                       .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+                               HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
+    /// `POST /api/v1/sources` with `key`.
+    HttpResponse<String> ingest(String key, byte[] content) throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            return client.send(authorized(key, "/api/v1/sources").POST(HttpRequest.BodyPublishers.ofByteArray(content)).build(),
+                               HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
+    /// `GET /agent/v1/sources/{sha}` with `key`.
+    HttpResponse<byte[]> fetchSource(String key, String sha) throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            return client.send(authorized(key, "/agent/v1/sources/" + sha).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+        }
+    }
+
+    private HttpRequest.Builder authorized(String key, String path) {
+        return HttpRequest.newBuilder(URI.create("http://localhost:" + server.port() + path)).header("X-API-Key", key);
     }
 
     void sql(String statement) throws SQLException {
