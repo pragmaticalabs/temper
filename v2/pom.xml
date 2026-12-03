@@ -90,10 +90,6 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-surefire-plugin</artifactId>
                     <version>3.5.4</version>
-                    <configuration>
-                        <!-- bb-temper fetch collects only ./*/target (depth 1): reports of a module at depth 2 would never arrive; ../target is v2/target for every v2/<module>, whatever the invoking cwd. -->
-                        <reportsDirectory>${project.basedir}/../target/surefire-reports</reportsDirectory>
-                    </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
