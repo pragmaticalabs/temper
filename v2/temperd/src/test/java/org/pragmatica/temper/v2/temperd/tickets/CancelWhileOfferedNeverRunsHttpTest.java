@@ -15,6 +15,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
+import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.*;

@@ -21,6 +21,8 @@ import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordRequest;
+import org.pragmatica.temper.v2.temperd.rows.HostRows;
+import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 
 
 /// One `POST /agent/v1/records/{id}` in ONE transaction, in the lock order the poll keeps: the host row `FOR UPDATE`, then the
@@ -77,21 +79,21 @@ sealed interface RecordTransaction {
 
     private static Promise<RecordReply> hostRow(SqlConnector tx, Parsed parsed) {
         return tx.queryOptional(HostRows.SELECT + " WHERE name = ? FOR UPDATE",
-                                HostRows::hostRows,
+                                HostRows::stored,
                                 parsed.host().text())
                  .flatMap(row -> retired(row)
                                  ? Promise.success(RecordReply.gone())
                                  : ticketRow(tx, parsed));
     }
 
-    private static boolean retired(Option<HostRows> row) {
+    private static boolean retired(Option<HostRows.Stored> row) {
         return row.map(hostRows -> hostRows.host()
                                            .state() == HostState.RETIRED)
                   .or(false);
     }
 
     private static Promise<RecordReply> ticketRow(SqlConnector tx, Parsed parsed) {
-        return tx.queryOptional(TicketRows.SELECT + " WHERE id = ? FOR UPDATE",
+        return tx.queryOptional(TicketRows.SELECT_ROWS + " WHERE t.id = ? FOR UPDATE",
                                 TicketRows::ticket,
                                 parsed.id().value())
                  .flatMap(row -> row.fold(() -> Promise.success(RecordReply.notFound("No such ticket: " + parsed.id()
