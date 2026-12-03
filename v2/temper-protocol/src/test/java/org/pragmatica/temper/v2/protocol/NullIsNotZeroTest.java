@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
-import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 
 import tools.jackson.databind.ObjectMapper;
@@ -23,7 +22,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class NullIsNotZeroTest {
     private static final JsonMapper MAPPER = ProtocolJson.mapper();
     private static final ObjectMapper TREES = tools.jackson.databind.json.JsonMapper.shared();
-    private static final TicketId ID = TicketId.ticketId("t1").unwrap();
 
     private static PollBody idlePoll() {
         return new PollBody(7, "agent-1", "sha256:terms", 8L << 30, 4L << 30, 0L, 1L << 30, 1L << 20,
