@@ -5,7 +5,6 @@ import java.util.List;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
-import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostTree;
 
 
@@ -14,9 +13,7 @@ import org.pragmatica.temper.v2.agent.seam.HostTree;
 /// only. A read that cannot be made fails the whole read: the poll loop (WP5) turns that into `H=0`, never into a quiet guard.
 public sealed interface Drift {
     static Result<DriftReading> read(HostFiles files, HostTree tree, CommandRunner runner, DriftTerms terms) {
-        return ProcStatus.procStatus(files,
-                                     HostPath.PROC_SELF_STATUS.path())
-                         .flatMap(self -> withSelf(files, tree, runner, terms, self));
+        return ProcStatus.self(files).flatMap(self -> withSelf(files, tree, runner, terms, self));
     }
 
     private static Result<DriftReading> withSelf(HostFiles files,

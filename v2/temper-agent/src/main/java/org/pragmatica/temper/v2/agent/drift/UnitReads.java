@@ -8,7 +8,6 @@ import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
-import org.pragmatica.temper.v2.agent.seam.HostText;
 
 
 /// D676: `temper-docker.service`'s `OOMScoreAdjust` and the user manager's cgroup path (under `temper.slice`).
@@ -22,14 +21,14 @@ sealed interface UnitReads {
     }
 
     private static Result<List<String>> dockerAdjust(CommandRunner runner) {
-        return Commands.succeeded(runner,
-                                  List.of("systemctl",
-                                          "--user",
-                                          "show",
-                                          "temper-docker.service",
-                                          "--property=OOMScoreAdjust",
-                                          "--value"))
-                       .flatMap(text -> HostText.number("temper-docker OOMScoreAdjust", text))
+        return Commands.number(runner,
+                               "temper-docker OOMScoreAdjust",
+                               List.of("systemctl",
+                                       "--user",
+                                       "show",
+                                       "temper-docker.service",
+                                       "--property=OOMScoreAdjust",
+                                       "--value"))
                        .map(actual -> Differences.unless(actual == DOCKER_OOM_SCORE_ADJUST,
                                                          "temper-docker.service OOMScoreAdjust is " + actual
                                                         + ", not " + DOCKER_OOM_SCORE_ADJUST));

@@ -6,6 +6,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostError;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 
 import static org.pragmatica.lang.Result.success;
 
@@ -16,6 +17,12 @@ sealed interface Commands {
     static Result<String> succeeded(CommandRunner runner, List<String> argv) {
         return runner.run(argv)
                      .flatMap(result -> exited(argv, result));
+    }
+
+    /// The number a command prints: it must exit 0, and what it prints is one number. A command's output is not a host file, so the
+    /// number is read here, in a class that holds no `HostFiles` (`HostReadGateTest`, TOKEN).
+    static Result<Long> number(CommandRunner runner, String what, List<String> argv) {
+        return succeeded(runner, argv).flatMap(text -> HostText.number(what, text));
     }
 
     private static Result<String> exited(List<String> argv, CommandOutput result) {

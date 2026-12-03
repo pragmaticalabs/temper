@@ -1,17 +1,18 @@
 package org.pragmatica.temper.v2.agent.drift;
 
-import java.util.Arrays;
 import java.util.List;
 
-import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
-import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.seam.HostTable;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
 
-/// A process's `/proc/<pid>/status`, read for the real uid and the supplementary groups (the live set of IP's D1).
+/// A process's `/proc/<pid>/status`, read for the real uid and the supplementary groups (the live set of IP's D1). The file is
+/// read by the one parser against `Grammar.PROC_STATUS` (C-S2-PARSE): `Uid:` and `Groups:` are the keys read, every other line is
+/// checked against the generic form only.
 record ProcStatus(long uid, List<Long> groups) {
     ProcStatus(long uid, List<Long> groups) {
         groups = List.copyOf(groups);
@@ -24,40 +25,21 @@ record ProcStatus(long uid, List<Long> groups) {
         return new ProcStatus(uid, groups);
     }
 
-    static Result<ProcStatus> procStatus(HostFiles files, String path) {
-        return files.read(path)
-                    .flatMap(text -> procStatus(path, text));
+    /// The agent's own status, `/proc/self/status`.
+    static Result<ProcStatus> self(HostFiles files) {
+        return HostText.read(files, HostPath.PROC_SELF_STATUS).flatMap(ProcStatus::procStatus);
+    }
+
+    /// The status of the process with the pid.
+    static Result<ProcStatus> procStatus(HostFiles files, long pid) {
+        return HostText.read(files, HostPath.PROC_STATUS, pid).flatMap(ProcStatus::procStatus);
     }
 
     boolean holds(long gid) {
         return groups.contains(gid);
     }
 
-    private static Result<ProcStatus> procStatus(String path, String text) {
-        return Result.all(row(path, text, "Uid:").flatMap(tokens -> uid(path, tokens)),
-                          row(path, text, "Groups:").flatMap(tokens -> groups(path, tokens)))
-                     .map((uid, groups) -> procStatus(uid, groups));
-    }
-
-    private static Result<List<String>> row(String path, String text, String key) {
-        return Option.from(text.lines().filter(line -> line.startsWith(key)).findFirst())
-                     .toResult(HostError.Malformed.malformed(path, "no " + key + " row"))
-                     .map(line -> tokens(line.substring(key.length())));
-    }
-
-    private static List<String> tokens(String text) {
-        return Arrays.stream(text.trim().split("\\s+"))
-                     .filter(token -> !token.isEmpty())
-                     .toList();
-    }
-
-    private static Result<Long> uid(String path, List<String> tokens) {
-        return Option.from(tokens.stream().findFirst())
-                     .toResult(HostError.Malformed.malformed(path, "empty Uid: row"))
-                     .flatMap(token -> HostText.number(path + " Uid", token));
-    }
-
-    private static Result<List<Long>> groups(String path, List<String> tokens) {
-        return Result.allOf(tokens.stream().map(token -> HostText.number(path + " Groups", token)).toList());
+    private static Result<ProcStatus> procStatus(HostTable table) {
+        return Result.all(table.plain("Uid"), table.tokens("Groups")).map((uid, groups) -> procStatus(uid, groups));
     }
 }
