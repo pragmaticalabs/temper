@@ -1,0 +1,40 @@
+package org.pragmatica.temper.v2.protocol.spec;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Option;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// C-S11-FINAL: the key is an injective encoding of the normalised spec: two specs that differ after normalisation never share
+/// a key. The old key joined the elements of each list with a comma, so an element holding a comma read as two. Through `Spec`
+/// only `mutantIds` can hold one (a selection matches `[\w$.*]+(#[\w$*]+)?`, a token or an id with whitespace is refused, so
+/// the newline between fields and the space between arguments are unreachable); the encoding does not depend on that.
+class DedupKeyIsInjectiveTest {
+    private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
+
+    private static Spec mutate(List<String> ids) {
+        return Spec.spec("pragmaticalabs/temper", SHA, JobKind.MUTATE, List.of("verify"), List.of(), List.of(), Option.none(), 1, false, ids, false, NetMode.HOST, Option.none())
+                   .unwrap();
+    }
+
+    private static DedupKey key(List<String> ids) {
+        return DedupKey.dedupKey(mutate(ids), "v1");
+    }
+
+    @Test
+    void oneIdWithACommaAndTwoIds_haveDifferentKeys() {
+        assertThat(key(List.of("a,b"))).isNotEqualTo(key(List.of("a", "b")));
+    }
+
+    @Test
+    void aCommaMovedAcrossTheBoundaryOfTwoIds_changesTheKey() {
+        assertThat(key(List.of("a,b", "c"))).isNotEqualTo(key(List.of("a", "b,c")));
+    }
+
+    @Test
+    void theControl_sameIdsInAnotherOrder_haveOneKey() {
+        assertThat(key(List.of("a,b", "c"))).isEqualTo(key(List.of("c", "a,b")));
+    }
+}
