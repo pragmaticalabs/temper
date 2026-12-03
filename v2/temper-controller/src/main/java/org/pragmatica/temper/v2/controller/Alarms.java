@@ -17,6 +17,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// | `budget-exceeds-fleet(<id>)` | a `WAITING` ticket has `b` above every ACTIVE host's `H_nominal` (AD4) |
 /// | `host-stale(<h>)` | h is `STALE` (IB5) |
 /// | the agent's local alarms (`foreign-unit`, `container-leaked`, `partition-drift`, `arc-uncapped`, `reserve-low`, `upload-refused`, `v1-present`, and any other it reports), `<name>(<h>)` | h's latest poll lists it, h live |
+/// | `window-unreadable(<h>)` | the agent's latest poll lists it (an unreadable kill window); the host is also refused offers, see `HostSilence.offerable` |
 /// | `revoked-held(<id>)` | the answer to h's latest poll revoked an id that poll held (§5.1), h live |
 /// | `side-by-side-overdue` | `now - cutover_started_at > 24 h` and a host of the terms list has not moved (no epoch, or `v1-present`) |
 ///
@@ -27,6 +28,9 @@ public sealed interface Alarms {
     String BUDGET_EXCEEDS_FLEET = "budget-exceeds-fleet";
     String HOST_STALE = "host-stale";
     String REVOKED_HELD = "revoked-held";
+    /// The name an agent lists in `local_alarms[]` when its OOM-window read failed (C-S2-ALARM-INTEG, MARKED GUESS: the protocol
+    /// has no dedicated field and S2 names no alarm for it, so the name is the controller's).
+    String WINDOW_UNREADABLE = "window-unreadable";
     String V1_PRESENT = "v1-present";
     String SIDE_BY_SIDE_OVERDUE = "side-by-side-overdue";
     /// Q12's bound (M3).
