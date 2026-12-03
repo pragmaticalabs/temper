@@ -89,7 +89,7 @@ class V1ClosedReaderTest {
         rm -f /usr/bin/docker /var/run/docker.sock /etc/temper/standing /etc/systemd/system/v1plant.service /var/lib/systemd/linger/aether
         rm -rf /run/user/@U@ /tmp/stub-docker-state
         getent passwd aether >/dev/null || useradd -u @U@ -m -s /usr/sbin/nologin aether
-        usermod -s /usr/sbin/nologin -e 1 -L aether
+        usermod -d /home/aether -s /usr/sbin/nologin -e 1 -L aether
         crontab -u aether -r 2>/dev/null
         rm -rf /home/aether/.ssh /home/aether/work /home/aether/.temper
         Q=/home/aether/work/queue; J=/home/aether/.temper/jobs
@@ -131,6 +131,12 @@ class V1ClosedReaderTest {
     private static final String AWAIT_SLEEP = "w() { pgrep -u $U -x sleep >/dev/null; }; for i in $(seq 1 100); do w && break; sleep 0.1; done; w";
     private static final String AWAIT_ZOMBIE = "z() { for p in $(pgrep -u $U); do grep -q '^State:[[:space:]]*Z' /proc/$p/status 2>/dev/null && return 0; done; return 1; }; "
                                                + "for i in $(seq 1 100); do z && break; sleep 0.1; done; z";
+
+    /// Awaits a process named `sleep` holding the uid by any of its four ids (the exec of a python3 launcher is done).
+    private static String awaitSleepOfUid() {
+        return "w() { for s in /proc/[0-9]*/status; do awk -v u=" + uid + " '/^Name:/{n=$2} /^Uid:/{for(i=2;i<=5;i++) if($i==u) m=1} END{exit !(m && n==\"sleep\")}' $s 2>/dev/null && return 0; done; return 1; }; "
+               + "for i in $(seq 1 100); do w && break; sleep 0.1; done; w";
+    }
 
     private String uidSleep(String command) {
         return "setpriv --reuid=" + uid + " --regid=" + uid + " --clear-groups " + command;
@@ -328,6 +334,23 @@ class V1ClosedReaderTest {
         sh("touch /var/run/docker.sock");
 
         assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "drain.units empty", "unreadable /var/run/docker.sock");
+    }
+
+    /// vc-skipu: a walk that skips its last entry. A jobs directory with ONE open unit, and one with five open units (whichever the walk
+    /// puts last), must list every open unit.
+    @Test
+    void drain_units_aSingleOpenUnitIsListed_neverEmpty() throws Exception {
+        sh("rm -rf $J/*; mkdir $J/only; touch $J/only/marker");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "drain.units open " + J + "/only");
+    }
+
+    @Test
+    void drain_units_everyOpenUnitIsListed_theLastOfTheWalkToo() throws Exception {
+        sh("rm -rf $J/*; for n in 1 2 3 4 5; do mkdir $J/u$n; touch $J/u$n/marker; done");
+
+        assertThat(drain()).containsExactlyInAnyOrder("lock closed", "drain.queue empty", "drain.units open " + J + "/u1", "drain.units open " + J + "/u2",
+                                                      "drain.units open " + J + "/u3", "drain.units open " + J + "/u4", "drain.units open " + J + "/u5");
     }
 
     /// JobGc.java:41-45: a unit directory is open only with a `marker` and no `rc`; one with neither (just created) is not.
@@ -591,6 +614,64 @@ class V1ClosedReaderTest {
 
         assertThat(r.rc()).isEqualTo(4);
         assertThat(r.stdout()).isEmpty();
+    }
+
+    /// vc-uidrefuse: no `aether` account, or one with an empty home, is a read that cannot be made: `unreadable passwd aether`, rc 3, no verdict line.
+    @Test
+    void reader_withNoAetherAccountReadsUnreadablePasswd_rc3() throws Exception {
+        sh("userdel aether");
+        var r = box.sh(READER + " drain");
+
+        assertThat(r.rc()).as(r.stderr()).isEqualTo(3);
+        assertThat(r.stdout().lines().toList()).containsExactly("unreadable passwd aether");
+    }
+
+    @Test
+    void reader_withAnEmptyHomeReadsUnreadablePasswd_rc3() throws Exception {
+        sh("sed -i -E 's#^(aether:[^:]*:[^:]*:[^:]*:[^:]*:)[^:]*:#\\1:#' /etc/passwd; getent passwd aether | cut -d: -f6 | grep -qx ''");
+        var r = box.sh(READER + " closed");
+
+        assertThat(r.rc()).as(r.stderr()).isEqualTo(3);
+        assertThat(r.stdout().lines().toList()).containsExactly("unreadable passwd aether");
+    }
+
+    /// vc-standrefuse: a standing file that exists but cannot be read (root-owned, mode 000, the reader's root without the two DAC
+    /// capabilities) is `unreadable`; it is never "none kept". The identity lines after it are not this test's claim.
+    @Test
+    void closed_standing_aStandingFileTheReaderCannotReadReadsUnreadable() throws Exception {
+        sh("printf 'container web kept x\\n' > /etc/temper/standing; chmod 000 /etc/temper/standing");
+        var r = box.sh("setpriv --bounding-set=-dac_override,-dac_read_search " + READER + " closed");
+
+        assertThat(r.rc()).as(r.stderr()).isZero();
+        assertThat(r.stdout().lines().toList()).contains("unreadable /etc/temper/standing");
+    }
+
+    /// vc-xargs: the census lists a process by ANY of its four uids. Real uid root, effective aether; and real root, saved aether.
+    @Test
+    void census_aProcessWhoseEffectiveUidIsTheUidIsListed() throws Exception {
+        sh("python3 -c 'import os; os.setresuid(0, " + uid + ", 0); os.execvp(\"sleep\", [\"sleep\", \"600\"])' >/dev/null 2>&1 </dev/null &\n" + awaitSleepOfUid());
+
+        assertThat(read("drain")).anyMatch(l -> l.startsWith("census process ") && l.endsWith(" sleep 600"));
+    }
+
+    @Test
+    void census_aProcessWhoseSavedUidIsTheUidIsListed() throws Exception {
+        sh("python3 -c 'import os; os.setresuid(0, 0, " + uid + "); os.execvp(\"sleep\", [\"sleep\", \"600\"])' >/dev/null 2>&1 </dev/null &\n" + awaitSleepOfUid());
+
+        assertThat(read("drain")).anyMatch(l -> l.startsWith("census process ") && l.endsWith(" sleep 600"));
+    }
+
+    /// vc-ticks: the census identity is `boot/pid/ticks/dev:ino`, ticks being /proc/<pid>/stat field 22 (the start time).
+    @Test
+    void census_theIdentityIsBootPidStartTicksAndExeDeviceInode() throws Exception {
+        sh(uidSleep("sleep 600") + " >/dev/null 2>&1 </dev/null &\n" + AWAIT_SLEEP);
+        var pid = box.sh("pgrep -u " + uid + " -x sleep").stdout().strip();
+        var expect = box.sh("echo \"$(tr -d '\\n' < /proc/sys/kernel/random/boot_id)/" + pid + "/$(awk '{print $22}' /proc/" + pid + "/stat)/$(stat -L -c %d:%i /proc/" + pid + "/exe)\"")
+                        .stdout().strip();
+
+        assertThat(pid).matches("[0-9]+");
+        assertThat(expect).matches("[0-9a-f-]+/" + pid + "/[0-9]+/[0-9]+:[0-9]+");
+        assertThat(read("drain")).contains("census process " + expect + " sleep 600");
     }
 
     @Test
