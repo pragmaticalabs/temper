@@ -43,7 +43,7 @@ class StrictReadsTest {
         }
 
         boolean text() {
-            return value.isString();
+            return value.isTextual();
         }
 
         boolean primitive() {
@@ -77,9 +77,9 @@ class StrictReadsTest {
                     for (var property : object.properties()) {
                         var value = property.getValue();
                         var component = componentOf(entry.getKey(), property.getKey());
-                        if (value.isNumber() || value.isBoolean() || value.isString()) {
+                        if (value.isNumber() || value.isBoolean() || value.isTextual()) {
                             leaves.add(new Leaf(entry.getKey(), object, property.getKey(), -1, value, component));
-                        } else if (value.isArray() && value.size() > 0 && value.get(0).isString()) {
+                        } else if (value.isArray() && value.size() > 0 && value.get(0).isTextual()) {
                             leaves.add(new Leaf(entry.getKey(), object, property.getKey(), 0, value.get(0), component));
                         }
                     }
