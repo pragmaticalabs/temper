@@ -17,11 +17,6 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// (`2026-12-01T22:10:05Z`, a fraction only when the instant has one). `text()` is the one serializer; `utcInstant(String)`
 /// is the one reader, and it refuses a time-of-day (`22:10`), an offset (`+01:00`) and a missing `Z`.
 public record UtcInstant(Instant value) {
-    public UtcInstant(Instant value) {
-        this.value = value;
-        Components.nonNull(this);
-    }
-
     private static final Pattern RFC_3339_UTC = Pattern.compile("^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d+)?Z$");
 
     private static final Fn1<Cause, String> NOT_A_UTC_INSTANT = Causes.forOneValue("Not an RFC 3339 UTC instant with seconds: %s");

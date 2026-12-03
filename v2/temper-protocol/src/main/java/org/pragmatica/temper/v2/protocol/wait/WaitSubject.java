@@ -23,25 +23,6 @@ public record WaitSubject(String subject,
                           UtcInstant lastReadAt,
                           Option<UtcInstant> observedAt,
                           Option<UtcInstant> artifactEndedAt) {
-    public WaitSubject(String subject,
-                       WaitOutcome outcome,
-                       int code,
-                       Option<Verdict> verdict,
-                       Option<String> recordHash,
-                       UtcInstant lastReadAt,
-                       Option<UtcInstant> observedAt,
-                       Option<UtcInstant> artifactEndedAt) {
-        this.subject = subject;
-        this.outcome = outcome;
-        this.code = code;
-        this.verdict = verdict;
-        this.recordHash = recordHash;
-        this.lastReadAt = lastReadAt;
-        this.observedAt = observedAt;
-        this.artifactEndedAt = artifactEndedAt;
-        Components.nonNull(this);
-    }
-
     private static final Fn1<Cause, WaitOutcome> CODE_DISAGREES = Causes.forOneValue("The code is not the exit code of the outcome: %s");
 
     /// Every way in is checked by the type itself: the canonical constructor refuses a `code` that is not the outcome's.

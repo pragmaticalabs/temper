@@ -10,12 +10,6 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// `missing = expected − reported` gives rule 8; `drift = reported − expected` is information.
 public record ManifestResult(Set<String> expected, Set<String> reported) {
     public ManifestResult(Set<String> expected, Set<String> reported) {
-        this.expected = expected;
-        this.reported = reported;
-        Components.nonNull(this);
-    }
-
-    public ManifestResult(Set<String> expected, Set<String> reported) {
         expected = Set.copyOf(expected);
         reported = Set.copyOf(reported);
         this.expected = expected;

@@ -40,39 +40,6 @@ public record PollBody(long epoch,
                     List<TicketId> unknown,
                     List<Sealed> sealed,
                     List<String> localAlarms) {
-        this.epoch = epoch;
-        this.agentVersion = agentVersion;
-        this.termsSha256 = termsSha256;
-        this.h = h;
-        this.free = free;
-        this.pinnedResidue = pinnedResidue;
-        this.diskFree = diskFree;
-        this.reserveUsed = reserveUsed;
-        this.partitions = partitions;
-        this.accepted = accepted;
-        this.held = held;
-        this.refused = refused;
-        this.unknown = unknown;
-        this.sealed = sealed;
-        this.localAlarms = localAlarms;
-        Components.nonNull(this);
-    }
-
-    public PollBody(long epoch,
-                    String agentVersion,
-                    String termsSha256,
-                    long h,
-                    long free,
-                    List<String> pinnedResidue,
-                    long diskFree,
-                    long reserveUsed,
-                    Partitions partitions,
-                    List<Accepted> accepted,
-                    List<TicketId> held,
-                    List<Refused> refused,
-                    List<TicketId> unknown,
-                    List<Sealed> sealed,
-                    List<String> localAlarms) {
         pinnedResidue = List.copyOf(pinnedResidue);
         accepted = List.copyOf(accepted);
         held = List.copyOf(held);
@@ -111,12 +78,6 @@ public record PollBody(long epoch,
             Components.nonNull(this);
         }
 
-        public Accepted(TicketId id, long seq) {
-            this.id = id;
-            this.seq = seq;
-            Components.nonNull(this);
-        }
-
         public static Accepted accepted(TicketId id, long seq) {
             return new Accepted(id, seq);
         }
@@ -129,24 +90,12 @@ public record PollBody(long epoch,
             Components.nonNull(this);
         }
 
-        public Refused(TicketId id, String reason) {
-            this.id = id;
-            this.reason = reason;
-            Components.nonNull(this);
-        }
-
         public static Refused refused(TicketId id, String reason) {
             return new Refused(id, reason);
         }
     }
 
     public record Sealed(TicketId id, String hash) {
-        public Sealed(TicketId id, String hash) {
-            this.id = id;
-            this.hash = hash;
-            Components.nonNull(this);
-        }
-
         public Sealed(TicketId id, String hash) {
             this.id = id;
             this.hash = hash;

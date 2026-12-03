@@ -23,21 +23,6 @@ public record WaitResult(int code,
                          List<String> alarms,
                          UtcInstant startedAt,
                          UtcInstant endedAt) {
-    public WaitResult(int code,
-                      WaitOutcome outcome,
-                      List<WaitSubject> subjects,
-                      List<String> alarms,
-                      UtcInstant startedAt,
-                      UtcInstant endedAt) {
-        this.code = code;
-        this.outcome = outcome;
-        this.subjects = subjects;
-        this.alarms = alarms;
-        this.startedAt = startedAt;
-        this.endedAt = endedAt;
-        Components.nonNull(this);
-    }
-
     private static final Fn1<Cause, String> NO_TERMINAL_SUBJECT = Causes.forOneValue("No subject reached a terminal outcome: %s");
 
     private static final List<WaitOutcome> FIXED_ORDER = List.of(WaitOutcome.LOST,

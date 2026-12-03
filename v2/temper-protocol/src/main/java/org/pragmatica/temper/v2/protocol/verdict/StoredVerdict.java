@@ -12,12 +12,6 @@ public record StoredVerdict(Verdict verdict, int verdictRulesVersion) {
         Components.nonNull(this);
     }
 
-    public StoredVerdict(Verdict verdict, int verdictRulesVersion) {
-        this.verdict = verdict;
-        this.verdictRulesVersion = verdictRulesVersion;
-        Components.nonNull(this);
-    }
-
     public static StoredVerdict storedVerdict(Verdict verdict, int verdictRulesVersion) {
         return new StoredVerdict(verdict, verdictRulesVersion);
     }

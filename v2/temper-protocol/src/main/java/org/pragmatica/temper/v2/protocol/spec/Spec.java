@@ -41,29 +41,6 @@ public record Spec(String repo,
                    int repeat,
                    boolean fresh,
                    List<String> mutantIds) {
-    public Spec(String repo,
-                String sha,
-                JobKind kind,
-                List<String> args,
-                List<String> tests,
-                List<String> its,
-                Option<Integer> memGiB,
-                int repeat,
-                boolean fresh,
-                List<String> mutantIds) {
-        this.repo = repo;
-        this.sha = sha;
-        this.kind = kind;
-        this.args = args;
-        this.tests = tests;
-        this.its = its;
-        this.memGiB = memGiB;
-        this.repeat = repeat;
-        this.fresh = fresh;
-        this.mutantIds = mutantIds;
-        Components.nonNull(this);
-    }
-
     private static final long GIB = 1L<< 30;
     private static final Pattern SHA = Pattern.compile("^[0-9a-f]{40}$");
     private static final Pattern REPO = Pattern.compile("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");

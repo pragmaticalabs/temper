@@ -16,12 +16,6 @@ public record Counts(PluginCount surefire, PluginCount failsafe) {
         Components.nonNull(this);
     }
 
-    public Counts(PluginCount surefire, PluginCount failsafe) {
-        this.surefire = surefire;
-        this.failsafe = failsafe;
-        Components.nonNull(this);
-    }
-
     public static Counts counts(PluginCount surefire, PluginCount failsafe) {
         return new Counts(surefire, failsafe);
     }

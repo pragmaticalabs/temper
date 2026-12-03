@@ -17,14 +17,6 @@ public record DedupKey(String repo, String sha, String normalisedSpec, String ag
         Components.nonNull(this);
     }
 
-    public DedupKey(String repo, String sha, String normalisedSpec, String agentVersion) {
-        this.repo = repo;
-        this.sha = sha;
-        this.normalisedSpec = normalisedSpec;
-        this.agentVersion = agentVersion;
-        Components.nonNull(this);
-    }
-
     static DedupKey dedupKey(Spec spec, String agentVersion) {
         return new DedupKey(spec.repo().toLowerCase(Locale.ROOT),
                             spec.sha(),

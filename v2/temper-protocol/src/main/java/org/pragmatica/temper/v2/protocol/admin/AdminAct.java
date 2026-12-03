@@ -17,15 +17,6 @@ public record AdminAct(UtcInstant at, String verb, String target, String key, Ad
         Components.nonNull(this);
     }
 
-    public AdminAct(UtcInstant at, String verb, String target, String key, AdminCause cause) {
-        this.at = at;
-        this.verb = verb;
-        this.target = target;
-        this.key = key;
-        this.cause = cause;
-        Components.nonNull(this);
-    }
-
     public static Result<AdminAct> adminAct(UtcInstant at, String verb, String target, String key, String cause) {
         return AdminCause.adminCause(cause).map(parsed -> new AdminAct(at, verb, target, key, parsed));
     }

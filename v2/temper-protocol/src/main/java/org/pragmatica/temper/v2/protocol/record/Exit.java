@@ -37,11 +37,6 @@ public sealed interface Exit {
     }
 
     record Stopped(String signal) implements Exit {
-        public Stopped(String signal) {
-            this.signal = signal;
-            Components.nonNull(this);
-        }
-
         private static final Pattern SIGNAL = Pattern.compile("^SIG[A-Z0-9]+$");
         private static final Fn1<Cause, String> NOT_A_SIGNAL = Causes.forOneValue("Not a signal name: %s");
 
@@ -71,22 +66,12 @@ public sealed interface Exit {
             Components.nonNull(this);
         }
 
-        public Refused(RefusalReason reason) {
-            this.reason = reason;
-            Components.nonNull(this);
-        }
-
         public static Refused refused(RefusalReason reason) {
             return new Refused(reason);
         }
     }
 
     record Lost(LostReason reason) implements Exit {
-        public Lost(LostReason reason) {
-            this.reason = reason;
-            Components.nonNull(this);
-        }
-
         public Lost(LostReason reason) {
             this.reason = reason;
             Components.nonNull(this);

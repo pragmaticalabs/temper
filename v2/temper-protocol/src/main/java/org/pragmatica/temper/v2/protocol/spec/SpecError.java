@@ -18,12 +18,6 @@ public sealed interface SpecError extends Cause {
             Components.nonNull(this);
         }
 
-        public Refused(RefusalReason reason, String message) {
-            this.reason = reason;
-            this.message = message;
-            Components.nonNull(this);
-        }
-
         static final Fn1<Refused, RefusalReason> FACTORY = Causes.forOneValue("Submit refused: %s", Refused::new);
 
         public static Refused refused(RefusalReason reason) {
@@ -32,13 +26,6 @@ public sealed interface SpecError extends Cause {
     }
 
     record Malformed(String field, String reason, String message) implements SpecError {
-        public Malformed(String field, String reason, String message) {
-            this.field = field;
-            this.reason = reason;
-            this.message = message;
-            Components.nonNull(this);
-        }
-
         public Malformed(String field, String reason, String message) {
             this.field = field;
             this.reason = reason;

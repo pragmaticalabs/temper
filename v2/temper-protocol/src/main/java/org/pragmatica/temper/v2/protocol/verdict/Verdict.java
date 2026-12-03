@@ -31,11 +31,6 @@ public sealed interface Verdict {
             Components.nonNull(this);
         }
 
-        public Refused(RefusalReason reason) {
-            this.reason = reason;
-            Components.nonNull(this);
-        }
-
         public static Refused refused(RefusalReason reason) {
             return new Refused(reason);
         }
@@ -74,11 +69,6 @@ public sealed interface Verdict {
             Components.nonNull(this);
         }
 
-        public Lost(LostReason reason) {
-            this.reason = reason;
-            Components.nonNull(this);
-        }
-
         public static Lost lost(LostReason reason) {
             return new Lost(reason);
         }
@@ -90,11 +80,6 @@ public sealed interface Verdict {
     }
 
     record Failed(FailureKind kind) implements Verdict {
-        public Failed(FailureKind kind) {
-            this.kind = kind;
-            Components.nonNull(this);
-        }
-
         public Failed(FailureKind kind) {
             this.kind = kind;
             Components.nonNull(this);
@@ -139,11 +124,6 @@ public sealed interface Verdict {
     /// reader's set whatever the cause); the canonical constructor refuses a cause that still has one, and the JSON read
     /// turns that exception into a typed failure.
     record Running(String hostSilentCause) implements Verdict {
-        public Running(String hostSilentCause) {
-            this.hostSilentCause = hostSilentCause;
-            Components.nonNull(this);
-        }
-
         private static final Pattern LINE_TERMINATORS = Pattern.compile("[\\n\\r\\u0085\\u2028\\u2029]");
         private static final Pattern ONE_LINE = Pattern.compile(".*");
 

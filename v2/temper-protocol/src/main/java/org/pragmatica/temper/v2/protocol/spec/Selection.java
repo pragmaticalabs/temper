@@ -16,12 +16,6 @@ public record Selection(Option<String> surefire, Option<String> failsafe) {
         Components.nonNull(this);
     }
 
-    public Selection(Option<String> surefire, Option<String> failsafe) {
-        this.surefire = surefire;
-        this.failsafe = failsafe;
-        Components.nonNull(this);
-    }
-
     public static Selection selection(List<String> tests, List<String> its) {
         return new Selection(joined(tests), joined(its));
     }

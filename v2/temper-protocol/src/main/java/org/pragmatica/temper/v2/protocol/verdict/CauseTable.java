@@ -27,12 +27,6 @@ public sealed interface CauseTable {
             Components.nonNull(this);
         }
 
-        public Row(int number, Fn2<Option<TicketCause>, TicketRecord, Verdict> match) {
-            this.number = number;
-            this.match = match;
-            Components.nonNull(this);
-        }
-
         public static Row row(int number, Fn2<Option<TicketCause>, TicketRecord, Verdict> match) {
             return new Row(number, match);
         }

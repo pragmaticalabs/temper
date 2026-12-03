@@ -18,11 +18,6 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// The record's typed `mutate` block (§8): one outcome per mutant id, keyed by it (a second row for one id is refused, so a
 /// row cannot be counted twice). It is the only result of a mutate run: there is no status line to parse.
 public record MutateBlock(Map<String, MutantOutcome> rows) {
-    public MutateBlock(Map<String, MutantOutcome> rows) {
-        this.rows = rows;
-        Components.nonNull(this);
-    }
-
     private static final Fn1<Cause, String> DUPLICATE_ROW = Causes.forOneValue("Two rows for mutant id %s");
 
     private static final Fn1<Cause, Spec> NOT_A_MUTATE_SPEC = Causes.forOneValue("Completeness is defined for a mutate spec only: %s");
@@ -95,12 +90,6 @@ public record MutateBlock(Map<String, MutantOutcome> rows) {
             Components.nonNull(this);
         }
 
-        public MutantRow(String id, MutantOutcome outcome) {
-            this.id = id;
-            this.outcome = outcome;
-            Components.nonNull(this);
-        }
-
         public static MutantRow mutantRow(String id, MutantOutcome outcome) {
             return new MutantRow(id, outcome);
         }
@@ -115,23 +104,12 @@ public record MutateBlock(Map<String, MutantOutcome> rows) {
                 Components.nonNull(this);
             }
 
-            public Complete(List<MutantRow> outcomes) {
-                this.outcomes = outcomes;
-                Components.nonNull(this);
-            }
-
             public static Complete complete(List<MutantRow> outcomes) {
                 return new Complete(List.copyOf(outcomes));
             }
         }
 
         record Incomplete(int open, List<MutantRow> outcomes) implements MutateStatus {
-            public Incomplete(int open, List<MutantRow> outcomes) {
-                this.open = open;
-                this.outcomes = outcomes;
-                Components.nonNull(this);
-            }
-
             public Incomplete(int open, List<MutantRow> outcomes) {
                 this.open = open;
                 this.outcomes = outcomes;

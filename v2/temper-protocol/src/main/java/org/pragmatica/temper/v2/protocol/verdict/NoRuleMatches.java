@@ -15,12 +15,6 @@ public record NoRuleMatches(TicketId ticket, String message) implements Cause {
         Components.nonNull(this);
     }
 
-    public NoRuleMatches(TicketId ticket, String message) {
-        this.ticket = ticket;
-        this.message = message;
-        Components.nonNull(this);
-    }
-
     private static final Fn1<NoRuleMatches, TicketId> FACTORY = Causes.forOneValue("No verdict rule matches the record of ticket %s",
                                                                                    NoRuleMatches::new);
 

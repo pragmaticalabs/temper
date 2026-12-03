@@ -13,11 +13,6 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// A ticket id: the key of a record (VR1, IB4), of a mutate row's ticket and of a `ticket:<id>` wait subject. The design
 /// fixes no format (marked guess: 1-64 characters of letters, digits, `.`, `_` and `-`, none of them leading).
 public record TicketId(String value) {
-    public TicketId(String value) {
-        this.value = value;
-        Components.nonNull(this);
-    }
-
     private static final Pattern FORMAT = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
     private static final Fn1<Cause, String> NOT_A_TICKET_ID = Causes.forOneValue("Not a ticket id: %s");
 

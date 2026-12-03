@@ -13,12 +13,6 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// (#69): never half a line, so a reader never sees a torn stack frame. A first line that alone exceeds 4 KiB is cut at the
 /// largest code-point boundary that fits (marked guess: the design names no rule for it).
 public record Summary(List<String> failures, String firstError) {
-    public Summary(List<String> failures, String firstError) {
-        this.failures = failures;
-        this.firstError = firstError;
-        Components.nonNull(this);
-    }
-
     public static final int MAX_FAILURES = 50;
     public static final int MAX_ERROR_BYTES = 4096;
 

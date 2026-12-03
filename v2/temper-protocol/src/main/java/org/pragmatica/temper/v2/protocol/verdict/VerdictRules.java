@@ -29,12 +29,6 @@ public sealed interface VerdictRules {
             Components.nonNull(this);
         }
 
-        public Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
-            this.number = number;
-            this.match = match;
-            Components.nonNull(this);
-        }
-
         public static Rule rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
             return new Rule(number, match);
         }
@@ -42,12 +36,6 @@ public sealed interface VerdictRules {
 
     /// The rule that fired and what it said.
     record Match(int rule, Verdict verdict) {
-        public Match(int rule, Verdict verdict) {
-            this.rule = rule;
-            this.verdict = verdict;
-            Components.nonNull(this);
-        }
-
         public Match(int rule, Verdict verdict) {
             this.rule = rule;
             this.verdict = verdict;
