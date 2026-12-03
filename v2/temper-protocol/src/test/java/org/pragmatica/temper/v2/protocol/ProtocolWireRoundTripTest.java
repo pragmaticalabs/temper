@@ -173,6 +173,8 @@ class ProtocolWireRoundTripTest {
     @Test
     void everyWireTypeOfThePackage_hasASample() {
         var samples = samples();
+        // control: the enumeration found the package (an empty list would pass the check below for nothing)
+        assertThat(ProtocolTypes.all()).contains(Spec.class, TicketRecord.class, Exit.Oom.class, WaitResult.class, PollBody.Sealed.class, Verdict.Passed.class);
         var missing = new TreeSet<String>();
         for (var type : ProtocolTypes.all()) {
             if (isWireValue(type) && !samples.containsKey(type)) {
