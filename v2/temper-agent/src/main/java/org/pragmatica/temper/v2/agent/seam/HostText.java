@@ -240,9 +240,7 @@ public sealed interface HostText {
     /// A decimal number of either sign, for the output of a command whose property is signed (`OOMScoreAdjust` is -950): not a
     /// figure of a host file, so the byte-count rule of `number` does not apply to it.
     static Result<Long> signed(String what, String text) {
-        return Number.parseLong(text.trim())
-                     .mapError(cause -> HostError.Malformed.malformed(what,
-                                                                      cause.message()));
+        return Number.parseLong(text.trim()).mapError(cause -> HostError.Malformed.malformed(what, cause.message()));
     }
 
     private static Result<Long> nonNegative(String what, long value) {
