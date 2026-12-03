@@ -272,6 +272,64 @@ class V1ClosedReaderTest {
         assertThat(gate(r.stdout().lines().toList())).containsExactly("lock closed", "drain.queue empty", "unreadable " + J + "/u1/marker");
     }
 
+    /// M-1, the same class by an input that needs no capability: a path whose stat fails with ELOOP (a symlink to itself) cannot be seen, and
+    /// "cannot see" is `unreadable`, never absent and never "not a directory". One arm per three-way site.
+    @Test
+    void drain_lock_aMarkerFileThatCannotBeStatedReadsUnreadable_neverAbsent() throws Exception {
+        sh("rm $Q/CLOSED-V2; ln -s CLOSED-V2 $Q/CLOSED-V2");
+
+        assertThat(drain()).containsExactly("unreadable " + Q + "/CLOSED-V2", "drain.queue empty", "drain.units empty");
+    }
+
+    @Test
+    void drain_lock_aQueueDirectoryThatCannotBeStatedReadsUnreadable_neverAbsent() throws Exception {
+        sh("rm -rf $Q/running; ln -s running $Q/running");
+
+        assertThat(drain()).containsExactly("unreadable " + Q + "/running", "unreadable " + Q + "/running", "drain.units empty");
+    }
+
+    @Test
+    void drain_units_anEntryThatCannotBeStatedReadsUnreadable_neverSkipped() throws Exception {
+        sh("ln -s loop $J/loop");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "unreadable " + J + "/loop");
+    }
+
+    @Test
+    void drain_units_aMarkerThatCannotBeStatedReadsUnreadable_neverNoMarker() throws Exception {
+        sh("mkdir $J/u2; ln -s marker $J/u2/marker");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "unreadable " + J + "/u2/marker");
+    }
+
+    @Test
+    void drain_units_anRcThatCannotBeStatedReadsUnreadable_neverNoRc() throws Exception {
+        sh("mkdir $J/u3; touch $J/u3/marker; ln -s rc $J/u3/rc");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "unreadable " + J + "/u3/rc");
+    }
+
+    @Test
+    void closed_standing_aStandingFileThatCannotBeStatedReadsUnreadable_neverNoneKept() throws Exception {
+        sh("ln -s standing /etc/temper/standing");
+
+        assertThat(closed()).containsExactly("marker closed", "unreadable /etc/temper/standing", "identity closed");
+    }
+
+    @Test
+    void census_aUserRuntimeDirThatCannotBeStatedReadsUnreadable_neverNoUserManager() throws Exception {
+        sh("mkdir -p /run/user; ln -s $U /run/user/$U");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "drain.units empty", "unreadable /run/user/" + uid);
+    }
+
+    @Test
+    void census_aDockerSocketPathThatIsNotASocketReadsUnreadable_neverNoDaemon() throws Exception {
+        sh("touch /var/run/docker.sock");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "drain.units empty", "unreadable /var/run/docker.sock");
+    }
+
     /// JobGc.java:41-45: a unit directory is open only with a `marker` and no `rc`; one with neither (just created) is not.
     @Test
     void drain_units_aUnitDirectoryWithNeitherMarkerNorRcIsNotOpen() throws Exception {
