@@ -44,7 +44,7 @@ class PinnedFormulaTest {
     void mlockedFilePagesStayPinned() {
         // `file` counts mlocked file pages (200) and shmem (100); active_file + inactive_file do not: the file LRUs hold 500.
         var stat = new TreeMap<>(FakeHost.stat(300, 200, 0, 0, 0));
-        stat.put("file", 700L);
+        stat.put("file", 800L);
         stat.put("shmem", 100L);
         stat.put("unevictable", 200L);
 

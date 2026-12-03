@@ -14,14 +14,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// The grep gate of C-S2-HOSTREAD (M2 and H1) over the agent module's own sources: no file-existence probe in main code (a
 /// probe answers `false` for "cannot see", which then reads as "absent"; `HostFiles` is the one three-way read), and no
-/// `/proc` or `/sys` literal outside the `HostPath` table, in main or test code.
+/// `/proc` or `/sys` literal outside the `HostPath` table, in main or test code. Item 8 (L8) is decided here, not built: WP1
+/// has no consumer of time, so it carries no clock seam (nothing speculative); a clock read in main code fails this gate
+/// until the first work package that needs time adds the seam (a `HostClock`, the one place allowed to read the system clock).
 class HostReadGateTest {
     private static final Pattern PROBE = Pattern.compile("\\bFiles\\s*\\.\\s*(exists|notExists|isReadable|isRegularFile|isDirectory|isSymbolicLink)\\b"
                                                          + "|\\bimport\\s+static\\s+java\\.nio\\.file\\.Files\\b"
                                                          + "|\\.(canRead|exists|isFile|isDirectory)\\s*\\(\\s*\\)");
     private static final Pattern HOST_LITERAL = Pattern.compile("\"/(proc|sys)[/\"]");
+    private static final Pattern CLOCK = Pattern.compile("\\bSystem\\s*\\.\\s*(currentTimeMillis|nanoTime)\\b"
+                                                         + "|\\b(Instant|LocalDateTime|LocalDate|LocalTime|ZonedDateTime|OffsetDateTime|UtcInstant)\\s*\\.\\s*now\\b"
+                                                         + "|\\bClock\\s*\\.\\s*(system|tick)\\w*\\b"
+                                                         + "|\\bnew\\s+Date\\s*\\(\\s*\\)");
     private static final Path MAIN = Path.of("src/main/java");
     private static final Path TEST = Path.of("src/test/java");
+    private static final List<String> CLOCK_HOMES = List.of("HostClock.java");
     private static final List<String> LITERAL_HOMES = List.of("HostPath.java", "HostReadGateTest.java", "HostPathTableTest.java");
 
     private static List<Path> sources(Path dir) throws IOException {
@@ -68,6 +75,23 @@ class HostReadGateTest {
         assertThat(HOST_LITERAL.matcher(".file(\"/proc/meminfo\", text)").find()).isTrue();
         assertThat(HOST_LITERAL.matcher("ROOT = \"/sys/fs/cgroup/\"").find()).isTrue();
         assertThat(HOST_LITERAL.matcher("\"/work\"").find()).isFalse();
+    }
+
+    @Test
+    void theClockPatternMatchesAClockReadAndNothingElse() {
+        assertThat(CLOCK.matcher("var at = System.currentTimeMillis();").find()).isTrue();
+        assertThat(CLOCK.matcher("long t = System . nanoTime();").find()).isTrue();
+        assertThat(CLOCK.matcher("return Instant.now();").find()).isTrue();
+        assertThat(CLOCK.matcher("UtcInstant.now()").find()).isTrue();
+        assertThat(CLOCK.matcher("Clock.systemUTC()").find()).isTrue();
+        assertThat(CLOCK.matcher("new Date()").find()).isTrue();
+        assertThat(CLOCK.matcher("Instant.parse(text)").find()).isFalse();
+        assertThat(CLOCK.matcher("var nowhere = 1; known(now)").find()).isFalse();
+    }
+
+    @Test
+    void noClockReadInAgentMainCodeOutsideTheClockSeam() throws IOException {
+        assertThat(hits(CLOCK, sources(MAIN), CLOCK_HOMES)).isEmpty();
     }
 
     @Test

@@ -6,10 +6,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
+import org.pragmatica.temper.v2.agent.guard.ArcGuard;
 import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// AD2 (D749-752): zfs_arc_max 0 or above arc_cap sets the alarm arc-uncapped and the flag H=0 (`headroomZero`). Runs as a
 /// unit test over fake files. It checks those two flags only; that H=0 refuses every offer is WP5's, where the
@@ -45,6 +47,34 @@ class ArcUncappedAlarmFlagTest {
 
         assertThat(reading.alarms()).isEmpty();
         assertThat(reading.headroomZero()).isFalse();
+    }
+
+    @Test
+    void aParameterOfOneByteIsACapAndQuiet(@TempDir Path root) {
+        var reading = readWithParam(root, "1");
+
+        assertThat(reading.alarms()).isEmpty();
+        assertThat(reading.headroomZero()).isFalse();
+    }
+
+    @Test
+    void aNegativeParameterRefusesTheReadInsteadOfPassingAsCapped(@TempDir Path root) {
+        var host = GuardFixture.zfs(GuardFixture.host(root, 20_000, 3000), "-1", 4_096_000);
+
+        assertThat(GuardFixture.read(host, GuardFixture.terms(RESERVE, Option.some(0L)), GuardFixture.PLENTY).isFailure()).isTrue();
+    }
+
+    @Test
+    void aNegativeArcSizeRefusesTheRead(@TempDir Path root) {
+        var host = GuardFixture.zfs(GuardFixture.host(root, 20_000, 3000), String.valueOf(GuardFixture.ARC_CAP), -1);
+
+        assertThat(GuardFixture.read(host, GuardFixture.terms(RESERVE, Option.some(0L)), GuardFixture.PLENTY).isFailure()).isTrue();
+    }
+
+    @Test
+    void aNegativeReadingIsRefusedAtTheConstructorToo() {
+        assertThatThrownBy(() -> new ArcGuard.ArcReading(-1, 0)).hasMessageContaining("parameter");
+        assertThatThrownBy(() -> new ArcGuard.ArcReading(0, -1)).hasMessageContaining("size");
     }
 
     @Test
