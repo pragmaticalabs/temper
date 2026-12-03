@@ -10,6 +10,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.pragmatica.temper.v2.agent.seam.Grammar;
 import org.pragmatica.temper.v2.agent.seam.Grammar.Field;
 import org.pragmatica.temper.v2.agent.seam.Grammar.Form;
@@ -226,6 +227,34 @@ class HostFormsTest {
 
         assertThat(table.word("name").unwrap()).isEqualTo("alpha");
         assertThat(table.word("beta").isFailure()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Foo 1\n", "Foo: 12 kB\n", "populated 1\n", "0::/x\n", "1\n", "a:b\n"})
+    void anEntryThatIsNotReadAsTextRefusesAnyLineOfText(String text) {
+        assertThat(HostText.table(Grammar.NO_TEXT, text).isFailure()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\n", "\n\n"})
+    void aRecordOfOneFieldStillNeedsExactlyOneRecord(String text) {
+        var grammar = Grammar.grammar("one", Form.records(";", List.of(Field.ANY_WORD)));
+
+        assertThat(HostText.table(grammar, text).isFailure()).isTrue();
+        assertThat(HostText.table(grammar, "alpha\n").isSuccess()).isTrue();
+    }
+
+    @Test
+    void theTableOfARecordHoldsOnlyItsNamedFields() {
+        var group = HostText.table(Grammar.GROUP_ROW, Row.GROUP.row).unwrap();
+        var passwd = HostText.table(Grammar.PASSWD_ROW, Row.PASSWD.row).unwrap();
+
+        assertThat(group.figures()).containsOnlyKeys("gid");
+        assertThat(group.names()).containsOnlyKeys("members");
+        assertThat(group.words()).isEmpty();
+        assertThat(passwd.figures()).containsOnlyKeys("gid");
+        assertThat(passwd.names()).isEmpty();
+        assertThat(passwd.words()).isEmpty();
     }
 
     @Test
