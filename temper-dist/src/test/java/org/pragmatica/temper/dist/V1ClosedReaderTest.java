@@ -236,6 +236,25 @@ class V1ClosedReaderTest {
         assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "unreadable " + J);
     }
 
+    /// A walk error is never a shorter listing: `find` cannot open the jobs directory (root-owned, mode 000, the reader's root without
+    /// the two DAC capabilities), so the units are not named empty. The home is opened to other: without the capabilities root is "other" there.
+    @Test
+    void drain_units_aJobsDirectoryTheWalkCannotOpenReadsUnreadable_neverEmpty() throws Exception {
+        sh("chmod 755 " + HOME + " " + HOME + "/.temper; chown root:root $J; chmod 000 $J");
+        var r = box.sh("setpriv --bounding-set=-dac_override,-dac_read_search " + READER + " drain");
+
+        assertThat(r.rc()).as(r.stderr()).isZero();
+        assertThat(gate(r.stdout().lines().toList())).containsExactly("lock closed", "drain.queue empty", "unreadable " + J);
+    }
+
+    /// JobGc.java:41-45: a unit directory is open only with a `marker` and no `rc`; one with neither (just created) is not.
+    @Test
+    void drain_units_aUnitDirectoryWithNeitherMarkerNorRcIsNotOpen() throws Exception {
+        sh("mkdir $J/bare");
+
+        assertThat(drain()).isEqualTo(DRAIN_CLOSED);
+    }
+
     // ---- closed mode: marker, identity -----------------------------------------------------------------------------------------
 
     @Test
