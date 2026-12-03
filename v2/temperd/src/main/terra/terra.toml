@@ -1,0 +1,25 @@
+# The four named API keys of design 11.1; secrets come from the environment (TERRA_API_KEYS__<NAME>__KEY), the values here are
+# placeholders the launcher accepts at --check. authorization_role is Terra's management role, not the controller's role.
+[http]
+port = 8080
+security_mode = "api-key"
+
+[api_keys.agent]
+key = "replace-through-environment-agent"
+roles = ["agent"]
+authorization_role = "VIEWER"
+
+[api_keys.tunnel]
+key = "replace-through-environment-tunnel"
+roles = ["tunnel"]
+authorization_role = "VIEWER"
+
+[api_keys.submit]
+key = "replace-through-environment-submit"
+roles = ["submit"]
+authorization_role = "VIEWER"
+
+[api_keys.admin]
+key = "replace-through-environment-admin"
+roles = ["admin"]
+authorization_role = "ADMIN"
