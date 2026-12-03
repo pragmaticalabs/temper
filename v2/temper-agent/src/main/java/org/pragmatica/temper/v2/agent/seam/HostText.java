@@ -94,7 +94,8 @@ public sealed interface HostText {
                        .map(readings -> assembled(grammar, readings));
     }
 
-    /// The one line of a text that is a line and no more: a text that ends inside it, holds none, or holds a second is unreadable.
+    /// The one line of a text that is a line and no more: a text that ends inside it, holds none (a blank line is none), or holds a
+    /// second is unreadable.
     private static Result<String> theOnlyLine(Grammar grammar, String text) {
         return complete(grammar.what(),
                         text).map(whole -> whole.lines()
@@ -103,7 +104,8 @@ public sealed interface HostText {
     }
 
     private static Result<String> exactlyOne(Grammar grammar, List<String> lines) {
-        return lines.size() == 1
+        return lines.size() == 1 && !lines.getFirst()
+                                          .isBlank()
                ? success(lines.getFirst())
                : HostError.Malformed.malformed(grammar.what(),
                                                "not exactly one line: " + lines.size() + " lines")
