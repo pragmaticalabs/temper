@@ -11,6 +11,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.pragmatica.temper.v2.agent.seam.Grammar;
+import org.pragmatica.temper.v2.agent.seam.Grammar.Field;
 import org.pragmatica.temper.v2.agent.seam.Grammar.Form;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
@@ -216,6 +217,15 @@ class HostFormsTest {
         assertThat(group.plain("passwd").isFailure()).isTrue();
         assertThat(passwd.word("home").isFailure()).isTrue();
         assertThat(passwd.plain("uid").isFailure()).isTrue();
+    }
+
+    @Test
+    void aNamedWordFieldIsKeptAndTheRestAreNot() {
+        var grammar = Grammar.grammar("pair", Form.records(";", List.of(Field.field("name", Field.Kind.WORD), Field.ANY_WORD)));
+        var table = HostText.table(grammar, "alpha;beta\n").unwrap();
+
+        assertThat(table.word("name").unwrap()).isEqualTo("alpha");
+        assertThat(table.word("beta").isFailure()).isTrue();
     }
 
     @Test

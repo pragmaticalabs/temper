@@ -152,30 +152,10 @@ public record Grammar(String what,
             return new Field(name, kind);
         }
 
-        /// A word that is kept under `name`.
-        public static Field word(String name) {
-            return field(name, Kind.WORD);
-        }
-
         /// A word whose value is never read.
-        public static Field word() {
-            return word("");
-        }
-
-        /// A number that is kept under `name`.
-        public static Field number(String name) {
-            return field(name, Kind.NUMBER);
-        }
-
-        /// A number whose value is never read.
-        public static Field number() {
-            return number("");
-        }
-
-        /// A comma list that is kept under `name`.
-        public static Field list(String name) {
-            return field(name, Kind.LIST);
-        }
+        public static final Field ANY_WORD = field("", Kind.WORD);
+        /// A number that is checked and whose value is never read.
+        public static final Field ANY_NUMBER = field("", Kind.NUMBER);
     }
 
     public Grammar(String what,
@@ -204,14 +184,9 @@ public record Grammar(String what,
         return new Grammar(what, suffix, header, keys, generic, required, Form.LINES);
     }
 
-    /// A file of one line of text: `lead` and an absolute path; its one key is `what`.
-    public static Grammar text(String what, String lead) {
-        return new Grammar(what, "", List.of(), Map.of(), List.of(), List.of(), Form.text(lead));
-    }
-
-    /// The output of a command that is one record of `fields`, split at `separator`.
-    public static Grammar records(String what, String separator, List<Field> fields) {
-        return new Grammar(what, "", List.of(), Map.of(), List.of(), List.of(), Form.records(separator, fields));
+    /// A file or a command's output that is not lines of figures: one line of text or one record, by its `form`.
+    public static Grammar grammar(String what, Form form) {
+        return new Grammar(what, "", List.of(), Map.of(), List.of(), List.of(), form);
     }
 
     /// The shape the grammar declares for the key, if it names it.
@@ -344,23 +319,26 @@ public record Grammar(String what,
 
     /// `/proc/<pid>/cgroup` of a host that is cgroup v2 only: the one line `0::<path>`, the path absolute. The kernel writes one row
     /// per hierarchy, so a hybrid or v1 host (more than one line) is unreadable, never read as its first or last row.
-    public static final Grammar PROC_CGROUP = text("cgroup", "0::");
+    public static final Grammar PROC_CGROUP = grammar("cgroup", Form.text("0::"));
 
     /// `getent group <gid>`: `name:passwd:gid:members`, `members` a comma list that is empty for a group with no member. One row.
-    public static final Grammar GROUP_ROW = records("getent group",
-                                                    ":",
-                                                    List.of(Field.word(), Field.word(), Field.number("gid"), Field.list("members")));
+    public static final Grammar GROUP_ROW = grammar("getent group",
+                                                    Form.records(":",
+                                                                 List.of(Field.ANY_WORD,
+                                                                         Field.ANY_WORD,
+                                                                         Field.field("gid", Field.Kind.NUMBER),
+                                                                         Field.field("members", Field.Kind.LIST))));
 
     /// `getent passwd <name>`: `name:passwd:uid:gid:gecos:home:shell`; the numbers are checked and `gid` is read. One row.
-    public static final Grammar PASSWD_ROW = records("getent passwd",
-                                                     ":",
-                                                     List.of(Field.word(),
-                                                             Field.word(),
-                                                             Field.number(),
-                                                             Field.number("gid"),
-                                                             Field.word(),
-                                                             Field.word(),
-                                                             Field.word()));
+    public static final Grammar PASSWD_ROW = grammar("getent passwd",
+                                                     Form.records(":",
+                                                                  List.of(Field.ANY_WORD,
+                                                                          Field.ANY_WORD,
+                                                                          Field.ANY_NUMBER,
+                                                                          Field.field("gid", Field.Kind.NUMBER),
+                                                                          Field.ANY_WORD,
+                                                                          Field.ANY_WORD,
+                                                                          Field.ANY_WORD)));
 
     /// The grammar of an entry that is not read as text (a directory the agent lists, a program it runs): it names no key and has
     /// no generic form, so any line of text read against it is malformed.
