@@ -54,6 +54,8 @@ class MemtotalDropRefusedTest {
 
         assertThat(Commands.run("derive q", terms, meminfo).stdout()).isEqualTo("46472888320\n");
         assertThat(Commands.run("derive bmax", terms, meminfo).stdout()).isEqualTo("50331648000\n");
+        assertThat(Commands.run("derive h_nominal", terms, meminfo).stdout()).isEqualTo("44862263239\n");
+        assertThat(Commands.run("derive headroom_base", terms, meminfo).stdout()).isEqualTo("64894271488\n");
     }
 
     @Test

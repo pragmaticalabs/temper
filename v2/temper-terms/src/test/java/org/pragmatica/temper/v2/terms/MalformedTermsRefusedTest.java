@@ -56,6 +56,8 @@ class MalformedTermsRefusedTest {
 
     static Stream<Case> schemaCases() {
         var cases = new ArrayList<Case>();
+        cases.add(new Case("empty file (valid toml, no keys)", ""));
+        cases.add(new Case("truncated after a table header", Fixtures.CONTROLLER.substring(0, Fixtures.CONTROLLER.indexOf("[terms.C]") + 9)));
         cases.add(ctl("schema 2", t -> Fixtures.replace(t, "schema = 1", "schema = 2")));
         cases.add(ctl("schema 0", t -> Fixtures.replace(t, "schema = 1", "schema = 0")));
         cases.add(ctl("schema string", t -> Fixtures.replace(t, "schema = 1", "schema = \"1\"")));
@@ -137,11 +139,10 @@ class MalformedTermsRefusedTest {
 
     static Stream<Case> parseCases() {
         return Stream.of(new Case("not toml", "this is not toml at all\n"),
-                         new Case("empty file", ""),
                          new Case("unterminated string", "schema = 1\nhost = \"cloudbb-10\n"),
                          new Case("duplicate key", Fixtures.CONTROLLER.replace("schema = 1\n", "schema = 1\nschema = 1\n")),
                          new Case("duplicate table", Fixtures.CONTROLLER + "\n[drift]\nmin_free_kbytes = 1\n"),
-                         new Case("truncated mid-table", Fixtures.CONTROLLER.substring(0, Fixtures.CONTROLLER.indexOf("[terms.C]") + 9)),
+                         new Case("truncated mid-string", Fixtures.CONTROLLER.substring(0, Fixtures.CONTROLLER.indexOf("D585 guess") + 4)),
                          new Case("json", "{\"schema\": 1}\n"));
     }
 
