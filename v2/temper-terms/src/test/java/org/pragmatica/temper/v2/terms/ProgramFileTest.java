@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// interpreter argument; no env, no PATH lookup), executable, stdlib only, and a python3 that has tomllib (3.11+) on the
 /// host that builds it [r2: python3 >= 3.11 on the hosts is unverified, so the first build shows it].
 class ProgramFileTest {
-    private static final List<String> ALLOWED_IMPORTS = List.of("os", "re", "sys", "tomllib");
+    private static final List<String> ALLOWED_IMPORTS = List.of("decimal", "os", "re", "sys", "tomllib");
 
     @Test
     void shebang_isTheFrozenInterpreterLineWithIsolatedMode() throws IOException {
