@@ -58,9 +58,11 @@ class DriftGrammarTest {
 
         /// A line that fits no form of the file, in the file's own spelling.
         String foreign() {
-            return isStatus() || this == EVENTS
+            return isStatus()
                    ? "Foo 12"
-                   : "Foo 12 bar";
+                   : this == EVENTS
+                     ? "Foo 1 2"
+                     : "Foo 12 bar";
         }
     }
 
@@ -73,6 +75,14 @@ class DriftGrammarTest {
 
         fixture.host.file(source.path, text(lines));
         return fixture.read().isSuccess();
+    }
+
+    /// The line with its first figure (the column after the key, or the only column of a bare figure) replaced by text.
+    private static String withFigureReplaced(String line) {
+        var columns = line.trim().split("\\s+");
+
+        columns[columns.length == 1 ? 0 : 1] = "lots";
+        return String.join(" ", columns);
     }
 
     /// The line less its last column; a line of one column is left empty.
@@ -190,7 +200,7 @@ class DriftGrammarTest {
         for (var index : source.required) {
             var lines = copy(source.lines);
 
-            lines.set(index, lines.get(index).trim().replaceAll("\\S+$", "lots"));
+            lines.set(index, withFigureReplaced(lines.get(index)));
             if (reads(dir, source, lines)) {
                 problems.add(source + " read with `lots` on line " + index);
             }
