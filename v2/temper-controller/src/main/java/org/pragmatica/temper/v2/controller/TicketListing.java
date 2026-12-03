@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
+
 /// A1 (L6), the `since=` read of `GET /api/v1/tickets`: every ticket submitted at or after `since`, in every state, sealed and
 /// ingested tickets included, oldest first. The state is never a filter here: a list that showed only live tickets would hide
 /// exactly the tickets whose verdict and cause a reader asks for.
@@ -12,10 +13,9 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// row carries no other instant). The lane, host and state filters of the route are the Tickets slice's query.
 public sealed interface TicketListing {
     Comparator<Ticket> ORDER = Comparator.comparing((Ticket ticket) -> ticket.submission()
-                                                                              .submittedAt()
-                                                                              .value())
-                                         .thenComparing(ticket -> ticket.id()
-                                                                        .text());
+                                                                             .submittedAt()
+                                                                             .value()).thenComparing(ticket -> ticket.id()
+                                                                                                                     .text());
 
     static List<Ticket> since(List<Ticket> rows, UtcInstant since) {
         return rows.stream()
