@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.guard.GuardReading;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -82,8 +83,8 @@ class ArcUncappedRefusesAllTest {
     @Test
     void aZfsHostWhoseArcstatsHasNoSizeRefusesTheRead(@TempDir Path root) {
         var host = GuardFixture.host(root, 20_000, 3000)
-                               .file("/sys/module/zfs/parameters/zfs_arc_max", GuardFixture.ARC_CAP + "\n")
-                               .file("/sys/module/zfs/kstat/arcstats", "name type data\nhits 4 1000\n");
+                               .file(HostPath.ARC_MAX.path(), GuardFixture.ARC_CAP + "\n")
+                               .file(HostPath.ARCSTATS.path(), "name type data\nhits 4 1000\n");
 
         assertThat(GuardFixture.read(host, GuardFixture.terms(RESERVE, Option.some(0L)), GuardFixture.PLENTY).isFailure()).isTrue();
     }

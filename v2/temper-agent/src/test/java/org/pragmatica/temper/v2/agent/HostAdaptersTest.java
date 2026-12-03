@@ -6,6 +6,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -13,17 +14,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 class HostAdaptersTest {
     @Test
     void aFileUnderTheRootIsRead(@TempDir Path root) {
-        var host = FakeHost.under(root).file("/proc/meminfo", "MemTotal: 1 kB\n");
+        var host = FakeHost.under(root).file(HostPath.MEMINFO.path(), "MemTotal: 1 kB\n");
 
-        assertThat(host.files().read("/proc/meminfo").unwrap()).isEqualTo("MemTotal: 1 kB\n");
+        assertThat(host.files().read(HostPath.MEMINFO.path()).unwrap()).isEqualTo("MemTotal: 1 kB\n");
     }
 
     @Test
     void aFileThatIsNotThereIsNoneForFindAndAFailureForRead(@TempDir Path root) {
         var files = FakeHost.under(root).files();
 
-        assertThat(files.find("/proc/meminfo").unwrap().isEmpty()).isTrue();
-        assertThat(files.read("/proc/meminfo").isFailure()).isTrue();
+        assertThat(files.find(HostPath.MEMINFO.path()).unwrap().isEmpty()).isTrue();
+        assertThat(files.read(HostPath.MEMINFO.path()).isFailure()).isTrue();
     }
 
     @Test
@@ -33,9 +34,9 @@ class HostAdaptersTest {
 
     @Test
     void aDirectoryIsNotReadAsAFile(@TempDir Path root) {
-        var host = FakeHost.under(root).file("/sys/dir/x", "1");
+        var host = FakeHost.under(root).file(HostPath.CGROUP_MEMORY_STAT.in("dir/memory.stat"), "1");
 
-        assertThat(host.files().find("/sys/dir").isFailure()).isTrue();
+        assertThat(host.files().find(HostPath.CGROUP_MEMORY_STAT.in("dir")).isFailure()).isTrue();
     }
 
     @Test

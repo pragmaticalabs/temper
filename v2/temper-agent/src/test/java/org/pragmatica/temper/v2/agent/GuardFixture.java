@@ -8,6 +8,7 @@ import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.guard.GuardTerms;
 import org.pragmatica.temper.v2.agent.guard.Guards;
 import org.pragmatica.temper.v2.agent.seam.DiskProbe;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 /// Fake meminfo, root memory.stat and ARC files for the guard tests. All sizes in kB unless the name says bytes.
 final class GuardFixture {
@@ -22,10 +23,10 @@ final class GuardFixture {
     /// (anon 30000 + file 20000 + kernel 5000 + sock 1000) and 1000 kB of charged reclaimable slab.
     static FakeHost host(Path root, long memFreeKb, long kReclaimableKb) {
         return FakeHost.under(root)
-                       .file("/proc/meminfo",
+                       .file(HostPath.MEMINFO.path(),
                              "MemTotal:       100000 kB\nMemFree:        " + memFreeKb + " kB\nMemAvailable:   1 kB\nKReclaimable:   "
                              + kReclaimableKb + " kB\nHugePages_Total:       0\n")
-                       .file("/sys/fs/cgroup/memory.stat",
+                       .file(HostPath.ROOT_MEMORY_STAT.path(),
                              "anon 30720000\nfile 20480000\nkernel 5120000\nsock 1024000\nslab_reclaimable 1024000\nshmem 77\n");
     }
 
@@ -35,8 +36,8 @@ final class GuardFixture {
     }
 
     static FakeHost zfs(FakeHost host, String param, long sizeBytes) {
-        return host.file("/sys/module/zfs/parameters/zfs_arc_max", param + "\n")
-                   .file("/sys/module/zfs/kstat/arcstats",
+        return host.file(HostPath.ARC_MAX.path(), param + "\n")
+                   .file(HostPath.ARCSTATS.path(),
                          "13 1 0x01 123 33456 1234 5678\nname                            type data\nhits                            4    1000\n"
                          + "size                            4    " + sizeBytes + "\nc_max                           4    9\n");
     }

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.memory.Headroom;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -75,14 +76,14 @@ class HeadroomUnitTest {
 
     @Test
     void qIsTheMemoryMaxOfTheQueueSlice(@TempDir Path root) {
-        var host = FakeHost.under(root).file("/sys/fs/cgroup/temper.slice/memory.max", "13958643712\n");
+        var host = FakeHost.under(root).file(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE), "13958643712\n");
 
         assertThat(Cgroups.cgroups(host.files()).memoryMax(QUEUE).unwrap()).isEqualTo(13_958_643_712L);
     }
 
     @Test
     void anUnlimitedMemoryMaxIsRefusedBecauseThereIsNoQ(@TempDir Path root) {
-        var host = FakeHost.under(root).file("/sys/fs/cgroup/temper.slice/memory.max", "max\n");
+        var host = FakeHost.under(root).file(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE), "max\n");
 
         assertThat(Cgroups.cgroups(host.files()).memoryMax(QUEUE).isFailure()).isTrue();
     }

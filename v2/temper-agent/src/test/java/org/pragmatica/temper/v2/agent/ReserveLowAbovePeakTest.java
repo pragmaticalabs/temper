@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.guard.GuardReading;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -104,7 +105,7 @@ class ReserveLowAbovePeakTest {
 
     @Test
     void aMeminfoWithoutMemFreeRefusesTheRead(@TempDir Path root) {
-        var host = GuardFixture.host(root, 20_000, 3000).file("/proc/meminfo", "MemTotal: 100000 kB\nKReclaimable: 3000 kB\n");
+        var host = GuardFixture.host(root, 20_000, 3000).file(HostPath.MEMINFO.path(), "MemTotal: 100000 kB\nKReclaimable: 3000 kB\n");
 
         assertThat(GuardFixture.read(host, GuardFixture.terms(RESERVE, Option.some(0L)), GuardFixture.PLENTY).isFailure()).isTrue();
     }
@@ -112,7 +113,7 @@ class ReserveLowAbovePeakTest {
     @Test
     void aRootStatWithoutSockRefusesTheRead(@TempDir Path root) {
         var host = GuardFixture.host(root, 20_000, 3000)
-                               .file("/sys/fs/cgroup/memory.stat", "anon 1\nfile 2\nkernel 3\nslab_reclaimable 4\n");
+                               .file(HostPath.ROOT_MEMORY_STAT.path(), "anon 1\nfile 2\nkernel 3\nslab_reclaimable 4\n");
 
         assertThat(GuardFixture.read(host, GuardFixture.terms(RESERVE, Option.some(0L)), GuardFixture.PLENTY).isFailure()).isTrue();
     }

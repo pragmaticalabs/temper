@@ -8,6 +8,7 @@ import java.util.TreeMap;
 
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 /// A fake host: files under a temp root, written at the paths the kernel uses.
 final class FakeHost {
@@ -36,10 +37,10 @@ final class FakeHost {
         }
     }
 
-    /// A cgroup under `/sys/fs/cgroup/<name>` with `memory.current` and a `memory.stat` of the given pairs.
+    /// A cgroup, by its name under the cgroup root, with `memory.current` and a `memory.stat` of the given pairs.
     FakeHost cgroup(String name, long current, Map<String, Long> stat) {
-        file("/sys/fs/cgroup/" + name + "/memory.current", current + "\n");
-        return file("/sys/fs/cgroup/" + name + "/memory.stat", statText(stat));
+        file(HostPath.CGROUP_MEMORY_CURRENT.in(name), current + "\n");
+        return file(HostPath.CGROUP_MEMORY_STAT.in(name), statText(stat));
     }
 
     static String statText(Map<String, Long> stat) {
