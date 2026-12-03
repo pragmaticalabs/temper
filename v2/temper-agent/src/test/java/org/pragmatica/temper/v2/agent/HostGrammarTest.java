@@ -472,4 +472,21 @@ class HostGrammarTest {
 
         assertThat(HostText.table(grammar, "Need: 5\n").isFailure()).isTrue();
     }
+
+    @Test
+    void aKeyedGrammarThatNamesAKeyLikeItsOwnWhatDoesNotApplyThatShapeToUnlistedKeys() {
+        var grammar = Grammar.grammar("t", ":", List.of(), Map.of("t", Grammar.Shape.COUNT), List.of(Grammar.Shape.COUNT), List.of());
+        var table = HostText.table(grammar, "Foo: lots\nt: 4\n").unwrap();
+
+        assertThat(table.figures()).containsOnlyKeys("t");
+    }
+
+    @ParameterizedTest
+    @EnumSource(Host.class)
+    void aGrammarOfABareFigureHasNoGenericFormBecauseNoLineOfItEverReachesOne(Host host) {
+        var grammar = grammarOf(host);
+        var bare = grammar.keys().values().stream().anyMatch(shape -> !shape.keyed());
+
+        assertThat(grammar.generic().isEmpty()).as(host + " generic form empty iff it holds a bare figure").isEqualTo(bare);
+    }
 }
