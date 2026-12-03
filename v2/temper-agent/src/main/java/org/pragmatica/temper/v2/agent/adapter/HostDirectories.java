@@ -96,7 +96,7 @@ public sealed interface HostDirectories {
     }
 
     /// The attributes were read three-way above, so this is not an existence probe: a directory that could not be seen never
-    /// reaches here. The method reference is the read of the kind, not a `Files.isDirectory` call.
+    /// reaches here. The method reference is the read of the kind, not a probe of the path.
     private static Option<String> directoryName(BasicFileAttributes attributes, String name) {
         return option(attributes).filter(BasicFileAttributes::isDirectory)
                      .map(_ -> name);
