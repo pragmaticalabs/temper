@@ -18,12 +18,12 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 /// The `tickets.state_detail` document: the fields of the variant named by `tickets.state` (MARKED GUESS: the layout, V001
 /// names the column and the state names only). One flat record with every field of every variant; a field its variant does not
-/// have is absent. `verdict` is the wire text of the verdict (`Verdict.verdict` reads it back).
+/// have is absent; an absent `cancel_requested` reads as false (a row written without it, e.g. by the Tickets slice). `verdict` is the wire text of the verdict (`Verdict.verdict` reads it back).
 record StateDetail(Option<String> host,
                    Option<Long> epoch,
                    Option<Long> seq,
                    Option<UtcInstant> at,
-                   boolean cancelRequested,
+                   Option<Boolean> cancelRequested,
                    Option<String> refusal,
                    Option<String> verdict,
                    Option<String> hash) {
@@ -39,7 +39,7 @@ record StateDetail(Option<String> host,
                                    Option<String> refusal,
                                    Option<String> verdict,
                                    Option<String> hash) {
-        return new StateDetail(host, epoch, seq, at, cancelRequested, refusal, verdict, hash);
+        return new StateDetail(host, epoch, seq, at, Option.some(cancelRequested), refusal, verdict, hash);
     }
 
     /// The `tickets.state` value of `state`: the bare variant name, not the audit text.
@@ -117,7 +117,7 @@ record StateDetail(Option<String> host,
     private Result<TicketState> running() {
         return Result.all(hostName(), required(epoch, "epoch")).<TicketState> map((name, number) -> Running.running(name,
                                                                                                                     number,
-                                                                                                                    cancelRequested));
+                                                                                                                    cancelRequested.or(false)));
     }
 
     private Result<TicketState> sealed() {
