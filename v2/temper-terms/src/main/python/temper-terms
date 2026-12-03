@@ -15,7 +15,7 @@ The terms file is /etc/temper/terms. Two seams exist for tests and are refused (
 non-root caller can use them: --terms-file <path> (get, derive, check) and --meminfo-file <path> (derive, check, live).
 --terms-file is not a mode: every derive and check still reads live.
 
-Refusals: 83 terms-parse | terms-schema | terms-m | terms-absent | terms-negative | meminfo-parse | usage | internal |
+Refusals: 83 terms-parse | terms-schema | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | meminfo-parse | usage | internal |
 test-seam-at-root; 82 memtotal-drop (live total below the file's memtotal, on every derive and on check).
 """
 import os
@@ -141,10 +141,15 @@ def expect_table(table, where, required, optional=()):
 
 
 def read_terms_text(path):
+    # C-T1-PATH: a host with no terms file refuses terms-absent (ENOENT only); a path that exists but cannot be read as a
+    # file (EACCES, EISDIR, ELOOP) or is not UTF-8 stays terms-parse. terms-absent also names an absent TERM (term_value):
+    # a caller sees one reason for both and tells them apart by the detail text on stderr.
     try:
         with open(path, "rb") as handle:
             raw = handle.read()
         return raw.decode("utf-8")
+    except FileNotFoundError as error:
+        refuse(83, "terms-absent", "%s: %s" % (path, error))
     except (OSError, UnicodeDecodeError) as error:
         refuse(83, "terms-parse", "%s: %s" % (path, error))
 
