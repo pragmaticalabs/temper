@@ -1,7 +1,5 @@
 package org.pragmatica.temper.v2.agent.seam;
 
-import java.nio.file.Path;
-
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
@@ -46,7 +44,7 @@ public enum HostPath {
     }
     /// The entry's path with the name in it, the doubled slash of a leading-slash name folded away.
     private String filled(String name) {
-        return Path.of(text.formatted(name)).toString();
+        return text.formatted(name).replace("//", "/");
     }
     private static Cause unnamed(String cgroup) {
         return Unreadable.unreadable(cgroup, "not a cgroup name: components of names under the cgroup root");
