@@ -42,10 +42,11 @@ public enum HostPath {
     /// cgroup root (`/../../etc`, an empty name, a `.` or `..` or empty component, a NUL), so nothing outside the root is
     /// reached through it.
     public Result<String> in(String cgroup) {
-        return Verify.ensure(cgroup, Verify.Is::matches, CGROUP_NAME, HostPath::unnamed)
-                     .map(text::formatted)
-                     .map(Path::of)
-                     .map(Path::toString);
+        return Verify.ensure(cgroup, Verify.Is::matches, CGROUP_NAME, HostPath::unnamed).map(this::filled);
+    }
+    /// The entry's path with the name in it, the doubled slash of a leading-slash name folded away.
+    private String filled(String name) {
+        return Path.of(text.formatted(name)).toString();
     }
     private static Cause unnamed(String cgroup) {
         return Unreadable.unreadable(cgroup, "not a cgroup name: components of names under the cgroup root");
