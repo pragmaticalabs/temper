@@ -1,0 +1,8 @@
+# JBCT lint layering for the terms client (T1b). The module is one adapter as a whole: it runs a process and reads its
+# output, and Result.lift is the defining operation of that boundary. Everything the rest of v2 sees is the typed
+# TermsClient surface and the value types, none of which names a process.
+[lint.layers]
+adapter = ["org.pragmatica.temper.v2.terms.**"]
+
+[lint.rules]
+JBCT-ARCH-02 = "error"

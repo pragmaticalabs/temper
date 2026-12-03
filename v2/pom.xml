@@ -15,6 +15,8 @@
 
     <modules>
         <module>temper-protocol</module>
+        <module>temper-terms-client</module>
+        <module>arch-tests</module>
     </modules>
 
     <properties>
@@ -24,6 +26,7 @@
         <pragmatica.version>1.0.0-rc4</pragmatica.version>
         <junit.version>5.13.4</junit.version>
         <assertj.version>3.27.7</assertj.version>
+        <archunit.version>1.4.1</archunit.version>
         <jbct.skip>false</jbct.skip>
         <jbct.includeTests>false</jbct.includeTests>
     </properties>
@@ -61,6 +64,11 @@
                 <groupId>org.assertj</groupId>
                 <artifactId>assertj-core</artifactId>
                 <version>${assertj.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.tngtech.archunit</groupId>
+                <artifactId>archunit-junit5</artifactId>
+                <version>${archunit.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
