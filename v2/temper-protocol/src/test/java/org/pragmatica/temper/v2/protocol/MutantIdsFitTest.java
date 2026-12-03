@@ -21,7 +21,7 @@ class MutantIdsFitTest {
     }
 
     private static RawSpec of(String kind, List<String> ids) {
-        return RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, kind, List.of(), List.of(), List.of(), Option.none(), 1, false, ids);
+        return RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, kind, kind.equals("mutate") ? List.of() : List.of("verify"), List.of(), List.of(), Option.none(), 1, false, ids);
     }
 
     @Test

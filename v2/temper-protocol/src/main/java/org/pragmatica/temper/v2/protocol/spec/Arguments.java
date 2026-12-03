@@ -43,16 +43,18 @@ public record Arguments(List<Applied> options,
         Components.nonNull(this);
     }
 
-    /// One option as the split read it: the row of the table and its value (`none` for an option that takes none).
-    public record Applied(MavenOption option, Option<String> value) {
-        public Applied(MavenOption option, Option<String> value) {
+    /// One option as the split read it: the row of the table, its value (`none` for an option that takes none) and the tokens it
+    /// used (the next token is its value: 2).
+    public record Applied(MavenOption option, Option<String> value, int tokens) {
+        public Applied(MavenOption option, Option<String> value, int tokens) {
             this.option = option;
             this.value = value;
+            this.tokens = tokens;
             Components.nonNull(this);
         }
 
-        public static Applied applied(MavenOption option, Option<String> value) {
-            return new Applied(option, value);
+        public static Applied applied(MavenOption option, Option<String> value, int tokens) {
+            return new Applied(option, value, tokens);
         }
     }
 
@@ -152,52 +154,6 @@ public record Arguments(List<Applied> options,
         }
     }
 
-    /// What one position of the argument list is as an option: the row, its value (the next token or the attached part) and the
-    /// tokens used.
-    private record Reading(Option<MavenOption> option, Option<String> value, int width) {
-        private Reading(Option<MavenOption> option, Option<String> value, int width) {
-            this.option = option;
-            this.value = value;
-            this.width = width;
-            Components.nonNull(this);
-        }
-
-        private static final Reading NONE = new Reading(none(), none(), 1);
-
-        /// A value is not empty and does not begin with `-` (Maven reads a following `-x` as an option, never as a value), and
-        /// the value of a define names a property.
-        private static Option<String> checked(Option<MavenOption> option, Option<String> value) {
-            return value.filter(text -> !text.isEmpty() && !text.startsWith("-"))
-                        .filter(text -> option.filter(MavenOption.DEFINE::equals)
-                                              .isEmpty() || !text.startsWith("="));
-        }
-
-        /// The value is the next token: the option written whole.
-        private static Reading whole(Option<MavenOption> option, Option<String> next) {
-            var value = option.filter(MavenOption::takesValue).flatMap(row -> checked(option, next));
-
-            return new Reading(option,
-                               value,
-                               value.isPresent()
-                               ? 2
-                               : 1);
-        }
-
-        /// The value is part of the token: `--long=v`, `-S=v`, `-Sv`, `-Dn=v`. An option that takes no value has none attached.
-        private static Reading attached(Option<MavenOption> option, String text) {
-            return option.filter(MavenOption::takesValue)
-                         .map(row -> new Reading(option,
-                                                 checked(option,
-                                                         some(text)),
-                                                 1))
-                         .or(NONE);
-        }
-
-        private boolean isOption() {
-            return option.isPresent() && takesValue(option) == value.isPresent();
-        }
-    }
-
     /// Every phase of Maven's three lifecycles (clean, default, site).
     private static final Set<String> PHASES = Set.of("pre-clean",
                                                      "clean",
@@ -263,15 +219,11 @@ public record Arguments(List<Applied> options,
 
         while (index < args.size()) {
             var token = args.get(index);
-            var reading = read(args, index);
+            var applied = read(args, index);
 
             if (token.startsWith("-")) {
-                if (reading.isOption()) {
-                    reading.option().onPresent(row -> options.add(Applied.applied(row, reading.value())));
-                    reading.option()
-                           .filter(MavenOption.DEFINE::equals)
-                           .flatMap(define -> reading.value())
-                           .onPresent(text -> definitions.add(Definition.definition(propertyName(text))));
+                if (applied.isPresent()) {
+                    applied.onPresent(option -> record(option, options, definitions));
                 } else {
                     unclassified.add(token);
                 }
@@ -283,7 +235,7 @@ public record Arguments(List<Applied> options,
                 unclassified.add(token);
             }
 
-            index += reading.width();
+            index += applied.map(Applied::tokens).or(1);
         }
 
         return new Arguments(List.copyOf(options),
@@ -322,11 +274,18 @@ public record Arguments(List<Applied> options,
                            .count() == testGoals.size();
     }
 
+    private static void record(Applied applied, List<Applied> options, List<Definition> definitions) {
+        options.add(applied);
+        if (applied.option() == MavenOption.DEFINE) {
+            applied.value().onPresent(text -> definitions.add(Definition.definition(propertyName(text))));
+        }
+    }
+
     /// THE split of a token into option and value, used for every row: Maven's command-line parser as the reference
     /// (`s1-mvn-split-oracle.txt`) shows it. `--long`, `-x`, `-pl` take the next token; `--long=v`, `-x=v`, `-pl=v` the part after
     /// the first `=`; `-Ov` the rest of the token for a one-letter row only (`-plzz` is refused by Maven), and `-Dn=v` is a define
-    /// of `n=v`. A token that is none of these is no option.
-    private static Reading read(List<String> args, int index) {
+    /// of `n=v`. `none` when the token is no option, or an option without the value its row asks for (or with one it does not).
+    private static Option<Applied> read(List<String> args, int index) {
         var token = args.get(index);
         var next = index + 1 < args.size()
                    ? some(args.get(index + 1))
@@ -336,20 +295,20 @@ public record Arguments(List<Applied> options,
                ? readLong(token, next)
                : token.startsWith("-")
                  ? readShort(token.substring(1), next)
-                 : Reading.NONE;
+                 : none();
     }
 
-    private static Reading readLong(String token, Option<String> next) {
+    private static Option<Applied> readLong(String token, Option<String> next) {
         var equals = token.indexOf('=');
 
         return equals < 0
-               ? Reading.whole(MavenOption.byLong(token.substring(2)),
-                               next)
-               : Reading.attached(MavenOption.byLong(token.substring(2, equals)),
-                                  token.substring(equals + 1));
+               ? whole(MavenOption.byLong(token.substring(2)),
+                       next)
+               : attached(MavenOption.byLong(token.substring(2, equals)),
+                          token.substring(equals + 1));
     }
 
-    private static Reading readShort(String body, Option<String> next) {
+    private static Option<Applied> readShort(String body, Option<String> next) {
         var equals = body.indexOf('=');
 
         return equals < 0
@@ -358,26 +317,23 @@ public record Arguments(List<Applied> options,
     }
 
     /// `-x`, `-pl` whole, else `-Ov`: a one-letter row that takes a value, with the rest of the token its value.
-    private static Reading readShortWhole(String body, Option<String> next) {
+    private static Option<Applied> readShortWhole(String body, Option<String> next) {
         var whole = MavenOption.byShort(body);
 
         return whole.isPresent()
-               ? Reading.whole(whole, next)
-               : oneLetterRow(body).map(row -> Reading.attached(some(row),
-                                                                body.substring(1)))
-                             .or(Reading.NONE);
+               ? whole(whole, next)
+               : oneLetterRow(body).flatMap(row -> attached(some(row), body.substring(1)));
     }
 
     /// `-x=v` and `-pl=v` (the head names a row), else `-Dn=v` (a define whose name is the rest of the head).
-    private static Reading readShortEquals(String head, String tail) {
+    private static Option<Applied> readShortEquals(String head, String tail) {
         var row = MavenOption.byShort(head);
 
         return row.isPresent()
-               ? Reading.attached(row, tail)
+               ? attached(row, tail)
                : oneLetterRow(head).filter(MavenOption.DEFINE::equals)
-                             .map(define -> Reading.attached(some(define),
-                                                             head.substring(1) + "=" + tail))
-                             .or(Reading.NONE);
+                             .flatMap(define -> attached(some(define),
+                                                         head.substring(1) + "=" + tail));
     }
 
     private static Option<MavenOption> oneLetterRow(String body) {
@@ -388,9 +344,27 @@ public record Arguments(List<Applied> options,
                : none();
     }
 
-    private static boolean takesValue(Option<MavenOption> option) {
-        return option.map(MavenOption::takesValue)
-                     .or(false);
+    /// The option written whole: a row that takes a value takes the next token, a row that takes none takes nothing.
+    private static Option<Applied> whole(Option<MavenOption> option, Option<String> next) {
+        return option.flatMap(row -> row.takesValue()
+                                     ? checked(row, next).map(value -> Applied.applied(row, some(value), 2))
+                                     : some(Applied.applied(row, none(), 1)));
+    }
+
+    /// The value is part of the token: `--long=v`, `-S=v`, `-Sv`, `-Dn=v`. A row that takes no value has none attached.
+    private static Option<Applied> attached(Option<MavenOption> option, String text) {
+        return option.filter(MavenOption::takesValue)
+                     .flatMap(row -> checked(row,
+                                             some(text)).map(value -> Applied.applied(row,
+                                                                                      some(value),
+                                                                                      1)));
+    }
+
+    /// A value is not empty and does not begin with `-` (Maven reads a following `-x` as an option, never as a value), and the
+    /// value of a define names a property.
+    private static Option<String> checked(MavenOption row, Option<String> value) {
+        return value.filter(text -> !text.isEmpty() && !text.startsWith("-"))
+                    .filter(text -> row != MavenOption.DEFINE || !text.startsWith("="));
     }
 
     /// A goal is `prefix:goal`, `groupId:artifactId:goal` or `groupId:artifactId:version:goal`, every part written.

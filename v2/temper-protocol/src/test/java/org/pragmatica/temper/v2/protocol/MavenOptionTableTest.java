@@ -51,8 +51,16 @@ class MavenOptionTableTest {
     /// The table is read, not remembered: a spelling that is no row is not classified, whatever it is a prefix or a form of.
     @Test
     void aSpellingThatIsNoRow_isNotClassified() {
-        for (var token : List.of("--d", "--de", "--def", "--defin", "--unknown", "-Bq", "-", "--", "--debug=1", "-pl=m", "-x")) {
+        for (var token : List.of("--d", "--de", "--def", "--defin", "--unknown", "-Bq", "-", "--", "--debug=1", "-plm", "-x")) {
             assertThat(Arguments.arguments(List.of(token)).allClassified()).as(token).isFalse();
         }
+    }
+
+    /// A short row followed by `=` is that row with its value, as Maven reads `-pl=zz` (s1-mvn-split-oracle.txt), while the attached
+    /// form of a two-letter row (`-plzz`) is none.
+    @Test
+    void aShortRowWithEquals_isClassified_butItsAttachedFormIsNot() {
+        assertThat(Arguments.arguments(List.of("-pl=m")).allClassified()).isTrue();
+        assertThat(Arguments.arguments(List.of("-plm")).allClassified()).isFalse();
     }
 }

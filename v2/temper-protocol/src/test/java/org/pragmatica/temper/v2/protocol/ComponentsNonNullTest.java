@@ -55,6 +55,7 @@ class ComponentsNonNullTest {
         samples.put(MutateBlock.MutateStatus.Complete.class, List.of(new MutateBlock.MutateStatus.Complete(List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED)))));
         samples.put(MutateBlock.MutateStatus.Incomplete.class, List.of(new MutateBlock.MutateStatus.Incomplete(1, List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED)))));
         samples.put(Arguments.class, List.of(Arguments.arguments(List.of("clean", "-Dx=1", "verify"))));
+        samples.put(Arguments.Applied.class, List.of(Arguments.Applied.applied(Arguments.MavenOption.PROJECTS, Option.some("m"), 2)));
         samples.put(Arguments.Definition.class, List.of(Arguments.Definition.definition("x")));
         samples.put(CauseTable.Row.class, List.of(new CauseTable.Row(1, (ticket, verdict) -> Option.none())));
         return samples;
