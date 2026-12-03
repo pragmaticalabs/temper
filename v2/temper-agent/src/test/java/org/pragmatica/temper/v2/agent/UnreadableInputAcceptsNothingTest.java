@@ -9,6 +9,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.book.Admission;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.BookFixture.GIB;
@@ -54,7 +55,7 @@ class UnreadableInputAcceptsNothingTest {
 
     @Test
     void aMissingQueueCapFailsTheDecision(@TempDir Path root) {
-        var host = FakeHost.under(root).file(BookPaths.MEMINFO, "MemTotal: 16777216 kB\n");
+        var host = FakeHost.under(root).file(HostPath.MEMINFO.path(), "MemTotal: 16777216 kB\n");
 
         assertThat(fails(host, FakeTickets.empty())).isTrue();
     }

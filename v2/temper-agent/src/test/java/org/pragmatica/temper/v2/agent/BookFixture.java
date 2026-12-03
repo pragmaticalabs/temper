@@ -9,6 +9,7 @@ import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.book.Admission;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
@@ -16,7 +17,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 /// The AD3 fixture. Q = `queueMax`, A = 1 GiB, and `HOLDER` (1 GiB) is pinned in the queue slice by neither the agent nor a job,
-/// so the residue is 1 GiB and H = Q - 2 GiB whatever the running jobs pin. Paths come from `BookPaths` and `Cgroups`, never
+/// so the residue is 1 GiB and H = Q - 2 GiB whatever the running jobs pin. Paths come from `HostPath`, `BookPaths` and `Cgroups`, never
 /// from the fixture.
 final class BookFixture {
     static final long GIB = 1L << 30;
@@ -43,7 +44,7 @@ final class BookFixture {
     static FakeHost host(Path root, long queueMax, long memTotal, Map<String, Long> runningPinned) {
         var jobs = runningPinned.values().stream().mapToLong(Long::longValue).sum();
         var host = FakeHost.under(root)
-                           .file(BookPaths.MEMINFO, "MemTotal:       " + memTotal / 1024 + " kB\n")
+                           .file(HostPath.MEMINFO.path(), "MemTotal:       " + memTotal / 1024 + " kB\n")
                            .memoryMax(Cgroups.QUEUE, queueMax)
                            .cgroup(Cgroups.QUEUE, HOLDER + AGENT_PINNED + jobs, zeros())
                            .cgroup(AGENT, AGENT_PINNED, zeros());
