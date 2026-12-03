@@ -1,7 +1,5 @@
 package org.pragmatica.temper.v2.agent;
 
-import java.util.List;
-
 import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.v2.agent.window.EventCounts;
 
@@ -13,7 +11,7 @@ class EventCountsTest {
     void oomAndOomKillAreReadByNameAmongOtherKeys() {
         var text = "low 0\nhigh 0\nmax 4\noom 3\noom_kill 2\noom_group_kill 0\n";
 
-        assertThat(EventCounts.eventCounts(text).unwrap()).isEqualTo(EventCounts.counts(2, 3));
+        assertThat(EventCounts.eventCounts(text).unwrap()).isEqualTo(EventCounts.eventCounts(2, 3));
     }
 
     @Test
@@ -29,8 +27,7 @@ class EventCountsTest {
     }
 
     @Test
-    void sumAddsBothCountersAndTheEmptySumIsZero() {
-        assertThat(EventCounts.sum(List.of(EventCounts.counts(1, 2), EventCounts.counts(3, 4)))).isEqualTo(EventCounts.counts(4, 6));
-        assertThat(EventCounts.sum(List.of())).isEqualTo(EventCounts.counts(0, 0));
+    void plusAddsBothCounters() {
+        assertThat(EventCounts.eventCounts(1, 2).plus(EventCounts.eventCounts(3, 4))).isEqualTo(EventCounts.eventCounts(4, 6));
     }
 }

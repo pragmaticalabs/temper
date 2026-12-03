@@ -9,12 +9,21 @@ import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas.RootChild;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
+
 /// One read of AD5a's monotone inputs (D845-851): `/proc/vmstat oom_kill` (`V`), `k` and `o` of every root child's hierarchical
 /// `memory.events`, `o` of `temper.slice`'s `memory.events.local`, and the docker unit's mark. The baseline is one, written into
 /// `grant.json` at grant, so an agent restart loses nothing; the end is another, read at seal before the release. `at` is the
 /// instant the sample was read: the kernel journal is read since the baseline's.
-public record WindowSample(UtcInstant at, long vmstat, Map<String, EventCounts> roots, long queueOomLocal, DockerMark docker) {
-    public WindowSample(UtcInstant at, long vmstat, Map<String, EventCounts> roots, long queueOomLocal, DockerMark docker) {
+public record WindowSample(UtcInstant at,
+                           long vmstat,
+                           Map<String, EventCounts> roots,
+                           long queueOomLocal,
+                           DockerMark docker) {
+    public WindowSample(UtcInstant at,
+                        long vmstat,
+                        Map<String, EventCounts> roots,
+                        long queueOomLocal,
+                        DockerMark docker) {
         roots = Map.copyOf(roots);
         this.at = at;
         this.vmstat = vmstat;
@@ -54,10 +63,12 @@ public record WindowSample(UtcInstant at, long vmstat, Map<String, EventCounts> 
     }
 
     private static RootChild rootDelta(Entry<String, EventCounts> end, Map<String, EventCounts> before) {
-        var base = before.getOrDefault(end.getKey(), EventCounts.counts(0, 0));
+        var base = before.getOrDefault(end.getKey(), EventCounts.eventCounts(0, 0));
 
         return RootChild.rootChild(end.getKey(),
-                                   Counter.since(base.oomKill(), end.getValue().oomKill()),
-                                   Counter.since(base.oom(), end.getValue().oom()));
+                                   Counter.since(base.oomKill(),
+                                                 end.getValue().oomKill()),
+                                   Counter.since(base.oom(),
+                                                 end.getValue().oom()));
     }
 }

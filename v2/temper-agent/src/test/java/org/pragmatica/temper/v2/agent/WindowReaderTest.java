@@ -32,8 +32,8 @@ class WindowReaderTest {
         assertThat(baseline.at().value()).isEqualTo(WindowFixture.START);
         assertThat(baseline.vmstat()).isEqualTo(10);
         assertThat(baseline.roots()).containsOnlyKeys("user.slice", "temper.slice")
-                                    .containsEntry("user.slice", EventCounts.counts(4, 0))
-                                    .containsEntry("temper.slice", EventCounts.counts(1, 1));
+                                    .containsEntry("user.slice", EventCounts.eventCounts(4, 0))
+                                    .containsEntry("temper.slice", EventCounts.eventCounts(1, 1));
         assertThat(baseline.queueOomLocal()).isEqualTo(2);
         assertThat(baseline.docker()).isEqualTo(DockerMark.dockerMark(5, 3, "Thu 2026-12-03 09:00:00 UTC"));
     }

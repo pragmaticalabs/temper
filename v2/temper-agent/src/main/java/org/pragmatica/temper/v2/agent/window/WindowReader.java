@@ -22,8 +22,10 @@ import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.option;
 import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
+
 
 /// IK's reads (D845-851): the baseline at grant, the end at seal before the release, the window by the table. Every read goes
 /// through a seam (files, directory listing, `systemctl` and `journalctl` argument vectors, a clock). It reads no cgroup of any
@@ -34,8 +36,9 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     private static final String VMSTAT = "/proc/vmstat";
     private static final String QUEUE = "temper.slice";
     private static final String GLOBAL_KILL = "Out of memory: Killed process";
-    private static final DateTimeFormatter JOURNAL_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'")
-                                                                           .withZone(ZoneOffset.UTC);
+
+    private static final DateTimeFormatter JOURNAL_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss 'UTC'").withZone(ZoneOffset.UTC);
+
     private static final List<String> SHOW = List.of("systemctl",
                                                      "--user",
                                                      "show",
@@ -55,7 +58,10 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
         Components.nonNull(this);
     }
 
-    public static WindowReader windowReader(HostFiles files, HostDirectory directories, CommandRunner runner, Clock clock) {
+    public static WindowReader windowReader(HostFiles files,
+                                            HostDirectory directories,
+                                            CommandRunner runner,
+                                            Clock clock) {
         return new WindowReader(files, directories, runner, clock);
     }
 
@@ -68,8 +74,7 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     /// (the job unit's, and the iso slice's for an isolated job); a cgroup that is gone is a failure, never zero kills (row 3
     /// would read it as oomd).
     public Result<Window> close(WindowSample baseline, List<String> own, Exit exit) {
-        return Result.all(sample(), ownEvents(own))
-                     .map((end, ownCounts) -> closed(baseline, end, ownCounts, exit));
+        return Result.all(sample(), ownEvents(own)).map((end, ownCounts) -> closed(baseline, end, ownCounts, exit));
     }
 
     private Window closed(WindowSample baseline, WindowSample end, EventCounts own, Exit exit) {
@@ -81,22 +86,32 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     }
 
     private Result<WindowSample> sample() {
-        return Result.all(UtcInstant.utcInstant(clock.instant()), vmstat(), roots(), queueLocal(), docker())
+        return Result.all(UtcInstant.utcInstant(clock.instant()),
+                          vmstat(),
+                          roots(),
+                          queueLocal(),
+                          docker())
                      .map(WindowSample::windowSample);
     }
 
     private Result<Long> vmstat() {
-        return files.read(VMSTAT).flatMap(text -> CounterText.field("vmstat", text, "oom_kill"));
+        return files.read(VMSTAT)
+                    .flatMap(text -> CounterText.field("vmstat", text, "oom_kill"));
     }
 
     private Result<Map<String, EventCounts>> roots() {
         return directories.subdirectories(ROOT)
-                          .flatMap(names -> Result.allOf(names.stream().map(this::rootEvents).toList()))
+                          .flatMap(this::allRootEvents)
                           .map(WindowReader::present);
     }
 
+    private Result<List<Option<Entry<String, EventCounts>>>> allRootEvents(List<String> names) {
+        return Result.allOf(names.stream().map(this::rootEvents).toList());
+    }
+
     private Result<Option<Entry<String, EventCounts>>> rootEvents(String name) {
-        return files.find(cgroupFile(name, "memory.events")).flatMap(found -> parsed(name, found));
+        return files.find(cgroupFile(name, "memory.events"))
+                    .flatMap(found -> parsed(name, found));
     }
 
     private static Result<Option<Entry<String, EventCounts>>> parsed(String name, Option<String> found) {
@@ -118,12 +133,18 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     }
 
     private Result<EventCounts> events(String cgroup, String file) {
-        return files.read(cgroupFile(cgroup, file)).flatMap(EventCounts::eventCounts);
+        return files.read(cgroupFile(cgroup, file))
+                    .flatMap(EventCounts::eventCounts);
     }
 
     private Result<EventCounts> ownEvents(List<String> cgroups) {
-        return Result.allOf(cgroups.stream().map(cgroup -> events(cgroup, "memory.events")).toList())
-                     .map(EventCounts::sum);
+        return Result.allOf(cgroups.stream().map(cgroup -> events(cgroup, "memory.events")).toList()).map(WindowReader::total);
+    }
+
+    private static EventCounts total(List<EventCounts> parts) {
+        return parts.stream()
+                    .reduce(EventCounts.eventCounts(0, 0),
+                            EventCounts::plus);
     }
 
     private static String cgroupFile(String cgroup, String file) {
@@ -139,13 +160,16 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     private static Result<Map<String, String>> shown(CommandOutput output) {
         return output.exit() == 0
                ? success(properties(output.output()))
-               : HostError.NotRun.notRun(String.join(" ", SHOW), "exit " + output.exit() + ": " + output.output().strip()).result();
+               : HostError.NotRun.notRun(String.join(" ", SHOW),
+                                         "exit " + output.exit() + ": " + output.output().strip())
+                                 .result();
     }
 
     private static Map<String, String> properties(String text) {
         return text.lines()
                    .filter(line -> line.contains("="))
-                   .collect(Collectors.toMap(line -> line.substring(0, line.indexOf('=')),
+                   .collect(Collectors.toMap(line -> line.substring(0,
+                                                                    line.indexOf('=')),
                                              line -> line.substring(line.indexOf('=') + 1),
                                              (first, second) -> second));
     }
@@ -158,7 +182,7 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     }
 
     private static Result<String> property(Map<String, String> properties, String key) {
-        return Option.option(properties.get(key)).toResult(HostError.Malformed.malformed("systemctl show", "no property " + key));
+        return option(properties.get(key)).toResult(HostError.Malformed.malformed("systemctl show", "no property " + key));
     }
 
     private Result<Long> unitKills(String controlGroup) {
@@ -171,7 +195,8 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     /// cannot be run, exits non-zero or lacks the line is no evidence, and the counters carry the verdict. The guarantee is the
     /// table's shape (no row reads the journal's absence); `JournalOnlyAddsLostTest` pins it.
     private boolean journalGlobalKill(WindowSample baseline) {
-        return runner.run(journalCommand(baseline)).fold(_ -> false, WindowReader::holdsGlobalKill);
+        return runner.run(journalCommand(baseline))
+                     .fold(_ -> false, WindowReader::holdsGlobalKill);
     }
 
     private static List<String> journalCommand(WindowSample baseline) {
@@ -185,6 +210,7 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     }
 
     private static boolean holdsGlobalKill(CommandOutput output) {
-        return output.exit() == 0 && output.output().contains(GLOBAL_KILL);
+        return output.exit() == 0 && output.output()
+                                           .contains(GLOBAL_KILL);
     }
 }
