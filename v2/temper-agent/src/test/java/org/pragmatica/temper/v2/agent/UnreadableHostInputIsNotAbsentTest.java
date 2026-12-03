@@ -25,7 +25,7 @@ import static org.pragmatica.temper.v2.agent.BookFixture.GIB;
 /// accept. Skipped where the denial does not bite (root, an ACL), as in `HostReadThreeWayTest`.
 class UnreadableHostInputIsNotAbsentTest {
     private static final String UNREADABLE = "Cannot read ";
-    private static final String ABSENT = "No such host file: ";
+    private static final String ABSENT = "No such host file";
 
     private static Path onDisk(Path root, String hostPath) {
         return root.resolve("." + hostPath);
@@ -64,7 +64,7 @@ class UnreadableHostInputIsNotAbsentTest {
         var host = BookFixture.host(root);
         var shown = deniedMessage(onDisk(root, HostPath.MEMINFO.path()), host, FakeTickets.empty());
 
-        assertThat(shown).startsWith(UNREADABLE + HostPath.MEMINFO.path());
+        assertThat(shown).contains(UNREADABLE + HostPath.MEMINFO.path()).doesNotContain(ABSENT);
     }
 
     @Test
@@ -73,7 +73,7 @@ class UnreadableHostInputIsNotAbsentTest {
         var host = BookFixture.host(root);
         var shown = deniedMessage(onDisk(root, path), host, FakeTickets.empty());
 
-        assertThat(shown).startsWith(UNREADABLE + path);
+        assertThat(shown).contains(UNREADABLE + path).doesNotContain(ABSENT);
     }
 
     @Test
@@ -82,13 +82,13 @@ class UnreadableHostInputIsNotAbsentTest {
         var host = BookFixture.host(root, BookFixture.DEFAULT_QUEUE_MAX, BookFixture.DEFAULT_MEM_TOTAL, Map.of("g1", GIB));
         var shown = deniedMessage(onDisk(root, path), host, FakeTickets.empty().granted("g1", GIB));
 
-        assertThat(shown).startsWith(UNREADABLE + path);
+        assertThat(shown).contains(UNREADABLE + path).doesNotContain(ABSENT);
     }
 
     @Test
     void aMemInfoThatIsNotThereIsAbsentAndStillFailsTheDecision(@TempDir Path root) {
         var host = FakeHost.under(root).memoryMax(Cgroups.QUEUE, 10 * GIB);
 
-        assertThat(message(decide(host, FakeTickets.empty()))).startsWith(ABSENT + HostPath.MEMINFO.path());
+        assertThat(message(decide(host, FakeTickets.empty()))).contains(ABSENT + ": " + HostPath.MEMINFO.path()).doesNotContain(UNREADABLE);
     }
 }
