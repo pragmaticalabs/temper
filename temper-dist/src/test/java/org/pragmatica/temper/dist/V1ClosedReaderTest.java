@@ -183,7 +183,8 @@ class V1ClosedReaderTest {
     /// capabilities, so the opendir fails as an I/O or access error would), the directory is not named empty and the gate is not closed.
     @Test
     void drain_queue_aDirectoryTheWalkCannotOpenReadsUnreadable_neverEmpty() throws Exception {
-        sh("chown root:root $Q/waiting; chmod 000 $Q/waiting");
+        // the home is 750 aether on the box: without the DAC capabilities root is "other" there and could not reach the queue at all
+        sh("chmod 755 " + HOME + "; chown root:root $Q/waiting; chmod 000 $Q/waiting");
         var r = box.sh("setpriv --bounding-set=-dac_override,-dac_read_search " + READER + " drain");
 
         assertThat(r.rc()).as(r.stderr()).isZero();
