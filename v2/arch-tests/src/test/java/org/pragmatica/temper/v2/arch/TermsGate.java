@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.regex.Pattern;
 
 import com.tngtech.archunit.base.DescribedPredicate;
@@ -29,36 +30,52 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 /// - MEMINFO: names `/proc/meminfo` at a site not on the exception list (CTO ruling C-AG4-T1: every live meminfo value comes
 ///   from `temper-terms live`).
 ///
-/// The exception list is ratcheted: an unlisted site is red; an entry whose site is gone is red (STALE-EXCEPTION); and an
-/// entry added is red, because the list must be exactly as long as the committed ceiling (CEILING / CEILING-SLACK). PROGRAM
-/// and PATH have no exceptions, and the pinned classes are subject to them too: a pinned class may call TermsClient, never
-/// name what is behind it.
+/// The meminfo exceptions are a CEILING (CTO C-AG4-T1): the exact sites allowed to keep reading `/proc/meminfo` until T3 moves
+/// them behind TermsClient. A SITE is a symbol that names the literal, or a method that directly calls one that does (so a
+/// consumer of such a reader, like WP3's Admission.memTotal, is a site too) [marked guess: one hop, not transitive].
+/// - a site outside the exception list is red (MEMINFO);
+/// - the list must equal the committed ceiling file exactly: an entry beyond the ceiling is red (CEILING), and a ceiling entry
+///   missing from the list is red (CEILING-SLACK), so the ceiling can only shrink, by editing both;
+/// - an entry whose site is gone is red (STALE-EXCEPTION) once `staleIsRed` is on; until then an entry may be absent, because the
+///   sites arrive with S2 (WP1, WP3). `staleIsRed` is on as soon as the agent package `org.pragmatica.temper.v2.agent` is among
+///   the analysed classes [marked guess; an explicit flag would also do]. PROGRAM and PATH have no exceptions, and the pinned
+///   classes are subject to them too: a pinned class may call TermsClient, never name what is behind it.
 final class TermsGate {
     static final String TERMS_PACKAGE = "org.pragmatica.temper.v2.terms";
     static final String PROGRAM_NAME = "temper-terms";
     static final String TERMS_DIRECTORY = "/etc/temper/terms";
     static final String MEMINFO = "/proc/meminfo";
     private static final Pattern TOML_UNDER_TERMS = Pattern.compile("terms/.*\\.toml");
+    static final String AGENT_PACKAGE = "org.pragmatica.temper.v2.agent";
     private static final Pattern ENTRY = Pattern.compile("[^\\s:]+\\.java:[^\\s:]+");
     private static final String CEILING_RESOURCE = "/org/pragmatica/temper/v2/arch/meminfo-exception-ceiling.txt";
 
     private TermsGate() {}
 
-    /// What the gate allows: the pinned classes, the meminfo exception entries (`<package path>/<File>.java:<symbol>`), and
-    /// the ceiling the list must equal.
-    record Policy(Set<String> pinned, List<String> meminfoExceptions, int ceiling) {
-        static Policy policy(Set<String> pinned, List<String> meminfoExceptions, int ceiling) {
-            return new Policy(pinned, meminfoExceptions, ceiling);
+    /// What the gate allows: the pinned classes, the meminfo exception entries (`<package path>/<File>.java:<symbol>`), the
+    /// committed ceiling those entries must equal, and whether an entry without a site is red yet.
+    record Policy(Set<String> pinned, List<String> meminfoExceptions, Set<String> ceiling, boolean staleIsRed) {
+        static Policy policy(Set<String> pinned, List<String> meminfoExceptions, Set<String> ceiling, boolean staleIsRed) {
+            return new Policy(pinned, meminfoExceptions, ceiling, staleIsRed);
         }
     }
 
-    /// The committed ceiling: one integer in a resource that is a file of its own, so growth of the list is a two-file change.
-    static int committedCeiling() {
+    /// The committed ceiling: the exact sites, one per line, in a resource that is a file of its own, so growth of the list is a
+    /// two-file change. `#` lines are comments.
+    static Set<String> committedCeiling() {
         try (InputStream stream = TermsGate.class.getResourceAsStream(CEILING_RESOURCE)) {
-            return Integer.parseInt(new String(stream.readAllBytes()).strip());
+            return new String(stream.readAllBytes()).lines()
+                                                    .map(String::strip)
+                                                    .filter(line -> !line.isEmpty() && !line.startsWith("#"))
+                                                    .collect(Collectors.toCollection(TreeSet::new));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /// Whether the S2 agent module is among the analysed classes: from then on a ceiling entry without a site is stale.
+    static boolean agentPresent(JavaClasses classes) {
+        return false; // STUB (RED commit)
     }
 
     static List<String> violations(JavaClasses classes, Policy policy) {
@@ -129,7 +146,7 @@ final class TermsGate {
     }
 
     private static List<String> meminfo(List<JavaClass> classes, Policy policy) {
-        var sites = sites(classes, text -> text.contains(MEMINFO));
+        var sites = meminfoSites(classes);
         var listed = new HashSet<>(policy.meminfoExceptions());
         var found = new ArrayList<String>();
 
@@ -139,23 +156,28 @@ final class TermsGate {
             found.add("EXCEPTION-DUPLICATE the meminfo exception list names a site twice");
         }
         sites.stream().filter(site -> !listed.contains(site))
-             .forEach(site -> found.add("MEMINFO " + site + " names " + MEMINFO + ": read it through temper-terms live (TermsClient.live*)"));
-        listed.stream().filter(entry -> !sites.contains(entry)).sorted()
-              .forEach(entry -> found.add("STALE-EXCEPTION entry " + entry + " names no " + MEMINFO + " site any more: remove it"));
-        found.addAll(ceiling(policy));
+             .forEach(site -> found.add("MEMINFO " + site + " names or calls a reader of " + MEMINFO + ": read it through temper-terms live (TermsClient.live*)"));
+        if (policy.staleIsRed()) {
+            listed.stream().filter(entry -> !sites.contains(entry)).sorted()
+                  .forEach(entry -> found.add("STALE-EXCEPTION entry " + entry + " names no " + MEMINFO + " site any more: remove it from the list and the ceiling"));
+        }
+        // STUB (RED commit): ceiling not enforced
         return found;
     }
 
-    private static List<String> ceiling(Policy policy) {
-        var entries = policy.meminfoExceptions().size();
+    private static List<String> ceiling(List<String> entries, Set<String> ceiling) {
+        var found = new ArrayList<String>();
 
-        if (entries > policy.ceiling()) {
-            return List.of("CEILING the meminfo exception list has " + entries + " entries, above the committed ceiling " + policy.ceiling() + ": the list can only shrink");
-        }
-        return entries < policy.ceiling()
-               ? List.of("CEILING-SLACK the meminfo exception list has " + entries + " entries, below the committed ceiling " + policy.ceiling() + ": lower the ceiling to " + entries
-                         + " (a slack ceiling is room to add entries)")
-               : List.of();
+        entries.stream().filter(entry -> !ceiling.contains(entry)).sorted()
+               .forEach(entry -> found.add("CEILING entry " + entry + " is beyond the committed ceiling " + ceiling + ": the list can only shrink"));
+        ceiling.stream().filter(entry -> !entries.contains(entry)).sorted()
+               .forEach(entry -> found.add("CEILING-SLACK ceiling entry " + entry + " is not in the list: remove it from the ceiling file (a slack ceiling is room to add it back)"));
+        return found;
+    }
+
+    /// STUB (RED commit): literal sites only, no callers.
+    private static Set<String> meminfoSites(List<JavaClass> classes) {
+        return sites(classes, text -> text.contains(MEMINFO));
     }
 
     /// Every `<path>/<File>.java:<symbol>` at which one of the classes holds a string for which `naming` is true.

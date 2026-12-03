@@ -19,15 +19,22 @@ class TermsAccessArchTest {
     /// empty; T3 adds them (fully-qualified class names; a name that is not among the analysed classes is red).
     static final Set<String> PINNED = Set.of();
 
-    /// `<package path>/<File>.java:<symbol>` of each site that still names `/proc/meminfo` and moves behind TermsClient in
-    /// T3 (CTO ruling C-AG4-T1). Empty on main. S2's sites (WP1 HostPath.MEMINFO / MemInfo, WP3 Admission) are added when T1
-    /// is rebased onto the merged S2, together with the ceiling (`meminfo-exception-ceiling.txt`). The list can only shrink:
-    /// T3 is done when it is empty.
-    static final List<String> MEMINFO_EXCEPTIONS = List.of();
+    /// The meminfo exception CEILING (CTO ruling C-AG4-T1): exactly the sites that may keep reading `/proc/meminfo` until T3
+    /// moves them behind TermsClient, as `<package path>/<File>.java:<symbol>`, and no others:
+    /// - WP1 `seam/HostPath.java`: `MEMINFO`, the "/proc/meminfo" literal;
+    /// - WP1 `memory/MemInfo.java`: `memInfo(files)`, which reads it;
+    /// - WP3 `book/Admission.java`: `memTotal`, which calls `MemInfo.memInfo`.
+    /// They appear once WP1 and WP3 merge (T1 rebases onto the merged S2); on main none exists, and an absent entry is allowed
+    /// until the agent package is among the analysed classes, from when an entry without a site is red (STALE-EXCEPTION). Any
+    /// other site is red; this list must equal `meminfo-exception-ceiling.txt`, so a site added here is red until the ceiling
+    /// file is edited too. The list can only shrink: T3 is done when it is empty.
+    static final List<String> MEMINFO_EXCEPTIONS = List.of("org/pragmatica/temper/v2/agent/seam/HostPath.java:MEMINFO",
+                                                           "org/pragmatica/temper/v2/agent/memory/MemInfo.java:memInfo",
+                                                           "org/pragmatica/temper/v2/agent/book/Admission.java:memTotal");
 
     @ArchTest
     static void everyV2Class_obeysTheCallGate(JavaClasses classes) {
-        var policy = TermsGate.Policy.policy(PINNED, MEMINFO_EXCEPTIONS, TermsGate.committedCeiling());
+        var policy = TermsGate.Policy.policy(PINNED, MEMINFO_EXCEPTIONS, TermsGate.committedCeiling(), TermsGate.agentPresent(classes));
 
         assertThat(TermsGate.violations(classes, policy)).isEmpty();
     }
