@@ -7,7 +7,8 @@ import org.pragmatica.lang.Option;
 
 /// A submit as the CLI wrote it, before any check: every field is the caller's text. `Spec.parse` is the only reader.
 /// `args` are Maven arguments for `build` and argv for `exec`; `tests` and `its` are the structured selection lists of
-/// classes and methods (`Class` or `Class#method`); `memGiB` is `--mem`; `mutantIds` are the spec's mutants for `mutate`.
+/// classes and methods (`Class` or `Class#method`); `memGiB` is `--mem`; `mutantIds` are the spec's mutants for `mutate`; `exclusive` is
+/// `--exclusive`, `net` is the text of `--net` (`host` or `isolated`) and `runDeadlineSeconds` is `--deadline`, the run's bound.
 public record RawSpec(String repo,
                       String sha,
                       String kind,
@@ -17,7 +18,10 @@ public record RawSpec(String repo,
                       Option<Integer> memGiB,
                       int repeat,
                       boolean fresh,
-                      List<String> mutantIds) {
+                      List<String> mutantIds,
+                      boolean exclusive,
+                      String net,
+                      Option<Integer> runDeadlineSeconds) {
     public static RawSpec rawSpec(String repo,
                                   String sha,
                                   String kind,
@@ -27,7 +31,22 @@ public record RawSpec(String repo,
                                   Option<Integer> memGiB,
                                   int repeat,
                                   boolean fresh,
-                                  List<String> mutantIds) {
-        return new RawSpec(repo, sha, kind, args, tests, its, memGiB, repeat, fresh, mutantIds);
+                                  List<String> mutantIds,
+                                  boolean exclusive,
+                                  String net,
+                                  Option<Integer> runDeadlineSeconds) {
+        return new RawSpec(repo,
+                           sha,
+                           kind,
+                           args,
+                           tests,
+                           its,
+                           memGiB,
+                           repeat,
+                           fresh,
+                           mutantIds,
+                           exclusive,
+                           net,
+                           runDeadlineSeconds);
     }
 }

@@ -2,20 +2,23 @@ package org.pragmatica.temper.v2.protocol.poll;
 
 import java.util.List;
 
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Verify;
+import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
 
 /// `POST /agent/v1/poll` (§5.1): the agent's whole state, every 5 s, so nothing is replayed. Unknown fields are ignored on
 /// read (§5.1 versioning). The design names the fields, not their types: the types are marked guesses (`h`, `free`,
-/// `diskFree`, `reserveUsed` and `partitions` in bytes or slots as the agent counts them; `pinnedResidue` the paths of
-/// residue the agent keeps for a reader, §5.1).
+/// `diskFree`, `reserveUsed` and `partitions` in bytes or slots as the agent counts them). `pinnedResidue` is a byte count, never
+/// below zero: D762 reads "free = H - book and pinned_residue in every poll" and no path list is in the design (S1.1, G3).
 public record PollBody(long epoch,
                        String agentVersion,
                        String termsSha256,
                        long h,
                        long free,
-                       List<String> pinnedResidue,
+                       long pinnedResidue,
                        long diskFree,
                        long reserveUsed,
                        Partitions partitions,
@@ -25,12 +28,14 @@ public record PollBody(long epoch,
                        List<TicketId> unknown,
                        List<Sealed> sealed,
                        List<String> localAlarms) {
+    private static final Cause NEGATIVE_RESIDUE = Causes.cause("pinned_residue is a byte count and cannot be negative");
+
     public PollBody(long epoch,
                     String agentVersion,
                     String termsSha256,
                     long h,
                     long free,
-                    List<String> pinnedResidue,
+                    long pinnedResidue,
                     long diskFree,
                     long reserveUsed,
                     Partitions partitions,
@@ -40,7 +45,7 @@ public record PollBody(long epoch,
                     List<TicketId> unknown,
                     List<Sealed> sealed,
                     List<String> localAlarms) {
-        pinnedResidue = List.copyOf(pinnedResidue);
+        Verify.ensure(pinnedResidue, Verify.Is::nonNegative, NEGATIVE_RESIDUE).unwrap();
         accepted = List.copyOf(accepted);
         held = List.copyOf(held);
         refused = List.copyOf(refused);

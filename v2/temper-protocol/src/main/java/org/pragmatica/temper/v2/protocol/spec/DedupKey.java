@@ -7,7 +7,8 @@ import java.util.stream.Stream;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
 
-/// VR8's key: (repo, sha, normalised spec, agent version). Two submits dedup only when every part is equal.
+/// VR8's key: (repo, sha, normalised spec, agent version). Two submits dedup only when every part is equal; the spec's `exclusive`,
+/// `net` and run deadline are parts of it (a PASSED under `--net host` answers no `--net isolated` submit).
 public record DedupKey(String repo, String sha, String normalisedSpec, String agentVersion) {
     public DedupKey(String repo, String sha, String normalisedSpec, String agentVersion) {
         this.repo = repo;
@@ -30,7 +31,10 @@ public record DedupKey(String repo, String sha, String normalisedSpec, String ag
                            String.join(" ", spec.args()),
                            sortedDistinct(spec.tests()),
                            sortedDistinct(spec.its()),
-                           spec.memGiB().map(String::valueOf).or("-"));
+                           spec.memGiB().map(String::valueOf).or("-"),
+                           String.valueOf(spec.exclusive()),
+                           spec.net().text(),
+                           spec.runDeadlineSeconds().map(String::valueOf).or("-"));
     }
 
     private static String sortedDistinct(List<String> entries) {

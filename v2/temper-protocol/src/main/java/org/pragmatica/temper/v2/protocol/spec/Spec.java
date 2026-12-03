@@ -33,6 +33,9 @@ import static org.pragmatica.temper.v2.protocol.spec.SpecError.Refused.refused;
 /// turns it into a typed failure.
 /// A selection is structured: `tests` and `its` are lists of classes and methods, and `mavenArguments()` is the only place
 /// that writes `-Dtest`, `-Dit.test` and the failIfNoSpecifiedTests flags.
+/// S1.1: `exclusive` (D402, D774), `net` (D1351, D1354) and `runDeadlineSeconds`, the run's bound that feeds `RuntimeMaxSec`
+/// (D784). The design never says the Offer's `deadline` is the same value (it reads as the queue's expiry, D773, D934), so the
+/// run deadline is a field of its own (MARKED GUESSES: seconds, optional, positive; the design names no unit, default or bound).
 public record Spec(String repo,
                    String sha,
                    JobKind kind,
@@ -42,7 +45,10 @@ public record Spec(String repo,
                    Option<Integer> memGiB,
                    int repeat,
                    boolean fresh,
-                   List<String> mutantIds) {
+                   List<String> mutantIds,
+                   boolean exclusive,
+                   NetMode net,
+                   Option<Integer> runDeadlineSeconds) {
     private static final long GIB = 1L<< 30;
     private static final Pattern SHA = Pattern.compile("^[0-9a-f]{40}$");
     private static final Pattern REPO = Pattern.compile("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
@@ -60,8 +66,23 @@ public record Spec(String repo,
                 Option<Integer> memGiB,
                 int repeat,
                 boolean fresh,
-                List<String> mutantIds) {
-        admissible(raw(repo, sha, kind, args, tests, its, memGiB, repeat, fresh, mutantIds)).unwrap();
+                List<String> mutantIds,
+                boolean exclusive,
+                NetMode net,
+                Option<Integer> runDeadlineSeconds) {
+        admissible(raw(repo,
+                       sha,
+                       kind,
+                       args,
+                       tests,
+                       its,
+                       memGiB,
+                       repeat,
+                       fresh,
+                       mutantIds,
+                       exclusive,
+                       net,
+                       runDeadlineSeconds)).unwrap();
         args = List.copyOf(args);
         tests = List.copyOf(tests);
         its = List.copyOf(its);
@@ -76,6 +97,9 @@ public record Spec(String repo,
         this.repeat = repeat;
         this.fresh = fresh;
         this.mutantIds = mutantIds;
+        this.exclusive = exclusive;
+        this.net = net;
+        this.runDeadlineSeconds = runDeadlineSeconds;
         Components.nonNull(this);
     }
 
@@ -90,17 +114,35 @@ public record Spec(String repo,
                                     Option<Integer> memGiB,
                                     int repeat,
                                     boolean fresh,
-                                    List<String> mutantIds) {
-        return admissible(raw(repo, sha, kind, args, tests, its, memGiB, repeat, fresh, mutantIds)).map(_ -> new Spec(repo,
-                                                                                                                      sha,
-                                                                                                                      kind,
-                                                                                                                      args,
-                                                                                                                      tests,
-                                                                                                                      its,
-                                                                                                                      memGiB,
-                                                                                                                      repeat,
-                                                                                                                      fresh,
-                                                                                                                      mutantIds));
+                                    List<String> mutantIds,
+                                    boolean exclusive,
+                                    NetMode net,
+                                    Option<Integer> runDeadlineSeconds) {
+        return admissible(raw(repo,
+                              sha,
+                              kind,
+                              args,
+                              tests,
+                              its,
+                              memGiB,
+                              repeat,
+                              fresh,
+                              mutantIds,
+                              exclusive,
+                              net,
+                              runDeadlineSeconds)).map(_ -> new Spec(repo,
+                                                                     sha,
+                                                                     kind,
+                                                                     args,
+                                                                     tests,
+                                                                     its,
+                                                                     memGiB,
+                                                                     repeat,
+                                                                     fresh,
+                                                                     mutantIds,
+                                                                     exclusive,
+                                                                     net,
+                                                                     runDeadlineSeconds));
     }
 
     /// VR4 and the shape checks. `memTotalBytes` is the target host's `MemTotal`: `--mem` is refused above `0.75·MemTotal`.
@@ -182,7 +224,9 @@ public record Spec(String repo,
                          raw.tests(),
                          raw.its(),
                          raw.memGiB(),
-                         raw.mutantIds())
+                         raw.mutantIds(),
+                         raw.net(),
+                         raw.runDeadlineSeconds())
                      .allMatch(Objects::nonNull) && Stream.of(raw.args(),
                                                               raw.tests(),
                                                               raw.its(),
@@ -210,25 +254,28 @@ public record Spec(String repo,
     }
 
     private static Result<Spec> shaped(RawSpec raw) {
-        return wellFormed(raw).map(kind -> new Spec(raw.repo(),
-                                                    raw.sha(),
-                                                    kind,
-                                                    raw.args(),
-                                                    raw.tests(),
-                                                    raw.its(),
-                                                    raw.memGiB(),
-                                                    raw.repeat(),
-                                                    raw.fresh(),
-                                                    raw.mutantIds()));
+        return wellFormed(raw).map(shape -> new Spec(raw.repo(),
+                                                     raw.sha(),
+                                                     shape.kind(),
+                                                     raw.args(),
+                                                     raw.tests(),
+                                                     raw.its(),
+                                                     raw.memGiB(),
+                                                     raw.repeat(),
+                                                     raw.fresh(),
+                                                     raw.mutantIds(),
+                                                     raw.exclusive(),
+                                                     shape.net(),
+                                                     raw.runDeadlineSeconds()));
     }
 
     /// Everything `parse` checks but the budget, on the raw parts: what the constructor and `spec` ask of every way in.
-    private static Result<JobKind> admissible(RawSpec raw) {
+    private static Result<Shape> admissible(RawSpec raw) {
         return complete(raw).flatMap(Spec::hostFree)
                        .flatMap(Spec::wellFormed);
     }
 
-    private static Result<JobKind> wellFormed(RawSpec raw) {
+    private static Result<Shape> wellFormed(RawSpec raw) {
         return Result.all(matching("repo",
                                    raw.repo(),
                                    REPO),
@@ -243,12 +290,15 @@ public record Spec(String repo,
                                         raw.its()),
                           positive("repeat",
                                    raw.repeat()),
-                          memory(raw.memGiB()))
-                     .flatMap((_, _, kind, _, _, _, _) -> Verify.ensure(raw.mutantIds(),
-                                                                        ids -> mutantIdsFit(kind, ids),
-                                                                        malformed("mutantIds",
-                                                                                  "a mutate spec lists its distinct mutant ids without whitespace; no other kind lists any"))
-                                                                .map(_ -> kind));
+                          memory(raw.memGiB()),
+                          NetMode.netMode(raw.net()).mapError(cause -> malformed("net",
+                                                                                 cause.message())),
+                          runDeadline(raw.runDeadlineSeconds()))
+                     .flatMap((_, _, kind, _, _, _, _, net, _) -> Verify.ensure(raw.mutantIds(),
+                                                                                ids -> mutantIdsFit(kind, ids),
+                                                                                malformed("mutantIds",
+                                                                                          "a mutate spec lists its distinct mutant ids without whitespace; no other kind lists any"))
+                                                                        .map(_ -> new Shape(kind, net)));
     }
 
     private static RawSpec raw(String repo,
@@ -260,7 +310,10 @@ public record Spec(String repo,
                                Option<Integer> memGiB,
                                int repeat,
                                boolean fresh,
-                               List<String> mutantIds) {
+                               List<String> mutantIds,
+                               boolean exclusive,
+                               NetMode net,
+                               Option<Integer> runDeadlineSeconds) {
         return RawSpec.rawSpec(repo,
                                sha,
                                Option.option(kind).fold(() -> null, JobKind::text),
@@ -270,7 +323,10 @@ public record Spec(String repo,
                                memGiB,
                                repeat,
                                fresh,
-                               mutantIds);
+                               mutantIds,
+                               exclusive,
+                               Option.option(net).fold(() -> null, NetMode::text),
+                               runDeadlineSeconds);
     }
 
     private static Result<String> matching(String field, String value, Pattern pattern) {
@@ -288,6 +344,14 @@ public record Spec(String repo,
     private static Result<Option<Integer>> memory(Option<Integer> memGiB) {
         return Verify.ensureOption(memGiB, Verify.Is::positive, malformed("mem", "must be positive"));
     }
+
+    /// The run's bound, `RuntimeMaxSec` of D784 (not the Offer's `deadline`, the queue's expiry, D773 and D934): absent or at least one.
+    private static Result<Option<Integer>> runDeadline(Option<Integer> seconds) {
+        return Verify.ensureOption(seconds, Verify.Is::positive, malformed("runDeadlineSeconds", "must be positive"));
+    }
+
+    /// What the shape check settles that the raw text does not carry: the job kind and the net mode as types.
+    private record Shape(JobKind kind, NetMode net) {}
 
     private static Malformed malformed(String field, String reason) {
         return Malformed.malformed(field, reason);
