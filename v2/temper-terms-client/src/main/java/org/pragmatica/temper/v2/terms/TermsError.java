@@ -32,7 +32,8 @@ public sealed interface TermsError extends Cause {
         }
     }
 
-    /// The program was still running when the call's bound ran out, so it was killed. [RED stub: nothing produces it yet.]
+    /// The program was still running when the call's bound ran out, so it and its descendants were killed (C-T1-BOUND). The
+    /// caller reads it as unreadable terms: there is never a default.
     record TimedOut(String command, long boundMillis, String message) implements TermsError {
         static final Fn2<TimedOut, String, Long> FACTORY = Causes.forTwoValues("temper-terms %s did not finish within %s ms",
                                                                                TimedOut::new);
