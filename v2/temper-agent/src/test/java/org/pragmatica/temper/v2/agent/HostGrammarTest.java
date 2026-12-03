@@ -15,6 +15,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.guard.Guards;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.Grammar;
+import org.pragmatica.temper.v2.agent.seam.Grammar.Form;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
@@ -449,9 +450,10 @@ class HostGrammarTest {
         assertThat(Host.values()).hasSize(textEntries().size());
     }
 
-    /// The entries read as text: a listed directory and a program have no grammar of their own.
+    /// The entries read as lines: a listed directory and a program have no grammar of their own, and an entry of the text or record
+    /// form is covered by `HostFormsTest`.
     private static List<HostPath> textEntries() {
-        return List.of(HostPath.values()).stream().filter(HostPath::hasText).toList();
+        return List.of(HostPath.values()).stream().filter(HostPath::hasText).filter(entry -> entry.grammar().form().equals(Form.LINES)).toList();
     }
 
     private static String pathOf(HostPath entry) {
