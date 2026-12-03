@@ -63,7 +63,7 @@ class TicketsSinceListsSealedTest {
         assertThat(rows.get(0).get("cause").asString()).isEqualTo("cancelled");
         assertThat(rows.get(1).get("verdict").asString()).isEqualTo("PASSED");
         assertThat(rows.get(1).get("cause").asString()).isEqualTo("none");
-        assertThat(rows.get(2).has("verdict")).isFalse();
+        assertThat(absent(rows.get(2), "verdict")).isTrue();
     }
 
     @Test
