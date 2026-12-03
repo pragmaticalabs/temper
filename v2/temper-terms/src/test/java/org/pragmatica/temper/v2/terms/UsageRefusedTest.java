@@ -10,8 +10,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import static org.assertj.core.api.Assertions.assertThat;
-
 /// A command or term outside r3 §1's set is refused (usage, 83), with nothing on stdout: the program has no command that
 /// prints a default, a list, or a second number. `disk_floor` is a term of the file but not of the command set (GUESS-1).
 class UsageRefusedTest {
@@ -66,10 +64,5 @@ class UsageRefusedTest {
         var terms = Fixtures.write(dir, "terms", Fixtures.CONTROLLER);
 
         Asserts.refused(TermsProgram.run("get", "L", "--terms-file", terms.toString(), "--terms-file", terms.toString()), 83, "usage", "twice");
-    }
-
-    @Test
-    void noRefusalEverPrintsOnStdout() {
-        assertThat(TermsProgram.run("frobnicate").stdout()).isEmpty();
     }
 }

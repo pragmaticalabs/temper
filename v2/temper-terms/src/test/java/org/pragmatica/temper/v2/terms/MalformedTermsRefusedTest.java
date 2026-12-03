@@ -84,7 +84,7 @@ class MalformedTermsRefusedTest {
         cases.add(ctl("unknown m key", t -> Fixtures.replace(t, "[m]\n", "[m]\nextra = 1\n")));
         cases.add(ctl("unknown term name", t -> t + "\n[terms.Z]\nvalue = 1\nprovisional = true\nmeasured_in = \"none\"\nbasis = \"x\"\n"));
         cases.add(ctl("terms table missing", t -> dropAllTerms(t)));
-        cases.add(ctl("terms not a table", t -> dropAllTerms(t).replace("[drift]", "terms = 1\n\n[drift]")));
+        cases.add(ctl("terms not a table", t -> dropAllTerms(t).replace("memtotal = 67108864000\n", "memtotal = 67108864000\nterms = 1\n")));
         cases.add(ctl("measured_in S9", t -> Fixtures.setField(t, "terms.L", "measured_in", "measured_in = \"S9\"")));
         cases.add(ctl("measured_in lower case", t -> Fixtures.setField(t, "terms.L", "measured_in", "measured_in = \"s0\"")));
         cases.add(ctl("provisional=false with none", t -> Fixtures.setField(t, "terms.t_L", "provisional", "provisional = false")));
