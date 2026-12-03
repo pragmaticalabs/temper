@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.pragmatica.json.JsonMapper;
@@ -35,17 +34,12 @@ public sealed interface BookStores {
 
     /// The reading `acceptText` inverts.
     static Result<AcceptRecord> acceptRecord(String text) {
-        return read(text, AcceptRecord.class);
+        return MAPPER.readString(text, AcceptRecord.class);
     }
 
     /// The budget of a `grant.json`; the other fields are ignored.
     static Result<GrantBudget> grantBudget(String text) {
-        return read(text, GrantBudget.class);
-    }
-
-    /// JSON text of a ticket file, not a host text file: read as bytes, `HostReadGateTest`'s ACCESS pattern names `readString`.
-    private static <T> Result<T> read(String text, Class<T> type) {
-        return MAPPER.readBytes(text.getBytes(StandardCharsets.UTF_8), type);
+        return MAPPER.readString(text, GrantBudget.class);
     }
 
     record JsonTickets(TicketFiles files) implements BookStores, TicketStore {
