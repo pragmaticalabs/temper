@@ -65,13 +65,15 @@ class ProvisionMutantTest {
         return p;
     }
 
-    private void killed(String original, String mutated, Scenario scenario) throws Exception {
+    /// The mutant must turn the scenario red; the first red assertion is printed (it lands in the run's XML) so a green run still shows WHY each one died.
+    private void killed(String label, String original, String mutated, Scenario scenario) throws Exception {
         assertThat(mutated).as("the mutation applied").isNotEqualTo(original);
 
         var m = mutant(mutated);
         var dir = Files.createTempDirectory(work, "case");
+        var thrown = assertThatThrownBy(() -> scenario.run(m, dir)).as("the scenario goes red on the mutant").isInstanceOf(AssertionError.class).actual();
 
-        assertThatThrownBy(() -> scenario.run(m, dir)).as("the scenario goes red on the mutant").isInstanceOf(AssertionError.class);
+        System.out.println("MUTANT-RED [" + label + "] " + thrown.getMessage().replaceAll("\\s+", " ").strip().substring(0, Math.min(220, thrown.getMessage().replaceAll("\\s+", " ").strip().length())));
     }
 
     @ParameterizedTest
@@ -79,7 +81,7 @@ class ProvisionMutantTest {
     void movingAStepAcrossItsPartnerIsRed(String step) throws Exception {
         var original = Files.readString(ProvisionFixture.SCRIPT);
 
-        killed(original, reorder(original, step), ProvisionScenarios::freshLive);
+        killed("order:" + step, original, reorder(original, step), ProvisionScenarios::freshLive);
     }
 
     static Stream<Object[]> edits() {
@@ -114,6 +116,6 @@ class ProvisionMutantTest {
         var original = Files.readString(ProvisionFixture.SCRIPT);
 
         assertThat(original).as("the anchor exists: " + name).contains(from);
-        killed(original, original.replace(from, to), scenario);
+        killed(name, original, original.replace(from, to), scenario);
     }
 }
