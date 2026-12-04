@@ -1,14 +1,57 @@
 package org.pragmatica.temper.v2.cli.gate;
 
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.cli.Cli;
 import org.pragmatica.temper.v2.cli.github.GitHub;
+import org.pragmatica.temper.v2.cli.github.PullView;
+import org.pragmatica.temper.v2.cli.github.RequiredChecks;
 
 
 /// `temper gate <pr> <sha>`: reads GitHub and the controller, then GO (0) or NO (40, every reason); a read that fails is its own exit
-/// code (21 or the controller's), never a GO. Never writes. STUB (S7 WP3 red).
+/// code (21, or the controller's), never a GO and never a NO. The checks are read at the sha gated, never at the head the sha used to be.
+/// The gate writes nothing.
 public sealed interface GateCommand {
+    int NO = 40;
+    int UNREACHABLE = 21;
+
+    /// What one gate read saw: the pull request as read, and what the gate makes of it.
+    record Read(PullView pull, GateDecision decision) {}
+
     static Cli.Answer run(long pr, String sha, String base, GitHub github, Accepts accepts) {
-        return Cli.Answer.answer(1, "", "not implemented\n");
+        return read(pr, sha, base, github, accepts).fold(GateCommand::failed, read -> verdict(pr, sha, read.decision()));
+    }
+
+    static Result<Read> read(long pr, String sha, String base, GitHub github, Accepts accepts) {
+        return Result.all(github.pull(pr),
+                          checks(sha, base, github),
+                          accepts.find(pr, sha))
+                     .map((pull, checks, accept) -> new Read(pull,
+                                                             GateDecision.decide(pr, sha, accept, pull, base, checks)));
+    }
+
+    private static Result<RequiredChecks> checks(String sha, String base, GitHub github) {
+        return github.requiredChecks(base)
+                     .flatMap(required -> github.checkRuns(sha)
+                                                .map(runs -> RequiredChecks.judged(required, runs)));
+    }
+
+    static Cli.Answer verdict(long pr, String sha, GateDecision decision) {
+        return switch (decision) {
+            case GateDecision.Go _ -> Cli.Answer.answer(0, "GO " + pr + " " + sha + "\n", "");
+            case GateDecision.No no -> Cli.Answer.answer(NO,
+                                                         "NO " + pr + " " + sha + " " + String.join(",", no.reasons()) + "\n",
+                                                         "");
+        };
+    }
+
+    /// A read that failed: the controller's own code, 21 for anything GitHub (or the machine) did.
+    static Cli.Answer failed(Cause cause) {
+        var code = cause instanceof AcceptsError error
+                   ? error.exitCode()
+                   : UNREACHABLE;
+
+        return Cli.Answer.answer(code, "", "the gate could not read: " + cause.message() + "\n");
     }
 
     record unused() implements GateCommand {}

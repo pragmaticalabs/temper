@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.cli.gate.AcceptsError;
-import org.pragmatica.temper.v2.cli.gate.AcceptsHttp;
+import org.pragmatica.temper.v2.cli.adapter.AcceptsHttp;
 import org.pragmatica.temper.v2.protocol.accept.Accept;
 import org.pragmatica.temper.v2.protocol.accept.AcceptAnswer;
 import org.pragmatica.temper.v2.protocol.accept.AcceptPost;

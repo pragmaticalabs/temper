@@ -1,4 +1,4 @@
-package org.pragmatica.temper.v2.cli.gate;
+package org.pragmatica.temper.v2.cli.adapter;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -12,6 +12,8 @@ import java.util.Set;
 import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.cli.gate.Accepts;
+import org.pragmatica.temper.v2.cli.gate.AcceptsError;
 import org.pragmatica.temper.v2.protocol.accept.Accept;
 import org.pragmatica.temper.v2.protocol.accept.AcceptAnswer;
 import org.pragmatica.temper.v2.protocol.accept.AcceptPost;
