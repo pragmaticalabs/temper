@@ -1,0 +1,9 @@
+# JBCT lint layering for temperd (S3). Everything here sits on Terra's adapter surface: the slice reads a database through
+# SqlConnector, the routes are an HTTP adapter. The pure layers it calls (protocol, controller core) stay domain, so an import
+# from them upward into this module is still refused (JBCT-ARCH-01). Fail closed: a package listed nowhere is judged as domain.
+[lint.layers]
+domain = ["org.pragmatica.temper.v2.protocol.**", "org.pragmatica.temper.v2.controller.**"]
+adapter = ["org.pragmatica.temper.v2.temperd.**"]
+
+[lint.rules]
+JBCT-ARCH-02 = "error"

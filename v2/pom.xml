@@ -18,6 +18,7 @@
         <module>temper-agent</module>
         <module>temper-terms</module>
         <module>temper-controller</module>
+        <module>temperd</module>
     </modules>
 
     <properties>
