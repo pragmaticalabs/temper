@@ -19,7 +19,9 @@ public sealed interface TermsError extends Cause {
         }
     }
 
-    /// The program could not be started or read: absent, not executable, or the read was interrupted.
+    /// The program could not be started or read: absent, not executable, or the read was interrupted. It carries the
+    /// underlying failure as `origin` and does not print it; rc4's JBCT-CAUSE-04 still wants `origin` in the template, so the
+    /// rule is suppressed on this record (the documented workaround for a `Cause.Wrapped`).
     @SuppressWarnings("JBCT-CAUSE-04")
     record NotRun(String command, Cause origin, String message) implements TermsError, Cause.Wrapped {
         static final Fn2<NotRun, String, Cause> FACTORY = Causes.forTwoValues("temper-terms %s could not run",
@@ -51,7 +53,8 @@ public sealed interface TermsError extends Cause {
         }
     }
 
-    /// Exit 0 with digits and a final newline, but a number beyond what a `long` holds.
+    /// Exit 0 with digits and a final newline, but a number beyond what a `long` holds. `origin` is the parse failure
+    /// (JBCT-CAUSE-04 is suppressed here for the same reason as on `NotRun`).
     @SuppressWarnings("JBCT-CAUSE-04")
     record OutOfRange(String command, Cause origin, String message) implements TermsError, Cause.Wrapped {
         static final Fn2<OutOfRange, String, Cause> FACTORY = Causes.forTwoValues("temper-terms %s printed a number beyond 2^63-1",

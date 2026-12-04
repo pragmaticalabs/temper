@@ -123,7 +123,7 @@ class TermsGateTest {
     void aStaleEntry_isRed() {
         var policy = Policy.policy(Set.of(), List.of(FIXTURES + "Gone.java:MEMINFO"), 1);
 
-        assertThat(TermsGate.violations(classes(Clean.class), policy)).singleElement().asString().startsWith("STALE-EXCEPTION " + FIXTURES + "Gone.java:MEMINFO");
+        assertThat(TermsGate.violations(classes(Clean.class), policy)).singleElement().asString().startsWith("STALE-EXCEPTION entry " + FIXTURES + "Gone.java:MEMINFO");
     }
 
     @Test
