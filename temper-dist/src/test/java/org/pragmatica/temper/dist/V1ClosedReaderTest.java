@@ -4,11 +4,13 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.opentest4j.TestAbortedException;
 
 import java.util.List;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /// `ops/bb/v1-closed.sh` (design §13.2.3, temper v2 S0A) in a box: one arm per fact, each makes ONE fact false and names the line
@@ -87,6 +89,7 @@ class V1ClosedReaderTest {
         [ -e /usr/bin/systemctl.real ] && mv -f /usr/bin/systemctl.real /usr/bin/systemctl
         [ -e /usr/bin/python3.real ] && mv -f /usr/bin/python3.real /usr/bin/python3
         [ -e /usr/bin/id.real ] && mv -f /usr/bin/id.real /usr/bin/id
+        [ -e /usr/bin/stat.real ] && mv -f /usr/bin/stat.real /usr/bin/stat
         rm -f /usr/bin/docker /var/run/docker.sock /etc/temper/standing /etc/systemd/system/v1plant.service /var/lib/systemd/linger/aether
         rm -rf /run/user/@U@ /tmp/stub-docker-state
         getent passwd aether >/dev/null || useradd -u @U@ -m -s /usr/sbin/nologin aether
@@ -339,6 +342,69 @@ class V1ClosedReaderTest {
         assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "drain.units empty", "unreadable /run/user/" + uid);
     }
 
+    /// S0A r2 item 3 (:143, the three-way /proc walk): a pid whose `status` cannot be stated for a reason other than ENOENT (here a symlink loop)
+    /// is `census-unreadable`, never "the process is gone".
+    @Test
+    void census_aProcStatusThatCannotBeStatedReadsCensusUnreadable_neverGone() throws Exception {
+        var lines = overProc("1", "mkdir /proc/41 && ln -s status /proc/41/status; ");
+
+        assertThat(gate(lines)).isEqualTo(DRAIN_CLOSED);
+        assertThat(lines).contains("census-unreadable 41");
+    }
+
+    /// S0A r2 item 3 (:145): a status with no Uid line whose pid directory cannot be stated (not ENOENT) is unreadable; whose directory is
+    /// proven absent (ENOENT: the process exited) is gone, listed nowhere.
+    @Test
+    void census_aStatusWithNoUidLineAndADirectoryThatCannotBeStatedReadsCensusUnreadable_aVanishedOneIsGone() throws Exception {
+        statSays(42, "Permission denied");
+        var lines = overProc("1", "for p in 42 43; do mkdir /proc/$p && echo Name:x > /proc/$p/status; done; ");
+
+        assertThat(lines).contains("census-unreadable 42");
+        assertThat(lines).contains("census-unreadable 43");
+        statSays(43, "No such file or directory");
+        var gone = overProc("1", "for p in 42 43; do mkdir /proc/$p && echo Name:x > /proc/$p/status; done; ");
+
+        assertThat(gone).doesNotContain("census-unreadable 43");
+    }
+
+    /// S0A r2 item 3 (:152): a process of the uid whose exe/stat cannot be read, its pid directory unstatable (not ENOENT), is unreadable; a
+    /// vanished one (ENOENT) is gone.
+    @Test
+    void census_aProcessOfTheUidWhoseDirectoryCannotBeStatedReadsCensusUnreadable_aVanishedOneIsGone() throws Exception {
+        var mine = "for p in 44 45; do mkdir /proc/$p && printf \"Uid:\\t" + uid + "\\t" + uid + "\\t" + uid + "\\t" + uid + "\\n\" > /proc/$p/status; done; ";
+
+        statSays(44, "Permission denied");
+        assertThat(overProc("1", mine)).contains("census-unreadable 44");
+        statSays(45, "No such file or directory");
+        assertThat(overProc("1", mine)).doesNotContain("census-unreadable 45");
+    }
+
+    /// S0A r2 item 3 (:140): a boot_id that cannot be read is a census read that cannot be made, never an empty boot in every identity.
+    @Test
+    void census_aBootIdThatCannotBeReadReadsUnreadable_neverAnEmptyBoot() throws Exception {
+        var lines = overProc("1", "rm /proc/sys/kernel/random/boot_id; ");
+
+        assertThat(gate(lines)).isEqualTo(List.of("lock closed", "drain.queue empty", "drain.units empty", "unreadable /proc/sys/kernel/random/boot_id"));
+    }
+
+    /// S0A r2 item 3 (:161-162, vs0ad L1): a user runtime dir that is there and no systemctl on the pinned PATH is a read that cannot be made,
+    /// never "no user units" (the docker-socket-without-CLI case again).
+    @Test
+    void census_aUserRuntimeDirAndNoSystemctlReadsUnreadable_neverNoUserUnits() throws Exception {
+        sh("mkdir -p /run/user/$U; mv /usr/bin/systemctl /usr/bin/systemctl.real");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "drain.units empty", "unreadable systemctl /run/user/" + uid);
+        assertThat(closed()).containsExactly("marker closed", "identity closed", "unreadable systemctl /run/user/" + uid);
+    }
+
+    /// The same site's third arm: a user runtime path that is not a directory (and not absent) is unreadable, not "no user manager".
+    @Test
+    void census_aUserRuntimePathThatIsNotADirectoryReadsUnreadable_neverNoUserManager() throws Exception {
+        sh("mkdir -p /run/user; touch /run/user/$U");
+
+        assertThat(drain()).containsExactly("lock closed", "drain.queue empty", "drain.units empty", "unreadable /run/user/" + uid);
+    }
+
     @Test
     void census_aDockerSocketPathThatIsNotASocketReadsUnreadable_neverNoDaemon() throws Exception {
         sh("touch /var/run/docker.sock");
@@ -579,19 +645,36 @@ class V1ClosedReaderTest {
             assertThat(V1Box.run(60, null, "docker", "inspect", "--format", "{{.State.Running}}", foreign).stdout().strip())
                 .as("the foreign container survives RESET").isEqualTo("true");
             assertThat(box.foreignHolders()).as("the foreign holder of uid " + uid + " is a setup error").anyMatch(l -> l.contains("uid=" + uid));
+            // S0A r2 item 4 (vs0ad L3): the fixture's own guard turns that holder into a skipped arm; deleting the `assumeTrue` in freshFixture
+            // makes it return and this go red
+            assertThatThrownBy(this::freshFixture).as("freshFixture skips the arm while a foreign holder of the block exists")
+                .isInstanceOf(TestAbortedException.class).hasMessageContaining("setup error, not a verdict");
         } finally {
             V1Box.run(120, null, "docker", "rm", "-f", foreign);
         }
     }
 
     /// A /proc census that saw no process, or not pid 1, is not a census: the reader in a mount namespace over a tmpfs /proc holding
-    /// `pids` (each a `status` with a root Uid line). The gate lines stay closed; the census read is what is reported unreadable.
-    private List<String> drainOverProc(String pids) throws Exception {
-        var mk = pids.isEmpty() ? "" : "for p in " + pids + "; do mkdir /proc/$p && printf \"Uid:\\t0\\t0\\t0\\t0\\n\" > /proc/$p/status; done; ";
-        var r = box.sh("unshare -m sh -c 'mount -t tmpfs none /proc && " + mk + READER + " drain'");
+    /// `pids` (each a `status` with a root Uid line) and a boot_id, then `extra` (a shell fragment, no single quote). The gate lines stay
+    /// closed; the census read is what is reported unreadable.
+    private List<String> overProc(String pids, String extra) throws Exception {
+        var mk = "mkdir -p /proc/sys/kernel/random && echo 0-boot > /proc/sys/kernel/random/boot_id; "
+                 + (pids.isEmpty() ? "" : "for p in " + pids + "; do mkdir /proc/$p && printf \"Uid:\\t0\\t0\\t0\\t0\\n\" > /proc/$p/status; done; ");
+        var r = box.sh("unshare -m sh -c 'mount -t tmpfs none /proc && " + mk + extra + READER + " drain'");
 
         assertThat(r.rc()).as(r.stderr()).isZero();
         return r.stdout().lines().toList();
+    }
+
+    private List<String> drainOverProc(String pids) throws Exception {
+        return overProc(pids, "");
+    }
+
+    /// A `stat` that answers `verdict` ("Permission denied" or "No such file or directory") for exactly the path `/proc/<pid>` and is the real one
+    /// for every other path (the reader's `st3` reads the pid directory through it). RESET puts the real `stat` back.
+    private void statSays(int pid, String verdict) throws Exception {
+        sh("[ -e /usr/bin/stat.real ] || mv /usr/bin/stat /usr/bin/stat.real; printf '#!/bin/sh\\nfor a in \"$@\"; do l=$a; done\\n"
+           + "[ \"$l\" = /proc/" + pid + " ] && { echo \"stat: cannot statx $l: " + verdict + "\" >&2; exit 1; }\\nexec /usr/bin/stat.real \"$@\"\\n' > /usr/bin/stat; chmod 755 /usr/bin/stat");
     }
 
     @Test
