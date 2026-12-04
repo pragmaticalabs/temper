@@ -1,6 +1,10 @@
 package org.pragmatica.temper.v2.controller;
 
+import java.nio.charset.StandardCharsets;
+
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Verify;
+import org.pragmatica.temper.v2.controller.ControllerError.ArchiveTooLarge;
 
 
 /// C-S3-ARCHIVE, the bounded archive a record upload carries beside the record (design 5.1): the log tail and the test-report XML.
@@ -15,6 +19,19 @@ public record Archive(String logTail, String reports) {
 
     /// `bodyBytes` is the size of the upload as received (record and archive together).
     public static Result<Archive> archive(long bodyBytes, String logTail, String reports) {
-        return Result.success(new Archive(logTail, reports));
+        return Result.all(within(bytes(logTail), "log tail", LOG_TAIL_LIMIT),
+                          within(bodyBytes, "record and archive", TOTAL_LIMIT)).map((_, _) -> new Archive(logTail,
+                                                                                                          reports));
+    }
+
+    private static Result<Long> within(long size, String part, long limit) {
+        return Verify.ensure(size,
+                             Verify.Is::lessThanOrEqualTo,
+                             limit,
+                             bytes -> ArchiveTooLarge.archiveTooLarge(part, bytes, limit));
+    }
+
+    private static long bytes(String text) {
+        return text.getBytes(StandardCharsets.UTF_8).length;
     }
 }
