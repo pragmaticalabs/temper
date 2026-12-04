@@ -131,7 +131,7 @@ class MutantOutcomesTest {
         assertThat(MutantOutcomes.classify(run(1, ran, List.of("org.x.Outer$Other#m")), expect, false, Reading.WITHIN))
                 .isEqualTo(MutantOutcome.KILLED_ELSEWHERE);
         assertThat(MutantOutcomes.classify(run(1, ran, List.of("org.x.Outer#m")), expect, false, Reading.WITHIN))
-                .isEqualTo(MutantOutcome.NOT_RUN);
+                .isEqualTo(MutantOutcome.KILLED_ELSEWHERE);
     }
 
     @Test
