@@ -20,7 +20,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// takes every interface. [#launcher_hasNoBindAddressSetting] pins that, so the day the launcher gains the key this test goes red
 /// and the shipped file takes `127.0.0.1` (until then the loopback bound is the unit's: S3A's `temperd.service`).
 class ShippedListenerTest {
-    private static final Path SHIPPED = Path.of("src/main/terra/terra.toml");
+    private static final Path TERRA = Path.of("src/main/terra");
+    private static final Path SHIPPED = TERRA.resolve("terra.toml");
     private static final Pattern PORT = Pattern.compile("(?m)^port\\s*=\\s*(\\d+)\\s*$");
 
     @TempDir
@@ -36,6 +37,7 @@ class ShippedListenerTest {
 
     @Test
     void launcher_hasNoBindAddressSetting() throws IOException {
+        copyShipped();
         Files.writeString(directory.resolve("terra.toml"),
                           """
                 [http]
@@ -53,5 +55,19 @@ class ShippedListenerTest {
 
         assertThat(plan.isFailure()).isTrue();
         plan.onFailure(cause -> assertThat(cause.message()).contains("Unknown host setting: http.bind_host"));
+    }
+
+    private void copyShipped() throws IOException {
+        try (var tree = Files.walk(TERRA)) {
+            for (var source : tree.toList()) {
+                var target = directory.resolve(TERRA.relativize(source).toString());
+
+                if (Files.isDirectory(source)) {
+                    Files.createDirectories(target);
+                } else {
+                    Files.copy(source, target);
+                }
+            }
+        }
     }
 }
