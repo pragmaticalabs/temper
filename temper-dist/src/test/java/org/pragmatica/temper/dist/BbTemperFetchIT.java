@@ -250,6 +250,28 @@ class BbTemperFetchIT {
         }
     }
 
+    /// #189 F1: the completeness scan lists the whole checkout, so a directory nobody's report glob names, which the fetched set never
+    /// enters, is still a listing the fetch must be able to read: unreadable -> refused. Only the scan sees it (the fetched set's
+    /// own errors cannot stand in), so this pins the scan's error check. Mutation: the scan's find errors discarded again -> exit 0, red.
+    @Test
+    void anUnreadableDirectoryOutsideEveryReportGlob_refusesTheFetch_nonzero() throws Exception {
+        xml("m/target/surefire-reports", "TEST-a.xml", FRESH, 1);
+        var hidden = Files.createDirectories(co.resolve("m/target/elsewhere"));
+
+        assertThat(hidden.toFile().setReadable(false) && hidden.toFile().setExecutable(false)).isTrue();
+        try {
+            assumeFalse(Files.isReadable(hidden), "root reads everything: the input cannot be built");
+            var run = fetch();
+
+            assertThat(run.rc()).as(run.out()).isEqualTo(74);
+            assertThat(run.err()).contains("elsewhere");
+            assertThat(fetched()).isEmpty();
+        } finally {
+            hidden.toFile().setReadable(true);
+            hidden.toFile().setExecutable(true);
+        }
+    }
+
     /// #189 F1: no .bb/run.marker means the run's reports cannot be told from older ones: the fetch is refused, never an empty listing.
     /// Mutation: the marker check removed -> find fails silently, nothing is listed, exit 0, red.
     @Test
@@ -259,7 +281,7 @@ class BbTemperFetchIT {
         var run = fetch();
 
         assertThat(run.rc()).as(run.out()).isEqualTo(74);
-        assertThat(run.err()).contains("run.marker");
+        assertThat(run.err()).contains("run.marker", "cannot be told from older ones");
         assertThat(fetched()).isEmpty();
     }
 
