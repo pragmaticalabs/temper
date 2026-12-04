@@ -1,0 +1,125 @@
+package org.pragmatica.temper.v2.agent.source;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/// A real git repository, a bare mirror, a bundle of the commit and a stub `mvn` that records what it was called with; job.sh runs
+/// from the module's source tree under `bash` (G6).
+final class JobFixture {
+    static final Path JOB = Path.of("src/main/sh/job.sh").toAbsolutePath();
+
+    final Path root;
+    final Path base;
+    final Path mirror;
+    final Path bundle;
+    final Path bin;
+    final Path calls;
+    final Path out;
+    final Path ws;
+    final Path tail;
+    final String sha;
+
+    JobFixture(Path root, Map<String, String> files) throws IOException {
+        this.root = root;
+        base = root.resolve("base");
+        mirror = root.resolve("mirror.git");
+        bundle = root.resolve("src.bundle");
+        bin = root.resolve("bin");
+        calls = root.resolve("calls");
+        out = root.resolve("out");
+        ws = root.resolve("ws");
+        tail = root.resolve("tail");
+        Files.createDirectories(base);
+        Files.createDirectories(bin);
+        Files.createDirectories(tail);
+        git(base, "init", "-q", "-b", "main");
+        git(base, "config", "user.email", "t@example.org");
+        git(base, "config", "user.name", "t");
+        write(base.resolve(".gitignore"), "target/\n.m2-local/\n");
+        write(base.resolve("a.txt"), "aaa\n");
+        for (var file : files.entrySet()) {
+            write(base.resolve(file.getKey()), file.getValue());
+        }
+        git(base, "add", "-A");
+        git(base, "commit", "-q", "-m", "c1");
+        sha = git(base, "rev-parse", "HEAD").trim();
+        write(bin.resolve("mvn"), """
+            #!/usr/bin/env bash
+            echo "MAVEN_ARGS=$MAVEN_ARGS ARGS=$* CWD=$(pwd)" >> "$STUB_CALLS"
+            case " $* " in *license:check*) [ "${STUB_LICENSE_FAIL:-0}" = 1 ] && exit 1;; esac
+            [ "${STUB_TOUCH_TRACKED:-0}" = 1 ] && echo x >> a.txt
+            [ -n "${STUB_TAIL_WRITE:-}" ] && { touch "$STUB_TAIL_WRITE/x" || exit 7; }
+            exit 0
+            """);
+        bin.resolve("mvn").toFile().setExecutable(true);
+    }
+
+    JobFixture bundled() throws IOException {
+        git(root, "init", "-q", "--bare", mirror.toString());
+        git(base, "bundle", "create", bundle.toString(), "main");
+        return this;
+    }
+
+    JobFixture mirrored() throws IOException {
+        git(root, "clone", "-q", "--mirror", base.toString(), mirror.toString());
+        return this;
+    }
+
+    Done job(Map<String, String> env, String... extra) throws IOException, InterruptedException {
+        var command = new ArrayList<>(List.of("bash", JOB.toString(), "--ws", ws.toString(), "--out", out.toString(), "--mirror",
+                                              mirror.toString(), "--tail", tail.toString()));
+        command.addAll(List.of(extra));
+        var builder = new ProcessBuilder(command).redirectErrorStream(true);
+        builder.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        builder.environment().put("STUB_CALLS", calls.toString());
+        builder.environment().putAll(env);
+        var process = builder.start();
+        var output = new String(process.getInputStream().readAllBytes());
+
+        return new Done(process.waitFor(), output);
+    }
+
+    Done job(String... extra) throws IOException, InterruptedException {
+        return job(Map.of(), extra);
+    }
+
+    String file(String name) throws IOException {
+        var path = out.resolve(name);
+
+        return Files.exists(path) ? Files.readString(path) : "";
+    }
+
+    List<String> calls() throws IOException {
+        return Files.exists(calls) ? Files.readAllLines(calls) : List.of();
+    }
+
+    record Done(int exit, String output) {}
+
+    static void write(Path path, String text) throws IOException {
+        Files.createDirectories(path.getParent());
+        Files.writeString(path, text);
+    }
+
+    static String git(Path dir, String... args) throws IOException {
+        var command = new ArrayList<String>(List.of("git", "-C", dir.toString()));
+        command.addAll(List.of(args));
+        var builder = new ProcessBuilder(command).redirectErrorStream(true);
+        builder.environment().keySet().removeIf(key -> key.startsWith("GIT_"));
+        var process = builder.start();
+        var text = new String(process.getInputStream().readAllBytes());
+
+        try {
+            if (process.waitFor() != 0) {
+                throw new IOException("git " + String.join(" ", args) + ": " + text);
+            }
+        } catch (InterruptedException interrupted) {
+            throw new IOException(interrupted);
+        }
+
+        return text;
+    }
+}
