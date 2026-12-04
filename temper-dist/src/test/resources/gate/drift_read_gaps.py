@@ -280,7 +280,159 @@ def take_pins_a_stage_rev_only_when_given():
         eq("rev" in json.loads(buf.getvalue())["stage"], want, "rev=%r" % (rev,))
 
 
-CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_login", "plant_empty_cron")}
+def caps_of_names_the_file_before_equals_or_the_last_word():
+    plant_run(R(0, "/usr/bin/ping = cap_net_raw+ep\n/usr/bin/x cap_chown+ep\n", ""))
+    eq(m.caps_of("/usr"), {"/usr/bin/ping": "cap_net_raw+ep", "/usr/bin/x": "cap_chown+ep"})
+
+
+def owner_mount_is_the_longest_mount_holding_the_path():
+    mounts = [("/", "ext4"), ("/a", "tmpfs"), ("/a/b", "nfs")]
+    eq(m.owner_mount("/a/b/c", mounts), ("/a/b", "nfs"))
+    eq(m.owner_mount("/a/x", mounts), ("/a", "tmpfs"))
+    eq(m.owner_mount("/q", mounts), ("/", "ext4"))
+    eq(m.owner_mount("/q", []), ("", ""))
+
+
+def abstract_sockets_lists_only_the_at_names():
+    plant_run(R(0, "Netid State\nu_str LISTEN 0 4 @abs 5 * 0\nu_str LISTEN 0 4 /run/x 5 * 0\nshort 1\n", ""))
+    eq(m.abstract_sockets(), {"abstract @abs"})
+
+
+def read_d2_fails_on_a_sudo_error_but_not_on_the_two_answers():
+    s = NS(user="u", drop=lambda *a: list(a))
+    plant_run(R(1, "", "boom"))
+    raises(m.Unread, m.read_d2, {"subject": s})
+    for text in ("User u is not allowed to run sudo on h.", "sudo: a password is required"):
+        plant_run(R(1, "", text))
+        eq(m.read_d2({"subject": s}).keys, set())
+
+
+def plant_pid_ns(first, second=None):
+    m.need = lambda p, k="file": m.Got(m.READ, "user:[1]", None, "")
+    m.pids_of = lambda s: {"7": {"CapEff": ["0"]}}
+    m.host_read = lambda p, k="file": first
+
+
+def read_d8_gone_pid_is_skipped_unreadable_is_unread():
+    plant_pid_ns(m.Got(m.ABSENT, None, None, "gone"))
+    o = m.read_d8({"subject": NS(uid=5)})
+    eq((o.unread, o.rules, o.notes), ([], [], []))
+    plant_pid_ns(m.Got(m.UNREADABLE, None, None, "denied"))
+    o = m.read_d8({"subject": NS(uid=5)})
+    eq(len(o.unread), 1, "unread")
+    eq(o.notes, [])
+
+
+def resolve_skips_dot_and_goes_up_on_dotdot_and_unreadable_is_unread():
+    m.host_read = lambda p, k="file": m.Got(m.ABSENT, None, None, "gone")
+    eq(m.resolve("/a/./b"), "/a/b")
+    eq(m.resolve("/a/b/../c"), "/a/c")
+    m.host_read = lambda p, k="file": m.Got(m.UNREADABLE, None, None, "denied")
+    raises(m.Unread, m.resolve, "/a")
+
+
+def read_d11_ss_failure_is_unread():
+    plant_run(R(1, "", ""))
+    raises(m.Unread, m.read_d11, {})
+
+
+def read_d12_gone_pid_is_skipped():
+    m.pids_of = lambda s: {"7": {}}
+    m.need_unless_gone = lambda p, k="file": None
+    m.timer_findings = lambda u: []
+    o = m.read_d12({"subject": NS(user="u", uid=5), "baseline": {}})
+    eq(o.rules, [])
+
+
+def shown_names_anyone_group_and_user():
+    eq((m.shown(m.ANYONE), m.shown("g:docker"), m.shown("u:root")), ("anyone", "group docker", "root"))
+
+
+def edges_add_keeps_no_self_edge_and_no_duplicate():
+    e = m.Edges()
+    e.add("u:a", "u:a", "p")
+    e.add("u:a", "u:b", "p")
+    e.add("u:a", "u:b", "p")
+    e.add("u:a", "u:b", "q")
+    eq(e.table["u:a"], [("u:b", "p", None), ("u:b", "q", None)])
+
+
+def plant_view(getent_answer):
+    m.read_text = lambda p: "root:x:0:0::/:/bin/sh\n" if p == "/etc/passwd" else ""
+    m.getent = lambda db, key: getent_answer
+
+
+def view_adds_the_getent_name_of_the_uid_to_aether():
+    plant_view("alias:x:2002:2002::/h:/bin/false")
+    v = m.View(ACCOUNT)
+    eq((v.canon("alias"), v.canon("root")), (m.AETHER, "root"))
+
+
+def view_members_of_a_group_no_source_has_is_empty():
+    plant_view(None)
+    eq(m.View(ACCOUNT).members("nogroup"), [])
+
+
+def reach_groups_a_user_whose_primary_group_is_in_the_table_holds_it():
+    m.pids_of = lambda s: {}
+    plant_run(R(0, "2002\n", ""))
+    v = NS(users={"bob": (5, 7)}, uid=2002, gid=2002, canon=lambda n: n, members=lambda n: [])
+    e = m.Edges()
+    m.reach_groups(e, v, NS(), {7: "docker"})
+    eq([(d, t) for d, t, _ in e.table["u:bob"]], [("g:docker", "holds group docker (gid 7), which reaches temper or root")])
+
+
+def reach_sudo_never_asks_for_root():
+    asked = []
+    m.sudo_rules = lambda name: asked.append(name) or []
+    v = NS(users={"root": (0, 0), "bob": (5, 5)}, canon=lambda n: n)
+    m.reach_sudo(m.Obs(), m.Edges(), v, NS(), {})
+    eq(asked, ["bob"])
+
+
+def aether_login_allowgroups_or_denygroups_is_unread():
+    for key in ("allowgroups", "denygroups"):
+        plant_login()
+        m.aether_keys = lambda account, notes, k=key: ([(k, "wheel")], "/k")
+        raises(m.Unread, m.aether_login, m.Obs(), ACCOUNT, True)
+
+
+def sshd_lines_skips_blank_and_comment_lines_and_a_match_block():
+    text = b"\n# comment\nPort 22 # tail\nMatch User bob\n  PermitRootLogin yes\n"
+    m.host_read = lambda p, k="file": m.Got(m.READ, text, None, "")
+    notes = []
+    eq(m.sshd_lines("/etc/ssh/sshd_config", notes), [("port", "22")])
+    eq(notes, [])
+
+
+def sudo_rules_blank_lines_are_skipped_and_a_bare_line_in_the_rules_is_unread():
+    head = "Matching Defaults entries for u on h:\n    env_reset\n\nUser u may run the following commands on h:\n"
+    plant_run(R(0, head + "\n    (root) NOPASSWD: ALL\n\n", ""))
+    eq(m.sudo_rules("u"), [("root", "(root) NOPASSWD: ALL")])
+    plant_run(R(0, head + "    garbage line\n", ""))
+    raises(m.Unread, m.sudo_rules, "u")
+
+
+def polkit_split_leaves_operators_and_parentheses_inside_strings():
+    eq(m.polkit_split('subject.user == "a||b" || x', "||"), ['subject.user == "a||b" ', " x"])
+    eq(m.polkit_split('"a(" || "b"', "||"), ['"a(" ', ' "b"'])
+    eq(m.polkit_split("'a\\'||b' || x", "||"), ["'a\\'||b' ", " x"])
+
+
+def polkit_wrapped_ignores_parentheses_inside_strings():
+    eq(m.polkit_wrapped('("a)")'), True)
+    eq(m.polkit_wrapped("(a) || (b)"), False)
+    eq(m.polkit_wrapped("a"), False)
+
+
+def polkit_returns_a_block_closed_without_a_semicolon_leaves_no_condition_behind():
+    code = 'if (subject.user == "a") { return polkit.Result.YES }\nreturn polkit.Result.NO;'
+    eq(m.polkit_returns("r", code), [("YES", ['subject.user == "a"']), ("NO", [])])
+    eq(m.polkit_returns("r", 'if (subject.user == "a") return polkit.Result.YES; return polkit.Result.NO;'),
+       [("YES", ['subject.user == "a"']), ("NO", [])])
+
+
+CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_login", "plant_empty_cron", "plant_pid_ns", "plant_view")}
 
 if sys.argv[2] == "--list":
     print("\n".join(CHECKS))
