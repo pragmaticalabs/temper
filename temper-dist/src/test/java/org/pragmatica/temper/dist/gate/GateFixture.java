@@ -101,6 +101,7 @@ final class GateFixture {
                           (Files.exists(ledger)
                            ? Files.readString(ledger)
                            : "") + line);
+        Files.setPosixFilePermissions(ledger, PosixFilePermissions.fromString("rw-r--r--"));
 
         return this;
     }
@@ -110,6 +111,8 @@ final class GateFixture {
 
         Files.createDirectories(file.getParent());
         Files.writeString(file, text);
+        // the host's umask may be 002: the gate refuses group-writable inputs (86)
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
 
         return this;
     }
