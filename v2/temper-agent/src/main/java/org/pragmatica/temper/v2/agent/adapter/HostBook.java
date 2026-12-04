@@ -5,7 +5,6 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.book.Admission;
 import org.pragmatica.temper.v2.agent.book.Decision;
-import org.pragmatica.temper.v2.agent.book.Refusal;
 import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.entry.JobBook;
 import org.pragmatica.temper.v2.agent.guard.GuardReading;
@@ -15,6 +14,7 @@ import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 
 import static org.pragmatica.lang.Result.success;
 
@@ -115,8 +115,8 @@ public record HostBook(HostFiles files,
         return switch (decision) {
             case Decision.Accepted _ when guards.refusesOffers() -> tickets.accept(offer.id()).map(held -> held.isPresent()
                                                                                                            ? decision
-                                                                                                           : Decision.refused(offer,
-                                                                                                                              Refusal.DISK_LOW));
+                                                                                                           : Decision.Refused.refused(offer,
+                                                                                                                                      RefusalReason.DISK_LOW));
             default -> success(decision);
         };
     }

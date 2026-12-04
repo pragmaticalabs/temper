@@ -1,20 +1,14 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.security.MessageDigest;
-import java.nio.charset.StandardCharsets;
-import java.util.HexFormat;
 import java.util.List;
-import java.util.regex.Pattern;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
-import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.guard.GuardTerms;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostState;
 import org.pragmatica.temper.v2.protocol.check.Components;
-
-import static org.pragmatica.lang.Result.success;
 
 
 /// The terms the agent decides by, read through `temper-terms`, the one program that turns the terms file into numbers (design
@@ -27,7 +21,6 @@ import static org.pragmatica.lang.Result.success;
 public record TermsProgram(CommandRunner runner, HostFiles files, String workspace) implements TermsSource {
     private static final String PROGRAM = "temper-terms";
     private static final String TERMS_FILE = "/etc/temper/terms";
-    private static final Pattern ONE_INTEGER = Pattern.compile("[0-9]+\n");
 
     public TermsProgram(CommandRunner runner, HostFiles files, String workspace) {
         this.runner = runner;
@@ -59,19 +52,10 @@ public record TermsProgram(CommandRunner runner, HostFiles files, String workspa
 
         return runner.run(argv)
                      .flatMap(output -> output.stdout(argv))
-                     .flatMap(text -> integer(name, text));
-    }
-
-    private static Result<Long> integer(String name, String text) {
-        return ONE_INTEGER.matcher(text).matches()
-               ? Result.lift(Causes::fromThrowable,
-                             () -> Long.parseLong(text.strip()))
-               : Causes.cause("temper-terms get " + name + " did not print exactly one integer").result();
+                     .flatMap(text -> HostState.integer("temper-terms get " + name, text));
     }
 
     private Result<String> sha256() {
-        return files.read(TERMS_FILE)
-                    .flatMap(text -> Result.lift(Causes::fromThrowable,
-                                                 () -> HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)))));
+        return HostState.sha256(files, TERMS_FILE);
     }
 }

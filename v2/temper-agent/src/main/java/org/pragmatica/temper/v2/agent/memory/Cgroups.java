@@ -58,9 +58,11 @@ public record Cgroups(HostFiles files) {
     }
 
     /// The `partitions{queue,login,standing}` of the poll body, read as the pinned bytes of the three slices (marked guess:
-    /// the design names the fields, D1005, not their unit; swap is not added).
+    /// the design names the fields, D1005, not their unit; swap is not added). The login and standing slices are the host's own
+    /// (a host with no login session has no `user.slice` of bytes): the host's proof that one is absent is zero pinned bytes there
+    /// (MARKED GUESS G7, as a job's cgroup), while the queue slice, which the residue is read from, must be there.
     public Result<Partitions> partitions() {
-        return Result.all(pinned(QUEUE), pinned(LOGIN), pinned(STANDING)).map(Partitions::partitions);
+        return Result.all(pinned(QUEUE), jobPinned(LOGIN), jobPinned(STANDING)).map(Partitions::partitions);
     }
 
     /// The pinned bytes of a job's cgroup. A cgroup the host answers "no such file" for holds no bytes of the queue slice, so it

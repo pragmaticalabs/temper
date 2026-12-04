@@ -8,6 +8,7 @@ import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.seam.HostDirectory;
 import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.seam.HostState;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
@@ -41,6 +42,6 @@ public record DiskTickets(HostDirectory directories, HostFiles files, String dir
 
     @Override
     public Result<Option<String>> find(TicketId id, String file) {
-        return files.find(dir + "/" + id.value() + "/" + file);
+        return HostState.find(files, dir + "/" + id.value() + "/" + file);
     }
 }
