@@ -13,6 +13,7 @@ import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
@@ -132,5 +133,13 @@ class ReadingCoreTest {
                 .isEqualTo(Reading.Served.unfinished());
         assertThat(Reading.served(offered("t2", "h1", 1, 1, 0), Option.none(), FLEET, clock(0, 10)).unwrap())
                 .isEqualTo(Reading.Served.unfinished());
+    }
+
+    @Test
+    void refusedSubmit_isServedRefusedWithItsReasonAndTheRefusedCause() {
+        var served = Reading.refused(id("t1"), RefusalReason.WHITESPACE_ARGUMENT, at(5)).unwrap();
+
+        assertThat(served.verdict()).isEqualTo(Option.some(Verdict.Refused.refused(RefusalReason.WHITESPACE_ARGUMENT)));
+        assertThat(served.cause()).isEqualTo(Option.some(TicketCause.REFUSED));
     }
 }
