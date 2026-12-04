@@ -267,6 +267,7 @@ class BbInstallIT {
         assertThat(pin("BB_LIB_PRES0A")).isEqualTo(BbFixtures.md5(prev("bb-queue-lib.sh.pres0a")));
         assertThat(pin("BB_HOLD_PRES0A")).isEqualTo(BbFixtures.md5(prev("bb-hold.pres0a")));
         assertThat(pin("BB_BUILD_PRE189")).isEqualTo(BbFixtures.md5(prev("bb-build.pre189")));
+        assertThat(pin("BB_TEST_PRE189")).isEqualTo(BbFixtures.md5(prev("bb-test.pre189")));
         assertThat(pin("BB_LIB_PRE189")).isEqualTo(BbFixtures.md5(prev("bb-queue-lib.sh.pre189")));
         assertThat(pin("BB_RESULT_PRE189")).isEqualTo(BbFixtures.md5(prev("bb-result.pre189")));
         assertThat(pin("BB_MUTATE_PRE189")).isEqualTo(BbFixtures.md5(prev("bb-mutate.pre189")));
@@ -297,6 +298,7 @@ class BbInstallIT {
         assertThat(refused.stdout().trim()).isEqualTo("refused builder@h1 bb-test installed=" + BbFixtures.md5("a stranger's bb-test\n".getBytes())
                                                      + " expected=" + pin("BB_TEST_PRE76")
                                                      + "|" + pin("BB_TEST_PRE86")
+                                                     + "|" + pin("BB_TEST_PRE189")
                                                      + "|" + pin("BB_TEST_NEW"));
         assertThat(listing(tools)).isEqualTo(before);
     }
@@ -1335,26 +1337,27 @@ class BbInstallIT {
         assertThat(tools.resolve("bb-queue-lib.sh.bak-" + pin("BB_LIB_PRE164"))).hasBinaryContent(prev("bb-queue-lib.sh.pre164"));
     }
 
-    /// #189: a host holding main's bb-build, bb-queue-lib.sh, bb-result, bb-mutate and bb-tickets from before the report directories were
+    /// #189: a host holding main's bb-build, bb-queue-lib.sh, bb-result, bb-mutate, bb-tickets and bb-test from before the report directories were
     /// defined once (their BB_*_PRE189 pins) is accepted and upgraded; each .bak file is the old file.
-    /// Mutation: drop any BB_*_PRE189 from accepted_of -> that file is refused, exit 65, red.
+    /// Mutation: drop any BB_*_PRE189 (the six) from accepted_of -> that file is refused, exit 65, red.
     @Test
-    void aHostWithTheFiveToolsBeforeTheReportDirectoryDefinition_isAcceptedAndUpgraded() throws Exception {
+    void aHostWithTheSixToolsBeforeTheReportDirectoryDefinition_isAcceptedAndUpgraded() throws Exception {
         var tools = host("h1");
-        var five = List.of(new String[] {"bb-build", "BB_BUILD"},
+        var six = List.of(new String[] {"bb-build", "BB_BUILD"},
                            new String[] {"bb-queue-lib.sh", "BB_LIB"},
                            new String[] {"bb-result", "BB_RESULT"},
                            new String[] {"bb-mutate", "BB_MUTATE"},
-                           new String[] {"bb-tickets", "BB_TICKETS"});
+                           new String[] {"bb-tickets", "BB_TICKETS"},
+                           new String[] {"bb-test", "BB_TEST"});
 
-        for (var t : five) {
+        for (var t : six) {
             Files.write(tools.resolve(t[0]), prev(t[0] + ".pre189"));
         }
         var run = install("builder@h1");
 
         assertThat(run.rc()).as(run.stdout() + run.stderr()).isZero();
         assertThat(run.stdout()).doesNotContain("refused");
-        for (var t : five) {
+        for (var t : six) {
             assertThat(run.stdout()).contains("installed builder@h1 " + t[0] + " before=" + pin(t[1] + "_PRE189") + " after=" + pin(t[1] + "_NEW"));
             assertThat(tools.resolve(t[0])).hasBinaryContent(Files.readAllBytes(OPS_BB.resolve(t[0])));
             if (!t[0].equals("bb-tickets")) {   // the installer keeps no .bak of bb-tickets

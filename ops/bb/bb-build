@@ -372,6 +372,7 @@ if [ "${1:-}" != __run ] && [ "${BB_QUEUE:-1}" = 0 ]; then
   [ ! -d "$B" ] || rm -f "$B/ticket"
   A=("$@"); if [ "${A[0]:-}" = --since ]; then A=("${A[@]:3}"); else A=("${A[@]:1}"); fi   # the maven args after [--since <sha>] <checkout>
   refuse_repeated_test_goal ${A[@]+"${A[@]}"}   # #132, before anything runs
+  BB_REPORT_DIRS=$( LIB_READONLY=1; . "$(dirname "$SELF")/bb-queue-lib.sh"; printf %s "$BB_REPORT_DIRS")   # #189: this branch never sources the lib at top level, so it reads the one definition in a subshell
   selected_testcases / / select 0 ${A[@]+"${A[@]}"} \
     || { echo "refusing (rc 19): BB_QUEUE=0 cannot count a -Dtest/-Dit.test selection (bb-build-direct writes .bb/rc from its own detached job; ZERO-TESTCASE REFUSAL, #86); run it through the queue" >&2; exit 19; }
   unset BB_ORDER_AT BB_DRIVER_PID BB_DRIVER_START BB_MUTANT_BOUND   # no ticket here: nothing to order

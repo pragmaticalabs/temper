@@ -89,7 +89,7 @@ readonly BB_BUILD_PRE131=b3afd3d43fe1ad156640bb9b534ac19e   # the version before
 readonly BB_BUILD_PRE164=c81e1cf4c486125dd48d91f31be498a2   # the version before #164: the bound runner stops the waiter's whole tree, its end-read substitutions included
 readonly BB_BUILD_PRES0A=fa062c0204d90ca88d51000f3e47d2c2   # the version before S0A: no CLOSED-V2 refusal at the enqueue site or on the BB_QUEUE=0 path
 readonly BB_BUILD_PRE189=6fe19e6012ef416d55e920201b8d41bc   # the version before #189: the report directories are spelled in the tool itself
-readonly BB_BUILD_NEW=f57f656e3c547ce999cda4b8e073bfe9
+readonly BB_BUILD_NEW=92fc29c36ff394f095297c435d052db7
 # bb-jbct-bootstrap: absent on every host before its first install; bb-build calls it, so it is installed first.
 readonly BB_JBCTBOOT_NEW=3e5396ecee48b99949456cf805df1e60
 # bb-result: absent on every host before its first install. No trailing comment on a pin line: bb-drift reads it by pattern.
@@ -142,7 +142,9 @@ readonly BB_CPRECORD_NEW=3a75a8750a940c983170a43c6c8611b0
 readonly BB_TEST_PRE76=4a3022874afe57bbaea792a53c063f7e
 # BB_TEST_PRE86: the #76 bb-test (java runs with --fail-if-no-tests; bb-build does not count a launch's testcases, issue #86)
 readonly BB_TEST_PRE86=13f8e8c9a2e098dbf67cc478cf4e8928
-readonly BB_TEST_NEW=8575f788316f02e0030574d4bc497a56
+# BB_TEST_PRE189: the version before #189 (its header names the report directory spelling the gate refuses)
+readonly BB_TEST_PRE189=8575f788316f02e0030574d4bc497a56
+readonly BB_TEST_NEW=ebc68d7b2859292162c39f734fda6f96
 readonly BB_TESTCOUNT_NEW=7ef8a4c3eba2a517146eed6d7ac31511
 readonly BB_MUTATE_OLD=f9bfbd37c5feafe67995f6716e8fecb0   # the host snapshot, identical on all four hosts: batch credit unsound for multi-module specs
 readonly BB_MUTATE_PREVIA=2c341d44d428ba445db7ea03ee90af64   # the batch-sound version (#41): does not export BB_VIA (issue #46)
@@ -198,7 +200,7 @@ accepted_of() {  # the md5s a host may hold besides absent, in the order the ref
     bb-await) echo "$BB_AWAIT_PREREFUSED $BB_AWAIT_PRE90 $BB_AWAIT_PRE131 $BB_AWAIT_NEW" ;;
     bb-mutate) echo "$BB_MUTATE_OLD $BB_MUTATE_PREVIA $BB_MUTATE_PRE97 $BB_MUTATE_PRE100 $BB_MUTATE_PRE116 $BB_MUTATE_PRE135 $BB_MUTATE_PRE167 $BB_MUTATE_PRE189 $BB_MUTATE_NEW" ;;
     bb-result) echo "$BB_RESULT_PRECP $BB_RESULT_PRE80 $BB_RESULT_PRE131 $BB_RESULT_PRE189 $BB_RESULT_NEW" ;;
-    bb-test) echo "$BB_TEST_PRE76 $BB_TEST_PRE86 $BB_TEST_NEW" ;;
+    bb-test) echo "$BB_TEST_PRE76 $BB_TEST_PRE86 $BB_TEST_PRE189 $BB_TEST_NEW" ;;
     bb-co-gc) echo "$BB_COGC_PRE154 $BB_COGC_NEW" ;;
     *) new_of "$1" ;;
   esac
