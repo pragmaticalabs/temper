@@ -11,6 +11,7 @@ import org.pragmatica.temper.v2.agent.memory.MemInfo;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
+import org.pragmatica.temper.v2.protocol.spec.NetMode;
 
 import static org.pragmatica.lang.Result.success;
 
@@ -48,16 +49,33 @@ public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, S
     }
 
     /// AD3: accepts or refuses one offer. A refusal is a `Decision`; a failure means an input could not be read, and the caller
-    /// accepts nothing (C-S2-HOSTREAD). An offer whose Spec has no run deadline is refused before any input is read
-    /// (C-S11-DEADLINE: every unit starts bounded).
+    /// accepts nothing (C-S2-HOSTREAD). An offer the agent cannot run at all is refused before any input is read: one whose Spec
+    /// asks for `--net isolated` (builds run with `--net host` until AD7 lands: fail closed, WP11) and one whose Spec has no run
+    /// deadline (C-S11-DEADLINE: every unit starts bounded).
     public Result<Decision> decide(Offer offer, Option<Long> hCtlOverride) {
+        return unrunnable(offer).map(reason -> success(Decision.refused(offer, reason)))
+                                .or(() -> read(offer, hCtlOverride));
+    }
+
+    private Result<Decision> read(Offer offer, Option<Long> hCtlOverride) {
+        return Result.all(memTotal(),
+                          JobBook.jobBook(tickets))
+                     .flatMap((total, book) -> decided(offer, hCtlOverride, total, book));
+    }
+
+    private static Option<Refusal> unrunnable(Offer offer) {
+        return offer.spec()
+                    .net() == NetMode.ISOLATED
+               ? Option.some(Refusal.NET_ISOLATED_UNSUPPORTED)
+               : withoutDeadline(offer);
+    }
+
+    private static Option<Refusal> withoutDeadline(Offer offer) {
         return offer.spec()
                     .runDeadlineSeconds()
                     .isEmpty()
-               ? success(Decision.refused(offer, Refusal.NO_RUN_DEADLINE))
-               : Result.all(memTotal(),
-                            JobBook.jobBook(tickets))
-                       .flatMap((total, book) -> decided(offer, hCtlOverride, total, book));
+               ? Option.some(Refusal.NO_RUN_DEADLINE)
+               : Option.none();
     }
 
     /// G-h: an id already in the book is not admitted again (`Decision.reoffered`); any other offer meets the rules.

@@ -46,8 +46,7 @@ class IsolatedOfferRefusedTest {
         var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
         var offer = BookFixture.isolated("t1", GIB, false);
 
-        var decision = (Decision.Refused) admission.decide(offer, Option.none()).unwrap();
-
-        assertThat(decision.listed().reason()).isEqualTo("net-isolated-unsupported");
+        assertThat(admission.decide(offer, Option.none()).unwrap()).isInstanceOfSatisfying(Decision.Refused.class,
+                                                                                           refused -> assertThat(refused.listed().reason()).isEqualTo("net-isolated-unsupported"));
     }
 }
