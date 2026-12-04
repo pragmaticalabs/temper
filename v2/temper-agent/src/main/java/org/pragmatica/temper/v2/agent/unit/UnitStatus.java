@@ -5,8 +5,11 @@ import java.util.List;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.seam.UnitProperties;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+
+import static org.pragmatica.lang.Result.success;
 
 
 /// What one `systemctl --user show` of one job unit says, all of it from ONE invocation (three properties read in three runs
@@ -76,13 +79,56 @@ public sealed interface UnitStatus {
         }
     }
 
-    /// RED STUB (WP2 red-first): the argument vector of the one `show` of a unit.
+    /// The argument vector of the one `show` of a unit: every property in one run, times in UTC.
     static List<String> show(String unit) {
-        return List.of();
+        return List.of("systemctl",
+                       "--user",
+                       "show",
+                       "--timestamp=utc",
+                       "--property=" + String.join(",", PROPERTIES),
+                       unit);
     }
 
-    /// RED STUB (WP2 red-first): the status of the unit, from one run through the command seam.
+    /// The status of the unit, from one run through the command seam.
     static Result<UnitStatus> read(CommandRunner runner, String unit) {
-        return UnitError.Unknown.unknown("unit status not implemented").result();
+        return runner.run(show(unit))
+                     .flatMap(output -> output.stdout(show(unit)))
+                     .flatMap(UnitProperties::unitProperties)
+                     .flatMap(properties -> unitStatus(unit, properties));
+    }
+
+    /// The status the properties of the unit describe: `not-found` is a unit that is gone, `loaded` one that is there, and any
+    /// other load state (masked, an error) is a value the unit layer has no row for.
+    static Result<UnitStatus> unitStatus(String unit, UnitProperties properties) {
+        return properties.text("LoadState")
+                         .flatMap(load -> switch (load) {
+            case "not-found" -> success(new NotLoaded(unit, load));
+            case "loaded" -> loaded(unit, properties);
+            default -> UnitError.Unknown.unknown("LoadState " + load).result();
+        });
+    }
+
+    private static Result<UnitStatus> loaded(String unit, UnitProperties properties) {
+        return Result.all(properties.text("ActiveState"),
+                          properties.text("SubState"),
+                          properties.text("Result"),
+                          properties.text("ExecMainCode"),
+                          properties.integer("ExecMainStatus"),
+                          properties.instant("ExecMainStartTimestamp"),
+                          properties.instant("ExecMainExitTimestamp"),
+                          properties.text("FragmentPath"),
+                          properties.text("InvocationID"))
+                     .flatMap((active, sub, result, code, status, start, exit, fragment, invocation) -> properties.text("ControlGroup")
+                                                                                                                  .map(group -> new Loaded(unit,
+                                                                                                                                           active,
+                                                                                                                                           sub,
+                                                                                                                                           result,
+                                                                                                                                           code,
+                                                                                                                                           status,
+                                                                                                                                           start,
+                                                                                                                                           exit,
+                                                                                                                                           fragment,
+                                                                                                                                           invocation,
+                                                                                                                                           group)));
     }
 }
