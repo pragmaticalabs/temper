@@ -51,7 +51,7 @@ class HostReadGateTest {
     /// `HostText.number` reads a token, never a file: a class that holds a `HostFiles` reads files through `HostText.read`.
     private static final Pattern TOKEN = Pattern.compile("\\bHostText\\s*\\.\\s*number\\b");
     private static final Pattern FILES = Pattern.compile("\\bHostFiles\\b");
-    private static final List<String> PARSER_HOMES = List.of("HostText.java", "Grammar.java");
+    private static final List<String> PARSER_HOMES = List.of("HostText.java", "Grammar.java", "UnitProperties.java");
     private static final Path MAIN = Path.of("src/main/java");
     private static final Path TEST = Path.of("src/test/java");
     private static final List<String> CLOCK_HOMES = List.of("HostClock.java");

@@ -71,4 +71,36 @@ public sealed interface UnitError extends Cause {
             return FACTORY.apply(path);
         }
     }
+
+    /// A unit that has no main exit yet: there is no exit to give.
+    record NotEnded(String unit, String message) implements UnitError {
+        public NotEnded(String unit, String message) {
+            this.unit = unit;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NotEnded, String> FACTORY = Causes.forOneValue("Unit %s has not ended: it reports no main exit",
+                                                                        NotEnded::new);
+
+        public static NotEnded notEnded(String unit) {
+            return FACTORY.apply(unit);
+        }
+    }
+
+    /// A `show` value the exit table has no row for (an exit code kind, a signal number, a load state): never mapped to a
+    /// made-up exit.
+    record Unknown(String what, String message) implements UnitError {
+        public Unknown(String what, String message) {
+            this.what = what;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<Unknown, String> FACTORY = Causes.forOneValue("The exit table has no row for %s", Unknown::new);
+
+        public static Unknown unknown(String what) {
+            return FACTORY.apply(what);
+        }
+    }
 }
