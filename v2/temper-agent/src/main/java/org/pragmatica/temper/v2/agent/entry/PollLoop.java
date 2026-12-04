@@ -1,0 +1,119 @@
+package org.pragmatica.temper.v2.agent.entry;
+
+import java.util.List;
+
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.agent.entry.EpochRule.Adopted;
+import org.pragmatica.temper.v2.agent.entry.EpochRule.Current;
+import org.pragmatica.temper.v2.agent.entry.EpochRule.Ignored;
+import org.pragmatica.temper.v2.protocol.check.Components;
+import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
+import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+
+import static org.pragmatica.lang.Result.success;
+import static org.pragmatica.lang.Unit.unit;
+
+
+/// One poll and the application of its answer, in IB1's order (design 5.1; one poll in flight, answers applied in order): the
+/// offers are accepted (step 1), the controller's compare-and-set has run (step 2, between the send and the read of the answer),
+/// the answer is read (step 3), and the ids in `running[]` that have an `accept.json` get a grant and a unit, the ids in
+/// `revoked[]` are deleted (step 4). The loop owns that order and the fault points between its steps; everything it
+/// reads or writes is a seam. A failure anywhere ends this poll, and the next answer states the id again.
+public record PollLoop(PollSource source,
+                       PollTransport transport,
+                       JobBook book,
+                       AnswerExtras extras,
+                       EpochStore epochs,
+                       FaultHook hooks) {
+    public PollLoop(PollSource source,
+                    PollTransport transport,
+                    JobBook book,
+                    AnswerExtras extras,
+                    EpochStore epochs,
+                    FaultHook hooks) {
+        this.source = source;
+        this.transport = transport;
+        this.book = book;
+        this.extras = extras;
+        this.epochs = epochs;
+        this.hooks = hooks;
+        Components.nonNull(this);
+    }
+
+    public static PollLoop pollLoop(PollSource source,
+                                    PollTransport transport,
+                                    JobBook book,
+                                    AnswerExtras extras,
+                                    EpochStore epochs,
+                                    FaultHook hooks) {
+        return new PollLoop(source, transport, book, extras, epochs, hooks);
+    }
+
+    public Result<Unit> pollOnce() {
+        return epochs.read()
+                     .flatMap(source::snapshot)
+                     .flatMap(transport::exchange)
+                     .map(reply -> hooks.at(FaultPoint.ANSWER_READ, reply))
+                     .flatMap(this::apply);
+    }
+
+    private Result<Unit> apply(PollReply reply) {
+        return switch (reply) {
+            case PollReply.Answered answered -> epochs.read().flatMap(owned -> admit(owned, answered.body()));
+            case PollReply.Retired retired -> book.retire().flatMap(done -> epochs.write(0));
+        };
+    }
+
+    private Result<Unit> admit(long owned, AnswerBody answer) {
+        return switch (EpochRule.decide(owned, answer.epoch())) {
+            case Ignored ignored -> success(unit());
+            case Current current -> applyAnswer(current.epoch(), answer);
+            case Adopted adopted -> adopt(adopted.epoch()).flatMap(done -> applyAnswer(adopted.epoch(), answer));
+        };
+    }
+
+    private Result<Unit> adopt(long epoch) {
+        return epochs.write(epoch)
+                     .flatMap(done -> book.discardOlderThan(epoch));
+    }
+
+    private Result<Unit> applyAnswer(long epoch, AnswerBody answer) {
+        return sequence(answer.offers(),
+                        this::accept).flatMap(done -> sequence(answer.running(),
+                                                               id -> start(epoch,
+                                                                           answer.answerSeq(),
+                                                                           id)))
+                       .flatMap(done -> sequence(answer.revoked(),
+                                                 this::revoke))
+                       .flatMap(done -> extras.apply(answer));
+    }
+
+    private Result<Unit> accept(Offer offer) {
+        return book.accept(offer)
+                   .map(written -> hooks.at(FaultPoint.ACCEPT_WRITTEN, written));
+    }
+
+    private Result<Unit> start(long epoch, long answerSeq, TicketId id) {
+        return book.grant(id, epoch, answerSeq)
+                   .flatMap(granted -> granted.map(this::run)
+                                              .or(success(unit())));
+    }
+
+    private Result<Unit> run(TicketId id) {
+        return book.start(hooks.at(FaultPoint.GRANT_WRITTEN, id));
+    }
+
+    private Result<Unit> revoke(TicketId id) {
+        return book.revoke(hooks.at(FaultPoint.ACCEPT_DELETING, id));
+    }
+
+    private static <T> Result<Unit> sequence(List<T> items, Fn1<Result<Unit>, T> step) {
+        return items.stream()
+                    .reduce(success(unit()),
+                            (done, item) -> done.flatMap(finished -> step.apply(item)),
+                            (left, right) -> left);
+    }
+}
