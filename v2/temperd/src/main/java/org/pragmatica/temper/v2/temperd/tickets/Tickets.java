@@ -197,7 +197,7 @@ public interface Tickets {
         }
     }
 
-    /// A ticket as served: the row, its spec (immutable since submit, VR1), the record when one is stored, and the verdict and
+    /// A ticket as served: the row, its spec (immutable since submit, VR1; absent for a refusal, which never became a `Spec`), the record when one is stored, and the verdict and
     /// cause the core computes beside them (both present or both absent). `state` is the displayed state: a `RUNNING` ticket on
     /// a silent host reads `RUNNING(host-silent: <cause>)` (IB5).
     record TicketServed(String id,
@@ -210,7 +210,7 @@ public interface Tickets {
                         long budget,
                         Option<String> pin,
                         String source,
-                        Spec spec,
+                        Option<Spec> spec,
                         Option<TicketRecord> record,
                         Option<Verdict> verdict,
                         Option<TicketCause> cause) {
@@ -226,7 +226,7 @@ public interface Tickets {
                                                 long budget,
                                                 Option<String> pin,
                                                 String source,
-                                                Spec spec,
+                                                Option<Spec> spec,
                                                 Option<TicketRecord> record,
                                                 Option<Verdict> verdict,
                                                 Option<TicketCause> cause) {
@@ -244,6 +244,29 @@ public interface Tickets {
                                     record,
                                     verdict,
                                     cause);
+        }
+
+        /// A refusal as a sealed ticket: `SEALED`, the verdict and cause the core computes for a refused record, no spec. MARKED GUESS:
+        /// the columns a refusal has no value for read as zero (`lastSeq`, `priority`, `budget`) and the deadline as the submit time
+        /// (it is born sealed, nothing waits).
+        static Result<TicketServed> refused(Refusals.RefusedRow row) {
+            return Reading.refused(row.id(),
+                                   row.reason(),
+                                   row.at())
+                          .map(beside -> ticketServed(row.id().text(),
+                                                      "SEALED",
+                                                      row.lane(),
+                                                      0,
+                                                      0,
+                                                      row.at(),
+                                                      row.at(),
+                                                      0,
+                                                      Option.none(),
+                                                      row.source(),
+                                                      Option.none(),
+                                                      Option.none(),
+                                                      beside.verdict(),
+                                                      beside.cause()));
         }
 
         static Result<TicketServed> served(Stored stored, Fleet fleet, ReadClock clock) {
@@ -290,7 +313,7 @@ public interface Tickets {
                                 submission.budget(),
                                 submission.pin().map(HostName::text),
                                 submission.source(),
-                                submission.spec(),
+                                Option.some(submission.spec()),
                                 stored.record(),
                                 beside.verdict(),
                                 beside.cause());
@@ -322,7 +345,8 @@ public interface Tickets {
             return connector.queryOptional(BY_ID,
                                            TicketRows::stored,
                                            query.id().text())
-                            .flatMap(found -> found.fold(() -> Promise.success(Option.<TicketServed> none()),
+                            .flatMap(found -> found.fold(() -> Refusals.served(connector,
+                                                                               query.id()),
                                                          stored -> serve(connector, stored).map(Option::some)));
         }
 
@@ -331,7 +355,8 @@ public interface Tickets {
             return rows(query).flatMap(rows -> clockAndFleet(connector).flatMap((clock, fleet) -> TicketServed.listed(rows,
                                                                                                                       query,
                                                                                                                       fleet,
-                                                                                                                      clock).async()));
+                                                                                                                      clock).async()))
+                       .flatMap(tickets -> Refusals.listed(connector, query, tickets));
         }
 
         @Override
@@ -347,11 +372,16 @@ public interface Tickets {
 
         /// VR8, F14 and the insert in one transaction: the source is held (and its `last_ref_at` refreshed), the spec parses, a dedup
         /// target answers `dedup-of`, else the core's guard admits the budget against the fleet and the one `WAITING` row is written.
-        /// MARKED GUESS: a dedup hit is answered before the fleet guard (a `PASSED` record needs no host), and a refusal writes no row.
+        /// MARKED GUESS: a dedup hit is answered before the fleet guard (a `PASSED` record needs no host). A refusal the design seals
+        /// (design 3.1, `SEALED(REFUSED)`) rolls the submit back and is then written, by its own transaction, as the ticket it seals:
+        /// see [Refusals].
         @Override
         public Promise<SubmitAnswer> submit(SubmitCommand command) {
-            return connector.transactional(transaction -> sourceHeld(transaction, command.source()).flatMap(_ -> submitted(transaction,
-                                                                                                                           command)));
+            return connector.transactional(transaction -> sourceHeld(transaction,
+                                                                     command.source()).flatMap(_ -> submitted(transaction,
+                                                                                                              command)))
+                            .fold(result -> result.fold(cause -> Refusals.refusal(connector, command, cause),
+                                                        Promise::<SubmitAnswer> success));
         }
 
         private Promise<Unit> sourceHeld(SqlConnector transaction, String sha256) {

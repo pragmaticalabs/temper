@@ -2,10 +2,12 @@ package org.pragmatica.temper.v2.temperd.tickets;
 
 import org.pragmatica.http.HttpError;
 import org.pragmatica.http.HttpStatus;
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 
 
 /// The failures of the Tickets slice itself; the failures of the controller core and of the protocol keep their own types and
@@ -61,6 +63,21 @@ public sealed interface TicketsError extends HttpError {
 
         public static NoSuchSource noSuchSource(String sha256) {
             return FACTORY.apply(sha256);
+        }
+
+        @Override
+        public HttpStatus status() {
+            return HttpStatus.UNPROCESSABLE_ENTITY;
+        }
+    }
+
+    /// The 422 of a submit the controller refused and sealed (design 3.1, `SEALED(REFUSED)`): the refusal's own message, then the id of
+    /// the ticket that records it, which `GET /api/v1/tickets/{id}` serves as `SEALED` with verdict `REFUSED(<reason>)`.
+    record SubmitRefused(RefusalReason reason, TicketId id, String message) implements TicketsError {
+        public static SubmitRefused submitRefused(Cause refusal, RefusalReason reason, TicketId id) {
+            return new SubmitRefused(reason,
+                                     id,
+                                     refusal.message() + " (sealed as ticket " + id.text() + ")");
         }
 
         @Override
