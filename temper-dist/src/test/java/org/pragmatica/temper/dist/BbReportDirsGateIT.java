@@ -68,20 +68,23 @@ class BbReportDirsGateIT {
         assertThat(lines).containsExactly("BB_REPORT_DIRS='surefire-reports* failsafe-reports* bb-test-reports'");
     }
 
-    /// Failure input of the gate itself: a new tool with its own exact-name glob is caught, and so is a second definition line.
+    /// Failure input of the gate itself: a new tool with its own exact-name glob is caught, and so is a second definition line, in the lib or in
+    /// another file (a copy of the definition line in a tool is a second definition too).
     /// Mutation: the gate's exemption widened to every line of the lib, or to every file -> the planted line is not listed, red.
     @Test
     void aNewToolWithItsOwnExactNameGlob_isCaught() throws Exception {
         Files.copy(BbFixtures.OPS_BB.resolve(DEFINITION_FILE), dir.resolve(DEFINITION_FILE));
         Files.writeString(dir.resolve("bb-newtool"), "#!/bin/bash\nfind ./*/target/surefire-reports ./*/target/failsafe-reports -name 'TEST-*.xml'\n");
         Files.writeString(dir.resolve("bb-newpy"), "REPORT_DIRS = {'failsafe-reports'}\n");
+        Files.writeString(dir.resolve("bb-copy"), "BB_REPORT_DIRS='surefire-reports*'\n");
         Files.writeString(dir.resolve(DEFINITION_FILE),
                           Files.readString(dir.resolve(DEFINITION_FILE)) + "BB_REPORT_DIRS='surefire-reports*'\n");
 
         assertThat(offenders(dir)).anyMatch(o -> o.equals("bb-newtool:2"))
                                   .anyMatch(o -> o.equals("bb-newpy:1"))
+                                  .anyMatch(o -> o.equals("bb-copy:1"))
                                   .anyMatch(o -> o.startsWith(DEFINITION_FILE + ":"))
-                                  .hasSize(3);
+                                  .hasSize(4);
     }
 
     /// The gate scans the shipped files: the real tools are present under the root it walks (a gate over an empty directory proves nothing).
