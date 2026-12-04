@@ -7,7 +7,7 @@ mkdir -p "$R/etc/cron.d" "$R/usr/sbin" "$R/var/lib/systemd/linger" "$R/home/aeth
 printf '#!/bin/sh\n' > "$R/usr/sbin/nologin"; chmod +x "$R/usr/sbin/nologin"
 printf 'root:x:0:0:root:/root:/bin/bash\naether:x:1001:1001::/home/aether:/bin/bash\ntemper:x:1002:1002::/home/temper:/bin/bash\n' > "$R/etc/passwd"
 printf 'root:x:0:\naether:x:1001:\ntemper:x:1002:\ndocker:x:998:alice,aether\nsudo:x:27:aether,bob\nusers:x:100:carol\n' > "$R/etc/group"
-printf '%s' "${HASH:-\$6\$salt\$hash}" > "$F/hash"
+printf '%s' "${HASH-\$6\$salt\$hash}" > "$F/hash"
 : > "$R/var/lib/systemd/linger/aether"
 touch "$F/procs"
 unit() { # unit <scope> <name> <enabled> <active> <user> <exec>
