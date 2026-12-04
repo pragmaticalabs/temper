@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -260,53 +259,93 @@ class RootIoGateTest {
 
     // ---- fix round 1, item 6: the gate is evidence only over a non-empty, named file set; no failure-dropping form passes -----------
 
-    private static Path opsTree(Path tmp, String... scripts) throws IOException {
+    private static final String LIST = "gate-scripts.txt";
+    private static final String CLEAN = "#!/usr/bin/env bash\nset -euo pipefail\ntrue\n";
+    private static final String CALLS_ROOT_IO = "#!/usr/bin/env bash\nset -euo pipefail\nROOT_IO=\"$HERE/../lib/root-io\"\ntrue\n";
+
+    /// An ops tree whose gate list names `listed` and whose disk holds `onDisk` (each path relative to the tree, content CLEAN).
+    private static Path opsTree(Path tmp, List<String> listed, String... onDisk) throws IOException {
         for (var directory : List.of("provision", "cutover", "lib")) {
             Files.createDirectories(tmp.resolve(directory));
         }
-        for (var script : scripts) {
-            Files.writeString(tmp.resolve(script), "#!/usr/bin/env bash\nset -euo pipefail\ntrue\n");
+        for (var script : onDisk) {
+            Files.writeString(tmp.resolve(script), CLEAN);
         }
+        Files.writeString(tmp.resolve(LIST), "# scripts the gate scans\n" + String.join("\n", listed) + "\n");
         return tmp;
     }
 
-    private static final Set<String> EXPECTED = Set.of("provision/temper-provision", "cutover/v1-stop", "cutover/temper-rollback", "cutover/cutover-lib.sh");
+    private static final List<String> LISTED = List.of("lib/root-io", "provision/temper-provision", "cutover/v1-stop");
 
     @Test
-    void scanOps_overATreeWithNoScriptAtAll_isRed(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
-        assertThat(RootIoGate.scanOps(opsTree(tmp), Set.of())).as("scanned zero files").isNotEmpty();
+    void scanOps_withAnEmptyList_isRed_zeroFilesScanned(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        assertThat(RootIoGate.scanOps(opsTree(tmp, List.of(), "provision/temper-provision"))).as("an empty list scans nothing").isNotEmpty();
+    }
+
+    @Test
+    void scanOps_withNoListFile_isRed(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        var ops = opsTree(tmp, LISTED, "lib/root-io", "provision/temper-provision", "cutover/v1-stop");
+
+        Files.delete(ops.resolve(LIST));
+        assertThat(RootIoGate.scanOps(ops)).as("the list is data in the repo; without it the gate has no named file set").isNotEmpty();
     }
 
     @Test
     void scanOps_overAMissingTree_isRed(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
-        assertThat(RootIoGate.scanOps(tmp.resolve("renamed-away"), Set.of())).as("the directories do not exist").isNotEmpty();
+        assertThat(RootIoGate.scanOps(tmp.resolve("renamed-away"))).as("neither the directories nor the list exist").isNotEmpty();
     }
 
     @Test
-    void scanOps_whenOnlyTheExemptRootIoIsPresent_isRed(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
-        assertThat(RootIoGate.scanOps(opsTree(tmp, "lib/root-io"), Set.of())).as("the exempt helper is not evidence").isNotEmpty();
+    void scanOps_whenAListedScriptIsMissingFromDisk_isRed_namingIt(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        var ops = opsTree(tmp, LISTED, "lib/root-io", "provision/temper-provision");
+
+        assertThat(RootIoGate.scanOps(ops)).anyMatch(s -> s.contains("cutover/v1-stop"));
     }
 
     @Test
-    void scanOps_whenAnExpectedScriptIsMissingFromTheSet_isRed_namingIt(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
-        var ops = opsTree(tmp, "provision/temper-provision", "cutover/v1-stop", "cutover/cutover-lib.sh");
+    void scanOps_whenAScriptThatCallsRootIoIsNotListed_isRed_namingIt(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        var ops = opsTree(tmp, LISTED, "lib/root-io", "provision/temper-provision", "cutover/v1-stop");
 
-        assertThat(RootIoGate.scanOps(ops, EXPECTED)).anyMatch(s -> s.contains("cutover/temper-rollback"));
+        Files.writeString(ops.resolve("cutover/newcomer"), CALLS_ROOT_IO);
+        assertThat(RootIoGate.scanOps(ops)).as("the list cannot silently fall behind").anyMatch(s -> s.contains("cutover/newcomer"));
     }
 
     @Test
-    void scanOps_overTheExpectedScriptsAllPresentAndClean_isGreen(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
-        var ops = opsTree(tmp, "provision/temper-provision", "cutover/v1-stop", "cutover/temper-rollback", "cutover/cutover-lib.sh");
+    void scanOps_whenAnUnlistedScriptDoesNotCallRootIo_isGreen(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        var ops = opsTree(tmp, LISTED, "lib/root-io", "provision/temper-provision", "cutover/v1-stop");
 
-        assertThat(RootIoGate.scanOps(ops, EXPECTED)).isEmpty();
+        Files.writeString(ops.resolve("cutover/helper"), CLEAN);
+        assertThat(RootIoGate.scanOps(ops)).isEmpty();
     }
 
     @Test
-    void scanOps_overTheExpectedScriptsWithOneBannedForm_isRedOnThatLine(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
-        var ops = opsTree(tmp, "provision/temper-provision", "cutover/v1-stop", "cutover/temper-rollback", "cutover/cutover-lib.sh");
+    void scanOps_overAListedAndPresentCleanSet_isGreen(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        assertThat(RootIoGate.scanOps(opsTree(tmp, LISTED, "lib/root-io", "provision/temper-provision", "cutover/v1-stop"))).isEmpty();
+    }
+
+    @Test
+    void scanOps_overAListWhoseOnlyEntryIsTheExemptRootIo_isNoEvidence_neverGreen(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        var findings = RootIoGate.scanOps(opsTree(tmp, List.of("lib/root-io"), "lib/root-io"));
+
+        assertThat(findings).as("zero call sites scanned is not evidence").hasSize(1).first().asString().startsWith("NO-EVIDENCE");
+    }
+
+    @Test
+    void scanOps_overAListedSetWithOneBannedForm_isRedOnThatLine(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        var ops = opsTree(tmp, LISTED, "lib/root-io", "provision/temper-provision", "cutover/v1-stop");
 
         Files.writeString(ops.resolve("cutover/v1-stop"), "#!/usr/bin/env bash\ncp a b\n");
-        assertThat(RootIoGate.scanOps(ops, EXPECTED)).hasSize(1).first().asString().contains("cutover/v1-stop: 2: direct write command cp");
+        assertThat(RootIoGate.scanOps(ops)).hasSize(1).first().asString().contains("cutover/v1-stop: 2: direct write command cp");
+    }
+
+    @Test
+    void theRealGateList_isInTheRepo_namesRootIo_andTheRealTreeIsNoEvidenceBecauseNothingCallsRootIoYet() throws IOException {
+        var list = OPS.resolve(LIST);
+
+        assertThat(list).as("ops/v2/" + LIST + ": the named file set the gate reads").exists();
+        assertThat(Files.readAllLines(list)).as("the list names the helper itself").contains("lib/root-io");
+        assertThat(RootIoGate.scanOps(OPS)).as("honest state of this branch: no script calls root-io; the first one to be listed flips this to green")
+            .hasSize(1).first().asString().startsWith("NO-EVIDENCE");
     }
 
     static Stream<String> failureDroppingForms() {

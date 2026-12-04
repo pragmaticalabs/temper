@@ -88,10 +88,11 @@ final class RootIoGate {
         return name.endsWith(".py") ? Boolean.TRUE : (name.endsWith(".sh") ? Boolean.FALSE : null);
     }
 
-    /// Every script of the ops tree `ops` (`provision`, `cutover`, `lib`) as findings, plus a finding for each of `expectedScripts`
-    /// (paths relative to `ops`) that is not in the scanned set. STUB of round 1 item 6, not yet the rule: it still reports only
-    /// sites, so an empty tree and a missing expected script are green; the red-first tests in RootIoGateTest pin the rule.
-    static List<String> scanOps(Path ops, Set<String> expectedScripts) throws IOException {
+    /// Every script of the ops tree `ops` (`provision`, `cutover`, `lib`) as findings. STUB of round 1 item 6, not yet the rule: it
+    /// ignores the data file `ops/gate-scripts.txt` (one path relative to `ops` per line, `#` comments; the scripts the gate must
+    /// scan), so an empty tree, a missing list and a missing or unlisted script are all green; the red-first tests in RootIoGateTest
+    /// pin the rule. A list whose only entries are the exempt `lib/root-io` must answer one finding starting `NO-EVIDENCE`.
+    static List<String> scanOps(Path ops) throws IOException {
         var found = new ArrayList<String>();
 
         for (var directory : List.of("provision", "cutover", "lib")) {
