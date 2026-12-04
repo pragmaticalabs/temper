@@ -103,6 +103,7 @@ final class RootIoFixture {
         final List<String> seam = new ArrayList<>(List.of("--seam-anchor", base.toString(), "--seam-uid", Integer.toString(uid)));
         final Map<String, String> env = new HashMap<>();
         String stdin = "";
+        int softLimitSeconds = 0;
         final List<String> prefix = new ArrayList<>();
 
         Call prefix(String... command) {
@@ -156,6 +157,13 @@ final class RootIoFixture {
             return this;
         }
 
+        /// A call that may legitimately not answer: after `seconds` it and its children are killed and the answer is rc -1 with
+        /// "NO ANSWER" on stderr, so the test asserts on it instead of the harness throwing.
+        Call softLimit(int seconds) {
+            softLimitSeconds = seconds;
+            return this;
+        }
+
         Call stdin(String value) {
             stdin = value;
             return this;
@@ -197,11 +205,20 @@ final class RootIoFixture {
             }
             var process = builder.start();
 
-            if (!process.waitFor(60, TimeUnit.SECONDS)) {
+            var noAnswer = false;
+
+            if (!process.waitFor(softLimitSeconds > 0 ? softLimitSeconds : 60, TimeUnit.SECONDS)) {
+                if (softLimitSeconds == 0) {
+                    process.destroyForcibly();
+                    throw new AssertionError("timed out: " + command);
+                }
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
                 process.destroyForcibly();
-                throw new AssertionError("timed out: " + command);
+                process.waitFor();
+                noAnswer = true;
             }
-            var out = new Out(process.exitValue(), Files.readString(stdoutFile), Files.readString(stderrFile));
+            var out = new Out(noAnswer ? -1 : process.exitValue(), Files.readString(stdoutFile),
+                              noAnswer ? "NO ANSWER after " + softLimitSeconds + " s" : Files.readString(stderrFile));
 
             Files.delete(stdoutFile);
             Files.delete(stderrFile);

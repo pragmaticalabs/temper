@@ -1145,9 +1145,9 @@ class RootIoTest {
         assertThat(made).as("mkfifo").isZero();
         assertThat(patched).as("root-io names one bound for every tool it runs: TOOL_TIMEOUT = 120").isNotEqualTo(original);
         Files.writeString(fx.rootIo, patched);
-        var out = install();
+        var out = fx.call().softLimit(30).run("install-from-commit", "--src", repo.toString(), "--commit", commit, "--dest", "/opt/ops");
 
-        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.rc()).as("root-io must give up on its git by itself within the bound: " + out.err()).isEqualTo(REFUSE);
         assertThat(out.err()).contains("did not answer");
         assertThat(fx.root.resolve("opt/ops")).doesNotExist();
     }
