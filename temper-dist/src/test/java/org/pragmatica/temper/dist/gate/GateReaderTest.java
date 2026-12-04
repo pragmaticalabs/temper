@@ -228,6 +228,17 @@ class GateReaderTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"notapid\n", "12 x\n", "1.5\n"})
+    void aCgroupProcsHoldingNonIntegerText_is83_neverAnEmptyCgroup(String text) throws Exception {
+        host.cgroup("/system.slice/cron.service").installed();
+        host.write("sys/fs/cgroup/system.slice/cron.service/cgroup.procs", text);
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("cgroup.procs unreadable");
+    }
+
+    @ParameterizedTest
     @ValueSource(ints = {0, 1, 2, 3})
     void aMalformedProcFile_is83_neverTrusted(int which) throws Exception {
         var malformed = List.of(List.of("status", "Name:\tx\n"),

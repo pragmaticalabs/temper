@@ -257,43 +257,34 @@ class GateCheckTest {
         assertThat(host.run("--check", "system-cap-oom").rc()).isZero();
     }
 
-    @Test
-    void workerTerm_isTheDockerScopesOutsideTemperSliceNotInStanding() throws Exception {
-        host.process(930, 0, 1, scope(GateFixture.CID), "app", 5000).installed();
-        var outside = host.run("--check", "v1-controller-restart", "--worker-term");
+    @ParameterizedTest
+    @ValueSource(strings = {"sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read",
+                            "v1-controller-restart", "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop",
+                            "unseed"})
+    void aDroppedRowId_is83_withNoEvaluatorReached(String id) throws Exception {
+        // a read row would pass (rc 0) if it were looked up: only the dropped-id guard refuses it
+        var rows = GateFixture.ROWS + "\nid: %s\nkind: read\nact: gate /usr/local/lib/temper-gate/%s | target: the host\n"
+                                       .formatted(id, id);
+        var result = host.write("etc/temper/host-gates.rows", rows).installed().run("--check", id);
 
-        assertThat(outside.rc()).isEqualTo(82);
-        assertThat(outside.out()).contains("container id=" + GateFixture.CID);
-        host.process(931, 0, 1, USER_SERVICE + "/docker-%s.scope".formatted(GateFixture.CID2), "app", 5000);
-        assertThat(host.run("--check", "v1-controller-restart", "--worker-term").out()).contains(GateFixture.CID2);
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("row " + id + " is dropped");
+        assertThat(result.out()).isEmpty();
     }
 
     @Test
-    void workerTerm_ignoresTemperSliceAndStandingAndEmptyScopes() throws Exception {
-        host.process(932,
-                     0,
-                     1,
-                     "/temper.slice" + scope(GateFixture.CID),
-                     "job",
-                     5000)
-            .process(933,
-                     0,
-                     1,
-                     scope(GateFixture.CID2),
-                     "pg",
-                     5000)
-            .cgroup("/system.slice/docker-" + "c".repeat(64) + ".scope")
-            .standing("container %s temper-pg\n".formatted(GateFixture.CID2))
-            .installed();
-        assertThat(host.run("--check", "v1-controller-restart", "--worker-term").rc()).isZero();
+    void aDroppedRowId_isRefusedBeforeAnySourceIsRead() throws Exception {
+        var result = new GateFixture(dir.resolve("bare")).run("--check", "v1-controller-restart");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("row v1-controller-restart is dropped");
     }
 
     @Test
-    void workerTerm_isNotTheWholeCondition() throws Exception {
+    void theWorkerTermFlag_isGone_forEveryRow() throws Exception {
         host.installed();
-        assertThat(host.run("--check", "v1-controller-restart").rc()).as("the Mac driver's, not a host's").isEqualTo(83);
-        assertThat(host.run("--check", "reboot", "--worker-term").rc()).as("reboot has no per-worker term")
-                  .isEqualTo(83);
+        assertThat(host.run("--check", "reboot", "--worker-term").rc()).isEqualTo(64);
+        assertThat(host.run("--check", "v1-controller-restart", "--worker-term").rc()).isEqualTo(64);
     }
 
     private void keeperStanding(String unitRecord) throws Exception {

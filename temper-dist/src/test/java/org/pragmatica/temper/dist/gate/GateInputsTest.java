@@ -193,7 +193,7 @@ class GateInputsTest {
 
     @Test
     void aReadRow_hasNothingToRefuse() throws Exception {
-        assertThat(host.run("--check", "controller-hosts-read").rc()).isZero();
+        assertThat(host.run("--check", "drift-read").rc()).isZero();
     }
 
     @Test

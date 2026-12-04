@@ -40,7 +40,7 @@ class GateSurfaceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"--check reboot --rows f", "--check reboot f", "--rows f --check reboot", "--check", "--check reboot --all-workers", "--check -x", "--check reboot --worker-term x", "--rows /tmp/x --standing /tmp/y --hosts-map /tmp/z --md5 a,b,c", ""})
+    @ValueSource(strings = {"--check reboot --rows f", "--check reboot f", "--rows f --check reboot", "--check", "--check reboot --all-workers", "--check reboot --worker-term", "--check -x", "--check reboot --worker-term x", "--rows /tmp/x --standing /tmp/y --hosts-map /tmp/z --md5 a,b,c", ""})
     void anyOtherArgument_isAUsageRefusal_andNoInputIsOpened(String line) throws Exception {
         var args = line.isEmpty()
                    ? new String[0]

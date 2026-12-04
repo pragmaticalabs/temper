@@ -29,6 +29,9 @@ final class GateFixture {
     static final String CID = "a".repeat(64);
     static final String CID2 = "b".repeat(64);
 
+    /// `<block> <v2 alias> <v2 uid>`, one line per block (bigbang-plan section 4: no v1 column).
+    static final String HOSTS_MAP = "cloudbb-10 cloudbb-10-temper temper\n";
+
     /// One block per row, the rows file's own syntax (see host-gates.rows): three reaching rows with the design's N(a)
     /// shapes, a capped row with a gate act (no check-form condition), a confined row (no gate act) and a read row.
     static final String ROWS = """
@@ -50,10 +53,6 @@ final class GateFixture {
             kind: reaching
             act: gate /usr/bin/systemctl set-property system.slice MemoryMax={bytes} | target: the host
 
-            id: v1-controller-restart
-            kind: reaching
-            act: gate /usr/bin/systemctl restart temper-controller | target: the host
-
             id: seed-host
             kind: capped
             act: gate /usr/local/lib/temper-gate/seed-host apply | target: the host
@@ -62,9 +61,9 @@ final class GateFixture {
             kind: confined
             act: confined `systemd-run --user -p MemoryMax=256M` | boundary: own user manager
 
-            id: controller-hosts-read
+            id: drift-read
             kind: read
-            act: gate /usr/local/lib/temper-gate/controller-hosts | target: the host
+            act: gate /usr/local/lib/temper-gate/drift-read | target: the host
             """;
 
     final Path root;
@@ -81,7 +80,7 @@ final class GateFixture {
         cgroup("/");
         write("etc/temper/host-gates.rows", ROWS);
         write("etc/temper/standing", "");
-        write("etc/temper/hosts.map", "cloudbb-10 | cloudbb-10-temper temper\n");
+        write("etc/temper/hosts.map", HOSTS_MAP);
         systemctl("[ -f \"$ROOT/units/$uid/$unit\" ] && cat \"$ROOT/units/$uid/$unit\" && exit 0\nexit 1\n");
     }
 
@@ -112,6 +111,17 @@ final class GateFixture {
         Files.createDirectories(file.getParent());
         Files.writeString(file, text);
         // the host's umask may be 002: the gate refuses group-writable inputs (86)
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+
+        return this;
+    }
+
+    /// The bytes as given (no text encoding), mode 0644.
+    GateFixture writeBytes(String relative, byte[] bytes) throws IOException {
+        var file = root.resolve(relative);
+
+        Files.createDirectories(file.getParent());
+        Files.write(file, bytes);
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
 
         return this;
