@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// S3 Invariant B, "Only the lease holder writes the record", breaking input "an upload from a revoked epoch": IB4 on
-/// `POST /agent/v1/records/{id}`. The lease holder's upload is `201` and turns the row `INGESTED`; an upload from an epoch the
+/// `PUT /agent/v1/records/{id}`. The lease holder's upload is `201` and turns the row `INGESTED`; an upload from an epoch the
 /// row no longer holds (the host was re-admitted on epoch 2, so the ticket is not epoch 1's), from a host the row never named,
 /// or for a row that is not `RUNNING` is `409` with no `records` row and the ticket row as it was; a retired host is `410`.
 class RetiredEpochUpload409HttpTest extends AgentsTestBase {

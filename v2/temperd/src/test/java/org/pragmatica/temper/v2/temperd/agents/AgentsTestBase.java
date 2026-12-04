@@ -7,6 +7,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -229,12 +230,77 @@ abstract class AgentsTestBase {
         return "{\"host\":\"" + host + "\",\"epoch\":" + epoch + "}";
     }
 
-    /// `POST /agent/v1/records/{id}` with `key`.
+    /// `PUT /agent/v1/records/{id}` with `key` (IB4: the record upload is a PUT).
     HttpResponse<String> uploadRecord(String key, String id, String body) throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            return client.send(authorized(key, "/agent/v1/records/" + id)
+                                       .PUT(HttpRequest.BodyPublishers.ofString(body)).build(),
+                               HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
+    /// `POST /agent/v1/records/{id}` with `key`: the verb the upload does not have.
+    HttpResponse<String> postRecord(String key, String id, String body) throws Exception {
         try (var client = HttpClient.newHttpClient()) {
             return client.send(authorized(key, "/agent/v1/records/" + id)
                                        .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
                                HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
+    /// A poll sent from another thread, answered whenever the transaction gets its locks.
+    CompletableFuture<HttpResponse<String>> postLater(String host, PollBody body) {
+        return CompletableFuture.supplyAsync(() -> postUnchecked(host, body));
+    }
+
+    /// An upload sent from another thread.
+    CompletableFuture<HttpResponse<String>> uploadLater(String key, String id, String body) {
+        return CompletableFuture.supplyAsync(() -> uploadUnchecked(key, id, body));
+    }
+
+    private HttpResponse<String> postUnchecked(String host, PollBody body) {
+        try {
+            return post(host, body);
+        } catch (Exception failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    private HttpResponse<String> uploadUnchecked(String key, String id, String body) {
+        try {
+            return uploadRecord(key, id, body);
+        } catch (Exception failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    /// A second connection holding every `hosts` row `FOR UPDATE` until it is released: a transaction that needs those rows waits.
+    HeldLock holdHosts() throws SQLException {
+        var connection = DriverManager.getConnection(jdbcUrl);
+
+        connection.setAutoCommit(false);
+        try (var handle = connection.createStatement()) {
+            handle.execute("SELECT name FROM hosts FOR UPDATE");
+        }
+        return HeldLock.heldLock(connection);
+    }
+
+    /// The held locks of [#holdHosts]; `release` commits and closes.
+    record HeldLock(Connection connection) implements AutoCloseable {
+        static HeldLock heldLock(Connection connection) {
+            return new HeldLock(connection);
+        }
+
+        void release() throws SQLException {
+            connection.commit();
+            connection.close();
+        }
+
+        @Override
+        public void close() throws SQLException {
+            if (!connection.isClosed()) {
+                release();
+            }
         }
     }
 
