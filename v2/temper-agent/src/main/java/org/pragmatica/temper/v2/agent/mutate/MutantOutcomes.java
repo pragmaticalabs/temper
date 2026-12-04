@@ -35,16 +35,15 @@ public sealed interface MutantOutcomes {
     /// Each expected class has more than 0 testcases in this mutant's own run; no expected class at all credits nothing.
     static boolean credited(OwnRun run, List<String> expect) {
         return ! expect.isEmpty() && expect.stream()
-                                           .map(MutantOutcomes::classPart)
+                                           .map(TestId::parse)
                                            .allMatch(expected -> ranTestcases(run, expected));
     }
 
-    static boolean ranTestcases(OwnRun run, String expected) {
+    static boolean ranTestcases(OwnRun run, TestId expected) {
         return run.testcasesByClass()
                   .entrySet()
                   .stream()
-                  .anyMatch(entry -> entry.getValue() > 0 && named(entry.getKey(),
-                                                                   expected));
+                  .anyMatch(entry -> entry.getValue() > 0 && expected.coversClass(entry.getKey()));
     }
 
     static MutantOutcome uncredited(OwnRun run) {
@@ -69,24 +68,11 @@ public sealed interface MutantOutcomes {
     }
 
     static boolean expected(String failure, List<String> expect) {
+        var actual = TestId.parse(failure);
+
         return expect.stream()
-                     .anyMatch(entry -> entry.contains("#")
-                                        ? named(failure, entry)
-                                        : named(classPart(failure),
-                                                entry));
-    }
-
-    static String classPart(String entry) {
-        return entry.chars()
-                    .takeWhile(character -> character != '#')
-                    .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
-                    .toString();
-    }
-
-    /// `name` is `expected` or ends in `.expected`: a simple name matches its fully qualified spelling, never a longer simple
-    /// name that merely ends the same way.
-    static boolean named(String name, String expected) {
-        return name.equals(expected) || name.endsWith("." + expected);
+                     .map(TestId::parse)
+                     .anyMatch(entry -> entry.covers(actual));
     }
 
     record unused() implements MutantOutcomes {}
