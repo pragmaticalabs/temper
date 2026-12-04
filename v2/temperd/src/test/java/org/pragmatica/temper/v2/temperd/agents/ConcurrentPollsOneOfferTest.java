@@ -9,15 +9,16 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// S3 Invariant B, "One runner", breaking input "two polls racing for one offer": every ticket is offered to host-a (epoch 1,
-/// seq 1) and host-a's accept races, in one burst, with host-b's claim of the same `(id, seq)`. The CAS is one transaction per
-/// poll under the hosts lock, so exactly one poll turns the row `RUNNING` and the other is told `revoked`.
+/// seq 1) and host-a's accept is sent, in one burst, with host-b's claim of the same `(id, seq)`. What the first test pins is the
+/// CAS's host compare: host-b's claim never matches an offer made to host-a, whatever the interleaving, so it cannot tell the
+/// poll's locks from their absence. The locks are pinned by [#polls_ofOneHostAtOnce_answerEachSequenceNumberOnce].
 class ConcurrentPollsOneOfferTest extends AgentsTestBase {
     private static final int OFFERS = 8;
     private static final int POLLS = 6;
     private static final int ROUNDS = 3;
 
     @Test
-    void polls_racingForOneOffer_leaveOneRunnerPerTicket() throws Exception {
+    void polls_ofAnotherHostClaimingTheOffer_areRevokedWhileTheOfferedHostRuns() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertHost(HOST_B, "ACTIVE", 1);
 
