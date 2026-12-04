@@ -1,6 +1,8 @@
 package org.pragmatica.temper.v2.cli.wait;
 
 import org.pragmatica.lang.Cause;
+import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
+import org.pragmatica.temper.v2.protocol.wait.WaitOutcome;
 
 
 /// Why one read of the controller gave no answer: it was not reached (counted, never a verdict), it refused the key (31) or it
@@ -16,7 +18,7 @@ public sealed interface ReadFailure extends Cause {
 
         @Override
         public int code() {
-            return 1;
+            return ExitCodes.AUTH;
         }
     }
 
@@ -27,7 +29,7 @@ public sealed interface ReadFailure extends Cause {
 
         @Override
         public int code() {
-            return 1;
+            return ExitCodes.exitCode(WaitOutcome.UNREACH);
         }
     }
 
@@ -38,7 +40,7 @@ public sealed interface ReadFailure extends Cause {
 
         @Override
         public int code() {
-            return 1;
+            return ExitCodes.PROTOCOL;
         }
     }
 }
