@@ -190,7 +190,7 @@ def preflight(ctx):
             if fl not in have:
                 raise Refuse("%s --help does not advertise %s" % (name, fl))
     if not SIZE.match(a.q0 or ""):
-        raise Refuse("--q0 is bytes or K/M/G/T suffixed, no computation from MemTotal")
+        raise Refuse("--q0 is bytes or K/M/G/T suffixed, given by the owner and never computed from the host")
     if not DIGEST.match(a.digest or ""):
         raise Refuse("--digest is 64 lowercase hex")
     if passwd(ctx, TEMPER) is not None and not is_ours(ctx, TEMPER, TEMPER_GECOS):
