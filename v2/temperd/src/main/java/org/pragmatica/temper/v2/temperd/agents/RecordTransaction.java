@@ -25,10 +25,11 @@ import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 
 
-/// One `POST /agent/v1/records/{id}` in ONE transaction, in the lock order the poll keeps: the host row `FOR UPDATE`, then the
+/// One `PUT /agent/v1/records/{id}` in ONE transaction, in the lock order the poll keeps: the host row `FOR UPDATE`, then the
 /// ticket row `FOR UPDATE`. A retired host is answered `410` before the ticket is read; the lease check IB4 (epoch, first hash,
 /// second hash) is `Ticket.uploaded` of the core, and this class only reads the rows, calls it and writes: the ticket row turns
-/// `INGESTED` and the `records` row is inserted, together or not at all. A repeat of the stored hash writes nothing.
+/// `INGESTED` and the `records` row is inserted, together or not at all. A repeat of the stored hash writes nothing. The time of the
+/// upload is taken after both locks are held (a wait for them must not leave the lease check on an older clock).
 /// MARKED GUESSES: the body is the `TicketRecord` JSON alone (the bounded archive of design 5.1 is not carried), its hash is the
 /// SHA-256 of the body bytes, the record is stored as the agent sent it, and the host named by the record must be the host of
 /// the key (a record of another host is a `400`, not a lease question).
@@ -36,15 +37,14 @@ sealed interface RecordTransaction {
     String INSERT = "INSERT INTO records(id, hash, body) VALUES (?, ?, ?::jsonb)";
     Cause NOT_THIS_UPLOAD = Causes.cause("The record names another ticket or another host than the upload does");
 
-    /// The upload as read: who, which ticket, the record (`content`), the hash of its bytes and the clock of this upload.
-    record Parsed(HostName host, TicketId id, TicketRecord content, String hash, UtcInstant at, String body) {
+    /// The upload as read: who, which ticket, the record (`content`) and the hash of its bytes.
+    record Parsed(HostName host, TicketId id, TicketRecord content, String hash, String body) {
         static Parsed parsed(HostName host,
                              TicketId id,
                              TicketRecord content,
                              String hash,
-                             UtcInstant at,
                              String body) {
-            return new Parsed(host, id, content, hash, at, body);
+            return new Parsed(host, id, content, hash, body);
         }
 
         Result<Parsed> agreed() {
@@ -66,14 +66,12 @@ sealed interface RecordTransaction {
                           TicketId.ticketId(request.id()),
                           Wire.MAPPER.readString(request.body(),
                                                  TicketRecord.class),
-                          Sha256.hex(request.body().getBytes(StandardCharsets.UTF_8)),
-                          UtcInstant.utcInstant(Instant.now()))
-                     .map((host, id, content, hash, at) -> Parsed.parsed(host,
-                                                                         id,
-                                                                         content,
-                                                                         hash,
-                                                                         at,
-                                                                         request.body()))
+                          Sha256.hex(request.body().getBytes(StandardCharsets.UTF_8)))
+                     .map((host, id, content, hash) -> Parsed.parsed(host,
+                                                                     id,
+                                                                     content,
+                                                                     hash,
+                                                                     request.body()))
                      .flatMap(Parsed::agreed);
     }
 
@@ -102,10 +100,16 @@ sealed interface RecordTransaction {
     }
 
     private static Promise<RecordReply> uploaded(SqlConnector tx, Parsed parsed, Ticket ticket) {
+        return UtcInstant.utcInstant(Instant.now())
+                         .async()
+                         .flatMap(at -> decided(tx, parsed, ticket, at));
+    }
+
+    private static Promise<RecordReply> decided(SqlConnector tx, Parsed parsed, Ticket ticket, UtcInstant at) {
         return ticket.uploaded(parsed.host(),
                                parsed.content().epoch(),
                                parsed.hash(),
-                               parsed.at())
+                               at)
                      .fold(cause -> Promise.success(RecordReply.conflict(cause.message())),
                            upload -> accepted(tx, parsed, upload));
     }

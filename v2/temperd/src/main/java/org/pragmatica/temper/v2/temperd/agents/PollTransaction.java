@@ -32,22 +32,24 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 /// interleave their CAS on one offer: the second reads the row the first committed. The rules are `PollRound`'s; this class reads
 /// the rows, calls it, and writes what it changed: the host, the changed tickets, the audit line of every revocation.
 /// MARKED GUESSES: a host with no row is inserted `NEW` with `H_nominal` = its reported `H` (the Fleet slice may pre-create it);
-/// the controller's start is `ControllerClock`'s (the process start); a revocation is audited on every poll that states it.
+/// the controller's start is `ControllerClock`'s (the process start); a revocation is audited on every poll that states it. The clock
+/// of the poll is read after the `hosts` and `tickets` locks are held, so a wait for them never leaves the offers and the CAS on
+/// an older time.
 sealed interface PollTransaction {
     String ROWS_WHERE = " WHERE id = ANY (string_to_array(?, ',')) OR state IN ('WAITING', 'OFFERED')"
                       + " OR (state = 'RUNNING' AND state_detail->>'host' = ?) ORDER BY id FOR UPDATE";
 
-    /// The poll as read: who, what, and the clock of this poll.
-    record Parsed(HostName host, PollBody poll, ReadClock clock) {
-        static Parsed parsed(HostName host, PollBody poll, ReadClock clock) {
-            return new Parsed(host, poll, clock);
+    /// The poll as read: who and what.
+    record Parsed(HostName host, PollBody poll) {
+        static Parsed parsed(HostName host, PollBody poll) {
+            return new Parsed(host, poll);
         }
     }
 
-    /// The rows the transaction holds locked.
-    record Locked(Parsed parsed, List<Stored> hosts, List<Ticket> rows) {
-        static Locked locked(Parsed parsed, List<Stored> hosts, List<Ticket> rows) {
-            return new Locked(parsed, hosts, rows);
+    /// The rows the transaction holds locked, and the clock read once they were.
+    record Locked(Parsed parsed, List<Stored> hosts, List<Ticket> rows, ReadClock clock) {
+        static Locked locked(Parsed parsed, List<Stored> hosts, List<Ticket> rows, ReadClock clock) {
+            return new Locked(parsed, hosts, rows, clock);
         }
 
         Fleet fleet() {
@@ -84,8 +86,7 @@ sealed interface PollTransaction {
     private static Result<Parsed> parsed(PollRequest request) {
         return Result.all(HostName.hostName(request.host()),
                           Wire.MAPPER.readString(request.body(),
-                                                 PollBody.class),
-                          ControllerClock.read())
+                                                 PollBody.class))
                      .map(Parsed::parsed);
     }
 
@@ -103,7 +104,13 @@ sealed interface PollTransaction {
                             TicketRows::ticket,
                             reportedIds(parsed.poll()),
                             parsed.host().text())
-                 .map(rows -> Locked.locked(parsed, hosts, rows));
+                 .flatMap(rows -> clocked(parsed, hosts, rows));
+    }
+
+    private static Promise<Locked> clocked(Parsed parsed, List<Stored> hosts, List<Ticket> rows) {
+        return ControllerClock.read()
+                              .async()
+                              .map(clock -> Locked.locked(parsed, hosts, rows, clock));
     }
 
     private static String reportedIds(PollBody poll) {
@@ -122,7 +129,7 @@ sealed interface PollTransaction {
                                        locked.parsed().poll(),
                                        locked.rows(),
                                        locked.fleet(),
-                                       locked.parsed().clock())) {
+                                       locked.clock())) {
             case Gone _ -> Promise.success(PollReply.gone());
             case Answered answered -> stored(tx, locked, answered);
         };
@@ -163,8 +170,7 @@ sealed interface PollTransaction {
         return new Object[]{"revoked from " + locked.parsed()
                                                     .host()
                                                     .text()
-                           + " at " + locked.parsed()
-                                            .clock()
+                           + " at " + locked.clock()
                                             .now()
                                             .text()
                            + ": " + revocation.rowState()
