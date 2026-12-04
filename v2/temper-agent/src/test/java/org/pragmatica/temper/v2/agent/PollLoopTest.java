@@ -1,15 +1,19 @@
 package org.pragmatica.temper.v2.agent;
 
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.EntryFixtures.Calls;
 import org.pragmatica.temper.v2.agent.EntryFixtures.Halted;
+import org.pragmatica.temper.v2.agent.entry.EpochStore;
 import org.pragmatica.temper.v2.agent.entry.FaultPoint;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.entry.PollReply;
@@ -19,6 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
+import static org.pragmatica.lang.Result.success;
+import static org.pragmatica.lang.Unit.unit;
 import static org.pragmatica.temper.v2.agent.EntryFixtures.ID;
 import static org.pragmatica.temper.v2.agent.EntryFixtures.OTHER;
 import static org.pragmatica.temper.v2.agent.EntryFixtures.answer;
@@ -107,7 +113,7 @@ class PollLoopTest {
 
         loop.pollOnce();
 
-        assertThat(calls.list).containsSubsequence("epoch:5", "discard-older:5", "accept:t1", "grant:t1@5/9", "start:t1");
+        assertThat(calls.list).containsSubsequence("discard-older:5", "epoch:5", "accept:t1", "grant:t1@5/9", "start:t1");
     }
 
     @Test
@@ -195,5 +201,80 @@ class PollLoopTest {
         assertThat(failing.pollOnce().isFailure()).isTrue();
         assertThat(calls.list).doesNotContain("extras", "start:t1");
         assertThat(calls.list).noneMatch(call -> call.equals("hook:ib1-step1-accept-written"));
+    }
+
+    private enum Kill {
+        AT_DISCARD,
+        AT_EPOCH_WRITE
+    }
+
+    /// The agent process dying: stops the flow at the seam where it happens.
+    private static final class Killed extends RuntimeException {}
+
+    /// The job directories on disk, by epoch: a discard removes every older one; armed, it dies instead.
+    private static final class Directories extends EntryFixtures.RecordingBook {
+        final Set<Long> epochs = new TreeSet<>(Set.of(3L, 5L));
+        boolean armed;
+
+        Directories(EntryFixtures.Calls calls, boolean armed) {
+            super(calls, List.of());
+            this.armed = armed;
+        }
+
+        @Override
+        public Result<Unit> discardOlderThan(long epoch) {
+            if (armed) {
+                throw new Killed();
+            }
+            epochs.removeIf(owned -> owned < epoch);
+            return super.discardOlderThan(epoch);
+        }
+    }
+
+    /// The epoch file; armed, a write dies instead of landing.
+    private static final class Epoch implements EpochStore {
+        private final EntryFixtures.MemoryEpochs inner;
+        boolean armed;
+
+        Epoch(EntryFixtures.Calls calls, boolean armed) {
+            this.inner = new EntryFixtures.MemoryEpochs(calls, 0);
+            this.armed = armed;
+        }
+
+        @Override
+        public Result<Long> read() {
+            return inner.read();
+        }
+
+        @Override
+        public Result<Unit> write(long epoch) {
+            if (armed) {
+                throw new Killed();
+            }
+            return inner.write(epoch);
+        }
+    }
+
+    /// IB1 adopt (design 3.2): a kill at any point of the adoption, then a restart, leaves only the current epoch's directories. The
+    /// agent that owns no epoch polls with epoch 0, so the restarted answer states the epoch again and adopts it.
+    @ParameterizedTest
+    @EnumSource(Kill.class)
+    void adopt_killedAtAnyPoint_thenRestarted_leavesOnlyTheCurrentEpochDirectories(Kill kill) {
+        var calls = new Calls();
+        var directories = new Directories(calls, kill == Kill.AT_DISCARD);
+        var epochs = new Epoch(calls, kill == Kill.AT_EPOCH_WRITE);
+        var reply = new PollReply.Answered(answer(some(5L), List.of(), List.of(), List.of()));
+        var starting = PollLoop.pollLoop(EntryFixtures.source(calls), EntryFixtures.answering(calls, reply), directories,
+                                              EntryFixtures.extras(calls), epochs, EntryFixtures.recordingOnly(calls));
+
+        assertThatThrownBy(starting::pollOnce).isInstanceOf(Killed.class);
+        directories.armed = false;
+        epochs.armed = false;
+        var restarted = PollLoop.pollLoop(EntryFixtures.source(calls), EntryFixtures.answering(calls, reply), directories,
+                                          EntryFixtures.extras(calls), epochs, EntryFixtures.recordingOnly(calls));
+
+        assertThat(restarted.pollOnce().isSuccess()).isTrue();
+        assertThat(directories.epochs).containsExactly(5L);
+        assertThat(epochs.read().unwrap()).isEqualTo(5L);
     }
 }
