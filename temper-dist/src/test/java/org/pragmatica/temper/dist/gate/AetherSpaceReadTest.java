@@ -229,6 +229,30 @@ class AetherSpaceReadTest {
         assertThat(out.out()).isEmpty();
     }
 
+    // ---- G4 fix round 1, A10: a publish that fails is refused (83), and /run/temper is checked before use ---------------------
+    @Test
+    void aRunTemperThatIsARegularFile_isRefused83() throws Exception {
+        Files.writeString(toml, TOML);
+        Files.createDirectories(root.resolve("run"));
+        Files.writeString(root.resolve("run/temper"), "not a directory");
+        assertRefused(run());
+    }
+
+    @Test
+    void aRunTemperAnyoneCanWrite_isRefused83() throws Exception {
+        Files.writeString(toml, TOML);
+        Files.createDirectories(root.resolve("run/temper"));
+        new ProcessBuilder("/bin/chmod", "777", root.resolve("run/temper").toString()).start().waitFor();
+        assertRefused(run());
+    }
+
+    @Test
+    void aPublishTargetThatIsANonEmptyDirectory_isRefused83() throws Exception {
+        Files.writeString(toml, TOML);
+        Files.createDirectories(root.resolve("run/temper/controller-hosts/inside"));
+        assertRefused(run());
+    }
+
     private GateScripts.Out run() throws Exception {
         return GateScripts.run(List.of(GateScripts.CONTROLLER_HOSTS.toString()),
                                env());

@@ -82,6 +82,7 @@ final class DriftFixture implements AutoCloseable {
         put("run/user/2001/.keep", "");
         put("run/user/2999/.keep", "");
         put("run/systemd/.keep", "");
+        put("run/temper/.keep", "");
         put("sys/fs/cgroup/.keep", "");
         for (var uid : List.of(TEMPER, TPC)) {
             put("sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/x".formatted(uid, uid), "");
@@ -165,7 +166,12 @@ final class DriftFixture implements AutoCloseable {
         tool("atq", "cat '%s'/atq".formatted(a));
         tool("setpriv",
              "echo \"$1 $2 $3 $4\" >> '%s'/setpriv.log\nwhile [ \"${1#--}\" != \"$1\" ]; do case \"$1\" in --reuid=*) export FAKE_UID=\"${1#--reuid=}\";; esac; shift; done\nexec \"$@\"".formatted(a));
-        tool("find", "echo \"$*\" >> '%s'/find.log\nexec /usr/bin/find \"$@\"".formatted(a));
+        tool("find",
+             ("echo \"$*\" >> '%s'/find.log\n"
+              + "if [ -z \"${FAKE_UID:-}\" ] && [ -d \"$1/home/aether\" ]; then\n"  // root's find: root enters what the uid may not
+              + "  m=$(/usr/bin/stat -c %%a \"$1/home/aether\"); chmod 755 \"$1/home/aether\"\n"
+              + "  /usr/bin/find \"$@\"; rc=$?; chmod \"$m\" \"$1/home/aether\"; exit $rc\n"
+              + "fi\nexec /usr/bin/find \"$@\"").formatted(a));
     }
 
     private void tool(String name, String body) throws IOException {
@@ -305,6 +311,7 @@ final class DriftFixture implements AutoCloseable {
                     : "r-xr-xr-x");
         }
 
+        setMode(root.resolve("run/temper"), "rwxr-xr-x");  // root's own directory: drift-read writes its root-only files there
         setMode(root.resolve("home/aether"),
                 homeSearchable
                 ? "rwxr-xr-x"
@@ -380,6 +387,11 @@ final class DriftFixture implements AutoCloseable {
 
         mutate(() -> put("etc/temper/drift-baseline.json", out.out()));
         subject(TEMPER);
+    }
+
+    /// The root-only (0600) file `drift-read` writes under `/run/temper` for class `cls`: the names it holds back from stdout.
+    Path rootOnly(String cls) {
+        return root.resolve("run/temper/drift-read." + cls);
     }
 
     String baseline() throws IOException {

@@ -528,21 +528,15 @@ class DriftReadTest {
     }
 
     @Test
-    void d9_anInstalledInputWhoseMd5IsNotTheLedgers_isRed() throws Exception {
+    void d9_anInstalledInputWhoseMd5IsNotTheLedgers_isRefused_83_notRed() throws Exception {
         box.mutate(() -> box.put("etc/temper/hosts.map", "other\n"));
-        var out = box.compare();
-
-        assertOnly(out, 82, "D9");
-        assertThat(out.out()).contains("installed input /etc/temper/hosts.map");
+        assertRefused(box.compare(), "installed input /etc/temper/hosts.map");
     }
 
     @Test
-    void d9_aLedgerRevisionOtherThanTheStagesPin_isRed() throws Exception {
+    void d9_aLedgerRevisionOtherThanTheStagesPin_isRefused_83_notRed() throws Exception {
         box.mutate(() -> box.writeLedger("ffffffffffffffffffffffffffffffff"));
-        var out = box.compare();
-
-        assertOnly(out, 82, "D9");
-        assertThat(out.out()).contains("ledger revision ffffffffffffffffffffffffffffffff");
+        assertRefused(box.compare(), "ledger revision ffffffffffffffffffffffffffffffff");
     }
 
     @Test
@@ -677,6 +671,70 @@ class DriftReadTest {
                 Files.delete(p);
             }
         }
+    }
+
+    // ---- G4 fix round 1: A6, A10 (drift-read), A12 (above), A14 ----------------------------------------------------
+    @Test
+    void d5_aRootFindThatCannotEnterADirectory_isUnread83_neverGreen() throws Exception {
+        box.mutate(() -> box.put("usr/local/lib/broken/x", "x"));
+        box.chmod("000", "usr/local/lib/broken");
+        var out = box.compare();
+
+        assertThat(out.rc()).as("rc of\n%s%s", out.out(), out.err()).isEqualTo(83);
+        assertThat(verdict(out, "D5")).as(out.out()).isEqualTo("unread");
+        assertThat(out.out()).contains("unread-classes: D5");
+    }
+
+    @Test
+    void theUidsOwnFindRefusals_areCountedNotNamed() throws Exception {
+        box.mutate(() -> box.put("usr/local/lib/broken/x", "x"));
+        box.chmod("000", "usr/local/lib/broken");
+        var out = box.compare();
+
+        assertThat(out.out()).contains("note: find as the uid refused 1 path(s)").doesNotContain("usr/local/lib/broken\n");
+        assertThat(out.out().lines().filter(l -> l.startsWith("  note:")).toList()).noneMatch(l -> l.contains("usr/local/lib/broken"));
+    }
+
+    @Test
+    void aBaselineKeyThatIsNotAString_refusesTheRun_notExit1() throws Exception {
+        box.mutate(() -> box.put("etc/temper/drift-baseline.json",
+                                 box.baseline().replaceFirst("\"key\": \"[^\"]*\"", "\"key\": [\"a\"]")));
+        assertRefused(box.compare(), "key");
+    }
+
+    @Test
+    void aPasswdUidThatIsNotANumber_refusesTheRun_notExit1() throws Exception {
+        box.mutate(() -> box.put("etc/passwd",
+                                 "root:x:0:0::/root:/bin/sh\ntemper:x:abc:2001::/home/temper:/bin/sh\ntpc:x:2999:2999::/home/tpc:/bin/sh\n"));
+        assertRefused(box.compare(), "temper");
+    }
+
+    @Test
+    void d5_aSetuidFileInAPrivateDirectory_isRed_itsNameNeverOnStdout_aCountAndARootOnlyFileAre() throws Exception {
+        box.mutate(() -> {
+            box.put("home/aether/private/su", "x");
+            box.chmod("4755", "home/aether/private/su");
+        });
+        var out = box.compare();
+
+        assertOnly(out, 82, "D5");
+        assertThat(out.out()).doesNotContain("aether").doesNotContain("private");
+        assertThat(out.out()).contains("red: 1 new, 0 gone name(s) held back; root-only file " + "/run/temper/drift-read.D5");
+        assertThat(Files.readString(box.rootOnly("D5"))).contains("new: /home/aether/private/su mode=4755");
+        assertThat(Files.getPosixFilePermissions(box.rootOnly("D5"))).containsExactlyInAnyOrder(java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                                                                                                java.nio.file.attribute.PosixFilePermission.OWNER_WRITE);
+    }
+
+    @Test
+    void d11_aUnixSocketUnderAPrivateDirectory_isRed_itsNameNeverOnStdout() throws Exception {
+        box.answer("ss-unix",
+                   "Netid State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nu_str LISTEN 0 4096 /run/systemd/private 111 * 0\nu_str LISTEN 0 1 /home/aether/private/s.sock 333 * 0\n");
+        var out = box.compare();
+
+        assertOnly(out, 82, "D11");
+        assertThat(out.out()).doesNotContain("aether").doesNotContain("s.sock");
+        assertThat(out.out()).contains("red: 1 new, 0 gone name(s) held back; root-only file /run/temper/drift-read.D11");
+        assertThat(Files.readString(box.rootOnly("D11"))).contains("new: unix /home/aether/private/s.sock");
     }
 
     private static long count(String text, String needle) {
