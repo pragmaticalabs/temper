@@ -42,6 +42,13 @@ public record Host(HostName name,
         };
     }
 
+    /// C-S2-ALARM-INTEG: the host's latest poll lists an unreadable OOM window, so no run's verdict can be trusted there.
+    public boolean windowUnreadable() {
+        return report.filter(last -> last.localAlarms()
+                                         .contains(Alarms.WINDOW_UNREADABLE))
+                     .isPresent();
+    }
+
     /// The fields the poll writes (§3.2): `last_poll` and what the controller's functions read of the report.
     public Host reported(PollBody poll, Statement statement, UtcInstant at) {
         return new Host(name,
