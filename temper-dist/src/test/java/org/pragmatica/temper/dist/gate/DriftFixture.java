@@ -31,6 +31,7 @@ final class DriftFixture implements AutoCloseable {
     private String managerAt = C2A_MANAGER;
     private int subject = TPC;
     private boolean homeSearchable;
+    private String binFirst = "";
 
     interface Step {
         void run() throws Exception;
@@ -175,7 +176,7 @@ final class DriftFixture implements AutoCloseable {
              // `--type=service` lists services only, as the real one does: a script that asks for it never sees a .socket. `show`
              // answers, as the real one does, only for the units it is asked about: a block of the answer file that carries an `Id=`
              // line is printed only when that unit is among the arguments; a block without one is always printed.
-             ("case \"$1\" in list-units) case \"$*\" in *--type=service*) grep '[.]service ' '%1$s'/units;; *) cat '%1$s'/units;; esac;; "
+             ("echo \"$*\" >> '%1$s'/systemctl.log; case \"$1\" in list-units) case \"$*\" in *--type=service*) grep '[.]service ' '%1$s'/units;; *) cat '%1$s'/units;; esac;; "
              + "show) shift; names=\" \"; for a in \"$@\"; do names=\"$names$a \"; done; "
              + "awk -v names=\"$names\" 'BEGIN { RS = \"\"; ORS = \"\\n\\n\" } { id = \"\"; if (match($0, /(^|\\n)Id=[^\\n]*/)) { id = substr($0, RSTART, RLENGTH); sub(/^\\n?Id=/, \"\", id) } if (id == \"\" || index(names, \" \" id \" \")) print }' '%1$s'/show;; esac").formatted(a));
         tool("atq", "cat '%s'/atq".formatted(a));
@@ -207,6 +208,7 @@ final class DriftFixture implements AutoCloseable {
     void resetLogs() throws IOException {
         Files.deleteIfExists(ans.resolve("setpriv.log"));
         Files.deleteIfExists(ans.resolve("find.log"));
+        Files.deleteIfExists(ans.resolve("systemctl.log"));
     }
 
     String log(String name) throws IOException {
@@ -413,7 +415,12 @@ final class DriftFixture implements AutoCloseable {
 
     // ---- running ---------------------------------------------------------------------------------------------
     Map<String, String> env() {
-        return Map.of("DRIFT_ROOT", root.toString(), "DRIFT_BIN", bin.toString());
+        return Map.of("DRIFT_ROOT", root.toString(), "DRIFT_BIN", binFirst + bin);
+    }
+
+    /// A tool directory searched before the box's own (`DRIFT_BIN=<dir>:<bin>`).
+    void binFirst(Path dir) {
+        binFirst = dir + ":";
     }
 
     GateScripts.Out compare() throws Exception {

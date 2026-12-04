@@ -76,7 +76,7 @@ class GateClosureTest {
         Files.deleteIfExists(dir);
     }
 
-    /// C-BB-PLAN item 2: `controller-hosts` read v1's controller.toml and is gone. The needle is assembled so that this file does not hold it.
+    /// C-BB-PLAN item 2: the reader of v1's controller.toml is gone. The needle is assembled so that this file does not hold it.
     @Test
     void nothingOfTheGate_orOfItsTests_namesTheDroppedV1Reader() throws IOException {
         var needle = "controller" + "-hosts";
@@ -87,7 +87,7 @@ class GateClosureTest {
         for (var dir : List.of(gate, tests)) {
             try (Stream<Path> all = Files.walk(dir)) {
                 for (var file : all.filter(Files::isRegularFile).toList()) {
-                    if (file.getFileName().toString().contains(needle) || Files.readString(file).contains(needle)) {
+                    if (file.getFileName().toString().contains(needle) || new String(Files.readAllBytes(file), java.nio.charset.StandardCharsets.ISO_8859_1).contains(needle)) {
                         found.add(file.toString());
                     }
                 }

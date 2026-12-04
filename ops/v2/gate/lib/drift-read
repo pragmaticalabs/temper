@@ -40,8 +40,7 @@ RUN_DIR = "/run/temper"
 INPUTS = ("/etc/temper/host-gates.rows", "/etc/temper/standing", "/etc/temper/hosts.map")
 GATE_DIR = "/usr/local/lib/temper-gate"
 PROGRAMS = ("/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run", GATE_DIR + "/controller-deploy",
-            GATE_DIR + "/controller-hosts", GATE_DIR + "/drift-read", GATE_DIR + "/temper-pg-recreate",
-            GATE_DIR + "/v1-closed", "/usr/local/sbin/seed-host")
+            GATE_DIR + "/drift-read", GATE_DIR + "/temper-pg-recreate", GATE_DIR + "/v1-closed", "/usr/local/sbin/seed-host")
 GATES = ("/usr/local/sbin/temper-gate", "/usr/local/bin/temper-gate")
 USER_MANAGER = GATE_DIR + "/user-manager-cgroup"  # the ONE definition of the user manager's cgroup location (a data file, A1)
 # pseudo-filesystems named by fstype (§13.4.6 C-D1); `overlay` only under a container data root (CONTAINER_ROOTS)
@@ -60,7 +59,10 @@ NOT_READ = ("credentials uid temper could read that carry another party's author
 POLKIT_WITHOUT_AUTH = 0
 POLKIT_ANSWERS = (0, 1, 2, 3)
 FIND_BOUND = 900
-CLASSES = ("MOUNTS", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D11", "D12")
+AETHER = "aether"
+NOLOGIN_SHELLS = ("/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false")
+UNIT_PROPS = ("Id", "User", "ActiveState", "UnitFileState", "FragmentPath", "DropInPaths", "ExecStart")
+CLASSES = ("MOUNTS", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D11", "D12", "AETHER")
 TWO_WAY = frozenset(("MOUNTS", "D5", "D7"))
 ENV = {}
 ROOT = ""
@@ -338,11 +340,6 @@ def read_d1(ctx):
     o = Obs()
     names = groups_map()
     read_groups_of(ctx["subject"], names, o)
-    if not ctx["take"]:
-        try:
-            read_groups_of(Subject("aether", "aether"), names, o)
-        except Unread as e:
-            o.unread.append("aether: %s" % e)
     return o
 
 
@@ -715,8 +712,118 @@ def read_d12(ctx):
     return o
 
 
+def reaching_gids(s):
+    """The gids that reach v2: group `temper` (the subject's primary group), group `docker`."""
+    return {gid for gid, name in groups_map().items() if name in ("temper", "docker")} | {s.gid}
+
+
+def runas_reaches(tokens, aliases):
+    """Whether a sudo runas list (names, `#id`, ALL, `!` negations) reaches a target named by any of `aliases`."""
+    named = [t.strip() for t in tokens if t.strip()]
+    plus = {t for t in named if not t.startswith("!")}
+    minus = {t[1:].strip() for t in named if t.startswith("!")}
+    return ("ALL" in plus or any(a in plus for a in aliases)) and not any(a in minus for a in aliases)
+
+
+def aether_login(o, s, account):
+    """Locked (shadow field starts with `!` or `*`), a nologin/false shell, linger off."""
+    entry = [f for f in (line.split(":") for line in read_text("/etc/shadow").splitlines()) if f[0] == AETHER]
+    if not entry or len(entry[0]) < 2:
+        raise Unread("no shadow entry for %s" % AETHER)
+    if not entry[0][1].startswith(("!", "*")):
+        o.rules.append("aether: unlocked, the shadow password field does not start with ! or *")
+    if account[6] not in NOLOGIN_SHELLS:
+        o.rules.append("aether: shell %s is not nologin or false" % account[6])
+    if present("/var/lib/systemd/linger/" + AETHER):
+        o.rules.append("aether: linger is on")
+
+
+def aether_groups(o, s, account):
+    """No group of aether's, primary or supplementary, in `id -G` or on a running process of aether's, reaches temper or docker."""
+    names = groups_map()
+    reach = reaching_gids(s)
+    r = run([tool("id"), "-G", AETHER])
+    if r.returncode != 0 or not r.stdout.split() or not all(x.isdigit() for x in r.stdout.split()):
+        raise Unread("id -G %s failed" % AETHER)
+    held = {int(x) for x in r.stdout.split()}
+    for st in pids_of(Subject(AETHER, AETHER)).values():
+        held.update(int(x) for x in st.get("Gid", []) + st.get("Groups", []))
+    for gid in sorted(held & reach):
+        o.rules.append("aether: holds group %s (gid %d), which reaches temper or docker" % (names.get(gid, "?"), gid))
+
+
+def aether_sudo(o, s, account):
+    """No sudo rule of aether's has a runas user reaching root or temper, or a runas group reaching temper or docker."""
+    r = run([tool("sudo"), "-l", "-U", AETHER])
+    text = r.stdout + r.stderr
+    if r.returncode != 0 and "not allowed" not in text:  # root is never asked for a password: only "not allowed" is an answer
+        raise Unread("sudo -l -U %s failed: %s" % (AETHER, text.strip()[:80]))
+    names = groups_map()
+    groups = [tuple(x for x in (names.get(gid), "#%d" % gid) if x) for gid in reaching_gids(s)]
+    for line in sudo_lines(r.stdout):
+        m = re.match(r"\(([^)]*)\)", line)
+        if m is None:
+            continue
+        users, _, grps = m.group(1).partition(":")
+        utoks, gtoks = users.split(","), grps.split(",")
+        unresolved = any(t.strip()[:1] in ("%", "+") for t in utoks)
+        if (unresolved or runas_reaches(utoks, ("root", "#0")) or runas_reaches(utoks, (s.user, "#%d" % s.uid))
+                or any(runas_reaches(gtoks, aliases) for aliases in groups)):
+            o.rules.append("aether: sudo runas (%s) reaches temper or root: %s" % (m.group(1).strip(), line[:60]))
+
+
+def aether_units(o, s, account):
+    """No unit runs as aether while active or enabled, and no file of a unit (fragment, drop-in, ExecStart) is owned by aether."""
+    uid = int(account[2])
+    r = run([tool("systemctl"), "list-units", "--all", "--no-legend", "--plain", "--no-pager"])
+    if r.returncode != 0:
+        raise Unread("systemctl list-units failed")
+    names = [line.split()[0] for line in r.stdout.splitlines() if line.strip()]
+    if not names:
+        return
+    r = run([tool("systemctl"), "show", "--no-pager"] + [x for p in UNIT_PROPS for x in ("-p", p)] + ["--"] + names)
+    if r.returncode != 0:
+        raise Unread("systemctl show failed")
+    for block in r.stdout.split("\n\n"):
+        d = {}
+        for line in block.splitlines():
+            k, _, v = line.partition("=")
+            d.setdefault(k, v)
+        unit = d.get("Id", "?")
+        if d.get("User") in (AETHER, str(uid)) and (d.get("ActiveState", "") not in ("inactive", "failed") or d.get("UnitFileState", "").startswith("enabled")):
+            o.rules.append("aether: unit %s runs as aether and is %s, %s" % (unit, d.get("ActiveState", "?"), d.get("UnitFileState", "?")))
+        paths = set(d.get("DropInPaths", "").split()) | set(re.findall(r"path=([^ ;]+)", d.get("ExecStart", "")))
+        if d.get("FragmentPath"):
+            paths.add(d["FragmentPath"])
+        for path in sorted(x for x in paths if x.startswith("/") and x != "/dev/null"):
+            for kind in ("lstat", "stat"):
+                got = need_unless_gone(path, kind)
+                if got is not None and got.st.st_uid == uid:
+                    o.rules.append("aether: unit %s: %s is owned by aether" % (unit, path))
+                    break
+
+
+def read_aether(ctx):
+    """C-BB-PLAN section 5.1: v2 admits only if aether (v1's account, kept on bigboy) is locked and reaches nothing of v2. ONE check, no
+    baseline. An absent account (a rebuilt cloud host) is green; an unreadable source is unread."""
+    o = Obs()
+    if ctx["take"]:  # the baseline is the scratch uid's; this check has none
+        return o
+    account = next((f for f in (line.split(":") for line in read_text("/etc/passwd").splitlines()) if f[0] == AETHER), None)
+    if account is None:
+        return o
+    if len(account) != 7 or not (account[2].isdigit() and account[3].isdigit()):
+        raise Unread("passwd line of aether is malformed")
+    for check in (aether_login, aether_groups, aether_sudo, aether_units):
+        try:
+            check(o, ctx["subject"], account)
+        except Unread as e:
+            o.unread.append("aether: %s" % e)
+    return o
+
+
 READERS = {"MOUNTS": read_mounts, "D1": read_d1, "D2": read_d2, "D3": read_d3, "D4": read_d4, "D5": read_d5,
-           "D6": read_d6, "D7": read_d7, "D8": read_d8, "D9": read_d9, "D11": read_d11, "D12": read_d12}
+           "D6": read_d6, "D7": read_d7, "D8": read_d8, "D9": read_d9, "D11": read_d11, "D12": read_d12, "AETHER": read_aether}
 
 
 # ---- baseline, judgement, output ---------------------------------------------------------------------------------
@@ -815,8 +922,6 @@ def take(user, rev):
     classes = {c: [{"key": k, "reason": reason} for k in sorted(results[c].keys)] for c in CLASSES if results[c].keys}
     classes["MOUNTS"] = [e for e in classes.get("MOUNTS", []) if e["key"] not in RUN_USER_PATTERNS] + [
         {"key": k, "reason": RUN_USER_REASON} for k in RUN_USER_PATTERNS]
-    classes.setdefault("D1", []).extend([{"key": "aether:<primary>", "reason": "QA-1 rejected (owner 2026-12-01): aether's set is {aether, docker}"},
-                      {"key": "aether:docker", "reason": "QA-1 rejected (owner 2026-12-01): aether keeps docker for good"}])
     out = {"version": 1, "taken_as": user, "taken": when, "classes": classes, "stage": {}}
     if rev:
         out["stage"]["rev"] = {"value": rev, "reason": "the revision the stage pins, given at take"}

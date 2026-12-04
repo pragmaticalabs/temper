@@ -988,9 +988,16 @@ class DriftReadTest {
         assertThat(out.out()).contains("  red: aether: " + why);
     }
 
-    private void aetherUnread(GateScripts.Out out) {
+    private void aetherUnread(GateScripts.Out out, String why) {
         assertThat(out.rc()).as(out.out()).isEqualTo(83);
         assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("unread");
+        assertThat(out.out()).contains("  unread: aether: " + why);
+    }
+
+    /// The AETHER verdict alone: for arms that plant unit files, whose other classes are not the point.
+    private static void aetherOnly(GateScripts.Out out, String verdict, String line) {
+        assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo(verdict);
+        assertThat(out.out()).contains(line);
     }
 
     private void aetherSudo(String rule) throws Exception {
@@ -1181,27 +1188,45 @@ class DriftReadTest {
     @Test
     void aether_withNoReadableShadow_orNoEntryInIt_isUnread() throws Exception {
         box.mutate(() -> box.put("etc/shadow", "root:*:19000:0:99999:7:::\n"));
-        aetherUnread(box.compare());
+        aetherUnread(box.compare(), "no shadow entry for aether");
+        box.mutate(() -> box.put("etc/shadow", "root:*:19000:0:99999:7:::\naether\n"));
+        aetherUnread(box.compare(), "no shadow entry for aether");
         box.mutate(() -> Files.delete(box.root.resolve("etc/shadow")));
-        aetherUnread(box.compare());
+        aetherUnread(box.compare(), "cannot read /etc/shadow");
     }
 
     @Test
     void aether_withAMalformedPasswdLine_isUnread() throws Exception {
         box.mutate(() -> box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")).replace("aether:x:2002:2002::/home/aether:/usr/sbin/nologin", "aether:x:2002:2002::/home/aether")));
-        aetherUnread(box.compare());
+        aetherUnread(box.compare(), "passwd line of aether is malformed");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"aether:x:abc:2002::/home/aether:/usr/sbin/nologin", "aether:x:2002:g::/home/aether:/usr/sbin/nologin"})
+    void aether_withANonNumericId_isUnread_neverACrashThatLosesAFinding(String line) throws Exception {
+        box.mutate(() -> box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")).replace("aether:x:2002:2002::/home/aether:/usr/sbin/nologin", line)));
+        aetherUnread(box.compare(), "passwd line of aether is malformed");
     }
 
     @Test
     void aether_withNoNumericIdAnswer_orAFailedSudo_orAFailedSystemctl_isUnread() throws Exception {
         box.answer("idn.aether", "none\n");
-        aetherUnread(box.compare());
+        aetherUnread(box.compare(), "id -G aether failed");
+        box.answer("idn.aether", "\n");
+        aetherUnread(box.compare(), "id -G aether failed");
+        box.tool("id", "echo 2002; exit 1");
+        aetherUnread(box.compare(), "id -G aether failed");
         box.answer("idn.aether", "2002\n");
+        box.tool("id", "if [ \"$1\" = -G ]; then cat '%1$s'/idn.\"$2\"; else cat '%1$s'/id.\"$2\"; fi".formatted(box.ans));
         box.tool("sudo", "echo boom >&2; exit 1");
-        aetherUnread(box.compare());
+        aetherUnread(box.compare(), "sudo -l -U aether failed: boom");
+        box.tool("sudo", "echo 'sudo: a password is required' >&2; exit 1");
+        aetherUnread(box.compare(), "sudo -l -U aether failed: sudo: a password is required");
         box.tool("sudo", "cat '%s'/sudoU.\"$3\"".formatted(box.ans));
         box.tool("systemctl", "case \"$1\" in list-units) cat '%s'/units;; *) exit 1;; esac".formatted(box.ans));
-        aetherUnread(box.compare());
+        aetherUnread(box.compare(), "systemctl show failed");
+        box.tool("systemctl", "exit 1");
+        aetherUnread(box.compare(), "systemctl list-units failed");
     }
 
     @Test
@@ -1223,6 +1248,169 @@ class DriftReadTest {
 
         assertThat(out.rc()).as(out.err()).isZero();
         assertThat(out.out()).doesNotContain("aether").doesNotContain("AETHER");
+    }
+
+    @Test
+    void aether_inTheGroupOfTempersPrimaryGid_orInGroupTemper_isRed_whenTheyDiffer() throws Exception {
+        box.mutate(() -> {
+            box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")).replace("temper:x:2001:2001", "temper:x:2001:2005"));
+            box.put("etc/group", Files.readString(box.root.resolve("etc/group")) + "tprim:x:2005:\n");
+        });
+        box.answer("idn.aether", "2002 2005\n");
+        aetherRed(box.compare(), "holds group tprim (gid 2005)");
+        box.answer("idn.aether", "2002 2001\n");
+        aetherRed(box.compare(), "holds group temper (gid 2001)");
+    }
+
+    @Test
+    void aether_withARunningProcessWhoseGidIsDocker_isRed() throws Exception {
+        box.mutate(() -> {
+            box.process(150, 2002, "", "0000000000000000", "/system.slice/x.service", "user:[4026531837]");
+            var status = box.root.resolve("proc/150/status");
+
+            Files.writeString(status, Files.readString(status).replace("Gid:\t2002\t2002\t2002\t2002", "Gid:\t998\t998\t998\t998"));
+        });
+        aetherRed(box.compare(), "holds group docker (gid 998)");
+    }
+
+    @Test
+    void aether_aFailedDisabledUnit_isNotLive() throws Exception {
+        aUnit("f.service", "User=aether\nActiveState=failed\nUnitFileState=disabled\nFragmentPath=/etc/systemd/system/f.service");
+        assertOnly(box.compare(), 0);
+    }
+
+    @Test
+    void aether_aSudoThatAnswersNotAllowedWithANonZeroStatus_isNoRule_anyOtherFailureIsUnread() throws Exception {
+        box.tool("sudo", "echo 'User aether is not allowed to run sudo on h.'; exit 1");
+        assertThat(verdict(box.compare(), "AETHER")).isEqualTo("green");
+    }
+
+    @Test
+    void aether_asksSystemctlForEveryPropertyItReads() throws Exception {
+        box.resetLogs();
+        box.compare();
+        var shows = box.log("systemctl.log").lines().filter(l -> l.startsWith("show ") && l.contains("-p Id ")).toList();
+
+        assertThat(shows).hasSize(1);
+        for (var property : List.of("Id", "User", "ActiveState", "UnitFileState", "FragmentPath", "DropInPaths", "ExecStart")) {
+            assertThat(shows.get(0)).contains("-p " + property + " ");
+        }
+    }
+
+    @Test
+    void aether_aLinkToAFileOfAetherThatTheLinkDoesNotOwn_isRed() throws Exception {
+        box.mutate(() -> {
+            Files.createDirectories(box.root.resolve("etc/systemd/system"));
+            Files.createSymbolicLink(box.root.resolve("etc/systemd/system/k.service"), Path.of("/usr/bin/env"));
+        });
+        aUnit("k.service", "User=root\nActiveState=active\nUnitFileState=enabled\nFragmentPath=/etc/systemd/system/k.service");
+        aetherOnly(box.compare(), "green", "AETHER green");
+        box.aetherIsUid(0);
+        aetherOnly(box.compare(), "red", "  red: aether: unit k.service: /etc/systemd/system/k.service is owned by aether");
+    }
+
+    // ---- the part-1 survivors of the G4 mutation sweep: the reads that must tell absent from unreadable -----------------------------------
+    @Test
+    void anUnreadableDirectoryOnAPath_isUnread_neverAbsent() throws Exception {
+        box.chmod("000", "var/lib/systemd/linger");
+        var out = box.compare();
+
+        assertThat(verdict(out, "D7")).as(out.out()).isEqualTo("unread");
+        assertThat(out.out()).contains("unread: cannot tell whether /var/lib/systemd/linger/temper exists");
+        assertThat(verdict(out, "AETHER")).isEqualTo("unread");
+    }
+
+    @Test
+    void aFileWhereADirectoryIsExpected_isAbsent_notUnreadable() throws Exception {
+        box.mutate(() -> {
+            Files.delete(box.root.resolve("var/lib/systemd/linger/.keep"));
+            Files.delete(box.root.resolve("var/lib/systemd/linger"));
+            box.put("var/lib/systemd/linger", "");
+        });
+        var out = box.compare();
+
+        assertThat(verdict(out, "D7")).as(out.out()).isEqualTo("green");
+        assertThat(verdict(out, "AETHER")).isEqualTo("green");
+    }
+
+    @Test
+    void anUnreadableRequiredFile_isUnread_namingTheRead() throws Exception {
+        box.chmod("000", "etc/group");
+        var out = box.compare();
+
+        assertThat(verdict(out, "D1")).as(out.out()).isEqualTo("unread");
+        assertThat(out.out()).contains("unread: cannot read /etc/group: ");
+    }
+
+    @Test
+    void anUnreadableCgroupFile_leavesD12Unread_aVanishedOneDoesNot() throws Exception {
+        box.chmod("000", "proc/100/cgroup");
+        var out = box.compare();
+
+        assertThat(verdict(out, "D12")).as(out.out()).isEqualTo("unread");
+        assertThat(out.out()).contains("unread: cannot read /proc/100/cgroup: ");
+    }
+
+    @Test
+    void aShortPasswdLineOfTheSubject_isSkipped() throws Exception {
+        box.mutate(() -> box.put("etc/passwd", "temper:x\n" + Files.readString(box.root.resolve("etc/passwd"))));
+        assertOnly(box.compare(), 0);
+    }
+
+    @Test
+    void atqAbsent_isTolerated_whenNoAtSpoolDirectoryIs_aFileIsNoDirectory() throws Exception {
+        box.removeTool("atq");
+        box.mutate(() -> {
+            Files.delete(box.root.resolve("var/spool/cron/atjobs/.keep"));
+            Files.delete(box.root.resolve("var/spool/cron/atjobs"));
+            box.put("var/spool/cron/atjobs", "");
+        });
+        var out = box.compare();
+
+        assertThat(verdict(out, "D12")).as(out.out()).isEqualTo("green");
+    }
+
+    @Test
+    void atqAbsent_isUnread_whenTheAtSpoolCannotBeTold() throws Exception {
+        box.removeTool("atq");
+        box.mutate(() -> {
+            Files.delete(box.root.resolve("var/spool/cron/atjobs/.keep"));
+            Files.delete(box.root.resolve("var/spool/cron/atjobs"));
+            Files.createDirectories(box.root.resolve("var/spool/locked/sub"));
+            Files.createSymbolicLink(box.root.resolve("var/spool/at"), Path.of("locked/sub"));
+        });
+        box.chmod("000", "var/spool/locked");
+        var out = box.compare();
+
+        assertThat(verdict(out, "D12")).as(out.out()).isEqualTo("unread");
+        assertThat(out.out()).contains("cannot tell whether /var/spool/at is a directory");
+    }
+
+    @Test
+    void aToolThatIsNotExecutable_orNotAFile_isSkipped_inTheNextToolDirectory() throws Exception {
+        var first = Files.createDirectories(box.base.resolve("bin-first"));
+
+        Files.writeString(first.resolve("id"), "#!/bin/sh\nexit 1\n");
+        Files.createDirectories(first.resolve("sudo"));
+        Files.setPosixFilePermissions(first.resolve("id"), java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+        box.binFirst(first);
+        assertOnly(box.compare(), 0);
+    }
+
+    @Test
+    void aToolDirectoryThatCannotBeRead_isUnread_notSkipped() throws Exception {
+        var first = Files.createDirectories(box.base.resolve("bin-first"));
+
+        box.binFirst(first);
+        Files.setPosixFilePermissions(first, java.nio.file.attribute.PosixFilePermissions.fromString("---------"));
+        try {
+            var out = box.compare();
+
+            assertThat(verdict(out, "D1")).as(out.out()).isEqualTo("unread");
+            assertThat(out.out()).contains("unread: tool id unreadable");
+        } finally {
+            Files.setPosixFilePermissions(first, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
     }
 
     private static void assertRefused(GateScripts.Out out, String why) {
