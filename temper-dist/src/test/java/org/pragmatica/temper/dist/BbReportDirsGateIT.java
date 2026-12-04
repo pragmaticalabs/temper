@@ -15,11 +15,11 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// #189 gate: the test report directories of a build are defined ONCE, as `BB_REPORT_DIRS` in `ops/bb/bb-queue-lib.sh`, and every bb
-/// tool reads it. A second spelling of the plugin report directory names anywhere under `ops/bb` (a tool's own exact-name glob, a set
+/// tool reads it. A second spelling of the report directory names (the launcher's included) anywhere under `ops/bb` (a tool's own exact-name glob, a set
 /// literal, a comment that will drift) fails here, so a new tool cannot repeat the defect that dropped `surefire-reports-one-carrier`
 /// from the fetch. The one exemption is the first line of `bb-queue-lib.sh` that starts `BB_REPORT_DIRS=`.
 class BbReportDirsGateIT {
-    private static final Pattern SPELLING = Pattern.compile("surefire-reports|failsafe-reports");
+    private static final Pattern SPELLING = Pattern.compile("surefire-reports|failsafe-reports|bb-test-reports");
     private static final String DEFINITION_FILE = "bb-queue-lib.sh";
     private static final String DEFINITION_PREFIX = "BB_REPORT_DIRS=";
 
@@ -68,7 +68,7 @@ class BbReportDirsGateIT {
         assertThat(lines).containsExactly("BB_REPORT_DIRS='surefire-reports* failsafe-reports* bb-test-reports'");
     }
 
-    /// Failure input of the gate itself: a new tool with its own exact-name glob (the launcher\'s `bb-test-reports` included) is caught, and so is a second definition line, in the lib or in
+    /// Failure input of the gate itself: a new tool with its own exact-name glob (the launcher's `bb-test-reports` included) is caught, and so is a second definition line, in the lib or in
     /// another file (a copy of the definition line in a tool is a second definition too).
     /// Mutation: the gate's exemption widened to every line of the lib, or to every file -> the planted line is not listed, red.
     @Test

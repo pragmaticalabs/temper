@@ -8,6 +8,10 @@
 # surefire and failsafe plugins' (their reportsDirectory of an execution adds a suffix, e.g. -one-carrier), the third the bb-test launcher's (XML
 # below it, per ticket and run). A tool that counts per plugin takes the entries named after the plugin; every other reader takes them all.
 BB_REPORT_DIRS='surefire-reports* failsafe-reports* bb-test-reports'
+# BB_LAUNCHER_REPORT_DIR (#189 F4): the launcher's own entry of that definition (the first one no plugin owns), for the two tools that write or read ONE launch's
+# reports (bb-test, bb-build): <module>/target/$BB_LAUNCHER_REPORT_DIR/<ticket>/. Derived here, so its name is spelled once, in the line above.
+BB_LAUNCHER_REPORT_DIR=; read -ra _a <<< "$BB_REPORT_DIRS"   # read -ra: split without expanding the globs against the caller's cwd
+for _g in "${_a[@]}"; do [[ $_g == surefire-* || $_g == failsafe-* ]] || { BB_LAUNCHER_REPORT_DIR=$_g; break; }; done; unset _a _g
 Q=${BB_TEST_QUEUE_ROOT:-$HOME/work/queue}
 PRIO=${BB_TEST_PRIORITIES:-$HOME/work/priorities}
 PAT=${BB_TEST_REACTOR_PATTERN:-[c]lassworlds.launcher.Launcher}

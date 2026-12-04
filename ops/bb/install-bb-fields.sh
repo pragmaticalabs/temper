@@ -49,7 +49,7 @@ readonly BB_LIB_PRE130=7d5898b17a56ef5552fd0d80fc4f1dd2   # the version before #
 readonly BB_LIB_PRE164=ff55f07636c5c10541a38aee9f50da87   # the version before #164: the bound runner's stop rounds signal the waiter's own helper processes
 readonly BB_LIB_PRES0A=4656e835ab96db419f00ff9883afc43e   # the version before S0A: no closed_v2 function
 readonly BB_LIB_PRE189=7090a265b065a743117237f8fc8bef34   # the version before #189: the report directories are spelled in the tool itself
-readonly BB_LIB_NEW=8d7625fbc7a43f6244e4b668775b0d05
+readonly BB_LIB_NEW=6d775fce5dd6b003377182d848a08a0e
 readonly BB_QUEUE_OLD=7efbfbecb9739fed35223cdc97eb185d
 readonly BB_QUEUE_PREV=a04b7be02f840d4f1e2bd19c54c52b3f
 readonly BB_QUEUE_LIVE=af86457ae18f4ca331e47137cd088bc7   # what the 2026-11-11 hosts run: its header says `group tickets running:`, which the worker cannot parse
@@ -89,7 +89,7 @@ readonly BB_BUILD_PRE131=b3afd3d43fe1ad156640bb9b534ac19e   # the version before
 readonly BB_BUILD_PRE164=c81e1cf4c486125dd48d91f31be498a2   # the version before #164: the bound runner stops the waiter's whole tree, its end-read substitutions included
 readonly BB_BUILD_PRES0A=fa062c0204d90ca88d51000f3e47d2c2   # the version before S0A: no CLOSED-V2 refusal at the enqueue site or on the BB_QUEUE=0 path
 readonly BB_BUILD_PRE189=6fe19e6012ef416d55e920201b8d41bc   # the version before #189: the report directories are spelled in the tool itself
-readonly BB_BUILD_NEW=92fc29c36ff394f095297c435d052db7
+readonly BB_BUILD_NEW=07ae406dcb126a628dbb3362ef9165b3
 # bb-jbct-bootstrap: absent on every host before its first install; bb-build calls it, so it is installed first.
 readonly BB_JBCTBOOT_NEW=3e5396ecee48b99949456cf805df1e60
 # bb-result: absent on every host before its first install. No trailing comment on a pin line: bb-drift reads it by pattern.
@@ -144,7 +144,7 @@ readonly BB_TEST_PRE76=4a3022874afe57bbaea792a53c063f7e
 readonly BB_TEST_PRE86=13f8e8c9a2e098dbf67cc478cf4e8928
 # BB_TEST_PRE189: the version before #189 (its header names the report directory spelling the gate refuses)
 readonly BB_TEST_PRE189=8575f788316f02e0030574d4bc497a56
-readonly BB_TEST_NEW=ebc68d7b2859292162c39f734fda6f96
+readonly BB_TEST_NEW=5e3acb33c604cea8f398572b97137e0b
 readonly BB_TESTCOUNT_NEW=7ef8a4c3eba2a517146eed6d7ac31511
 readonly BB_MUTATE_OLD=f9bfbd37c5feafe67995f6716e8fecb0   # the host snapshot, identical on all four hosts: batch credit unsound for multi-module specs
 readonly BB_MUTATE_PREVIA=2c341d44d428ba445db7ea03ee90af64   # the batch-sound version (#41): does not export BB_VIA (issue #46)

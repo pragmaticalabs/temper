@@ -150,7 +150,7 @@
 # other goal keeps its rc); a launch, when java exited 255 (`bb-test: run i/N java exit 255`) and no testcase of the ticket's reports
 # failed or errored. The passed-through line: the goal's message, or java's first `Caused by: ` line (else its first exception line).
 # REPORTS: a build reads TEST-<fqcn>.xml under any <module>/target/<dir> where <dir> is a surefire or failsafe entry of BB_REPORT_DIRS (bb-queue-lib.sh, #189: an execution's own reportsDirectory counts), nothing else
-# (fixture XML under src/ never counts); a launch, its own <module>/target/bb-test-reports/<ticket>/ (--repeat N>1: each run<i>/ is a run of
+# (fixture XML under src/ never counts); a launch, its own <module>/target/<the launcher entry of BB_REPORT_DIRS, BB_LAUNCHER_REPORT_DIR>/<ticket>/ (--repeat N>1: each run<i>/ is a run of
 # its own and every token must be > 0 in EVERY run). Only reports with an mtime newer than .bb/run.marker count. A <testcase> belongs to the
 # class its file names, else (the launcher's TEST-junit-jupiter.xml) to its classname. EXECUTED = testcases minus those with a <skipped>
 # child (logged `<token>=<n>(+<k> skipped)`). MATCHING: a token's class part (before '#') matches a class or any of its '$'-prefixes (a
@@ -218,7 +218,7 @@ refuse_repeated_test_goal() {  # refuse_repeated_test_goal <maven args...>: rc 2
   [ -z "$r" ] || { echo "refusing (rc 2): the goal list runs $r more than once; every run writes the same report files, so a repeat is one report set that claims N runs: use bb-test --repeat N (one report directory per run); nothing queued" >&2; exit 2; }
 }
 selected_testcases() {  # selected_testcases <co> <marker> mvn|launch:<ticket>|select <job rc> <job args...>: ZERO-TESTCASE REFUSAL (header), THE TABLE. Prints the count line; exit 0 = keep the job rc, 19 = refused, other = the count failed
-  BB_REPORT_DIRS=$BB_REPORT_DIRS timeout -k 5 120 python3 - "$@" <<'PY'
+  BB_REPORT_DIRS=$BB_REPORT_DIRS BB_LAUNCHER_REPORT_DIR=$BB_LAUNCHER_REPORT_DIR timeout -k 5 120 python3 - "$@" <<'PY'
 import fnmatch, os, re, sys, xml.etree.ElementTree as ET
 co, marker, kind, job_rc, args = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5:]
 CELLS = ('NOSEL', 'POS', 'ALL', 'NONE', 'IDLE', 'REJECT', 'QUEUEOFF')   # THE TABLE (header); UNCOUNTABLE is the caller's; a mutant deletes one name
@@ -226,6 +226,11 @@ JAVA_NAME = re.compile(r'[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*\Z')
 def refuse(why):
     print('[ERROR] bb-build: refused rc %d -> 19: %s' % (job_rc, why))
     sys.exit(19)
+def launcher_dir():                              # the launcher's report directory: BB_LAUNCHER_REPORT_DIR of bb-queue-lib.sh (#189 F4), never a spelling here
+    d = os.environ.get('BB_LAUNCHER_REPORT_DIR', '')
+    if not d:
+        refuse('no launcher report directory: BB_LAUNCHER_REPORT_DIR (bb-queue-lib.sh) is empty or missing')
+    return d
 def positive(v):                                 # S(P): the tokens minus `!` exclusions; `none` (exact whole value) is the NONE cell's
     return [] if v is None or (v == 'none' and 'NONE' in CELLS) else [t.strip() for t in v.split(',') if t.strip() and not t.strip().startswith('!')]
 values = {}                                      # a build: the last -Dtest= / -Dit.test= (maven keeps the last -D of a property)
@@ -262,7 +267,7 @@ if job_rc != 0 and not nosel:                    # REJECT, else the job's rc is 
                          and re.search(r'No tests matching pattern|No tests were executed', l) for l in goals):
             refuse('the runner rejected the selection: ' + goals[0][len('[ERROR] '):])
     else:
-        d = os.path.join(co, args[1], 'target', 'bb-test-reports', kind.split(':', 1)[1])
+        d = os.path.join(co, args[1], 'target', launcher_dir(), kind.split(':', 1)[1])
         failed = any(f for r, ds, fs in os.walk(d) for _, _, f in reports_in(r, 0))
         if job_rc == 255 and not failed and any(re.match(r'bb-test: run \d+/\d+ java exit 255;', l) for l in log):
             why = next((l.strip() for l in log if l.startswith('Caused by: ')), None) \
@@ -313,7 +318,7 @@ if kind == 'mvn':                                # only the plugins' report dire
             continue
         plugins.append((p, positive(values.get(prop)), [('', found[p])], ran))
 else:                                            # launch:<ticket>, args `__launch <module> <repeat> <Class[#method]>...`: one plugin
-    rep, d = int(args[2]), os.path.join(co, args[1], 'target', 'bb-test-reports', kind.split(':', 1)[1])
+    rep, d = int(args[2]), os.path.join(co, args[1], 'target', launcher_dir(), kind.split(':', 1)[1])
     runs = [('', reports_in(d, since))] if rep == 1 else [('run%d:' % i, reports_in(os.path.join(d, 'run%d' % i), since)) for i in range(1, rep + 1)]
     plugins.append(('launch', [t for t in args[3:] if not t.startswith('-')], runs, lambda p: True))
 def matches(token, fqcn):
@@ -372,7 +377,7 @@ if [ "${1:-}" != __run ] && [ "${BB_QUEUE:-1}" = 0 ]; then
   [ ! -d "$B" ] || rm -f "$B/ticket"
   A=("$@"); if [ "${A[0]:-}" = --since ]; then A=("${A[@]:3}"); else A=("${A[@]:1}"); fi   # the maven args after [--since <sha>] <checkout>
   refuse_repeated_test_goal ${A[@]+"${A[@]}"}   # #132, before anything runs
-  BB_REPORT_DIRS=$( LIB_READONLY=1; . "$(dirname "$SELF")/bb-queue-lib.sh"; printf %s "$BB_REPORT_DIRS")   # #189: this branch never sources the lib at top level, so it reads the one definition in a subshell
+  eval "$( LIB_READONLY=1; . "$(dirname "$SELF")/bb-queue-lib.sh"; printf 'BB_REPORT_DIRS=%q BB_LAUNCHER_REPORT_DIR=%q' "$BB_REPORT_DIRS" "$BB_LAUNCHER_REPORT_DIR")"   # #189: this branch never sources the lib at top level, so it reads the one definition in a subshell
   selected_testcases / / select 0 ${A[@]+"${A[@]}"} \
     || { echo "refusing (rc 19): BB_QUEUE=0 cannot count a -Dtest/-Dit.test selection (bb-build-direct writes .bb/rc from its own detached job; ZERO-TESTCASE REFUSAL, #86); run it through the queue" >&2; exit 19; }
   unset BB_ORDER_AT BB_DRIVER_PID BB_DRIVER_START BB_MUTANT_BOUND   # no ticket here: nothing to order
