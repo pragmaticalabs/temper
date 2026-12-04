@@ -79,9 +79,9 @@ def read_sources(env):
     ledger = read_checked(env, LEDGER)
     lines = [l for l in ledger.decode("utf-8", "replace").splitlines() if l.strip()]
     fields = lines[-1].split() if lines else []
-    if len(fields) != 7:
+    if len(fields) < 7:  # <UTC> <act, possibly several words> <md5 x3> <rev> <sha>: the md5s are counted from the right
         raise Refusal(83, "ledger has no well-formed last line")
-    for name, data, recorded in zip((ROWS, STANDING, HOSTS_MAP), (rows, standing, hosts), fields[2:5]):
+    for name, data, recorded in zip((ROWS, STANDING, HOSTS_MAP), (rows, standing, hosts), fields[-5:-2]):
         if hashlib.md5(data).hexdigest() != recorded:
             raise Refusal(83, "%s differs from the ledger's last line" % name)
     return rows.decode("utf-8", "replace"), standing.decode("utf-8", "replace")
