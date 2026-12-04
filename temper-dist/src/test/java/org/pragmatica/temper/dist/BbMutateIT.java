@@ -121,8 +121,9 @@ class BbMutateIT {
     }
 
     /// #189: the report directories are the definition in the bb-queue-lib.sh beside the script, nothing spelled in bb-mutate. The same tool text
-    /// staged beside the real lib reads the fake's `surefire-reports` (mA RED); beside a lib that defines only `x-reports` the same build
-    /// leaves no report it reads, so mA is never RED. Mutation: the read of the definition removed or replaced by a list in bb-mutate -> red.
+    /// staged beside the real lib reads the fake's `surefire-reports` (mA RED); beside a lib that defines only `x-reports` the control build
+    /// leaves no report it reads and the batch stops at the control (rc 2, "xml=0"). Mutation: the read of the definition removed or replaced
+    /// by a list in bb-mutate -> red.
     @Test
     void theLibsDefinition_decidesWhichReportDirectoriesAreRead() throws Exception {
         var lib = Files.readString(BbFixtures.OPS_BB.resolve("bb-queue-lib.sh"));
@@ -131,10 +132,11 @@ class BbMutateIT {
         var real = batchWith(Files.readString(TOOL), modules(null), mutation("mA", "A", "ATest", "MUT"));
 
         Files.writeString(dir.resolve("bb-queue-lib.sh"), lib.replaceAll("(?m)^BB_REPORT_DIRS=.*$", "BB_REPORT_DIRS='x-reports'"));
-        var staged = batchWith(Files.readString(TOOL), modules(null), mutation("mA", "A", "ATest", "MUT"));
+        var staged = runBatch(Files.writeString(dir.resolve("staged-bb-mutate"), Files.readString(TOOL)), modules(null), mutation("mA", "A", "ATest", "MUT"));
 
         assertThat(real.outcomes()).containsEntry("mA", "RED");
-        assertThat(staged.outcomes()).containsEntry("mA", "NO-XML");
+        assertThat(staged.rc()).as(staged.stdout() + staged.stderr()).isEqualTo(2);
+        assertThat(staged.stdout() + staged.stderr()).contains("control failed").contains("xml=0");
     }
 
     /// A report of the right module that holds no testcases is no evidence: NOT-RUN in the batch, still NOT-RUN singly, tallied apart.
@@ -1569,10 +1571,8 @@ class BbMutateIT {
         return batchWith(null, scenario, mutations);
     }
 
-    private Result batchWith(String tool, String scenario, String... mutations) throws Exception {
-        var script = tool == null
-                     ? TOOL
-                     : Files.writeString(dir.resolve("old-bb-mutate"), tool);
+    /// bb-mutate --batch of `script` over the fixture checkout and `out`, the fake bb-build running `scenario`; never asserts the rc.
+    private BbFixtures.Outcome runBatch(Path script, String scenario, String... mutations) throws Exception {
         var out = dir.resolve("out");
 
         Files.writeString(home.resolve("scenario.json"), scenario);
@@ -1592,7 +1592,16 @@ class BbMutateIT {
                                                      "--batch"));
 
         argv.addAll(extra);
-        var run = BbFixtures.run(argv, env, null, null);
+
+        return BbFixtures.run(argv, env, null, null);
+    }
+
+    private Result batchWith(String tool, String scenario, String... mutations) throws Exception {
+        var script = tool == null
+                     ? TOOL
+                     : Files.writeString(dir.resolve("old-bb-mutate"), tool);
+        var out = dir.resolve("out");
+        var run = runBatch(script, scenario, mutations);
 
         assertThat(run.rc()).as(run.stdout() + run.stderr()).isIn(okRcs);
         var outcomes = new HashMap<String, String>();
