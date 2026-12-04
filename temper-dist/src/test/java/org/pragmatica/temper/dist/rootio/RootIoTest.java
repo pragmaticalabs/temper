@@ -1076,6 +1076,82 @@ class RootIoTest {
         assertThat(fx.root.resolve("opt/ops")).doesNotExist();
     }
 
+    /// A loose object `id` of `type` holding `body` in the object store `objects` (the id is NOT checked against the body: a forgery is possible).
+    private static void looseObject(Path objects, String id, String type, byte[] body) throws IOException {
+        var raw = new java.io.ByteArrayOutputStream();
+
+        raw.writeBytes((type + " " + body.length + "\0").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        raw.writeBytes(body);
+        var packed = new java.io.ByteArrayOutputStream();
+
+        try (var deflater = new java.util.zip.DeflaterOutputStream(packed)) {
+            deflater.write(raw.toByteArray());
+        }
+        var file = objects.resolve(id.substring(0, 2)).resolve(id.substring(2));
+
+        Files.createDirectories(file.getParent());
+        Files.write(file, packed.toByteArray());
+    }
+
+    /// The source's own blob of a.txt is deleted and its objects/info/alternates names a second store: the blob can only come from there.
+    private String chainTheBlobOfATxtToASecondStore(byte[] heldThere) throws Exception {
+        var blob = git("rev-parse", commit + ":a.txt");
+        var second = Files.createDirectories(tmp.resolve("second-store"));
+
+        Files.delete(repo.resolve(".git/objects").resolve(blob.substring(0, 2)).resolve(blob.substring(2)));
+        Files.createDirectories(repo.resolve(".git/objects/info"));
+        Files.writeString(repo.resolve(".git/objects/info/alternates"), second + "\n");
+        looseObject(second, blob, "blob", heldThere);
+        return blob;
+    }
+
+    @Test
+    void install_aBlobFromAChainedAlternateStore_isInstalled_soTheChainIsReallyRead() throws Exception {
+        repoWithTree();
+        opt();
+        chainTheBlobOfATxtToASecondStore("one\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.text(fx.root.resolve("opt/ops/a.txt"))).isEqualTo("one\n");
+    }
+
+    @Test
+    void install_aForgedBlobInAChainedAlternateStore_isRefused_nothingIsInstalled() throws Exception {
+        repoWithTree();
+        opt();
+        chainTheBlobOfATxtToASecondStore("forged\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("does not hash to its id");
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void install_aGitThatDoesNotAnswerInTime_isRefused_nothingIsInstalled_theBoundIsTheOneOfHostReads() throws Exception {
+        repoWithTree();
+        opt();
+        var blob = chainTheBlobOfATxtToASecondStore("one\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var object = tmp.resolve("second-store").resolve(blob.substring(0, 2)).resolve(blob.substring(2));
+
+        Files.delete(object);
+        var made = new ProcessBuilder("/usr/bin/mkfifo", object.toString()).start().waitFor();
+        var original = Files.readString(fx.rootIo);
+        var patched = original.replace("TOOL_TIMEOUT = 120", "TOOL_TIMEOUT = 3");
+
+        assertThat(made).as("mkfifo").isZero();
+        assertThat(patched).as("root-io names one bound for every tool it runs: TOOL_TIMEOUT = 120").isNotEqualTo(original);
+        Files.writeString(fx.rootIo, patched);
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("did not answer");
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
     /// The source repo's config and hooks all name one marker command, so any execution of them by git shows as `marker`.
     private Path liveMarkers() throws Exception {
         var marker = fx.base.resolve("fired");
