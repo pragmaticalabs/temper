@@ -15,7 +15,7 @@ import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.mvn;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.pom;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.testClass;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.write;
-import static org.pragmatica.temper.v2.agent.manifest.ManifestCollector.manifestCollector;
+import static org.pragmatica.temper.v2.agent.adapter.ManifestCollector.manifestCollector;
 
 /// WP3 `expected(workspace, spec)`: the probe runs through the command seam, the compiled classes of the workspace are read,
 /// the rules decide. G13: the probe argv is the spec's `pomArgv` with only `${ws}` replaced.

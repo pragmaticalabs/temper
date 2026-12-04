@@ -1,4 +1,4 @@
-package org.pragmatica.temper.v2.agent.manifest;
+package org.pragmatica.temper.v2.agent.adapter;
 
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
@@ -19,6 +19,13 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.io.FileOps;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.manifest.ClassIndex;
+import org.pragmatica.temper.v2.agent.manifest.ClassInfo;
+import org.pragmatica.temper.v2.agent.manifest.ManifestError;
+import org.pragmatica.temper.v2.agent.manifest.ManifestOutcome;
+import org.pragmatica.temper.v2.agent.manifest.ManifestRules;
+import org.pragmatica.temper.v2.agent.manifest.ManifestSpec;
+import org.pragmatica.temper.v2.agent.manifest.PomModule;
 import org.pragmatica.temper.v2.agent.manifest.read.ClassInfos;
 import org.pragmatica.temper.v2.agent.manifest.read.EffectivePom;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;

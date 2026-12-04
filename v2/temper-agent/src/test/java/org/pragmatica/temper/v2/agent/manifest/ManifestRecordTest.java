@@ -25,7 +25,7 @@ import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.mvn;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.pom;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.testClass;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.write;
-import static org.pragmatica.temper.v2.agent.manifest.ManifestCollector.manifestCollector;
+import static org.pragmatica.temper.v2.agent.adapter.ManifestCollector.manifestCollector;
 
 /// I3 at the record (S33, FI13; G12): the whole path a run takes. A workspace compiled A and B, the build exited 0 and A's
 /// tests passed; B left no report. The manifest the collector and the reports yield, written into the record, reads

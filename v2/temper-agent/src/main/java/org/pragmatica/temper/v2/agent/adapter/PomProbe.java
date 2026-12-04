@@ -1,4 +1,4 @@
-package org.pragmatica.temper.v2.agent.manifest;
+package org.pragmatica.temper.v2.agent.adapter;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -7,6 +7,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.io.FileOps;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.manifest.ManifestSpec;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 

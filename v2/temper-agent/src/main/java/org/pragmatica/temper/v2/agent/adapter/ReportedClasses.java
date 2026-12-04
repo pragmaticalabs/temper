@@ -1,16 +1,18 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import javax.xml.stream.XMLStreamConstants;
-import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
 
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.manifest.ReportedClass;
+import org.pragmatica.temper.v2.agent.seam.HostError.Malformed;
 
 import static org.pragmatica.lang.Option.option;
+import static org.pragmatica.lang.Result.success;
 
 
 /// The reports a run left under `root`, one [ReportedClass] per report file (the input of ReportedSet): the file's name, the
@@ -27,31 +29,68 @@ public sealed interface ReportedClasses {
     }
 
     private static Result<ReportedClass> reportedClass(Path report) {
-        return Result.lift(thrown -> ReportCounter.failed(report, thrown), () -> scanned(report));
+        return Result.lift(thrown -> ReportCounter.failed(report, thrown),
+                           () -> Files.newInputStream(report))
+                     .flatMap(stream -> closing(stream,
+                                                scanned(report, stream),
+                                                report));
     }
 
-    private static ReportedClass scanned(Path report) throws IOException, XMLStreamException {
-        try (var stream = Files.newInputStream(report)) {
-            var reader = ReportCounter.factory().createXMLStreamReader(stream);
-            var classname = "";
-            var testcases = 0;
+    private static Result<ReportedClass> closing(InputStream stream, Result<ReportedClass> scanned, Path report) {
+        var closed = Result.lift(thrown -> ReportCounter.failed(report, thrown), stream::close);
 
-            while (reader.hasNext()) {
-                var kind = reader.next();
+        return scanned.flatMap(found -> closed.map(_ -> found));
+    }
 
-                if (kind == XMLStreamConstants.DTD) {
-                    throw new XMLStreamException("a DOCTYPE is not allowed");
-                }
+    private static Result<ReportedClass> scanned(Path report, InputStream stream) {
+        return Result.lift(thrown -> ReportCounter.failed(report, thrown),
+                           () -> ReportCounter.factory().createXMLStreamReader(stream))
+                     .flatMap(reader -> drained(reader, report));
+    }
 
-                if (kind == XMLStreamConstants.START_ELEMENT && TESTCASE.equals(reader.getLocalName())) {
-                    classname = testcases == 0
-                                ? option(reader.getAttributeValue(null, CLASSNAME)).or("")
-                                : classname;
-                    testcases++;
-                }
+    private static Result<ReportedClass> drained(XMLStreamReader reader, Path report) {
+        var seen = new Seen();
+        var more = success(true);
+
+        while (more.fold(_ -> false, again -> again)) {
+            more = step(reader, seen, report);
+        }
+
+        return more.flatMap(_ -> seen.reported(report));
+    }
+
+    private static Result<Boolean> step(XMLStreamReader reader, Seen seen, Path report) {
+        return Result.lift(thrown -> ReportCounter.failed(report, thrown),
+                           reader::hasNext)
+                     .flatMap(has -> has
+                                     ? Result.lift(thrown -> ReportCounter.failed(report, thrown),
+                                                   reader::next)
+                                             .map(kind -> seen.see(kind, reader))
+                                     : success(false));
+    }
+
+    /// What the events of one report showed so far: the first testcase's classname, the testcase count, a DOCTYPE.
+    final class Seen {
+        private String classname = "";
+        private int testcases;
+        private boolean doctype;
+
+        boolean see(int kind, XMLStreamReader reader) {
+            doctype = doctype || kind == XMLStreamConstants.DTD;
+            if (kind == XMLStreamConstants.START_ELEMENT && TESTCASE.equals(reader.getLocalName())) {
+                classname = testcases == 0
+                            ? option(reader.getAttributeValue(null, CLASSNAME)).or("")
+                            : classname;
+                testcases++;
             }
 
-            return ReportedClass.reportedClass(fileName(report), classname, testcases);
+            return true;
+        }
+
+        Result<ReportedClass> reported(Path report) {
+            return doctype
+                   ? Malformed.malformed("report " + report, "a DOCTYPE is not allowed").result()
+                   : success(ReportedClass.reportedClass(fileName(report), classname, testcases));
         }
     }
 
