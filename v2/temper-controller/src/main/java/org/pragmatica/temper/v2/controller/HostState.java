@@ -6,7 +6,6 @@ public enum HostState {
     ACTIVE,
     DRAINING,
     RETIRED;
-
     /// A state whose epoch is live: the host polls and its tickets run.
     public boolean live() {
         return this == ACTIVE || this == DRAINING;

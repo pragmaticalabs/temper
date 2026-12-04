@@ -6,6 +6,7 @@ import java.util.stream.Stream;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
+
 /// IB1 step 3 and §5.1: what an answer states about the ids its poll reported. Each reported id (`accepted[]`, then `held[]`)
 /// is stated from its own row: in `running` when the row is `RUNNING` on the caller's host and epoch, in `revoked` when the row
 /// says anything else. An id whose row the controller cannot read is stated in neither list: absence is never revocation.
@@ -44,28 +45,23 @@ public record Statement(List<TicketId> running,
                                    List<TicketId> held,
                                    List<Ticket> rows,
                                    List<Ticket> runningOnEpoch) {
-        var reported = Stream.concat(accepted.stream(), held.stream())
-                             .distinct()
-                             .toList();
-        var reportedRows = reported.stream()
-                                   .flatMap(id -> rowOf(id, rows).stream())
-                                   .toList();
-        var revokedRows = reportedRows.stream()
-                                      .filter(row -> !row.isRunningOn(host, epoch))
-                                      .toList();
-        var runningRows = Stream.concat(reportedRows.stream()
-                                                    .filter(row -> row.isRunningOn(host, epoch)),
-                                        runningOnEpoch.stream()
-                                                      .filter(row -> row.isRunningOn(host, epoch)))
+        var reported = Stream.concat(accepted.stream(), held.stream()).distinct().toList();
+        var reportedRows = reported.stream().flatMap(id -> rowOf(id, rows).stream()).toList();
+        var revokedRows = reportedRows.stream().filter(row -> !row.isRunningOn(host, epoch)).toList();
+        var runningRows = Stream.concat(reportedRows.stream().filter(row -> row.isRunningOn(host, epoch)),
+                                        runningOnEpoch.stream().filter(row -> row.isRunningOn(host, epoch)))
                                 .toList();
-        return statement(ids(runningRows), ids(revokedRows), audit(revokedRows), revokedHeld(revokedRows, held), cancels(runningRows));
+
+        return statement(ids(runningRows),
+                         ids(revokedRows),
+                         audit(revokedRows),
+                         revokedHeld(revokedRows, held),
+                         cancels(runningRows));
     }
 
     private static Option<Ticket> rowOf(TicketId id, List<Ticket> rows) {
-        return Option.from(rows.stream()
-                               .filter(row -> row.id()
-                                                 .equals(id))
-                               .findFirst());
+        return Option.from(rows.stream().filter(row -> row.id()
+                                                          .equals(id)).findFirst());
     }
 
     private static List<TicketId> ids(List<Ticket> rows) {
@@ -78,15 +74,14 @@ public record Statement(List<TicketId> running,
     private static List<Revocation> audit(List<Ticket> revokedRows) {
         return revokedRows.stream()
                           .map(row -> Revocation.revocation(row.id(),
-                                                            row.state()
-                                                               .text()))
+                                                            row.state().text()))
                           .toList();
     }
 
     private static List<TicketId> revokedHeld(List<Ticket> revokedRows, List<TicketId> held) {
         return ids(revokedRows).stream()
-                               .filter(held::contains)
-                               .toList();
+                  .filter(held::contains)
+                  .toList();
     }
 
     private static List<TicketId> cancels(List<Ticket> runningRows) {

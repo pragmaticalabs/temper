@@ -6,6 +6,7 @@ import org.pragmatica.temper.v2.protocol.spec.DedupKey;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
+
 /// What a ticket is from its submit on, never changed after (VR1: the spec is immutable since submit, #75).
 /// `priority` is the lane's class (AD4 sorts by it, descending); `deadline` is the queue deadline (AD8); `budget` is `b`, in the
 /// unit the agent reports `free` in; `source` is the bundle's sha256 the offer names; `dedupKey` is VR8's key taken at

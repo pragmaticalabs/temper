@@ -6,6 +6,7 @@ import org.pragmatica.temper.v2.controller.ControllerError.HostTransitionRefused
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
+
 /// One `hosts` row and its table (§3.2). `epoch` is the latest epoch issued to the host; it is live only while the state is
 /// `ACTIVE` or `DRAINING`, and a readmit issues the next one at the host's next poll, so an epoch number is never reused.
 /// `hNominal` is `H_nominal = Q - A` (AD4, §4.3): the poll of S1's protocol does not carry it (it arrives with T2), so it is an
@@ -72,8 +73,7 @@ public record Host(HostName name,
     public Result<Host> retired() {
         return state.live()
                ? Result.success(withState(HostState.RETIRED))
-               : HostTransitionRefused.hostTransitionRefused(name, "retire")
-                                      .result();
+               : HostTransitionRefused.hostTransitionRefused(name, "retire").result();
     }
 
     /// `temper host readmit h`: `RETIRED -> NEW`; the next poll issues a new epoch.
@@ -87,17 +87,22 @@ public record Host(HostName name,
     }
 
     private HostPoll admittedWithNewEpoch() {
-        var next = epoch.map(issued -> issued + 1)
-                        .or(1L);
-        return HostPoll.Admitted.admitted(new Host(name, HostState.ACTIVE, hNominal, Option.some(next), lastPoll, tunnel, report),
+        var next = epoch.map(issued -> issued + 1).or(1L);
+
+        return HostPoll.Admitted.admitted(new Host(name,
+                                                   HostState.ACTIVE,
+                                                   hNominal,
+                                                   Option.some(next),
+                                                   lastPoll,
+                                                   tunnel,
+                                                   report),
                                           Option.some(next));
     }
 
     private Result<Host> transition(HostState from, HostState to, String verb) {
         return state == from
                ? Result.success(withState(to))
-               : HostTransitionRefused.hostTransitionRefused(name, verb)
-                                      .result();
+               : HostTransitionRefused.hostTransitionRefused(name, verb).result();
     }
 
     private Host withState(HostState next) {

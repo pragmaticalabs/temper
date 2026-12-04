@@ -7,6 +7,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
+
 /// IB5: host silence is derived, and every reader reads it through this one function. A host is silent when it has not polled
 /// within `T` of `silent_from = max(last_poll, controller_started_at)`, so a controller restart never makes a host silent by
 /// itself. The cause comes from the order of two times (§5.3): `tunnel-down` if the last tunnel event is newer than the last
@@ -41,8 +42,10 @@ public sealed interface HostSilence {
 
     /// Reservation and offers: an ACTIVE host that is not `STALE` and has a live epoch.
     static boolean offerable(Host host, ReadClock clock) {
-        return host.state() == HostState.ACTIVE && host.liveEpoch()
-                                                       .isPresent() && silence(host, clock).isEmpty();
+        return host.state() == HostState.ACTIVE
+               && host.liveEpoch()
+                      .isPresent()
+               && silence(host, clock).isEmpty();
     }
 
     /// `RUNNING(host-silent: <cause>)` of a ticket: its lease's host is silent. A ticket that is not `RUNNING` is never
@@ -57,8 +60,7 @@ public sealed interface HostSilence {
 
     /// What `temper show` and `temper queue` print for a ticket.
     static String displayState(Ticket ticket, Fleet fleet, ReadClock clock) {
-        return ticketSilence(ticket, fleet, clock).map(cause -> Verdict.Running.running(cause.text())
-                                                                               .text())
+        return ticketSilence(ticket, fleet, clock).map(cause -> Verdict.Running.running(cause.text()).text())
                             .or(() -> ticket.state()
                                             .text());
     }
@@ -66,14 +68,14 @@ public sealed interface HostSilence {
     private static UtcInstant silentFrom(Host host, ReadClock clock) {
         return host.lastPoll()
                    .filter(polled -> polled.value()
-                                           .isAfter(clock.startedAt()
-                                                         .value()))
+                                           .isAfter(clock.startedAt().value()))
                    .or(clock.startedAt());
     }
 
     private static SilenceCause cause(Host host) {
         return host.tunnel()
-                   .filter(event -> tunnelNewer(event, host.lastPoll()))
+                   .filter(event -> tunnelNewer(event,
+                                                host.lastPoll()))
                    .map(_ -> SilenceCause.TUNNEL_DOWN)
                    .or(SilenceCause.AGENT_SILENT);
     }
