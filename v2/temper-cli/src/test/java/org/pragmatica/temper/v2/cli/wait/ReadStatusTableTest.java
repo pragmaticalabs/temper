@@ -7,8 +7,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-S5M-WAIT, the ONE status table ("a wait retries only what can heal"): one test per row. A 200 is read; a refused key
 /// (401, 403) is terminal, exit 31; a missing route or ticket (404) is terminal, exit 30, and the message names the path; a
-/// server error (5xx) heals, counted as unreached, 21. MARKED GUESS: every other status (3xx, other 4xx) is read as unreached
-/// too, since the ruling names no other row; the exit codes of the failures not made of a status are pinned beside them.
+/// request timeout (408), a rate limit (429) and a server error (5xx) heal, counted as unreached, 21. The table is CLOSED
+/// (C-S5M-WP4): every other status, the 3xx and the remaining 4xx included, is terminal, 32, and the message names the status.
+/// The exit codes of the failures not made of a status are pinned beside them.
 class ReadStatusTableTest {
     private static ReadFailure rowOf(int status) {
         var result = ReadFailure.ofStatus(status, "/api/v1/tickets/t-1");
@@ -75,8 +76,43 @@ class ReadStatusTableTest {
     }
 
     @Test
-    void otherStatus429_isReadAsUnreach_markedGuess() {
+    void status429_heals_asUnreach21() {
         assertHeals(rowOf(429));
+    }
+
+    @Test
+    void status408_heals_asUnreach21() {
+        assertHeals(rowOf(408));
+    }
+
+    @Test
+    void status599_theLastOfTheServerErrors_heals() {
+        assertHeals(rowOf(599));
+    }
+
+    @Test
+    void status302_isTerminalProtocol32_andNamesTheStatus() {
+        assertClosed(rowOf(302), "302");
+    }
+
+    @Test
+    void status418_isTerminalProtocol32_andNamesTheStatus() {
+        assertClosed(rowOf(418), "418");
+    }
+
+    @Test
+    void status400_isTerminalProtocol32() {
+        assertClosed(rowOf(400), "400");
+    }
+
+    @Test
+    void status499_theLastOfTheClientErrors_isTerminal() {
+        assertClosed(rowOf(499), "499");
+    }
+
+    @Test
+    void status204_aSuccessThatIsNot200_isTerminal() {
+        assertClosed(rowOf(204), "204");
     }
 
     @Test
@@ -90,6 +126,13 @@ class ReadStatusTableTest {
 
         assertThat(row.heals()).isFalse();
         assertThat(row.code()).isEqualTo(32);
+    }
+
+    private static void assertClosed(ReadFailure row, String status) {
+        assertThat(row).isInstanceOf(ReadFailure.Protocol.class);
+        assertThat(row.heals()).isFalse();
+        assertThat(row.code()).isEqualTo(32);
+        assertThat(row.message()).contains(status);
     }
 
     private static void assertHeals(ReadFailure row) {

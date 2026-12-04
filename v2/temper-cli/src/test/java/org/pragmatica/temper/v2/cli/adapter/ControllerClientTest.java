@@ -165,6 +165,34 @@ class ControllerClientTest {
     }
 
     @Test
+    void aRedirect302_isNotFollowed_andExits32_namingTheStatus() throws Exception {
+        try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(302, "{}"))) {
+            var failure = failureOf(client(controller, "k").ticket("t-1"));
+
+            assertThat(failure).isInstanceOf(ReadFailure.Protocol.class);
+            assertThat(failure.code()).isEqualTo(32);
+            assertThat(failure.message()).contains("302");
+        }
+    }
+
+    @Test
+    void aTeapot418_exits32_namingTheStatus() throws Exception {
+        try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(418, "{}"))) {
+            var failure = failureOf(client(controller, "k").ticket("t-1"));
+
+            assertThat(failure).isInstanceOf(ReadFailure.Protocol.class);
+            assertThat(failure.message()).contains("418");
+        }
+    }
+
+    @Test
+    void tooManyRequests429_isUnreach21() throws Exception {
+        try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(429, "{}"))) {
+            assertThat(failureOf(client(controller, "k").ticket("t-1"))).isInstanceOf(ReadFailure.Unreachable.class);
+        }
+    }
+
+    @Test
     void aServerError_isUnreach21_notAVerdict() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(503, "{}"))) {
             var failure = failureOf(client(controller, "k").ticket("t-1"));
