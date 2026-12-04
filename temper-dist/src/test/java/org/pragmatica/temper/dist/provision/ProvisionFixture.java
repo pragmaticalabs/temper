@@ -57,6 +57,7 @@ final class ProvisionFixture {
         Files.writeString(trace, "");
         writeSource();
         writeSeedHost();
+        tighten();
     }
 
     ProvisionFixture without(String tool, String flag) {
@@ -85,6 +86,10 @@ final class ProvisionFixture {
         return git("rev-parse", "HEAD").out().trim();
     }
 
+    Out srcGit(String... args) throws IOException, InterruptedException {
+        return git(args);
+    }
+
     private Out git(String... args) throws IOException, InterruptedException {
         var command = new ArrayList<String>(List.of("git", "-C", src.toString()));
 
@@ -96,9 +101,22 @@ final class ProvisionFixture {
     private void writeSeedHost() throws IOException {
         var seed = root.resolve("usr/local/sbin/seed-host");
 
+        // `seed.faithful` makes it do what rows:16 and rows:263 say seed-host does: rewrite the rows (<A>), take over temper.slice.
+        // It records what temper.slice held when it started, so a test can tell WHO wrote the slice first. `seed.noop` exits 0 without
+        // the ledger line; `seed.fail` fails after the partial write.
         Files.writeString(seed, """
                 #!/bin/bash
-                echo "seed-host $*" >> "$(dirname "$PROVISION_ROOT")/trace.log"
+                W="$(dirname "$PROVISION_ROOT")"
+                S="$PROVISION_ROOT/etc/systemd/system/temper.slice"
+                echo "seed-host $*" >> "$W/trace.log"
+                if [ -e "$S" ]; then echo "seed-host sees temper.slice $(md5sum < "$S" | cut -d' ' -f1)" >> "$W/trace.log"; else echo "seed-host sees temper.slice absent" >> "$W/trace.log"; fi
+                [ -e "$W/seed.noop" ] && exit 0
+                if [ -e "$W/seed.faithful" ]; then
+                  sed -i 's/<A>/7777/g' "$PROVISION_ROOT/etc/temper/host-gates.rows"
+                  mkdir -p "$PROVISION_ROOT/etc/systemd/system"
+                  printf '[Unit]\\nDescription=temper party\\n\\n[Slice]\\nMemoryMax=seed\\nDelegate=yes\\n' > "$S"
+                fi
+                [ -e "$W/seed.fail" ] && { echo "seed-host: partial write" >&2; exit 1; }
                 echo "2026-01-01T00:00:00Z seed-host x y z r s" >> "$PROVISION_ROOT/etc/temper/ledger"
                 """);
         Files.setPosixFilePermissions(seed, PosixFilePermissions.fromString("rwxr-xr-x"));
@@ -115,15 +133,35 @@ final class ProvisionFixture {
         tool("getent", """
                 db=$1; name=$2
                 case $db in passwd|shadow) ;; *) exit 1;; esac
+                [ "$db" = passwd ] && [ -e "$WORK/getent.garble" ] && [ "$name" = "$(cat "$WORK/getent.garble")" ] && { echo "$name:x"; exit 0; }
+                [ "$db" = passwd ] && [ -e "$WORK/getent.fail" ] && [ "$name" = "$(cat "$WORK/getent.fail")" ] && { echo "getent: backend unreachable" >&2; exit 3; }
                 line=$(grep "^$name:" "$PROVISION_ROOT/etc/$db" 2>/dev/null | head -1)
                 [ -n "$line" ] || exit 2
                 echo "$line"
                 """);
+        // faithful to dpkg-query's option parser: `-f=X` is option -f with the VALUE `=X`, so the status prints as `=ii ` (L1 F8); a package
+        // dpkg has never seen is an error on stderr and rc 1, with nothing on stdout for it.
         tool("dpkg-query", helpCase("dpkg-query") + """
-                shift 2
-                for p in "$@"; do
-                  if grep -qx "$p" "$PROVISION_ROOT/var/lib/fake-dpkg" 2>/dev/null; then echo ii; else echo un; fi
+                [ -e "$WORK/dpkg.broken" ] && { echo "dpkg-query: error: cannot read the status area" >&2; exit 2; }
+                fmt=; pk=(); rc=0
+                while [ $# -gt 0 ]; do
+                  case $1 in
+                    --show) shift;;
+                    -f) fmt=$2; shift 2;;
+                    -f*) fmt=${1#-f}; shift;;
+                    --showformat=*) fmt=${1#*=}; shift;;
+                    *) pk+=("$1"); shift;;
+                  esac
                 done
+                for p in "${pk[@]}"; do
+                  if grep -qx "$p" "$PROVISION_ROOT/var/lib/fake-dpkg" 2>/dev/null; then
+                    out=${fmt//'${db:Status-Abbrev}'/ii }
+                    printf '%b' "$out"
+                  else
+                    echo "dpkg-query: no packages found matching $p" >&2; rc=1
+                  fi
+                done
+                exit $rc
                 """);
         tool("apt-get", helpCase("apt-get") + """
                 echo "apt-get $*" >> "$TRACE"
@@ -155,11 +193,18 @@ final class ProvisionFixture {
                 echo "useradd $name" >> "$TRACE"
                 """);
         tool("usermod", helpCase("usermod") + """
-                name=${@: -1}
+                all="$*"; name=${@: -1}; su=; sg=
+                while [ $# -gt 1 ]; do
+                  case $1 in
+                    --add-subuids) su=$2; shift 2;;
+                    --add-subgids) sg=$2; shift 2;;
+                    *) echo "usermod: bad flag $1" >&2; exit 2;;
+                  esac
+                done
                 grep -q "^$name:" "$PROVISION_ROOT/etc/passwd" || { echo "no user" >&2; exit 6; }
-                echo "$name:100000:65536" >> "$PROVISION_ROOT/etc/subuid"
-                echo "$name:100000:65536" >> "$PROVISION_ROOT/etc/subgid"
-                echo "usermod $name" >> "$TRACE"
+                [ -n "$su" ] && echo "$name:${su%-*}:$(( ${su#*-} - ${su%-*} + 1 ))" >> "$PROVISION_ROOT/etc/subuid"
+                [ -n "$sg" ] && echo "$name:${sg%-*}:$(( ${sg#*-} - ${sg%-*} + 1 ))" >> "$PROVISION_ROOT/etc/subgid"
+                echo "usermod $all" >> "$TRACE"
                 """);
         tool("loginctl", helpCase("loginctl") + """
                 [ "$1" = enable-linger ] || exit 1
@@ -204,10 +249,112 @@ final class ProvisionFixture {
 
         Files.createDirectories(p.getParent());
         Files.writeString(p, content, StandardCharsets.UTF_8);
+        tighten();
+    }
+
+    /// Every directory under the root 0755, so a test's own `chmod` is the only thing that makes a component writable by others
+    /// (the JVM's umask is not ours to know).
+    void tighten() throws IOException {
+        try (var s = Files.walk(root)) {
+            for (var p : (Iterable<Path>) s::iterator) {
+                if (Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.isReadable(p)) {
+                    Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
+                }
+            }
+        }
+    }
+
+    void chmod(String relative, String perms) throws IOException {
+        Files.setPosixFilePermissions(root.resolve(relative), PosixFilePermissions.fromString(perms));
+    }
+
+    /// `relative` becomes a symlink to `target` (an absolute path inside the fake root, or a relative one).
+    void symlink(String relative, Path target) throws IOException {
+        var p = root.resolve(relative);
+
+        if (Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            deleteTree(p);
+        } else {
+            Files.deleteIfExists(p);
+        }
+
+        Files.createDirectories(p.getParent());
+        Files.createSymbolicLink(p, target);
+    }
+
+    /// Replaces the directory `relative` by a symlink to a copy of it (`<relative>.real`): every read through the link sees the same bytes.
+    void moveAndLink(String relative) throws IOException, InterruptedException {
+        var p = root.resolve(relative);
+        var real = root.resolve(relative + ".real");
+
+        Files.move(p, real);
+        Files.createSymbolicLink(p, real);
+    }
+
+    /// The file `relative` can no longer be read: mode 000, or, for a caller that can read anything (root), a directory in its place.
+    /// Returns false when the read could not be made to fail (a directory standing in a directory's place under root).
+    boolean unreadable(String relative) throws IOException {
+        var p = root.resolve(relative);
+
+        Files.createDirectories(p.getParent());
+
+        if (!Files.exists(p)) {
+            Files.writeString(p, "x\n");
+        }
+
+        Files.setPosixFilePermissions(p, java.util.Set.of());
+
+        if (Files.isReadable(p)) {
+            if (Files.isDirectory(p)) {
+                return false;
+            }
+
+            Files.delete(p);
+            Files.createDirectory(p);
+        }
+
+        return true;
+    }
+
+    /// Gives every entry its mode back so the temp directory can be deleted (a directory is opened before it is listed).
+    void relax() throws IOException {
+        Files.walkFileTree(work, new java.nio.file.SimpleFileVisitor<>() {
+            @Override
+            public java.nio.file.FileVisitResult preVisitDirectory(Path d, java.nio.file.attribute.BasicFileAttributes a) throws IOException {
+                Files.setPosixFilePermissions(d, PosixFilePermissions.fromString("rwxr-xr-x"));
+
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public java.nio.file.FileVisitResult visitFile(Path p, java.nio.file.attribute.BasicFileAttributes a) throws IOException {
+                if (!a.isSymbolicLink()) {
+                    Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rw-r--r--"));
+                }
+
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    static void deleteTree(Path dir) throws IOException {
+        try (var s = Files.walk(dir)) {
+            for (var p : (Iterable<Path>) s.sorted(java.util.Comparator.reverseOrder())::iterator) {
+                Files.delete(p);
+            }
+        }
+    }
+
+    void flagWith(String name, String content) throws IOException {
+        Files.writeString(work.resolve(name), content);
     }
 
     void appendPasswd(String line) throws IOException {
         Files.writeString(root.resolve("etc/passwd"), line + "\n", java.nio.file.StandardOpenOption.APPEND);
+    }
+
+    void appendShadow(String line) throws IOException {
+        Files.writeString(root.resolve("etc/shadow"), line + "\n", java.nio.file.StandardOpenOption.APPEND);
     }
 
     void flag(String name) throws IOException {
@@ -223,24 +370,60 @@ final class ProvisionFixture {
     }
 
     /// Every file, directory and link under the root with its type, mode and bytes: two equal snapshots are a byte-identical root.
+    /// An entry that cannot be read is recorded as such (a planted mode-000 file must not break the instrument).
     Map<String, String> snapshot() throws IOException {
         var m = new TreeMap<String, String>();
 
-        try (var s = Files.walk(root)) {
-            for (var p : (Iterable<Path>) s::iterator) {
+        Files.walkFileTree(root, new java.nio.file.SimpleFileVisitor<>() {
+            @Override
+            public java.nio.file.FileVisitResult preVisitDirectory(Path d, java.nio.file.attribute.BasicFileAttributes a) throws IOException {
+                m.put(root.relativize(d).toString(), "dir " + PosixFilePermissions.toString(Files.getPosixFilePermissions(d)));
+
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public java.nio.file.FileVisitResult visitFile(Path p, java.nio.file.attribute.BasicFileAttributes a) throws IOException {
                 var rel = root.relativize(p).toString();
 
-                if (Files.isSymbolicLink(p)) {
+                if (a.isSymbolicLink()) {
                     m.put(rel, "link " + Files.readSymbolicLink(p));
-                } else if (Files.isDirectory(p)) {
-                    m.put(rel, "dir " + PosixFilePermissions.toString(Files.getPosixFilePermissions(p)));
-                } else {
+                } else if (Files.isReadable(p)) {
                     m.put(rel, "file " + PosixFilePermissions.toString(Files.getPosixFilePermissions(p)) + " " + Files.readString(p));
+                } else {
+                    m.put(rel, "unreadable " + PosixFilePermissions.toString(Files.getPosixFilePermissions(p)));
                 }
+
+                return java.nio.file.FileVisitResult.CONTINUE;
             }
-        }
+
+            @Override
+            public java.nio.file.FileVisitResult visitFileFailed(Path p, IOException e) {
+                m.put(root.relativize(p).toString(), "unreadable");
+
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+        });
 
         return m;
+    }
+
+    /// Every regular file under the root whose bytes contain `marker`.
+    java.util.List<String> filesHolding(String marker) throws IOException {
+        var found = new ArrayList<String>();
+
+        Files.walkFileTree(root, new java.nio.file.SimpleFileVisitor<>() {
+            @Override
+            public java.nio.file.FileVisitResult visitFile(Path p, java.nio.file.attribute.BasicFileAttributes a) throws IOException {
+                if (a.isRegularFile() && Files.isReadable(p) && new String(Files.readAllBytes(p), StandardCharsets.ISO_8859_1).contains(marker)) {
+                    found.add(root.relativize(p).toString());
+                }
+
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+        });
+
+        return found;
     }
 
     Out provision(Path script, String... extra) throws IOException, InterruptedException {

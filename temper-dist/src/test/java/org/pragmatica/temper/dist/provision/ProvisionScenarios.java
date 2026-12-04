@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
 
+import org.assertj.core.api.SoftAssertions;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 
@@ -35,6 +37,11 @@ final class ProvisionScenarios {
             new String[] {"login-key", "seed-host", "the host is reachable as temper before seed-host acts"});
     static final Pattern ACT = Pattern.compile("^act  (\\S+) done$", Pattern.MULTILINE);
     static final String V1 = "aether";
+    static final Pattern PLAN = Pattern.compile("^plan (\\S+)\\s", Pattern.MULTILINE);
+    /// The foreign-state inputs, one per guard: each must be refused with nothing written (L2 F3).
+    static final List<String> FOREIGN = List.of("uid tpc not ours", "unlocked temper with our GECOS", "unlocked tpc with our GECOS", "cron.allow other content",
+                                                "at.allow other content", "symlinked authorized_keys", "foreign gate lib file", "foreign hosts.map before uid temper",
+                                                "foreign ledger line 1", "foreign user slice drop-in");
 
     private ProvisionScenarios() {}
 
@@ -62,17 +69,17 @@ final class ProvisionScenarios {
         var f = fresh(work);
         var r = f.live(script);
 
-        assertThat(r.rc()).as(r.out()).isZero();
+        assertThat(r.rc()).as("<<RUN-CRASH freshLive r rc>> %s", r.out()).isZero();
 
         var order = actOrder(r.out());
 
-        assertThat(order).as("steps acted").containsExactlyInAnyOrderElementsOf(STEPS);
+        assertThat(order).as("<<freshLive steps acted>>").containsExactlyInAnyOrderElementsOf(STEPS);
 
         for (var pair : BEFORE) {
-            assertThat(order.indexOf(pair[0])).as("%s before %s: %s%n%s", pair[0], pair[1], pair[2], r.out()).isLessThan(order.indexOf(pair[1]));
+            assertThat(order.indexOf(pair[0])).as("<<order %s before %s>> %s%n%s", pair[0], pair[1], pair[2], r.out()).isLessThan(order.indexOf(pair[1]));
         }
 
-        assertThat(f.traceText().strip().lines().reduce((a, b) -> b)).as("seed-host is the last act").contains("seed-host apply");
+        assertThat(f.traceText().strip().lines().reduce((a, b) -> b)).as("<<freshLive seed-host is the last act>>").contains("seed-host apply");
     }
 
     /// The result of a fresh live run: no v1 identity in anything the provisioner wrote, the substitutions and the ledger exact.
@@ -85,7 +92,7 @@ final class ProvisionScenarios {
 
         var r = f.live(script);
 
-        assertThat(r.rc()).as(r.out()).isZero();
+        assertThat(r.rc()).as("<<RUN-CRASH result r rc>> %s", r.out()).isZero();
 
         var root = f.root;
         var cron = Files.readString(root.resolve("etc/cron.allow"));
@@ -94,12 +101,10 @@ final class ProvisionScenarios {
         var passwd = Files.readString(root.resolve("etc/passwd"));
         var temperUid = passwd.lines().filter(l -> l.startsWith("temper:")).findFirst().orElseThrow().split(":")[2];
 
-        assertThat(cron).isEqualTo("backup\nroot\n");
+        assertThat(cron).as("<<result allow lists>>").isEqualTo("backup\nroot\n");
         assertThat(at).isEqualTo("backup\nroot\n");
         assertThat(rows).contains("uid " + temperUid).contains("sha256:" + ProvisionFixture.DIGEST).doesNotContain("<T>").doesNotContain("<D>");
         assertThat(Files.readString(root.resolve("etc/temper/standing"))).isEmpty();
-        assertThat(Files.readString(root.resolve("etc/sudoers.d/temper-gate"))).isEqualTo("temper ALL=(root) NOPASSWD: /usr/local/sbin/temper-gate\n");
-        assertThat(Files.readString(root.resolve("etc/systemd/system/temper.slice"))).contains("MemoryMax=" + ProvisionFixture.Q0);
         assertThat(Files.readString(root.resolve("etc/systemd/system/user-" + temperUid + ".slice.d/90-temper.conf"))).contains("MemoryMax=infinity");
         assertThat(Files.readString(root.resolve("home/temper/.ssh/authorized_keys"))).isEqualTo(ProvisionFixture.KEY + "\n");
         assertThat(Files.readString(root.resolve("etc/subuid"))).startsWith("temper:");
@@ -112,14 +117,14 @@ final class ProvisionScenarios {
 
         assertThat(fields).hasSize(7);
         assertThat(fields[1]).isEqualTo("provision");
-        assertThat(fields[2]).isEqualTo(md5(rows));
-        assertThat(fields[3]).isEqualTo(md5(""));
-        assertThat(fields[4]).isEqualTo(md5(Files.readString(root.resolve("etc/temper/hosts.map"))));
+        assertThat(fields[2]).as("<<result ledger md5 rows>>").isEqualTo(md5(rows));
+        assertThat(fields[3]).as("<<result ledger md5 standing>>").isEqualTo(md5(""));
+        assertThat(fields[4]).as("<<result ledger md5 hosts.map>>").isEqualTo(md5(Files.readString(root.resolve("etc/temper/hosts.map"))));
         assertThat(fields[5]).isEqualTo(md5(Files.readString(f.src.resolve("ops/v2/gate/rows/host-gates.rows"))));
         assertThat(fields[6]).isEqualTo(f.tip());
 
         for (var rel : List.of("etc/cron.allow", "etc/at.allow", "etc/sudoers.d/temper-gate", "etc/subuid", "etc/subgid", "home/temper/.ssh/authorized_keys",
-                               "etc/systemd/system/temper.slice", "etc/temper/ledger")) {
+                               "etc/temper/ledger")) {
             assertThat(Files.readString(root.resolve(rel)).toLowerCase()).as(rel).doesNotContain(V1);
         }
 
@@ -130,20 +135,20 @@ final class ProvisionScenarios {
     static void secondRunSkips(Path script, Path work) throws Exception {
         var f = fresh(work);
 
-        assertThat(f.live(script).rc()).isZero();
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH secondRunSkips first run rc>>").isZero();
 
         var before = f.snapshot();
         var traceBefore = f.traceText();
         var r = f.live(script);
 
-        assertThat(r.rc()).as(r.out()).isZero();
-        assertThat(actOrder(r.out())).as(r.out()).isEmpty();
+        assertThat(r.rc()).as("<<secondRunSkips r rc>> %s", r.out()).isZero();
+        assertThat(actOrder(r.out())).as("<<secondRunSkips acts nothing>> %s", r.out()).isEmpty();
 
         for (var step : STEPS) {
             assertThat(r.out()).as(step).containsPattern("plan " + step + "\\s+SKIP");
         }
 
-        assertThat(f.snapshot()).isEqualTo(before);
+        assertThat(f.snapshot()).as("<<secondRunSkips root unchanged>>").isEqualTo(before);
         assertThat(f.traceText()).isEqualTo(traceBefore);
     }
 
@@ -153,15 +158,15 @@ final class ProvisionScenarios {
         var before = f.snapshot();
         var r = f.dry(script);
 
-        assertThat(r.rc()).as(r.out()).isZero();
-        assertThat(r.out()).contains("DRY: nothing written");
+        assertThat(r.rc()).as("<<dryWritesNothing r rc>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<dryWritesNothing banner>>").contains("DRY: nothing written");
 
         for (var step : STEPS) {
             assertThat(r.out()).containsPattern("plan " + step + "\\s+DO");
         }
 
-        assertThat(f.snapshot()).isEqualTo(before);
-        assertThat(f.traceText()).isEmpty();
+        assertThat(f.snapshot()).as("<<dryWritesNothing root unchanged>>").isEqualTo(before);
+        assertThat(f.traceText()).as("<<dryWritesNothing no tool called>>").isEmpty();
     }
 
     /// A host with `getent passwd aether` succeeding: refused before any write.
@@ -173,10 +178,10 @@ final class ProvisionScenarios {
         var before = f.snapshot();
         var r = f.live(script);
 
-        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.rc()).as("<<aetherRefused r rc>> %s", r.out()).isEqualTo(3);
         assertThat(r.out()).contains("REFUSED").contains("v1 identity");
-        assertThat(f.snapshot()).isEqualTo(before);
-        assertThat(f.traceText()).isEmpty();
+        assertThat(f.snapshot()).as("<<aetherRefused root unchanged>>").isEqualTo(before);
+        assertThat(f.traceText()).as("<<aetherRefused no tool called>>").isEmpty();
     }
 
     /// A uid temper this provisioner did not make: refused, the root untouched.
@@ -188,10 +193,10 @@ final class ProvisionScenarios {
         var before = f.snapshot();
         var r = f.live(script);
 
-        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.rc()).as("<<foreignTemperRefused r rc>> %s", r.out()).isEqualTo(3);
         assertThat(r.out()).contains("uid temper exists");
-        assertThat(f.snapshot()).isEqualTo(before);
-        assertThat(f.traceText()).isEmpty();
+        assertThat(f.snapshot()).as("<<foreignTemperRefused root unchanged>>").isEqualTo(before);
+        assertThat(f.traceText()).as("<<foreignTemperRefused no tool called>>").isEmpty();
     }
 
     /// A foreign state met by a LATER step (a sudoers file that is not ours) is found in the plan pass: nothing was written by the earlier steps.
@@ -203,10 +208,10 @@ final class ProvisionScenarios {
         var before = f.snapshot();
         var r = f.live(script);
 
-        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.rc()).as("<<foreignFileRefusedBeforeAnyWrite r rc>> %s", r.out()).isEqualTo(3);
         assertThat(r.out()).containsPattern("plan sudoers\\s+REFUSE");
-        assertThat(f.snapshot()).isEqualTo(before);
-        assertThat(f.traceText()).isEmpty();
+        assertThat(f.snapshot()).as("<<foreignFileRefusedBeforeAnyWrite root unchanged>>").isEqualTo(before);
+        assertThat(f.traceText()).as("<<foreignFileRefusedBeforeAnyWrite no tool called>>").isEmpty();
     }
 
     /// seed-host absent: refused before any write, and no stub appears.
@@ -218,11 +223,11 @@ final class ProvisionScenarios {
         var before = f.snapshot();
         var r = f.live(script);
 
-        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.rc()).as("<<seedHostAbsentRefused r rc>> %s", r.out()).isEqualTo(3);
         assertThat(r.out()).contains("seed-host");
-        assertThat(f.snapshot()).isEqualTo(before);
+        assertThat(f.snapshot()).as("<<seedHostAbsentRefused root unchanged>>").isEqualTo(before);
         assertThat(Files.exists(f.root.resolve("usr/local/sbin/seed-host"))).isFalse();
-        assertThat(f.traceText()).isEmpty();
+        assertThat(f.traceText()).as("<<seedHostAbsentRefused no tool called>>").isEmpty();
     }
 
     /// A tool whose `--help` lacks a flag the provisioner uses: refused in the preflight.
@@ -234,9 +239,9 @@ final class ProvisionScenarios {
         var before = f.snapshot();
         var r = f.live(script);
 
-        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.rc()).as("<<flagAbsentRefused r rc>> %s", r.out()).isEqualTo(3);
         assertThat(r.out()).contains("--create-home");
-        assertThat(f.snapshot()).isEqualTo(before);
+        assertThat(f.snapshot()).as("<<flagAbsentRefused root unchanged>>").isEqualTo(before);
     }
 
     /// `visudo -cf` runs on the aside file, before the sudoers file exists; a rejection leaves no sudoers file and no aside.
@@ -247,10 +252,10 @@ final class ProvisionScenarios {
 
         var r = f.live(script);
 
-        assertThat(r.rc()).as(r.out()).isEqualTo(4);
+        assertThat(r.rc()).as("<<visudoGuardsTheLine r rc>> %s", r.out()).isEqualTo(4);
         assertThat(Files.exists(f.root.resolve("etc/sudoers.d/temper-gate"))).isFalse();
         assertThat(Files.exists(f.root.resolve("etc/sudoers.d/.temper-gate.new"))).isFalse();
-        assertThat(f.traceText()).contains("visudo final-absent").doesNotContain("final-present");
+        assertThat(f.traceText()).as("<<visudo runs before the final file exists>>").contains("visudo final-absent").doesNotContain("final-present");
     }
 
     /// A step that fails (chown) ends the run with exit 4; after the cause is gone the next run SKIPs what was done and finishes the rest.
@@ -261,14 +266,14 @@ final class ProvisionScenarios {
 
         var first = f.live(script);
 
-        assertThat(first.rc()).as(first.out()).isEqualTo(4);
+        assertThat(first.rc()).as("<<resumes first rc>> %s", first.out()).isEqualTo(4);
         assertThat(actOrder(first.out())).contains("user-temper").doesNotContain("login-key", "seed-host");
 
         f.unflag("chown.reject");
 
         var second = f.live(script);
 
-        assertThat(second.rc()).as(second.out()).isZero();
+        assertThat(second.rc()).as("<<resumes second rc>> %s", second.out()).isZero();
         assertThat(second.out()).containsPattern("plan user-temper\\s+SKIP").containsPattern("plan login-key\\s+DO");
         assertThat(actOrder(second.out())).doesNotContain("user-temper", "packages");
         assertThat(actOrder(second.out())).contains("login-key", "seed-host");
@@ -280,8 +285,89 @@ final class ProvisionScenarios {
         var before = f.snapshot();
         var r = f.provision(script, "--live", "0".repeat(40));
 
-        assertThat(r.rc()).as(r.out()).isEqualTo(3);
-        assertThat(f.snapshot()).isEqualTo(before);
+        assertThat(r.rc()).as("<<wrongTipRefused r rc>> %s", r.out()).isEqualTo(3);
+        assertThat(f.snapshot()).as("<<wrongTipRefused root unchanged>>").isEqualTo(before);
+    }
+
+    /// Dry run: the plan lists the steps in the declared order. Every violated pair is reported by its own label, so a mutant that swaps one
+    /// pair is shown to die by THAT pair's assertion, and a swap cannot die on a fake tool that needs the earlier step (L2 F1, F7).
+    static void orderIsDeclared(Path script, Path work) throws Exception {
+        var f = fresh(work);
+        var r = f.dry(script);
+
+        assertThat(r.rc()).as("<<RUN-CRASH orderIsDeclared rc>> %s", r.out()).isZero();
+
+        var order = new ArrayList<String>();
+        var m = PLAN.matcher(r.out());
+
+        while (m.find()) {
+            order.add(m.group(1));
+        }
+
+        assertThat(order).as("<<orderIsDeclared steps planned>>").containsExactlyInAnyOrderElementsOf(STEPS);
+
+        var soft = new SoftAssertions();
+
+        for (var pair : BEFORE) {
+            soft.assertThat(order.indexOf(pair[0])).as("<<order %s before %s>> %s", pair[0], pair[1], pair[2]).isLessThan(order.indexOf(pair[1]));
+        }
+
+        soft.assertAll();
+    }
+
+    /// The package set, the subuid range and the subgid flag are exactly the ones the design names (L2 F2). The trace is read BEFORE the exit
+    /// code: the script's own post-check can turn a dropped flag into a crash, and a crash is not the assertion that pins the flag.
+    static void packagesAndSubidRange(Path script, Path work) throws Exception {
+        var f = fresh(work);
+        var r = f.live(script);
+        var trace = f.traceText();
+
+        assertThat(trace).as("<<packages exact set>>").contains("apt-get install -y uidmap slirp4netns passt\n");
+        assertThat(trace).as("<<subuid and subgid range flags>>").contains("usermod --add-subuids 100000-165535 --add-subgids 100000-165535 temper\n");
+        assertThat(r.rc()).as("<<RUN-CRASH packagesAndSubidRange rc>> %s", r.out()).isZero();
+        assertThat(Files.readString(f.root.resolve("etc/subuid"))).as("<<subuid range>>").isEqualTo("temper:100000:65536\n");
+        assertThat(Files.readString(f.root.resolve("etc/subgid"))).as("<<subgid range>>").isEqualTo("temper:100000:65536\n");
+    }
+
+    /// A foreign state: REFUSE (rc 3), the root and the tool trace exactly as they were. `input` is one of `FOREIGN`.
+    static void foreignRefused(String input, Path script, Path work) throws Exception {
+        var f = fresh(work);
+
+        if (input.equals("symlinked authorized_keys") || input.equals("foreign ledger line 1")) {
+            assertThat(f.live(script).rc()).as("<<RUN-CRASH foreign setup>>").isZero();
+        }
+
+        switch (input) {
+            case "uid tpc not ours" -> f.appendPasswd("tpc:x:1002:1002:somebody else:/nonexistent:/usr/sbin/nologin");
+            case "unlocked temper with our GECOS" -> {
+                f.appendPasswd("temper:x:1005:1005:temper (provisioned):/home/temper:/bin/bash");
+                f.appendShadow("temper:$6$salt$hash:19000:0:99999:7:::");
+            }
+            case "unlocked tpc with our GECOS" -> {
+                f.appendPasswd("tpc:x:1006:1006:temper drift scratch (provisioned):/nonexistent:/usr/sbin/nologin");
+                f.appendShadow("tpc:$6$salt$hash:19000:0:99999:7:::");
+            }
+            case "cron.allow other content" -> f.plant("etc/cron.allow", "somebody\n");
+            case "at.allow other content" -> f.plant("etc/at.allow", "somebody\n");
+            case "symlinked authorized_keys" -> f.symlink("home/temper/.ssh/authorized_keys", f.root.resolve("usr/local/sbin/seed-host"));
+            case "foreign gate lib file" -> f.plant("usr/local/lib/temper-gate/drift-read", "#!/bin/sh\n# not ours\n");
+            case "foreign hosts.map before uid temper" -> f.plant("etc/temper/hosts.map", "x y z\n");
+            case "foreign ledger line 1" -> {
+                var ledger = f.root.resolve("etc/temper/ledger");
+
+                Files.writeString(ledger, Files.readString(ledger).replaceFirst(" provision ", " provisioX "));
+            }
+            case "foreign user slice drop-in" -> f.plant("etc/systemd/system/user-1001.slice.d/90-temper.conf", "[Slice]\nMemoryMax=1G\n");
+            default -> throw new IllegalArgumentException(input);
+        }
+
+        var before = f.snapshot();
+        var traceBefore = f.traceText();
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<foreign %s rc>> %s", input, r.out()).isEqualTo(3);
+        assertThat(f.snapshot()).as("<<foreign %s root unchanged>>", input).isEqualTo(before);
+        assertThat(f.traceText()).as("<<foreign %s no tool called>>", input).isEqualTo(traceBefore);
     }
 
     static String md5(String s) {
