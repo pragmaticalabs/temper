@@ -4,15 +4,18 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 
+import org.junit.jupiter.api.Test;
+
 import static org.assertj.core.api.Assertions.assertThat;
+
 
 /// H-host group (WP12c), compile only until c10: reads every path of the `HostPath` table on the machine it runs on, through
 /// the production adapter rooted at `/`. A path that cannot be read, or is absent where the design requires it, fails. Named
@@ -34,24 +37,41 @@ class PathTableHostIT {
                 problems.addAll(problem(files, entry, path, !entry.zfsOnly() || zfs));
             }
         }
+
         assertThat(problems).isEmpty();
+    }
+
+    /// The cgroup root is listed, not read: it must list on this host and hold children, or the window has nothing to read.
+    @Test
+    void theCgroupRootListsOnThisHost() {
+        var listed = HostDirectories.rootedDirectories(Path.of("/")).subdirectories(HostPath.cgroupRoot());
+
+        String outcome = listed.fold(cause -> cause.message(), names -> "listed");
+
+        assertThat(listed.isSuccess()).as(outcome).isTrue();
+        assertThat(listed.unwrap()).isNotEmpty();
     }
 
     private static List<String> paths(HostPath entry) {
         return entry.perCgroup()
-               ? cgroups(entry).stream().map(cgroup -> entry.in(cgroup).unwrap()).toList()
+               ? cgroups(entry).stream()
+                         .map(cgroup -> entry.in(cgroup).unwrap())
+                         .toList()
                : List.of(entry.path());
     }
 
-    /// `memory.max` is the queue's cap; `memory.current` and `memory.stat` are read for the three slices.
+    /// `memory.max` is the queue's cap and `memory.events.local` is the queue's own; `memory.current`, `memory.stat` and
+    /// `memory.events` are read for the three slices.
     private static List<String> cgroups(HostPath entry) {
-        return entry == HostPath.CGROUP_MEMORY_MAX
+        return entry == HostPath.CGROUP_MEMORY_MAX || entry == HostPath.CGROUP_MEMORY_EVENTS_LOCAL
                ? List.of(Cgroups.QUEUE)
                : SLICES;
     }
 
     private static boolean present(HostFiles files, String path) {
-        return files.find(path).fold(_ -> false, text -> text.isPresent());
+        return files.find(path)
+                    .fold(_ -> false,
+                          text -> text.isPresent());
     }
 
     private static List<String> problem(HostFiles files, HostPath entry, String path, boolean required) {
