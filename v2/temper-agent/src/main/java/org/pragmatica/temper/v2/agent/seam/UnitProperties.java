@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -90,7 +91,21 @@ public record UnitProperties(Map<String, String> values) {
     private static Result<List<Entry>> entries(String output) {
         var lines = output.split("\n", -1);
 
-        return Result.allOf(Arrays.stream(lines, 0, lines.length - 1).map(UnitProperties::entry).toList());
+        return sequence(Arrays.stream(lines, 0, lines.length - 1).map(UnitProperties::entry));
+    }
+
+    /// The texts of the properties the read must hold, in the order asked: the first one missing is the fault, as itself (an
+    /// `allOf` would wrap even one fault in a composite).
+    public Result<List<String>> texts(List<String> keys) {
+        return sequence(keys.stream().map(this::text));
+    }
+
+    private static <T> Result<List<T>> sequence(Stream<Result<T>> results) {
+        return results.reduce(success(List.<T> of()),
+                              (sofar, next) -> sofar.flatMap(list -> next.map(item -> Stream.concat(list.stream(),
+                                                                                                    Stream.of(item))
+                                                                                            .toList())),
+                              (first, second) -> first);
     }
 
     private static Result<Entry> entry(String line) {

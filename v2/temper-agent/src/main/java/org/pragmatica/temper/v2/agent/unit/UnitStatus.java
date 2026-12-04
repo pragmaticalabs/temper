@@ -108,27 +108,45 @@ public sealed interface UnitStatus {
         });
     }
 
+    private static final List<String> TEXTS = List.of("ActiveState",
+                                                      "SubState",
+                                                      "Result",
+                                                      "ExecMainCode",
+                                                      "FragmentPath",
+                                                      "InvocationID",
+                                                      "ControlGroup");
+
     private static Result<UnitStatus> loaded(String unit, UnitProperties properties) {
-        return Result.all(properties.text("ActiveState"),
-                          properties.text("SubState"),
-                          properties.text("Result"),
-                          properties.text("ExecMainCode"),
-                          properties.integer("ExecMainStatus"),
-                          properties.instant("ExecMainStartTimestamp"),
-                          properties.instant("ExecMainExitTimestamp"),
-                          properties.text("FragmentPath"),
-                          properties.text("InvocationID"))
-                     .flatMap((active, sub, result, code, status, start, exit, fragment, invocation) -> properties.text("ControlGroup")
-                                                                                                                  .map(group -> new Loaded(unit,
-                                                                                                                                           active,
-                                                                                                                                           sub,
-                                                                                                                                           result,
-                                                                                                                                           code,
-                                                                                                                                           status,
-                                                                                                                                           start,
-                                                                                                                                           exit,
-                                                                                                                                           fragment,
-                                                                                                                                           invocation,
-                                                                                                                                           group)));
+        return properties.texts(TEXTS)
+                         .flatMap(texts -> numbered(unit, properties, texts));
+    }
+
+    private static Result<UnitStatus> numbered(String unit, UnitProperties properties, List<String> texts) {
+        return properties.integer("ExecMainStatus")
+                         .flatMap(status -> timed(unit, properties, texts, status));
+    }
+
+    private static Result<UnitStatus> timed(String unit, UnitProperties properties, List<String> texts, int status) {
+        return properties.instant("ExecMainStartTimestamp")
+                         .flatMap(start -> properties.instant("ExecMainExitTimestamp")
+                                                     .map(exit -> loaded(unit, texts, status, start, exit)));
+    }
+
+    private static UnitStatus loaded(String unit,
+                                     List<String> texts,
+                                     int status,
+                                     Option<UtcInstant> start,
+                                     Option<UtcInstant> exit) {
+        return new Loaded(unit,
+                          texts.get(0),
+                          texts.get(1),
+                          texts.get(2),
+                          texts.get(3),
+                          status,
+                          start,
+                          exit,
+                          texts.get(4),
+                          texts.get(5),
+                          texts.get(6));
     }
 }
