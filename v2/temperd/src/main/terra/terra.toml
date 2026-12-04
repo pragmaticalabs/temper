@@ -1,5 +1,7 @@
-# The four named API keys of design 11.1; secrets come from the environment (TERRA_API_KEYS__<NAME>__KEY), the values here are
-# placeholders the launcher accepts at --check. authorization_role is Terra's management role, not the controller's role.
+# The four named API keys of design 11.1 (C-S3-KEYS): the key VALUES are deployment secrets and are not in this file, there is no
+# placeholder either. Each comes from the environment (TERRA_API_KEYS__<NAME>__KEY); the launcher refuses to start a plan whose key is
+# unset or blank, so the controller never serves a request with a placeholder or empty credential, and --check lists the four as
+# unsupplied inputs. authorization_role is Terra's management role, not the controller's role.
 [http]
 port = 8080
 security_mode = "api-key"
@@ -7,21 +9,17 @@ security_mode = "api-key"
 max_content_length = 67108864
 
 [api_keys.agent]
-key = "replace-through-environment-agent"
 roles = ["agent"]
 authorization_role = "VIEWER"
 
 [api_keys.tunnel]
-key = "replace-through-environment-tunnel"
 roles = ["tunnel"]
 authorization_role = "VIEWER"
 
 [api_keys.submit]
-key = "replace-through-environment-submit"
 roles = ["submit"]
 authorization_role = "VIEWER"
 
 [api_keys.admin]
-key = "replace-through-environment-admin"
 roles = ["admin"]
 authorization_role = "ADMIN"
