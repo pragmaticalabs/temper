@@ -54,6 +54,7 @@ class TunnelRouteHttpTest extends TunnelTestBase {
     @Test
     void anUnknownHost_is404AndNothingIsWritten() throws Exception {
         insertHost(HOST_A, 120);
+        assertThat(tunnel(HOST_A, TUNNEL_KEY, "starting").statusCode()).as("the route exists for a known host").isEqualTo(200);
         var rows = hostRows();
 
         assertThat(tunnel(HOST_B, TUNNEL_KEY, "starting").statusCode()).isEqualTo(404);
