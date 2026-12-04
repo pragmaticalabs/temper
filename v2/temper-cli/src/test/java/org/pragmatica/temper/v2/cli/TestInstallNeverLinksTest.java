@@ -57,7 +57,7 @@ class TestInstallNeverLinksTest {
         var home = home();
 
         install(home);
-        assertThat(home.resolve(".local")).doesNotExist(LinkOption.NOFOLLOW_LINKS);
+        assertThat(Files.exists(home.resolve(".local"), LinkOption.NOFOLLOW_LINKS)).isFalse();
         assertThat(everything(home).filter(Files::isSymbolicLink).toList()).isEmpty();
         assertThat(Files.list(home).map(path -> path.getFileName().toString()).collect(Collectors.toSet())).containsExactly(".temper");
     }
