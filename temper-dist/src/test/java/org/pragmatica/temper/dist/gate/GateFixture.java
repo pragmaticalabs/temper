@@ -203,6 +203,13 @@ final class GateFixture {
         return launch(command);
     }
 
+    /// A race the fixture tree cannot produce (see `gate_races.py`): the gate's reader with one os call patched to fail.
+    Result races(String raceCase) throws IOException, InterruptedException {
+        var races = HARNESS.resolveSibling("gate_races.py");
+
+        return launch(List.of("python3", "-I", races.toString(), GATE.toString(), root.toString(), raceCase));
+    }
+
     /// The installed file itself, with no seam: what a caller on a host gets.
     static Result runInstalled(String... args) throws IOException, InterruptedException {
         var command = new ArrayList<String>(List.of("python3", "-I", "-S", GATE.toString()));
@@ -212,7 +219,7 @@ final class GateFixture {
         return launch(command);
     }
 
-    private static Result launch(List<String> command) throws IOException, InterruptedException {
+    static Result launch(List<String> command) throws IOException, InterruptedException {
         var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
 
         builder.environment().put("PATH", "/usr/bin:/bin");

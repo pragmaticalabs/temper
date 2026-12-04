@@ -164,7 +164,7 @@ class GateInputsTest {
         var result = host.run("--check", "reboot");
 
         assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains(input + " unreadable");
+        assertThat(result.err()).contains("refuse 83 " + input + " unreadable");
     }
 
     @Test

@@ -6,12 +6,14 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.List;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -127,7 +129,7 @@ class GateReaderTest {
         var result = host.run("--check", "reboot");
 
         assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains("cgroup tree unreadable");
+        assertThat(result.err()).contains("sys/fs/cgroup" + cgroup + " unreadable");
         Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
@@ -193,6 +195,105 @@ class GateReaderTest {
 
         assertThat(result.rc()).isEqualTo(83);
         assertThat(result.err()).contains("systemctl absent");
+    }
+
+    // ---- races and malformed reads
+
+    @ParameterizedTest
+    @CsvSource({"open-esrch,state=absent", "read-esrch,state=absent", "open-eio,state=refuse 83", "read-eio,state=refuse 83"})
+    void aReadThatFailsMidway_isAbsentOnlyWhenTheThingIsGone(String raceCase, String expected) throws Exception {
+        var result = host.installed().races(raceCase);
+
+        assertThat(result.err()).isEmpty();
+        assertThat(result.out().strip()).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"subdir-vanishes", "procs-vanish"})
+    void aCgroupThatVanishesBetweenTwoReads_isSkipped_notRefused(String raceCase) throws Exception {
+        host.cgroup("/system.slice").installed();
+        var result = host.races(raceCase);
+
+        assertThat(result.err()).isEmpty();
+        assertThat(result.out().strip()).isEqualTo("rc=0");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"status", "stat"})
+    void aProcessWithOnlyOneOfItsTwoFilesLeft_isSkipped(String gone) throws Exception {
+        host.process(923, 1000, 1, "/system.slice/cron.service", "half", 5000).installed();
+        Files.delete(dir.resolve("proc/923/" + gone));
+
+        assertThat(host.run("--check", "reboot").rc()).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3})
+    void aMalformedProcFile_is83_neverTrusted(int which) throws Exception {
+        var malformed = List.of(List.of("status", "Name:\tx\n"),
+                                List.of("status", "Uid:\tnotanumber\n"),
+                                List.of("stat", "924 (x)\n"),
+                                List.of("stat", "924 (x) S notanumber\n"))
+                            .get(which);
+
+        host.process(924, 1000, 1, "/system.slice/cron.service", "x", 5000).installed();
+        host.write("proc/924/" + malformed.get(0), malformed.get(1));
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("/proc/924 unreadable");
+    }
+
+    @Test
+    void aSymlinkLoopAsLoginDefs_is83() throws Exception {
+        host.installed();
+        Files.delete(dir.resolve("etc/login.defs"));
+        Files.createSymbolicLink(dir.resolve("etc/login.defs"), Path.of("login.defs"));
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("login.defs unreadable");
+    }
+
+    @Test
+    void aSymlinkedLoginDefs_isFollowed() throws Exception {
+        host.process(925, 400, 1, "/system.slice/cron.service", "c", 5000).installed();
+        host.write("etc/login.defs.real", "UID_MIN 400\n");
+        Files.delete(dir.resolve("etc/login.defs"));
+        Files.createSymbolicLink(dir.resolve("etc/login.defs"), Path.of("login.defs.real"));
+
+        assertThat(host.run("--check", "reboot").rc()).as("uid 400 is a login uid by the linked UID_MIN").isEqualTo(82);
+    }
+
+    @Test
+    void aSymlinkedCgroupDirectory_isNotDescended() throws Exception {
+        host.process(926, 1000, 1, "/system.slice/cron.service", "c", 5000).installed();
+        Files.createSymbolicLink(dir.resolve("sys/fs/cgroup/alias.slice"), Path.of("system.slice"));
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(82);
+        assertThat(result.err().lines().filter(l -> l.contains("pid=926"))).as("counted once, not again through the link").hasSize(1);
+    }
+
+    @Test
+    void aDirectoryWithNoCgroupProcs_isNotACgroup() throws Exception {
+        host.process(927, 500, 1, "/system.slice/cron.service", "c", 5000).installed();
+        Files.createDirectories(dir.resolve("sys/fs/cgroup/user.slice/user-500.slice"));
+
+        assertThat(host.run("--check", "reboot").rc()).as("uid 500 is not a login uid: no user-500 cgroup exists").isZero();
+    }
+
+    @Test
+    void aSystemctlThatHangs_is83_notAHungGate() throws Exception {
+        host.unit(1002, "keeper.service", "/home/t/keeper.service")
+            .process(903, 1002, 1, GateCheckTest.PERSISTENT, "keeper", 5000)
+            .standing("unit 1002 keeper.service /home/t/keeper.service keep-killable\n")
+            .systemctl("exec sleep 120\n")
+            .installed();
+        var result = host.run("--check", "C7");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("systemctl show keeper.service unreadable");
     }
 
     private static void deleteTree(Path root) throws Exception {

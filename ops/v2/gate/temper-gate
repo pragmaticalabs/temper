@@ -48,29 +48,95 @@ class Env:
 
 # ---- step 2: sources ---------------------------------------------------------------------------------------------
 
-def read_checked(env, name):
-    """One installed input, opened O_NOFOLLOW and checked on the open fd: owner, mode, regular. 86 / 83."""
-    where = env.path(INPUT_DIR + "/" + name)
+# READER-BEGIN: the one reader. Every host read in this file goes through host_read; a test fails on a host read or an
+# OSError handler anywhere else (GateReaderTest). Outcomes: READ (the payload), ABSENT (the thing is not there), and
+# unreadable, which is never returned: it refuses 83 here, so no caller can forget it.
+READ, ABSENT = "read", "absent"
+FILE, INPUT, LISTING, COMMAND = "file", "input", "listing", "command"
+_GONE = (errno.ENOENT, errno.ESRCH)  # ESRCH: a /proc entry whose process exited
+
+
+def host_read(kind, target, owner=None):
+    """(READ, payload) or (ABSENT, None); unreadable raises Refusal 83.
+    FILE: the bytes. INPUT: the bytes of an installed input, opened O_NOFOLLOW | O_NONBLOCK and checked on the open fd
+    (regular file: 86; owner == `owner`: 86; not group- or other-writable: 86; a symlink: 86). LISTING: sorted
+    (name, is_directory) of a directory, symlinks not followed. COMMAND: stdout of `target` = (label, argv), read-only; a non-zero
+    exit or a timeout is unreadable."""
+    if kind == COMMAND:
+        return _read_command(target)
+    if kind == LISTING:
+        return _read_listing(target)
+    return _read_file(target, owner if kind == INPUT else None)
+
+
+def _unreadable(where, error):
+    return Refusal(83, "%s unreadable: %s" % (where, error.strerror or error))
+
+
+def _read_file(where, owner):
+    name = os.path.basename(where)
+    flags = os.O_RDONLY | os.O_CLOEXEC | (os.O_NOFOLLOW | os.O_NONBLOCK if owner is not None else 0)
     try:
-        fd = os.open(where, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = os.open(where, flags)
     except OSError as e:
-        if e.errno == errno.ELOOP:
+        if e.errno in _GONE:
+            return ABSENT, None
+        if e.errno == errno.ELOOP and owner is not None:
             raise Refusal(86, "%s is a symlink" % name)
-        raise Refusal(83, "%s unreadable: %s" % (name, e.strerror))
+        raise _unreadable(where if owner is None else name, e)
     try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            raise Refusal(86, "%s is not a regular file" % name)
-        if (info.st_uid, info.st_gid) != env.owner:
-            raise Refusal(86, "%s is not owned by root:root" % name)
-        if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-            raise Refusal(86, "%s is group- or other-writable" % name)
+        if owner is not None:
+            _check_input(os.fstat(fd), owner, name)
         with os.fdopen(fd, "rb", closefd=False) as handle:
-            return handle.read()
+            return READ, handle.read()
     except OSError as e:
-        raise Refusal(83, "%s unreadable: %s" % (name, e.strerror))
+        if e.errno in _GONE:
+            return ABSENT, None
+        raise _unreadable(where if owner is None else name, e)
     finally:
         os.close(fd)
+
+
+def _check_input(info, owner, name):
+    if not stat.S_ISREG(info.st_mode):
+        raise Refusal(86, "%s is not a regular file" % name)
+    if (info.st_uid, info.st_gid) != owner:
+        raise Refusal(86, "%s is not owned by root:root" % name)
+    if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise Refusal(86, "%s is group- or other-writable" % name)
+
+
+def _read_listing(where):
+    try:
+        with os.scandir(where) as entries:
+            return READ, sorted((e.name, e.is_dir(follow_symlinks=False)) for e in entries)
+    except OSError as e:
+        if e.errno in _GONE:
+            return ABSENT, None
+        raise _unreadable(where, e)
+
+
+def _read_command(label_and_argv):
+    label, argv = label_and_argv
+    try:
+        done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                              timeout=SYSTEMCTL_TIMEOUT, env={"PATH": "/usr/sbin:/usr/bin", "LANG": "C"})
+    except FileNotFoundError:
+        return ABSENT, None
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Refusal(83, "%s unreadable: %s" % (label, e))
+    if done.returncode != 0:
+        raise Refusal(83, "%s exited %d" % (label, done.returncode))
+    return READ, done.stdout
+# READER-END
+
+
+def read_checked(env, name):
+    """One installed input, read by the one reader. Absent and unreadable both refuse 83 (each with its own words)."""
+    state, data = host_read(INPUT, env.path(INPUT_DIR + "/" + name), env.owner)
+    if state == ABSENT:
+        raise Refusal(83, "%s absent" % name)
+    return data
 
 
 def read_sources(env):
@@ -149,47 +215,48 @@ class Host:
 
     def _walk(self, base):
         cgroups = {}
-        if not os.path.isdir(base):
-            raise Refusal(83, "cgroup tree unreadable: %s" % CGROUP_ROOT)
-        for here, _dirs, files in os.walk(base, onerror=_raise_unreadable):
-            if "cgroup.procs" in files:
-                rel = os.path.relpath(here, base)
-                cgroups["/" if rel == "." else "/" + rel] = self._read_pids(os.path.join(here, "cgroup.procs"))
+        state, entries = host_read(LISTING, base)
+        if state == ABSENT:
+            raise Refusal(83, "cgroup tree absent: %s" % CGROUP_ROOT)
+        self._visit(cgroups, base, "/", entries)
         return cgroups
+
+    def _visit(self, cgroups, here, rel, entries):
+        if ("cgroup.procs", False) in entries:
+            cgroups[rel] = self._read_pids(os.path.join(here, "cgroup.procs"))
+        for name, is_dir in entries:
+            if is_dir:
+                below = os.path.join(here, name)
+                state, sub = host_read(LISTING, below)
+                if state == READ:  # a cgroup removed between the two reads is skipped, never guessed
+                    self._visit(cgroups, below, rel.rstrip("/") + "/" + name, sub)
 
     @staticmethod
     def _read_pids(where):
+        state, data = host_read(FILE, where)
         try:
-            with open(where) as f:
-                return [int(x) for x in f.read().split()]
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError) as e:
+            return [int(x) for x in data.split()] if state == READ else []
+        except ValueError as e:
             raise Refusal(83, "%s unreadable: %s" % (where, e))
 
     def _read_process(self, pid):
-        try:
-            with open(self.env.path("/proc/%d/status" % pid)) as f:
-                uid = next(int(l.split()[1]) for l in f if l.startswith("Uid:"))
-            with open(self.env.path("/proc/%d/stat" % pid)) as f:
-                ppid = int(f.read().rpartition(")")[2].split()[1])
-        except (FileNotFoundError, ProcessLookupError):
+        status = host_read(FILE, self.env.path("/proc/%d/status" % pid))
+        stat_line = host_read(FILE, self.env.path("/proc/%d/stat" % pid))
+        if ABSENT in (status[0], stat_line[0]):  # the process exited between two reads: skipped, never guessed
             return
-        except (OSError, ValueError, StopIteration) as e:
+        try:
+            uid = next(int(l.split()[1]) for l in status[1].decode("utf-8", "replace").splitlines() if l.startswith("Uid:"))
+            ppid = int(stat_line[1].decode("utf-8", "replace").rpartition(")")[2].split()[1])
+        except (ValueError, IndexError, StopIteration) as e:
             raise Refusal(83, "/proc/%d unreadable: %s" % (pid, e))
         self.uid[pid], self.ppid[pid] = uid, ppid
 
     def _uid_min(self):
-        try:
-            with open(self.env.path("/etc/login.defs")) as f:
-                for line in f:
-                    m = re.match(r"^UID_MIN\s+([0-9]+)\s*(#.*)?$", line)
-                    if m:
-                        return int(m.group(1))
-        except FileNotFoundError:
-            pass
-        except OSError as e:
-            raise Refusal(83, "login.defs unreadable: %s" % e.strerror)
+        state, data = host_read(FILE, self.env.path("/etc/login.defs"))
+        for line in data.decode("utf-8", "replace").splitlines() if state == READ else ():
+            m = re.match(r"^UID_MIN\s+([0-9]+)\s*(#.*)?$", line)
+            if m:
+                return int(m.group(1))
         return 1000  # login.defs's own default; a guess where the file or the key is absent
 
     def _user_slice_uids(self):
@@ -214,14 +281,10 @@ class Host:
 
     def fragment_path(self, uid, unit):
         command = [self.env.systemctl, "--machine=%d@" % uid, "--user", "show", "--property=FragmentPath", "--value", unit]
-        try:
-            done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                                  timeout=SYSTEMCTL_TIMEOUT, env={"PATH": "/usr/sbin:/usr/bin", "LANG": "C"})
-        except (OSError, subprocess.TimeoutExpired) as e:
-            raise Refusal(83, "systemctl unreadable: %s" % e)
-        if done.returncode != 0:
-            raise Refusal(83, "systemctl show %s exited %d" % (unit, done.returncode))
-        return done.stdout.decode("utf-8", "replace").strip()
+        state, out = host_read(COMMAND, ("systemctl show %s" % unit, command))
+        if state == ABSENT:
+            raise Refusal(83, "systemctl absent: %s" % self.env.systemctl)
+        return out.decode("utf-8", "replace").strip()
 
     def keep_killable(self, uid, unit):
         """A persistent user unit is standing only when recorded by name AND its FragmentPath is the recorded one."""
@@ -258,11 +321,6 @@ class Host:
                 continue
             if any(p for c, ps in self.cgroups.items() if c == cg or c.startswith(cg + "/") for p in ps):
                 yield m.group(1), cg
-
-
-def _raise_unreadable(error):
-    if not isinstance(error, FileNotFoundError):
-        raise Refusal(83, "cgroup tree unreadable: %s" % error)
 
 
 def proc_line(pid, uid, cg):
