@@ -128,7 +128,7 @@ class ProvisionMutantTest {
                 // L2 F6: the seed-host skip rule, with a check that does not go through the fake
                 edit("seed-host is skipped on line 1 alone", "    return any(l.split()[1:2] == [\"seed-host\"] for l in lines[1:])", "    return len(lines) > 0",
                      ProvisionScenarios::seedHostRunsWhenTheLedgerHasOnlyLineOne, "seed-host runs on line 1 alone"),
-                edit("seed-host is never skipped", "    return any(l.split()[1:2] == [\"seed-host\"] for l in lines[1:])", "    return False",
+                edit("seed-host is never skipped", "    if seed_done(ctx):\n        return \"SKIP\"", "    if False:\n        return \"SKIP\"",
                      ProvisionScenarios::seedHostIsSkippedOnASeedHostLine, "seed-host is skipped on a seed-host line"),
                 edit("any ledger line past line 1 is seed-host done", "    return any(l.split()[1:2] == [\"seed-host\"] for l in lines[1:])", "    return len(lines) > 1",
                      ProvisionScenarios::otherAppenderIsNotSeedHostDone, "item10 another appender's line is not seed-host done"),
@@ -150,7 +150,7 @@ class ProvisionMutantTest {
                 edit("a record for another uid is ours", "    return e is not None and recorded(ctx, name) == e[2] and locked(ctx, name)",
                      "    return e is not None and recorded(ctx, name) is not None and locked(ctx, name)",
                      (script, dir) -> ProvisionScenarios.replacedUidRefused("tpc", script, dir), "item4 replaced tpc rc"),
-                edit("the record of a created uid is not written", "        record_created(ctx, TEMPER)\n", "        pass\n", ProvisionScenarios::secondRunSkips, "secondRunSkips rerun rc"),
+                edit("the record of a created uid is not written", "        record_created(ctx, TEMPER)\n", "        pass\n", ProvisionScenarios::secondRunSkips, "secondRunSkips r rc"),
                 edit("the sudo target moves back to sbin", "GATE_BROKER = GATE_LIB + \"/temper-gate\"", "GATE_BROKER = \"/usr/local/sbin/temper-gate\"",
                      ProvisionScenarios::sudoTargetIsThePlanPath, "item5 sudoers line"),
                 edit("an open <A> conflict is not looked for", "(\"<A>\" in line or V1_LOGIN in line.lower())", "(V1_LOGIN in line.lower())",
