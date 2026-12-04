@@ -684,7 +684,7 @@ def take(user, rev):
     walked, skipped, results = collect(subject, True, {}, None)
     unread = [c for c in CLASSES if results[c].unread]
     if unread:
-        refuse("no baseline from a partial read; unread: " + " ".join(unread))
+        refuse("no baseline from a partial read; unread: " + "; ".join("%s (%s)" % (c, " | ".join(results[c].unread)) for c in unread)[:600])
     broken = [c + ": " + r for c in CLASSES for r in results[c].rules]
     if broken:
         refuse("the scratch uid breaks a rule class: " + "; ".join(broken)[:300])

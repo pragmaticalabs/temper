@@ -171,7 +171,7 @@ final class DriftFixture implements AutoCloseable {
     private void tool(String name, String body) throws IOException {
         var file = bin.resolve(name);
 
-        Files.writeString(file, "#!/bin/bash\n" + body + "\n");
+        Files.writeString(file, "#!/bin/bash\nPATH=/usr/bin:/bin\n" + body + "\n");
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
