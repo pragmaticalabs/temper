@@ -1,0 +1,82 @@
+package org.pragmatica.temper.dist.gate;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+
+/// What a root gate script trusts from its caller (G4 fix round 1, A2 and A3): the interpreter ignores the caller's `PYTHON*`
+/// environment and the site hooks (`python3 -IS`, design :3068), and a tool is looked up only in the gate's own `PATH`
+/// (`/usr/sbin:/usr/bin`, design :3028), never in `/usr/local`, where a lesser uid may be able to write.
+class GateClosureTest {
+    static Stream<Arguments> scripts() {
+        return Stream.of(Arguments.of("drift-read", GateScripts.DRIFT_READ), Arguments.of("controller-hosts", GateScripts.CONTROLLER_HOSTS));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("scripts")
+    void bothShebangs_arePython3WithIsolatedModeAndNoSite(String name, Path script) throws IOException {
+        assertThat(Files.readAllLines(script).get(0)).as(name).isEqualTo("#!/usr/bin/python3 -IS");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("scripts")
+    void aModulePlantedOnPythonpath_isNotImported(String name, Path script) throws Exception {
+        var dir = Files.createTempDirectory("planted");
+        var marker = dir.resolve("marker");
+
+        Files.writeString(dir.resolve("datetime.py"), "open(%s, 'w').write('imported')\n".formatted(pyString(marker)));
+        var out = GateScripts.run(List.of(script.toString(), "an-argument-both-scripts-refuse"),
+                                  Map.of("PYTHONPATH", dir.toString()));
+
+        assertThat(marker).as(name + ": the planted module ran as root").doesNotExist();
+        assertThat(out.rc()).as(out.err()).isEqualTo(83);
+        assertThat(out.err()).contains("refused");
+        Files.deleteIfExists(dir.resolve("datetime.py"));
+        Files.deleteIfExists(dir);
+    }
+
+    @Test
+    void aToolIsNeverLookedUpInUsrLocal_theGatesPathIsUsrSbinUsrBin() throws Exception {
+        var dir = Files.createTempDirectory("harness");
+        var harness = dir.resolve("harness.py");
+
+        Files.writeString(harness, """
+                import importlib.machinery, importlib.util, sys
+                loader = importlib.machinery.SourceFileLoader("drift_read", sys.argv[1])
+                m = importlib.util.module_from_spec(importlib.util.spec_from_loader("drift_read", loader))
+                loader.exec_module(m)
+                real = m.host_read
+                def planted(path, kind="file"):
+                    if kind == "exec" and path.startswith("/usr/local/"):
+                        return m.Got(m.READ, path, None, "")
+                    return real(path, kind)
+                m.host_read = planted
+                m.BIN = m.DEFAULT_BIN
+                print(m.tool("find"))
+                print(":".join(m.DEFAULT_BIN))
+                """);
+        var out = GateScripts.run(List.of("/usr/bin/python3", "-I", harness.toString(), GateScripts.DRIFT_READ.toString()), Map.of());
+
+        assertThat(out.rc()).as(out.err()).isZero();
+        assertThat(out.out().lines().toList()).hasSize(2);
+        assertThat(out.out().lines().toList().get(0)).doesNotStartWith("/usr/local/");
+        assertThat(out.out().lines().toList().get(1)).isEqualTo("/usr/sbin:/usr/bin");
+        Files.deleteIfExists(harness);
+        Files.deleteIfExists(dir);
+    }
+
+    private static String pyString(Path path) {
+        return "'" + path.toString().replace("\\", "\\\\").replace("'", "\\'") + "'";
+    }
+}
