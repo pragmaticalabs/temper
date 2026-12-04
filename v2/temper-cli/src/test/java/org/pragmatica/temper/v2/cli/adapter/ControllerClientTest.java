@@ -208,7 +208,7 @@ class ControllerClientTest {
     @Test
     void answered_aFailedBody_staysAFailure_andReadsNoAlarms() throws Exception {
         try (var controller = FakeController.serving("/api/v1/alarms", _ -> Reply.ok("[]"))) {
-            var answered = client(controller, "k").answered(ReadFailure.Auth.auth("401").<String>result());
+            var answered = client(controller, "k").answered(ReadFailure.Auth.auth(401, "401").<String>result());
 
             assertThat(answered.isFailure()).isTrue();
             assertThat(controller.requests()).isEmpty();

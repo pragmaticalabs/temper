@@ -29,7 +29,7 @@ class WaitTerminalReadTest {
     @Test
     void revokedKey_is31_afterExactlyOneRead() {
         var time = new FakeTime();
-        var reads = new ScriptedReads(time).ticket("t", at -> ReadFailure.Auth.auth("401").result());
+        var reads = new ScriptedReads(time).ticket("t", at -> ReadFailure.Auth.auth(401, "401").result());
         var failure = endedWith(time, reads, "t");
 
         assertThat(failure).isInstanceOf(ReadFailure.Auth.class);
@@ -41,7 +41,7 @@ class WaitTerminalReadTest {
     @Test
     void missingRoute_is30_afterExactlyOneRead() {
         var time = new FakeTime();
-        var reads = new ScriptedReads(time).ticket("t", at -> ReadFailure.Missing.missing("no such route: /api/v1/tickets/t").result());
+        var reads = new ScriptedReads(time).ticket("t", at -> ReadFailure.Missing.missing("/api/v1/tickets/t", "no such route: /api/v1/tickets/t").result());
         var failure = endedWith(time, reads, "t");
 
         assertThat(failure).isInstanceOf(ReadFailure.Missing.class);
@@ -55,7 +55,7 @@ class WaitTerminalReadTest {
     void revokedKey_afterAnotherTicketWasRead_stillEndsAtOnce() {
         var time = new FakeTime();
         var reads = new ScriptedReads(time).ticket("ok", at -> served(Verdict.Passed.passed()))
-                                           .ticket("t", at -> ReadFailure.Auth.auth("401").result());
+                                           .ticket("t", at -> ReadFailure.Auth.auth(401, "401").result());
         var failure = endedWith(time, reads, "ok", "t");
 
         assertThat(failure.code()).isEqualTo(31);
@@ -66,7 +66,7 @@ class WaitTerminalReadTest {
     void serverError_heals_andTheWaitReadsTheVerdictAfterIt() {
         var time = new FakeTime();
         var reads = new ScriptedReads(time).ticket("t", at -> at.toSeconds() < 120
-                                                              ? ReadFailure.Unreachable.unreachable("the controller answered 503").result()
+                                                              ? ReadFailure.Unreachable.unreachable(503, "the controller answered 503").result()
                                                               : served(Verdict.Passed.passed()));
         var result = run(spec(MINUTE.multipliedBy(10), "t"), time, reads);
 

@@ -52,27 +52,28 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     }
 
     private Result<String> get(String path) {
-        return Result.lift(cause -> ReadFailure.Unreachable.unreachable(cause.toString()),
-                           (ThrowingFn0<HttpResponse<String>>)() -> send(path))
+        return Result.lift(cause -> ReadFailure.Unreachable.unreachable(0,
+                                                                        cause.toString()),
+                           (ThrowingFn0<HttpResponse<String>>)() -> http.send(request(path),
+                                                                              HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)))
                      .flatMap(response -> ReadFailure.ofStatus(response.statusCode(),
                                                                path)
                                                      .map(_ -> response.body()));
     }
 
-    private HttpResponse<String> send(String path) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create(baseUrl + path))
-                                 .timeout(timeout)
-                                 .header("X-API-Key", key)
-                                 .GET()
-                                 .build();
-
-        return http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    private HttpRequest request(String path) {
+        return HttpRequest.newBuilder(URI.create(baseUrl + path))
+                          .timeout(timeout)
+                          .header("X-API-Key", key)
+                          .GET()
+                          .build();
     }
 
     private static Result<TicketReading> readingOf(String body) {
         return ProtocolJson.mapper()
                            .readString(body, TicketServedRead.class)
-                           .mapError(cause -> ReadFailure.Protocol.protocol(cause.message()))
+                           .mapError(cause -> ReadFailure.Protocol.protocol("ticket body",
+                                                                            cause.message()))
                            .flatMap(ControllerClient::readingFrom);
     }
 
@@ -93,14 +94,15 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     }
 
     private static Result<String> sha256(String text) {
-        return Result.lift(cause -> ReadFailure.Protocol.protocol(cause.toString()),
+        return Result.lift(cause -> ReadFailure.Protocol.protocol("record hash", cause.toString()),
                            (ThrowingFn0<String>)() -> HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8))));
     }
 
     private static Result<List<String>> alarmIds(String body) {
         return ProtocolJson.mapper()
                            .readString(body, ALARMS)
-                           .mapError(cause -> ReadFailure.Protocol.protocol(cause.message()))
+                           .mapError(cause -> ReadFailure.Protocol.protocol("alarms body",
+                                                                            cause.message()))
                            .map(served -> served.stream()
                                                 .map(AlarmServedRead::id)
                                                 .toList());

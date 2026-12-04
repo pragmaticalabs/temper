@@ -81,12 +81,12 @@ class ReadStatusTableTest {
 
     @Test
     void connectionFailureAndTimeout_heal_asUnreach21() {
-        assertHeals(ReadFailure.Unreachable.unreachable("connection refused"));
+        assertHeals(ReadFailure.Unreachable.unreachable(0, "connection refused"));
     }
 
     @Test
     void unreadableAnswer_isTerminalProtocol32() {
-        var row = ReadFailure.Protocol.protocol("verdict BOGUS(x)");
+        var row = ReadFailure.Protocol.protocol("test", "verdict BOGUS(x)");
 
         assertThat(row.heals()).isFalse();
         assertThat(row.code()).isEqualTo(32);

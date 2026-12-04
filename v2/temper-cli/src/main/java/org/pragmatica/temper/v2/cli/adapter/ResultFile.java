@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.cli.adapter;
 
-import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -28,27 +27,30 @@ public sealed interface ResultFile {
     }
 
     private static Result<Unit> store(Path target, String json) {
-        return Result.lift(Causes::fromThrowable, (ThrowingFn0<Path>)() -> move(target, json)).mapToUnit();
-    }
+        return Result.lift(Causes::fromThrowable,
+                           (ThrowingFn0<Path>)() -> {
+                               var dir = Files.createDirectories(target.toAbsolutePath().getParent());
+                               var temp = dir.resolve(target.getFileName() + ".tmp");
 
-    private static Path move(Path target, String json) throws IOException {
-        var dir = Files.createDirectories(target.toAbsolutePath().getParent());
-        var temp = dir.resolve(target.getFileName() + ".tmp");
+                               try (var channel = FileChannel.open(temp,
+                                                                   StandardOpenOption.CREATE,
+                                                                   StandardOpenOption.TRUNCATE_EXISTING,
+                                                                   StandardOpenOption.WRITE)) {
+                               var bytes = ByteBuffer.wrap(json.getBytes(StandardCharsets.UTF_8));
 
-        try (var channel = FileChannel.open(temp,
-                                            StandardOpenOption.CREATE,
-                                            StandardOpenOption.TRUNCATE_EXISTING,
-                                            StandardOpenOption.WRITE)) {
-            var bytes = ByteBuffer.wrap(json.getBytes(StandardCharsets.UTF_8));
+                               while (bytes.hasRemaining()) {
+                               channel.write(bytes);
+                           }
 
-            while (bytes.hasRemaining()) {
-                channel.write(bytes);
-            }
+                               channel.force(true);
+                           }
 
-            channel.force(true);
-        }
-
-        return Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                               return Files.move(temp,
+                                                 target,
+                                                 StandardCopyOption.ATOMIC_MOVE,
+                                                 StandardCopyOption.REPLACE_EXISTING);
+                           })
+                     .mapToUnit();
     }
 
     record unused() implements ResultFile {}

@@ -108,7 +108,7 @@ final class WaitFixtures {
     }
 
     static Result<TicketReading> unreachable() {
-        return ReadFailure.Unreachable.unreachable("connection refused").result();
+        return ReadFailure.Unreachable.unreachable(0, "connection refused").result();
     }
 
     static UtcInstant utc(Instant instant) {

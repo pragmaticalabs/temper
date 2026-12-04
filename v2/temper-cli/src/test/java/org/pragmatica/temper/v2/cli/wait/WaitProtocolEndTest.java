@@ -15,7 +15,7 @@ class WaitProtocolEndTest {
     void unreadableAnswer_endsTheWaitAt32_withAResult() {
         var time = new FakeTime();
         var reads = new ScriptedReads(time).ticket("ok", at -> served(Verdict.Passed.passed()))
-                                           .ticket("odd", at -> ReadFailure.Protocol.protocol("verdict BOGUS(x)").result());
+                                           .ticket("odd", at -> ReadFailure.Protocol.protocol("test", "verdict BOGUS(x)").result());
         var result = run(spec(MINUTE.multipliedBy(10), "ok", "odd"), time, reads);
 
         assertThat(result.code()).isEqualTo(32);
@@ -28,7 +28,7 @@ class WaitProtocolEndTest {
     @Test
     void unreadableAnswer_isNotCountedAsAnUnreachableRead() {
         var time = new FakeTime();
-        var reads = new ScriptedReads(time).ticket("odd", at -> ReadFailure.Protocol.protocol("version 9").result());
+        var reads = new ScriptedReads(time).ticket("odd", at -> ReadFailure.Protocol.protocol("test", "version 9").result());
         var result = run(spec(MINUTE.multipliedBy(10), 5, "odd"), time, reads);
 
         assertThat(result.code()).isEqualTo(32);

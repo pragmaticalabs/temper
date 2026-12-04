@@ -19,15 +19,15 @@ public sealed interface ReadFailure extends Cause {
     static Result<Unit> ofStatus(int status, String path) {
         return switch (status) {
             case 200 -> Result.success(Unit.unit());
-            case 401, 403 -> Auth.auth("the controller refused the key (" + status + ") at " + path).result();
-            case 404 -> Missing.missing("the controller has no " + path + " (404)").result();
-            default -> Unreachable.unreachable("the controller answered " + status + " at " + path).result();
+            case 401, 403 -> Auth.auth(status, "the controller refused the key (" + status + ") at " + path).result();
+            case 404 -> Missing.missing(path, "the controller has no " + path + " (404)").result();
+            default -> Unreachable.unreachable(status, "the controller answered " + status + " at " + path).result();
         };
     }
 
-    record Missing(String message) implements ReadFailure {
-        public static Missing missing(String message) {
-            return new Missing(message);
+    record Missing(String path, String message) implements ReadFailure {
+        public static Missing missing(String path, String message) {
+            return new Missing(path, message);
         }
 
         @Override
@@ -41,9 +41,9 @@ public sealed interface ReadFailure extends Cause {
         }
     }
 
-    record Auth(String message) implements ReadFailure {
-        public static Auth auth(String message) {
-            return new Auth(message);
+    record Auth(int status, String message) implements ReadFailure {
+        public static Auth auth(int status, String message) {
+            return new Auth(status, message);
         }
 
         @Override
@@ -57,9 +57,9 @@ public sealed interface ReadFailure extends Cause {
         }
     }
 
-    record Unreachable(String message) implements ReadFailure {
-        public static Unreachable unreachable(String message) {
-            return new Unreachable(message);
+    record Unreachable(int status, String message) implements ReadFailure {
+        public static Unreachable unreachable(int status, String message) {
+            return new Unreachable(status, message);
         }
 
         @Override
@@ -73,9 +73,9 @@ public sealed interface ReadFailure extends Cause {
         }
     }
 
-    record Protocol(String message) implements ReadFailure {
-        public static Protocol protocol(String message) {
-            return new Protocol(message);
+    record Protocol(String reading, String message) implements ReadFailure {
+        public static Protocol protocol(String reading, String message) {
+            return new Protocol(reading, message);
         }
 
         @Override
