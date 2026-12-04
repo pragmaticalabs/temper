@@ -19,9 +19,10 @@ public record Archive(String logTail, String reports) {
 
     /// `bodyBytes` is the size of the upload as received (record and archive together).
     public static Result<Archive> archive(long bodyBytes, String logTail, String reports) {
-        return Result.all(within(bytes(logTail), "log tail", LOG_TAIL_LIMIT),
-                          within(bodyBytes, "record and archive", TOTAL_LIMIT)).map((_, _) -> new Archive(logTail,
-                                                                                                          reports));
+        return within(bytes(logTail),
+                      "log tail",
+                      LOG_TAIL_LIMIT).flatMap(_ -> within(bodyBytes, "record and archive", TOTAL_LIMIT))
+                     .map(_ -> new Archive(logTail, reports));
     }
 
     private static Result<Long> within(long size, String part, long limit) {
