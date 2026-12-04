@@ -1016,6 +1016,7 @@ class BbInstallIT {
         Files.write(tools.resolve("bb-result"), prev("bb-result.precp"));  // #70 changes these three too:
         Files.write(tools.resolve("bb-queue-lib.sh"), prev("bb-queue-lib.sh.preledger"));  // the host holds their live versions
         Files.write(tools.resolve("bb-queue"), prev("bb-queue.preledger"));
+        Files.write(tools.resolve("bb-tickets"), prev("bb-tickets.pre189"));  // #189 changes bb-tickets: its 20261121 live version is the pre-189 one
         for (var e : live.entrySet()) {
             assertThat(BbFixtures.md5(Files.readAllBytes(tools.resolve(e.getKey())))).as(e.getKey())
                       .isEqualTo(e.getValue());
