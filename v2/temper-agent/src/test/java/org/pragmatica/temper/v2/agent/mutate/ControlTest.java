@@ -4,6 +4,9 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock.MutantRow;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -45,5 +48,26 @@ class ControlTest {
     void failuresWithAZeroExitCodeAreStillRed() {
         assertThat(Control.of(OwnRun.ownRun(0, RAN, List.of("org.x.ATest#a"), false), EXPECT))
                 .isEqualTo(Control.CONTROL_RED);
+    }
+
+    @Test
+    void aRedControlRecordsNoVerdictWhateverTheMutantsReadAndAGreenOneRecordsAll() {
+        var rows = List.of(MutantRow.mutantRow("m1", MutantOutcome.RED),
+                           MutantRow.mutantRow("m2", MutantOutcome.SURVIVED),
+                           MutantRow.mutantRow("m3", MutantOutcome.KILLED_ELSEWHERE),
+                           MutantRow.mutantRow("m4", MutantOutcome.TIMEOUT));
+
+        assertThat(Control.CONTROL_RED.recordable(rows)).isEmpty();
+        assertThat(Control.GREEN.recordable(rows)).isEqualTo(rows);
+    }
+
+    @Test
+    void aRedControlLeavesEveryMutantWithoutAVerdictInTheRecord() {
+        var rows = List.of(MutantRow.mutantRow("m1", MutantOutcome.RED), MutantRow.mutantRow("m2", MutantOutcome.SURVIVED));
+        var block = MutateBlock.mutateBlock(Control.CONTROL_RED.recordable(rows)).unwrap();
+
+        assertThat(block.rows()).isEmpty();
+        assertThat(block.outcomeOf("m1").carriesVerdict()).isFalse();
+        assertThat(block.outcomeOf("m2").carriesVerdict()).isFalse();
     }
 }
