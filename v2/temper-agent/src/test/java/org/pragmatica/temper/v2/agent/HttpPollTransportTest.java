@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.v2.agent.EntryFixtures.Calls;
 import org.pragmatica.temper.v2.agent.EntryFixtures.Halted;
 import org.pragmatica.temper.v2.agent.adapter.HttpPollTransport;
+import org.pragmatica.temper.v2.agent.entry.AgentError;
 import org.pragmatica.temper.v2.agent.entry.AgentKey;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.FaultPoint;
@@ -123,6 +124,27 @@ class HttpPollTransportTest {
 
         assertThat(failure.isFailure()).isTrue();
         failure.onSuccess(reply -> org.junit.jupiter.api.Assertions.fail()).onFailure(cause -> assertThat(cause.message()).contains("503"));
+    }
+
+    @Test
+    void status401_isTheRejectedKey_notAGenericRefusal() {
+        status.set(401);
+        reply = "echo " + KEY_VALUE;
+
+        var failure = transport(FaultHook.none()).exchange(poll(5));
+
+        failure.onSuccess(value -> org.junit.jupiter.api.Assertions.fail())
+               .onFailure(cause -> assertThat(cause).isInstanceOf(AgentError.KeyRejected.class));
+        failure.onFailure(cause -> assertThat(cause.message()).contains("401").contains("key").doesNotContain(KEY_VALUE));
+    }
+
+    @Test
+    void status403_staysAGenericRefusal() {
+        status.set(403);
+
+        transport(FaultHook.none()).exchange(poll(5))
+                                   .onSuccess(value -> org.junit.jupiter.api.Assertions.fail())
+                                   .onFailure(cause -> assertThat(cause).isInstanceOf(AgentError.Refused.class));
     }
 
     @Test
