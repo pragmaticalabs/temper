@@ -149,7 +149,7 @@
 # is a surefire/failsafe goal failing with `No tests matching pattern` / `No tests were executed` (a test failure, compile error or any
 # other goal keeps its rc); a launch, when java exited 255 (`bb-test: run i/N java exit 255`) and no testcase of the ticket's reports
 # failed or errored. The passed-through line: the goal's message, or java's first `Caused by: ` line (else its first exception line).
-# REPORTS: a build reads TEST-<fqcn>.xml under any <module>/target/surefire-reports (surefire) or failsafe-reports (failsafe), nothing else
+# REPORTS: a build reads TEST-<fqcn>.xml under any <module>/target/<dir> where <dir> is a surefire or failsafe entry of BB_REPORT_DIRS (bb-queue-lib.sh, #189: an execution's own reportsDirectory counts), nothing else
 # (fixture XML under src/ never counts); a launch, its own <module>/target/bb-test-reports/<ticket>/ (--repeat N>1: each run<i>/ is a run of
 # its own and every token must be > 0 in EVERY run). Only reports with an mtime newer than .bb/run.marker count. A <testcase> belongs to the
 # class its file names, else (the launcher's TEST-junit-jupiter.xml) to its classname. EXECUTED = testcases minus those with a <skipped>
@@ -168,7 +168,7 @@
 # LIMITS: a ticket of before this change has no fields and gets no label; bb-mutate's own kill leaves a ticket with no numeric rc (reap records none); a SIGKILL by hand in a
 # window where another process was OOM-killed is labelled OOM-KILLED (the counter has no victim); an OOM kill of a surefire fork leaves maven's rc 1 and no label.
 # REPEATED TEST GOAL (#132): a call whose maven args run the same test goal more than once is refused, rc 2, nothing queued, before the first write, the message naming
-# `bb-test --repeat N` (one report directory per run): every run of surefire:test writes the same target/surefire-reports files, so a repeat is unobservable and its ticket
+# `bb-test --repeat N` (one report directory per run): every run of surefire:test writes the same report files, so a repeat is unobservable and its ticket
 # would claim N runs for one report set. UNITS: surefire `test` (the goal, or any phase from `test` on) and failsafe `integration-test` (the goal, or any phase from
 # `integration-test` on); a unit named twice in any mix of forms is refused: `surefire:test`, org.apache.maven.plugins:maven-surefire-plugin[:<version>]:test (same for failsafe),
 # `<goal>@<execution>` (any id), phases test prepare-package package integration-test post-integration-test verify install deploy (so `test install` is refused, `clean install` and
@@ -215,10 +215,10 @@ repeated_test_goal() {  # the ONE copy of the repeated-test-goal test (#132): pr
 refuse_repeated_test_goal() {  # refuse_repeated_test_goal <maven args...>: rc 2, nothing queued, for a goal list that runs a test goal more than once (#132)
   [ -z "${BB_LAUNCH:-}" ] || return 0   # bb-test's own call: its args are __launch <module> <repeat> <selectors>, not a goal list
   local r; r=$(repeated_test_goal "$@")
-  [ -z "$r" ] || { echo "refusing (rc 2): the goal list runs $r more than once; every run writes the same target/surefire-reports files, so a repeat is one report set that claims N runs: use bb-test --repeat N (one report directory per run); nothing queued" >&2; exit 2; }
+  [ -z "$r" ] || { echo "refusing (rc 2): the goal list runs $r more than once; every run writes the same report files, so a repeat is one report set that claims N runs: use bb-test --repeat N (one report directory per run); nothing queued" >&2; exit 2; }
 }
 selected_testcases() {  # selected_testcases <co> <marker> mvn|launch:<ticket>|select <job rc> <job args...>: ZERO-TESTCASE REFUSAL (header), THE TABLE. Prints the count line; exit 0 = keep the job rc, 19 = refused, other = the count failed
-  timeout -k 5 120 python3 - "$@" <<'PY'
+  BB_REPORT_DIRS=$BB_REPORT_DIRS timeout -k 5 120 python3 - "$@" <<'PY'
 import fnmatch, os, re, sys, xml.etree.ElementTree as ET
 co, marker, kind, job_rc, args = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5:]
 CELLS = ('NOSEL', 'POS', 'ALL', 'NONE', 'IDLE', 'REJECT', 'QUEUEOFF')   # THE TABLE (header); UNCOUNTABLE is the caller's; a mutant deletes one name
@@ -274,17 +274,21 @@ if nosel and not os.path.isfile(marker):
     sys.exit(0)
 since = os.stat(marker).st_mtime_ns              # no marker: the count fails (UNCOUNTABLE, the caller's)
 plugins = []                                     # (P, S(P), runs [(label, cases)], P ran?)
-if kind == 'mvn':                                # only */target/{surefire,failsafe}-reports: fixture XML under src/ never counts
+if kind == 'mvn':                                # only the plugins' report directories of BB_REPORT_DIRS under */target/: fixture XML under src/ never counts
+    rdirs = [g for g in os.environ.get('BB_REPORT_DIRS', '').split() if g.split('-')[0] in ('surefire', 'failsafe')]
+    if not rdirs:
+        refuse('no plugin report directories: BB_REPORT_DIRS (bb-queue-lib.sh) is empty or missing')
     found, wrote = {'surefire': [], 'failsafe': []}, {'surefire': False, 'failsafe': False}
     base = co.rstrip('/').count('/')
     for root, dirs, files in os.walk(co):
         name = os.path.basename(root)
-        if name in ('surefire-reports', 'failsafe-reports') and os.path.basename(os.path.dirname(root)) == 'target':
+        if any(fnmatch.fnmatchcase(name, g) for g in rdirs) and os.path.basename(os.path.dirname(root)) == 'target':
             dirs[:] = []
-            found[name[:-8]].extend(reports_in(root, since))
-            wrote[name[:-8]] |= any(f.startswith('TEST-') and f.endswith('.xml') and os.stat(os.path.join(root, f)).st_mtime_ns > since for f in files)
+            plugin = name.split('-')[0]
+            found[plugin].extend(reports_in(root, since))
+            wrote[plugin] |= any(f.startswith('TEST-') and f.endswith('.xml') and os.stat(os.path.join(root, f)).st_mtime_ns > since for f in files)
             continue
-        dirs[:] = [d for d in dirs if d in ('surefire-reports', 'failsafe-reports')] if name == 'target' else \
+        dirs[:] = [d for d in dirs if any(fnmatch.fnmatchcase(d, g) for g in rdirs)] if name == 'target' else \
                   [d for d in dirs if d not in ('.git', '.m2-local', '.bb', 'node_modules', 'src')]
         if root.rstrip('/').count('/') - base >= 8:
             dirs[:] = []

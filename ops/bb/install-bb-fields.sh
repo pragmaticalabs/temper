@@ -48,7 +48,8 @@ readonly BB_LIB_PRE116=bca5488e9abb94003471286f2ac35ca5   # the version before #
 readonly BB_LIB_PRE130=7d5898b17a56ef5552fd0d80fc4f1dd2   # the version before #130: no queue claims to come, no grant record
 readonly BB_LIB_PRE164=ff55f07636c5c10541a38aee9f50da87   # the version before #164: the bound runner's stop rounds signal the waiter's own helper processes
 readonly BB_LIB_PRES0A=4656e835ab96db419f00ff9883afc43e   # the version before S0A: no closed_v2 function
-readonly BB_LIB_NEW=7090a265b065a743117237f8fc8bef34
+readonly BB_LIB_PRE189=7090a265b065a743117237f8fc8bef34   # the version before #189: the report directories are spelled in the tool itself
+readonly BB_LIB_NEW=8d7625fbc7a43f6244e4b668775b0d05
 readonly BB_QUEUE_OLD=7efbfbecb9739fed35223cdc97eb185d
 readonly BB_QUEUE_PREV=a04b7be02f840d4f1e2bd19c54c52b3f
 readonly BB_QUEUE_LIVE=af86457ae18f4ca331e47137cd088bc7   # what the 2026-11-11 hosts run: its header says `group tickets running:`, which the worker cannot parse
@@ -87,7 +88,8 @@ readonly BB_BUILD_PRE133=cfb4be8d2cd1261867572e7318b04850   # the version before
 readonly BB_BUILD_PRE131=b3afd3d43fe1ad156640bb9b534ac19e   # the version before #131: no kernel window in the ticket, a repeated test goal is queued
 readonly BB_BUILD_PRE164=c81e1cf4c486125dd48d91f31be498a2   # the version before #164: the bound runner stops the waiter's whole tree, its end-read substitutions included
 readonly BB_BUILD_PRES0A=fa062c0204d90ca88d51000f3e47d2c2   # the version before S0A: no CLOSED-V2 refusal at the enqueue site or on the BB_QUEUE=0 path
-readonly BB_BUILD_NEW=6fe19e6012ef416d55e920201b8d41bc
+readonly BB_BUILD_PRE189=6fe19e6012ef416d55e920201b8d41bc   # the version before #189: the report directories are spelled in the tool itself
+readonly BB_BUILD_NEW=f57f656e3c547ce999cda4b8e073bfe9
 # bb-jbct-bootstrap: absent on every host before its first install; bb-build calls it, so it is installed first.
 readonly BB_JBCTBOOT_NEW=3e5396ecee48b99949456cf805df1e60
 # bb-result: absent on every host before its first install. No trailing comment on a pin line: bb-drift reads it by pattern.
@@ -96,7 +98,8 @@ readonly BB_RESULT_PRECP=2b99dd5c414175c4fd40a9836da76298   # the #67 version, l
 readonly BB_RESULT_PRE80=f4505867d09a1b3946280944678757ba
 # the version before #131: no outcome line for rc 124 or 137
 readonly BB_RESULT_PRE131=72f89894ab1a7ddb3cf9b78a4bd2d4b8
-readonly BB_RESULT_NEW=d20323d47f653a16ec335c6983d2facc
+readonly BB_RESULT_PRE189=d20323d47f653a16ec335c6983d2facc   # the version before #189: the report directories are spelled in the tool itself
+readonly BB_RESULT_NEW=4ddf2c90be0bd7cec4281f0a8c08a389
 # bb-co-gc (#113): absent on every host before its first install; nothing else calls it. No trailing comment on a pin line: bb-drift reads it by pattern.
 # the version before #154: no --hours, no pressure floor
 readonly BB_COGC_PRE154=3d5b04a7875496e37288c9ae21cab701
@@ -104,7 +107,8 @@ readonly BB_COGC_NEW=5113495da188c07e9d1e477cbdbf3388
 readonly BB_TICKETS_OLD=472cd816644fe0ee0902b8da3d33de8e   # before the per-ticket progressAt (issue #10)
 readonly BB_TICKETS_PRE31=e1aeba98541ba781295001f956b08c8d   # live since 2026-11-12: drops a ticket key with a capital letter
 readonly BB_TICKETS_PREOFFQ=6174119f0cd567c5dc462d1e063c6214   # the #31 version: no `offq` in the trailer (2026-11-20)
-readonly BB_TICKETS_NEW=8d34d9dc9ab2a4f867af863ec21be77e
+readonly BB_TICKETS_PRE189=8d34d9dc9ab2a4f867af863ec21be77e   # the version before #189: the report directories are spelled in the tool itself
+readonly BB_TICKETS_NEW=ae4669d2b3624dc7d39d340de3c6f605
 readonly BB_HOLD_OLD=0bc2401b6e94fd05b66e1df04387e2ac   # the 2026-11-09 host snapshot
 readonly BB_HOLD_PRELEDGER=3561bb8e22fc2f7f3e98dc795f31eecb   # the #56 version: its slot was counted by pattern, not recorded in the launch ledger
 readonly BB_HOLD_PRE90=c8c6947d1de945e38c5cf08f8448dae9   # the #88 version: bb-hold calls pick without the reap count (issue #90)
@@ -147,7 +151,8 @@ readonly BB_MUTATE_PRE100=4869a07cdaf3252905ceb0800c64cda7   # a solo build fail
 readonly BB_MUTATE_PRE116=3dc63455b03b7f166ec18e29bf9da25f   # the version before #116: passes no BB_ORDER_AT and takes one mutant ticket per driver
 readonly BB_MUTATE_PRE135=1b28a7ca8f1c76edd7e4f675224443cf   # the version before #135: a missing or broken spec, a preflight refusal or an unforeseen exception before the first flush leaves no results.md
 readonly BB_MUTATE_PRE167=6dc719651af0f2db2ced9b6960f3b876   # the version before #167/#162: no compile preflight (a batch with an unappliable or non-compiling mutant ran its control), a constant `complete` end marker, no -Dmaven.test.failure.ignore on multi-module mutant builds
-readonly BB_MUTATE_NEW=ba2cb5d2fbc0237734f4a6ec14ebde64
+readonly BB_MUTATE_PRE189=ba2cb5d2fbc0237734f4a6ec14ebde64   # the version before #189: the report directories are spelled in the tool itself
+readonly BB_MUTATE_NEW=807651c89ef5fc732ae78bb583ddc46d
 readonly TARGET_RE='^[a-z_][a-z0-9_-]{0,31}@[A-Za-z0-9.:-]+$'
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -181,18 +186,18 @@ new_of() {
 }
 accepted_of() {  # the md5s a host may hold besides absent, in the order the refusal names them
   case $1 in
-    bb-build) echo "$BB_BUILD_OLD $BB_BUILD_MID $BB_BUILD_PREV $BB_BUILD_LIVE $BB_BUILD_PRE31 $BB_BUILD_PRERC $BB_BUILD_PREVIA $BB_BUILD_PREMEM $BB_BUILD_PRECAP $BB_BUILD_PREJBCT $BB_BUILD_PREHELP $BB_BUILD_PRESINCE $BB_BUILD_PREFIELDS $BB_BUILD_PRESESSION $BB_BUILD_PRE80 $BB_BUILD_PRE76 $BB_BUILD_PRE86 $BB_BUILD_PRE90 $BB_BUILD_PRE91 $BB_BUILD_PRE102 $BB_BUILD_PRE112 $BB_BUILD_PRE116 $BB_BUILD_PRE133 $BB_BUILD_PRE131 $BB_BUILD_PRE164 $BB_BUILD_PRES0A $BB_BUILD_NEW" ;;
-    bb-queue-lib.sh) echo "$BB_LIB_OLD $BB_LIB_PREV $BB_LIB_PRERC $BB_LIB_PREMEM $BB_LIB_PRECAP $BB_LIB_PREOFFQ $BB_LIB_PRELEDGER $BB_LIB_PRE80 $BB_LIB_PRE88 $BB_LIB_PRE90 $BB_LIB_PRE116 $BB_LIB_PRE130 $BB_LIB_PRE164 $BB_LIB_PRES0A $BB_LIB_NEW" ;;
+    bb-build) echo "$BB_BUILD_OLD $BB_BUILD_MID $BB_BUILD_PREV $BB_BUILD_LIVE $BB_BUILD_PRE31 $BB_BUILD_PRERC $BB_BUILD_PREVIA $BB_BUILD_PREMEM $BB_BUILD_PRECAP $BB_BUILD_PREJBCT $BB_BUILD_PREHELP $BB_BUILD_PRESINCE $BB_BUILD_PREFIELDS $BB_BUILD_PRESESSION $BB_BUILD_PRE80 $BB_BUILD_PRE76 $BB_BUILD_PRE86 $BB_BUILD_PRE90 $BB_BUILD_PRE91 $BB_BUILD_PRE102 $BB_BUILD_PRE112 $BB_BUILD_PRE116 $BB_BUILD_PRE133 $BB_BUILD_PRE131 $BB_BUILD_PRE164 $BB_BUILD_PRES0A $BB_BUILD_PRE189 $BB_BUILD_NEW" ;;
+    bb-queue-lib.sh) echo "$BB_LIB_OLD $BB_LIB_PREV $BB_LIB_PRERC $BB_LIB_PREMEM $BB_LIB_PRECAP $BB_LIB_PREOFFQ $BB_LIB_PRELEDGER $BB_LIB_PRE80 $BB_LIB_PRE88 $BB_LIB_PRE90 $BB_LIB_PRE116 $BB_LIB_PRE130 $BB_LIB_PRE164 $BB_LIB_PRES0A $BB_LIB_PRE189 $BB_LIB_NEW" ;;
     bb-queue) echo "$BB_QUEUE_OLD $BB_QUEUE_PREV $BB_QUEUE_LIVE $BB_QUEUE_PRE31 $BB_QUEUE_PRERC $BB_QUEUE_PREVIA $BB_QUEUE_PREMEM $BB_QUEUE_PRECAP $BB_QUEUE_PREOFFQ $BB_QUEUE_PRELEDGER $BB_QUEUE_PRE80 $BB_QUEUE_PRE90 $BB_QUEUE_NEW" ;;
     bb-hold) echo "$BB_HOLD_OLD $BB_HOLD_PRELEDGER $BB_HOLD_PRE90 $BB_HOLD_PRES0A $BB_HOLD_NEW" ;;
-    bb-tickets) echo "$BB_TICKETS_OLD $BB_TICKETS_PRE31 $BB_TICKETS_PREOFFQ $BB_TICKETS_NEW" ;;
+    bb-tickets) echo "$BB_TICKETS_OLD $BB_TICKETS_PRE31 $BB_TICKETS_PREOFFQ $BB_TICKETS_PRE189 $BB_TICKETS_NEW" ;;
     bb-portgroup.py) echo "$BB_PORTGROUP_PREV $BB_PORTGROUP_PRESINCE $BB_PORTGROUP_NEW" ;;
     bb-modules.py) echo "$BB_MODULES_PRE112 $BB_MODULES_NEW" ;;
     bb-netns-run) echo "$BB_NETNS_PREV $BB_NETNS_PREMOUNTS $BB_NETNS_NEW" ;;
     bb-wait) echo "$BB_WAIT_PRERC $BB_WAIT_PREREFUSED $BB_WAIT_PRE80 $BB_WAIT_PRE90 $BB_WAIT_PRE131 $BB_WAIT_NEW" ;;
     bb-await) echo "$BB_AWAIT_PREREFUSED $BB_AWAIT_PRE90 $BB_AWAIT_PRE131 $BB_AWAIT_NEW" ;;
-    bb-mutate) echo "$BB_MUTATE_OLD $BB_MUTATE_PREVIA $BB_MUTATE_PRE97 $BB_MUTATE_PRE100 $BB_MUTATE_PRE116 $BB_MUTATE_PRE135 $BB_MUTATE_PRE167 $BB_MUTATE_NEW" ;;
-    bb-result) echo "$BB_RESULT_PRECP $BB_RESULT_PRE80 $BB_RESULT_PRE131 $BB_RESULT_NEW" ;;
+    bb-mutate) echo "$BB_MUTATE_OLD $BB_MUTATE_PREVIA $BB_MUTATE_PRE97 $BB_MUTATE_PRE100 $BB_MUTATE_PRE116 $BB_MUTATE_PRE135 $BB_MUTATE_PRE167 $BB_MUTATE_PRE189 $BB_MUTATE_NEW" ;;
+    bb-result) echo "$BB_RESULT_PRECP $BB_RESULT_PRE80 $BB_RESULT_PRE131 $BB_RESULT_PRE189 $BB_RESULT_NEW" ;;
     bb-test) echo "$BB_TEST_PRE76 $BB_TEST_PRE86 $BB_TEST_NEW" ;;
     bb-co-gc) echo "$BB_COGC_PRE154 $BB_COGC_NEW" ;;
     *) new_of "$1" ;;

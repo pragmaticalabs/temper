@@ -3,6 +3,11 @@
 # .lock (flock; every state change happens under it), launches (the LAUNCH LEDGER: what the queue started; the cap's input). A ticket's
 # liveness is its waiter process, found by cmdline ("bb-build __run <id>"), or its live ledger entry.
 # BB_TEST_* variables exist only so the mechanism can be tested in isolation; never set them for a real build.
+# REPORT DIRECTORIES (#189), the ONE definition: the directories under <module>/target/ in which a build writes TEST-*.xml, as space-separated
+# shell globs (every bb tool reads this line; BbReportDirsGateIT fails on any other spelling of these names under ops/bb). The first two are the
+# surefire and failsafe plugins' (their reportsDirectory of an execution adds a suffix, e.g. -one-carrier), the third the bb-test launcher's (XML
+# below it, per ticket and run). A tool that counts per plugin takes the entries named after the plugin; every other reader takes them all.
+BB_REPORT_DIRS='surefire-reports* failsafe-reports* bb-test-reports'
 Q=${BB_TEST_QUEUE_ROOT:-$HOME/work/queue}
 PRIO=${BB_TEST_PRIORITIES:-$HOME/work/priorities}
 PAT=${BB_TEST_REACTOR_PATTERN:-[c]lassworlds.launcher.Launcher}

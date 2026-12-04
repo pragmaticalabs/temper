@@ -9,7 +9,7 @@
 # java's exit 255 on a selection JUnit rejects (Class#noSuchMethod, no testcase failed) is rc 19 too, both by bb-build's one table
 # (bb-build: ZERO-TESTCASE REFUSAL, cells POS and REJECT) on this ticket's reports; java runs without --fail-if-no-tests, so an
 # empty selection is that counter's 19, never a second rule (java exit 2). Reports: <module>/target/bb-test-reports/<ticket>/ (with --repeat N>1: .../run<i>/), the
-# launcher's legacy XML, never surefire-reports; java's console and a count line (bb-testcount) per run are appended to .bb/build.log
+# launcher's legacy XML, never the plugins' report directories; java's console and a count line (bb-testcount) per run are appended to .bb/build.log
 # after the last run, once the resolved junit check passed.
 # STALE-JAR GUARD (rc 12, nothing queued; run again at launch, after any queue wait): bb-cp-record check. BB_STALE_OK (any value) is
 # refused. LAUNCHER: junit-platform-console-standalone 1.13.4, sha256-pinned, read from the host seed
