@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent.mutate;
 
+import java.util.List;
+
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Result;
@@ -63,6 +65,14 @@ public record CgroupTree(CgroupFs fs, long budget, long driverNeed) {
                      .flatMap(_ -> fs.writeProc(pid,
                                                 "oom_score_adj",
                                                 Integer.toString(MUTANT_OOM_SCORE_ADJ)));
+    }
+
+    public Result<Held> start(String mid, List<String> build, Launcher launcher) {
+        return launcher.launch(Gate.argv(build))
+                       .flatMap(held -> held.release()
+                                            .flatMap(_ -> admit(mid,
+                                                                held.pid()))
+                                            .map(_ -> held));
     }
 
     public Result<Unit> kill(String mid) {

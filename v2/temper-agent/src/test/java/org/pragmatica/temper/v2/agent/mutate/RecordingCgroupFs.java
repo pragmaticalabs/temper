@@ -5,9 +5,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
-import org.pragmatica.lang.utils.Causes;
 
 /// An in-memory cgroup subtree: every create and write is logged in order as `create <cg>` / `write <cg>/<file>=<text>` /
 /// `proc <pid>/<file>=<text>`, so a test reads what was written WHERE, not only that something was.
@@ -38,11 +38,30 @@ final class RecordingCgroupFs implements CgroupFs {
     }
 
     @Override
-    public Result<String> read(String cgroup, String file) {
-        var text = files.get(path(cgroup, file));
-        return text == null
-               ? Causes.cause("no such file " + path(cgroup, file)).result()
-               : Result.success(text);
+    public Result<Option<String>> find(String cgroup, String file) {
+        return Result.success(Option.option(files.get(path(cgroup, file))));
+    }
+
+    RecordingCgroupFs process(long pid, String cgroup, int oomScoreAdj) {
+        return this;
+    }
+
+    long fork(long parent) {
+        return 0;
+    }
+
+    String cgroupOf(long pid) {
+        return "";
+    }
+
+    boolean alive(long pid) {
+        return true;
+    }
+
+    void exit(long pid) {}
+
+    RecordingCgroupFs unreadable(String cgroup, String file) {
+        return this;
     }
 
     @Override
