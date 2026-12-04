@@ -2,10 +2,12 @@ package org.pragmatica.temper.v2.agent;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -68,5 +70,62 @@ class ServiceUnitTest {
     @Test
     void unit_restarts_becauseTheJobUnitsSurviveTheAgent() throws Exception {
         assertThat(unit()).contains("Restart=always");
+    }
+
+    /// The enforcer of the invariant "the agent never runs without its MemoryMax": an `ExecStartPre=` that asks systemd for the unit's
+    /// effective MemoryMax, which is evaluated before `ExecStart` (the JVM) and is `infinity` whenever the installer's drop-in is absent.
+    /// The check is EXECUTED here against a stand-in `systemctl` on PATH (systemd's `$$` and `%n` undone), not only grepped.
+    private static String enforcerCommand() throws Exception {
+        return unit().stream()
+                     .filter(line -> line.startsWith("ExecStartPre="))
+                     .filter(line -> line.contains("MemoryMax"))
+                     .map(line -> line.substring("ExecStartPre=".length()).replace("$$", "$").replace("%n", "temper-agent.service"))
+                     .findFirst()
+                     .orElse("exit 0");
+    }
+
+    private static int enforcerExit(Path dir, String stubBody) throws Exception {
+        var stub = dir.resolve("systemctl");
+        Files.writeString(stub, "#!/bin/sh\n" + stubBody + "\n");
+        Files.setPosixFilePermissions(stub, PosixFilePermissions.fromString("rwxr-xr-x"));
+        var builder = new ProcessBuilder("/bin/sh", "-c", enforcerCommand()).redirectErrorStream(true);
+        builder.environment().put("PATH", dir + ":/usr/bin:/bin");
+        var process = builder.start();
+        process.getInputStream().readAllBytes();
+        return process.waitFor();
+    }
+
+    @Test
+    void enforcer_refusesStart_whenMemoryMaxIsInfinity(@TempDir Path dir) throws Exception {
+        assertThat(enforcerExit(dir, "echo infinity")).isNotZero();
+    }
+
+    @Test
+    void enforcer_refusesStart_whenTheQueryPrintsNothing(@TempDir Path dir) throws Exception {
+        assertThat(enforcerExit(dir, "exit 0")).isNotZero();
+    }
+
+    @Test
+    void enforcer_refusesStart_whenTheQueryFails(@TempDir Path dir) throws Exception {
+        assertThat(enforcerExit(dir, "echo 268435456; exit 1")).isNotZero();
+    }
+
+    @Test
+    void enforcer_refusesStart_whenTheFigureIsNotBytes(@TempDir Path dir) throws Exception {
+        assertThat(enforcerExit(dir, "echo 256M")).isNotZero();
+    }
+
+    @Test
+    void enforcer_allowsStart_whenMemoryMaxIsAByteFigure(@TempDir Path dir) throws Exception {
+        assertThat(enforcerExit(dir, "echo 268435456")).isZero();
+    }
+
+    @Test
+    void enforcer_runsBeforeTheJvm_andAsksThisUnit() throws Exception {
+        var lines = unit();
+        var pre = lines.stream().filter(line -> line.startsWith("ExecStartPre=") && line.contains("MemoryMax")).findFirst().orElse("");
+
+        assertThat(pre).contains("systemctl --user show -p MemoryMax --value %n");
+        assertThat(lines.indexOf(pre)).isLessThan(lines.stream().filter(line -> line.startsWith("ExecStart=")).findFirst().map(lines::indexOf).orElse(-1));
     }
 }
