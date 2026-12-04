@@ -59,14 +59,27 @@ final class RowsLint {
 
     private static final Pattern ROW_ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9-]*");
     private static final Pattern HOLE = Pattern.compile("\\{([a-z0-9]+)(?::([^{}\\s]+))?}");
-    private static final Pattern TOKEN_PLACEHOLDER = Pattern.compile("[^{}]*<[TAD]>[^{}]*|\\{unit:[^{}]+}");
+    private static final Pattern PLACEHOLDER = Pattern.compile("<[TAD]>");
     private static final Pattern ANY_PLACEHOLDER = Pattern.compile("<[A-Z][A-Za-z0-9]*>");
     private static final String SHELL_CHARS = "*?[]$`;|&<>";
+    private static final String SUBSTITUTED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-";
 
-    /// STUB for the red-first commit: the exemption table the F1 fix fills.
+    /// F1: the characters, beyond `[A-Za-z0-9._/-]`, that a row's substituted tokens may carry, and why. ONE table, by row id: a row not
+    /// on it may carry nothing a substitution cannot produce. Every entry is pinned used (`RowsLintTest`: removing it turns exactly that row red).
     record Exemption(String chars, String reason) {}
 
-    static final Map<String, Exemption> EXEMPT = Map.of();
+    static final Map<String, Exemption> EXEMPT = Map.of("sys-own",
+                                                        new Exemption("@:",
+                                                                      "the fixture image reference `busybox@sha256:<D>` (host-gates.rows:15, `<D>` is the pinned fixture image digest): `@` and `:` are the reference's own separators"),
+                                                        "v2-party-restart",
+                                                        new Exemption("@",
+                                                                      "the systemd template instance `user@<T>.service` (design-v2-r13.md:74, :98: uid temper's user manager)"),
+                                                        "tunnel-stop",
+                                                        new Exemption("@",
+                                                                      "the systemd template instances `temper-tunnel@<host>.service` (design-v2-r13.md:352, :961-962)"),
+                                                        "s3a-rollback",
+                                                        new Exemption("@",
+                                                                      "the systemd template instances `temper-tunnel@<host>.service` (design-v2-r13.md:352, :961-962)"));
 
     /// STUBS for the red-first commit: the F5 joins and the F6 derivation the fix fills.
     static List<String> joins(String rowsText, String stepsText, String entryText) {
@@ -130,16 +143,16 @@ final class RowsLint {
     }
 
     // ---- host-gates.rows ----
-    static List<String> rows(String text, Map<String, Exemption> exempt) {
-        return rows(text);
+    static List<String> rows(String text) {
+        return rows(text, EXEMPT);
     }
 
-    static List<String> rows(String text) {
+    static List<String> rows(String text, Map<String, Exemption> exempt) {
         var errs = new ArrayList<String>();
         var seen = new LinkedHashSet<String>();
 
         for (var row : blocks(text, errs, ROW_KEYS, DERIVED)) {
-            row(row, seen, errs);
+            row(row, seen, exempt, errs);
         }
 
         errs.addAll(placeholders(text));
@@ -150,7 +163,7 @@ final class RowsLint {
         return errs;
     }
 
-    private static void row(Block row, Set<String> seen, List<String> errs) {
+    private static void row(Block row, Set<String> seen, Map<String, Exemption> exempt, List<String> errs) {
         var k = row.keys();
         var id = k.getOrDefault("id", "?");
 
@@ -177,7 +190,7 @@ final class RowsLint {
         }
 
         for (var act : row.acts()) {
-            act(id, act, errs);
+            act(id, act, exempt, errs);
         }
 
         var gate = row.acts().stream().anyMatch(a -> a.startsWith("gate "));
@@ -230,7 +243,7 @@ final class RowsLint {
         }
     }
 
-    private static void act(String id, String act, List<String> errs) {
+    private static void act(String id, String act, Map<String, Exemption> exempt, List<String> errs) {
         var space = act.indexOf(' ');
         var mode = space < 0
                    ? act
@@ -248,7 +261,7 @@ final class RowsLint {
 
         switch (mode) {
             case "gate" -> {
-                template(id, body, errs);
+                template(id, body, exempt, errs);
                 if (!tail.startsWith("target:")) {
                     errs.add(id + ": gate act without a target predicate");
                 }
@@ -262,7 +275,7 @@ final class RowsLint {
         }
     }
 
-    static void template(String id, String template, List<String> errs) {
+    static void template(String id, String template, Map<String, Exemption> exempt, List<String> errs) {
         var tokens = template.isBlank()
                      ? new String[0]
                      : template.split("\\s+");
@@ -282,27 +295,68 @@ final class RowsLint {
         }
 
         for (var token : tokens) {
-            token(id, token, errs);
+            token(id, token, exempt, errs);
         }
     }
 
-    private static void token(String id, String token, List<String> errs) {
-        if (token.contains("{") || token.contains("}")) {
-            var m = HOLE.matcher(token);
+    private static void token(String id, String token, Map<String, Exemption> exempt, List<String> errs) {
+        var hole = HOLE.matcher(token);
+        var holds = false;
+        var residue = token;
 
-            if (!m.matches()) {
+        if (token.contains("{") || token.contains("}")) {
+            holds = hole.matches();
+            residue = "";
+
+            if (!holds) {
                 errs.add(id + ": malformed hole token '" + token + "'");
-            } else if (m.group(1).equals("unit")) {
-                if (m.group(2) == null) {
-                    errs.add(id + ": unit hole without names");
-                }
-            } else if (!HOLE_TYPES.contains(m.group(1))) {
-                errs.add(id + ": unknown hole type '" + m.group(1) + "'");
+            } else if (hole.group(1).equals("unit")) {
+                residue = unitNames(id, hole.group(2), errs);
+            } else if (!HOLE_TYPES.contains(hole.group(1))) {
+                errs.add(id + ": unknown hole type '" + hole.group(1) + "'");
+            } else if (hole.group(2) != null) {
+                residue = hole.group(2);
             }
+        } else if (PLACEHOLDER.matcher(token).find()) {
+            holds = true;
+            residue = PLACEHOLDER.matcher(token).replaceAll("");
         }
 
-        if (token.chars().anyMatch(c -> SHELL_CHARS.indexOf(c) >= 0) && !TOKEN_PLACEHOLDER.matcher(token).matches()) {
+        charset(id, token, residue, holds, exempt.get(id), errs);
+    }
+
+    /// What is left of a unit hole once its `<T>`/`<A>`/`<D>` and the `|` between names are taken out: a name is never empty, and the
+    /// characters of the names are what [#charset] judges.
+    private static String unitNames(String id, String names, List<String> errs) {
+        if (names == null) {
+            errs.add(id + ": unit hole without names");
+
+            return "";
+        }
+
+        if (Arrays.stream(names.split("\\|", -1)).anyMatch(String::isEmpty)) {
+            errs.add(id + ": unit hole with an empty name");
+        }
+
+        return PLACEHOLDER.matcher(names.replace("|", "")).replaceAll("");
+    }
+
+    /// A token that holds a hole or a placeholder admits only the characters a substitution can produce (`SUBSTITUTED`) plus the row's
+    /// exemption; any other token only refuses the glob and shell characters.
+    private static void charset(String id, String token, String residue, boolean holds, Exemption exemption, List<String> errs) {
+        var extra = exemption == null
+                    ? ""
+                    : exemption.chars();
+        var bad = residue.chars()
+                         .filter(c -> holds
+                                      ? SUBSTITUTED.indexOf(c) < 0 && extra.indexOf(c) < 0
+                                      : SHELL_CHARS.indexOf(c) >= 0)
+                         .toArray();
+
+        if (Arrays.stream(bad).anyMatch(c -> SHELL_CHARS.indexOf(c) >= 0)) {
             errs.add(id + ": token '" + token + "' carries a pattern or shell character");
+        } else if (bad.length > 0) {
+            errs.add(id + ": token '" + token + "' carries a character a substitution cannot produce");
         }
     }
 
