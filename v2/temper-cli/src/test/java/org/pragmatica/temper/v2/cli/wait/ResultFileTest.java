@@ -57,4 +57,14 @@ class ResultFileTest {
         assertThat(org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> Files.writeString(blocked, "x"))).isEqualTo(blocked);
         assertThat(ResultFile.write(blocked.resolve("result.json"), sample()).isFailure()).isTrue();
     }
+
+    @Test
+    void aBlockedTemp_leavesThePreviousResultWhole_becauseTheWriteGoesThroughTheTemp() throws Exception {
+        var target = dir.resolve("result.json");
+
+        Files.writeString(target, "previous");
+        Files.createDirectory(dir.resolve("result.json.tmp"));
+        assertThat(ResultFile.write(target, sample()).isFailure()).isTrue();
+        assertThat(Files.readString(target)).isEqualTo("previous");
+    }
 }
