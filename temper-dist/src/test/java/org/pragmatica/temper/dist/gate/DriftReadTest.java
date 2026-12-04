@@ -691,7 +691,8 @@ class DriftReadTest {
         box.chmod("000", "usr/local/lib/broken");
         var out = box.compare();
 
-        assertThat(out.out()).contains("note: find as the uid refused 1 path(s)").doesNotContain("usr/local/lib/broken\n");
+        // two paths: the fixture's own home/aether and the broken directory, each seen by the find of "/" and of "/usr/local" and counted once
+        assertThat(out.out()).contains("note: find as the uid refused 2 path(s)").doesNotContain("usr/local/lib/broken\n");
         assertThat(out.out().lines().filter(l -> l.startsWith("  note:")).toList()).noneMatch(l -> l.contains("usr/local/lib/broken"));
     }
 
