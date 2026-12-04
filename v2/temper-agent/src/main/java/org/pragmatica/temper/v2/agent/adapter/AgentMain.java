@@ -12,6 +12,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.TerminalOperation;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.book.UnitStop;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.entry.Unwired;
@@ -39,6 +40,11 @@ public sealed interface AgentMain {
     }
 
     static Result<PollLoop> assemble(Map<String, String> env) {
+        return assemble(env, HostAdapters.processRunner());
+    }
+
+    /// STUB (red): the unit stop is not wired yet.
+    static Result<PollLoop> assemble(Map<String, String> env, UnitStop stop) {
         return assemble(env, HostAdapters.processRunner());
     }
 

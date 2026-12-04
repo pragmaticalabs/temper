@@ -5,6 +5,7 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,7 +29,7 @@ class AgentMainProductionWiringTest {
         assertThat(polled.isSuccess()).as("the poll").isTrue();
         assertThat(host.has(ID, BookPaths.ACCEPT)).as("the revoked job's accept.json").isFalse();
         assertThat(host.has(OTHER, BookPaths.ACCEPT)).as("the other job's accept.json").isTrue();
-        assertThat(host.runner.stopped()).as("an accepted job has no unit to stop").isEmpty();
+        assertThat(host.stop.stopped).as("an accepted job has no unit to stop").isEmpty();
     }
 
     @Test
@@ -40,15 +41,14 @@ class AgentMainProductionWiringTest {
         var polled = host.loopReplying(retired()).pollOnce();
 
         assertThat(polled.isSuccess()).as("the poll").isTrue();
-        assertThat(host.runner.stopped()).as("the units stopped").hasSize(1).allSatisfy(call -> assertThat(call).contains("temper-job-" + ID.value()));
+        assertThat(host.stop.stopped).as("the units stopped").containsExactly(ID);
     }
 
     @Test
     void aUnitThatWillNotStop_failsTheRetirement(@TempDir Path dir) throws IOException {
         var host = new ProductionWiringFixture(dir);
         host.running(ID);
-        host.runner.exit = 1;
-        host.runner.output = "Failed to stop temper-job-t1.service: Access denied";
+        host.stop.answer = Causes.cause("Failed to stop temper-job-t1.service: Access denied").result();
 
         assertThat(host.loopReplying(retired()).pollOnce().isFailure()).as("the poll, so the 410 comes again").isTrue();
     }
