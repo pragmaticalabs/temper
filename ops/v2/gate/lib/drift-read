@@ -298,10 +298,16 @@ def read_d2(ctx):
     return o
 
 
+def find_complaints(stderr):
+    """The stderr lines that are not find's own refusals of a directory the uid may not enter (find names itself by argv[0])."""
+    own = ("find: ", tool("find") + ": ")
+    return [x for x in stderr.splitlines() if x.strip() and not x.startswith(own)]
+
+
 def find_as(subject, path, *test):
     """`find <path> <test>` as the uid; stderr lines of find itself (unreadable directories) are the uid's own refusals."""
     r = run(subject.drop(tool("find"), p(path), *test))
-    bad = [x for x in r.stderr.splitlines() if x.strip() and not x.startswith("find: ")]
+    bad = find_complaints(r.stderr)
     if r.returncode > 1 or bad:
         raise Unread("find %s as the uid: %s" % (path, (bad or [r.stderr])[0][:80]))
     return [unp(x) for x in r.stdout.splitlines() if x]
@@ -369,7 +375,7 @@ def read_d5(ctx):
     skipped = {mp for mp, _ in ctx["skipped"]}
     for mp, _ in ctx["walked"]:
         r = run([tool("find"), p(mp), "-xdev", "-perm", "/6000", "-type", "f"])
-        bad = [x for x in r.stderr.splitlines() if x.strip() and not x.startswith("find: ")]
+        bad = find_complaints(r.stderr)
         if r.returncode > 1 or bad:
             raise Unread("find %s: %s" % (mp, (bad or [r.stderr])[0][:80]))
         paths = {unp(x): "-" for x in r.stdout.splitlines() if x}

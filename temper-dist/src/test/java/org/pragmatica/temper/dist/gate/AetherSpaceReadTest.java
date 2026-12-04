@@ -90,7 +90,7 @@ class AetherSpaceReadTest {
 
     @Test
     void aMissingFile_printsAbsent_aMissingHomeToo() throws Exception {
-        Files.delete(toml);
+        Files.deleteIfExists(toml);
         assertThat(run().out()).isEqualTo("absent\n");
         Files.delete(toml.getParent());
         Files.delete(toml.getParent().getParent());
@@ -119,7 +119,7 @@ class AetherSpaceReadTest {
 
     @Test
     void anAbsentFile_isWrittenToTheRootOwnedCopyToo() throws Exception {
-        Files.delete(toml);
+        Files.deleteIfExists(toml);
         run();
         assertThat(Files.readAllLines(root.resolve("run/temper/controller-hosts")).subList(0, 2)).containsExactly("absent",
                                                                                                                   "md5 -");
@@ -144,7 +144,7 @@ class AetherSpaceReadTest {
 
     @Test
     void aSymlinkedFile_isRefused() throws Exception {
-        Files.delete(toml);
+        Files.deleteIfExists(toml);
         Files.createSymbolicLink(toml, root.resolve("etc/shadow"));
         assertRefused(run());
     }
@@ -153,7 +153,7 @@ class AetherSpaceReadTest {
     void aSymlinkedDirectoryInAethersSpace_redirectsNothing() throws Exception {
         Files.createDirectories(root.resolve("elsewhere"));
         Files.writeString(root.resolve("elsewhere/controller.toml"), TOML);
-        Files.delete(toml);
+        Files.deleteIfExists(toml);
         Files.delete(toml.getParent());
         Files.createSymbolicLink(toml.getParent(), root.resolve("elsewhere"));
         assertRefused(run());

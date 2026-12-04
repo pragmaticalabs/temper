@@ -121,11 +121,14 @@ def read(root):
     fd = open_chain(root, SOURCE)
     if fd is None:
         return ["absent"], "-"
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
+    try:
+        st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != owner_of(root, "aether") or st.st_size > LIMIT:
             raise Refused("controller.toml is not a regular file of aether's of at most 1 MiB")
-        data = f.read(LIMIT + 1)
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            data = f.read(LIMIT + 1)
+    finally:
+        os.close(fd)
     if len(data) > LIMIT:
         raise Refused("controller.toml is over 1 MiB")
     return ["%s %s" % b for b in blocks(data.decode("utf-8", "replace"))], hashlib.md5(data).hexdigest()
@@ -141,7 +144,7 @@ def main(argv):
         root = root.rstrip("/")
     lines, digest = read(root or "")
     publish(root or "", lines, digest)
-    sys.stdout.write("\n".join(lines) + "\n")
+    sys.stdout.write("".join(x + "\n" for x in lines))
     return 0
 
 
