@@ -405,6 +405,251 @@ final class ProvisionScenarios {
         assertThat(f.traceText().lines().filter(l -> l.equals("seed-host apply")).count()).as("<<seed-host was not called again>>").isEqualTo(1);
     }
 
+    static void refusedUntouched(ProvisionFixture f, Path script, String label) throws Exception {
+        var before = f.snapshot();
+        var traceBefore = f.traceText();
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<%s rc>> %s", label, r.out()).isEqualTo(3);
+        assertThat(f.snapshot()).as("<<%s root unchanged>>", label).isEqualTo(before);
+        assertThat(f.traceText()).as("<<%s no tool called>>", label).isEqualTo(traceBefore);
+    }
+
+    record Range(String owner, long start, long count) {
+        boolean overlaps(Range o) {
+            return start < o.start + o.count && o.start < start + count;
+        }
+    }
+
+    static List<Range> ranges(Path file) throws IOException {
+        var found = new ArrayList<Range>();
+
+        if (Files.exists(file)) {
+            for (var line : Files.readAllLines(file)) {
+                var f = line.split(":");
+
+                found.add(new Range(f[0], Long.parseLong(f[1]), Long.parseLong(f[2])));
+            }
+        }
+
+        return found;
+    }
+
+    static void appendAndCommit(ProvisionFixture f, String relative, String line) throws Exception {
+        var p = f.src.resolve(relative);
+
+        Files.writeString(p, Files.readString(p) + line);
+        f.srcGit("add", ".");
+        f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "open conflict");
+    }
+
+    static void sliceIsSeedHostsAlone(Path script, Path work) throws Exception {
+        var f = fresh(work);
+
+        f.flag("seed.faithful");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<RUN-CRASH S3 rc>> %s", r.out()).isZero();
+        assertThat(f.traceText()).as("<<S3 the provisioner wrote temper.slice before seed-host>>").contains("seed-host sees temper.slice absent");
+
+        var slice = Files.readString(f.root.resolve("etc/systemd/system/temper.slice"));
+
+        assertThat(slice).as("<<S3 the slice at the end is seed-host's>>").contains("MemoryMax=seed").contains("Delegate=yes");
+    }
+
+    static void foreignSliceIsNeverOverwritten(Path script, Path work) throws Exception {
+        var f = fresh(work);
+        var foreign = "[Unit]\nDescription=somebody else's slice\n\n[Slice]\nMemoryMax=1G\n";
+
+        f.plant("etc/systemd/system/temper.slice", foreign);
+
+        var before = f.snapshot();
+        var r = f.live(script);
+
+        if (r.rc() == 3) {
+            assertThat(f.snapshot()).as("<<S3 foreign slice, refused: root unchanged>>").isEqualTo(before);
+
+            return;
+        }
+
+        assertThat(r.rc()).as("<<S3 foreign slice rc>> %s", r.out()).isZero();
+        assertThat(f.traceText()).as("<<S3 the provisioner overwrote a foreign temper.slice>>").contains("seed-host sees temper.slice " + md5(foreign));
+    }
+
+    static void rangeNeverOverlaps(String holder, Path script, Path work) throws Exception {
+        var f = fresh(work);
+
+        for (var file : holder.equals("both") ? List.of("etc/subuid", "etc/subgid") : List.of(holder)) {
+            f.plant(file, "foo:100000:65536\n");
+        }
+
+        var before = f.snapshot();
+        var r = f.live(script);
+
+        if (r.rc() == 3) {
+            assertThat(f.snapshot()).as("<<item1 %s refused: root unchanged>>", holder).isEqualTo(before);
+
+            return;
+        }
+
+        assertThat(r.rc()).as("<<item1 %s is a REFUSE or a free range>> %s", holder, r.out()).isZero();
+
+        for (var file : List.of("etc/subuid", "etc/subgid")) {
+            var all = ranges(f.root.resolve(file));
+            var mine = all.stream().filter(x -> x.owner().equals("temper")).toList();
+            var others = all.stream().filter(x -> !x.owner().equals("temper")).toList();
+
+            assertThat(mine).as("<<item1 temper has a range in %s>>", file).isNotEmpty();
+            assertThat(mine).as("<<item1 temper's range in %s overlaps another user's>>", file).noneMatch(m -> others.stream().anyMatch(m::overlaps));
+        }
+    }
+
+    static void staleRangeRefused(Path script, Path work) throws Exception {
+        var f = fresh(work);
+
+        f.plant("etc/subuid", "temper:100000:65536\n");
+        f.plant("etc/subgid", "temper:100000:65536\n");
+        refusedUntouched(f, script, "item1 stale temper range");
+    }
+
+    static void rerunAfterSeedHostSkips(Path script, Path work) throws Exception {
+        var f = fresh(work);
+
+        f.flag("seed.faithful");
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH item2 first run>>").isZero();
+
+        var before = f.snapshot();
+        var traceBefore = f.traceText();
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<item2 rerun rc>> %s", r.out()).isZero();
+        assertThat(actOrder(r.out())).as("<<item2 rerun acts nothing>> %s", r.out()).isEmpty();
+        assertThat(f.snapshot()).as("<<item2 rerun root unchanged>>").isEqualTo(before);
+        assertThat(f.traceText()).as("<<item2 rerun no tool called>>").isEqualTo(traceBefore);
+    }
+
+    static void failedSeedHostResumes(Path script, Path work) throws Exception {
+        var f = fresh(work);
+
+        f.flag("seed.faithful");
+        f.flag("seed.fail");
+
+        var first = f.live(script);
+
+        assertThat(first.rc()).as("<<item2 failed seed-host rc>> %s", first.out()).isEqualTo(4);
+        f.unflag("seed.fail");
+
+        var second = f.live(script);
+
+        assertThat(second.rc()).as("<<item2 resume rc>> %s", second.out()).isZero();
+        assertThat(f.traceText().lines().filter(l -> l.equals("seed-host apply")).count()).as("<<item2 seed-host called again>>").isEqualTo(2);
+    }
+
+    static void noopSeedHostIsNotDone(Path script, Path work) throws Exception {
+        var f = fresh(work);
+
+        f.flag("seed.noop");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<item2 seed-host noop rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<item2 DONE not printed>>").doesNotContain("DONE tip");
+    }
+
+    static void openConflictRefused(String input, Path script, Path work) throws Exception {
+        var f = fresh(work);
+        var rows = "ops/v2/gate/rows/host-gates.rows";
+        var map = "ops/v2/gate/rows/hosts.map";
+
+        switch (input) {
+            case "rows: pre row carries <A>" -> appendAndCommit(f, rows, "pre: test -d /home/<A> | target: uid <T>\n");
+            case "rows: own row carries <A>" -> appendAndCommit(f, rows, "own: <A> | target: uid <T>\n");
+            case "rows: indented act carries <A>" -> appendAndCommit(f, rows, "  act: gate /usr/bin/chown <A> /x | target: uid <T>\n");
+            case "rows: act row names aether" -> appendAndCommit(f, rows, "act: gate /usr/bin/true | target: uid aether\n");
+            case "rows: red row names aether" -> appendAndCommit(f, rows, "red: TemperGateTest arm: no uid-`aether` process runs on a closed host\n");
+            case "rows: action row names aether" -> appendAndCommit(f, rows, "action: `seed-host apply` for uid aether\n");
+            case "rows: breaks row names AETHER" -> appendAndCommit(f, rows, "breaks: group AETHER\n");
+            case "hosts.map: names aether" -> appendAndCommit(f, map, "cloudbb-9 cloudbb-9 aether\n");
+            case "hosts.map: names AETHER" -> appendAndCommit(f, map, "cloudbb-9 cloudbb-9 AETHER\n");
+            default -> throw new IllegalArgumentException(input);
+        }
+
+        refusedUntouched(f, script, "item3 " + input);
+    }
+
+    static void lookalikeTemperRefused(Path script, Path work) throws Exception {
+        var f = fresh(work);
+
+        f.appendPasswd("temper:x:1005:1005:temper (provisioned):/home/temper:/bin/bash");
+        f.appendShadow("temper:!:19000:0:99999:7:::");
+        refusedUntouched(f, script, "item4 lookalike temper");
+    }
+
+    static void replacedUidRefused(String name, Path script, Path work) throws Exception {
+        var f = fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH item4 first run>>").isZero();
+
+        var passwd = f.root.resolve("etc/passwd");
+        var lines = new ArrayList<String>();
+
+        for (var line : Files.readAllLines(passwd)) {
+            var fields = line.split(":", -1);
+
+            if (fields[0].equals(name)) {
+                fields[2] = "4242";
+                fields[3] = "4242";
+            }
+
+            lines.add(String.join(":", fields));
+        }
+
+        Files.write(passwd, lines);
+
+        if (name.equals("temper")) {
+            // everything the uid fed into (rows, ledger md5) is made consistent with the NEW uid, so the only thing left that can refuse is the identity
+            var rows = f.root.resolve("etc/temper/host-gates.rows");
+            var newRows = Files.readString(rows).replace("1001", "4242");
+            var ledger = f.root.resolve("etc/temper/ledger");
+            var ledgerLines = new ArrayList<>(Files.readAllLines(ledger));
+            var fields = ledgerLines.get(0).split(" ");
+
+            fields[2] = md5(newRows);
+            ledgerLines.set(0, String.join(" ", fields));
+            Files.writeString(rows, newRows);
+            Files.write(ledger, ledgerLines);
+        }
+
+        refusedUntouched(f, script, "item4 replaced " + name);
+    }
+
+    static void sudoTargetIsThePlanPath(Path script, Path work) throws Exception {
+        var f = fresh(work);
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<RUN-CRASH item5 rc>> %s", r.out()).isZero();
+        assertThat(Files.readString(f.root.resolve("etc/sudoers.d/temper-gate"))).as("<<item5 sudoers line>>")
+                                                                                  .isEqualTo("temper ALL=(root) NOPASSWD: /usr/local/lib/temper-gate/temper-gate\n");
+        assertThat(Files.readString(f.root.resolve("usr/local/lib/temper-gate/temper-gate"))).as("<<item5 the broker is at the sudo target>>")
+                                                                                             .isEqualTo(f.srcGit("show", "HEAD:ops/v2/gate/temper-gate").out());
+        assertThat(Files.isExecutable(f.root.resolve("usr/local/lib/temper-gate/temper-gate"))).as("<<item5 the broker is executable>>").isTrue();
+    }
+
+    static void otherAppenderIsNotSeedHostDone(Path script, Path work) throws Exception {
+        var f = fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH item10 setup>>").isZero();
+
+        var ledger = f.root.resolve("etc/temper/ledger");
+
+        Files.writeString(ledger, Files.readString(ledger).lines().findFirst().orElseThrow() + "\n2026-02-02T00:00:00Z backup-job ran\n");
+
+        var r = f.live(script);
+
+        assertThat(r.out()).as("<<item10 another appender's line is not seed-host done>>").containsPattern("plan seed-host\\s+DO");
+    }
+
     static String md5(String s) {
         try {
             var d = java.security.MessageDigest.getInstance("MD5").digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8));

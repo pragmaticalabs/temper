@@ -85,7 +85,7 @@ class ProvisionMutantTest {
         assertThat(labels).as("[%s] the assertion that fired", label).isNotEmpty().noneMatch(l -> l.startsWith("RUN-CRASH")).contains(fired);
     }
 
-    private static final java.util.regex.Pattern LABEL = java.util.regex.Pattern.compile("<<([^>]+)>>");
+    private static final java.util.regex.Pattern LABEL = java.util.regex.Pattern.compile("<<(.+?)>>");
 
     @ParameterizedTest
     @MethodSource("pairs")
@@ -98,7 +98,7 @@ class ProvisionMutantTest {
     static Stream<Object[]> edits() {
         var rows = new ArrayList<Object[]>(List.of(
                 edit("the v1 login check removed", "    if passwd(ctx, V1_LOGIN) is not None:", "    if False:", ProvisionScenarios::aetherRefused, "aetherRefused r rc"),
-                edit("the foreign uid temper check removed", "    if passwd(ctx, TEMPER) is not None and not is_ours(ctx, TEMPER, TEMPER_GECOS):", "    if False:",
+                edit("the foreign uid check removed", "        if passwd(ctx, name) is not None and not is_ours(ctx, name):", "        if False:",
                      ProvisionScenarios::foreignTemperRefused, "foreignTemperRefused r rc"),
                 edit("the seed-host presence check removed", "    if not (os.path.isfile(sd) and not os.path.islink(sd) and os.access(sd, os.X_OK)):", "    if False:",
                      ProvisionScenarios::seedHostAbsentRefused, "seedHostAbsentRefused r rc"),
@@ -121,22 +121,52 @@ class ProvisionMutantTest {
                 // L2 F2: what the package set, the subuid range and the subgid flag are
                 edit("the package set shrinks to uidmap", "PACKAGES = (\"uidmap\", \"slirp4netns\", \"passt\")", "PACKAGES = (\"uidmap\",)",
                      ProvisionScenarios::packagesAndSubidRange, "packages exact set"),
-                edit("the subgid flag is dropped", "\"--add-subuids\", SUBID_RANGE, \"--add-subgids\", SUBID_RANGE, TEMPER)", "\"--add-subuids\", SUBID_RANGE, TEMPER)",
+                edit("the subgid flag is dropped", "\"--add-subuids\", block, \"--add-subgids\", block, TEMPER)", "\"--add-subuids\", block, TEMPER)",
                      ProvisionScenarios::packagesAndSubidRange, "subuid and subgid range flags"),
-                edit("the subuid range moves", "SUBID_RANGE = \"100000-165535\"", "SUBID_RANGE = \"200000-265535\"", ProvisionScenarios::packagesAndSubidRange,
+                edit("the subuid range moves", "SUBID_START, SUBID_COUNT = 100000, 65536", "SUBID_START, SUBID_COUNT = 200000, 65536", ProvisionScenarios::packagesAndSubidRange,
                      "subuid and subgid range flags"),
                 // L2 F6: the seed-host skip rule, with a check that does not go through the fake
-                edit("seed-host is skipped on line 1 alone", "    if len(lines) > 1:", "    if len(lines) > 0:", ProvisionScenarios::seedHostRunsWhenTheLedgerHasOnlyLineOne,
-                     "seed-host runs on line 1 alone"),
-                edit("seed-host is never skipped", "    if len(lines) > 1:", "    if len(lines) > 99:", ProvisionScenarios::seedHostIsSkippedOnASeedHostLine,
-                     "seed-host is skipped on a seed-host line"),
+                edit("seed-host is skipped on line 1 alone", "    return any(l.split()[1:2] == [\"seed-host\"] for l in lines[1:])", "    return len(lines) > 0",
+                     ProvisionScenarios::seedHostRunsWhenTheLedgerHasOnlyLineOne, "seed-host runs on line 1 alone"),
+                edit("seed-host is never skipped", "    return any(l.split()[1:2] == [\"seed-host\"] for l in lines[1:])", "    return False",
+                     ProvisionScenarios::seedHostIsSkippedOnASeedHostLine, "seed-host is skipped on a seed-host line"),
+                edit("any ledger line past line 1 is seed-host done", "    return any(l.split()[1:2] == [\"seed-host\"] for l in lines[1:])", "    return len(lines) > 1",
+                     ProvisionScenarios::otherAppenderIsNotSeedHostDone, "item10 another appender's line is not seed-host done"),
+                edit("a seed-host that leaves no line is done", "    if not seed_done(ctx):\n        raise Failed(", "    if False:\n        raise Failed(",
+                     ProvisionScenarios::noopSeedHostIsNotDone, "item2 seed-host noop rc"),
+                edit("the rows seed-host rewrote are foreign", "    return re.fullmatch(rb\"\\S+\".join(parts), have, re.S) is not None", "    return have == want",
+                     ProvisionScenarios::rerunAfterSeedHostSkips, "item2 rerun rc"),
+                // B5 r1 S3: temper.slice has one writer
+                edit("the provisioner writes temper.slice again", "    return [(ctx.p(\"/etc/systemd/system/user-%s.slice.d/90-temper.conf\" % ctx.uid_t), drop)]",
+                     "    return [(ctx.p(\"/etc/systemd/system/user-%s.slice.d/90-temper.conf\" % ctx.uid_t), drop),\n            (ctx.p(\"/etc/systemd/system/temper.slice\"), b\"[Slice]\\nMemoryMax=1\\n\")]",
+                     ProvisionScenarios::sliceIsSeedHostsAlone, "S3 the provisioner wrote temper.slice before seed-host"),
+                // B5 r1 items 1, 3, 4, 5, F8
+                edit("a subid range overlap is not looked for", "        if lo < start + SUBID_COUNT and start < hi:", "        if False:",
+                     (script, dir) -> ProvisionScenarios.rangeNeverOverlaps("both", script, dir), "item1 temper's range in etc/subuid overlaps another user's"),
+                edit("a stale temper range is accepted", "    if passwd(ctx, TEMPER) is None and any(l.startswith(TEMPER + \":\") for f in", "    if False and any(l.startswith(TEMPER + \":\") for f in",
+                     ProvisionScenarios::staleRangeRefused, "item1 stale temper range rc"),
+                edit("a uid is ours without a provisioner record", "    return e is not None and recorded(ctx, name) == e[2] and locked(ctx, name)", "    return e is not None and locked(ctx, name)",
+                     ProvisionScenarios::lookalikeTemperRefused, "item4 lookalike temper rc"),
+                edit("a record for another uid is ours", "    return e is not None and recorded(ctx, name) == e[2] and locked(ctx, name)",
+                     "    return e is not None and recorded(ctx, name) is not None and locked(ctx, name)",
+                     (script, dir) -> ProvisionScenarios.replacedUidRefused("tpc", script, dir), "item4 replaced tpc rc"),
+                edit("the record of a created uid is not written", "        record_created(ctx, TEMPER)\n", "        pass\n", ProvisionScenarios::secondRunSkips, "secondRunSkips rerun rc"),
+                edit("the sudo target moves back to sbin", "GATE_BROKER = GATE_LIB + \"/temper-gate\"", "GATE_BROKER = \"/usr/local/sbin/temper-gate\"",
+                     ProvisionScenarios::sudoTargetIsThePlanPath, "item5 sudoers line"),
+                edit("an open <A> conflict is not looked for", "(\"<A>\" in line or V1_LOGIN in line.lower())", "(V1_LOGIN in line.lower())",
+                     (script, dir) -> ProvisionScenarios.openConflictRefused("rows: own row carries <A>", script, dir), "item3 rows: own row carries <A> rc"),
+                edit("an open aether conflict is not looked for", "(\"<A>\" in line or V1_LOGIN in line.lower())", "(\"<A>\" in line)",
+                     (script, dir) -> ProvisionScenarios.openConflictRefused("rows: breaks row names AETHER", script, dir), "item3 rows: breaks row names AETHER rc"),
+                edit("the dpkg-query format is read as -f=", "\"--show\", \"-f\", \"${db:Status-Abbrev}\\\\n\"", "\"--show\", \"-f=${db:Status-Abbrev}\\\\n\"",
+                     ProvisionScenarios::secondRunSkips, "secondRunSkips acts nothing"),
                 // L2 F3: every foreign-state guard turned into a DO survives only if no input reaches it
                 foreign("a file that differs is installed over", "    return \"REFUSE\", \"%s exists and differs (bytes or mode %o)\" % (path, mode_of(path))",
                      "    return \"DO\", path", "cron.allow other content"),
+                foreign("a drop-in for a uid that does not exist yet is ours", "        if stray:  # no uid temper yet", "        if False:  # no uid temper yet", "foreign user slice drop-in"),
                 foreign("a symlink is followed", "        return \"REFUSE\", \"%s is a symlink\" % path", "        return \"SKIP\", path",
                         "symlinked authorized_keys"),
-                foreign("the uid tpc check removed", "    if passwd(ctx, TPC) is not None and not is_ours(ctx, TPC, TPC_GECOS):", "    if False:", "uid tpc not ours"),
-                foreign("a temper that is not locked is ours", "    return e is not None and e[4] == gecos and locked(ctx, name)", "    return e is not None and e[4] == gecos",
+                foreign("the uid tpc check removed", "    for name in (TEMPER, TPC):", "    for name in (TEMPER,):", "uid tpc not ours"),
+                foreign("a temper that is not locked is ours", "    return e is not None and recorded(ctx, name) == e[2] and locked(ctx, name)", "    return e is not None and recorded(ctx, name) == e[2]",
                         "unlocked recorded temper"),
                 foreign("a foreign ledger line 1 is accepted", "        return \"REFUSE\", \"ledger line 1 is not this provisioner's\", \"\"",
                         "        return \"SKIP\", \"ledger line 1\", \"\"", "foreign ledger line 1")));
