@@ -19,6 +19,7 @@ ROLLBACK_LINE="$HERE/temper-rollback --live ${TIP:-<tip>}"
 need_root
 load_account
 
+[ $CENSUS = 1 ] || [ ! -e "$REC" ] || refuse "a record already exists ($REC): v1-stop ran before. Run the rollback, or archive the record on purpose; recording again would overwrite the true prior state" # guard:record-exists
 # --- the list: "<system|user|container|crontab> <name-or-glob>" ---
 LIST_SYS=() LIST_USER=() LIST_CT=() LIST_CRON=0
 if [ $CENSUS = 0 ]; then
@@ -100,7 +101,6 @@ if [ ${#BADLIST[@]} -gt 0 ]; then
     printf '  %s\n' "${BADLIST[@]}"; } >&2
   exit 1
 fi
-[ ! -e "$REC" ] || refuse "a record already exists ($REC): v1-stop ran before. Run the rollback, or archive the record on purpose; recording again would overwrite the true prior state" # guard:record-exists
 CT_SET=(); for c in ${LIST_CT[@]+"${LIST_CT[@]}"}; do if cstate "$c" >/dev/null; then CT_SET+=("$c"); else echo "note: container $c is not on this host (nothing to stop)" >&2; fi; done
 NOLOGIN=; for p in /usr/sbin/nologin /sbin/nologin; do [ -x "$R$p" ] && { NOLOGIN=$p; break; }; done
 [ -n "$NOLOGIN" ] || refuse "no nologin shell found (/usr/sbin/nologin, /sbin/nologin)"

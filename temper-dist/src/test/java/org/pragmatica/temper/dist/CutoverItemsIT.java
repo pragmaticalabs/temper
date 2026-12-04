@@ -263,6 +263,46 @@ class CutoverItemsIT {
         assertThat(failures).isEmpty();
     }
 
+    // ---- S1: the account expiry step 2 sets is the one thing the rollback must give back exactly ------------------------------------------
+
+    /// v1-stop expires the account (the PAM account stack is what a locked account does not reach); the rollback restores the prior expiry:
+    /// none, a future date, and a date already past all come back as they were (etc/shadow field 8), and aether can log in again.
+    @Test
+    void s1_theRollbackRestoresTheAccountsPriorExpiry(@TempDir Path dir) throws Exception {
+        var failures = new ArrayList<String>();
+        var n = 0;
+        for (var prior : List.of("", "40000", "100")) {
+            var h = host(dir, "x" + n++);
+            var shadow = h.get("etc/shadow").replace("aether:$6$salt$hash:20000:0:99999:7:::", "aether:$6$salt$hash:20000:0:99999:7:" + prior + "::");
+            h.put("etc/shadow", shadow);
+            var stop = h.script("v1-stop", "--live", CutoverIT.TIP);
+            if (stop.rc() != 0) { failures.add("expiry '" + prior + "': v1-stop rc " + stop.rc() + " " + CutoverReadsIT.tail(stop)); continue; }
+            if (!h.shadow(8).equals("1")) { failures.add("expiry '" + prior + "': step 2 left field 8 = '" + h.shadow(8) + "' (wanted 1: expired)"); }
+            if (!h.get(RECORD).contains("expire " + (prior.isEmpty() ? "never" : prior))) { failures.add("expiry '" + prior + "': the record does not hold it"); }
+            var back = h.script("temper-rollback", "--live", CutoverIT.TIP);
+            if (back.rc() != 0) { failures.add("expiry '" + prior + "': rollback rc " + back.rc() + " " + CutoverReadsIT.tail(back)); }
+            if (!h.shadow(8).equals(prior)) { failures.add("expiry '" + prior + "': after the rollback field 8 = '" + h.shadow(8) + "'"); }
+        }
+        assertThat(failures).isEmpty();
+    }
+
+    @Test
+    void s1_withoutTheExpiryRestoreTheRollbackLeavesAetherExpired_guardWithItsOwnMutant(@TempDir Path dir) throws Exception {
+        var h = host(dir, "m0");
+        h.script("v1-stop", "--live", CutoverIT.TIP);
+        h.script("temper-rollback", "--live", CutoverIT.TIP);
+        assertThat(h.shadow(8)).as("original").isEmpty();
+        var mutated = CutoverIT.withMutant("temper-rollback", mutate("temper-rollback", "# act:r4c-restore-expiry\\s*$", null), () -> {
+            try {
+                var m = sneak(dir, "m1");
+                var stop = m.script("v1-stop", "--live", CutoverIT.TIP);
+                var back = m.script("temper-rollback", "--live", CutoverIT.TIP);
+                return List.of(m.shadow(8) + "|" + back.rc());
+            } catch (Exception e) { throw new IllegalStateException(e); }
+        });
+        assertThat(mutated.get(0)).as("mutant: no expiry restore: field 8 stays 1 and the rollback's own check is RED (rc 2)").isEqualTo("1|2");
+    }
+
     // ---- item 7: assertions that can go red -----------------------------------------------------------------------------------------
 
     /// What step 2 and the rollback must never do: write under ~aether, remove a container (temper-pg above all).

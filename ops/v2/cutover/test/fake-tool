@@ -134,7 +134,7 @@ systemctl)
             stop) setv "$u" active inactive;;
             start) setv "$u" active active;;
             disable)
-              if [ $rt = 1 ]; then setv "$u" rtlink no; [ "$e" != enabled-runtime ] || setv "$u" enabled disabled
+              if [ $rt = 1 ]; then [ "$(getv "$u" rtlink)" != yes ] || setv "$u" rtlink no; [ "$e" != enabled-runtime ] || setv "$u" enabled disabled
               else [ "$e" != enabled ] || setv "$u" enabled disabled
                    if [ $scope = user ]; then rm -f "$wants/$1"; fi; fi;;
             enable)
