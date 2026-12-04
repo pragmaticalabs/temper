@@ -7,7 +7,7 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 import org.pragmatica.aether.resource.db.SqlConnector;
-import org.pragmatica.dbc.RowAccessor;
+import org.pragmatica.aether.resource.db.RowMapper.RowAccessor;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
