@@ -125,7 +125,7 @@ final class TemperdHarness implements AutoCloseable {
     }
 
     /// A ticket row of one plain build, written the way the slice reads it. `submittedAt` is the row's `submitted_at`, the
-    /// deadline is an hour after it.
+    /// deadline is a day after it (an hour-old ticket must not read as lapsed).
     void insertTicket(String id, String lane, Instant submittedAt, TicketState state) throws Exception {
         var columns = StateCodec.encode(state).unwrap();
 
@@ -134,7 +134,7 @@ final class TemperdHarness implements AutoCloseable {
                id,
                ProtocolJson.mapper().writeAsString(spec()).unwrap(),
                Timestamp.from(submittedAt),
-               Timestamp.from(submittedAt.plusSeconds(3600)),
+               Timestamp.from(submittedAt.plusSeconds(86400)),
                columns.state(),
                columns.detail(),
                lane);
@@ -169,6 +169,11 @@ final class TemperdHarness implements AutoCloseable {
                                          Option.some(at), diskFreeEnd, exit, rc, false, WindowKills.NONE, WindowDeltas.quiet(),
                                          Counts.none(), ManifestResult.unspecified(), Summary.empty(), Option.none())
                            .unwrap();
+    }
+
+    /// The wire form of an absent `Option`: the mapper writes `null` for it, a reader treats null and missing alike.
+    static boolean absent(JsonNode node, String name) {
+        return node.path(name).isNull() || node.path(name).isMissingNode();
     }
 
     static JsonNode json(String body) {

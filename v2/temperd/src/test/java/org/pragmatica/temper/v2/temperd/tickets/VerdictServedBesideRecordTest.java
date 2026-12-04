@@ -87,9 +87,9 @@ class VerdictServedBesideRecordTest {
         var body = json(harness.get("/api/v1/tickets/t-wait", SUBMIT_KEY).body());
 
         assertThat(body.get("state").asString()).isEqualTo("WAITING");
-        assertThat(body.has("verdict")).isFalse();
-        assertThat(body.has("cause")).isFalse();
-        assertThat(body.has("record")).isFalse();
+        assertThat(absent(body, "verdict")).isTrue();
+        assertThat(absent(body, "cause")).isTrue();
+        assertThat(absent(body, "record")).isTrue();
     }
 
     @Test
@@ -100,7 +100,7 @@ class VerdictServedBesideRecordTest {
         var body = json(harness.get("/api/v1/tickets/t-run", SUBMIT_KEY).body());
 
         assertThat(body.get("state").asString()).isEqualTo("RUNNING(h1, 1)");
-        assertThat(body.has("verdict")).isFalse();
+        assertThat(absent(body, "verdict")).isTrue();
     }
 
     @Test
