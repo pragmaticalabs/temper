@@ -17,7 +17,9 @@ Test seam: DRIFT_ROOT (a directory holding the marker file `.fake-root`; every p
 DRIFT_BIN (the only tool directory then searched). Both are honoured only as a pair and only with the marker; the gate execs
 this script with a cleared environment, and a root caller that sets them has no marker to point at.
 """
+import collections
 import datetime
+import errno
 import fnmatch
 import hashlib
 import json
@@ -87,11 +89,82 @@ def unp(path):
     return path[len(ROOT):] if ROOT and path.startswith(ROOT) else path
 
 
+READ, ABSENT, UNREADABLE = "read", "absent", "unreadable"
+GONE = (errno.ENOENT, errno.ENOTDIR, errno.ESRCH)
+Got = collections.namedtuple("Got", "state data st why")
+
+
+def host_read(path, kind="file"):
+    """THE host read of this script (G4 fix round 1: one reader, enforced by OneReaderGateTest). `path` is a host path (ROOT is
+    applied here); the answer is `Got(state, data, st, why)` with state READ, ABSENT (the path or its pid is gone: ENOENT, ENOTDIR,
+    ESRCH) or UNREADABLE (any other error: never read as absent). `kind`: file (bytes of a regular file), nofollow (the same, a
+    final link refused), list (sorted names), link (the link's target), stat / lstat (st only), exec (an executable regular file,
+    `path` taken as is: tools are looked up in BIN, outside ROOT).
+    """
+    real = path if kind == "exec" else p(path)  # a tool is an executable of the running host, not of the fake root
+    try:
+        if kind == "list":
+            return Got(READ, sorted(os.listdir(real)), None, "")
+        if kind == "link":
+            return Got(READ, os.readlink(real), None, "")
+        if kind in ("stat", "lstat"):
+            return Got(READ, None, os.stat(real) if kind == "stat" else os.lstat(real), "")
+        if kind == "exec":
+            st = os.stat(real)
+            if stat.S_ISREG(st.st_mode) and os.access(real, os.X_OK):
+                return Got(READ, real, st, "")
+            return Got(ABSENT, None, st, "not an executable file")
+        fd = os.open(real, os.O_RDONLY | (os.O_NOFOLLOW if kind == "nofollow" else 0))
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                return Got(UNREADABLE, None, st, "not a regular file")
+            with os.fdopen(fd, "rb", closefd=False) as f:
+                return Got(READ, f.read(), st, "")
+        finally:
+            os.close(fd)
+    except OSError as e:
+        return Got(ABSENT if e.errno in GONE else UNREADABLE, None, None, e.strerror or str(e))
+
+
+def need(path, kind="file"):
+    """The read, or Unread: for a host path the class cannot go on without (absent and unreadable both)."""
+    got = host_read(path, kind)
+    if got.state != READ:
+        raise Unread("cannot read %s: %s" % (path, got.why))
+    return got
+
+
+def need_unless_gone(path, kind="file"):
+    """The read, None where the path is gone meanwhile (a pid or a file that exited), Unread where it cannot be read."""
+    got = host_read(path, kind)
+    if got.state == UNREADABLE:
+        raise Unread("cannot read %s: %s" % (path, got.why))
+    return got if got.state == READ else None
+
+
+def present(path, kind="stat"):
+    """Whether `path` exists (stat follows a link, lstat does not); an unreadable answer is Unread, never `absent`."""
+    got = host_read(path, kind)
+    if got.state == UNREADABLE:
+        raise Unread("cannot tell whether %s exists: %s" % (path, got.why))
+    return got.state == READ
+
+
+def is_dir(path):
+    got = host_read(path, "stat")
+    if got.state == UNREADABLE:
+        raise Unread("cannot tell whether %s is a directory: %s" % (path, got.why))
+    return got.state == READ and stat.S_ISDIR(got.st.st_mode)
+
+
 def tool(name):
     for d in BIN:
-        c = os.path.join(d, name)
-        if os.path.isfile(c) and os.access(c, os.X_OK):
-            return c
+        got = host_read(os.path.join(d, name), "exec")
+        if got.state == UNREADABLE:
+            raise Unread("tool %s unreadable: %s" % (name, got.why))
+        if got.state == READ:
+            return os.path.join(d, name)
     raise Unread("tool absent: " + name)
 
 
@@ -103,28 +176,18 @@ def run(argv, stdin=None):
 
 
 def read_text(path):
-    try:
-        with open(p(path), "r", errors="replace") as f:
-            return f.read()
-    except OSError as e:
-        raise Unread("cannot read %s: %s" % (path, e.strerror))
+    return need(path).data.decode("utf-8", "replace")
 
 
 def trusted(path):
     """A root-owned input opened without following a link; owner and mode checked on the open fd (not group/other-writable)."""
-    try:
-        fd = os.open(p(path), os.O_RDONLY | os.O_NOFOLLOW)
-    except OSError as e:
-        raise Refused("cannot open %s: %s" % (path, e.strerror))
-    try:
-        st = os.fstat(fd)
-        owner = os.geteuid() if ROOT else 0
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != owner or st.st_mode & 0o022:
-            raise Refused("%s is not a regular file owned by root and not group- or other-writable" % path)
-        with os.fdopen(fd, "r", errors="replace", closefd=False) as f:
-            return f.read()
-    finally:
-        os.close(fd)
+    got = host_read(path, "nofollow")
+    if got.state != READ and got.st is None:
+        raise Refused("cannot open %s: %s" % (path, got.why))
+    owner = os.geteuid() if ROOT else 0
+    if got.state != READ or got.st.st_uid != owner or got.st.st_mode & 0o022:
+        raise Refused("%s is not a regular file owned by root and not group- or other-writable" % path)
+    return got.data.decode("utf-8", "replace")
 
 
 # ---- identity, /proc ----------------------------------------------------------------------------------------------
@@ -157,23 +220,21 @@ def groups_map():
 
 
 def proc_status(pid):
-    fields = {}
-    try:
-        with open(p("/proc/%s/status" % pid), errors="replace") as f:
-            for line in f:
-                k, _, v = line.partition(":")
-                fields[k] = v.split()
-    except OSError:
+    got = host_read("/proc/%s/status" % pid)
+    if got.state == ABSENT:  # the pid exited meanwhile
         return None
+    if got.state != READ:
+        raise Unread("cannot read /proc/%s/status: %s" % (pid, got.why))
+    fields = {}
+    for line in got.data.decode("utf-8", "replace").splitlines():
+        k, _, v = line.partition(":")
+        fields[k] = v.split()
     return fields
 
 
 def pids_of(subject):
     """{pid: status fields} for every pid whose real or effective uid is the subject's (a pid that exits meanwhile is skipped)."""
-    try:
-        names = os.listdir(p("/proc"))
-    except OSError as e:
-        raise Unread("cannot list /proc: " + e.strerror)
+    names = need("/proc", "list").data
     found = {}
     for n in sorted(names, key=lambda s: (len(s), s)):
         if n.isdigit():
@@ -382,10 +443,10 @@ def read_d5(ctx):
             if owner_mount(cp, ctx["walked"] + ctx["skipped"])[0] not in skipped:
                 paths[cp] = caps
         for path, caps in paths.items():
-            try:
-                mode = os.lstat(p(path)).st_mode & 0o7777
-            except OSError:
+            got = need_unless_gone(path, "lstat")
+            if got is None:  # the file went away between find and now
                 continue
+            mode = got.st.st_mode & 0o7777
             o.keys.add("%s mode=%04o caps=%s" % (normalise(path), mode, caps))
     return o
 
@@ -417,7 +478,7 @@ def read_d7(ctx):
         raise Unread("passwd -S %s failed" % s.user)
     if f[1] not in ("L", "LK"):
         o.rules.append("login: passwd status %s, not locked" % f[1])
-    o.keys.add("linger=" + ("yes" if os.path.exists(p("/var/lib/systemd/linger/" + s.user)) else "no"))
+    o.keys.add("linger=" + ("yes" if present("/var/lib/systemd/linger/" + s.user) else "no"))
     r = run([tool("loginctl"), "list-sessions", "--no-legend"])
     if r.returncode != 0:
         raise Unread("loginctl list-sessions failed")
@@ -430,16 +491,15 @@ def read_d7(ctx):
 
 def read_d8(ctx):
     o = Obs()
-    try:
-        init_ns = os.readlink(p("/proc/1/ns/user"))
-    except OSError as e:
-        raise Unread("cannot read init's user namespace: " + e.strerror)
+    init_ns = need("/proc/1/ns/user", "link").data
     for pid, st in pids_of(ctx["subject"]).items():
-        try:
-            ns = os.readlink(p("/proc/%s/ns/user" % pid))
-        except OSError as e:
-            o.unread.append("pid %s user namespace: %s" % (pid, e.strerror))
+        got = host_read("/proc/%s/ns/user" % pid, "link")
+        if got.state == ABSENT:  # the pid exited meanwhile
             continue
+        if got.state != READ:
+            o.unread.append("pid %s user namespace: %s" % (pid, got.why))
+            continue
+        ns = got.data
         if ns != init_ns:
             o.notes.append("pid %s: own namespace" % pid)
             continue
@@ -465,12 +525,15 @@ def resolve(path, hops=40):
         if part == "..":
             done = done[:-1]
             continue
-        here = p("/" + "/".join(done + [part]))
-        if os.path.islink(here):
+        here = "/" + "/".join(done + [part])
+        got = host_read(here, "lstat")
+        if got.state == UNREADABLE:
+            raise Unread("cannot read %s: %s" % (here, got.why))
+        if got.state == READ and stat.S_ISLNK(got.st.st_mode):
             hops -= 1
             if hops < 0:
                 raise Unread("symlink loop at " + path)
-            target = os.readlink(here)
+            target = need(here, "link").data
             todo = [x for x in target.split("/") if x] + todo
             done = [] if target.startswith("/") else done
         else:
@@ -516,24 +579,19 @@ def unit_paths():
 
 
 def gate_paths(o):
-    found = [g for g in GATES if os.path.lexists(p(g))]
+    found = [g for g in GATES if present(g, "lstat")]
     if not found:
         o.unread.append("the gate (temper-gate) is installed in none of " + ", ".join(GATES))
     out = set(PROGRAMS) | set(found) | {LEDGER} | set(INPUTS)
-    try:
-        out.update(GATE_DIR + "/" + n for n in os.listdir(p(GATE_DIR)))
-    except OSError:
-        pass
+    listing = host_read(GATE_DIR, "list")
+    if listing.state == UNREADABLE:
+        raise Unread("cannot list %s: %s" % (GATE_DIR, listing.why))
+    out.update(GATE_DIR + "/" + n for n in (listing.data or ()))
     return out
 
 
 def md5_nofollow(path):
-    try:
-        fd = os.open(p(path), os.O_RDONLY | os.O_NOFOLLOW)
-    except OSError as e:
-        raise Unread("cannot open %s: %s" % (path, e.strerror))
-    with os.fdopen(fd, "rb") as f:
-        return hashlib.md5(f.read()).hexdigest()
+    return hashlib.md5(need(path, "nofollow").data).hexdigest()
 
 
 def ledger_rules(o, pin, take):
@@ -602,20 +660,20 @@ def read_d12(ctx):
     s = ctx["subject"]
     units = [k[5:] for k in ctx["baseline"].get("D12", ()) if k.startswith("unit ")]
     for pid in pids_of(s):
-        try:
-            lines = open(p("/proc/%s/cgroup" % pid), errors="replace").read().splitlines()
-        except OSError:
+        got = need_unless_gone("/proc/%s/cgroup" % pid)
+        if got is None:  # the pid exited meanwhile
             continue
+        lines = got.data.decode("utf-8", "replace").splitlines()
         for line in lines:
             path = line.split(":", 2)[-1]
             if not cgroup_ok(path, s.uid, units):
                 o.rules.append("placement: pid %s in %s" % (pid, path))
-    if os.path.exists(p("/var/spool/cron/crontabs/" + s.user)):
+    if present("/var/spool/cron/crontabs/" + s.user):
         o.rules.append("timers: crontab of " + s.user)
     try:
         r = run([tool("atq")])
     except Unread:
-        if os.path.isdir(p("/var/spool/cron/atjobs")) or os.path.isdir(p("/var/spool/at")):
+        if is_dir("/var/spool/cron/atjobs") or is_dir("/var/spool/at"):
             raise
         return o
     if r.returncode != 0:
@@ -730,7 +788,8 @@ def main(argv):
     global ROOT, BIN, ENV
     root = os.environ.get("DRIFT_ROOT")
     if root is not None:
-        if not os.path.isfile(os.path.join(root, MARKER)):
+        marker = host_read(os.path.join(root, MARKER))
+        if marker.state != READ:
             refuse("DRIFT_ROOT holds no " + MARKER)
         ROOT = root.rstrip("/")
         BIN = tuple(x for x in os.environ.get("DRIFT_BIN", "").split(":") if x)

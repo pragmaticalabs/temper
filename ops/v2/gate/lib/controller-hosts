@@ -15,7 +15,9 @@ Exit: 0 printed; 83 refused.
 Test seam: CONTROLLER_HOSTS_ROOT, a directory holding the marker file `.fake-root`; every path is read and written under it.
 Honoured with the marker only; the gate execs this script with a cleared environment.
 """
+import collections
 import datetime
+import errno
 import hashlib
 import os
 import re
@@ -37,36 +39,46 @@ class Refused(Exception):
     pass
 
 
-def open_chain(root, parts):
-    """The fd of the last component of `parts` below `root`, each opened O_NOFOLLOW; None where one does not exist."""
-    fd = os.open(root or "/", os.O_RDONLY | os.O_DIRECTORY)
+READ, ABSENT, UNREADABLE = "read", "absent", "unreadable"
+Got = collections.namedtuple("Got", "state data st why")
+
+
+def host_read(root, parts):
+    """THE host read of this script (G4 fix round 1: one reader, enforced by OneReaderGateTest). The regular file at `parts` below
+    `root`, every component opened O_NOFOLLOW from the root. The answer is `Got(state, data, st, why)`: READ (data, at most
+    LIMIT + 1 bytes of a regular file, or None where its size is already over LIMIT: the early refusal, nothing is read), ABSENT
+    (a component does not exist) or UNREADABLE (any other error, or a last component that is not a regular file: `st` is then set).
+    """
+    fd = -1
     try:
+        fd = os.open(root or "/", os.O_RDONLY | os.O_DIRECTORY)
         for i, part in enumerate(parts):
             flags = os.O_RDONLY | os.O_NOFOLLOW | (0 if i == len(parts) - 1 else os.O_DIRECTORY)
-            try:
-                nxt = os.open(part, flags, dir_fd=fd)
-            except FileNotFoundError:
-                return None
+            nxt = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = nxt
-        keep, fd = fd, -1
-        return keep
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return Got(UNREADABLE, None, st, "not a regular file")
+        if st.st_size > LIMIT:
+            return Got(READ, None, st, "")
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            return Got(READ, f.read(LIMIT + 1), st, "")
     except OSError as e:
-        raise Refused("%s: %s" % ("/".join(parts), e.strerror))
+        return Got(ABSENT if e.errno == errno.ENOENT else UNREADABLE, None, None, e.strerror or str(e))
     finally:
         if fd >= 0:
             os.close(fd)
 
 
 def owner_of(root, user):
-    try:
-        with open((root or "") + "/etc/passwd", errors="replace") as f:
-            for line in f:
-                c = line.split(":")
-                if len(c) >= 3 and c[0] == user and c[2].isdigit():
-                    return int(c[2])
-    except OSError:
-        pass
+    got = host_read(root, ("etc", "passwd"))
+    if got.state != READ or got.data is None:
+        raise Refused("cannot read /etc/passwd: " + (got.why or "over the size limit"))
+    for line in got.data.decode("utf-8", "replace").splitlines():
+        c = line.split(":")
+        if len(c) >= 3 and c[0] == user and c[2].isdigit():
+            return int(c[2])
     raise Refused("no uid for " + user)
 
 
@@ -118,18 +130,17 @@ def publish(root, lines, digest):
 
 
 def read(root):
-    fd = open_chain(root, SOURCE)
-    if fd is None:
+    got = host_read(root, SOURCE)
+    if got.state == ABSENT:
         return ["absent"], "-"
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != owner_of(root, "aether") or st.st_size > LIMIT:
-            raise Refused("controller.toml is not a regular file of aether's of at most 1 MiB")
-        with os.fdopen(fd, "rb", closefd=False) as f:
-            data = f.read(LIMIT + 1)
-    finally:
-        os.close(fd)
-    if len(data) > LIMIT:
+    if got.state == UNREADABLE and got.st is not None:
+        raise Refused("controller.toml is not a regular file of aether's of at most 1 MiB")
+    if got.state != READ:
+        raise Refused("%s: %s" % ("/".join(SOURCE), got.why))
+    if got.st.st_uid != owner_of(root, "aether"):
+        raise Refused("controller.toml is not a regular file of aether's of at most 1 MiB")
+    data = got.data
+    if data is None or len(data) > LIMIT:
         raise Refused("controller.toml is over 1 MiB")
     return ["%s %s" % b for b in blocks(data.decode("utf-8", "replace"))], hashlib.md5(data).hexdigest()
 
@@ -139,7 +150,7 @@ def main(argv):
         raise Refused("takes no argument")
     root = os.environ.get("CONTROLLER_HOSTS_ROOT")
     if root is not None:
-        if not os.path.isfile(os.path.join(root, MARKER)):
+        if host_read(root, (MARKER,)).state != READ:
             raise Refused("CONTROLLER_HOSTS_ROOT holds no " + MARKER)
         root = root.rstrip("/")
     lines, digest = read(root or "")
