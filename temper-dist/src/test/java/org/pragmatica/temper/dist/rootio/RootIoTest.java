@@ -1,0 +1,913 @@
+package org.pragmatica.temper.dist.rootio;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.pragmatica.temper.testsupport.HermeticProcess;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// `ops/v2/lib/root-io`, the one place a root-run v2 ops script reads as trusted or writes (C-ROOT-IO, round 2). Exit codes: 0 ok / READ,
+/// 2 usage, 10 ABSENT, 11 UNREADABLE, 12 REFUSE, 13 FAIL. Every test is one failure input of a ruling condition against a fake host
+/// ([RootIoFixture], seam documented there); the name of the test is the input.
+///
+/// 1. walk: no check-then-open (swap between two steps -> REFUSE, nothing written), root-owned, not group/other-writable, no symlink.
+/// 2. trust anchor: root-io's own chain and the caller's pass the same check; root-io is the caller's sibling `../lib`, never PATH.
+/// 3. one reader per kind: a host command's documented absent code is ABSENT, any other failure is UNREADABLE.
+/// S2: install-from-commit installs the tree of a commit and nothing from the working tree.
+class RootIoTest {
+    static final int OK = 0;
+    static final int USAGE = 2;
+    static final int ABSENT = 10;
+    static final int UNREADABLE = 11;
+    static final int REFUSE = 12;
+    static final int FAIL = 13;
+
+    @TempDir
+    Path tmp;
+
+    RootIoFixture fx;
+
+    @BeforeEach
+    void fixture() throws IOException {
+        fx = new RootIoFixture(tmp);
+    }
+
+    private void assumeUnprivileged() {
+        Assumptions.assumeTrue(fx.uid != 0, "SKIPPED: running as uid 0, so a mode-000 file is still readable");
+    }
+
+    // ---- read: READ / ABSENT / UNREADABLE are three answers ------------------------------------------------------------------
+
+    @Test
+    void read_presentFile_isReadWithRc0() throws Exception {
+        fx.file("/etc/passwd", "root:x:0:0\n");
+
+        var out = fx.call().run("read", "/etc/passwd");
+
+        assertThat(out.rc()).isEqualTo(OK);
+        assertThat(out.out()).isEqualTo("root:x:0:0\n");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/etc/missing", "/nodir/deeper/file", "/etc/passwd/under-a-file"})
+    void read_missingPath_isAbsent(String path) throws Exception {
+        fx.file("/etc/passwd", "x\n");
+
+        var out = fx.call().run("read", path);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(ABSENT);
+        assertThat(out.out()).isEmpty();
+    }
+
+    @Test
+    void read_unreadableFile_isUnreadable_neverAbsent() throws Exception {
+        assumeUnprivileged();
+        var file = fx.file("/etc/secret", "x\n");
+
+        RootIoFixture.mode(file, "---------");
+        var out = fx.call().run("read", "/etc/secret");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(UNREADABLE);
+        assertThat(out.err()).contains("UNREADABLE");
+    }
+
+    @Test
+    void read_unreadableDirectoryInTheChain_isUnreadable_neverAbsent() throws Exception {
+        assumeUnprivileged();
+        fx.file("/etc/locked/inner", "x\n");
+        var locked = fx.root.resolve("etc/locked");
+
+        RootIoFixture.mode(locked, "---------");
+        try {
+            var out = fx.call().run("read", "/etc/locked/inner");
+
+            assertThat(out.rc()).as(out.err()).isEqualTo(UNREADABLE);
+        } finally {
+            RootIoFixture.mode(locked, "rwxr-xr-x");
+        }
+    }
+
+    @Test
+    void read_aDirectoryAtTheLeaf_isUnreadable() throws Exception {
+        var out = fx.call().run("read", "/etc");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(UNREADABLE);
+    }
+
+    // ---- 1. the walk: owner, mode, symlink, swap -----------------------------------------------------------------------------
+
+    @Test
+    void read_notOwnedByTheTrustedUid_isRefused_andNothingIsPrinted() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+
+        var out = fx.call().seamUid(fx.uid + 1).run("read", "/etc/passwd");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.out()).isEmpty();
+        assertThat(out.err()).contains("REFUSE").contains("owner");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"dir,rwxrwxr-x", "dir,rwxr-xrwx", "dir,rwxr-x---", "leaf,rw-r-----", "leaf,rw-rw-r--", "leaf,rw-r--rw-"})
+    void read_groupOrOtherWritableComponent_isRefused(String where, String mode) throws Exception {
+        var file = fx.file("/etc/sub/data", "x\n");
+        var target = where.equals("dir") ? file.getParent() : file;
+        var writable = mode.charAt(4) == 'w' || mode.charAt(7) == 'w';
+
+        RootIoFixture.mode(target, mode);
+        var out = fx.call().run("read", "/etc/sub/data");
+
+        assertThat(out.rc()).as(where + " " + mode + " " + out.err()).isEqualTo(writable ? REFUSE : OK);
+        if (writable) {
+            assertThat(out.out()).isEmpty();
+            assertThat(out.err()).contains("writable");
+        }
+    }
+
+    @Test
+    void read_symlinkAsADirectoryComponent_isRefused_andTheTargetIsNotRead() throws Exception {
+        Files.writeString(fx.decoy.resolve("data"), "EVIL\n");
+        Files.createSymbolicLink(fx.root.resolve("etc/link"), fx.decoy);
+
+        var out = fx.call().run("read", "/etc/link/data");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.out()).doesNotContain("EVIL");
+        assertThat(out.err()).contains("symlink");
+    }
+
+    @Test
+    void read_symlinkAtTheLeaf_isRefused() throws Exception {
+        Files.writeString(fx.decoy.resolve("data"), "EVIL\n");
+        Files.createSymbolicLink(fx.root.resolve("etc/passwd"), fx.decoy.resolve("data"));
+
+        var out = fx.call().run("read", "/etc/passwd");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.out()).doesNotContain("EVIL");
+    }
+
+    @Test
+    void read_aComponentSwappedForASymlinkBetweenTwoSteps_isRefused_andTheDecoyIsNotRead() throws Exception {
+        fx.file("/etc/sub/data", "GOOD\n");
+        Files.writeString(fx.decoy.resolve("data"), "EVIL\n");
+
+        var out = fx.call().swap("sub", fx.decoy).run("read", "/etc/sub/data");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.out()).doesNotContain("EVIL").doesNotContain("GOOD");
+        assertThat(Files.isSymbolicLink(fx.root.resolve("etc/sub"))).as("the hook did swap the component").isTrue();
+    }
+
+    @Test
+    void read_aSecondComponentNamedLikeTheSwapped_isNotConfusedWithIt() throws Exception {
+        fx.file("/etc/other/data", "x\n");
+
+        var out = fx.call().swap("sub", fx.decoy).run("read", "/etc/other/data");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(Files.isSymbolicLink(fx.root.resolve("etc/sub"))).isFalse();
+    }
+
+    @Test
+    void read_anAbsentComponentBehindAnUntrustedOne_isRefused_notAbsent() throws Exception {
+        Files.createDirectories(fx.root.resolve("etc/loose"));
+        RootIoFixture.mode(fx.root.resolve("etc/loose"), "rwxrwxrwx");
+
+        var out = fx.call().run("read", "/etc/loose/missing");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+    }
+
+    @Test
+    void exists_answersPresentAbsentAndLooksAtALinkWithoutFollowingIt() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+        Files.createSymbolicLink(fx.root.resolve("etc/link"), fx.root.resolve("nowhere"));
+
+        assertThat(fx.call().run("read", "--exists", "/etc/passwd").rc()).isEqualTo(OK);
+        assertThat(fx.call().run("read", "--exists", "/etc/missing").rc()).isEqualTo(ABSENT);
+        assertThat(fx.call().run("read", "--exists", "/etc/link").rc()).as("lstat: the dangling link itself exists").isEqualTo(OK);
+        assertThat(fx.call().run("read", "--exists", "/no/dir/x").rc()).isEqualTo(ABSENT);
+    }
+
+    @Test
+    void list_printsSortedNames_andRefusesAnUntrustedDirectory() throws Exception {
+        fx.file("/etc/d/b", "x");
+        fx.file("/etc/d/a", "x");
+
+        var out = fx.call().run("read", "--list", "/etc/d");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(out.out()).isEqualTo("a\nb\n");
+        RootIoFixture.mode(fx.root.resolve("etc/d"), "rwxrwxr-x");
+        assertThat(fx.call().run("read", "--list", "/etc/d").rc()).isEqualTo(REFUSE);
+        assertThat(fx.call().run("read", "--list", "/etc/none").rc()).isEqualTo(ABSENT);
+    }
+
+    // ---- canonical root ----------------------------------------------------------------------------------------------------
+
+    @Test
+    void root_withDoubleSlashesAndDotSegments_isTheSameRoot() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+        var spelled = fx.root + "//./";
+
+        assertThat(fx.call().root(spelled).run("canon").out()).isEqualTo(fx.root + "\n");
+        assertThat(fx.call().root(spelled).run("read", "/etc//./passwd").out()).isEqualTo("x\n");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/", "//", "///", "/./", "/.//."})
+    void seam_withTheRealRootSpelledAnyWay_isRefused(String spelling) throws Exception {
+        var out = fx.call().root(spelling).run("canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("real root");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"relative/root", "../escape", "/a/../b"})
+    void root_relativeOrWithDotDot_isRefused(String spelling) throws Exception {
+        var out = fx.call().root(spelling.startsWith("/") ? fx.root + spelling : spelling).run("canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+    }
+
+    @Test
+    void path_withDotDotOrRelative_isRefused() throws Exception {
+        assertThat(fx.call().run("read", "/etc/../etc/passwd").rc()).isEqualTo(REFUSE);
+        assertThat(fx.call().run("read", "etc/passwd").rc()).isEqualTo(REFUSE);
+    }
+
+    // ---- write ---------------------------------------------------------------------------------------------------------------
+
+    @Test
+    void write_createsTheFileWithTheRequestedMode_leavesNoTemp() throws Exception {
+        var out = fx.call().stdin("hello\n").run("write", "--mode", "600", "/etc/new");
+        var file = fx.root.resolve("etc/new");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.text(file)).isEqualTo("hello\n");
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(file))).isEqualTo("rw-------");
+        try (var names = Files.list(fx.root.resolve("etc"))) {
+            assertThat(names.map(p -> p.getFileName().toString()).toList()).containsExactly("new");
+        }
+    }
+
+    @Test
+    void write_defaultMode_is0644_andReplacesInPlaceByRename() throws Exception {
+        fx.file("/etc/f", "old\n");
+
+        var out = fx.call().stdin("new\n").run("write", "/etc/f");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.text(fx.root.resolve("etc/f"))).isEqualTo("new\n");
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(fx.root.resolve("etc/f")))).isEqualTo("rw-r--r--");
+    }
+
+    @Test
+    void write_append_addsToTheEnd() throws Exception {
+        fx.call().stdin("a\n").run("write", "--append", "/etc/ledger");
+        var out = fx.call().stdin("b\n").run("write", "--append", "/etc/ledger");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.text(fx.root.resolve("etc/ledger"))).isEqualTo("a\nb\n");
+    }
+
+    @Test
+    void write_throughASymlinkComponent_isRefused_nothingWritten() throws Exception {
+        Files.createSymbolicLink(fx.root.resolve("etc/link"), fx.decoy);
+
+        var out = fx.call().stdin("EVIL\n").run("write", "/etc/link/f");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(fx.decoy.toFile().list()).isEmpty();
+    }
+
+    @Test
+    void write_aComponentSwappedForASymlinkBetweenTwoSteps_isRefused_nothingWritten() throws Exception {
+        fx.file("/etc/sub/keep", "k\n");
+
+        var out = fx.call().swap("sub", fx.decoy).stdin("EVIL\n").run("write", "/etc/sub/f");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(fx.decoy.toFile().list()).as("the decoy").isEmpty();
+        assertThat(fx.root.resolve("etc/sub.swapped").toFile().list()).as("the swapped-aside original").containsExactly("keep");
+    }
+
+    @Test
+    void write_overASymlinkLeaf_replacesTheLink_andNeverWritesThroughIt() throws Exception {
+        var victim = Files.writeString(fx.decoy.resolve("victim"), "keep\n");
+
+        Files.createSymbolicLink(fx.root.resolve("etc/l"), victim);
+        var out = fx.call().stdin("new\n").run("write", "/etc/l");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.text(victim)).isEqualTo("keep\n");
+        assertThat(Files.isSymbolicLink(fx.root.resolve("etc/l"))).isFalse();
+        assertThat(fx.text(fx.root.resolve("etc/l"))).isEqualTo("new\n");
+    }
+
+    @Test
+    void write_appendOverASymlinkLeaf_isRefused_neverFollowed() throws Exception {
+        var victim = Files.writeString(fx.decoy.resolve("victim"), "keep\n");
+
+        Files.createSymbolicLink(fx.root.resolve("etc/l"), victim);
+        var out = fx.call().stdin("EVIL\n").run("write", "--append", "/etc/l");
+
+        assertThat(out.rc()).as(out.err()).isIn(REFUSE, FAIL);
+        assertThat(fx.text(victim)).isEqualTo("keep\n");
+    }
+
+    @Test
+    void write_intoAGroupWritableDirectory_isRefused_nothingWritten() throws Exception {
+        fx.file("/etc/loose/keep", "k");
+        RootIoFixture.mode(fx.root.resolve("etc/loose"), "rwxrwxr-x");
+
+        var out = fx.call().stdin("x").run("write", "/etc/loose/f");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(fx.root.resolve("etc/loose").toFile().list()).containsExactly("keep");
+    }
+
+    @Test
+    void write_notOwnedByTheTrustedUid_isRefused() throws Exception {
+        var out = fx.call().seamUid(fx.uid + 1).stdin("x").run("write", "/etc/f");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(fx.root.resolve("etc/f")).doesNotExist();
+    }
+
+    @Test
+    void write_parentMissing_isFail_andCreatesNothing() throws Exception {
+        var out = fx.call().stdin("x").run("write", "/no/such/f");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
+        assertThat(fx.root.resolve("no")).doesNotExist();
+    }
+
+    @Test
+    void write_leafIsADirectory_isFail() throws Exception {
+        var out = fx.call().stdin("x").run("write", "/etc");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
+    }
+
+    // ---- mkdir ---------------------------------------------------------------------------------------------------------------
+
+    @Test
+    void mkdirP_createsTheChain_withExactModeWhateverTheUmask_andIsIdempotent() throws Exception {
+        var out = fx.call().run("mkdir", "-p", "--mode", "700", "/var/lib/x/y");
+        var leaf = fx.root.resolve("var/lib/x/y");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(leaf))).isEqualTo("rwx------");
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(leaf.getParent()))).isEqualTo("rwxr-xr-x");
+        assertThat(fx.call().run("mkdir", "-p", "--mode", "700", "/var/lib/x/y").rc()).isEqualTo(OK);
+    }
+
+    @Test
+    void mkdir_withoutP_missingParent_isFail() throws Exception {
+        var out = fx.call().run("mkdir", "/a/b");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
+        assertThat(fx.root.resolve("a")).doesNotExist();
+    }
+
+    @Test
+    void mkdir_throughASymlinkComponent_isRefused_nothingCreated() throws Exception {
+        Files.createSymbolicLink(fx.root.resolve("etc/link"), fx.decoy);
+
+        var out = fx.call().run("mkdir", "-p", "/etc/link/new");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(fx.decoy.toFile().list()).isEmpty();
+    }
+
+    @Test
+    void mkdir_whereTheLeafIsASymlinkToADirectory_isRefused() throws Exception {
+        Files.createSymbolicLink(fx.root.resolve("etc/link"), fx.decoy);
+
+        var out = fx.call().run("mkdir", "-p", "/etc/link");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+    }
+
+    @Test
+    void mkdir_whereTheLeafIsAFile_isFail() throws Exception {
+        fx.file("/etc/passwd", "x");
+
+        assertThat(fx.call().run("mkdir", "-p", "/etc/passwd").rc()).isEqualTo(FAIL);
+    }
+
+    @Test
+    void mkdir_aComponentSwappedForASymlinkBetweenTwoSteps_isRefused_nothingCreated() throws Exception {
+        fx.file("/etc/sub/keep", "k\n");
+
+        var out = fx.call().swap("sub", fx.decoy).run("mkdir", "-p", "/etc/sub/new/deeper");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(fx.decoy.toFile().list()).isEmpty();
+        assertThat(fx.root.resolve("etc/sub.swapped").toFile().list()).containsExactly("keep");
+    }
+
+    @Test
+    void mkdir_underAGroupWritableParent_isRefused() throws Exception {
+        RootIoFixture.mode(fx.root.resolve("etc"), "rwxrwxr-x");
+
+        assertThat(fx.call().run("mkdir", "-p", "/etc/new").rc()).isEqualTo(REFUSE);
+        assertThat(fx.root.resolve("etc/new")).doesNotExist();
+    }
+
+    // ---- 2. trust anchor -----------------------------------------------------------------------------------------------------
+
+    @Test
+    void rootIo_groupWritable_isRefused() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+        RootIoFixture.mode(fx.rootIo, "rwxrwxr-x");
+
+        var out = fx.call().run("read", "/etc/passwd");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.out()).isEmpty();
+        assertThat(out.err()).contains("root-io").contains("writable");
+    }
+
+    @Test
+    void rootIo_inAGroupWritableDirectory_isRefused() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+        RootIoFixture.mode(fx.lib, "rwxrwxr-x");
+
+        assertThat(fx.call().run("read", "/etc/passwd").rc()).isEqualTo(REFUSE);
+    }
+
+    @Test
+    void caller_inAWritableDirectory_isRefused() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+        RootIoFixture.mode(fx.caller.getParent(), "rwxrwxrwx");
+
+        var out = fx.call().run("read", "/etc/passwd");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("caller");
+    }
+
+    @Test
+    void caller_fileGroupWritable_isRefused() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+        RootIoFixture.mode(fx.caller, "rwxrwxr-x");
+
+        assertThat(fx.call().run("read", "/etc/passwd").rc()).isEqualTo(REFUSE);
+    }
+
+    @Test
+    void caller_aSymlink_isRefused() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+        var link = fx.caller.getParent().resolve("alias");
+
+        Files.createSymbolicLink(link, fx.caller);
+
+        assertThat(fx.call().caller(link).run("read", "/etc/passwd").rc()).isEqualTo(REFUSE);
+    }
+
+    @Test
+    void trustedList_groupWritable_isRefused_missingIsRefused() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+        var list = Files.writeString(fx.caller.getParent().resolve("v1-units"), "system x\n");
+
+        RootIoFixture.mode(list, "rw-r--r--");
+        assertThat(fx.call().trust(list).run("read", "/etc/passwd").rc()).isEqualTo(OK);
+        RootIoFixture.mode(list, "rw-rw-r--");
+        assertThat(fx.call().trust(list).run("read", "/etc/passwd").rc()).isEqualTo(REFUSE);
+        assertThat(fx.call().trust(fx.caller.getParent().resolve("gone")).run("read", "/etc/passwd").rc()).isEqualTo(REFUSE);
+    }
+
+    @Test
+    void rootIo_aCopyAtAnotherPlace_isRefused_itIsNotTheCallersSiblingLib() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+        var elsewhere = RootIoFixture.dir(fx.base.resolve("elsewhere"), "rwxr-xr-x").resolve("root-io");
+
+        Files.copy(fx.rootIo, elsewhere);
+        RootIoFixture.mode(elsewhere, "rwxr-xr-x");
+        var out = fx.call().exe(elsewhere).run("read", "/etc/passwd");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("sibling");
+    }
+
+    @Test
+    void rootIo_foundThroughPath_isRefused_whenAnEarlierOneShadowsIt() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+        var shadow = RootIoFixture.dir(fx.base.resolve("shadow"), "rwxr-xr-x").resolve("root-io");
+
+        Files.copy(fx.rootIo, shadow);
+        RootIoFixture.mode(shadow, "rwxr-xr-x");
+        var out = fx.call().raw("/usr/bin/env", "PATH=" + shadow.getParent() + ":" + fx.lib, "root-io", "--root", fx.root.toString(), "--caller",
+                                fx.caller.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "read", "/etc/passwd");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+    }
+
+    @Test
+    void rootIo_invokedByARelativePath_isRefused() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+
+        var out = fx.call().raw("/bin/sh", "-c", "cd \"$1\" && shift && exec ./root-io \"$@\"", "sh", fx.lib.toString(), "--root", fx.root.toString(),
+                                "--caller", fx.caller.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "read", "/etc/passwd");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("absolute");
+    }
+
+    @Test
+    void rootIo_invokedWithDotDotInItsPath_isRefused() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+        var out = fx.call().exe(Path.of(fx.lib + "/../lib/root-io")).run("read", "/etc/passwd");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+    }
+
+    @Test
+    void withoutTheSeam_theChainFromTheRealRootIsJudged_andATempDirFailsIt() throws Exception {
+        fx.file("/etc/passwd", "x\n");
+
+        var out = fx.call().noSeam().run("read", "/etc/passwd");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("REFUSE");
+    }
+
+    @Test
+    void seam_halfGiven_isAUsageError() throws Exception {
+        var out = fx.call().noSeam().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "--caller", fx.caller.toString(), "--seam-uid", "1", "canon");
+
+        assertThat(out.rc()).isEqualTo(USAGE);
+    }
+
+    @Test
+    void seam_asUidZero_isRefused() throws Exception {
+        Assumptions.assumeTrue(fx.uid == 0, "SKIPPED: unprivileged; rehearsal-host check (run the suite once as root)");
+
+        var out = fx.call().run("canon");
+
+        assertThat(out.rc()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("uid 0");
+    }
+
+    @Test
+    void usage_missingCaller_unknownSubcommand_noSubcommand() throws Exception {
+        assertThat(fx.call().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "canon").rc()).as("no --caller").isEqualTo(USAGE);
+        assertThat(fx.call().run("frobnicate").rc()).as("unknown subcommand").isEqualTo(USAGE);
+        assertThat(fx.call().run().rc()).as("no subcommand").isEqualTo(USAGE);
+    }
+
+    // ---- 3. host-command reads -----------------------------------------------------------------------------------------------
+
+    private Path tool(String name, String body) throws IOException {
+        return fx.tool(name, body);
+    }
+
+    @Test
+    void hostRead_success_passesStdoutAndRc0() throws Exception {
+        var getent = tool("getent", "echo 'root:x:0:0'");
+
+        var out = fx.call().run("host-read", "--", getent.toString(), "passwd", "root");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(out.out()).isEqualTo("root:x:0:0\n");
+    }
+
+    @Test
+    void hostRead_getentRc2_isAbsent_andPrintsNothing() throws Exception {
+        var getent = tool("getent", "echo junk; exit 2");
+
+        var out = fx.call().run("host-read", "--", getent.toString(), "passwd", "nobody");
+
+        assertThat(out.rc()).isEqualTo(ABSENT);
+        assertThat(out.out()).isEmpty();
+    }
+
+    @Test
+    void hostRead_getentRc3_aLookupError_isUnreadable_neverAbsent() throws Exception {
+        var getent = tool("getent", "echo 'enumeration not supported' >&2; exit 3");
+
+        var out = fx.call().run("host-read", "--", getent.toString(), "passwd", "nobody");
+
+        assertThat(out.rc()).isEqualTo(UNREADABLE);
+        assertThat(out.err()).contains("UNREADABLE").contains("enumeration not supported");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 4, 127, 255})
+    void hostRead_anyOtherFailure_isUnreadable(int rc) throws Exception {
+        var getent = tool("getent", "exit " + rc);
+
+        assertThat(fx.call().run("host-read", "--", getent.toString(), "passwd", "x").rc()).isEqualTo(UNREADABLE);
+    }
+
+    @Test
+    void hostRead_aToolKilledBySignal_isUnreadable() throws Exception {
+        var getent = tool("getent", "kill -9 $$");
+
+        assertThat(fx.call().run("host-read", "--", getent.toString(), "passwd", "x").rc()).isEqualTo(UNREADABLE);
+    }
+
+    @Test
+    void hostRead_dpkgQuery_rc1IsAbsent_rc2IsUnreadable() throws Exception {
+        var one = tool("dpkg-query", "exit 1");
+
+        assertThat(fx.call().run("host-read", "--", one.toString(), "-W", "x").rc()).isEqualTo(ABSENT);
+        tool("dpkg-query", "exit 2");
+        assertThat(fx.call().run("host-read", "--", one.toString(), "-W", "x").rc()).isEqualTo(UNREADABLE);
+    }
+
+    @Test
+    void hostRead_systemctlShow_hasNoAbsentCode_afailureIsUnreadable() throws Exception {
+        var systemctl = tool("systemctl", "exit 1");
+
+        assertThat(fx.call().run("host-read", "--", systemctl.toString(), "show", "u").rc()).isEqualTo(UNREADABLE);
+    }
+
+    @Test
+    void hostRead_anUnlistedTool_hasNoAbsentCodeUnlessTheCallerNamesOne() throws Exception {
+        var foo = tool("foo", "exit 2");
+
+        assertThat(fx.call().run("host-read", "--", foo.toString()).rc()).isEqualTo(UNREADABLE);
+        assertThat(fx.call().run("host-read", "--absent", "2", "--", foo.toString()).rc()).isEqualTo(ABSENT);
+        assertThat(fx.call().run("host-read", "--absent", "2,5", "--", tool("foo", "exit 5").toString()).rc()).isEqualTo(ABSENT);
+    }
+
+    @Test
+    void hostRead_absentCodeOnAListedTool_isAUsageError_oneMappingPerTool() throws Exception {
+        var getent = tool("getent", "exit 3");
+
+        assertThat(fx.call().run("host-read", "--absent", "3", "--", getent.toString()).rc()).isEqualTo(USAGE);
+    }
+
+    @Test
+    void hostRead_aToolThatIsMissing_isUnreadable_neverAbsent() throws Exception {
+        assertThat(fx.call().run("host-read", "--", fx.tools.resolve("getent").toString(), "passwd", "x").rc()).isEqualTo(UNREADABLE);
+    }
+
+    @Test
+    void hostRead_aRelativeCommand_isAUsageError() throws Exception {
+        assertThat(fx.call().run("host-read", "--", "getent", "passwd", "x").rc()).isEqualTo(USAGE);
+    }
+
+    @Test
+    void hostRead_aGroupWritableTool_isRefused() throws Exception {
+        var getent = tool("getent", "exit 0");
+
+        RootIoFixture.mode(getent, "rwxrwxr-x");
+
+        assertThat(fx.call().run("host-read", "--", getent.toString()).rc()).isEqualTo(REFUSE);
+    }
+
+    @Test
+    void hostRead_theToolRunsWithAFixedEnvironment() throws Exception {
+        var getent = tool("getent", "env");
+
+        var out = fx.call().env("EVIL_VAR", "1").env("LD_PRELOAD", "/x").run("host-read", "--", getent.toString());
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(out.out()).doesNotContain("EVIL_VAR").doesNotContain("LD_PRELOAD").contains("PATH=/usr/sbin:/usr/bin:/sbin:/bin").contains("LC_ALL=C");
+    }
+
+    @Test
+    void python_plantedModulesOnPythonPath_areNotLoaded() throws Exception {
+        var planted = RootIoFixture.dir(fx.base.resolve("planted"), "rwxr-xr-x");
+        var marker = fx.base.resolve("marker");
+        var getent = tool("getent", "echo ok");
+
+        Files.writeString(planted.resolve("subprocess.py"), "open('" + marker + "', 'w').write('x')\n");
+        var out = fx.call().env("PYTHONPATH", planted.toString()).run("host-read", "--", getent.toString());
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(marker).doesNotExist();
+    }
+
+    // ---- S2: install-from-commit ---------------------------------------------------------------------------------------------
+
+    private static final String GIT = "/usr/bin/git";
+
+    private Path repo;
+    private String commit;
+
+    private String git(String... args) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of(GIT, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-C", repo.toString()));
+
+        command.addAll(List.of(args));
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
+        var outFile = Files.createTempFile(tmp, "git", ".out");
+
+        builder.redirectErrorStream(true);
+        builder.redirectOutput(outFile.toFile());
+        var process = builder.start();
+
+        assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
+        var text = Files.readString(outFile);
+
+        assertThat(process.exitValue()).as(String.join(" ", args) + ": " + text).isZero();
+        return text.strip();
+    }
+
+    private void repoWithTree() throws Exception {
+        repo = Files.createDirectories(tmp.resolve("src"));
+        git("init", "-q");
+        Files.writeString(repo.resolve("a.txt"), "one\n");
+        Files.createDirectories(repo.resolve("bin"));
+        Files.writeString(repo.resolve("bin/run.sh"), "#!/bin/sh\necho committed\n");
+        repo.resolve("bin/run.sh").toFile().setExecutable(true);
+        git("add", "-A");
+        git("commit", "-q", "-m", "c1");
+        commit = git("rev-parse", "HEAD");
+    }
+
+    private RootIoFixture.Out install(String... extra) throws Exception {
+        var args = new ArrayList<>(List.of("install-from-commit", "--src", repo.toString(), "--commit", commit, "--dest", "/opt/ops"));
+
+        args.addAll(List.of(extra));
+        return fx.call().run(args.toArray(String[]::new));
+    }
+
+    private void opt() throws IOException {
+        RootIoFixture.dir(fx.root.resolve("opt"), "rwxr-xr-x");
+    }
+
+    @Test
+    void install_installsTheTreeOfTheCommit_notTheWorkingTree() throws Exception {
+        repoWithTree();
+        opt();
+        Files.writeString(repo.resolve("a.txt"), "EDITED\n");
+        Files.writeString(repo.resolve("untracked.txt"), "U\n");
+        Files.delete(repo.resolve("bin/run.sh"));
+        Files.createSymbolicLink(repo.resolve("bin/run.sh"), Path.of("/etc/passwd"));
+
+        var out = install();
+        var dest = fx.root.resolve("opt/ops");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.text(dest.resolve("a.txt"))).isEqualTo("one\n");
+        assertThat(fx.text(dest.resolve("bin/run.sh"))).isEqualTo("#!/bin/sh\necho committed\n");
+        assertThat(Files.isSymbolicLink(dest.resolve("bin/run.sh"))).isFalse();
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(dest.resolve("bin/run.sh")))).isEqualTo("rwxr-xr-x");
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(dest.resolve("a.txt")))).isEqualTo("rw-r--r--");
+        assertThat(dest.resolve("untracked.txt")).doesNotExist();
+    }
+
+    @Test
+    void install_aSymlinkCommittedInTheTree_isRefused_andNothingAtAllIsInstalled() throws Exception {
+        repoWithTree();
+        opt();
+        Files.createSymbolicLink(repo.resolve("link"), Path.of("/etc/passwd"));
+        git("add", "-A");
+        git("commit", "-q", "-m", "c2");
+        commit = git("rev-parse", "HEAD");
+
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("symlink");
+        assertThat(fx.root.resolve("opt/ops")).as("validate every entry before the first write").doesNotExist();
+    }
+
+    @Test
+    void install_aSubmoduleEntryInTheTree_isRefused() throws Exception {
+        repoWithTree();
+        opt();
+        git("update-index", "--add", "--cacheinfo", "160000," + commit + ",sub");
+        git("commit", "-q", "-m", "c2");
+        commit = git("rev-parse", "HEAD");
+
+        assertThat(install().rc()).isEqualTo(REFUSE);
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void install_subdir_installsOnlyThatSubtree_withThePrefixStripped() throws Exception {
+        repoWithTree();
+        opt();
+
+        var out = install("--subdir", "bin");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.root.resolve("opt/ops/run.sh")).exists();
+        assertThat(fx.root.resolve("opt/ops/a.txt")).doesNotExist();
+    }
+
+    @Test
+    void install_isIdempotent_andDoesNotDeleteWhatItDidNotInstall() throws Exception {
+        repoWithTree();
+        opt();
+        install();
+        Files.writeString(fx.root.resolve("opt/ops/stale"), "s");
+
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.root.resolve("opt/ops/stale")).exists();
+    }
+
+    @Test
+    void install_aCommitThatIsNotThere_isRefused() throws Exception {
+        repoWithTree();
+        opt();
+        commit = "0".repeat(40);
+
+        assertThat(install().rc()).isEqualTo(REFUSE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HEAD", "main", "abc1234", "ABCDEF0123456789ABCDEF0123456789ABCDEF01"})
+    void install_aCommitThatIsNotAFullLowercaseSha_isAUsageError(String ref) throws Exception {
+        repoWithTree();
+        opt();
+        commit = ref;
+
+        assertThat(install().rc()).isEqualTo(USAGE);
+    }
+
+    @Test
+    void install_aSourceThatIsNotARepository_isRefused() throws Exception {
+        repoWithTree();
+        opt();
+        repo = Files.createDirectories(tmp.resolve("plain"));
+
+        assertThat(install().rc()).isEqualTo(REFUSE);
+    }
+
+    @Test
+    void install_inheritedGitEnvironment_isIgnored() throws Exception {
+        repoWithTree();
+        opt();
+        var other = Files.createDirectories(tmp.resolve("other"));
+        var saved = repo;
+
+        repo = other;
+        git("init", "-q");
+        repo = saved;
+        var out = fx.call().env("GIT_DIR", other.resolve(".git").toString()).env("GIT_OBJECT_DIRECTORY", other.resolve(".git/objects").toString())
+                    .run("install-from-commit", "--src", repo.toString(), "--commit", commit, "--dest", "/opt/ops");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.text(fx.root.resolve("opt/ops/a.txt"))).isEqualTo("one\n");
+    }
+
+    @Test
+    void install_aReplaceRefInTheSource_cannotSubstituteTheCommittedBytes() throws Exception {
+        repoWithTree();
+        opt();
+        var blob = git("rev-parse", commit + ":a.txt");
+        Files.writeString(repo.resolve("evil.tmp"), "EVIL\n");
+        var evil = git("hash-object", "-w", "evil.tmp");
+
+        git("replace", blob, evil);
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.text(fx.root.resolve("opt/ops/a.txt"))).isEqualTo("one\n");
+    }
+
+    @Test
+    void install_destThroughASymlink_isRefused_nothingWritten() throws Exception {
+        repoWithTree();
+        Files.createSymbolicLink(fx.root.resolve("opt"), fx.decoy);
+
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(fx.decoy.toFile().list()).isEmpty();
+    }
+
+    @Test
+    void install_destParentSwappedForASymlinkBetweenTwoSteps_isRefused_nothingWritten() throws Exception {
+        repoWithTree();
+        opt();
+
+        var out = fx.call().swap("opt", fx.decoy).run("install-from-commit", "--src", repo.toString(), "--commit", commit, "--dest", "/opt/ops");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(fx.decoy.toFile().list()).isEmpty();
+    }
+
+    @Test
+    void install_destGroupWritable_isRefused() throws Exception {
+        repoWithTree();
+        opt();
+        RootIoFixture.mode(fx.root.resolve("opt"), "rwxrwxr-x");
+
+        assertThat(install().rc()).isEqualTo(REFUSE);
+    }
+}
