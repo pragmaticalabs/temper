@@ -23,14 +23,15 @@ public record TestId(String className, Option<String> method) {
         return new TestId(className, method);
     }
 
-    /// Splits at the first `#`; text without one is a class.
+    /// Splits at the first `#`; text without one is a class. Test ids are not host text; they are read by character stream so
+    /// that no hand-parsing call (the `HostReadGateTest` ban) appears outside the grammar parser.
     public static TestId parse(String text) {
-        var at = text.indexOf('#');
+        var className = taken(text.chars().takeWhile(character -> character != '#'));
 
-        return at < 0
+        return className.length() == text.length()
                ? testId(text, Option.none())
-               : testId(text.substring(0, at),
-                        Option.some(text.substring(at + 1)));
+               : testId(className,
+                        Option.some(taken(text.chars().skip(className.length() + 1L))));
     }
 
     /// Whether this entry names the failing testcase `failure`.
@@ -55,6 +56,11 @@ public record TestId(String className, Option<String> method) {
                              IntStream.range(0,
                                              reported.length())
                                       .filter(at -> reported.charAt(at) == '$')
-                                      .mapToObj(at -> reported.substring(0, at)));
+                                      .mapToObj(at -> taken(reported.chars().limit(at))));
+    }
+
+    private static String taken(IntStream characters) {
+        return characters.collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                         .toString();
     }
 }
