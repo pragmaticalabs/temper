@@ -558,11 +558,15 @@ class RootIoTest {
 
     @Test
     void seam_asUidZero_isRefused() throws Exception {
-        Assumptions.assumeTrue(fx.uid == 0, "SKIPPED: unprivileged; rehearsal-host check (run the suite once as root)");
+        var call = fx.call();
 
-        var out = fx.call().run("canon");
+        if (fx.uid != 0) {
+            call.prefix("/usr/bin/unshare", "-r");
+        }
+        var out = call.run("canon");
 
-        assertThat(out.rc()).isEqualTo(REFUSE);
+        Assumptions.assumeFalse(out.rc() != REFUSE && out.err().contains("unshare"), "SKIPPED: no user namespaces on this host (" + out.err().strip() + "); rehearsal-host check");
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
         assertThat(out.err()).contains("uid 0");
     }
 

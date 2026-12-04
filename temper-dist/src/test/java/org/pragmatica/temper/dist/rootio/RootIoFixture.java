@@ -103,6 +103,12 @@ final class RootIoFixture {
         final List<String> seam = new ArrayList<>(List.of("--seam-anchor", base.toString(), "--seam-uid", Integer.toString(uid)));
         final Map<String, String> env = new HashMap<>();
         String stdin = "";
+        final List<String> prefix = new ArrayList<>();
+
+        Call prefix(String... command) {
+            prefix.addAll(List.of(command));
+            return this;
+        }
 
         Call exe(Path value) {
             exe = value;
@@ -155,7 +161,7 @@ final class RootIoFixture {
         }
 
         Out run(String... sub) throws IOException, InterruptedException {
-            var command = new ArrayList<String>();
+            var command = new ArrayList<String>(prefix);
 
             command.add(exe.toString());
             if (rootArg != null) {
