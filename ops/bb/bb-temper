@@ -461,7 +461,8 @@ if [ -n "$tk_id" ] && [ "$fin" = 1 ] && [ "$tk_state" = finished ]; then case $t
 BRD=$(bash -c 'LIB_READONLY=1; . "$HOME/tools/bb-queue-lib.sh" > /dev/null 2>&1 && printf %s "$BB_REPORT_DIRS"' 2> /dev/null)
 [ -n "$BRD" ] || echo "bb-temper: this host's ~/tools/bb-queue-lib.sh defines no BB_REPORT_DIRS: the per-module counts below are unavailable, not zero"
 for m in */; do for g in $BRD; do case $g in surefire-*|failsafe-*) ;; *) continue ;; esac; for r in ${m}target/$g; do [ -d "$r" ] || continue   # #189: an execution's own reportsDirectory counts too
-  d=$(echo "${r##*/}" | sed 's/-reports//'); f=$(find $r -maxdepth 1 -name 'TEST-*.xml' -newer .bb/run.marker 2>/dev/null); [ -n "$f" ] || continue
+  d=$(echo "${r##*/}" | sed 's/-reports//'); fe=$(mktemp); f=$(find $r -maxdepth 1 -name 'TEST-*.xml' -newer .bb/run.marker 2> "$fe")   # F1 (#189): find's errors are a line, never a silent zero
+  [ ! -s "$fe" ] || echo "${m%/} $d unreadable on the host (find failed): counts unavailable, not zero"; rm -f "$fe"; [ -n "$f" ] || continue
   echo "${m%/} $d $(cat $f | grep -o '<testcase ' | wc -l) testcases, failures $(cat $f | grep -c '<failure') errors $(cat $f | grep -c '<error') skipped $(cat $f | grep -c '<skipped')"; done; done; done
 echo 'known on Linux: temper-worker 1 skip = JobGcTest#aDeleteFailingMidway (macOS uchg; ops/dev/known-skips)'
 if [ -n "$tk_id" ] && [ "$fin" = 1 ] && [ "$tk_state" = finished ] && [ -n "$tk_rc" ] && [ "$file_rc" != "$tk_rc" ]; then echo "RC-MISMATCH ticket=$tk_rc file=$file_rc: the ticket record is the verdict; re-run the build in a fresh checkout; never edit or restore .bb/rc" >&2; exit 71; fi
@@ -476,12 +477,15 @@ EOF_REPORT
     # (the host's bb-queue-lib.sh: one definition for every bb tool; no host lib that defines it: exit 73, never a narrower guess). ALL: every such file anywhere in the checkout
     # except where no test writes a report (src/, target/classes, target/test-classes: fixture XML) and the build's own caches (.m2-local,
     # .git). ALL minus TOOK is a miss: the fetch is refused, so a count built from it cannot silently omit a report directory.
+    # F1: a listing that cannot be read (find's stderr, or no run.marker) is a refusal too, exit 74: an unreadable directory is never a smaller listing.
     read -r -d '' FETCH_SETS <<'EOF_SETS' || true
 BRD=$(bash -c 'LIB_READONLY=1; . "$HOME/tools/bb-queue-lib.sh" > /dev/null 2>&1 && printf %s "$BB_REPORT_DIRS"' 2> /dev/null)
 [ -n "$BRD" ] || { echo "bb-temper: this host's ~/tools/bb-queue-lib.sh defines no BB_REPORT_DIRS: install the lib that carries it first" >&2; exit 73; }
+[ -f .bb/run.marker ] || { echo "bb-temper: no .bb/run.marker in the checkout: this run's reports cannot be told from older ones" >&2; exit 74; }
 t=$(mktemp -d) || exit 1; trap 'rm -rf "$t"' EXIT
-for g in $BRD; do for d in ./*/target/$g; do [ -d "$d" ] && find "$d" -type f -name 'TEST-*.xml' -newer .bb/run.marker; done; done 2> /dev/null | sort > "$t/took"
-find . \( -name .git -o -name .m2-local -o -path '*/src' -o -path '*/target/classes' -o -path '*/target/test-classes' \) -prune -o -type f -name 'TEST-*.xml' -newer .bb/run.marker -print 2> /dev/null | sort > "$t/all"
+for g in $BRD; do for d in ./*/target/$g; do [ -d "$d" ] && find "$d" -type f -name 'TEST-*.xml' -newer .bb/run.marker; done; done 2>> "$t/err" | sort > "$t/took"
+find . \( -name .git -o -name .m2-local -o -path '*/src' -o -path '*/target/classes' -o -path '*/target/test-classes' \) -prune -o -type f -name 'TEST-*.xml' -newer .bb/run.marker -print 2>> "$t/err" | sort > "$t/all"
+[ ! -s "$t/err" ] || { echo "bb-temper: fetch refused: the host listing of test reports is incomplete (find could not read):" >&2; sort -u "$t/err" | sed 's/^/  /' >&2; exit 74; }
 EOF_SETS
     miss=$(rsh_ro "cd ~/$CO || exit 1; $FETCH_SETS; comm -13 \"\$t/took\" \"\$t/all\" | sed 's|/[^/]*\$||' | sort -u") || die "$?" "fetch: the report check failed"
     [ -z "$miss" ] || { echo "bb-temper: fetch refused: test-report directories on the host outside the fetched set (<module>/target/<dir> of BB_REPORT_DIRS):" >&2
