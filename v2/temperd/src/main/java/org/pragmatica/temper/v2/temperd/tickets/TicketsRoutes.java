@@ -30,6 +30,7 @@ import org.pragmatica.temper.v2.protocol.spec.SpecError.Malformed;
 import org.pragmatica.temper.v2.protocol.spec.SpecError.Refused;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.CancelCommand;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.ListQuery;
+import org.pragmatica.temper.v2.temperd.tickets.Refusals.SubmitRefused;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitAnswer;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitCommand;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.TicketQuery;
@@ -37,7 +38,6 @@ import org.pragmatica.temper.v2.temperd.tickets.Tickets.TicketServed;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.BadRequest;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.MethodNotAllowed;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchTicket;
-import org.pragmatica.temper.v2.temperd.tickets.TicketsError.SubmitRefused;
 
 
 /// The hand-written routes of the Tickets slice, registered through `META-INF/services` (the SPI Terra's generated routes use
