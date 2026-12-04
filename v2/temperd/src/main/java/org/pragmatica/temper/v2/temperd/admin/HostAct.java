@@ -1,13 +1,11 @@
 package org.pragmatica.temper.v2.temperd.admin;
 
-import java.time.Instant;
 import java.util.List;
 
 import org.pragmatica.aether.resource.db.SqlConnector;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.lang.Result;
-import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.controller.Host;
 import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.Ticket;
@@ -26,7 +24,7 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 /// fields; the epoch stays, so a readmit's next poll issues the next number), what the verb does beside the row, and the one
 /// `admin_acts` row. `retire` also seals the host's `RUNNING` tickets `LOST(host-retired)` ([Ticket#retiredFrom]) in that
 /// transaction; its `OFFERED` tickets are left to `K` (IB3), the retired epoch's accept never reaches the CAS. The seal time is taken
-/// after the `tickets` rows are locked, not when the call arrived (the `admin_acts` row keeps the time of the call).
+/// after the `tickets` rows are locked, not when the call arrived, and it is the `at` of the `admin_acts` row (one clock per act).
 sealed interface HostAct {
     String LOCKED = HostRows.SELECT + " WHERE name = ? FOR UPDATE";
     String UPDATE_STATE = "UPDATE hosts SET state = ? WHERE name = ?";
@@ -34,9 +32,16 @@ sealed interface HostAct {
     String RUNNING_ON = TicketRows.SELECT_ROWS
                       + " WHERE state = 'RUNNING' AND state_detail->>'host' = ? ORDER BY id FOR UPDATE";
 
-    /// What a verb does on the transaction beside the host row.
+    /// The host after the verb and the instant of the act.
+    record Done(Host next, UtcInstant at) {
+        static Done done(Host next, UtcInstant at) {
+            return new Done(next, at);
+        }
+    }
+
+    /// What a verb does on the transaction beside the host row; it answers the instant of the act, read after the verb's locks.
     interface Beside {
-        Promise<Unit> on(SqlConnector transaction, Host next);
+        Promise<UtcInstant> on(SqlConnector transaction, Host next);
     }
 
     static Promise<Acted> drain(SqlConnector connector, HostCommand command) {
@@ -85,27 +90,30 @@ sealed interface HostAct {
                           .flatMap(stored -> transition.apply(stored.host())
                                                        .async())
                           .flatMap(next -> written(transaction, next, beside))
-                          .flatMap(next -> logged(transaction, act, next));
+                          .flatMap(done -> logged(transaction, act, done));
     }
 
-    private static Promise<Host> written(SqlConnector transaction, Host next, Beside beside) {
+    private static Promise<Done> written(SqlConnector transaction, Host next, Beside beside) {
         return transaction.update(UPDATE_STATE,
                                   next.state().name(),
                                   next.name().text())
                           .flatMap(_ -> beside.on(transaction, next))
-                          .map(_ -> next);
+                          .map(at -> Done.done(next, at));
     }
 
-    private static Promise<Acted> logged(SqlConnector transaction, AdminAct act, Host next) {
-        return AdminLog.record(transaction, act).map(_ -> Acted.acted(act,
-                                                                      next.state().name()));
+    private static Promise<Acted> logged(SqlConnector transaction, AdminAct act, Done done) {
+        return AdminLog.record(transaction,
+                               act,
+                               done.at())
+                       .map(stamped -> Acted.acted(stamped,
+                                                   done.next().state().name()));
     }
 
-    private static Promise<Unit> nothing(SqlConnector transaction, Host next) {
-        return Promise.unitPromise();
+    private static Promise<UtcInstant> nothing(SqlConnector transaction, Host next) {
+        return AdminLog.now();
     }
 
-    private static Promise<Unit> sealRunning(SqlConnector transaction, Host next) {
+    private static Promise<UtcInstant> sealRunning(SqlConnector transaction, Host next) {
         return transaction.queryList(RUNNING_ON,
                                      TicketRows::ticket,
                                      next.name().text())
@@ -114,17 +122,18 @@ sealed interface HostAct {
                                                   next.name()));
     }
 
-    private static Promise<Unit> sealed(SqlConnector transaction, List<Ticket> rows, HostName host) {
-        return UtcInstant.utcInstant(Instant.now())
-                         .async()
-                         .flatMap(at -> sealedAt(transaction, rows, host, at));
+    private static Promise<UtcInstant> sealed(SqlConnector transaction, List<Ticket> rows, HostName host) {
+        return AdminLog.now().flatMap(at -> sealedAt(transaction, rows, host, at));
     }
 
-    private static Promise<Unit> sealedAt(SqlConnector transaction, List<Ticket> rows, HostName host, UtcInstant at) {
+    private static Promise<UtcInstant> sealedAt(SqlConnector transaction,
+                                                List<Ticket> rows,
+                                                HostName host,
+                                                UtcInstant at) {
         return Result.allOf(rows.stream().map(row -> TicketRows.stateParameters(row.retiredFrom(host, at))).toList())
                      .async()
                      .flatMap(parameters -> transaction.batch(TicketRows.UPDATE_STATE, parameters))
-                     .mapToUnit();
+                     .map(_ -> at);
     }
 
     record unused() implements HostAct {}

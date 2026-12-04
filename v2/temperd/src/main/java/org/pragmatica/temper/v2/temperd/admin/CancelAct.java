@@ -3,9 +3,11 @@ package org.pragmatica.temper.v2.temperd.admin;
 import org.pragmatica.aether.resource.db.SqlConnector;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.controller.ReadClock;
 import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.protocol.admin.AdminAct;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.admin.Admin.Acted;
 import org.pragmatica.temper.v2.temperd.admin.Admin.CancelCommand;
 import org.pragmatica.temper.v2.temperd.admin.AdminError.BadRequest;
@@ -45,14 +47,21 @@ sealed interface CancelAct {
                                          TicketRows::ticket,
                                          act.target())
                           .flatMap(found -> found.async(NoSuchTicket.noSuchTicket(act.target())))
-                          .flatMap(row -> transition(row).async())
-                          .flatMap(next -> written(transaction, next))
-                          .flatMap(state -> logged(transaction, act, state));
+                          .flatMap(row -> ControllerClock.read()
+                                                         .async()
+                                                         .flatMap(read -> effect(transaction, act, row, read)));
     }
 
-    private static Result<Ticket> transition(Ticket row) {
-        return ControllerClock.read().flatMap(read -> row.lapsed(read)
-                                                         .cancelledByRole(read.now()));
+    /// The instant of `read` is the one of the transition, of the lapse and of the `admin_acts` row.
+    private static Promise<Acted> effect(SqlConnector transaction, AdminAct act, Ticket row, ReadClock read) {
+        return row.lapsed(read)
+                  .cancelledByRole(read.now())
+                  .async()
+                  .flatMap(next -> written(transaction, next))
+                  .flatMap(state -> logged(transaction,
+                                           act,
+                                           read.now(),
+                                           state));
     }
 
     private static Promise<String> written(SqlConnector transaction, Ticket next) {
@@ -63,8 +72,8 @@ sealed interface CancelAct {
                          .map(StateCodec.Columns::state);
     }
 
-    private static Promise<Acted> logged(SqlConnector transaction, AdminAct act, String state) {
-        return AdminLog.record(transaction, act).map(_ -> Acted.acted(act, state));
+    private static Promise<Acted> logged(SqlConnector transaction, AdminAct act, UtcInstant at, String state) {
+        return AdminLog.record(transaction, act, at).map(stamped -> Acted.acted(stamped, state));
     }
 
     record unused() implements CancelAct {}
