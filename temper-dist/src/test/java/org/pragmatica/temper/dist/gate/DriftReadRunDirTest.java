@@ -13,7 +13,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 
-/// A10 (B4 F3: the failure-input tests deleted with the controller-hosts reader, 2b4ac4222, come back for `drift-read`): the root-only
+/// A10 (B4 F3: the failure-input tests deleted with the dropped v1 reader, 2b4ac4222, come back for `drift-read`): the root-only
 /// file under `/run/temper` that holds the names a run does not print is written only into a directory of root's that no one else may
 /// write, through a temporary file and a rename; a publish that fails refuses the run (83) and prints nothing. The arm that needs the
 /// file is D5's: a setuid file in a directory only root may see.
@@ -91,6 +91,7 @@ class DriftReadRunDirTest {
             Files.delete(box.root.resolve("run/temper/.keep"));
             Files.delete(box.root.resolve("run/temper"));
         });
+        box.chmod("755", "run");  // lock() closes the root to the test user; the script plays root and creates /run/temper in /run
         var out = box.compare();
 
         assertThat(out.rc()).as(out.out() + out.err()).isEqualTo(82);
@@ -99,14 +100,43 @@ class DriftReadRunDirTest {
                                                                                                  PosixFilePermission.OTHERS_WRITE);
     }
 
+    /// The fixture cannot make `lstat(/run/temper)` fail alone (a mode that hides it also makes D5's `find` fail, and the run ends
+    /// unread before A10 is reached), so the reader answers UNREADABLE for that one path: the publish must refuse, never create.
     @Test
-    void aRunTemperThatCannotBeTold_isRefused83_neverTakenForAbsent() throws Exception {
-        box.chmod("000", "run");
+    void aRunTemperThatCannotBeTold_isRefused_neverTakenForAbsent() throws Exception {
+        var harness = Files.createTempFile("harness", ".py");
+        var root = Files.createTempDirectory("rootless");
 
         try {
-            refused83(box.compare(), "/run/temper");
+            Files.writeString(harness, """
+                    import importlib.machinery, importlib.util, os, sys
+                    loader = importlib.machinery.SourceFileLoader("drift_read", sys.argv[1])
+                    m = importlib.util.module_from_spec(importlib.util.spec_from_loader("drift_read", loader))
+                    loader.exec_module(m)
+                    real = m.host_read
+                    def planted(path, kind="file"):
+                        if path == m.RUN_DIR and kind == "lstat":
+                            return m.Got(m.UNREADABLE, None, None, "Input/output error")
+                        return real(path, kind)
+                    m.host_read = planted
+                    m.ROOT = sys.argv[2]
+                    try:
+                        m.root_only_file("D5", ["new: /opt/hidden/su"])
+                        print("published")
+                    except m.Refused as e:
+                        print("refused: %s" % e)
+                    print("created" if os.path.exists(sys.argv[2] + m.RUN_DIR) else "not created")
+                    """);
+            var out = GateScripts.run(List.of("/usr/bin/python3", "-I", harness.toString(), GateScripts.DRIFT_READ.toString(), root.toString()),
+                                      Map.of());
+
+            assertThat(out.rc()).as(out.err()).isZero();
+            assertThat(out.out().lines().toList()).hasSize(2);
+            assertThat(out.out().lines().toList().get(0)).startsWith("refused: ").contains("/run/temper");
+            assertThat(out.out().lines().toList().get(1)).isEqualTo("not created");
         } finally {
-            box.chmod("755", "run");
+            Files.deleteIfExists(harness);
+            Files.deleteIfExists(root);
         }
     }
 

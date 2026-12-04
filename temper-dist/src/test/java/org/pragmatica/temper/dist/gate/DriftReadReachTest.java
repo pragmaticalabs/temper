@@ -192,6 +192,45 @@ class DriftReadReachTest {
         allGreen(box.compare());
     }
 
+    // ---- 4b. polkit: a rule that lets a non-root principal act as root or as aether (C-BB6-USERUNITS names it a door) ----
+    /// Guess G-B4-8 (what settles it: the lane-B design): the edge is read from the rule files of `/etc/polkit-1/rules.d`, which
+    /// grant by user, by group or to everyone; `pkcheck` needs a pid of the principal, which a closure over principals does not have.
+    @ParameterizedTest
+    @ValueSource(strings = {"if (subject.user == \"x\") { return polkit.Result.YES; }",
+                            "if (subject.isInGroup(\"x\")) { return polkit.Result.YES; }",
+                            "if (action.id == \"org.freedesktop.systemd1.manage-units\" && subject.user == \"x\") { return polkit.Result.YES; }",
+                            "return polkit.Result.YES;"})
+    void aPolkitRuleThatGrantsANonRootPrincipal_isRed(String body) throws Exception {
+        user("x", 3001, "x", "3001");
+        box.mutate(() -> box.put("etc/polkit-1/rules.d/50-x.rules", "polkit.addRule(function(action, subject) {\n    %s\n});\n".formatted(body)));
+
+        aetherRedNaming(box.compare(), "polkit");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"if (subject.user == \"x\") { return polkit.Result.NO; }",
+                            "if (subject.user == \"x\") { return polkit.Result.AUTH_ADMIN; }",
+                            "if (subject.user == \"root\") { return polkit.Result.YES; }"})
+    void aPolkitRuleThatDeniesOrAsksForAnAdministrator_orGrantsRoot_isGreen(String body) throws Exception {
+        user("x", 3001, "x", "3001");
+        box.mutate(() -> box.put("etc/polkit-1/rules.d/50-x.rules", "polkit.addRule(function(action, subject) {\n    %s\n});\n".formatted(body)));
+
+        allGreen(box.compare());
+    }
+
+    @Test
+    void aPolkitRulesDirectoryThatCannotBeRead_isUnread_neverGreen() throws Exception {
+        box.mutate(() -> box.put("etc/polkit-1/rules.d/50-x.rules", "polkit.addRule(function(action, subject) { return polkit.Result.NO; });\n"));
+        box.chmod("000", "etc/polkit-1/rules.d");
+        try {
+            var out = box.compare();
+
+            assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("unread");
+        } finally {
+            box.chmod("755", "etc/polkit-1/rules.d");
+        }
+    }
+
     // ---- 5. root-equivalent groups of aether's own ----------------------------------------------------------------------
     @ParameterizedTest
     @ValueSource(strings = {"disk:6", "lxd:110", "sudo:27", "adm:4"})
