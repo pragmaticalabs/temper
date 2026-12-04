@@ -103,4 +103,36 @@ public sealed interface UnitError extends Cause {
             return FACTORY.apply(what);
         }
     }
+
+    /// A seal of a ticket that already has its `record.json`: the agent never re-seals (IB4), so nothing is read, written or stopped.
+    record AlreadySealed(String ticket, String message) implements UnitError {
+        public AlreadySealed(String ticket, String message) {
+            this.ticket = ticket;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<AlreadySealed, String> FACTORY = Causes.forOneValue("Ticket %s is already sealed: its record is never rewritten",
+                                                                             AlreadySealed::new);
+
+        public static AlreadySealed alreadySealed(String ticket) {
+            return FACTORY.apply(ticket);
+        }
+    }
+
+    /// A release of a unit whose ticket has no `record.json` yet: seal, then release, never the other way round (D801).
+    record NotSealed(String ticket, String message) implements UnitError {
+        public NotSealed(String ticket, String message) {
+            this.ticket = ticket;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NotSealed, String> FACTORY = Causes.forOneValue("Ticket %s is not sealed: its unit is not released before its record exists",
+                                                                         NotSealed::new);
+
+        public static NotSealed notSealed(String ticket) {
+            return FACTORY.apply(ticket);
+        }
+    }
 }

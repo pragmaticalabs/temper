@@ -173,6 +173,11 @@ final class WindowFixture {
                    .orElseThrow();
     }
 
+    /// The fixture's command answers, for a test that wraps them (to log the order of the commands asked).
+    CommandRunner runner() {
+        return this::answer;
+    }
+
     WindowReader reader() {
         return readerOver(host.files());
     }
