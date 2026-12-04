@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.controller;
 import java.time.Duration;
 
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.controller.ControllerError.LaneMismatch;
 import org.pragmatica.temper.v2.controller.ControllerError.NotLeaseHolder;
 import org.pragmatica.temper.v2.controller.ControllerError.RecordConflict;
 import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
@@ -88,7 +89,9 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     /// cancelling another lane's ticket by mistake, it is not authentication. `ticketLane` is the lane column of the row
     /// (the core's `Submission` does not carry it).
     public Result<Ticket> cancelledBy(String ticketLane, String requestLane, UtcInstant at) {
-        return cancelledByRole(at);
+        return ticketLane.equals(requestLane)
+               ? cancelledByRole(at)
+               : LaneMismatch.laneMismatch(id(), requestLane).result();
     }
 
     /// `cancel` with no lane compare: `WAITING`/`OFFERED -> SEALED(CANCELLED)` at once (IB3), `RUNNING` sets `cancel_requested`
