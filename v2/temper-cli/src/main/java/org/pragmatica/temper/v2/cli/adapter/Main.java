@@ -9,6 +9,7 @@ import org.pragmatica.temper.v2.cli.Cli;
 
 import static org.pragmatica.lang.Unit.unit;
 
+
 /// The process entry the shim `exec`s: run the pure CLI, print its two texts, exit with its code.
 public sealed interface Main {
     @Contract
@@ -22,6 +23,7 @@ public sealed interface Main {
         System.err.print(answer.err());
         System.out.flush();
         System.exit(answer.code());
+
         return unit();
     }
 
