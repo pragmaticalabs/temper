@@ -75,9 +75,12 @@ public record PollLoop(PollSource source,
         };
     }
 
+    /// Discard first, then own: a kill between the two leaves the epoch unowned, so the next answer (the agent polls with epoch 0
+    /// and is told its epoch again) adopts again and the discard, idempotent, finishes. The other order owned the epoch with the
+    /// older directories still on disk, and the next answer, of the own epoch, never discarded them. `retire` has the same order.
     private Result<Unit> adopt(long epoch) {
-        return epochs.write(epoch)
-                     .flatMap(done -> book.discardOlderThan(epoch));
+        return book.discardOlderThan(epoch)
+                   .flatMap(done -> epochs.write(epoch));
     }
 
     private Result<Unit> applyAnswer(long epoch, AnswerBody answer) {
