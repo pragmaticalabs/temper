@@ -1,0 +1,5 @@
+#!/bin/sh
+# STUB (red commit): runs java as a child, not an exec.
+here=$(cd "$(dirname "$0")" && pwd)
+"${TEMPER_JAVA:-java}" -jar "${TEMPER_JAR:-$here/../lib/temper-cli.jar}" "$@"
+exit $?
