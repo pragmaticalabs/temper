@@ -9,15 +9,20 @@ import org.pragmatica.temper.v2.protocol.wait.WaitOutcome;
 
 /// Why one read of the controller gave no answer, and the ONE table that says what a wait does with it (C-S5M-WAIT: a wait
 /// retries only what can heal). `heals()` is the retry column, `code()` the exit code of a verb that ends on it (§10.2).
-/// STUB, red first: every failure heals and the status table reads every non-200 as unreached.
+/// The rows of `ofStatus`: 200 is read; 401 and 403 end it (`Auth`, 31); 404 ends it (`Missing`, 30, naming the path); every other
+/// status, the 5xx among them, and every connection failure or timeout is `Unreachable` (21), retried and counted. MARKED GUESS:
+/// 3xx and the other 4xx are `Unreachable` too, the ruling names no other row.
 public sealed interface ReadFailure extends Cause {
     int code();
     boolean heals();
 
     static Result<Unit> ofStatus(int status, String path) {
-        return status == 200
-               ? Result.success(Unit.unit())
-               : Unreachable.unreachable("the controller answered " + status).result();
+        return switch (status) {
+            case 200 -> Result.success(Unit.unit());
+            case 401, 403 -> Auth.auth("the controller refused the key (" + status + ") at " + path).result();
+            case 404 -> Missing.missing("the controller has no " + path + " (404)").result();
+            default -> Unreachable.unreachable("the controller answered " + status + " at " + path).result();
+        };
     }
 
     record Missing(String message) implements ReadFailure {
@@ -27,12 +32,12 @@ public sealed interface ReadFailure extends Cause {
 
         @Override
         public int code() {
-            return 1;
+            return ExitCodes.USAGE;
         }
 
         @Override
         public boolean heals() {
-            return true;
+            return false;
         }
     }
 
@@ -48,7 +53,7 @@ public sealed interface ReadFailure extends Cause {
 
         @Override
         public boolean heals() {
-            return true;
+            return false;
         }
     }
 
@@ -80,7 +85,7 @@ public sealed interface ReadFailure extends Cause {
 
         @Override
         public boolean heals() {
-            return true;
+            return false;
         }
     }
 }

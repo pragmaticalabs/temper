@@ -22,10 +22,9 @@ import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 
 
 /// The CLI's one wire client: the controller's routes over `java.net.http`, the key in `X-API-Key` (G2). A read ends in a
-/// `ReadFailure`: the controller not reached (no connection, a timeout, any status but 200 and the refused key) is `Unreachable`,
-/// a refused key (401, 403) is `Auth` (31), and a 200 body this CLI cannot read (not JSON, an unknown verdict name) is
-/// `Protocol` (32). MARKED GUESS: a 404 or a 5xx is `Unreachable`, not a verdict; the wire has no API version field yet, so the
-/// "unknown version" of 32 is an unreadable body.
+/// `ReadFailure`: a connection failure or timeout is `Unreachable`, every status goes through the one table `ReadFailure.ofStatus`
+/// (C-S5M-WAIT), and a 200 body this CLI cannot read (not JSON, an unknown verdict name) is `Protocol` (32). MARKED GUESS: the
+/// wire has no API version field yet, so the "unknown version" of 32 is an unreadable body.
 public record ControllerClient(String baseUrl, String key, Duration timeout, HttpClient http) implements Reads {
     private static final TypeToken<List<AlarmServedRead>> ALARMS = new TypeToken<List<AlarmServedRead>>() {};
 
@@ -55,7 +54,9 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     private Result<String> get(String path) {
         return Result.lift(cause -> ReadFailure.Unreachable.unreachable(cause.toString()),
                            (ThrowingFn0<HttpResponse<String>>)() -> send(path))
-                     .flatMap(ControllerClient::bodyOf);
+                     .flatMap(response -> ReadFailure.ofStatus(response.statusCode(),
+                                                               path)
+                                                     .map(_ -> response.body()));
     }
 
     private HttpResponse<String> send(String path) throws Exception {
@@ -66,14 +67,6 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
                                  .build();
 
         return http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-    }
-
-    private static Result<String> bodyOf(HttpResponse<String> response) {
-        return switch (response.statusCode()) {
-            case 200 -> Result.success(response.body());
-            case 401, 403 -> ReadFailure.Auth.auth("the controller refused the key (" + response.statusCode() + ")").result();
-            default -> ReadFailure.Unreachable.unreachable("the controller answered " + response.statusCode()).result();
-        };
     }
 
     private static Result<TicketReading> readingOf(String body) {
