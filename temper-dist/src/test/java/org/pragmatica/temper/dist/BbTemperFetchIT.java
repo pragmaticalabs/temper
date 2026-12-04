@@ -44,6 +44,8 @@ class BbTemperFetchIT {
         MacScripts.executable(bin.resolve("ssh"), "exec bash -c \"${@: -1}\"\n");
         Files.createDirectories(home.resolve(".temper/bb-bind"));
         Files.writeString(home.resolve(".temper/bb-bind/fx-x"), "bigboy\n");
+        Files.createDirectories(home.resolve("tools"));
+        Files.copy(BbFixtures.OPS_BB.resolve("bb-queue-lib.sh"), home.resolve("tools/bb-queue-lib.sh"));
         co = Files.createDirectories(home.resolve("work/co/fx-x/.bb")).getParent();
         Files.writeString(co.resolve(".bb/build.log"), "BUILD SUCCESS\n");
         Files.setLastModifiedTime(Files.createFile(co.resolve(".bb/run.marker")), MARKER);
@@ -188,5 +190,40 @@ class BbTemperFetchIT {
                              .containsPattern("m failsafe\\s+3 testcases, failures 0")
                              .containsPattern("m surefire-one-carrier\\s+10 testcases, failures 0")
                              .doesNotContain("surefire-old");
+    }
+
+    private void hostDefines(String globs) throws IOException {
+        var lib = home.resolve("tools/bb-queue-lib.sh");
+
+        Files.writeString(lib, Files.readString(lib).replaceAll("(?m)^BB_REPORT_DIRS=.*$", globs == null ? "" : "BB_REPORT_DIRS='" + globs + "'"));
+    }
+
+    /// The report directories are the HOST's definition (BB_REPORT_DIRS in its bb-queue-lib.sh), not a list in bb-temper: a host whose
+    /// definition adds a directory has it fetched. Mutation: the glob list written into bb-temper again -> the extra directory is a miss
+    /// (exit 72), red.
+    @Test
+    void theHostsDefinitionDrivesTheFetch() throws Exception {
+        hostDefines("surefire-reports* failsafe-reports* bb-test-reports extra-xml");
+        xml("m/target/extra-xml", "TEST-e.xml", FRESH, 1);
+        var run = fetch();
+
+        assertThat(run.rc()).as(run.err()).isZero();
+        assertThat(fetched()).containsExactly(".bb/build.log", "m/target/extra-xml/TEST-e.xml");
+    }
+
+    /// A host whose lib carries no definition cannot say what the report directories are: the fetch is refused (exit 73) and nothing is
+    /// fetched, never a narrower guess; `report` says its counts are unavailable instead of printing none. Mutation: an empty definition
+    /// treated as "fetch nothing" -> exit 0, red.
+    @Test
+    void aHostWithoutTheDefinition_refusesTheFetch_andReportSaysCountsAreUnavailable() throws Exception {
+        hostDefines(null);
+        xml("m/target/surefire-reports", "TEST-a.xml", FRESH, 1);
+        var fetch = fetch();
+        var report = temper("report");
+
+        assertThat(fetch.rc()).as(fetch.out()).isEqualTo(73);
+        assertThat(fetch.err()).contains("defines no BB_REPORT_DIRS");
+        assertThat(fetched()).isEmpty();
+        assertThat(report.out()).contains("counts below are unavailable, not zero").doesNotContain("testcases");
     }
 }
