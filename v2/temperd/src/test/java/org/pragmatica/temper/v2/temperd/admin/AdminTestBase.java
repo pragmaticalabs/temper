@@ -7,11 +7,13 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
@@ -253,9 +255,33 @@ abstract class AdminTestBase {
                    .replace("\"epoch\":0", "\"epoch\":" + epoch);
     }
 
-    /// `POST /agent/v1/records/{id}` from `host`'s key.
+    /// `PUT /agent/v1/records/{id}` from `host`'s key (IB4: the record upload is a PUT).
     HttpResponse<String> upload(String host, String id, String body) throws Exception {
-        return send(authorized(keyOf(host), "/agent/v1/records/" + id).POST(HttpRequest.BodyPublishers.ofString(body)));
+        return send(authorized(keyOf(host), "/agent/v1/records/" + id).PUT(HttpRequest.BodyPublishers.ofString(body)));
+    }
+
+    /// An admin call from another thread, answered whenever the transaction gets its locks.
+    CompletableFuture<HttpResponse<String>> adminLater(String path, String key) {
+        return CompletableFuture.supplyAsync(() -> adminUnchecked(path, key));
+    }
+
+    private HttpResponse<String> adminUnchecked(String path, String key) {
+        try {
+            return admin(path, key);
+        } catch (Exception failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    /// A second connection holding every `hosts` row `FOR UPDATE` until [#release]: a transaction that needs those rows waits.
+    Connection holdHosts() throws SQLException {
+        var connection = DriverManager.getConnection(jdbcUrl);
+
+        connection.setAutoCommit(false);
+        try (var handle = connection.createStatement()) {
+            handle.execute("SELECT name FROM hosts FOR UPDATE");
+        }
+        return connection;
     }
 
     /// An admin call: `POST path` with `key`, no body.
