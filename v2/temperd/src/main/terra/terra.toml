@@ -3,6 +3,8 @@
 [http]
 port = 8080
 security_mode = "api-key"
+# 64 MiB: the largest source bundle (design 11.1). One global cap, no per-route cap in the frozen Terra: 64 MiB + 1 is refused on every route.
+max_content_length = 67108864
 
 [api_keys.agent]
 key = "replace-through-environment-agent"
