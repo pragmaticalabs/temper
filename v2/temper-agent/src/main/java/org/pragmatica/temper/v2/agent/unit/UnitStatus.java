@@ -108,16 +108,14 @@ public sealed interface UnitStatus {
         });
     }
 
-    private static final List<String> TEXTS = List.of("ActiveState",
-                                                      "SubState",
-                                                      "Result",
-                                                      "ExecMainCode",
-                                                      "FragmentPath",
-                                                      "InvocationID",
-                                                      "ControlGroup");
-
     private static Result<UnitStatus> loaded(String unit, UnitProperties properties) {
-        return properties.texts(TEXTS)
+        return properties.texts(List.of("ActiveState",
+                                        "SubState",
+                                        "Result",
+                                        "ExecMainCode",
+                                        "FragmentPath",
+                                        "InvocationID",
+                                        "ControlGroup"))
                          .flatMap(texts -> numbered(unit, properties, texts));
     }
 
