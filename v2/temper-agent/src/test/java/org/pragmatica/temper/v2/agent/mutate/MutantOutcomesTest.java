@@ -102,4 +102,80 @@ class MutantOutcomesTest {
         assertThat(MutantOutcomes.classify(run(0, RAN, List.of()), EXPECT, false, Reading.TIMEOUT_WALL))
                 .isEqualTo(MutantOutcome.TIMEOUT_WALL);
     }
+
+    /// F1: one spelling for both sides. The id of a failing testcase is `classname#name` exactly as the surefire XML writes it
+    /// (S4's ReportScan, feat/v2-s4 .../report/ReportScan.java:87): `$Nested` and a parameterised `m(int)[2]` stay in it.
+    @Test
+    void aKillInANestedClassOfAnExpectedClassIsRed() {
+        var ran = Map.of("org.x.ATest$Nested", 2);
+
+        assertThat(MutantOutcomes.classify(run(1, ran, List.of("org.x.ATest$Nested#boom")), List.of("ATest"), false, Reading.WITHIN))
+                .isEqualTo(MutantOutcome.RED);
+    }
+
+    @Test
+    void anExpectedClassWhoseTestsAreAllNestedIsCreditedSoItSurvivesNeverNotRun() {
+        var ran = Map.of("org.x.ATest$Nested", 2, "org.x.ATest$Other", 1);
+
+        assertThat(MutantOutcomes.classify(run(0, ran, List.of()), List.of("ATest"), false, Reading.WITHIN))
+                .isEqualTo(MutantOutcome.SURVIVED);
+    }
+
+    @Test
+    void aNestedClassIsExpectedByItsOwnSpellingAndNotByItsOuterOrASibling() {
+        var ran = Map.of("org.x.Outer$Inner", 2, "org.x.Outer$Other", 1);
+        var expect = List.of("Outer$Inner#m");
+
+        assertThat(MutantOutcomes.classify(run(1, ran, List.of("org.x.Outer$Inner#m")), expect, false, Reading.WITHIN))
+                .isEqualTo(MutantOutcome.RED);
+        assertThat(MutantOutcomes.classify(run(1, ran, List.of("org.x.Outer$Other#m")), expect, false, Reading.WITHIN))
+                .isEqualTo(MutantOutcome.KILLED_ELSEWHERE);
+        assertThat(MutantOutcomes.classify(run(1, ran, List.of("org.x.Outer#m")), expect, false, Reading.WITHIN))
+                .isEqualTo(MutantOutcome.NOT_RUN);
+    }
+
+    @Test
+    void aParameterisedTestIsExpectedByTheNameTheReportSpellsAndNoOther() {
+        var ran = Map.of("org.x.TTest", 4);
+        var expect = List.of("TTest#m(int)[2]");
+
+        assertThat(MutantOutcomes.classify(run(1, ran, List.of("org.x.TTest#m(int)[2]")), expect, false, Reading.WITHIN))
+                .isEqualTo(MutantOutcome.RED);
+        assertThat(MutantOutcomes.classify(run(1, ran, List.of("org.x.TTest#m(int)[3]")), expect, false, Reading.WITHIN))
+                .isEqualTo(MutantOutcome.KILLED_ELSEWHERE);
+        assertThat(MutantOutcomes.classify(run(1, ran, List.of("org.x.TTest#m")), expect, false, Reading.WITHIN))
+                .isEqualTo(MutantOutcome.KILLED_ELSEWHERE);
+    }
+
+    @Test
+    void aClassNameThatMerelyStartsLikeTheExpectedClassIsNeitherCreditNorNested() {
+        assertThat(MutantOutcomes.classify(run(1, Map.of("org.x.ATestHelper", 2), List.of("org.x.ATestHelper#a")),
+                                           List.of("ATest"),
+                                           false,
+                                           Reading.WITHIN)).isEqualTo(MutantOutcome.NOT_RUN);
+        assertThat(MutantOutcomes.classify(run(1, RAN, List.of("org.x.ATestHelper$In#a")), EXPECT, false, Reading.WITHIN))
+                .isEqualTo(MutantOutcome.KILLED_ELSEWHERE);
+    }
+
+    @Test
+    void aControlWhoseTestsAreAllNestedIsAGreenBaseline() {
+        assertThat(Control.of(run(0, Map.of("org.x.ATest$Nested", 2), List.of()), List.of("ATest"))).isEqualTo(Control.GREEN);
+    }
+
+    /// F2: Maven run with `maven.test.failure.ignore` exits 0 with failures in the XML; the failures decide, not the exit code.
+    @Test
+    void aBuildThatExitedZeroWithFailuresInTheReportsIsRedOrKilledElsewhereNeverSurvived() {
+        assertThat(of(run(0, RAN, List.of("org.x.ATest#boom")))).isEqualTo(MutantOutcome.RED);
+        assertThat(of(run(0, RAN, List.of("org.x.CTest#c")))).isEqualTo(MutantOutcome.KILLED_ELSEWHERE);
+    }
+
+    @Test
+    void theWallTimeoutCarriesNoVerdictAndTheCpuTimeoutDoes() {
+        assertThat(MutantOutcomes.classify(run(0, RAN, List.of()), EXPECT, false, Reading.TIMEOUT_WALL).carriesVerdict())
+                .isFalse();
+        assertThat(MutantOutcomes.classify(run(0, RAN, List.of()), EXPECT, false, Reading.TIMEOUT).carriesVerdict())
+                .isTrue();
+        assertThat(MutantOutcomes.classify(run(1, RAN, List.of("org.x.ATest#a")), EXPECT, false, Reading.TIMEOUT_WALL))
+                .isEqualTo(MutantOutcome.TIMEOUT_WALL);
+    }
 }
