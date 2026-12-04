@@ -679,7 +679,7 @@ def chain_hits(subject, paths, search=(), owner_uid=None):
     """THE whole-path-chain check (D9's; the AETHER class runs the same): ({path: (component, "writable" | "owned")}, the `search`
     paths the uid may search). A chain is the components of the path and of the path with every link followed; a component is a hit
     when the uid may write it (the kernel's answer, asked as the uid) or, with `owner_uid`, owns it (followed or not)."""
-    chains = {path: components(path) + components(resolve(path)) for path in paths}
+    chains = {path: components(path)[::-1] + components(resolve(path))[::-1] for path in paths}  # each nearest the file first: the red names the most specific component
     writable, searchable = as_uid_access(subject, sorted({c for chain in chains.values() for c in chain}), list(search))
     hits = {}
     for path in sorted(chains):
@@ -968,7 +968,7 @@ def aether_login(o, account, from_files):
             raise Unread("sshd_config sets %s: whether aether is admitted is not decided" % k)
     patterns = lambda name: [w for key, a in config if key == name for w in a.split()]
     if any("@" in w for w in patterns("denyusers") + patterns("allowusers")):
-        raise Unread("sshd_config names a user@host pattern: not decided")
+        raise Unread("sshd_config names a user-at-host pattern: not decided")
     denied = any(fnmatch.fnmatchcase(AETHER, w) for w in patterns("denyusers"))
     allowed = not patterns("allowusers") or any(fnmatch.fnmatchcase(AETHER, w) for w in patterns("allowusers"))
     pam = settings.get("usepam", "no").lower() == "yes"
