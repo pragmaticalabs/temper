@@ -59,4 +59,16 @@ class RepeatPerRunCountsTest {
         RunReports.seal(workspace, runs, 1).unwrap();
         assertThat(RunReports.seal(workspace, runs, 2).unwrap().counts().testcases()).isZero();
     }
+
+    @Test
+    void aRunIndexSealedTwiceIsRefusedNotAddedTo(@TempDir Path ticket) {
+        var workspace = ticket.resolve("ws");
+        var runs = ticket.resolve("runs");
+
+        report(workspace, "m", "surefire", "A", 1, ok("p.A", "a()"));
+        RunReports.seal(workspace, runs, 1).unwrap();
+        report(workspace, "m", "surefire", "A", 1, ok("p.A", "a()"));
+        assertThat(RunReports.seal(workspace, runs, 1).fold(cause -> cause.message(), _ -> "sealed")).contains("runs/1").doesNotContain("sealed");
+        assertThat(ReportCounter.tally(runs.resolve("1")).unwrap().counts().testcases()).isEqualTo(1);
+    }
 }

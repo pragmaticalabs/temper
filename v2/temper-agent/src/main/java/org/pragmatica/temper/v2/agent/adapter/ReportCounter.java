@@ -1,15 +1,182 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.stream.Stream;
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
 
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.report.ReportScan;
 import org.pragmatica.temper.v2.agent.report.Tally;
+import org.pragmatica.temper.v2.agent.seam.HostError.Malformed;
+import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
+
+import static org.pragmatica.lang.Option.option;
+import static org.pragmatica.lang.Result.success;
 
 
-/// Counts the `<testcase>` elements of the reports under a tree (VR2).
+/// Counts the `<testcase>` elements of the reports under a tree (VR2), never the `tests=` attribute. It reads `TEST-*.xml` in
+/// `<tree>/**/target/{surefire,failsafe}-reports` and nothing outside the tree it is given, so a report left in a parent
+/// directory is never counted (VR2, TK3). A report that cannot be read or is not well-formed fails the whole count: an
+/// unreadable report is never zero testcases (the C-S2-HOSTREAD rule applied to reports). A DOCTYPE is refused, so no entity
+/// is ever resolved.
 public sealed interface ReportCounter {
+    String SUREFIRE = "surefire-reports";
+    String FAILSAFE = "failsafe-reports";
+    String TARGET = "target";
+    String PREFIX = "TEST-";
+    String SUFFIX = ".xml";
+
     static Result<Tally> tally(Path root) {
-        return Result.success(Tally.none());
+        return reports(root).flatMap(ReportCounter::tallied);
+    }
+
+    /// The report files under the root, sorted by path. A directory that cannot be listed fails the walk.
+    static Result<List<Path>> reports(Path root) {
+        return Result.lift(thrown -> unreadable(root, thrown), () -> drained(Files.walk(root)));
+    }
+
+    private static Result<Tally> tallied(List<Path> reports) {
+        return Result.allOf(reports.stream().map(ReportCounter::tallyOf).toList()).map(ReportCounter::summed);
+    }
+
+    private static Tally summed(List<Tally> tallies) {
+        return tallies.stream()
+                      .reduce(Tally.none(),
+                              Tally::plus);
+    }
+
+    private static List<Path> drained(Stream<Path> walk) {
+        try (walk) {
+            return walk.filter(ReportCounter::isReportName)
+                       .sorted()
+                       .toList();
+        }
+    }
+
+    private static boolean isReportName(Path path) {
+        var name = name(path);
+
+        return name.startsWith(PREFIX)
+               && name.endsWith(SUFFIX)
+               && inReportsDirectory(option(path.getParent()));
+    }
+
+    private static boolean inReportsDirectory(Option<Path> directory) {
+        return directory.filter(ReportCounter::isPlugin)
+                        .flatMap(plugin -> option(plugin.getParent()))
+                        .filter(target -> TARGET.equals(name(target)))
+                        .isPresent();
+    }
+
+    private static boolean isPlugin(Path directory) {
+        return SUREFIRE.equals(name(directory)) || FAILSAFE.equals(name(directory));
+    }
+
+    private static String name(Path path) {
+        return option(path.getFileName()).map(Path::toString)
+                     .or("");
+    }
+
+    /// One report: opened, scanned, and closed whichever way the scan ended.
+    private static Result<Tally> tallyOf(Path report) {
+        return Result.lift(thrown -> failed(report, thrown),
+                           () -> Files.newInputStream(report))
+                     .flatMap(stream -> closing(stream,
+                                                scanned(report, stream),
+                                                report));
+    }
+
+    private static Result<Tally> closing(InputStream stream, Result<Tally> scanned, Path report) {
+        var closed = Result.lift(thrown -> failed(report, thrown), stream::close);
+
+        return scanned.flatMap(tally -> closed.map(_ -> tally));
+    }
+
+    private static Result<Tally> scanned(Path report, InputStream stream) {
+        return Result.lift(thrown -> failed(report, thrown),
+                           () -> factory().createXMLStreamReader(stream))
+                     .flatMap(reader -> drained(reader, report));
+    }
+
+    /// No DTD and no external entity: the parser has nothing to resolve, and `drained` refuses the DOCTYPE event itself.
+    private static XMLInputFactory factory() {
+        var factory = XMLInputFactory.newFactory();
+
+        factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+
+        return factory;
+    }
+
+    private static Result<Tally> drained(XMLStreamReader reader, Path report) {
+        var scan = ReportScan.reportScan();
+        var more = success(true);
+
+        while (more.fold(_ -> false, again -> again)) {
+            more = step(reader, scan, report);
+        }
+
+        return more.map(_ -> scan.tally(SUREFIRE.equals(name(report.getParent()))));
+    }
+
+    private static Result<Boolean> step(XMLStreamReader reader, ReportScan scan, Path report) {
+        return Result.lift(thrown -> failed(report, thrown), reader::hasNext).flatMap(has -> has
+                                                                                             ? event(reader,
+                                                                                                     scan,
+                                                                                                     report)
+                                                                                             : success(false));
+    }
+
+    private static Result<Boolean> event(XMLStreamReader reader, ReportScan scan, Path report) {
+        return Result.lift(thrown -> failed(report, thrown), reader::next).flatMap(kind -> applied(reader,
+                                                                                                   scan,
+                                                                                                   report,
+                                                                                                   kind));
+    }
+
+    private static Result<Boolean> applied(XMLStreamReader reader, ReportScan scan, Path report, int kind) {
+        return kind == XMLStreamConstants.DTD
+               ? Malformed.malformed("report " + report, "a DOCTYPE is not allowed").result()
+               : success(fed(reader, scan, kind)).map(_ -> true);
+    }
+
+    private static ReportScan fed(XMLStreamReader reader, ReportScan scan, int kind) {
+        return switch (kind) {
+            case XMLStreamConstants.START_ELEMENT -> scan.start(reader.getLocalName(),
+                                                                attribute(reader, "classname"),
+                                                                attribute(reader, "name"),
+                                                                attribute(reader, "message"));
+            case XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA -> scan.characters(reader.getText());
+            case XMLStreamConstants.END_ELEMENT -> scan.end(reader.getLocalName());
+            default -> scan;
+        };
+    }
+
+    private static String attribute(XMLStreamReader reader, String key) {
+        return option(reader.getAttributeValue(null, key)).or("");
+    }
+
+    private static Cause failed(Path report, Throwable thrown) {
+        return thrown instanceof XMLStreamException
+               ? Malformed.malformed("report " + report, message(thrown))
+               : unreadable(report, thrown);
+    }
+
+    private static Cause unreadable(Path path, Throwable thrown) {
+        return Unreadable.unreadable(path.toString(),
+                                     thrown.getClass().getSimpleName() + ": " + message(thrown));
+    }
+
+    private static String message(Throwable thrown) {
+        return option(thrown.getMessage()).or("");
     }
 
     record unused() implements ReportCounter {}

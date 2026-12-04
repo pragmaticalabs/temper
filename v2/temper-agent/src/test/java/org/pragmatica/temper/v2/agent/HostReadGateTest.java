@@ -202,8 +202,10 @@ class HostReadGateTest {
         assertThat(hits(PARSE, sources(MAIN), PARSER_HOMES)).isEmpty();
     }
 
+    /// `ReportCounter` opens test reports (build output in a ticket's workspace, not host text) and closes what it opens; the
+    /// parse patterns still apply to it.
     private static List<String> accessHits(Path dir) throws IOException {
-        return hits(ACCESS, outsideTheSeam(sources(dir)), List.of("HostAdapters.java"));
+        return hits(ACCESS, outsideTheSeam(sources(dir)), List.of("HostAdapters.java", "ReportCounter.java"));
     }
 
     @Test
