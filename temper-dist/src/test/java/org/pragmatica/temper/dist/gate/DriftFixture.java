@@ -1,0 +1,392 @@
+package org.pragmatica.temper.dist.gate;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+
+/// A host in a box for `drift-read`: a fake root (`DRIFT_ROOT`, marked `.fake-root`) holding /proc, /etc, the mounts' trees and the
+/// gate's inputs, and a tool directory (`DRIFT_BIN`) of canned `sudo`, `ss`, `pkcheck` ... answers plus logging `setpriv` and `find`.
+/// Nothing runs as another uid: every directory of the root is read-only to the test user (so `access(W_OK)` answers no), and what
+/// an arm plants is made writable, or setuid, on purpose. Two subjects live side by side, `tpc` (2999, the baseline's) and `temper`
+/// (2001); [#subject] makes one of them the owner of its `/run/user/<uid>` socket and cgroup subtree.
+final class DriftFixture implements AutoCloseable {
+    static final int TEMPER = 2001;
+    static final int TPC = 2999;
+    static final String REV = "0123456789abcdef0123456789abcdef";
+    private static final String INIT_NS = "user:[4026531837]";
+
+    final Path base;
+    final Path root;
+    final Path bin;
+    final Path ans;
+    private int subject = TPC;
+    private boolean homeSearchable;
+
+    interface Step {
+        void run() throws Exception;
+    }
+
+    private DriftFixture(Path base) {
+        this.base = base;
+        root = base.resolve("root");
+        bin = base.resolve("bin");
+        ans = base.resolve("ans");
+    }
+
+    static DriftFixture create() throws Exception {
+        var f = new DriftFixture(Files.createTempDirectory("drift-box"));
+
+        f.populate();
+        f.lock();
+
+        return f;
+    }
+
+    // ---- building the box ------------------------------------------------------------------------------------
+    private void populate() throws Exception {
+        Files.createDirectories(ans);
+        Files.createDirectories(bin);
+        put(".fake-root", "");
+        put("etc/passwd",
+            "root:x:0:0::/root:/bin/sh\ntemper:x:2001:2001::/home/temper:/bin/sh\naether:x:2002:2002::/home/aether:/bin/sh\ntpc:x:2999:2999::/home/tpc:/bin/sh\n");
+        put("etc/group",
+            "root:x:0:\ntemper:x:2001:\naether:x:2002:\ndocker:x:998:aether\nsystemd-journal:x:997:\ntpc:x:2999:\n");
+        for (var f : List.of("usr/bin/docker",
+                             "usr/bin/systemctl",
+                             "usr/bin/systemd-run",
+                             "usr/local/sbin/seed-host",
+                             "usr/local/sbin/temper-gate",
+                             "usr/local/lib/temper-gate/drift-read",
+                             "usr/local/lib/temper-gate/controller-hosts",
+                             "usr/local/lib/temper-gate/v1-closed")) {
+            put(f, "#!/bin/sh\n");
+        }
+
+        put("etc/temper/host-gates.rows", "rows\n");
+        put("etc/temper/standing", "standing\n");
+        put("etc/temper/hosts.map", "map\n");
+        writeLedger(REV);
+        put("snap/core20/2922/usr/bin/su", "su");
+        chmod("4755", "snap/core20/2922/usr/bin/su");
+        put("home/aether/.config/temper/controller.toml", "");
+        put("var/lib/systemd/linger/.keep", "");
+        put("var/spool/cron/crontabs/.keep", "");
+        put("var/spool/cron/atjobs/.keep", "");
+        put("run/user/2001/.keep", "");
+        put("run/user/2999/.keep", "");
+        put("run/systemd/.keep", "");
+        put("sys/fs/cgroup/.keep", "");
+        for (var uid : List.of(TEMPER, TPC)) {
+            put("sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/x".formatted(uid, uid), "");
+            socket("run/user/%d/bus".formatted(uid));
+            process(100 + (uid == TPC
+                           ? 100
+                           : 0),
+                    uid,
+                    "%d".formatted(uid),
+                    "0000000000000000",
+                    "/user.slice/user-%d.slice/user@%d.service/app.slice/a.service".formatted(uid, uid),
+                    INIT_NS);
+        }
+
+        socket("run/systemd/notify");
+        Files.createDirectories(root.resolve("proc/1/ns"));
+        Files.createSymbolicLink(root.resolve("proc/1/ns/user"), Path.of(INIT_NS));
+        mounts("""
+               1 0 8:1 / / rw - ext4 /dev/sda1 rw
+               2 1 0:5 / /proc rw - proc proc rw
+               3 1 0:6 / /sys rw - sysfs sysfs rw
+               4 3 0:7 / /sys/fs/cgroup rw - cgroup2 cgroup2 rw
+               5 1 0:8 / /run rw - tmpfs tmpfs rw
+               6 5 0:9 / /run/user/2001 rw - tmpfs tmpfs rw
+               7 1 8:2 / /usr/local rw - ext4 /dev/sda2 rw
+               8 1 7:1 / /snap/core20/2922 ro - squashfs /dev/loop1 ro
+               9 1 0:10 / /var/lib/docker/overlay2/x/merged rw - overlay overlay rw
+               """);
+        answers();
+        tools();
+    }
+
+    private void answers() throws IOException {
+        for (var user : List.of("temper", "tpc")) {
+            var uid = user.equals("temper")
+                      ? TEMPER
+                      : TPC;
+
+            Files.writeString(ans.resolve("id." + user), user + "\n");
+            Files.writeString(ans.resolve("sudoU." + user),
+                              "Matching Defaults entries for %s on h:\n    env_reset\n\nUser %s may run the following commands on h:\n    (root) NOPASSWD: /usr/local/sbin/temper-gate\n".formatted(user,
+                                                                                                                                                                                                    user));
+            Files.writeString(ans.resolve("sudon." + uid),
+                              "User %s may run the following commands on h:\n    (root) NOPASSWD: /usr/local/sbin/temper-gate\n".formatted(user));
+            Files.writeString(ans.resolve("passwd." + user), user + " L 2026-12-01 0 99999 7 -1\n");
+        }
+
+        Files.writeString(ans.resolve("id.aether"), "aether docker\n");
+        Files.writeString(ans.resolve("ss-tcp"),
+                          "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nLISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))\nLISTEN 0 128 *:7070 *:* users:((\"java\",pid=5,fd=9))\n");
+        Files.writeString(ans.resolve("ss-unix"),
+                          "Netid State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nu_str LISTEN 0 4096 /run/systemd/private 111 * 0 users:((\"systemd\",pid=1,fd=4))\n");
+        Files.writeString(ans.resolve("ss-xl"),
+                          "Netid State Recv-Q Send-Q Local Address:Port Peer Address:Port\nu_str LISTEN 0 10 @/tmp/dbus-abc 222 * 0\n");
+        Files.writeString(ans.resolve("getcap"), "");
+        Files.writeString(ans.resolve("pkaction"),
+                          "org.freedesktop.login1.set-self-linger\norg.freedesktop.login1.inhibit-delay-shutdown\norg.freedesktop.systemd1.manage-units\n");
+        Files.writeString(ans.resolve("pk.org.freedesktop.login1.set-self-linger"), "0");
+        Files.writeString(ans.resolve("pk.org.freedesktop.login1.inhibit-delay-shutdown"), "0");
+        Files.writeString(ans.resolve("sessions"), "");
+        Files.writeString(ans.resolve("units"), "ssh.service loaded active running OpenBSD Secure Shell server\n");
+        Files.writeString(ans.resolve("show"),
+                          "ExecStart={ path=/usr/bin/docker ; argv[]=/usr/bin/docker ; }\nFragmentPath=/etc/systemd/system/ssh.service\nDropInPaths=\n\n");
+        Files.writeString(ans.resolve("atq"), "");
+    }
+
+    private void tools() throws IOException {
+        var a = ans.toString();
+
+        tool("id", "cat '%s'/id.\"$2\"".formatted(a));
+        tool("sudo",
+             "if [ \"$1\" = -l ] && [ \"$2\" = -U ]; then cat '%1$s'/sudoU.\"$3\"; else cat '%1$s'/sudon.\"$FAKE_UID\"; fi".formatted(a));
+        tool("ss",
+             "case \"$1\" in -ltnp) cat '%1$s'/ss-tcp;; -lxp) cat '%1$s'/ss-unix;; -xl) cat '%1$s'/ss-xl;; esac".formatted(a));
+        tool("getcap", "cat '%s'/getcap".formatted(a));
+        tool("pkaction", "cat '%s'/pkaction".formatted(a));
+        tool("pkcheck", "f='%s'/pk.\"$2\"; if [ -f \"$f\" ]; then exit \"$(cat \"$f\")\"; fi; exit 1".formatted(a));
+        tool("passwd", "cat '%s'/passwd.\"$2\"".formatted(a));
+        tool("loginctl", "cat '%s'/sessions".formatted(a));
+        tool("systemctl", "case \"$1\" in list-units) cat '%1$s'/units;; show) cat '%1$s'/show;; esac".formatted(a));
+        tool("atq", "cat '%s'/atq".formatted(a));
+        tool("setpriv",
+             "echo \"$1 $2 $3 $4\" >> '%s'/setpriv.log\nwhile [ \"${1#--}\" != \"$1\" ]; do case \"$1\" in --reuid=*) export FAKE_UID=\"${1#--reuid=}\";; esac; shift; done\nexec \"$@\"".formatted(a));
+        tool("find", "echo \"$*\" >> '%s'/find.log\nexec /usr/bin/find \"$@\"".formatted(a));
+    }
+
+    private void tool(String name, String body) throws IOException {
+        var file = bin.resolve(name);
+
+        Files.writeString(file, "#!/bin/bash\n" + body + "\n");
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
+    void removeTool(String name) throws IOException {
+        Files.delete(bin.resolve(name));
+    }
+
+    void answer(String name, String content) throws IOException {
+        Files.writeString(ans.resolve(name), content);
+    }
+
+    void resetLogs() throws IOException {
+        Files.deleteIfExists(ans.resolve("setpriv.log"));
+        Files.deleteIfExists(ans.resolve("find.log"));
+    }
+
+    String log(String name) throws IOException {
+        return Files.exists(ans.resolve(name))
+               ? Files.readString(ans.resolve(name))
+               : "";
+    }
+
+    // ---- state an arm changes --------------------------------------------------------------------------------
+    void put(String rel, String content) throws IOException {
+        var file = root.resolve(rel);
+
+        Files.createDirectories(file.getParent());
+        Files.deleteIfExists(file);
+        Files.writeString(file, content);
+    }
+
+    void socket(String rel) throws Exception {
+        var file = root.resolve(rel);
+
+        Files.createDirectories(file.getParent());
+        Files.deleteIfExists(file);
+        exec(List.of("/usr/bin/python3",
+                     "-c",
+                     "import os,socket,sys;os.chdir(sys.argv[1]);socket.socket(socket.AF_UNIX).bind(sys.argv[2])",
+                     file.getParent().toString(),
+                     file.getFileName().toString()));
+    }
+
+    void chmod(String mode, String rel) throws Exception {
+        exec(List.of("/bin/chmod",
+                     mode,
+                     root.resolve(rel).toString()));
+    }
+
+    void mounts(String mountinfo) throws IOException {
+        put("proc/self/mountinfo", mountinfo);
+    }
+
+    void writeLedger(String rev) throws Exception {
+        put("etc/temper/ledger",
+            "2026-12-01T00:00:00Z first-act %s %s %s %s deadbeef\n".formatted(md5("rows\n"),
+                                                                              md5("standing\n"),
+                                                                              md5("map\n"),
+                                                                              rev));
+    }
+
+    /// A pid of the uid: its status, cgroup and user-namespace link.
+    void process(int pid, int uid, String groups, String capEff, String cgroup, String userNs) throws IOException {
+        put("proc/%d/status".formatted(pid),
+            "Name:\tsleep\nUid:\t%1$d\t%1$d\t%1$d\t%1$d\nGid:\t%1$d\t%1$d\t%1$d\t%1$d\nGroups:\t%2$s\nCapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t%3$s\nCapAmb:\t0000000000000000\n".formatted(uid,
+                                                                                                                                                                                                                  groups,
+                                                                                                                                                                                                                  capEff));
+        put("proc/%d/cgroup".formatted(pid), "0::" + cgroup + "\n");
+        Files.createDirectories(root.resolve("proc/%d/ns".formatted(pid)));
+        Files.deleteIfExists(root.resolve("proc/%d/ns/user".formatted(pid)));
+        Files.createSymbolicLink(root.resolve("proc/%d/ns/user".formatted(pid)),
+                                 Path.of(userNs));
+    }
+
+    static String md5(String text) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(text.getBytes()));
+    }
+
+    /// Runs `step` with the whole root writable, then locks it again.
+    void mutate(Step step) throws Exception {
+        unlock();
+        try {
+            step.run();
+        } finally {
+            lock();
+        }
+    }
+
+    void subject(int uid) throws Exception {
+        subject = uid;
+        mutate(() -> {});
+    }
+
+    void homeSearchable(boolean searchable) throws Exception {
+        homeSearchable = searchable;
+        mutate(() -> {});
+    }
+
+    // ---- locking ---------------------------------------------------------------------------------------------
+    private void lock() throws Exception {
+        walk(root, true);
+        for (var uid : List.of(TEMPER, TPC)) {
+            var own = uid == subject;
+            var cg = root.resolve("sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service".formatted(uid, uid));
+
+            setMode(cg,
+                    own
+                    ? "rwxr-xr-x"
+                    : "r-xr-xr-x");
+            setMode(cg.resolve("x"),
+                    own
+                    ? "rw-r--r--"
+                    : "r--r--r--");
+            setMode(root.resolve("run/user/%d/bus".formatted(uid)),
+                    own
+                    ? "rwxr-xr-x"
+                    : "r-xr-xr-x");
+        }
+
+        setMode(root.resolve("home/aether"),
+                homeSearchable
+                ? "rwxr-xr-x"
+                : "---------");
+    }
+
+    private void unlock() throws Exception {
+        walk(root, false);
+    }
+
+    private void walk(Path path, boolean lock) throws IOException {
+        if (Files.isSymbolicLink(path)) {
+            return;
+        }
+
+        if (Files.isDirectory(path)) {
+            setMode(path, "rwxr-xr-x");
+            try (Stream<Path> children = Files.list(path)) {
+                for (var child : children.toList()) {
+                    walk(child, lock);
+                }
+            }
+
+            setMode(path,
+                    lock
+                    ? "r-xr-xr-x"
+                    : "rwxr-xr-x");
+        } else if (Files.isRegularFile(path) && !special(path)) {
+            setMode(path,
+                    lock
+                    ? "r--r--r--"
+                    : "rw-r--r--");
+        } else if (!lock && !Files.isRegularFile(path)) {
+            setMode(path, "rwxr-xr-x");
+        }
+    }
+
+    private static boolean special(Path file) throws IOException {
+        return ((Integer) Files.getAttribute(file, "unix:mode") & 07000) != 0;
+    }
+
+    private static void setMode(Path path, String mode) throws IOException {
+        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(mode));
+    }
+
+    // ---- running ---------------------------------------------------------------------------------------------
+    Map<String, String> env() {
+        return Map.of("DRIFT_ROOT", root.toString(), "DRIFT_BIN", bin.toString());
+    }
+
+    GateScripts.Out compare() throws Exception {
+        return GateScripts.run(List.of(GateScripts.DRIFT_READ.toString()),
+                               env());
+    }
+
+    GateScripts.Out run(String... args) throws Exception {
+        var command = new java.util.ArrayList<String>();
+
+        command.add(GateScripts.DRIFT_READ.toString());
+        command.addAll(List.of(args));
+
+        return GateScripts.run(command, env());
+    }
+
+    /// The P-11 flow: the script takes the baseline as `tpc`, the owner installs it, and the subject becomes `temper`.
+    void takeBaseline() throws Exception {
+        subject(TPC);
+        var out = run("take", "tpc", REV);
+
+        if (out.rc() != 0) {
+            throw new AssertionError("take failed: " + out);
+        }
+
+        mutate(() -> put("etc/temper/drift-baseline.json", out.out()));
+        subject(TEMPER);
+    }
+
+    String baseline() throws IOException {
+        return Files.readString(root.resolve("etc/temper/drift-baseline.json"));
+    }
+
+    void exec(List<String> command) throws Exception {
+        var out = GateScripts.run(command, Map.of());
+
+        if (out.rc() != 0) {
+            throw new AssertionError(command + " -> " + out);
+        }
+    }
+
+    @Override
+    public void close() throws Exception {
+        unlock();
+        try (Stream<Path> all = Files.walk(base)) {
+            for (var p : all.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(p);
+            }
+        }
+    }
+}

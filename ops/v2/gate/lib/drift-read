@@ -1,0 +1,745 @@
+#!/usr/bin/python3
+"""drift-read: the drift read of design §13.4.6 (P-11 to P-13), a fixed root script behind row `read-drift`.
+
+Run as root through `sudo temper-gate read-drift -- /usr/local/lib/temper-gate/drift-read`. It claims only the classes it
+reads: each class compares a fresh enumeration with the baseline, and the baseline is taken by THIS script as the scratch
+uid `tpc` (`drift-read take <user> [<rev-md5>]` prints it). Every "as the uid" read runs under
+`setpriv --reuid=<uid> --regid=<gid> --init-groups`. The run prints the mount list it walked and the ones it excluded, each
+class green, red or unread (an unreadable class is never green), and the classes not read.
+
+Arguments: none (compare), or `take <user> [<rev-md5>]`. Anything else is refused (83) with nothing on stdout.
+Exit: 0 every class green; 82 a class red; 83 a class unread, the baseline unusable, or the call refused.
+
+Baseline /etc/temper/drift-baseline.json: {"classes": {"<class>": [{"key": ..., "reason": ...}]},
+"stage": {"rev": {"value": <md5 of the unsubstituted rows file>, "reason": ...}}}. An entry without a reason refuses the run.
+
+Test seam: DRIFT_ROOT (a directory holding the marker file `.fake-root`; every path this script reads is read under it) and
+DRIFT_BIN (the only tool directory then searched). Both are honoured only as a pair and only with the marker; the gate execs
+this script with a cleared environment, and a root caller that sets them has no marker to point at.
+"""
+import datetime
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+
+DEFAULT_BIN = ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin")
+MARKER = ".fake-root"
+BASELINE = "/etc/temper/drift-baseline.json"
+LEDGER = "/etc/temper/ledger"
+INPUTS = ("/etc/temper/host-gates.rows", "/etc/temper/standing", "/etc/temper/hosts.map")
+GATE_DIR = "/usr/local/lib/temper-gate"
+PROGRAMS = ("/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run", GATE_DIR + "/controller-deploy",
+            GATE_DIR + "/controller-hosts", GATE_DIR + "/drift-read", GATE_DIR + "/temper-pg-recreate",
+            GATE_DIR + "/v1-closed", "/usr/local/sbin/seed-host")
+GATES = ("/usr/local/sbin/temper-gate", "/usr/local/bin/temper-gate")
+# pseudo-filesystems named by fstype (§13.4.6 C-D1); `overlay` only under a container data root (CONTAINER_ROOTS)
+PSEUDO = frozenset(("proc", "sysfs", "cgroup2", "devpts", "mqueue", "debugfs", "tracefs", "securityfs", "pstore", "bpf",
+                    "configfs", "fusectl", "hugetlbfs", "autofs", "binfmt_misc", "efivarfs", "nsfs"))
+CONTAINER_ROOTS = ("/var/lib/docker/", "/var/lib/containers/", "/var/lib/containerd/", "/run/docker/", "/run/containerd/")
+CONTAINER_MARKS = ("/.local/share/containers/", "/.local/share/docker/")
+RUN_USER_FSTYPES = frozenset(("tmpfs", "fuse.portal"))
+NOT_READ = ("credentials uid temper could read that carry another party's authority (bearer tokens, ssh keys, database "
+            "passwords), beyond D11's holders",
+            "device nodes (/dev/net/tun, /dev/fuse, /dev/vfio/vfio)",
+            "D-Bus methods that do not go through polkit")
+POLKIT_WITHOUT_AUTH = 0
+POLKIT_ANSWERS = (0, 1, 2, 3)
+FIND_BOUND = 900
+CLASSES = ("MOUNTS", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D11", "D12")
+TWO_WAY = frozenset(("MOUNTS", "D5", "D7"))
+ENV = {}
+ROOT = ""
+BIN = DEFAULT_BIN
+
+
+class Unread(Exception):
+    """A read that could not be made: the class is unread, never green."""
+
+
+class Refused(Exception):
+    """The call or one of its trusted inputs is refused: nothing is claimed."""
+
+
+class Obs:
+    """What one class read: `keys` (compared with the baseline), `rules` (red without a baseline), `unread` reasons."""
+
+    def __init__(self):
+        self.keys = set()
+        self.rules = []
+        self.unread = []
+        self.notes = []
+
+
+def refuse(text):
+    raise Refused(text)
+
+
+def p(path):
+    return ROOT + path
+
+
+def unp(path):
+    return path[len(ROOT):] if ROOT and path.startswith(ROOT) else path
+
+
+def tool(name):
+    for d in BIN:
+        c = os.path.join(d, name)
+        if os.path.isfile(c) and os.access(c, os.X_OK):
+            return c
+    raise Unread("tool absent: " + name)
+
+
+def run(argv, stdin=None):
+    try:
+        return subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=FIND_BOUND, env=ENV)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Unread("%s: %s" % (os.path.basename(argv[0]), e))
+
+
+def read_text(path):
+    try:
+        with open(p(path), "r", errors="replace") as f:
+            return f.read()
+    except OSError as e:
+        raise Unread("cannot read %s: %s" % (path, e.strerror))
+
+
+def trusted(path):
+    """A root-owned input opened without following a link; owner and mode checked on the open fd (not group/other-writable)."""
+    try:
+        fd = os.open(p(path), os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as e:
+        raise Refused("cannot open %s: %s" % (path, e.strerror))
+    try:
+        st = os.fstat(fd)
+        owner = os.geteuid() if ROOT else 0
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != owner or st.st_mode & 0o022:
+            raise Refused("%s is not a regular file owned by root and not group- or other-writable" % path)
+        with os.fdopen(fd, "r", errors="replace", closefd=False) as f:
+            return f.read()
+    finally:
+        os.close(fd)
+
+
+# ---- identity, /proc ----------------------------------------------------------------------------------------------
+
+class Subject:
+    def __init__(self, role, user):
+        self.role = role
+        self.user = user
+        self.uid = None
+        self.gid = None
+        for line in read_text("/etc/passwd").splitlines():
+            f = line.split(":")
+            if len(f) >= 4 and f[0] == user:
+                self.uid, self.gid = int(f[2]), int(f[3])
+        if self.uid is None:
+            raise Unread("no such user: " + user)
+
+    def drop(self, *argv):
+        """`argv` as the uid: setpriv --reuid --regid --init-groups (the groups the uid's login would carry)."""
+        return [tool("setpriv"), "--reuid=%d" % self.uid, "--regid=%d" % self.gid, "--init-groups"] + list(argv)
+
+
+def groups_map():
+    out = {}
+    for line in read_text("/etc/group").splitlines():
+        f = line.split(":")
+        if len(f) >= 3 and f[2].isdigit():
+            out[int(f[2])] = f[0]
+    return out
+
+
+def proc_status(pid):
+    fields = {}
+    try:
+        with open(p("/proc/%s/status" % pid), errors="replace") as f:
+            for line in f:
+                k, _, v = line.partition(":")
+                fields[k] = v.split()
+    except OSError:
+        return None
+    return fields
+
+
+def pids_of(subject):
+    """{pid: status fields} for every pid whose real or effective uid is the subject's (a pid that exits meanwhile is skipped)."""
+    try:
+        names = os.listdir(p("/proc"))
+    except OSError as e:
+        raise Unread("cannot list /proc: " + e.strerror)
+    found = {}
+    for n in sorted(names, key=lambda s: (len(s), s)):
+        if n.isdigit():
+            st = proc_status(n)
+            if st and str(subject.uid) in st.get("Uid", [])[:2]:
+                found[n] = st
+    return found
+
+
+def norm_run_user(path, uid):
+    return path.replace("/run/user/%d/" % uid, "/run/user/<U>/", 1)
+
+
+# ---- the search space (C-D1) -------------------------------------------------------------------------------------
+
+def mountinfo():
+    """[(mountpoint, fstype)] in mountinfo order; a stacked mountpoint keeps its last entry."""
+    seen = {}
+    for line in read_text("/proc/self/mountinfo").splitlines():
+        head, sep, tail = line.partition(" - ")
+        h, t = head.split(), tail.split()
+        if not sep or len(h) < 5 or not t:
+            raise Unread("malformed mountinfo line")
+        mp = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), h[4])
+        seen[mp] = t[0]
+    return sorted(seen.items())
+
+
+def excluded(mp, fstype):
+    if fstype in PSEUDO:
+        return True
+    return fstype == "overlay" and (mp.startswith(CONTAINER_ROOTS) or any(m in mp + "/" for m in CONTAINER_MARKS)
+                                    or re.match(r"/run/user/\d+/(containers|docker)/", mp + "/") is not None)
+
+
+def search_space():
+    walked, skipped = [], []
+    for mp, t in mountinfo():
+        (skipped if excluded(mp, t) else walked).append((mp, t))
+    return walked, skipped
+
+
+def snap_key(path):
+    m = re.match(r"/snap/([^/]+)/[^/]+(/.*)?$", path)
+    return ("snap:%s:%s" % (m.group(1), (m.group(2) or "/")[1:])) if m else None
+
+
+def run_user_key(path):
+    m = re.match(r"/run/user/(\d+)(/.*)?$", path)
+    return ("runuser:%s:%s" % (m.group(1), (m.group(2) or "/")[1:])) if m else None
+
+
+def normalise(path):
+    """R12-6: a pattern class is a path normalisation every class that reads the mount applies."""
+    return snap_key(path) or run_user_key(path) or path
+
+
+def mount_key(mp, fstype):
+    if fstype == "squashfs" and snap_key(mp) is not None:
+        return "mount " + snap_key(mp) + " squashfs"
+    return None if run_user_key(mp) and fstype in RUN_USER_FSTYPES else "mount %s %s" % (mp, fstype)
+
+
+# ---- the classes -----------------------------------------------------------------------------------------------
+
+def read_mounts(ctx):
+    o = Obs()
+    for mp, t in ctx["walked"]:
+        k = mount_key(mp, t)
+        if k:
+            o.keys.add(k)
+    return o
+
+
+def role_group(subject, gid, names):
+    return "<primary>" if gid == subject.gid else names.get(gid, "gid:%d" % gid)
+
+
+def read_groups_of(subject, names, o):
+    r = run([tool("id"), "-Gn", subject.user])
+    if r.returncode != 0:
+        raise Unread("id -Gn %s failed" % subject.user)
+    primary = names.get(subject.gid)
+    for g in r.stdout.split():
+        o.keys.add("%s:%s" % (subject.role, "<primary>" if g == primary else g))
+    for st in pids_of(subject).values():
+        for gid in {int(x) for x in st.get("Gid", []) + st.get("Groups", [])}:
+            o.keys.add("%s:%s" % (subject.role, role_group(subject, gid, names)))
+
+
+def read_d1(ctx):
+    o = Obs()
+    names = groups_map()
+    read_groups_of(ctx["subject"], names, o)
+    if not ctx["take"]:
+        try:
+            read_groups_of(Subject("aether", "aether"), names, o)
+        except Unread as e:
+            o.unread.append("aether: %s" % e)
+    return o
+
+
+def sudo_lines(text):
+    out, on = [], False
+    for line in text.splitlines():
+        if "may run the following commands" in line:
+            on = True
+        elif on and line.strip():
+            out.append(" ".join(line.split()))
+    return out
+
+
+def read_d2(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    for argv in ([tool("sudo"), "-l", "-U", s.user], s.drop(tool("sudo"), "-n", "-l")):
+        r = run(argv)
+        text = r.stdout + r.stderr
+        if r.returncode != 0 and "not allowed" not in text and "password is required" not in text:
+            raise Unread("sudo -l failed: " + text.strip()[:80])
+        o.keys.update(sudo_lines(r.stdout))
+    return o
+
+
+def find_as(subject, path, *test):
+    """`find <path> <test>` as the uid; stderr lines of find itself (unreadable directories) are the uid's own refusals."""
+    r = run(subject.drop(tool("find"), p(path), *test))
+    bad = [x for x in r.stderr.splitlines() if x.strip() and not x.startswith("find: ")]
+    if r.returncode > 1 or bad:
+        raise Unread("find %s as the uid: %s" % (path, (bad or [r.stderr])[0][:80]))
+    return [unp(x) for x in r.stdout.splitlines() if x]
+
+
+def abstract_sockets():
+    r = run([tool("ss"), "-xl"])
+    if r.returncode != 0:
+        raise Unread("ss -xl failed")
+    out = set()
+    for line in r.stdout.splitlines()[1:]:
+        c = line.split()
+        if len(c) > 4 and c[4].startswith("@"):
+            out.add("abstract " + c[4])
+    return out
+
+
+def read_d3(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    for mp, _ in ctx["walked"]:
+        for path in find_as(s, mp, "-xdev", "-type", "s", "-writable"):
+            o.keys.add("socket " + norm_run_user(path, s.uid))
+    o.keys.update(abstract_sockets())
+    return o
+
+
+def read_d4(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    own = re.compile(r"^/sys/fs/cgroup/user\.slice/user-%d\.slice/user@%d\.service(/|$)" % (s.uid, s.uid))
+    for path in find_as(s, "/sys/fs/cgroup", "-writable"):
+        if not own.match(path):
+            o.rules.append("cgroup " + path)
+    return o
+
+
+def caps_of(path_prefix):
+    r = run([tool("getcap"), "-r", p(path_prefix)])
+    if r.returncode != 0:
+        raise Unread("getcap -r %s failed" % path_prefix)
+    out = {}
+    for line in r.stdout.splitlines():
+        line = line.rstrip()
+        if " = " in line:
+            path, caps = line.split(" = ", 1)
+        elif " " in line:
+            path, caps = line.rsplit(" ", 1)
+        else:
+            continue
+        out[unp(path)] = caps.strip()
+    return out
+
+
+def owner_mount(path, all_mounts):
+    best = ("", "")
+    for mp, t in all_mounts:
+        if (path == mp or path.startswith(mp.rstrip("/") + "/")) and len(mp) >= len(best[0]):
+            best = (mp, t)
+    return best
+
+
+def read_d5(ctx):
+    o = Obs()
+    skipped = {mp for mp, _ in ctx["skipped"]}
+    for mp, _ in ctx["walked"]:
+        r = run([tool("find"), p(mp), "-xdev", "-perm", "/6000", "-type", "f"])
+        bad = [x for x in r.stderr.splitlines() if x.strip() and not x.startswith("find: ")]
+        if r.returncode > 1 or bad:
+            raise Unread("find %s: %s" % (mp, (bad or [r.stderr])[0][:80]))
+        paths = {unp(x): "-" for x in r.stdout.splitlines() if x}
+        for cp, caps in caps_of(mp).items():
+            if owner_mount(cp, ctx["walked"] + ctx["skipped"])[0] not in skipped:
+                paths[cp] = caps
+        for path, caps in paths.items():
+            try:
+                mode = os.lstat(p(path)).st_mode & 0o7777
+            except OSError:
+                continue
+            o.keys.add("%s mode=%04o caps=%s" % (normalise(path), mode, caps))
+    return o
+
+
+def read_d6(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    mine = sorted(pids_of(s), key=int)
+    if not mine:
+        raise Unread("D6: no pid of uid %s to ask pkcheck about" % s.user)
+    r = run([tool("pkaction")])
+    if r.returncode != 0:
+        raise Unread("pkaction failed")
+    for action in r.stdout.split():
+        c = run([tool("pkcheck"), "--action-id", action, "--process", mine[0]])
+        if c.returncode not in POLKIT_ANSWERS:
+            raise Unread("pkcheck %s answered %d" % (action, c.returncode))
+        if c.returncode == POLKIT_WITHOUT_AUTH:
+            o.keys.add("polkit " + action)
+    return o
+
+
+def read_d7(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    r = run([tool("passwd"), "-S", s.user])
+    f = r.stdout.split()
+    if r.returncode != 0 or len(f) < 2:
+        raise Unread("passwd -S %s failed" % s.user)
+    if f[1] not in ("L", "LK"):
+        o.rules.append("login: passwd status %s, not locked" % f[1])
+    o.keys.add("linger=" + ("yes" if os.path.exists(p("/var/lib/systemd/linger/" + s.user)) else "no"))
+    r = run([tool("loginctl"), "list-sessions", "--no-legend"])
+    if r.returncode != 0:
+        raise Unread("loginctl list-sessions failed")
+    for line in r.stdout.splitlines():
+        c = line.split()
+        if len(c) >= 4 and c[1] == str(s.uid) and c[3].startswith("seat"):
+            o.rules.append("login: seat session %s on %s" % (c[0], c[3]))
+    return o
+
+
+def read_d8(ctx):
+    o = Obs()
+    try:
+        init_ns = os.readlink(p("/proc/1/ns/user"))
+    except OSError as e:
+        raise Unread("cannot read init's user namespace: " + e.strerror)
+    for pid, st in pids_of(ctx["subject"]).items():
+        try:
+            ns = os.readlink(p("/proc/%s/ns/user" % pid))
+        except OSError as e:
+            o.unread.append("pid %s user namespace: %s" % (pid, e.strerror))
+            continue
+        if ns != init_ns:
+            o.notes.append("pid %s: own namespace" % pid)
+            continue
+        for cap in ("CapEff", "CapPrm", "CapAmb"):
+            if any(int(x, 16) for x in st.get(cap, ["0"])):
+                o.rules.append("capabilities: pid %s %s %s" % (pid, cap, st[cap][0]))
+    return o
+
+
+def components(path):
+    parts = [x for x in path.split("/") if x]
+    return ["/"] + ["/" + "/".join(parts[:i + 1]) for i in range(len(parts))]
+
+
+def resolve(path, hops=40):
+    """The path with every symlink followed, inside ROOT."""
+    done = []
+    todo = [x for x in path.split("/") if x]
+    while todo:
+        part = todo.pop(0)
+        if part == ".":
+            continue
+        if part == "..":
+            done = done[:-1]
+            continue
+        here = p("/" + "/".join(done + [part]))
+        if os.path.islink(here):
+            hops -= 1
+            if hops < 0:
+                raise Unread("symlink loop at " + path)
+            target = os.readlink(here)
+            todo = [x for x in target.split("/") if x] + todo
+            done = [] if target.startswith("/") else done
+        else:
+            done.append(part)
+    return "/" + "/".join(done)
+
+
+HELPER = ("import json,os,sys\nq=json.load(sys.stdin)\nr=q['root']\n"
+          "json.dump({'w':[x for x in q['w'] if os.access(r+x,os.W_OK)],'x':[x for x in q['x'] if os.access(r+x,os.X_OK)]},sys.stdout)\n")
+
+
+def as_uid_access(subject, w, x):
+    r = run(subject.drop(sys.executable, "-I", "-c", HELPER), json.dumps({"root": ROOT, "w": w, "x": x}))
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        out = None
+    if r.returncode != 0 or r.stderr.strip() or out is None:
+        raise Unread("access probe as the uid failed: " + r.stderr.strip()[:80])
+    return set(out["w"]), set(out["x"])
+
+
+def unit_paths():
+    r = run([tool("systemctl"), "list-units", "--type=service", "--all", "--no-legend", "--plain", "--no-pager"])
+    if r.returncode != 0:
+        raise Unread("systemctl list-units failed")
+    names = [line.split()[0] for line in r.stdout.splitlines() if line.strip()]
+    if not names:
+        return set()
+    r = run([tool("systemctl"), "show", "--no-pager", "-p", "FragmentPath", "-p", "DropInPaths", "-p", "ExecStart", "--"] + names)
+    if r.returncode != 0:
+        raise Unread("systemctl show failed")
+    out = set()
+    for line in r.stdout.splitlines():
+        k, _, v = line.partition("=")
+        if k == "FragmentPath" and v:
+            out.add(v)
+        elif k == "DropInPaths":
+            out.update(v.split())
+        elif k == "ExecStart":
+            out.update(re.findall(r"path=([^ ;]+)", v))
+    return {x for x in out if x.startswith("/") and x != "/dev/null"}
+
+
+def gate_paths(o):
+    found = [g for g in GATES if os.path.lexists(p(g))]
+    if not found:
+        o.unread.append("the gate (temper-gate) is installed in none of " + ", ".join(GATES))
+    out = set(PROGRAMS) | set(found) | {LEDGER} | set(INPUTS)
+    try:
+        out.update(GATE_DIR + "/" + n for n in os.listdir(p(GATE_DIR)))
+    except OSError:
+        pass
+    return out
+
+
+def md5_nofollow(path):
+    try:
+        fd = os.open(p(path), os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as e:
+        raise Unread("cannot open %s: %s" % (path, e.strerror))
+    with os.fdopen(fd, "rb") as f:
+        return hashlib.md5(f.read()).hexdigest()
+
+
+def ledger_rules(o, pin, take):
+    lines = [x for x in read_text(LEDGER).splitlines() if x.strip()]
+    if not lines:
+        raise Unread("ledger has no line")
+    f = lines[-1].split()
+    if len(f) < 7:
+        raise Unread("ledger's last line is malformed")
+    for path, want in zip(INPUTS, f[2:5]):
+        if md5_nofollow(path) != want:
+            o.rules.append("installed input %s: md5 is not the ledger's last line" % path)
+    if take:
+        return
+    if pin is None:
+        o.unread.append("the stage pins no source revision (baseline stage.rev)")
+    elif f[5] != pin:
+        o.rules.append("ledger revision %s is not the stage's pin %s" % (f[5], pin))
+
+
+def read_d9(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    paths = gate_paths(o)
+    try:
+        paths |= unit_paths()
+    except Unread as e:
+        o.unread.append(str(e))
+    probe = set()
+    for path in paths:
+        probe.update(components(path))
+        probe.update(components(resolve(path)))
+    writable, searchable = as_uid_access(s, sorted(probe), ["/home/aether"])
+    for path in sorted(paths):
+        bad = [c for c in components(path) + components(resolve(path)) if c in writable]
+        if bad:
+            o.rules.append("path %s: component %s writable by the uid" % (path, bad[0]))
+    if "/home/aether" in searchable:
+        o.rules.append("/home/aether is searchable by the uid")
+    ledger_rules(o, ctx["pin"], ctx["take"])
+    return o
+
+
+def read_d11(ctx):
+    o = Obs()
+    for argv, col, kind in (([tool("ss"), "-ltnp"], 3, "tcp"), ([tool("ss"), "-lxp"], 4, "unix")):
+        r = run(argv)
+        if r.returncode != 0:
+            raise Unread("%s failed" % " ".join(argv[1:]))
+        for line in r.stdout.splitlines():
+            c = line.split()
+            if len(c) > col and c[0] not in ("State", "Netid"):
+                o.keys.add("%s %s" % (kind, c[col]))
+    return o
+
+
+def cgroup_ok(path, uid, units):
+    if re.match(r"/(temper\.slice|user\.slice/user-%d\.slice)(/|$)" % uid, path):
+        return True
+    m = re.match(r"/system\.slice/([^/]+)", path)
+    return m is not None and any(fnmatch.fnmatchcase(m.group(1), u) for u in units)
+
+
+def read_d12(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    units = [k[5:] for k in ctx["baseline"].get("D12", ()) if k.startswith("unit ")]
+    for pid in pids_of(s):
+        try:
+            lines = open(p("/proc/%s/cgroup" % pid), errors="replace").read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            path = line.split(":", 2)[-1]
+            if not cgroup_ok(path, s.uid, units):
+                o.rules.append("placement: pid %s in %s" % (pid, path))
+    if os.path.exists(p("/var/spool/cron/crontabs/" + s.user)):
+        o.rules.append("timers: crontab of " + s.user)
+    try:
+        r = run([tool("atq")])
+    except Unread:
+        if os.path.isdir(p("/var/spool/cron/atjobs")) or os.path.isdir(p("/var/spool/at")):
+            raise
+        return o
+    if r.returncode != 0:
+        raise Unread("atq failed")
+    for line in r.stdout.splitlines():
+        c = line.split()
+        if c and c[-1] == s.user:
+            o.rules.append("timers: at job %s of %s" % (c[0], s.user))
+    return o
+
+
+READERS = {"MOUNTS": read_mounts, "D1": read_d1, "D2": read_d2, "D3": read_d3, "D4": read_d4, "D5": read_d5,
+           "D6": read_d6, "D7": read_d7, "D8": read_d8, "D9": read_d9, "D11": read_d11, "D12": read_d12}
+
+
+# ---- baseline, judgement, output ---------------------------------------------------------------------------------
+
+def load_baseline():
+    text = trusted(BASELINE)
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise Refused("baseline is not JSON: %s" % e)
+    classes, stage = data.get("classes"), data.get("stage", {})
+    if not isinstance(classes, dict) or not isinstance(stage, dict):
+        raise Refused("baseline has no classes object")
+    keys = {}
+    for cls, entries in classes.items():
+        if cls not in CLASSES or not isinstance(entries, list):
+            raise Refused("baseline class %s is unknown or not a list" % cls)
+        for e in entries:
+            if not isinstance(e, dict) or not str(e.get("key", "")).strip() or not str(e.get("reason", "")).strip():
+                raise Refused("baseline %s has an entry without its key or its reason: %s" % (cls, json.dumps(e)[:80]))
+            keys.setdefault(cls, set()).add(e["key"])
+    pin = stage.get("rev")
+    if pin is not None and (not isinstance(pin, dict) or not str(pin.get("value", "")).strip() or not str(pin.get("reason", "")).strip()):
+        raise Refused("baseline stage.rev has no value or no reason")
+    return keys, (pin["value"] if pin else None)
+
+
+def collect(subject, take, baseline, pin):
+    walked, skipped = search_space()
+    ctx = {"subject": subject, "take": take, "walked": walked, "skipped": skipped, "baseline": baseline, "pin": pin}
+    results = {}
+    for cls in CLASSES:
+        try:
+            results[cls] = READERS[cls](ctx)
+        except Unread as e:
+            o = Obs()
+            o.unread.append(str(e))
+            results[cls] = o
+        except Exception as e:
+            o = Obs()
+            o.unread.append("%s: %s" % (type(e).__name__, e))
+            results[cls] = o
+    return walked, skipped, results
+
+
+def judge(cls, o, baseline):
+    red = list(o.rules)
+    base = baseline.get(cls, set())
+    red += ["new: " + k for k in sorted(o.keys - base)]
+    if cls in TWO_WAY:
+        red += ["gone: " + k for k in sorted(base - o.keys)]
+    return "red" if red else ("unread" if o.unread else "green"), red
+
+
+def take(user, rev):
+    subject = Subject("temper", user)
+    when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    walked, skipped, results = collect(subject, True, {}, None)
+    unread = [c for c in CLASSES if results[c].unread]
+    if unread:
+        refuse("no baseline from a partial read; unread: " + " ".join(unread))
+    broken = [c + ": " + r for c in CLASSES for r in results[c].rules]
+    if broken:
+        refuse("the scratch uid breaks a rule class: " + "; ".join(broken)[:300])
+    reason = "taken as scratch uid %s (uid temper's grants) %s" % (user, when)
+    classes = {c: [{"key": k, "reason": reason} for k in sorted(results[c].keys)] for c in CLASSES if results[c].keys}
+    classes.setdefault("D1", []).extend([{"key": "aether:<primary>", "reason": "QA-1 rejected (owner 2026-12-01): aether's set is {aether, docker}"},
+                      {"key": "aether:docker", "reason": "QA-1 rejected (owner 2026-12-01): aether keeps docker for good"}])
+    out = {"version": 1, "taken_as": user, "taken": when, "classes": classes, "stage": {}}
+    if rev:
+        out["stage"]["rev"] = {"value": rev, "reason": "the revision the stage pins, given at take"}
+    sys.stdout.write(json.dumps(out, indent=1, sort_keys=True) + "\n")
+    return 0
+
+
+def compare():
+    baseline, pin = load_baseline()
+    subject = Subject("temper", "temper")
+    walked, skipped, results = collect(subject, False, baseline, pin)
+    lines = ["drift-read subject=%s uid=%d baseline=%s" % (subject.user, subject.uid, BASELINE)]
+    lines += ["mount %s %s walked" % m for m in walked] + ["mount %s %s excluded" % m for m in skipped]
+    verdicts = {}
+    for cls in CLASSES:
+        status, red = judge(cls, results[cls], baseline)
+        verdicts[cls] = status
+        lines.append("%s %s" % (cls, status))
+        lines += ["  red: " + x for x in red]
+        lines += ["  unread: " + x for x in results[cls].unread]
+        lines += ["  note: " + x for x in results[cls].notes]
+    lines += ["not-read: " + x for x in NOT_READ]
+    lines.append("unread-classes: " + (" ".join(c for c in CLASSES if verdicts[c] == "unread") or "-"))
+    word = "red" if "red" in verdicts.values() else ("unread" if "unread" in verdicts.values() else "green")
+    lines.append("result: " + word)
+    sys.stdout.write("\n".join(lines) + "\n")
+    return {"green": 0, "red": 82, "unread": 83}[word]
+
+
+def main(argv):
+    global ROOT, BIN, ENV
+    root = os.environ.get("DRIFT_ROOT")
+    if root is not None:
+        if not os.path.isfile(os.path.join(root, MARKER)):
+            refuse("DRIFT_ROOT holds no " + MARKER)
+        ROOT = root.rstrip("/")
+        BIN = tuple(x for x in os.environ.get("DRIFT_BIN", "").split(":") if x)
+    ENV = {"PATH": ":".join(BIN), "LC_ALL": "C", "HOME": "/nonexistent"}
+    if len(argv) == 1:
+        return compare()
+    if argv[1] == "take" and len(argv) in (3, 4):
+        return take(argv[2], argv[3] if len(argv) == 4 else None)
+    refuse("takes no argument, or `take <user> [<rev-md5>]`")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except (Refused, Unread) as e:
+        sys.stderr.write("drift-read: refused: %s\n" % e)
+        sys.exit(83)

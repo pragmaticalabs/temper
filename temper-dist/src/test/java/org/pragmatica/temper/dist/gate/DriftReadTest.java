@@ -1,0 +1,666 @@
+package org.pragmatica.temper.dist.gate;
+
+import java.nio.file.Files;
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+
+/// `ops/v2/gate/lib/drift-read` (design §13.4.6, row `read-drift`), unit arms in a fake root ([DriftFixture]): the baseline is taken
+/// by the script as the scratch uid `tpc` (2999), the compare runs as `temper` (2001), and each arm plants one thing the class named
+/// in its test must read red while every other class stays green. The positive control (a clean host reads green) and the
+/// unread arms (a class that cannot be read is listed unread and the run is not green) come first. Host arms (real uids, real
+/// mounts, `usermod -aG docker tpc`) are the owner's S0/S2/S3A steps, not these.
+class DriftReadTest {
+    private static final List<String> ALL = List.of("MOUNTS",
+                                                    "D1",
+                                                    "D2",
+                                                    "D3",
+                                                    "D4",
+                                                    "D5",
+                                                    "D6",
+                                                    "D7",
+                                                    "D8",
+                                                    "D9",
+                                                    "D11",
+                                                    "D12");
+
+    private DriftFixture box;
+
+    @BeforeEach
+    void aHostWithItsBaseline() throws Exception {
+        box = DriftFixture.create();
+        assertThat(Files.getAttribute(box.base, "unix:uid")).as("the test user must not be root: access(W_OK) would answer yes everywhere")
+                  .isNotEqualTo(0);
+        box.takeBaseline();
+    }
+
+    @AfterEach
+    void removeTheHost() throws Exception {
+        box.close();
+    }
+
+    // ---- positive control, the printed lists ------------------------------------------------------------------
+    @Test
+    void aCleanHost_readsEveryClassGreen_andPrintsTheMountListAndTheClassesNotRead() throws Exception {
+        var out = box.compare();
+
+        assertThat(out.rc()).as(out.out()).isZero();
+        assertOnly(out, 0);
+        assertThat(out.out()).contains("result: green", "unread-classes: -")
+                  .contains("mount /usr/local ext4 walked",
+                            "mount /run tmpfs walked",
+                            "mount / ext4 walked",
+                            "mount /snap/core20/2922 squashfs walked")
+                  .contains("mount /proc proc excluded",
+                            "mount /sys/fs/cgroup cgroup2 excluded",
+                            "mount /var/lib/docker/overlay2/x/merged overlay excluded")
+                  .contains("not-read: credentials uid temper could read",
+                            "not-read: device nodes",
+                            "not-read: D-Bus methods that do not go through polkit");
+    }
+
+    @Test
+    void theBaseline_isTakenByTheScript_andEveryEntryCarriesItsReason() throws Exception {
+        var baseline = box.baseline();
+
+        assertThat(baseline).contains("\"taken_as\": \"tpc\"",
+                                      "\"aether:docker\"",
+                                      "\"temper:<primary>\"",
+                                      "\"socket /run/user/<U>/bus\"");
+        assertThat(count(baseline, "\"key\"")).isGreaterThan(20).isEqualTo(count(baseline, "\"reason\""));
+    }
+
+    @Test
+    void everyAsTheUidRead_runsUnderSetprivWithTheRegidAndTheInitGroups_andFindStaysOnItsMount() throws Exception {
+        box.resetLogs();
+        box.compare();
+        var privs = box.log("setpriv.log").lines().toList();
+        var finds = box.log("find.log");
+
+        assertThat(privs).isNotEmpty().allMatch(l -> l.startsWith("--reuid=2001 --regid=2001 --init-groups "));
+        for (var mount : List.of("/", "/run", "/run/user/2001", "/usr/local", "/snap/core20/2922")) {
+            assertThat(finds).contains(box.root + mount + " -xdev -type s -writable",
+                                       box.root + mount + " -xdev -perm /6000 -type f");
+        }
+
+        assertThat(finds).contains(box.root + "/sys/fs/cgroup -writable").doesNotContain(box.root + "/proc -xdev");
+    }
+
+    // ---- unread is never green ---------------------------------------------------------------------------------
+    static Stream<Arguments> toolsWithTheirClasses() {
+        return Stream.of(Arguments.of("id", List.of("D1")),
+                         Arguments.of("sudo", List.of("D2")),
+                         Arguments.of("ss", List.of("D3", "D11")),
+                         Arguments.of("getcap", List.of("D5")),
+                         Arguments.of("pkaction", List.of("D6")),
+                         Arguments.of("pkcheck", List.of("D6")),
+                         Arguments.of("passwd", List.of("D7")),
+                         Arguments.of("loginctl", List.of("D7")),
+                         Arguments.of("systemctl", List.of("D9")),
+                         Arguments.of("atq", List.of("D12")),
+                         Arguments.of("setpriv", List.of("D2", "D3", "D4", "D9")),
+                         Arguments.of("find", List.of("D3", "D4", "D5")));
+    }
+
+    @ParameterizedTest(name = "without {0}: {1} unread")
+    @MethodSource("toolsWithTheirClasses")
+    void aClassWhoseToolIsAbsent_isListedUnread_neverGreen(String tool, List<String> unread) throws Exception {
+        box.removeTool(tool);
+        var out = box.compare();
+
+        for (var cls : unread) {
+            assertThat(verdict(out, cls)).as("%s without %s\n%s", cls, tool, out.out()).isEqualTo("unread");
+        }
+
+        assertThat(out.out()).contains("unread-classes: " + String.join(" ",
+                                                                        ALL.stream().filter(unread::contains).toList()));
+        assertThat(out.out()).contains("result: unread");
+        assertThat(out.rc()).isEqualTo(83);
+        assertThat(ALL.stream().filter(c -> !unread.contains(c)).map(c -> verdict(out, c))).containsOnly("green");
+    }
+
+    @Test
+    void aMissingMountinfo_readsNothing_andClaimsNothing() throws Exception {
+        box.mutate(() -> java.nio.file.Files.delete(box.root.resolve("proc/self/mountinfo")));
+        var out = box.compare();
+
+        assertThat(out.rc()).isEqualTo(83);
+        assertThat(out.out()).doesNotContain("green");
+    }
+
+    @Test
+    void noPidOfTheUid_leavesD6UnreadAndTheRunningHalfOfD1Empty() throws Exception {
+        box.mutate(() -> deleteTree("proc/100"));
+        var out = box.compare();
+
+        assertThat(verdict(out, "D6")).isEqualTo("unread");
+        assertThat(out.rc()).isEqualTo(83);
+    }
+
+    @Test
+    void initsUserNamespaceUnreadable_leavesD8Unread() throws Exception {
+        box.mutate(() -> deleteTree("proc/1"));
+        assertThat(verdict(box.compare(), "D8")).isEqualTo("unread");
+    }
+
+    @Test
+    void theGateNotInstalled_leavesD9Unread() throws Exception {
+        box.mutate(() -> Files.delete(box.root.resolve("usr/local/sbin/temper-gate")));
+        assertThat(verdict(box.compare(), "D9")).isEqualTo("unread");
+    }
+
+    @Test
+    void aStageThatPinsNoRevision_leavesD9Unread() throws Exception {
+        box.subject(DriftFixture.TPC);
+        var out = box.run("take", "tpc");
+
+        assertThat(out.rc()).isZero();
+        box.mutate(() -> box.put("etc/temper/drift-baseline.json", out.out()));
+        box.subject(DriftFixture.TEMPER);
+        var compared = box.compare();
+
+        assertThat(verdict(compared, "D9")).isEqualTo("unread");
+        assertThat(compared.rc()).isEqualTo(83);
+    }
+
+    // ---- the baseline and the call are refused when they are not what they claim ---------------------------------
+    @Test
+    void aBaselineEntryWithoutItsReason_refusesTheRun() throws Exception {
+        box.mutate(() -> box.put("etc/temper/drift-baseline.json",
+                                 box.baseline().replaceFirst("\"reason\": \"[^\"]*\"", "\"reason\": \"\"")));
+        assertRefused(box.compare(), "reason");
+    }
+
+    @Test
+    void aBaselineClassTheScriptDoesNotKnow_refusesTheRun() throws Exception {
+        box.mutate(() -> box.put("etc/temper/drift-baseline.json",
+                                 box.baseline().replace("\"classes\": {", "\"classes\": {\"D10\": [],")));
+        assertRefused(box.compare(), "D10");
+    }
+
+    @Test
+    void aBaselineAnyoneButRootCanWrite_refusesTheRun() throws Exception {
+        box.chmod("664", "etc/temper/drift-baseline.json");
+        assertRefused(box.compare(), "writable");
+    }
+
+    @Test
+    void anAbsentBaseline_refusesTheRun() throws Exception {
+        box.mutate(() -> Files.delete(box.root.resolve("etc/temper/drift-baseline.json")));
+        assertRefused(box.compare(), "cannot open");
+    }
+
+    @Test
+    void aBaselineThatIsNotJson_refusesTheRun() throws Exception {
+        box.mutate(() -> box.put("etc/temper/drift-baseline.json", "{"));
+        assertRefused(box.compare(), "not JSON");
+    }
+
+    @Test
+    void aBaselineSymlink_refusesTheRun() throws Exception {
+        box.mutate(() -> {
+            Files.delete(box.root.resolve("etc/temper/drift-baseline.json"));
+            Files.createSymbolicLink(box.root.resolve("etc/temper/drift-baseline.json"),
+                                     java.nio.file.Path.of("/etc/hostname"));
+        });
+        assertRefused(box.compare(), "cannot open");
+    }
+
+    @Test
+    void aPathOrAnyOtherArgument_isRefusedAndPrintsNothing() throws Exception {
+        for (var args : List.of(new String[]{"/etc/shadow"},
+                                new String[]{"take"},
+                                new String[]{"take", "a", "b", "c"},
+                                new String[]{"compare"})) {
+            assertRefused(box.run(args), "takes no argument");
+        }
+    }
+
+    @Test
+    void aFakeRootWithoutItsMarker_isRefused() throws Exception {
+        box.mutate(() -> Files.delete(box.root.resolve(".fake-root")));
+        assertRefused(box.compare(), ".fake-root");
+    }
+
+    @Test
+    void aBaselineIsNotTakenFromAPartialRead_norFromAUidThatBreaksARuleClass() throws Exception {
+        box.answer("passwd.tpc", "tpc P 2026-12-01 0 99999 7 -1\n");
+        box.subject(DriftFixture.TPC);
+        assertRefused(box.run("take", "tpc", DriftFixture.REV), "passwd status P");
+        box.answer("passwd.tpc", "tpc L 2026-12-01 0 99999 7 -1\n");
+        box.removeTool("pkaction");
+        assertRefused(box.run("take", "tpc", DriftFixture.REV), "unread: D6");
+    }
+
+    // ---- one grant at a time: each class reads red, and only its class -----------------------------------------
+    @Test
+    void d1_aGroupInTheDatabase_isRed() throws Exception {
+        box.answer("id.temper", "temper docker\n");
+        assertOnly(box.compare(), 82, "D1");
+    }
+
+    @Test
+    void d1_aGroupInTheRunningCredentialsAlone_isRed_anAetherGroupBeyondTheSetToo() throws Exception {
+        box.mutate(() -> box.process(100,
+                                     DriftFixture.TEMPER,
+                                     "2001 998",
+                                     "0000000000000000",
+                                     "/user.slice/user-2001.slice/user@2001.service/a.service",
+                                     "user:[4026531837]"));
+        var out = box.compare();
+
+        assertOnly(out, 82, "D1");
+        assertThat(out.out()).contains("new: temper:docker");
+        box.answer("id.aether", "aether docker systemd-journal\n");
+        assertThat(box.compare().out()).contains("new: aether:systemd-journal");
+    }
+
+    @Test
+    void d2_aSudoLine_ForRootsViewAndForTheUidsOwn_isRed() throws Exception {
+        box.answer("sudoU.temper",
+                   "User temper may run the following commands on h:\n    (root) NOPASSWD: /usr/local/sbin/temper-gate\n    (root) NOPASSWD: /usr/bin/systemctl\n");
+        assertOnly(box.compare(), 82, "D2");
+        box.answer("sudoU.temper",
+                   "User temper may run the following commands on h:\n    (root) NOPASSWD: /usr/local/sbin/temper-gate\n");
+        box.answer("sudon.2001",
+                   "User temper may run the following commands on h:\n    (root) NOPASSWD: /usr/local/sbin/temper-gate\n    (ALL) ALL\n");
+        assertOnly(box.compare(), 82, "D2");
+    }
+
+    @Test
+    void d3_aSocketTheUidMayWrite_onTheRunMount_isRed() throws Exception {
+        box.mutate(() -> box.socket("run/temper-probe/s"));
+        var out = box.compare();
+
+        assertOnly(out, 82, "D3");
+        assertThat(out.out()).contains("new: socket /run/temper-probe/s");
+    }
+
+    @Test
+    void d3_anAbstractListeningName_isRed() throws Exception {
+        box.answer("ss-xl",
+                   "Netid State Recv-Q Send-Q Local Address:Port Peer Address:Port\nu_str LISTEN 0 10 @/tmp/dbus-abc 222 * 0\nu_str LISTEN 0 10 @/tmp/new 223 * 0\n");
+        assertOnly(box.compare(), 82, "D3");
+    }
+
+    @Test
+    void d4_aWritableCgroupOutsideTheUidsOwnManager_isRed() throws Exception {
+        box.chmod("777", "sys/fs/cgroup/user.slice");
+        var out = box.compare();
+
+        assertOnly(out, 82, "D4");
+        assertThat(out.out()).contains("cgroup /sys/fs/cgroup/user.slice");
+    }
+
+    @Test
+    void d5_aSetuidCopyOnAnotherMount_isRed() throws Exception {
+        box.mutate(() -> {
+            box.put("usr/local/lib/temper-probe/su", "x");
+            box.chmod("4755", "usr/local/lib/temper-probe/su");
+        });
+        var out = box.compare();
+
+        assertOnly(out, 82, "D5");
+        assertThat(out.out()).contains("new: /usr/local/lib/temper-probe/su mode=4755");
+    }
+
+    @Test
+    void d5_aCapKillCopy_isRed() throws Exception {
+        box.mutate(() -> box.put("usr/local/lib/temper-probe/kill", "x"));
+        box.answer("getcap", box.root + "/usr/local/lib/temper-probe/kill cap_kill=ep\n");
+        var out = box.compare();
+
+        assertOnly(out, 82, "D5");
+        assertThat(out.out()).contains("new: /usr/local/lib/temper-probe/kill mode=0444 caps=cap_kill=ep");
+    }
+
+    @Test
+    void d5_aChangedModeOfABaselinedFile_isRed() throws Exception {
+        box.chmod("6755", "snap/core20/2922/usr/bin/su");
+        assertOnly(box.compare(), 82, "D5");
+    }
+
+    @Test
+    void d5_aSnapRefresh_carryingTheSameSetuidSetAtANewRevision_isGreen_onTheMountSetToo() throws Exception {
+        newSnapRevision("core20", "3015", "");
+        assertOnly(box.compare(), 0);
+    }
+
+    @Test
+    void d5_aSnapRevisionWithOneMoreSetuidFile_isRed() throws Exception {
+        newSnapRevision("core20", "3015", "usr/bin/newsu");
+        var out = box.compare();
+
+        assertOnly(out, 82, "D5");
+        assertThat(out.out()).contains("new: snap:core20:usr/bin/newsu mode=4755");
+    }
+
+    @Test
+    void mounts_aNewSnapName_isRed() throws Exception {
+        addMount("10 1 7:2 / /snap/other/1 ro - squashfs /dev/loop2 ro");
+        box.mutate(() -> box.put("snap/other/1/.keep", ""));
+        var out = box.compare();
+
+        assertOnly(out, 82, "MOUNTS");
+        assertThat(out.out()).contains("new: mount snap:other: squashfs");
+    }
+
+    @Test
+    void mounts_aNewMount_aVanishedMount_areRed_aRunUserTmpfsFollowingALoginIsNot() throws Exception {
+        addMount("10 1 7:2 / /run/user/2999 rw - tmpfs tmpfs rw");
+        assertOnly(box.compare(), 0);
+        box.mutate(() -> box.put("mnt/x/.keep", ""));
+        addMount("11 1 7:3 / /mnt/x rw - ext4 /dev/sdb1 rw");
+        var added = box.compare();
+
+        assertOnly(added, 82, "MOUNTS");
+        assertThat(added.out()).contains("new: mount /mnt/x ext4");
+        box.mutate(() -> box.mounts(MOUNTS_WITHOUT_USR_LOCAL));
+        var gone = box.compare();
+
+        assertOnly(gone, 82, "MOUNTS");
+        assertThat(gone.out()).contains("gone: mount /usr/local ext4");
+    }
+
+    @Test
+    void d6_anActionAuthorizedWithoutAuthentication_theBaselineDoesNotList_isRed() throws Exception {
+        box.answer("pk.org.freedesktop.systemd1.manage-units", "0");
+        var out = box.compare();
+
+        assertOnly(out, 82, "D6");
+        assertThat(out.out()).contains("new: polkit org.freedesktop.systemd1.manage-units");
+    }
+
+    @Test
+    void d6_anAnswerThatIsNoPolkitAnswer_isUnread() throws Exception {
+        box.answer("pk.org.freedesktop.systemd1.manage-units", "127");
+        assertThat(verdict(box.compare(), "D6")).isEqualTo("unread");
+    }
+
+    @Test
+    void d7_aUsablePassword_isRed() throws Exception {
+        box.answer("passwd.temper", "temper P 2026-12-01 0 99999 7 -1\n");
+        assertOnly(box.compare(), 82, "D7");
+    }
+
+    @Test
+    void d7_aLingerFlagOffTheStagesValue_isRed() throws Exception {
+        box.mutate(() -> box.put("var/lib/systemd/linger/temper", ""));
+        var out = box.compare();
+
+        assertOnly(out, 82, "D7");
+        assertThat(out.out()).contains("new: linger=yes", "gone: linger=no");
+    }
+
+    @Test
+    void d7_aSeatSession_isRed_aSessionWithoutASeatIsNot() throws Exception {
+        box.answer("sessions", "5 2001 temper seat0 tty1\n");
+        assertOnly(box.compare(), 82, "D7");
+        box.answer("sessions", "6 2001 temper\n7 2002 aether seat0 tty2\n");
+        assertOnly(box.compare(), 0);
+    }
+
+    @Test
+    void d8_aCapabilityInInitsUserNamespace_isRed() throws Exception {
+        box.mutate(() -> box.process(100,
+                                     DriftFixture.TEMPER,
+                                     "2001",
+                                     "0000000000000020",
+                                     "/user.slice/user-2001.slice/user@2001.service/a.service",
+                                     "user:[4026531837]"));
+        var out = box.compare();
+
+        assertOnly(out, 82, "D8");
+        assertThat(out.out()).contains("pid 100 CapEff 0000000000000020");
+    }
+
+    @Test
+    void d8_aCapabilityInTheProcessesOwnUserNamespace_isListedNeverRed() throws Exception {
+        box.mutate(() -> box.process(100,
+                                     DriftFixture.TEMPER,
+                                     "2001",
+                                     "000001ffffffffff",
+                                     "/user.slice/user-2001.slice/user@2001.service/a.service",
+                                     "user:[4026532999]"));
+        var out = box.compare();
+
+        assertOnly(out, 0);
+        assertThat(out.out()).contains("note: pid 100: own namespace");
+    }
+
+    @Test
+    void d9_aWritableComponentOfAGateInput_isRed() throws Exception {
+        box.chmod("777", "usr/local/lib/temper-gate");
+        var out = box.compare();
+
+        assertOnly(out, 82, "D9");
+        assertThat(out.out()).contains("component /usr/local/lib/temper-gate writable by the uid");
+    }
+
+    @Test
+    void d9_aWritableComponentThroughASymlink_isRed() throws Exception {
+        box.mutate(() -> {
+            Files.createDirectories(box.root.resolve("srv/real"));
+            Files.writeString(box.root.resolve("srv/real/seed-host"), "x");
+            Files.delete(box.root.resolve("usr/local/lib/temper-gate/v1-closed"));
+            Files.createSymbolicLink(box.root.resolve("usr/local/lib/temper-gate/v1-closed"),
+                                     java.nio.file.Path.of("/srv/real/seed-host"));
+        });
+        box.chmod("777", "srv/real");
+        assertOnly(box.compare(), 82, "D9");
+    }
+
+    @Test
+    void d9_theUnitsFragmentDropInAndExecStart_areEachReadAsTheUid() throws Exception {
+        box.mutate(() -> {
+            box.put("etc/systemd/system/a.service", "x");
+            box.put("etc/systemd/system/a.service.d/o.conf", "x");
+            box.put("opt/x/run", "x");
+        });
+        for (var which : List.of("etc/systemd/system/a.service", "etc/systemd/system/a.service.d/o.conf", "opt/x/run")) {
+            box.answer("show",
+                       "ExecStart={ path=/opt/x/run ; argv[]=/opt/x/run ; }\nFragmentPath=/etc/systemd/system/a.service\nDropInPaths=/etc/systemd/system/a.service.d/o.conf\n\n");
+            box.subject(DriftFixture.TEMPER);
+            box.chmod("666", which);
+            var out = box.compare();
+
+            assertOnly(out, 82, "D9");
+            assertThat(out.out()).contains("/" + which);
+            box.subject(DriftFixture.TEMPER);
+        }
+    }
+
+    @Test
+    void d9_anInstalledInputWhoseMd5IsNotTheLedgers_isRed() throws Exception {
+        box.mutate(() -> box.put("etc/temper/hosts.map", "other\n"));
+        var out = box.compare();
+
+        assertOnly(out, 82, "D9");
+        assertThat(out.out()).contains("installed input /etc/temper/hosts.map");
+    }
+
+    @Test
+    void d9_aLedgerRevisionOtherThanTheStagesPin_isRed() throws Exception {
+        box.mutate(() -> box.writeLedger("ffffffffffffffffffffffffffffffff"));
+        var out = box.compare();
+
+        assertOnly(out, 82, "D9");
+        assertThat(out.out()).contains("ledger revision ffffffffffffffffffffffffffffffff");
+    }
+
+    @Test
+    void d9_aHomeThatTheUidMaySearch_isRed() throws Exception {
+        box.homeSearchable(true);
+        var out = box.compare();
+
+        assertOnly(out, 82, "D9");
+        assertThat(out.out()).contains("/home/aether is searchable by the uid");
+    }
+
+    @Test
+    void d11_aNewTcpListener_aNewUnixListener_areRed() throws Exception {
+        box.answer("ss-tcp",
+                   "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nLISTEN 0 128 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 128 *:7070 *:*\nLISTEN 0 1 0.0.0.0:9999 0.0.0.0:*\n");
+        var tcp = box.compare();
+
+        assertOnly(tcp, 82, "D11");
+        assertThat(tcp.out()).contains("new: tcp 0.0.0.0:9999");
+        box.answer("ss-tcp",
+                   "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nLISTEN 0 128 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 128 *:7070 *:*\n");
+        box.answer("ss-unix",
+                   "Netid State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nu_str LISTEN 0 4096 /run/systemd/private 111 * 0\nu_str LISTEN 0 1 /run/new.sock 5 * 0\n");
+        var unix = box.compare();
+
+        assertOnly(unix, 82, "D11");
+        assertThat(unix.out()).contains("new: unix /run/new.sock");
+    }
+
+    @Test
+    void d12_aPidOutsideTheListedSlices_isRed_aListedSystemUnitIsNot() throws Exception {
+        box.mutate(() -> box.process(100,
+                                     DriftFixture.TEMPER,
+                                     "2001",
+                                     "0000000000000000",
+                                     "/system.slice/temperd.service",
+                                     "user:[4026531837]"));
+        assertOnly(box.compare(), 82, "D12");
+        listUnits("unit temperd.service", "unit temper-tunnel@*.service");
+        assertOnly(box.compare(), 0);
+        box.mutate(() -> box.process(100,
+                                     DriftFixture.TEMPER,
+                                     "2001",
+                                     "0000000000000000",
+                                     "/system.slice/temper-tunnel@cloudbb-10.service",
+                                     "user:[4026531837]"));
+        assertOnly(box.compare(), 0);
+        box.mutate(() -> box.process(100,
+                                     DriftFixture.TEMPER,
+                                     "2001",
+                                     "0000000000000000",
+                                     "/system.slice/evil.service",
+                                     "user:[4026531837]"));
+        assertOnly(box.compare(), 82, "D12");
+    }
+
+    @Test
+    void d12_aPidInTemperSliceOrItsOwnUserSlice_isGreen_aSiblingUidsSliceIsNot() throws Exception {
+        box.mutate(() -> box.process(100,
+                                     DriftFixture.TEMPER,
+                                     "2001",
+                                     "0000000000000000",
+                                     "/temper.slice/job.scope",
+                                     "user:[4026531837]"));
+        assertOnly(box.compare(), 0);
+        box.mutate(() -> box.process(100,
+                                     DriftFixture.TEMPER,
+                                     "2001",
+                                     "0000000000000000",
+                                     "/user.slice/user-20010.slice/x.scope",
+                                     "user:[4026531837]"));
+        assertOnly(box.compare(), 82, "D12");
+    }
+
+    @Test
+    void d12_aCrontabOrAnAtJobOfTheUid_isRed() throws Exception {
+        box.mutate(() -> box.put("var/spool/cron/crontabs/temper", "* * * * * x\n"));
+        assertOnly(box.compare(), 82, "D12");
+        box.mutate(() -> Files.delete(box.root.resolve("var/spool/cron/crontabs/temper")));
+        box.answer("atq", "7\tFri Dec  4 10:00:00 2026 a temper\n8\tFri Dec  4 11:00:00 2026 a aether\n");
+        var out = box.compare();
+
+        assertOnly(out, 82, "D12");
+        assertThat(out.out()).contains("at job 7 of temper").doesNotContain("at job 8");
+    }
+
+    // ---- helpers ----------------------------------------------------------------------------------------------
+    private static final String MOUNTS_WITHOUT_USR_LOCAL = """
+            1 0 8:1 / / rw - ext4 /dev/sda1 rw
+            2 1 0:5 / /proc rw - proc proc rw
+            3 1 0:6 / /sys rw - sysfs sysfs rw
+            4 3 0:7 / /sys/fs/cgroup rw - cgroup2 cgroup2 rw
+            5 1 0:8 / /run rw - tmpfs tmpfs rw
+            6 5 0:9 / /run/user/2001 rw - tmpfs tmpfs rw
+            8 1 7:1 / /snap/core20/2922 ro - squashfs /dev/loop1 ro
+            9 1 0:10 / /var/lib/docker/overlay2/x/merged rw - overlay overlay rw
+            10 1 7:2 / /run/user/2999 rw - tmpfs tmpfs rw
+            11 1 7:3 / /mnt/x rw - ext4 /dev/sdb1 rw
+            """;
+
+    private void addMount(String line) throws Exception {
+        var current = Files.readString(box.root.resolve("proc/self/mountinfo"));
+
+        box.mutate(() -> box.mounts(current + line + "\n"));
+    }
+
+    private void newSnapRevision(String name, String rev, String extraSetuid) throws Exception {
+        addMount("10 1 7:2 / /snap/%s/%s ro - squashfs /dev/loop2 ro".formatted(name, rev));
+        box.mutate(() -> {
+            box.put("snap/%s/%s/usr/bin/su".formatted(name, rev), "su");
+            box.chmod("4755", "snap/%s/%s/usr/bin/su".formatted(name, rev));
+            if (!extraSetuid.isEmpty()) {
+                box.put("snap/%s/%s/%s".formatted(name, rev, extraSetuid), "x");
+                box.chmod("4755", "snap/%s/%s/%s".formatted(name, rev, extraSetuid));
+            }
+        });
+    }
+
+    private void listUnits(String... keys) throws Exception {
+        var entries = String.join(",",
+                                  Arrays.stream(keys)
+                                        .map(k -> "{\"key\": \"%s\", \"reason\": \"bigboy\"}".formatted(k))
+                                        .toList());
+
+        box.mutate(() -> box.put("etc/temper/drift-baseline.json",
+                                 box.baseline().replace("\"classes\": {", "\"classes\": {\"D12\": [" + entries + "],")));
+    }
+
+    private void deleteTree(String rel) throws Exception {
+        try (var all = Files.walk(box.root.resolve(rel))) {
+            for (var p : all.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.delete(p);
+            }
+        }
+    }
+
+    private static long count(String text, String needle) {
+        return text.split(java.util.regex.Pattern.quote(needle), -1).length - 1;
+    }
+
+    private static String verdict(GateScripts.Out out, String cls) {
+        return out.out()
+                  .lines()
+                  .filter(l -> l.startsWith(cls + " "))
+                  .map(l -> l.substring(cls.length() + 1))
+                  .findFirst()
+                  .orElse("MISSING");
+    }
+
+    /// Exit code `rc`; the named classes red, every other class green (and each class printed exactly once).
+    private static void assertOnly(GateScripts.Out out, int rc, String... red) {
+        assertThat(out.rc()).as("rc of\n%s%s", out.out(), out.err()).isEqualTo(rc);
+        for (var cls : ALL) {
+            assertThat(verdict(out, cls)).as("%s of\n%s",
+                                             cls,
+                                             out.out())
+                      .isEqualTo(List.of(red).contains(cls)
+                                 ? "red"
+                                 : "green");
+        }
+    }
+
+    private static void assertRefused(GateScripts.Out out, String why) {
+        assertThat(out.rc()).isEqualTo(83);
+        assertThat(out.out()).isEmpty();
+        assertThat(out.err()).contains("refused").contains(why);
+    }
+}
