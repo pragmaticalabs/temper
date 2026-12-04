@@ -78,6 +78,15 @@ class CgroupTreeTest {
     }
 
     @Test
+    void theOomCounterDecidesNotTheOomKillCounter() {
+        fs.file("m-m1", "memory.events.local", "max 3\noom 2\noom_kill 0\n");
+        fs.file("m-m2", "memory.events.local", "max 3\noom 0\noom_kill 4\n");
+
+        assertThat(tree.oomed("m1").unwrap()).isTrue();
+        assertThat(tree.oomed("m2").unwrap()).isFalse();
+    }
+
+    @Test
     void aMissingOrMalformedCounterIsAFailureNeverAZero() {
         fs.file("m-m1", "cpu.stat", "usage_usec abc\n");
         fs.file("m-m2", "cpu.stat", "user_usec 5\n");

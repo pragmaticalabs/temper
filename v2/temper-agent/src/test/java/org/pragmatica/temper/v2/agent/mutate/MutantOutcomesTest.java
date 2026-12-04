@@ -88,6 +88,14 @@ class MutantOutcomesTest {
     }
 
     @Test
+    void anOomIsOomEvenWhenTheBoundReadingIsATimeout() {
+        assertThat(MutantOutcomes.classify(run(0, RAN, List.of()), EXPECT, true, Reading.TIMEOUT))
+                .isEqualTo(MutantOutcome.OOM);
+        assertThat(MutantOutcomes.classify(run(0, RAN, List.of()), EXPECT, true, Reading.TIMEOUT_WALL))
+                .isEqualTo(MutantOutcome.OOM);
+    }
+
+    @Test
     void theBoundDecidesBeforeTheTests() {
         assertThat(MutantOutcomes.classify(run(0, RAN, List.of()), EXPECT, false, Reading.TIMEOUT))
                 .isEqualTo(MutantOutcome.TIMEOUT);
