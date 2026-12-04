@@ -90,7 +90,9 @@ class DriftReadTest {
         var privs = box.log("setpriv.log").lines().toList();
         var finds = box.log("find.log");
 
-        assertThat(privs).isNotEmpty().allMatch(l -> l.startsWith("--reuid=2001 --regid=2001 --init-groups "));
+        assertThat(privs).isNotEmpty()
+                         .allMatch(l -> l.startsWith("--reuid=2001 --regid=2001 --init-groups ")
+                                        || l.startsWith("--reuid=2002 --regid=2002 --init-groups "));  // temper, and aether (B4 R: its chain check)
         for (var mount : List.of("/", "/run", "/run/user/2001", "/usr/local", "/snap/core20/2922")) {
             assertThat(finds).contains(box.root + mount + " -xdev -type s -writable",
                                        box.root + mount + " -xdev -perm /6000 -type f");
@@ -110,8 +112,8 @@ class DriftReadTest {
                          Arguments.of("passwd", List.of("D7")),
                          Arguments.of("loginctl", List.of("D7")),
                          Arguments.of("systemctl", List.of("D9", "AETHER")),
-                         Arguments.of("atq", List.of("D12")),
-                         Arguments.of("setpriv", List.of("D2", "D3", "D4", "D9")),
+                         Arguments.of("atq", List.of("D12", "AETHER")),
+                         Arguments.of("setpriv", List.of("D2", "D3", "D4", "D9", "AETHER")),
                          Arguments.of("find", List.of("D3", "D4", "D5")));
     }
 

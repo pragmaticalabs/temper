@@ -24,6 +24,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// The gate has its own failure inputs: the same probe added anywhere else is flagged, and inside the reader it is not.
 class OneReaderGateTest {
     private static final String READER = "def host_read(";
+    /// The program text the script runs AS the uid (`setpriv ... python -c HELPER`): the kernel's answer for that uid is the check, so
+    /// `os.access` there is not a read root makes. The statement `HELPER = (` ... `")` is the only text outside the reader that is skipped.
+    private static final String UID_PROGRAM = "HELPER = (";
     private static final List<Pattern> BANNED = List.of(Pattern.compile("os\\.path\\.(exists|isdir|isfile|islink|lexists)\\b"),
                                                         Pattern.compile("(?<![\\w.])open\\("),
                                                         Pattern.compile("listdir\\("),
@@ -44,9 +47,18 @@ class OneReaderGateTest {
         var lines = script.split("\n", -1);
         var found = new ArrayList<String>();
         var inReader = false;
+        var inUidProgram = false;
 
         for (int i = 0; i < lines.length; i++) {
             var line = lines[i];
+
+            if (line.startsWith(UID_PROGRAM)) {
+                inUidProgram = true;
+            }
+            if (inUidProgram) {
+                inUidProgram = !line.stripTrailing().endsWith("\")");
+                continue;
+            }
 
             if (line.startsWith(READER)) {
                 inReader = true;
@@ -141,6 +153,14 @@ class OneReaderGateTest {
     @ValueSource(strings = {"reopen(x)", "self.open(x)", "os.fdopen(fd)", "x.exists()", "stat.S_ISREG(m)", "# os.path.exists(x)"})
     void aLookAlike_isNotFlagged(String form) {
         assertThat(sitesOutsideTheReader("def other():\n    " + form + "\n")).as(form).isEmpty();
+    }
+
+    @Test
+    void theProgramRunAsTheUid_isNotFlagged_aReadAfterItIs() {
+        var program = "HELPER = (\"import os\\n\"\n          \"os.access(x, os.W_OK)\\n\")\n";
+
+        assertThat(sitesOutsideTheReader(program)).isEmpty();
+        assertThat(sitesOutsideTheReader(program + "def other():\n    os.access(x, os.W_OK)\n")).containsExactly("4: os.access(x, os.W_OK)");
     }
 
     @Test
