@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.temperd.admin;
 
+import java.time.Instant;
 import java.util.List;
 
 import org.pragmatica.aether.resource.db.SqlConnector;
@@ -24,7 +25,8 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 /// order every writer keeps), the core's transition applied to it, `state` written (`drain`, `retired` and the readmit are the admin's
 /// fields; the epoch stays, so a readmit's next poll issues the next number), what the verb does beside the row, and the one
 /// `admin_acts` row. `retire` also seals the host's `RUNNING` tickets `LOST(host-retired)` ([Ticket#retiredFrom]) in that
-/// transaction; its `OFFERED` tickets are left to `K` (IB3), the retired epoch's accept never reaches the CAS.
+/// transaction; its `OFFERED` tickets are left to `K` (IB3), the retired epoch's accept never reaches the CAS. The seal time is taken
+/// after the `tickets` rows are locked, not when the call arrived (the `admin_acts` row keeps the time of the call).
 sealed interface HostAct {
     String LOCKED = HostRows.SELECT + " WHERE name = ? FOR UPDATE";
     String UPDATE_STATE = "UPDATE hosts SET state = ? WHERE name = ?";
@@ -34,7 +36,7 @@ sealed interface HostAct {
 
     /// What a verb does on the transaction beside the host row.
     interface Beside {
-        Promise<Unit> on(SqlConnector transaction, Host next, UtcInstant at);
+        Promise<Unit> on(SqlConnector transaction, Host next);
     }
 
     static Promise<Acted> drain(SqlConnector connector, HostCommand command) {
@@ -82,17 +84,15 @@ sealed interface HostAct {
                           .flatMap(found -> found.async(NoSuchHost.noSuchHost(act.target())))
                           .flatMap(stored -> transition.apply(stored.host())
                                                        .async())
-                          .flatMap(next -> written(transaction, act, next, beside))
+                          .flatMap(next -> written(transaction, next, beside))
                           .flatMap(next -> logged(transaction, act, next));
     }
 
-    private static Promise<Host> written(SqlConnector transaction, AdminAct act, Host next, Beside beside) {
+    private static Promise<Host> written(SqlConnector transaction, Host next, Beside beside) {
         return transaction.update(UPDATE_STATE,
                                   next.state().name(),
                                   next.name().text())
-                          .flatMap(_ -> beside.on(transaction,
-                                                  next,
-                                                  act.at()))
+                          .flatMap(_ -> beside.on(transaction, next))
                           .map(_ -> next);
     }
 
@@ -101,21 +101,26 @@ sealed interface HostAct {
                                                                       next.state().name()));
     }
 
-    private static Promise<Unit> nothing(SqlConnector transaction, Host next, UtcInstant at) {
+    private static Promise<Unit> nothing(SqlConnector transaction, Host next) {
         return Promise.unitPromise();
     }
 
-    private static Promise<Unit> sealRunning(SqlConnector transaction, Host next, UtcInstant at) {
+    private static Promise<Unit> sealRunning(SqlConnector transaction, Host next) {
         return transaction.queryList(RUNNING_ON,
                                      TicketRows::ticket,
                                      next.name().text())
                           .flatMap(rows -> sealed(transaction,
                                                   rows,
-                                                  next.name(),
-                                                  at));
+                                                  next.name()));
     }
 
-    private static Promise<Unit> sealed(SqlConnector transaction, List<Ticket> rows, HostName host, UtcInstant at) {
+    private static Promise<Unit> sealed(SqlConnector transaction, List<Ticket> rows, HostName host) {
+        return UtcInstant.utcInstant(Instant.now())
+                         .async()
+                         .flatMap(at -> sealedAt(transaction, rows, host, at));
+    }
+
+    private static Promise<Unit> sealedAt(SqlConnector transaction, List<Ticket> rows, HostName host, UtcInstant at) {
         return Result.allOf(rows.stream().map(row -> TicketRows.stateParameters(row.retiredFrom(host, at))).toList())
                      .async()
                      .flatMap(parameters -> transaction.batch(TicketRows.UPDATE_STATE, parameters))
