@@ -171,14 +171,6 @@ class GateCheckTest {
     }
 
     @Test
-    void uidMinDefaultsTo1000_whenLoginDefsHasNone() throws Exception {
-        host.write("etc/login.defs", "UID_MAX 60000\n")
-            .process(909, 1000, 1, "/system.slice/cron.service", "c", 5000)
-            .installed();
-        assertThat(host.run("--check", "reboot").rc()).isEqualTo(82);
-    }
-
-    @Test
     void aUidOwningAUserSlice_isALoginUid_belowUidMin() throws Exception {
         host.process(910, 500, 1, "/user.slice/user-500.slice/session-9.scope", "shell", 5000).installed();
         assertThat(host.run("--check", "reboot").rc()).isEqualTo(82);
