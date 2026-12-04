@@ -107,7 +107,7 @@ public sealed interface ReportCounter {
     }
 
     /// No DTD and no external entity: the parser has nothing to resolve, and `drained` refuses the DOCTYPE event itself.
-    private static XMLInputFactory factory() {
+    static XMLInputFactory factory() {
         var factory = XMLInputFactory.newFactory();
 
         factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
@@ -164,7 +164,7 @@ public sealed interface ReportCounter {
         return option(reader.getAttributeValue(null, key)).or("");
     }
 
-    private static Cause failed(Path report, Throwable thrown) {
+    static Cause failed(Path report, Throwable thrown) {
         return thrown instanceof XMLStreamException
                ? Malformed.malformed("report " + report, message(thrown))
                : unreadable(report, thrown);
