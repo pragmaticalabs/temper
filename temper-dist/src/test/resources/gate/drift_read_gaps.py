@@ -460,6 +460,10 @@ def polkit_returns_a_compound_statement_as_a_braceless_body_is_unread():
         raises(m.Unread, m.polkit_returns, "r", code)
 
 
+def polkit_returns_an_object_literal_as_the_braceless_body_of_an_else_is_unread():
+    raises(m.Unread, m.polkit_returns, "r", 'if (subject.user == "a") f();\nelse x = {k: 1};\nreturn polkit.Result.YES;')
+
+
 def polkit_returns_an_else_ends_the_braceless_statement_before_it_with_no_semicolon():
     eq(m.polkit_returns("r", 'if (subject.user == "a") return polkit.Result.NO\nelse return polkit.Result.YES\n'),
        [("NO", ['subject.user == "a"']), ("YES", [])])
