@@ -81,6 +81,18 @@ final class RowsLint {
                                                         new Exemption("@",
                                                                       "the systemd template instances `temper-tunnel@<host>.service` (design-v2-r13.md:352, :961-962)"));
 
+    /// F2, the act table's kind column: the acts a `kind: read` row may carry, each a gate template's tokens (`open`: more arguments may
+    /// follow the prefix). An act not listed is not a read act. GUESS: the frozen design has no per-act kind column (report-vg3 names
+    /// "a typed allow-list of read programs and verbs"); this is that list, from the four read rows' five acts, host-gates.rows:344,
+    /// :345, :360, :543, :558. Settles with: the Architect's own act table.
+    record ReadAct(String tokens, boolean open) {}
+
+    static final List<ReadAct> READ_ACTS = List.of(new ReadAct("/usr/local/lib/temper-gate/v1-closed drain", false),
+                                                   new ReadAct("/usr/local/lib/temper-gate/v1-closed closed", false),
+                                                   new ReadAct("/usr/local/lib/temper-gate/controller-hosts", false),
+                                                   new ReadAct("/usr/bin/docker -H unix:///var/run/docker.sock events", true),
+                                                   new ReadAct("/usr/local/lib/temper-gate/drift-read", false));
+
     /// STUBS for the red-first commit: the F5 joins and the F6 derivation the fix fills.
     static List<String> joins(String rowsText, String stepsText, String entryText) {
         return List.of();
@@ -238,26 +250,51 @@ final class RowsLint {
             }
         }
 
-        if (!"read".equals(kind) && (pre.isBlank() || pre.equals("-"))) {
+        var readOnly = "read".equals(kind) && acts.stream().allMatch(RowsLint::isReadAct);
+
+        if ("read".equals(kind)) {
+            acts.stream().filter(a -> !isReadAct(a)).forEach(a -> errs.add(id + ": a read row's act is not a read act: " + a));
+        }
+
+        if (!readOnly && (pre.isBlank() || pre.equals("-"))) {
             errs.add(id + ": kill-capable row without a precondition");
         }
     }
 
+    /// An act line split once: `<mode> <body> | <tail>` (the tail is the target predicate or the boundary).
+    record Act(String mode, String body, String tail) {
+        static Act parse(String act) {
+            var space = act.indexOf(' ');
+            var mode = space < 0
+                       ? act
+                       : act.substring(0, space);
+            var rest = space < 0
+                       ? ""
+                       : act.substring(space + 1);
+            var bar = rest.indexOf(" | ");
+            var body = (bar < 0
+                        ? rest
+                        : rest.substring(0, bar)).strip();
+            var tail = bar < 0
+                       ? ""
+                       : rest.substring(bar + 3).strip();
+
+            return new Act(mode, body, tail);
+        }
+    }
+
+    private static boolean isReadAct(String act) {
+        var parsed = Act.parse(act);
+        var tokens = String.join(" ", parsed.body().split("\\s+"));
+
+        return parsed.mode().equals("gate") && READ_ACTS.stream().anyMatch(r -> tokens.equals(r.tokens()) || r.open() && tokens.startsWith(r.tokens() + " "));
+    }
+
     private static void act(String id, String act, Map<String, Exemption> exempt, List<String> errs) {
-        var space = act.indexOf(' ');
-        var mode = space < 0
-                   ? act
-                   : act.substring(0, space);
-        var rest = space < 0
-                   ? ""
-                   : act.substring(space + 1);
-        var bar = rest.indexOf(" | ");
-        var body = (bar < 0
-                    ? rest
-                    : rest.substring(0, bar)).strip();
-        var tail = bar < 0
-                   ? ""
-                   : rest.substring(bar + 3).strip();
+        var parsed = Act.parse(act);
+        var mode = parsed.mode();
+        var body = parsed.body();
+        var tail = parsed.tail();
 
         switch (mode) {
             case "gate" -> {
