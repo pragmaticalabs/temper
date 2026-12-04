@@ -246,6 +246,20 @@ final class DriftFixture implements AutoCloseable {
                                  Path.of(userNs));
     }
 
+    /// A pid of the uid in init's user namespace holding one capability set (`CapPrm` or `CapAmb`) and no effective one.
+    void processWithCap(int pid, String set) throws IOException {
+        process(pid,
+                TEMPER,
+                "2001",
+                "0000000000000000",
+                "/user.slice/user-2001.slice/user@2001.service/a.service",
+                "user:[4026531837]");
+        var status = root.resolve("proc/%d/status".formatted(pid));
+
+        Files.writeString(status,
+                          Files.readString(status).replace(set + ":\t0000000000000000", set + ":\t0000000000000020"));
+    }
+
     static String md5(String text) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(text.getBytes()));
     }

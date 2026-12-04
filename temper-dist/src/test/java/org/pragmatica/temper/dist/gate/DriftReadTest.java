@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -77,9 +78,7 @@ class DriftReadTest {
                                       "\"aether:docker\"",
                                       "\"temper:<primary>\"",
                                       "\"socket /run/user/<U>/bus\"");
-        assertThat(count(baseline, "\"key\"")).isGreaterThan(15)
-                                                  // the stage's revision pin carries a reason too, without a key
-                                                  .isEqualTo(count(baseline, "\"reason\"") - 1);
+        assertThat(count(baseline, "\"key\"")).isGreaterThan(15).isEqualTo(count(baseline, "\"reason\"") - 1);
     }
 
     @Test
@@ -424,6 +423,16 @@ class DriftReadTest {
 
         assertOnly(out, 82, "D8");
         assertThat(out.out()).contains("pid 100 CapEff 0000000000000020");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"CapPrm", "CapAmb"})
+    void d8_aPermittedOrAmbientCapabilityAlone_inInitsUserNamespace_isRed(String set) throws Exception {
+        box.mutate(() -> box.processWithCap(100, set));
+        var out = box.compare();
+
+        assertOnly(out, 82, "D8");
+        assertThat(out.out()).contains("pid 100 " + set + " 0000000000000020");
     }
 
     @Test
