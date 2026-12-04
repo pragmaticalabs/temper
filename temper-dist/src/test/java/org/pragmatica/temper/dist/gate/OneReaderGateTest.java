@@ -27,6 +27,7 @@ class OneReaderGateTest {
     /// The program text the script runs AS the uid (`setpriv ... python -c HELPER`): the kernel's answer for that uid is the check, so
     /// `os.access` there is not a read root makes. The statement `HELPER = (` ... `")` is the only text outside the reader that is skipped.
     private static final String UID_PROGRAM = "HELPER = (";
+    private static final Pattern STRING_LITERAL_LINE = Pattern.compile("^(HELPER = \\()?\\s*\"(?:[^\"\\\\]|\\\\.)*\"\\s*\\)?\\s*$");
     private static final List<Pattern> BANNED = List.of(Pattern.compile("os\\.path\\.(exists|isdir|isfile|islink|lexists)\\b"),
                                                         Pattern.compile("(?<![\\w.])open\\("),
                                                         Pattern.compile("listdir\\("),
@@ -55,10 +56,11 @@ class OneReaderGateTest {
             if (line.startsWith(UID_PROGRAM)) {
                 inUidProgram = true;
             }
-            if (inUidProgram) {
+            if (inUidProgram && STRING_LITERAL_LINE.matcher(line).matches()) {  // only a pure string literal is skipped: a computed part is scanned
                 inUidProgram = !line.stripTrailing().endsWith("\")");
                 continue;
             }
+            inUidProgram = false;
 
             if (line.startsWith(READER)) {
                 inReader = true;
@@ -161,6 +163,15 @@ class OneReaderGateTest {
 
         assertThat(sitesOutsideTheReader(program)).isEmpty();
         assertThat(sitesOutsideTheReader(program + "def other():\n    os.access(x, os.W_OK)\n")).containsExactly("4: os.access(x, os.W_OK)");
+    }
+
+    @Test
+    void theProgramRunAsTheUid_isSkippedOnlyWhileEveryLineIsAPlainStringLiteral() {
+        var computed = "HELPER = (\"import os\\n\"\n          + str(os.path.exists(x)) + \"y\\n\")\n";
+        var open = "HELPER = (\"import os\\n\"\nos.access(x, os.W_OK)\n";
+
+        assertThat(sitesOutsideTheReader(computed)).containsExactly("2: + str(os.path.exists(x)) + \"y\\n\")");
+        assertThat(sitesOutsideTheReader(open)).containsExactly("2: os.access(x, os.W_OK)");
     }
 
     @Test

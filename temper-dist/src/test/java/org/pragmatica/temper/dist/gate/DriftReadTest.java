@@ -529,7 +529,7 @@ class DriftReadTest {
             box.chmod("666", which);
             var out = box.compare();
 
-            assertOnly(out, 82, "D9");
+            assertOnly(out, 82, "D9", "AETHER");  // the fake setpriv asks the kernel as the runner for every uid: a file open to temper is open to aether
             assertThat(out.out()).contains("/" + which);
             box.subject(DriftFixture.TEMPER);
         }
@@ -624,7 +624,7 @@ class DriftReadTest {
         box.mutate(() -> box.put("var/spool/cron/crontabs/temper", "* * * * * x\n"));
         assertOnly(box.compare(), 82, "D12");
         box.mutate(() -> Files.delete(box.root.resolve("var/spool/cron/crontabs/temper")));
-        box.answer("atq", "7\tFri Dec  4 10:00:00 2026 a temper\n8\tFri Dec  4 11:00:00 2026 a aether\n");
+        box.answer("atq", "7\tFri Dec  4 10:00:00 2026 a temper\n8\tFri Dec  4 11:00:00 2026 a daemon\n");  // a job of ANOTHER uid; aether's own job is AETHER's red (B4 R), pinned in DriftReadReachTest
         var out = box.compare();
 
         assertOnly(out, 82, "D12");
@@ -887,7 +887,7 @@ class DriftReadTest {
         box.chmod("666", unit);
         var out = box.compare();
 
-        assertOnly(out, 82, "D9");
+        assertOnly(out, 82, "D9", "AETHER");  // the fake setpriv asks the kernel as the runner for every uid: a file open to temper is open to aether
         assertThat(out.out()).contains("/" + unit);
     }
 
@@ -1040,7 +1040,7 @@ class DriftReadTest {
         var out = box.compare();
 
         aetherRed(out, "holds group ");
-        assertThat(out.out()).contains("which reaches temper or docker");
+        assertThat(out.out()).contains("(path: aether -> group " + (gids.endsWith("2001") ? "temper" : "docker") + ")");
     }
 
     @Test
@@ -1314,7 +1314,7 @@ class DriftReadTest {
         });
         aUnit("k.service", "User=root\nActiveState=active\nUnitFileState=enabled\nFragmentPath=/etc/systemd/system/k.service");
         aetherOnly(box.compare(), "green", "AETHER green");
-        box.aetherIsUid(0);
+        box.aetherIsUid((Integer) Files.getAttribute(box.base, "unix:uid"));  // uid 0 would make aether the same principal as root (B4 R: identity by uid)
         aetherOnly(box.compare(), "red", "  red: aether: unit k.service: /etc/systemd/system/k.service is owned by aether");
     }
 
