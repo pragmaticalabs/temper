@@ -1,0 +1,388 @@
+#!/usr/bin/python3 -I
+"""temper-terms: the ONE program that turns terms bytes or MemTotal into numbers, and the ONE live /proc/meminfo reader.
+
+Contract (A-G4 r4 section 0, claims 1 and 4): exit 0 means stdout is exactly one integer ("^[0-9]+\\n$"), or empty for
+`check`. Every other outcome is a refusal: exit 82 or 83, a reason on stderr, nothing on stdout, never a partial or default
+value. The single place that writes a number is emit(); it rejects anything that is not a non-negative int64.
+
+  get <term>   memtotal L t_L S S_min C P A m_ppm arc_cap reserve watermark min_free_kbytes watermark_scale_factor
+  derive q | bmax | h_nominal | headroom_base | agent memory_max|xmx | temperd memory_max|memory_min|xmx
+  live total | free | kreclaimable
+  check        prints nothing
+  schema       prints the one schema version this program parses
+
+The terms file is /etc/temper/terms. Two seams exist for tests and are refused (83 test-seam-at-root) at euid 0, so only a
+non-root caller can use them: --terms-file <path> (get, derive, check) and --meminfo-file <path> (derive, check, live).
+--terms-file is not a mode: every derive and check still reads live.
+
+Refusals: 83 terms-parse | terms-schema | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a derive written as a limit, below 1 MiB) | meminfo-parse | usage | internal |
+test-seam-at-root; 82 memtotal-drop (live total below the file's memtotal, on every derive and on check).
+"""
+import os
+import re
+import sys
+import tomllib
+from decimal import Decimal
+
+SCHEMA = 1
+TERMS_PATH = "/etc/temper/terms"
+MEMINFO_PATH = "/proc/meminfo"
+INT64_MAX = 2**63 - 1
+MIB = 1 << 20
+
+TERM_NAMES = ("arc_cap", "L", "t_L", "S", "S_min", "C", "P", "reserve", "watermark", "A", "disk_floor")
+CONTROLLER_TERMS = ("C", "P")
+MARGINED = ("L", "S", "P", "reserve")
+TERM_FIELDS = ("value", "provisional", "measured_in", "basis")
+STAGES = ("S0", "S2", "S3A", "S4", "S8", "none")
+DRIFT_KEYS = ("min_free_kbytes", "watermark_scale_factor")
+TOP_KEYS = ("schema", "host", "controller", "memtotal", "m", "terms", "drift")
+M_KEYS = ("value", "provisional", "basis")
+# `get` terms of the command set (memo r3 section 1); disk_floor is a term of the file but not of the command set.
+GET_TERMS = ("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve", "watermark",
+             "min_free_kbytes", "watermark_scale_factor")
+DERIVE_SIMPLE = ("q", "bmax", "h_nominal", "headroom_base")
+DERIVE_GROUPS = {"agent": ("memory_max", "xmx"), "temperd": ("memory_max", "memory_min", "xmx")}
+LIVE_FIELDS = {"total": "MemTotal", "free": "MemFree", "kreclaimable": "KReclaimable"}
+OPTION_USERS = {"--terms-file": ("get", "derive", "check"), "--meminfo-file": ("derive", "check", "live")}
+M_TOKEN = re.compile(r"(?<![A-Za-z0-9_])m=([^\s,;)]+)")
+NUMBER = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|nan|inf)")
+# At most 18 digits: a longer number is no MemTotal (and int() of thousands of digits raises, 3.11+); 18 digits of kB is above any host.
+KB_LINE = re.compile(r"\s*([0-9]{1,18}) kB\s*")
+
+
+class Refusal(Exception):
+    def __init__(self, code, reason, detail):
+        super().__init__(detail)
+        self.code = code
+        self.reason = reason
+        self.detail = detail
+
+
+def refuse(code, reason, detail):
+    raise Refusal(code, reason, detail)
+
+
+def is_int(value):
+    return type(value) is int and 0 <= value <= INT64_MAX
+
+
+def emit(number):
+    """The only writer of a number: a non-negative int64, one per line, nothing else."""
+    if type(number) is not int:
+        refuse(83, "internal", "not an integer")
+    if number < 0:
+        refuse(83, "terms-negative", "result is negative")
+    if number > INT64_MAX:
+        refuse(83, "internal", "result exceeds int64")
+    return "%d\n" % number
+
+
+def bound(number):
+    """C-T1-FLOOR: a derive WRITTEN as a kernel or JVM limit is at least 1 MiB; 0 is no limit anyone meant.
+
+    The LIMIT class: q (temper.slice memory.max), agent memory_max and xmx, temperd memory_max, memory_min and xmx. The
+    CAPACITY class (bmax, h_nominal, headroom_base) is only compared by its consumer, never written, so it is not floored:
+    0 admits nothing, which is loud and safe. A negative value is still terms-negative (emit's reason), not too-small."""
+    if number < 0:
+        refuse(83, "terms-negative", "result is negative")
+    if number < MIB:
+        refuse(83, "terms-too-small", "memory bound %d is below 1 MiB" % number)
+    return number
+
+
+def usage(detail):
+    refuse(83, "usage", detail)
+
+
+# ---- arguments ----
+
+def parse_arguments(argv):
+    words, options, i = [], {}, 0
+    while i < len(argv):
+        argument = argv[i]
+        if argument in OPTION_USERS:
+            if argument in options or i + 1 >= len(argv):
+                usage("option %s repeated or without a value" % argument)
+            options[argument] = argv[i + 1]
+            i += 2
+        elif argument.startswith("-"):
+            usage("unknown option %s" % argument)
+        else:
+            words.append(argument)
+            i += 1
+    return words, options
+
+
+def check_command(words, options):
+    """Refuses (usage) anything outside the command set; returns the command word."""
+    if not words:
+        usage("no command")
+    command, rest = words[0], words[1:]
+    allowed = (command == "get" and len(rest) == 1 and rest[0] in GET_TERMS
+               or command == "derive" and len(rest) == 1 and rest[0] in DERIVE_SIMPLE
+               or command == "derive" and len(rest) == 2 and rest[1] in DERIVE_GROUPS.get(rest[0], ())
+               or command == "live" and len(rest) == 1 and rest[0] in LIVE_FIELDS
+               or command in ("check", "schema") and not rest)
+    if not allowed:
+        usage("not a command of the set: %s" % " ".join(words))
+    for option in options:
+        if command not in OPTION_USERS[option]:
+            usage("option %s does not apply to %s" % (option, command))
+    return command
+
+
+def refuse_seam_at_root(options):
+    """FI38: a seam is for tests, so a caller with euid 0 may not use one."""
+    if options and os.geteuid() == 0:
+        refuse(83, "test-seam-at-root", "%s refused at euid 0" % " ".join(sorted(options)))
+
+
+# ---- the terms file ----
+
+def schema_error(where, detail):
+    refuse(83, "terms-schema", "%s: %s" % (where, detail))
+
+
+def expect_table(table, where, required, optional=()):
+    if type(table) is not dict:
+        schema_error(where, "not a table")
+    for key in table:
+        if key not in required and key not in optional:
+            schema_error(where, "unknown key %s" % key)
+    for key in required:
+        if key not in table:
+            schema_error(where, "missing key %s" % key)
+
+
+def read_terms_text(path):
+    # C-T1-PATH: a host with no terms file refuses terms-absent (ENOENT only); a path that exists but cannot be read as a
+    # file (EACCES, EISDIR, ELOOP) or is not UTF-8 stays terms-parse. terms-absent also names an absent TERM (term_value):
+    # a caller sees one reason for both and tells them apart by the detail text on stderr.
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        return raw.decode("utf-8")
+    except FileNotFoundError as error:
+        refuse(83, "terms-absent", "%s: %s" % (path, error))
+    except (OSError, UnicodeDecodeError) as error:
+        refuse(83, "terms-parse", "%s: %s" % (path, error))
+
+
+def load_document(path):
+    try:
+        return tomllib.loads(read_terms_text(path))
+    except (tomllib.TOMLDecodeError, ValueError, RecursionError) as error:
+        refuse(83, "terms-parse", "%s: %s" % (path, error))
+
+
+def validate_term(name, term):
+    where = "terms.%s" % name
+    expect_table(term, where, TERM_FIELDS)
+    if not is_int(term["value"]):
+        schema_error(where, "value is not an int64 >= 0")
+    if type(term["provisional"]) is not bool:
+        schema_error(where, "provisional is not a bool")
+    if type(term["measured_in"]) is not str or term["measured_in"] not in STAGES:
+        schema_error(where, "measured_in is not one of %s" % ", ".join(STAGES))
+    if type(term["basis"]) is not str:
+        schema_error(where, "basis is not a string")
+    if not term["provisional"] and term["measured_in"] == "none":
+        schema_error(where, "provisional = false requires a measured stage")
+
+
+def validate_schema(document):
+    if type(document) is not dict:
+        schema_error("file", "not a table")
+    expect_table(document, "file", TOP_KEYS)
+    if type(document["schema"]) is not int or document["schema"] != SCHEMA:
+        schema_error("schema", "must be the int %d" % SCHEMA)
+    if type(document["host"]) is not str:
+        schema_error("host", "not a string")
+    if type(document["controller"]) is not bool:
+        schema_error("controller", "not a bool")
+    if not is_int(document["memtotal"]):
+        schema_error("memtotal", "not an int64 >= 0")
+    expect_table(document["m"], "m", M_KEYS)
+    if type(document["m"]["value"]) is not float:
+        schema_error("m.value", "not a float")
+    if type(document["m"]["provisional"]) is not bool:
+        schema_error("m.provisional", "not a bool")
+    if type(document["m"]["basis"]) is not str:
+        schema_error("m.basis", "not a string")
+    present = tuple(n for n in TERM_NAMES if n not in CONTROLLER_TERMS or document["controller"])
+    expect_table(document["terms"], "terms", present)
+    for name in present:
+        validate_term(name, document["terms"][name])
+    expect_table(document["drift"], "drift", DRIFT_KEYS)
+    for key in DRIFT_KEYS:
+        if not is_int(document["drift"][key]):
+            schema_error("drift.%s" % key, "not an int64 >= 0")
+
+
+def margin_ppm(document):
+    """m as whole parts per million; refuses (terms-m) an m that is negative, not finite, or not whole ppm."""
+    value = document["m"]["value"]
+    if value != value or value in (float("inf"), float("-inf")) or value < 0:
+        refuse(83, "terms-m", "m.value %r is negative or not finite" % value)
+    # Exact: the decimal the file author wrote (repr is the shortest string that round-trips) times 10^6 must be an integer.
+    # No tolerance, so 1e-13 is never rounded to 0 ppm and 0.1234560000005 never to 123456.
+    scaled = Decimal(repr(value)) * 1_000_000
+    ppm = int(scaled)
+    if scaled != ppm or ppm > INT64_MAX:
+        refuse(83, "terms-m", "m.value %r is not a whole number of parts per million" % value)
+    return ppm
+
+
+def check_margin_basis(document):
+    """terms-m: a margined term's basis carries m=<v> with <v> equal to m.value (G3 section 2-4, N9)."""
+    value = document["m"]["value"]
+    for name in MARGINED:
+        if name not in document["terms"]:
+            continue
+        tokens = M_TOKEN.findall(document["terms"][name]["basis"])
+        if not tokens:
+            refuse(83, "terms-m", "terms.%s basis has no m=<v>" % name)
+        for token in tokens:
+            if not NUMBER.fullmatch(token) or float(token) != value:
+                refuse(83, "terms-m", "terms.%s basis m=%s differs from m.value %r" % (name, token, value))
+
+
+def load_terms(path):
+    """Parses and validates the whole file (every command that reads it), returns plain numbers."""
+    document = load_document(path)
+    validate_schema(document)
+    ppm = margin_ppm(document)
+    check_margin_basis(document)
+    return {"memtotal": document["memtotal"],
+            "m_ppm": ppm,
+            "values": {name: term["value"] for name, term in document["terms"].items()},
+            "drift": dict(document["drift"])}
+
+
+def term_value(terms, name):
+    if name not in terms["values"]:
+        refuse(83, "terms-absent", "term %s is absent on this host (controller = false)" % name)
+    return terms["values"][name]
+
+
+# ---- live ----
+
+def read_live(path):
+    """The one /proc/meminfo reader: MemTotal, MemFree, KReclaimable in bytes, each exactly once, in kB."""
+    try:
+        with open(path, "rb") as handle:
+            text = handle.read().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        refuse(83, "meminfo-parse", "%s: %s" % (path, error))
+    found = {}
+    for line in text.splitlines():
+        name, _, rest = line.partition(":")
+        if name in LIVE_FIELDS.values():
+            match = KB_LINE.fullmatch(rest)
+            if name in found or not match:
+                refuse(83, "meminfo-parse", "%s: line %r repeated or not '<n> kB'" % (path, line))
+            found[name] = int(match.group(1)) * 1024
+    for name in LIVE_FIELDS.values():
+        if name not in found:
+            refuse(83, "meminfo-parse", "%s: no %s line" % (path, name))
+    return found
+
+
+def live_value(options, field):
+    return read_live(options.get("--meminfo-file", MEMINFO_PATH))[LIVE_FIELDS[field]]
+
+
+def refuse_on_drop(terms, options):
+    """r2 section 1.2: live total below the file's memtotal. Reads live; at or above the file the file holds."""
+    total = live_value(options, "total")
+    if total < terms["memtotal"]:
+        refuse(82, "memtotal-drop", "live MemTotal %d is below the file's memtotal %d" % (total, terms["memtotal"]))
+
+
+# ---- commands ----
+
+def floor_mib(size):
+    """f(A) and f_t(C): floor_MiB(0.75 * size), in bytes (the memo's marked guess)."""
+    return size * 3 // 4 // MIB * MIB
+
+
+def closed_sum(terms):
+    """Q = memtotal - arc_cap - L - S - reserve - watermark (D709)."""
+    values = terms["values"]
+    return terms["memtotal"] - sum(values[name] for name in ("arc_cap", "L", "S", "reserve", "watermark"))
+
+
+def get_value(terms, name):
+    if name == "memtotal":
+        return terms["memtotal"]
+    if name == "m_ppm":
+        return terms["m_ppm"]
+    if name in DRIFT_KEYS:
+        return terms["drift"][name]
+    return term_value(terms, name)
+
+
+def derive_value(terms, words):
+    if words == ["q"]:
+        return bound(closed_sum(terms))
+    if words == ["bmax"]:
+        return terms["memtotal"] * 3 // 4
+    if words == ["h_nominal"]:
+        return closed_sum(terms) - term_value(terms, "A")
+    if words == ["headroom_base"]:
+        return terms["memtotal"] - term_value(terms, "reserve")
+    owner, field = words
+    base = term_value(terms, "A" if owner == "agent" else "C")
+    return bound(floor_mib(base) if field == "xmx" else base)
+
+
+def run(argv):
+    words, options = parse_arguments(argv)
+    command = check_command(words, options)
+    refuse_seam_at_root(options)
+    if command == "schema":
+        return emit(SCHEMA)
+    if command == "live":
+        return emit(live_value(options, words[1]))
+    terms = load_terms(options.get("--terms-file", TERMS_PATH))
+    if command == "get":
+        return emit(get_value(terms, words[1]))
+    refuse_on_drop(terms, options)
+    if command == "check":
+        return ""
+    return emit(derive_value(terms, words[1:]))
+
+
+def write_fd(descriptor, text):
+    """Writes straight to a file descriptor (no Python buffer to fail again at exit, and nothing when the stream is None)."""
+    data = text.encode("utf-8", "backslashreplace")
+    while data:
+        data = data[os.write(descriptor, data):]
+
+
+def report(reason, detail, code):
+    """The reason goes to stderr; if stderr itself is closed or full, the exit code alone is left, and it is still 82 or 83."""
+    try:
+        write_fd(2, "temper-terms: refused %s: %s\n" % (reason, " ".join(detail.split())))
+    except OSError:
+        pass
+    return code
+
+
+def main(argv):
+    try:
+        output = run(argv)
+    except Refusal as refusal:
+        return report(refusal.reason, refusal.detail, refusal.code)
+    except Exception as error:
+        return report("internal", str(error), 83)
+    try:
+        write_fd(1, output)
+    except OSError as error:
+        return report("internal", "cannot write stdout: %s" % error, 83)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
