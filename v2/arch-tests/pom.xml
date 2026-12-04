@@ -25,6 +25,12 @@
         </dependency>
         <dependency>
             <groupId>org.pragmatica.temper.v2</groupId>
+            <artifactId>temper-agent</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.pragmatica.temper.v2</groupId>
             <artifactId>temper-terms-client</artifactId>
             <version>${project.version}</version>
             <scope>test</scope>
