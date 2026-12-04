@@ -241,6 +241,24 @@ class BbTemperFetchIT {
         assertThat(fetched()).containsExactly(".bb/build.log", "m/target/surefire-reports/TEST-a.xml");
     }
 
+    /// The docker-it exemption is as narrow as its cause: only `<module>/target/docker-it/` directly under a reactor module's target. A real report
+    /// directory nested under a path that merely contains `docker-it` elsewhere (a nested module's own target/docker-it, a module named docker-it)
+    /// is still scanned, hence a miss when the fetch does not take it. Mutation: the exemption widened to `*/target/docker-it` at any depth (find's
+    /// -path `*` spans slashes) -> the nested module's directory is not named, red.
+    @Test
+    void aReportDirectoryNestedUnderADockerItNameElsewhere_isStillScanned() throws Exception {
+        xml("m/target/surefire-reports", "TEST-a.xml", FRESH, 1);
+        xml("m/target/docker-it/evidence-1/target/surefire-reports", "TEST-e.xml", FRESH, 1);
+        xml("outer/inner/target/docker-it/evidence-2/target/surefire-reports", "TEST-n.xml", FRESH, 1);
+        xml("docker-it/target/failsafe-reports-x/deeper", "TEST-d.xml", FRESH, 1);
+        var run = fetch();
+
+        assertThat(run.rc()).as(run.out()).isEqualTo(72);
+        assertThat(run.err()).contains("./outer/inner/target/docker-it/evidence-2/target/surefire-reports", "./docker-it/target/failsafe-reports-x/deeper")
+                             .doesNotContain("evidence-1");
+        assertThat(fetched()).isEmpty();
+    }
+
     /// #189 F1: a host listing that cannot be read refuses the fetch; an unreadable directory is never a smaller (passing) listing. The input:
     /// a report directory the fetching user cannot enter. Mutation: find's errors discarded again (`2> /dev/null`) -> exit 0 with the
     /// readable files only, red.
