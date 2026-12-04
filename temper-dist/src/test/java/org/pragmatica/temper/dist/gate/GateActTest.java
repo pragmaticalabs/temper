@@ -97,6 +97,9 @@ class GateActTest {
 
     GateFixture host;
 
+    /// The write trap's control: when set, the harness itself tries this write and the trap must end it.
+    String selftest;
+
     @BeforeEach
     void installedQuietHostWithActRows() throws Exception {
         host = new GateFixture(dir).process(1, 0, 0, "/init.scope", "systemd", 5000)
@@ -128,7 +131,7 @@ class GateActTest {
 
     private GateFixture.Result launch(String exec, int uid, String sudoUid, String systemdRun, String row, String... argv) throws Exception {
         var config = """
-                     {"self_pid": %d, "owner": "root-as-self", "uid": %d, "sudo_uid": %s, "exec": "%s", "log": "%s", "systemd_run": "%s"}"""
+                     {"self_pid": %d, "owner": "root-as-self", "uid": %d, "sudo_uid": %s, "exec": "%s", "log": "%s", "systemd_run": "%s", "selftest": %s}"""
                 .formatted(host.selfPid,
                            uid,
                            sudoUid == null
@@ -136,7 +139,10 @@ class GateActTest {
                            : "\"" + sudoUid + "\"",
                            exec,
                            log(),
-                           systemdRun);
+                           systemdRun,
+                           selftest == null
+                           ? "null"
+                           : "\"" + selftest + "\"");
         var command = new ArrayList<>(List.of("python3", "-I", ACT_HARNESS.toString(), GateFixture.GATE.toString(), dir.toString(), config, row, "--"));
 
         command.addAll(List.of(argv));
@@ -370,7 +376,7 @@ class GateActTest {
     // ---- step 2: the sources -----------------------------------------------------------------------------------------
 
     @ParameterizedTest
-    @CsvSource({"host-gates.rows,5", "standing,0", "hosts.map,3"})
+    @CsvSource({"host-gates.rows,5", "standing,0", "hosts.map,3", "terms,2"})
     void aFlippedByteOfAnInstalledInput_is83_beforeTheAct(String input, int offset) throws Exception {
         var file = dir.resolve("etc/temper/" + input);
         var bytes = Files.readAllBytes(file);
@@ -410,7 +416,7 @@ class GateActTest {
     @Test
     void anInputNotOwnedByRoot_is86_beforeTheAct() throws Exception {
         var config = """
-                     {"self_pid": 4000, "owner": "other", "uid": 0, "sudo_uid": "1001", "exec": "record", "log": "%s", "systemd_run": "x"}""".formatted(log());
+                     {"self_pid": 4000, "owner": "other", "uid": 0, "sudo_uid": "1001", "exec": "record", "log": "%s", "systemd_run": "x", "selftest": null}""".formatted(log());
         var result = GateFixture.launch(List.of("python3", "-I", ACT_HARNESS.toString(), GateFixture.GATE.toString(), dir.toString(), config,
                                                 "reboot", "--", "/usr/bin/systemctl", "reboot"));
 
@@ -515,7 +521,8 @@ class GateActTest {
                                    mask = os.umask(0); print("umask %03o" % mask)
                                    print("cwd " + os.getcwd())
                                    for a in sys.argv[1:]: print("arg " + a)
-                                   for k, v in sorted(os.environ.items()): print("env %s=%s" % (k, v))
+                                   for k, v in sorted(os.environ.items()):
+                                       if k != "LC_CTYPE": print("env %s=%s" % (k, v))  # python itself adds LC_CTYPE under LANG=C
                                    print("fsize %d %d" % resource.getrlimit(resource.RLIMIT_FSIZE))
                                    print("core %d %d" % resource.getrlimit(resource.RLIMIT_CORE))
                                    print("fd9 " + str(os.path.exists("/proc/self/fd/9")))
@@ -597,7 +604,8 @@ class GateActTest {
     static final Pattern WRITES = Pattern.compile("os\\.O_(WRONLY|RDWR|APPEND|CREAT|TRUNC)"
                                                   + "|\\bos\\.(write|truncate|ftruncate|rename|replace|unlink|remove|rmdir|mkdir|makedirs|chmod|chown|symlink|link|mkfifo)\\("
                                                   + "|(?<![\\w.])open\\([^)]*,\\s*['\"][^'\"]*[wax+]"
-                                                  + "|\\.(write_text|write_bytes|touch|unlink|mkdir)\\(");
+                                                  + "|\\.(write_text|write_bytes|touch|unlink|mkdir)\\("
+                                                  + "|\\bshutil\\.(copy\\w*|move|rmtree|chown)\\(");
 
     @Test
     void theGateOpensNothingForWriting_soNoTwoActsCanInterleaveALedgerLine() throws Exception {
@@ -609,6 +617,37 @@ class GateActTest {
         }
 
         assertThat(found).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"open", "append", "rename", "unlink", "osopen"})
+    void theWriteTrapEndsAnyWriteTheHarnessAttempts_soItIsAnInstrumentWithAControl(String kind) throws Exception {
+        selftest = kind;
+        var ledger = Files.readAllBytes(dir.resolve("etc/temper/ledger"));
+        var result = asTemper("reboot", "/usr/bin/systemctl", "reboot");
+
+        assertThat(result.rc()).as(kind + ": " + result.err()).isEqualTo(99);
+        assertThat(result.err()).startsWith("WRITE-TRAP ");
+        assertThat(execs()).isEmpty();
+        assertThat(Files.readAllBytes(dir.resolve("etc/temper/ledger"))).as("the trap fired before the write").isEqualTo(ledger);
+    }
+
+    @Test
+    void bothForms_passingAndRefused_openNothingForWritingAndRenameOrUnlinkNothing() throws Exception {
+        var results = new ArrayList<GateFixture.Result>();
+
+        results.add(host.run("--check", "reboot"));
+        results.add(host.run("--check", "no-such-row"));
+        results.add(asTemper("reboot", "/usr/bin/systemctl", "reboot"));
+        results.add(asTemper("reboot", "/usr/bin/systemctl", "reboot", "--extra"));
+        results.add(asTemper("no-such-row", "x"));
+        results.add(act(1000, null, "reboot", "/usr/bin/systemctl", "reboot"));
+        host.process(2000, 1003, 1, "/user.slice/user-1003.slice/session-1.scope", "sleep", 5000);
+        results.add(host.run("--check", "reboot"));
+        results.add(asTemper("reboot", "/usr/bin/systemctl", "reboot"));
+
+        assertThat(results.stream().map(GateFixture.Result::rc).toList()).containsExactly(0, 80, 0, 81, 80, 84, 82, 82);
+        assertThat(results).allSatisfy(r -> assertThat(r.err()).doesNotContain("WRITE-TRAP"));
     }
 
     @Test

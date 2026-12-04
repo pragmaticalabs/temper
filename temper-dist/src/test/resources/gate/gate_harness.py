@@ -7,11 +7,16 @@ import importlib.util
 import os
 import sys
 
+sys.dont_write_bytecode = True
 gate_path, root, systemctl, self_pid, owner = sys.argv[1:6]
 loader = importlib.machinery.SourceFileLoader("temper_gate", gate_path)
 spec = importlib.util.spec_from_loader("temper_gate", loader)
 gate = importlib.util.module_from_spec(spec)
 loader.exec_module(gate)
+trap_loader = importlib.machinery.SourceFileLoader("write_trap", os.path.join(os.path.dirname(os.path.abspath(__file__)), "write_trap.py"))
+trap = importlib.util.module_from_spec(importlib.util.spec_from_loader("write_trap", trap_loader))
+trap_loader.exec_module(trap)
+trap.install([])  # the check form writes nothing either
 # "root-as-self": the files' owner is the fixture's own (the test cannot chown to root); "other": anyone else.
 mine = os.stat(root)
 ids = (mine.st_uid, mine.st_gid) if owner == "root-as-self" else (mine.st_uid + 1, mine.st_gid + 1)

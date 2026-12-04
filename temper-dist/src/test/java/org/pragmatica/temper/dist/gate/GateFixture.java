@@ -30,6 +30,9 @@ final class GateFixture {
     static final String CID2 = "b".repeat(64);
 
     /// `<block> <v2 alias> <v2 uid>`, one line per block (bigbang-plan section 4: no v1 column).
+    /// The terms file (A-G4): a gate input the gate hashes and never parses (B2).
+    static final String TERMS = "memtotal 16000000000\n";
+
     static final String HOSTS_MAP = "cloudbb-10 cloudbb-10-temper temper\n";
 
     /// One block per row, the rows file's own syntax (see host-gates.rows): three reaching rows with the design's N(a)
@@ -81,6 +84,7 @@ final class GateFixture {
         write("etc/temper/host-gates.rows", ROWS);
         write("etc/temper/standing", "");
         write("etc/temper/hosts.map", HOSTS_MAP);
+        write("etc/temper/terms", TERMS);
         systemctl("[ -f \"$ROOT/units/$uid/$unit\" ] && cat \"$ROOT/units/$uid/$unit\" && exit 0\nexit 1\n");
     }
 
@@ -88,12 +92,13 @@ final class GateFixture {
         return install("first-act");
     }
 
-    /// An install act: the bytes on disk and one appended ledger line carrying their md5s.
+    /// An install act: the bytes on disk and one appended ledger line `<UTC> <act> <md5 rows> <md5 standing> <md5 hosts.map> <md5 terms> <rev> <sha>`.
     GateFixture install(String act) throws IOException {
-        var line = "2026-12-04T00:00:00Z %s %s %s %s rev0 sha0\n".formatted(act,
+        var line = "2026-12-04T00:00:00Z %s %s %s %s %s rev0 sha0\n".formatted(act,
                                                                             md5("host-gates.rows"),
                                                                             md5("standing"),
-                                                                            md5("hosts.map"));
+                                                                            md5("hosts.map"),
+                                                                            md5("terms"));
         var ledger = root.resolve("etc/temper/ledger");
 
         Files.writeString(ledger,

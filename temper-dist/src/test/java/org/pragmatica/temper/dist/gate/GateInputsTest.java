@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 /// read ([#aReinstallAppendsALine_andOnlyTheLastGoverns]); a vanished input read as empty ([#aHostBeforeItsFirstAct_is83_neverZero]);
 /// `O_NOFOLLOW` or `fstat` dropped ([#anInputThatIsASymlink_is86], [#anInputNotOwnedByRoot_is86], [#aWritableInput_is86]).
 class GateInputsTest {
-    static final String[] INPUTS = {"host-gates.rows", "standing", "hosts.map", "ledger"};
+    static final String[] INPUTS = {"host-gates.rows", "standing", "hosts.map", "terms", "ledger"};
 
     @TempDir
     Path dir;
@@ -44,7 +44,7 @@ class GateInputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"host-gates.rows", "standing", "hosts.map"})
+    @ValueSource(strings = {"host-gates.rows", "standing", "hosts.map", "terms"})
     void anInputRewrittenWithNoLedgerLine_is83(String input) throws Exception {
         var file = dir.resolve("etc/temper/" + input);
 
@@ -83,7 +83,7 @@ class GateInputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "2026-12-04T00:00:00Z first-act a b c rev0\n", "garbage\n\n"})
+    @ValueSource(strings = {"", "2026-12-04T00:00:00Z first-act a b c d rev0\n", "2026-12-04T00:00:00Z first-act a b c rev0 sha0\n", "garbage\n\n"})
     void aLedgerWithoutAWellFormedLastLine_is83(String content) throws Exception {
         Files.writeString(dir.resolve("etc/temper/ledger"), content);
         assertThat(host.run("--check", "reboot").rc()).isEqualTo(83);
@@ -113,7 +113,7 @@ class GateInputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"host-gates.rows", "standing", "hosts.map", "ledger"})
+    @ValueSource(strings = {"host-gates.rows", "standing", "hosts.map", "terms", "ledger"})
     void anInputThatIsASymlink_is86(String input) throws Exception {
         var file = dir.resolve("etc/temper/" + input);
         var copy = Files.copy(file, dir.resolve("copy-of-" + input));
@@ -127,8 +127,8 @@ class GateInputsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"host-gates.rows,directory", "standing,directory", "hosts.map,directory", "ledger,directory",
-                "host-gates.rows,fifo", "standing,fifo", "hosts.map,fifo", "ledger,fifo"})
+    @CsvSource({"host-gates.rows,directory", "standing,directory", "hosts.map,directory", "terms,directory", "ledger,directory",
+                "host-gates.rows,fifo", "standing,fifo", "hosts.map,fifo", "terms,fifo", "ledger,fifo"})
     void anInputThatIsNotARegularFile_is86(String input, String kind) throws Exception {
         var file = dir.resolve("etc/temper/" + input);
 
@@ -147,7 +147,7 @@ class GateInputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"host-gates.rows", "standing", "hosts.map", "ledger"})
+    @ValueSource(strings = {"host-gates.rows", "standing", "hosts.map", "terms", "ledger"})
     void anAbsentInput_is83_andSaysAbsent(String input) throws Exception {
         Files.delete(dir.resolve("etc/temper/" + input));
         var result = host.run("--check", "reboot");
@@ -157,7 +157,7 @@ class GateInputsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"host-gates.rows", "standing", "hosts.map", "ledger"})
+    @ValueSource(strings = {"host-gates.rows", "standing", "hosts.map", "terms", "ledger"})
     void anUnreadableInput_is83_andSaysUnreadable(String input) throws Exception {
         var file = dir.resolve("etc/temper/" + input);
 
