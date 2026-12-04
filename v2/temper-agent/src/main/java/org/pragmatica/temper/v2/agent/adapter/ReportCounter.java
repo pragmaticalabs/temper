@@ -87,11 +87,13 @@ public sealed interface ReportCounter {
 
     /// One report: opened, scanned, and closed whichever way the scan ended.
     private static Result<Tally> tallyOf(Path report) {
-        return Result.lift(thrown -> failed(report, thrown),
-                           () -> Files.newInputStream(report))
-                     .flatMap(stream -> closing(stream,
-                                                scanned(report, stream),
-                                                report));
+        return opened(report).flatMap(stream -> closing(stream, scanned(report, stream), report));
+    }
+
+    /// The one open of a report file: the report readers (the tally here, the reported classes) are the adapter the access gate
+    /// names for report reads.
+    static Result<InputStream> opened(Path report) {
+        return Result.lift(thrown -> failed(report, thrown), () -> Files.newInputStream(report));
     }
 
     private static Result<Tally> closing(InputStream stream, Result<Tally> scanned, Path report) {

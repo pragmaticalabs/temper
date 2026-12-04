@@ -1,7 +1,6 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
 import java.io.InputStream;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import javax.xml.stream.XMLStreamConstants;
@@ -29,11 +28,7 @@ public sealed interface ReportedClasses {
     }
 
     private static Result<ReportedClass> reportedClass(Path report) {
-        return Result.lift(thrown -> ReportCounter.failed(report, thrown),
-                           () -> Files.newInputStream(report))
-                     .flatMap(stream -> closing(stream,
-                                                scanned(report, stream),
-                                                report));
+        return ReportCounter.opened(report).flatMap(stream -> closing(stream, scanned(report, stream), report));
     }
 
     private static Result<ReportedClass> closing(InputStream stream, Result<ReportedClass> scanned, Path report) {

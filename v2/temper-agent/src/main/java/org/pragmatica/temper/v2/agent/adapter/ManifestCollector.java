@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -29,6 +30,8 @@ import org.pragmatica.temper.v2.agent.manifest.PomModule;
 import org.pragmatica.temper.v2.agent.manifest.read.ClassInfos;
 import org.pragmatica.temper.v2.agent.manifest.read.EffectivePom;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.seam.HostError;
+import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
 import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 
 import static org.pragmatica.lang.Option.none;
@@ -110,10 +113,30 @@ public record ManifestCollector(CommandRunner runner) {
     private static Result<Option<List<ClassInfo>>> classesUnder(Path workspace, Path real, String relative) {
         var directory = workspace.resolve(relative).normalize();
 
-        return Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
-               ? confined(directory, real).flatMap(ManifestCollector::classesIn)
-                         .map(Option::some)
-               : success(none());
+        return directory(directory).flatMap(present -> present
+                                                       ? confined(directory, real).flatMap(ManifestCollector::classesIn)
+                                                                 .map(Option::some)
+                                                       : success(none()));
+    }
+
+    /// Whether `path` is a directory (a symlink is not one); a path that is not there is none. Read as attributes, a read that
+    /// can fail, never probed: a probe answers `false` for a path it cannot see, and that is not "absent".
+    private static Result<Boolean> directory(Path path) {
+        return HostAdapters.attributes(path,
+                                       thrown -> attributeFailure(path, thrown),
+                                       LinkOption.NOFOLLOW_LINKS)
+                           .map(BasicFileAttributes::isDirectory)
+                           .fold(cause -> cause instanceof Absent
+                                          ? success(false)
+                                          : cause.<Boolean> result(),
+                                 Result::success);
+    }
+
+    private static HostError attributeFailure(Path path, Throwable thrown) {
+        return thrown instanceof NoSuchFileException
+               ? Absent.absent(path.toString())
+               : Unreadable.unreadable(path.toString(),
+                                       Causes.fromThrowable(thrown).message());
     }
 
     /// The classes under `real`, named by their path relative to it.
@@ -149,15 +172,17 @@ public record ManifestCollector(CommandRunner runner) {
     private static Result<Boolean> hasFiles(Path workspace, Path real, String relative) {
         var directory = workspace.resolve(relative).normalize();
 
-        return Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
-               ? confined(directory, real).flatMap(ManifestCollector::anyRegularFile)
-               : success(false);
+        return directory(directory).flatMap(present -> present
+                                                       ? confined(directory, real).flatMap(ManifestCollector::anyRegularFile)
+                                                       : success(false));
     }
 
     private static Result<Boolean> anyRegularFile(Path directory) {
-        return FileOps.walk(directory,
-                            entry -> Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS))
-                      .map(found -> !found.isEmpty());
+        var visitor = new FirstFileVisitor();
+
+        return Result.lift(thrown -> unreadable(directory, thrown),
+                           () -> Files.walkFileTree(directory, visitor))
+                     .map(_ -> visitor.seen());
     }
 
     private static Cause unreadable(Path path, Throwable thrown) {
@@ -232,6 +257,24 @@ public record ManifestCollector(CommandRunner runner) {
 
         List<Path> found() {
             return List.copyOf(found);
+        }
+    }
+
+    /// Stops at the first regular file; a symlink is reported as a link and is not one.
+    private static final class FirstFileVisitor extends SimpleFileVisitor<Path> {
+        private boolean seen;
+
+        @Override
+        public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+            seen = seen || attributes.isRegularFile();
+
+            return seen
+                   ? FileVisitResult.TERMINATE
+                   : FileVisitResult.CONTINUE;
+        }
+
+        boolean seen() {
+            return seen;
         }
     }
 }
