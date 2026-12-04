@@ -45,7 +45,10 @@ public sealed interface TicketsError extends HttpError {
         static final Fn2<CorruptRow, String, String> FACTORY = Causes.forTwoValues("Corrupt row %s: %s", CorruptRow::new);
 
         public static CorruptRow corruptRow(String table, String key, String reason) {
-            return new CorruptRow(table, key, reason, FACTORY.apply(table + "/" + key, reason).message());
+            return new CorruptRow(table,
+                                  key,
+                                  reason,
+                                  FACTORY.apply(table + "/" + key, reason).message());
         }
 
         @Override

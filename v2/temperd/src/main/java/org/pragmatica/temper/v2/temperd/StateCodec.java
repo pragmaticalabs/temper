@@ -131,7 +131,8 @@ public sealed interface StateCodec {
     static Result<Columns> encode(TicketState state) {
         return ProtocolJson.mapper()
                            .writeAsString(detailOf(state))
-                           .map(json -> Columns.columns(name(state), json));
+                           .map(json -> Columns.columns(name(state),
+                                                        json));
     }
 
     static Result<TicketState> decode(String state, String detail) {
@@ -162,22 +163,35 @@ public sealed interface StateCodec {
     }
 
     private static Result<TicketState> offered(Detail fields) {
-        return Result.all(host(fields), required(fields.epoch(), "epoch"), required(fields.seq(), "seq"), instant(fields))
+        return Result.all(host(fields),
+                          required(fields.epoch(),
+                                   "epoch"),
+                          required(fields.seq(),
+                                   "seq"),
+                          instant(fields))
                      .map(Offered::offered);
     }
 
     private static Result<TicketState> running(Detail fields) {
-        return Result.all(host(fields), required(fields.epoch(), "epoch"), required(fields.cancelRequested(), "cancel_requested"))
+        return Result.all(host(fields),
+                          required(fields.epoch(),
+                                   "epoch"),
+                          required(fields.cancelRequested(),
+                                   "cancel_requested"))
                      .map(Running::running);
     }
 
     private static Result<TicketState> sealed(Detail fields) {
-        return Result.all(required(fields.verdict(), "verdict").flatMap(Verdict::verdict), instant(fields))
+        return Result.all(required(fields.verdict(),
+                                   "verdict").flatMap(Verdict::verdict),
+                          instant(fields))
                      .map(Sealed::sealed);
     }
 
     private static Result<TicketState> ingested(Detail fields) {
-        return Result.all(required(fields.hash(), "hash"), instant(fields))
+        return Result.all(required(fields.hash(),
+                                   "hash"),
+                          instant(fields))
                      .map(Ingested::ingested);
     }
 

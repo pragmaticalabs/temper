@@ -98,8 +98,7 @@ public interface Tickets {
         }
 
         private static Result<HostName> hostName(String raw) {
-            return HostName.hostName(raw)
-                           .mapError(cause -> BadRequest.badRequest("host", cause.message()));
+            return HostName.hostName(raw).mapError(cause -> BadRequest.badRequest("host", cause.message()));
         }
 
         private static Result<String> stateName(String raw) {
@@ -107,8 +106,7 @@ public interface Tickets {
         }
 
         private static Result<UtcInstant> sinceTime(String raw) {
-            return UtcInstant.utcInstant(raw)
-                             .mapError(cause -> BadRequest.badRequest("since", cause.message()));
+            return UtcInstant.utcInstant(raw).mapError(cause -> BadRequest.badRequest("since", cause.message()));
         }
     }
 
@@ -164,14 +162,22 @@ public interface Tickets {
         static Result<TicketServed> served(Stored stored, Fleet fleet, ReadClock clock) {
             var ticket = stored.ticket().lapsed(clock);
 
-            return Reading.served(ticket, stored.record(), fleet, clock)
-                          .map(beside -> assembled(stored, ticket, beside, HostSilence.displayState(ticket, fleet, clock)));
+            return Reading.served(ticket,
+                                  stored.record(),
+                                  fleet,
+                                  clock)
+                          .map(beside -> assembled(stored,
+                                                   ticket,
+                                                   beside,
+                                                   HostSilence.displayState(ticket, fleet, clock)));
         }
 
         static Result<List<TicketServed>> listed(List<Stored> rows, ListQuery query, Fleet fleet, ReadClock clock) {
             var byId = rows.stream()
                            .map(row -> row.withTicket(row.ticket().lapsed(clock)))
-                           .collect(Collectors.toMap(row -> row.ticket().id(), row -> row));
+                           .collect(Collectors.toMap(row -> row.ticket()
+                                                               .id(),
+                                                     row -> row));
             var matching = TicketListing.since(byId.values()
                                                    .stream()
                                                    .map(Stored::ticket)
@@ -179,8 +185,9 @@ public interface Tickets {
                                                    .toList(),
                                                query.since().or(EPOCH));
 
-            return Result.allOf(matching.stream()
-                                        .map(ticket -> served(byId.get(ticket.id()), fleet, clock)));
+            return Result.allOf(matching.stream().map(ticket -> served(byId.get(ticket.id()),
+                                                                       fleet,
+                                                                       clock)));
         }
 
         private static TicketServed assembled(Stored stored, Ticket ticket, Reading.Served beside, String displayed) {
@@ -204,9 +211,7 @@ public interface Tickets {
     }
 
     Promise<Option<TicketServed>> ticket(TicketQuery query);
-
     Promise<List<TicketServed>> list(ListQuery query);
-
     Promise<TicketServed> cancel(CancelCommand command);
 
     static Tickets tickets(@Sql SqlConnector connector) {
@@ -221,8 +226,10 @@ public interface Tickets {
 
         @Override
         public Promise<Option<TicketServed>> ticket(TicketQuery query) {
-            return connector.queryOptional(BY_ID, TicketRows::stored, query.id().text())
-                            .flatMap(found -> found.fold(() -> Promise.success(Option.<TicketServed>none()),
+            return connector.queryOptional(BY_ID,
+                                           TicketRows::stored,
+                                           query.id().text())
+                            .flatMap(found -> found.fold(() -> Promise.success(Option.<TicketServed> none()),
                                                          stored -> serve(connector, stored).map(Option::some)));
         }
 
@@ -231,8 +238,7 @@ public interface Tickets {
             return rows(query).flatMap(rows -> clockAndFleet(connector).flatMap((clock, fleet) -> TicketServed.listed(rows,
                                                                                                                       query,
                                                                                                                       fleet,
-                                                                                                                      clock)
-                                                                                                              .async()));
+                                                                                                                      clock).async()));
         }
 
         @Override
@@ -252,12 +258,11 @@ public interface Tickets {
 
         private Promise<TicketServed> cancelled(SqlConnector transaction, Stored stored) {
             return clockAndFleet(transaction).flatMap((clock, fleet) -> transition(stored, clock).async()
-                                                                                                 .flatMap(next -> written(transaction,
-                                                                                                                          next))
-                                                                                                 .flatMap(next -> TicketServed.served(next,
-                                                                                                                                      fleet,
-                                                                                                                                      clock)
-                                                                                                                              .async()));
+                                                                                  .flatMap(next -> written(transaction,
+                                                                                                           next))
+                                                                                  .flatMap(next -> TicketServed.served(next,
+                                                                                                                       fleet,
+                                                                                                                       clock).async()));
         }
 
         private static Result<Stored> transition(Stored stored, ReadClock clock) {
@@ -275,8 +280,7 @@ public interface Tickets {
         }
 
         private Promise<TicketServed> serve(SqlConnector reader, Stored stored) {
-            return clockAndFleet(reader).flatMap((clock, fleet) -> TicketServed.served(stored, fleet, clock)
-                                                                               .async());
+            return clockAndFleet(reader).flatMap((clock, fleet) -> TicketServed.served(stored, fleet, clock).async());
         }
 
         private Promise.Mapper2<ReadClock, Fleet> clockAndFleet(SqlConnector reader) {
@@ -284,7 +288,8 @@ public interface Tickets {
         }
 
         private Promise<ReadClock> readClock() {
-            return Result.all(UtcInstant.utcInstant(startedAt), UtcInstant.utcInstant(Instant.now()))
+            return Result.all(UtcInstant.utcInstant(startedAt),
+                              UtcInstant.utcInstant(Instant.now()))
                          .map(ReadClock::readClock)
                          .async();
         }
