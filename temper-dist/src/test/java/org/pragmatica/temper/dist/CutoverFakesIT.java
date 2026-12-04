@@ -116,10 +116,20 @@ class CutoverFakesIT {
         h.put("etc/pam.d/sshd", "account required pam_permit.so\n");
         expectDecision(bad, h, "ssh-key-auth", "yes", "expired account, pam_permit first");
         h.put("etc/pam.d/sshd", "account required pam_unix.so\n");
+        call(h, "usermod", "-e", "-1", "aether");
         h.put("etc/ssh/sshd_config.d/10-deny.conf", "DenyUsers aether\n");
         expectDecision(bad, h, "ssh-key-auth", "no", "DenyUsers aether");
         Files.delete(h.root().resolve("etc/ssh/sshd_config.d/10-deny.conf"));
-        call(h, "usermod", "-e", "-1", "aether");
+        h.put(cfg, "UsePAM yes\nAllowUsers aether\nDenyUsers aether\n");
+        expectDecision(bad, h, "ssh-key-auth", "no", "AllowUsers aether and DenyUsers aether (a deny always wins)");
+        h.put(cfg, "UsePAM yes\nAllowUsers alice\n");
+        expectDecision(bad, h, "ssh-key-auth", "no", "AllowUsers without aether");
+        call(h, "loginctl", "disable-linger", "aether");
+        expectDecision(bad, h, "user-manager", "no", "linger off, no session");
+        h.put("fake/session", "");
+        expectDecision(bad, h, "user-manager", "yes", "linger off but a login session is open");
+        call(h, "loginctl", "terminate-user", "aether");
+        expectDecision(bad, h, "user-manager", "no", "terminate-user closed the session");
         h.put(cfg, "UsePAM yes\nAllowTcpForwarding no\n");
         expectDecision(bad, h, "ssh-forward", "no", "AllowTcpForwarding no");
         expectDecision(bad, h, "ssh-session", "yes", "AllowTcpForwarding no");
@@ -200,6 +210,8 @@ class CutoverFakesIT {
         new Probe("the user manager is always up", "systemctl", "um_up ||", "true ||", false, CutoverFakesIT::userManager),
         new Probe("user disable keeps the wants link", "systemctl", "rm -f \"$wants/$1\"", "true", false, CutoverFakesIT::userManager),
         new Probe("plain disable clears the /run link", "systemctl", "else [ \"$e\" != enabled ] || setv \"$u\" enabled disabled", "else setv \"$u\" enabled disabled", false, CutoverFakesIT::userManager),
+        new Probe("AllowUsers overrides DenyUsers", "ssh-decision", "[ $denied = no ]; then denied=yes;", "true; then denied=yes;", false, CutoverFakesIT::reachDecision),
+        new Probe("terminate-user keeps the session", "loginctl", "terminate-user) rm -f \"$F/session\";", "terminate-user) ", false, CutoverFakesIT::reachDecision),
         new Probe("PAM account ignored", "ssh-decision", "if [ \"$usepam\" = yes ]; then acct=$pam_ok;", "if false; then acct=$pam_ok;", false, CutoverFakesIT::reachDecision),
         new Probe("AuthorizedKeysCommand ignored", "ssh-decision", "akc=$(cfg authorizedkeyscommand none)", "akc=none", false, CutoverFakesIT::reachDecision),
         new Probe("at queue ignored", "ssh-decision", "at=yes", "at=no", false, CutoverFakesIT::reachDecision),

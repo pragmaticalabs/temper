@@ -142,6 +142,7 @@ loginctl)
   case $1 in
     disable-linger) rm -f "$R/var/lib/systemd/linger/$2"
                     if [ ! -e "$F/session" ]; then for u in "$F/units/user"/*; do [ -f "$u" ] && setv "$u" active inactive; done; fi;;
+    terminate-user) rm -f "$F/session"; for u in "$F/units/user"/*; do [ -f "$u" ] && setv "$u" active inactive; done;;
     enable-linger) mkdir -p "$R/var/lib/systemd/linger"; : > "$R/var/lib/systemd/linger/$2"
                    if [ -f "$F/um-latency" ]; then cp "$F/um-latency" "$F/um-pending"; else echo 0 > "$F/um-pending"; fi
                    for u in "$F/units/user"/*; do [ -f "$u" ] && [ "$(getv "$u" enabled)" = enabled ] && setv "$u" active active; done;;
@@ -255,7 +256,7 @@ ssh-decision)
   if [ "$usepam" = yes ]; then acct=$pam_ok; else acct=yes; { [ "$locked" = no ] && [ "$expired" = no ]; } || acct=no; fi
   denied=no
   for u in $(cfg denyusers ""); do case $u in aether|"$uid") denied=yes;; esac; done
-  allow=$(cfg allowusers ""); if [ -n "$allow" ]; then denied=yes; for u in $allow; do [ "$u" = aether ] && denied=no; done; fi
+  allow=$(cfg allowusers ""); if [ -n "$allow" ] && [ $denied = no ]; then denied=yes; for u in $allow; do [ "$u" = aether ] && denied=no; done; fi # DenyUsers wins over AllowUsers
   haskey=no
   for f in $(cfg authorizedkeysfile ".ssh/authorized_keys"); do f=${f//%u/aether}; f=${f//%h/$home}; case $f in /*) ;; *) f=$home/$f;; esac
     if grep -qs 'ssh-' "$R$f"; then haskey=yes; fi; done
