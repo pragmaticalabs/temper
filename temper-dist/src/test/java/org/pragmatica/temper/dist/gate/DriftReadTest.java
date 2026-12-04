@@ -155,6 +155,21 @@ class DriftReadTest {
     }
 
     @Test
+    void aReadThatBreaksOnItsInput_leavesItsClassUnread_notGreenNorACrash() throws Exception {
+        box.mutate(() -> box.process(100,
+                                     DriftFixture.TEMPER,
+                                     "not-a-gid",
+                                     "0000000000000000",
+                                     "/user.slice/user-2001.slice/user@2001.service/a.service",
+                                     "user:[4026531837]"));
+        var out = box.compare();
+
+        assertThat(verdict(out, "D1")).isEqualTo("unread");
+        assertThat(out.out()).contains("unread: ValueError");
+        assertThat(out.rc()).isEqualTo(83);
+    }
+
+    @Test
     void theGateNotInstalled_leavesD9Unread() throws Exception {
         box.mutate(() -> Files.delete(box.root.resolve("usr/local/sbin/temper-gate")));
         assertThat(verdict(box.compare(), "D9")).isEqualTo("unread");
@@ -180,6 +195,15 @@ class DriftReadTest {
         box.mutate(() -> box.put("etc/temper/drift-baseline.json",
                                  box.baseline().replaceFirst("\"reason\": \"[^\"]*\"", "\"reason\": \"\"")));
         assertRefused(box.compare(), "reason");
+    }
+
+    @Test
+    void aStageRevisionPinWithoutItsReason_refusesTheRun() throws Exception {
+        box.mutate(() -> box.put("etc/temper/drift-baseline.json",
+                                 box.baseline()
+                                    .replace("\"reason\": \"the revision the stage pins, given at take\"",
+                                             "\"reason\": \"\"")));
+        assertRefused(box.compare(), "stage.rev");
     }
 
     @Test
