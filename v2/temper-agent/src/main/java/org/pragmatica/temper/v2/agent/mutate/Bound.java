@@ -33,8 +33,12 @@ public record Bound(long controlCpuUsec, long controlWallMillis) {
     /// The bound of a control that used `controlCpuUsec` of CPU over `controlWallMillis` of wall time; a control with no wall
     /// time or a negative reading measured nothing.
     public static Result<Bound> bound(long controlCpuUsec, long controlWallMillis) {
-        return Verify.ensure(controlCpuUsec, Verify.Is::nonNegative, UNBOUNDED)
-                     .flatMap(_ -> Verify.ensure(controlWallMillis, Verify.Is::positive, UNBOUNDED))
+        return Verify.ensure(controlCpuUsec,
+                             cpu -> cpu >= 0,
+                             cpu -> UNBOUNDED.apply("cpu=" + cpu))
+                     .flatMap(_ -> Verify.ensure(controlWallMillis,
+                                                 wall -> wall > 0,
+                                                 wall -> UNBOUNDED.apply("wall=" + wall)))
                      .map(_ -> new Bound(controlCpuUsec, controlWallMillis));
     }
 

@@ -18,7 +18,7 @@ public sealed interface MutateArgs {
 
     static boolean multiModule(String pl, List<String> extra) {
         return pl.contains(",") || extra.stream()
-                                        .anyMatch(ALSO_MAKE::contains);
+                                        .anyMatch(MutateArgs::alsoMake);
     }
 
     static boolean alsoMake(String argument) {
