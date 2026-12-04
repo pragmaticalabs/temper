@@ -31,8 +31,11 @@ OUT = "controller-hosts"
 LIMIT = 1 << 20
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})\Z")
-PAIR = re.compile(r'(#.*)|([A-Za-z0-9_-]+)\s*=\s*("(?:[^"\\\n]|\\.)*"|\'[^\'\n]*\'|[^\s#]+)')
-HEADER = re.compile(r"\s*(\[\[?)\s*([A-Za-z0-9_. \"-]*?)\s*\]\]?\s*(#.*)?\Z")
+# Both are matched once per line, from its first character, and have no nested or overlapping repeat: the parse is linear in the
+# size of the file (A8). A line is `key = value` only when the key is bare and the line's first token; a dotted or quoted key is
+# not `name` / `retireAt` and an inline table or array never begins a pair.
+PAIR = re.compile(r'([A-Za-z0-9_-]+)[ \t]*=[ \t]*("(?:[^"\\\n]|\\.)*"|\'[^\'\n]*\'|[^\s#]+)')
+HEADER_NAME = re.compile(r"[A-Za-z0-9_-]+([ \t]*\.[ \t]*[A-Za-z0-9_-]+)*\Z")
 
 
 class Refused(Exception):
@@ -53,14 +56,15 @@ def host_read(root, parts):
     try:
         fd = os.open(root or "/", os.O_RDONLY | os.O_DIRECTORY)
         for i, part in enumerate(parts):
-            flags = os.O_RDONLY | os.O_NOFOLLOW | (0 if i == len(parts) - 1 else os.O_DIRECTORY)
+            # O_NONBLOCK on the last component: a FIFO of aether's opens at once and is then refused as not regular (A7)
+            flags = os.O_RDONLY | os.O_NOFOLLOW | (os.O_NONBLOCK if i == len(parts) - 1 else os.O_DIRECTORY)
             nxt = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = nxt
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             return Got(UNREADABLE, None, st, "not a regular file")
-        if st.st_size > LIMIT:
+        if st.st_size > LIMIT:  # the early refusal (nothing is read); the enforcer is read()'s check of what was read
             return Got(READ, None, st, "")
         with os.fdopen(fd, "rb", closefd=False) as f:
             return Got(READ, f.read(LIMIT + 1), st, "")
@@ -82,28 +86,43 @@ def owner_of(root, user):
     raise Refused("no uid for " + user)
 
 
+def header_of(line):
+    """None for a line that is not a table header; else (is_array, dotted name). A line that starts with `[` and is not a
+    well-formed header (a quoted name, a missing bracket, an array element) is refused, never skipped: no key may land in a
+    block whose header was not understood."""
+    s = line.strip()
+    if not s.startswith("["):
+        return None
+    array = s.startswith("[[")
+    end = s.find("]")
+    close = "]]" if array else "]"
+    if end < 0 or not s.startswith(close, end):
+        raise Refused("a table header is not of the shape [name] or [[name]]")
+    tail = s[end + len(close):].strip()
+    name = s[len(close):end].strip()
+    if (tail and not tail.startswith("#")) or HEADER_NAME.match(name) is None:
+        raise Refused("a table header is not of the shape [name] or [[name]]")
+    return array, name
+
+
 def blocks(text):
-    """[(name, retireAt)] of the [[hosts]] tables; only those two keys of a hosts table are looked at."""
+    """[(name, retireAt)] of the [[hosts]] tables; only the block's own top-level `name` and `retireAt` keys are looked at."""
     if '"""' in text or "'''" in text:
         raise Refused("multi-line strings are not parsed")
     found, cur = [], None
     for line in text.splitlines():
-        h = HEADER.match(line)
-        if h:
-            cur = {} if h.group(1) == "[[" and h.group(2) == "hosts" else None
+        h = header_of(line)
+        if h is not None:
+            cur = {} if h == (True, "hosts") else None
             if cur is not None:
                 found.append(cur)
             continue
-        if cur is None or line.lstrip().startswith("#"):
-            continue
-        for m in PAIR.finditer(line):
-            if m.group(1):
-                break
-            k, v = m.group(2), m.group(3)
-            if k in ("name", "retireAt") and k not in cur:
-                if len(v) < 2 or v[0] not in "\"'" or v[-1] != v[0]:
-                    raise Refused("%s is not a string" % k)
-                cur[k] = v[1:-1]
+        m = PAIR.match(line.lstrip()) if cur is not None else None
+        if m and m.group(1) in ("name", "retireAt") and m.group(1) not in cur:
+            v = m.group(2)
+            if len(v) < 2 or v[0] not in "\"'" or v[-1] != v[0]:
+                raise Refused("%s is not a string" % m.group(1))
+            cur[m.group(1)] = v[1:-1]
     return [one(b) for b in found]
 
 
