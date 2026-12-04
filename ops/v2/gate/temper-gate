@@ -2,7 +2,7 @@
 """temper-gate: the host's one privilege broker (design-v2-r13 section 13.4.4). Standard library only.
 
 This file carries the CHECK form: `temper-gate --check <row>`. It runs steps 2-6 of the contract and execs
-nothing of the act. `temper-gate --parse` prints what the one strict reader parsed from the installed rows and hosts.map. The ACT form (`temper-gate <row> -- <argv...>`: step 1 the caller, steps 4-5 the argv match and the target
+nothing of the act. `temper-gate --parse <path>` prints what the one reader parsed from the rows file or hosts.map at <path>. The ACT form (`temper-gate <row> -- <argv...>`: step 1 the caller, steps 4-5 the argv match and the target
 identity, step 7 the exec) is G2's; its seam is `act_form` below, which refuses until G2 fills it, and `evaluate`, the one
 evaluator both forms call.
 
@@ -26,9 +26,23 @@ USAGE = 64  # not in the design: usage refusals sit outside 80-87 and apart from
 
 SCOPE_ID = re.compile(r"^docker-([0-9a-f]{64})\.scope$")
 USER_SERVICE = re.compile(r"^/user\.slice/user-([0-9]+)\.slice/user@\1\.service(/.*)?$")
-ROW_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# The grammar (one written place; the parse is total, so a byte or token outside it refuses 83):
+#   id       [A-Za-z0-9][A-Za-z0-9._-]*   every row id, hosts.map token and row-name argv token; unique after lower-casing
+#   decimal  0 | [1-9][0-9]*              every integer the gate reads (pids, uids, UID_MIN); never `+5`, `1_0`, `007`, a non-ASCII digit
+#   rows     lines of `# note`, blank (ends a block), or `<key>: <value>` (one space, a value starting with a non-space);
+#            a block starts with `id:`, holds `kind:` (one of KINDS) once, other keys once (`act:` any number, `gate ` or `confined `)
+#   hosts    `<id> <id> <id>` per line (block, v2 alias, v2 uid), a block once after lower-casing
+#   path     [\x21-\x7e]+ whose basename is the rows file or hosts.map
+ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+DECIMAL = re.compile(r"0|[1-9][0-9]*")
+ROW_LINE = re.compile(r"([a-z]+): (\S.*)")
+PATH_TOKEN = re.compile(r"[\x21-\x7e]+")
 NOT_PRINTABLE = re.compile(rb"[^\x20-\x7e\n]")
-HOSTS_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*) ([A-Za-z0-9][A-Za-z0-9._-]*) ([A-Za-z0-9][A-Za-z0-9._-]*)$")
+HOSTS_LINE = re.compile("(%s) (%s) (%s)" % (ID.pattern, ID.pattern, ID.pattern))
+ROW_KEYS = frozenset(("id", "action", "hosts", "reach", "own", "kind", "pre", "privilege", "act", "bound", "other", "enforcer", "breaks",
+                      "sys", "red"))
+KINDS = frozenset(("confined", "capped", "reaching", "read"))
+ACT_FORMS = ("gate ", "confined ")
 # Rows the big-bang plan drops (bigbang-plan section 1): each acted on v1 or is replaced by the one rollback command. A check of
 # one is refused before any source is read, so a stale caller can never reach an evaluator through a row that lingers in a file.
 DROPPED = frozenset(("sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read", "v1-controller-restart",
@@ -147,7 +161,7 @@ def read_checked(env, name):
 
 def read_sources(env):
     """The rows, standing and host map, each equal to the ledger's last line. Returns (rows parsed, standing text, host map
-    parsed): rows and hosts.map only through strict_text, the one strict reader."""
+    parsed): rows and hosts.map only through parse_input, the one reader."""
     rows, standing, hosts = (read_checked(env, n) for n in (ROWS, STANDING, HOSTS_MAP))
     ledger = read_checked(env, LEDGER)
     lines = [l for l in ledger.decode("utf-8", "replace").splitlines() if l.strip()]
@@ -157,18 +171,39 @@ def read_sources(env):
     for name, data, recorded in zip((ROWS, STANDING, HOSTS_MAP), (rows, standing, hosts), fields[-5:-2]):
         if hashlib.md5(data).hexdigest() != recorded:
             raise Refusal(83, "%s differs from the ledger's last line" % name)
-    return (parse_rows(strict_text(ROWS, rows)), standing.decode("utf-8", "replace"),
-            parse_hosts(strict_text(HOSTS_MAP, hosts)))
+    return parse_input(ROWS, rows), standing.decode("utf-8", "replace"), parse_input(HOSTS_MAP, hosts)
+
+
+def decimal(text, where):
+    """A canonical decimal (see the grammar above) as an int; anything else refuses 83, so `1_0`, `+5`, `007` and `-5` are never read as numbers."""
+    if not DECIMAL.fullmatch(text):
+        raise Refusal(83, "%s unreadable: %r is not a canonical decimal" % (where, text[:20]))
+    return int(text)
+
+
+def id_token(token):
+    """An argv token that names a row: the id grammar, or 83 before any input is read."""
+    if not ID.fullmatch(token):
+        raise Refusal(83, "argument %r is not a row id" % token[:40])
+    return token
+
+
+def parse_input(name, data):
+    """THE reader of the rows file and hosts.map: every byte belongs to a well-formed element of the grammar above, or 83. Returns
+    the parse (rows: {id: {"kind", "gate_acts"}} in file order; hosts.map: [(block, alias, uid)]), the only representation used."""
+    return parse_rows(strict_text(name, data)) if name == ROWS else parse_hosts(strict_text(name, data))
 
 
 def strict_text(name, data):
     """The one strict reader of the rows file and hosts.map: printable ASCII and newline only, a final newline, no trailing
     space. Nothing is decoded with a replacement character, so no byte the lint could not see reaches a parser."""
+    if not data:
+        raise Refusal(83, "%s is empty" % name)
     bad = NOT_PRINTABLE.search(data)
     if bad:
         raise Refusal(83, "%s holds a byte outside printable ASCII (offset %d)" % (name, bad.start()))
     text = data.decode("ascii")
-    if text and not text.endswith("\n"):
+    if not text.endswith("\n"):
         raise Refusal(83, "%s does not end with a newline" % name)
     for number, line in enumerate(text.split("\n"), 1):
         if line.endswith(" "):
@@ -177,41 +212,69 @@ def strict_text(name, data):
 
 
 def parse_hosts(text):
-    """hosts.map: one `<block> <v2 alias> <v2 uid>` per line, single spaces, a block once. Returns [(block, alias, uid)]."""
+    """hosts.map: one `<block> <v2 alias> <v2 uid>` per line, single spaces, a block once after lower-casing. Returns [(block, alias, uid)]."""
     hosts, seen = [], set()
-    for number, line in enumerate(text.splitlines(), 1):
-        m = HOSTS_LINE.match(line)
+    for number, line in enumerate(text.split("\n")[:-1], 1):
+        m = HOSTS_LINE.fullmatch(line)
         if not m:
             raise Refusal(83, "hosts.map line %d is not '<block> <v2 alias> <v2 uid>'" % number)
-        if m.group(1) in seen:
+        if m.group(1).lower() in seen:
             raise Refusal(83, "hosts.map repeats block %s" % m.group(1))
-        seen.add(m.group(1))
+        seen.add(m.group(1).lower())
         hosts.append(m.groups())
-    if not hosts:
-        raise Refusal(83, "hosts.map holds no block")
     return hosts
 
 
 # ---- step 3 and 4's row-level part: the rows file ---------------------------------------------------------------
 
 def parse_rows(text):
-    """id -> {"kind": ..., "gate_acts": n}. Keys are `key: value`; blocks end at a blank line; `#` lines are notes."""
-    rows, current = {}, None
-    for line in text.splitlines():
-        if not line.strip():
+    """id -> {"kind": ..., "gate_acts": n}, in file order. The grammar is at the top: a line that is not a note, a blank or a
+    `<key>: <value>` of a known key refuses 83; `id:` opens a block (and must follow a blank line or the top), a blank ends it."""
+    rows, seen, current = {}, set(), None
+    for number, line in enumerate(text.split("\n")[:-1], 1):
+        if line == "":
             current = None
-        elif line.startswith("#") or ": " not in line and not line.endswith(":"):
             continue
+        if line.startswith("#"):
+            continue
+        m = ROW_LINE.fullmatch(line)
+        if not m or m.group(1) not in ROW_KEYS:
+            raise Refusal(83, "host-gates.rows line %d is not '<key>: <value>' of a known key" % number)
+        key, value = m.groups()
+        if key == "id":
+            current = open_row(rows, seen, current, number, value)
+        elif current is None:
+            raise Refusal(83, "host-gates.rows line %d is outside any row (a row starts with id:)" % number)
+        elif key == "act":
+            if not value.startswith(ACT_FORMS):
+                raise Refusal(83, "host-gates.rows line %d: an act is 'gate ...' or 'confined ...'" % number)
+            current["gate_acts"] += value.startswith("gate ")
         else:
-            key, _, value = line.partition(":")
-            value = value.strip()
-            if key == "id":
-                current = rows.setdefault(value, {"kind": "", "gate_acts": 0})
-            elif current is not None and key == "kind":
+            if key in current["keys"]:
+                raise Refusal(83, "host-gates.rows line %d repeats key %s" % (number, key))
+            current["keys"].add(key)
+            if key == "kind":
+                if value not in KINDS:
+                    raise Refusal(83, "host-gates.rows line %d: kind %s is none of %s" % (number, value, "/".join(sorted(KINDS))))
                 current["kind"] = value
-            elif current is not None and key == "act" and value.startswith("gate "):
-                current["gate_acts"] += 1
+    for row_id, row in rows.items():
+        if row["kind"] is None:
+            raise Refusal(83, "host-gates.rows row %s has no kind" % row_id)
+    if not rows:
+        raise Refusal(83, "host-gates.rows holds no row")
     return rows
+
+
+def open_row(rows, seen, current, number, value):
+    if current is not None:
+        raise Refusal(83, "host-gates.rows line %d starts a row inside a row (a blank line ends one)" % number)
+    if not ID.fullmatch(value):
+        raise Refusal(83, "host-gates.rows line %d: %r is not a row id" % (number, value[:40]))
+    if value.lower() in seen:
+        raise Refusal(83, "host-gates.rows repeats row id %s" % value)
+    seen.add(value.lower())
+    rows[value] = {"kind": None, "gate_acts": 0, "keys": {"id"}}
+    return rows[value]
 
 
 def parse_standing(text):
@@ -226,7 +289,7 @@ def parse_standing(text):
             continue
         if parts[0] == "container" and len(parts) >= 2 and re.fullmatch(r"[0-9a-f]{64}", parts[1]):
             containers.add(parts[1])
-        elif parts[0] == "unit" and len(parts) == 5 and parts[1].isdigit():
+        elif parts[0] == "unit" and len(parts) == 5 and DECIMAL.fullmatch(parts[1]):
             if parts[4] == "keep-killable":
                 units[(int(parts[1]), parts[2])] = parts[3]
         else:
@@ -273,37 +336,44 @@ class Host:
     @staticmethod
     def _read_pids(where):
         state, data = host_read(FILE, where)
-        try:
-            return [int(x) for x in data.split()] if state == READ else []
-        except ValueError as e:
-            raise Refusal(83, "%s unreadable: %s" % (where, e))
+        return [decimal(x.decode("latin-1"), where) for x in data.split()] if state == READ else []
 
     def _read_process(self, pid):
         status = host_read(FILE, self.env.path("/proc/%d/status" % pid))
         stat_line = host_read(FILE, self.env.path("/proc/%d/stat" % pid))
         if ABSENT in (status[0], stat_line[0]):  # the process exited between two reads: skipped, never guessed
             return
+        where = "/proc/%d" % pid
         try:
-            uid = next(int(l.split()[1]) for l in status[1].decode("utf-8", "replace").splitlines() if l.startswith("Uid:"))
-            ppid = int(stat_line[1].decode("utf-8", "replace").rpartition(")")[2].split()[1])
-        except (ValueError, IndexError, StopIteration) as e:
-            raise Refusal(83, "/proc/%d unreadable: %s" % (pid, e))
-        self.uid[pid], self.ppid[pid] = uid, ppid
+            uid = next(l.split()[1] for l in status[1].decode("utf-8", "replace").splitlines() if l.startswith("Uid:"))
+            ppid = stat_line[1].decode("utf-8", "replace").rpartition(")")[2].split()[1]
+        except (IndexError, StopIteration) as e:
+            raise Refusal(83, "%s unreadable: %s" % (where, e))
+        self.uid[pid], self.ppid[pid] = decimal(uid, where), decimal(ppid, where)
 
     def _uid_min(self):
+        """UID_MIN from /etc/login.defs: the file absent or unreadable, the key missing or repeated, or its value not a canonical
+        decimal refuses 83. Never a default."""
         state, data = host_read(FILE, self.env.path("/etc/login.defs"))
-        for line in data.decode("utf-8", "replace").splitlines() if state == READ else ():
-            m = re.match(r"^UID_MIN\s+([0-9]+)\s*(#.*)?$", line)
-            if m:
-                return int(m.group(1))
-        return 1000  # login.defs's own default; a guess where the file or the key is absent
+        if state == ABSENT:
+            raise Refusal(83, "login.defs absent")
+        values = []
+        for line in data.decode("utf-8", "replace").splitlines():
+            if line.split()[:1] == ["UID_MIN"]:
+                m = re.fullmatch(r"UID_MIN[ \t]+(\S+)[ \t]*(#.*)?", line)
+                if not m:
+                    raise Refusal(83, "login.defs unreadable: a UID_MIN line with no value")
+                values.append(decimal(m.group(1), "login.defs"))
+        if len(values) != 1:
+            raise Refusal(83, "login.defs unreadable: %s" % ("no UID_MIN" if not values else "UID_MIN repeated"))
+        return values[0]
 
     def _user_slice_uids(self):
         found = set()
         for cg in self.cgroups:
             m = re.match(r"^/user\.slice/user-([0-9]+)\.slice$", cg)
             if m:
-                found.add(int(m.group(1)))
+                found.add(decimal(m.group(1), cg))
         return found
 
     def _descendants(self, root):
@@ -334,7 +404,7 @@ class Host:
         m = USER_SERVICE.match(cgroup)
         if not m:
             return False
-        uid, below = int(m.group(1)), (m.group(2) or "")
+        uid, below = decimal(m.group(1), cgroup), (m.group(2) or "")
         parts = [p for p in below.split("/") if p]
         if parts and parts[0] == "init.scope":
             return True
@@ -434,12 +504,20 @@ def check_form(env, row_id):
     return "temper-gate: check %s ok\n" % row_id
 
 
-def parse_form(env):
-    """What the one strict reader parsed from the installed (ledger-verified) files: `host <block> <alias> <uid>` per hosts.map
-    line, `row <id> <kind> <gate acts>` per row. A source that fails the check form fails here the same way, with no output."""
-    rows, _standing, hosts = read_sources(env)
-    return "".join(["host %s %s %s\n" % h for h in hosts] +
-                   ["row %s %s %d\n" % (i, r["kind"], r["gate_acts"]) for i, r in rows.items()])
+def parse_form(path):
+    """The canonical form of what the one reader (`parse_input`) parses from the rows file or hosts.map at `path`: `host <block>
+    <alias> <uid>` per hosts.map line, `row <id> <kind> <gate acts>` per row. The file is the one given (not the installed copy, no
+    ledger): a file the check form would refuse fails here the same way, with no output."""
+    name = os.path.basename(path)
+    if not PATH_TOKEN.fullmatch(path) or name not in (ROWS, HOSTS_MAP):
+        raise Refusal(83, "argument %r is not a path to %s or %s" % (path[:40], ROWS, HOSTS_MAP))
+    state, data = host_read(FILE, path)
+    if state == ABSENT:
+        raise Refusal(83, "%s absent" % name)
+    parsed = parse_input(name, data)
+    if name == HOSTS_MAP:
+        return "".join("host %s %s %s\n" % h for h in parsed)
+    return "".join("row %s %s %d\n" % (i, r["kind"], r["gate_acts"]) for i, r in parsed.items())
 
 
 def act_form(env, argv):
@@ -450,15 +528,17 @@ def act_form(env, argv):
 def main(argv, env=None):
     env = Env() if env is None else env
     try:
-        if len(argv) == 3 and argv[1] == "--check" and ROW_NAME.match(argv[2]):
-            sys.stdout.write(check_form(env, argv[2]))
+        args = argv[1:]
+        if len(args) == 2 and args[0] == "--check":
+            sys.stdout.write(check_form(env, id_token(args[1])))
             return 0
-        if argv[1:] == ["--parse"]:
-            sys.stdout.write(parse_form(env))
+        if len(args) == 2 and args[0] == "--parse":
+            sys.stdout.write(parse_form(args[1]))
             return 0
-        if len(argv) >= 3 and argv[2] == "--" and ROW_NAME.match(argv[1]):
-            return act_form(env, argv[3:])
-        raise Refusal(USAGE, "usage: temper-gate --check <row> | --parse | <row> -- <argv...>")
+        if len(args) >= 2 and args[1] == "--":
+            id_token(args[0])
+            return act_form(env, args[2:])
+        raise Refusal(USAGE, "usage: temper-gate --check <row> | --parse <path> | <row> -- <argv...>")
     except Refusal as r:
         for line in r.residue:
             sys.stdout.write("residue: %s\n" % line)
