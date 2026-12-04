@@ -164,7 +164,10 @@ final class DriftFixture implements AutoCloseable {
         // `id -Gn <user>` answers the names (id.<user>), `id -G <user>` the numbers (idn.<user>)
         tool("id", "if [ \"$1\" = -G ]; then cat '%1$s'/idn.\"$2\"; else cat '%1$s'/id.\"$2\"; fi".formatted(a));
         tool("sudo",
-             "if [ \"$1\" = -l ] && [ \"$2\" = -U ]; then cat '%1$s'/sudoU.\"$3\"; else cat '%1$s'/sudon.\"$FAKE_UID\"; fi".formatted(a));
+             ("if [ \"$1\" = -l ] && [ \"$2\" = -U ]; then f='%1$s'/sudoU.\"$3\"; if [ -f \"$f\" ]; then cat \"$f\"; else echo \"User $3 is not allowed to run sudo on h.\"; fi; "
+              + "else cat '%1$s'/sudon.\"$FAKE_UID\"; fi").formatted(a));
+        // `getent passwd <name|uid>` answers getent.passwd.<key> (a line) or "not found" (2), as the real one does for an unknown key
+        tool("getent", "f='%1$s'/getent.\"$1\".\"$2\"; if [ -f \"$f\" ]; then cat \"$f\"; else exit 2; fi".formatted(a));
         tool("ss",
              "case \"$1\" in -ltnp) cat '%1$s'/ss-tcp;; -lxp) cat '%1$s'/ss-unix;; -xl) cat '%1$s'/ss-xl;; esac".formatted(a));
         tool("getcap", "cat '%s'/getcap".formatted(a));
@@ -181,7 +184,10 @@ final class DriftFixture implements AutoCloseable {
              + "awk -v names=\"$names\" 'BEGIN { RS = \"\"; ORS = \"\\n\\n\" } { id = \"\"; if (match($0, /(^|\\n)Id=[^\\n]*/)) { id = substr($0, RSTART, RLENGTH); sub(/^\\n?Id=/, \"\", id) } if (id == \"\" || index(names, \" \" id \" \")) print }' '%1$s'/show;; esac").formatted(a));
         tool("atq", "cat '%s'/atq".formatted(a));
         tool("setpriv",
-             "echo \"$1 $2 $3 $4\" >> '%s'/setpriv.log\nwhile [ \"${1#--}\" != \"$1\" ]; do case \"$1\" in --reuid=*) export FAKE_UID=\"${1#--reuid=}\";; esac; shift; done\nexec \"$@\"".formatted(a));
+             ("echo \"$1 $2 $3 $4\" >> '%1$s'/setpriv.log\nwhile [ \"${1#--}\" != \"$1\" ]; do case \"$1\" in --reuid=*) export FAKE_UID=\"${1#--reuid=}\";; esac; shift; done\n"
+              + "h='%2$s'/home/aether\n"  // the uid may not enter aether's home: closed for the length of its command, root's reads are not
+              + "if [ ! -f '%1$s'/home-searchable ] && [ -d \"$h\" ]; then m=$(/usr/bin/stat -c %%a \"$h\"); chmod 000 \"$h\"; \"$@\"; rc=$?; chmod \"$m\" \"$h\"; exit $rc; fi\n"
+              + "exec \"$@\"").formatted(a, root));
         tool("find",
              ("echo \"$*\" >> '%s'/find.log\n"
               + "if [ -z \"${FAKE_UID:-}\" ] && [ -d \"$1/home/aether\" ]; then\n"  // root's find: root enters what the uid may not
@@ -328,11 +334,19 @@ final class DriftFixture implements AutoCloseable {
                     : "r-xr-xr-x");
         }
 
-        setMode(root.resolve("run/temper"), "rwxr-xr-x");  // root's own directory: drift-read writes its root-only files there
-        setMode(root.resolve("home/aether"),
-                homeSearchable
-                ? "rwxr-xr-x"
-                : "---------");
+        var runTemper = root.resolve("run/temper");
+
+        if (Files.isDirectory(runTemper, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {  // an arm may have removed it, or made it a file or a link
+            setMode(runTemper, "rwxr-xr-x");  // root's own directory: drift-read writes its root-only files there
+        }
+        // aether's home is readable to the script (it plays root); the uid's own probes see it closed (the fake setpriv closes it
+        // for their duration), unless the arm opens it: root reads what the uid may not enter
+        setMode(root.resolve("home/aether"), "rwxr-xr-x");
+        if (homeSearchable) {
+            Files.writeString(ans.resolve("home-searchable"), "");
+        } else {
+            Files.deleteIfExists(ans.resolve("home-searchable"));
+        }
     }
 
     /// The uid's own manager is delegated to it: every directory and file of the subtree is writable by the (test) user.

@@ -1083,7 +1083,8 @@ class DriftReadTest {
     @ParameterizedTest
     @ValueSource(strings = {"(ALL) NOPASSWD: ALL", "(ALL : ALL) ALL", "(root) NOPASSWD: /bin/true", "(temper) /bin/true", "(#0) /bin/true",
                             "(#2001) /bin/true", "(%wheel) ALL", "(+ops) ALL", "( : docker) /bin/true", "( : temper) /bin/true",
-                            "(aether : #998) /bin/true", "(aether : ALL) /bin/true", "(ALL, !root) /bin/true", "(aether, temper) /bin/true"})
+                            "(aether : #998) /bin/true", "(aether : ALL) /bin/true", "(ALL, !root) /bin/true", "(aether, temper) /bin/true",
+                            "(ALL, !root, !temper) /bin/true", "(ALL, !#0, !#2001) /bin/true"})
     void aether_withASudoRunasReachingTemperOrRoot_isRed(String rule) throws Exception {
         aetherSudo(rule);
         var out = box.compare();
@@ -1093,8 +1094,7 @@ class DriftReadTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"(aether) NOPASSWD: /bin/true", "(daemon) /bin/true", "(aether : aether) /bin/true", "( : aether) /bin/true",
-                            "(ALL, !root, !temper) /bin/true", "(ALL, !#0, !#2001) /bin/true"})
+    @ValueSource(strings = {"(aether) NOPASSWD: /bin/true", "(daemon) /bin/true", "(aether : aether) /bin/true", "( : aether) /bin/true"})
     void aether_withASudoRunasNotReaching_isGreen(String rule) throws Exception {
         aetherSudo(rule);
         assertOnly(box.compare(), 0);
