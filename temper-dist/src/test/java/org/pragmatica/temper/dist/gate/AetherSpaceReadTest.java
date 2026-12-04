@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -253,6 +254,73 @@ class AetherSpaceReadTest {
         assertRefused(run());
     }
 
+    // ---- G4 fix round 1, A7: a FIFO where controller.toml should be answers, it never blocks root -----------------------------
+    @Test
+    void aFifoAsControllerToml_isRefused83_withinABound() throws Exception {
+        assertThat(new ProcessBuilder("/usr/bin/mkfifo", toml.toString()).start().waitFor()).isZero();
+
+        var started = System.nanoTime();
+        var out = GateScripts.run(List.of(GateScripts.CONTROLLER_HOSTS.toString()), env(), 10);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(5));
+        assertRefused(out);
+    }
+
+    // ---- G4 fix round 1, A8: no input under the 1 MiB cap makes the parse super-linear -------------------------------------------
+    @Test
+    void aHeaderOfASpaceRun_isRefusedWithin1Second() throws Exception {
+        Files.writeString(toml, "[[hosts]]\nname = \"real\"\n[" + " ".repeat(500_000) + "x\n");
+        assertRefusedWithin1Second();
+    }
+
+    @Test
+    void aKeyRunInAHostsBlock_isAnsweredWithin1Second() throws Exception {
+        Files.writeString(toml, "[[hosts]]\nname = \"real\"\n" + "a".repeat(500_000) + "\n");
+        var started = System.nanoTime();
+        var out = GateScripts.run(List.of(GateScripts.CONTROLLER_HOSTS.toString()), env(), 10);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(1));
+        assertThat(out.out()).doesNotContain("decoy");
+        assertThat(out.rc()).isIn(0, 83);
+    }
+
+    // ---- G4 fix round 1, A9: only the block's own top-level `name` key names a host ------------------------------------------------
+    @Test
+    void aDottedKeyBeforeTheBlocksOwnName_neverNamesTheHost() throws Exception {
+        assertRightNameOrRefused("[[hosts]]\nx.name = \"decoy\"\nname = \"real\"\n", "real -\n");
+    }
+
+    @Test
+    void anInlineTableBeforeTheBlocksOwnName_neverNamesTheHost() throws Exception {
+        assertRightNameOrRefused("[[hosts]]\ncreds = { name = \"decoy\" }\nname = \"real\"\n", "real -\n");
+    }
+
+    @Test
+    void anArrayOfInlineTablesBeforeTheBlocksOwnName_neverNamesTheHost() throws Exception {
+        assertRightNameOrRefused("[[hosts]]\ntags = [ { name = \"decoy\" } ]\nname = \"real\"\n", "real -\n");
+        assertRightNameOrRefused("[[hosts]]\ntags = [\n  { name = \"decoy\" },\n]\nname = \"real\"\n", "real -\n");
+    }
+
+    @Test
+    void aQuotedSubTableHeader_doesNotPutItsKeysIntoThePreviousBlock() throws Exception {
+        assertRightNameOrRefused("[[hosts]]\n[hosts.'q']\nname = \"decoy\"\n", null);
+        assertRightNameOrRefused("[[hosts]]\nname = \"real\"\n[hosts.'q']\nretireAt = \"2026-11-13T00:00:00Z\"\n", "real -\n");
+    }
+
+    @Test
+    void aQuotedHostsArrayHeader_isReadAsHosts_orRefused_neverMissed() throws Exception {
+        assertRightNameOrRefused("[[\"hosts\"]]\nname = \"real\"\n", "real -\n");
+    }
+
+    @Test
+    void aCommentLineHoldingANamePair_isNotAKey() throws Exception {
+        Files.writeString(toml, "[[hosts]]\n    # name = \"decoy\"\nname = \"real\"\n");
+        var out = run();
+
+        assertThat(out.rc()).isZero();
+        assertThat(out.out()).isEqualTo("real -\n");
+    }
+
     private GateScripts.Out run() throws Exception {
         return GateScripts.run(List.of(GateScripts.CONTROLLER_HOSTS.toString()),
                                env());
@@ -260,6 +328,29 @@ class AetherSpaceReadTest {
 
     private Map<String, String> env() {
         return Map.of("CONTROLLER_HOSTS_ROOT", root.toString());
+    }
+
+    private void assertRefusedWithin1Second() throws Exception {
+        var started = System.nanoTime();
+        var out = GateScripts.run(List.of(GateScripts.CONTROLLER_HOSTS.toString()), env(), 10);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(1));
+        assertRefused(out);
+    }
+
+    /// The right name (`expected` is the whole stdout; null where the only right answer is a refusal) or a refusal with nothing
+    /// printed: never a decoy's name, never a block silently missed.
+    private void assertRightNameOrRefused(String content, String expected) throws Exception {
+        Files.writeString(toml, content);
+        var out = run();
+
+        assertThat(out.out()).as(content).doesNotContain("decoy");
+        if (out.rc() == 0) {
+            assertThat(out.out()).as(content).isEqualTo(expected);
+        } else {
+            assertThat(out.rc()).as(content).isEqualTo(83);
+            assertThat(out.out()).as(content).isEmpty();
+        }
     }
 
     private static void assertRefused(GateScripts.Out out) {

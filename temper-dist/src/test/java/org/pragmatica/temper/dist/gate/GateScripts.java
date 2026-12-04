@@ -23,6 +23,11 @@ final class GateScripts {
     private GateScripts() {}
 
     static Out run(List<String> command, Map<String, String> env) throws IOException, InterruptedException {
+        return run(command, env, 120);
+    }
+
+    /// As above, with the bound after which the script is killed and the test fails: a hang is a red test in seconds.
+    static Out run(List<String> command, Map<String, String> env, int timeoutSeconds) throws IOException, InterruptedException {
         var builder = HermeticProcess.cleared(HermeticProcess.builder(new ArrayList<>(command)));
         var stdout = Files.createTempFile("gate-out", ".txt");
         var stderr = Files.createTempFile("gate-err", ".txt");
@@ -32,7 +37,7 @@ final class GateScripts {
         builder.redirectError(stderr.toFile());
         var process = builder.start();
 
-        if (!process.waitFor(120, TimeUnit.SECONDS)) {
+        if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
             process.destroyForcibly();
 
             throw new AssertionError("timed out: " + command);
