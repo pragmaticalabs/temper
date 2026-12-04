@@ -288,6 +288,22 @@ class BbTestLaunchIT {
         assertThat(co.resolve("fx/target/bb-test-reports").resolve(second.id())).isDirectory();
     }
 
+    /// #189 F4: bb-test writes a launch's reports into the launcher entry of BB_REPORT_DIRS of the bb-queue-lib.sh beside it, not a directory of
+    /// its own spelling: with a staged lib naming it `custom-launch-reports` the ticket's reports land there and `bb-test-reports` is never created.
+    /// Mutation: bb-test spelling the directory itself -> the reports land in bb-test-reports, red.
+    @Test
+    void reportsLandInTheDirectoryTheLibsDefinitionNames() throws Exception {
+        green();
+        Files.writeString(tools.resolve("bb-queue-lib.sh"),
+                          Files.readString(BbFixtures.OPS_BB.resolve("bb-queue-lib.sh"))
+                               .replaceAll("(?m)^BB_REPORT_DIRS=.*$", "BB_REPORT_DIRS='surefire-reports* failsafe-reports* custom-launch-reports'"));
+        var run = bbTest(Map.of(), "fx.CalcTest#passes");
+
+        assertThat(run.rc()).isZero();
+        assertThat(co.resolve("fx/target/custom-launch-reports").resolve(run.id())).isDirectory();
+        assertThat(co.resolve("fx/target/bb-test-reports")).doesNotExist();
+    }
+
     @Test
     void reportsLandInTheTicketsOwnDir_neverInSurefireReports_andCountExactly() throws Exception {
         green();

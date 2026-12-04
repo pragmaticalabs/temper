@@ -73,10 +73,14 @@ class BbZeroTestcaseIT {
     /// A bb-test launch ticket (BB_LAUNCH, args `__launch m <repeat> <selector>...`): the stub writes its reports into the ticket's own
     /// `m/target/bb-test-reports/<ticket>/` (as the launcher's TEST-junit-jupiter.xml, classes by `classname`) and verdict_source=java.
     private Run launch(String reports, String... args) throws Exception {
+        return launchIn("bb-test-reports", reports, args);
+    }
+
+    private Run launchIn(String launcherDir, String reports, String... args) throws Exception {
         var all = new ArrayList<>(List.of("__launch", "m"));
         all.addAll(List.of(args));
         return run(Map.of("BB_LAUNCH", dir.resolve("stubmvn").toString()),
-                   "D=m/target/bb-test-reports/$BB_TICKET; mkdir -p $D; " + reports + "; echo verdict_source=java > .bb/fields.$BB_TICKET",
+                   "D=m/target/" + launcherDir + "/$BB_TICKET; mkdir -p $D; " + reports + "; echo verdict_source=java > .bb/fields.$BB_TICKET",
                    all.toArray(String[]::new));
     }
 
@@ -369,6 +373,22 @@ class BbZeroTestcaseIT {
         var run = launch(report("$D/run1", "junit-jupiter", cases("fx.ATest")) + " && mkdir -p $D/run2", "2", "fx.ATest");
 
         assertRefused(run, "run1:fx.ATest=1 run2:fx.ATest=0", "run2:fx.ATest");
+    }
+
+    /// #189 F4: the launcher's report directory is the BB_REPORT_DIRS entry that is no plugin's, read from the bb-queue-lib.sh beside bb-build:
+    /// with a staged lib naming it `custom-launch-reports`, a launch whose reports sit there counts, one whose reports sit in `bb-test-reports` does not.
+    /// Mutation: bb-build spelling the directory itself -> the staged-name launch is refused (0 testcases), red.
+    @Test
+    void theLibsDefinition_decidesWhereALaunchesReportsAre() throws Exception {
+        Files.writeString(tools.resolve("bb-queue-lib.sh"),
+                          Files.readString(BbFixtures.OPS_BB.resolve("bb-queue-lib.sh"))
+                               .replaceAll("(?m)^BB_REPORT_DIRS=.*$", "BB_REPORT_DIRS='surefire-reports* failsafe-reports* custom-launch-reports'"));
+        var named = launchIn("custom-launch-reports", report("$D", "junit-jupiter", cases("fx.ATest")), "1", "fx.ATest");
+        var old = launchIn("bb-test-reports", report("$D", "junit-jupiter", cases("fx.ATest")), "1", "fx.ATest");
+
+        assertThat(named.rc()).as(named.log()).isEqualTo("0");
+        assertThat(named.log()).contains("fx.ATest=1");
+        assertRefused(old, "fx.ATest=0", "fx.ATest");
     }
 
     @Test
