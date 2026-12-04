@@ -12,6 +12,8 @@ Exit: 0 every class green; 82 a class red; 83 a class unread, the baseline unusa
 
 Baseline /etc/temper/drift-baseline.json: {"classes": {"<class>": [{"key": ..., "reason": ...}]},
 "stage": {"rev": {"value": <md5 of the unsubstituted rows file>, "reason": ...}}}. An entry without a reason refuses the run.
+`take` also writes the MOUNTS pattern entries of the /run/user login mounts (R11-9; `<U>` is any uid; never gone). D4 accepts the
+user manager's cgroup subtree named by the data file `user-manager-cgroup` (installed beside this script; `{uid}` once).
 
 Test seam: DRIFT_ROOT (a directory holding the marker file `.fake-root`; every path this script reads is read under it) and
 DRIFT_BIN (the only tool directory then searched). Both are honoured only as a pair and only with the marker; the gate execs
@@ -41,12 +43,16 @@ PROGRAMS = ("/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run", GAT
             GATE_DIR + "/controller-hosts", GATE_DIR + "/drift-read", GATE_DIR + "/temper-pg-recreate",
             GATE_DIR + "/v1-closed", "/usr/local/sbin/seed-host")
 GATES = ("/usr/local/sbin/temper-gate", "/usr/local/bin/temper-gate")
+USER_MANAGER = GATE_DIR + "/user-manager-cgroup"  # the ONE definition of the user manager's cgroup location (a data file, A1)
 # pseudo-filesystems named by fstype (§13.4.6 C-D1); `overlay` only under a container data root (CONTAINER_ROOTS)
 PSEUDO = frozenset(("proc", "sysfs", "cgroup2", "devpts", "mqueue", "debugfs", "tracefs", "securityfs", "pstore", "bpf",
                     "configfs", "fusectl", "hugetlbfs", "autofs", "binfmt_misc", "efivarfs", "nsfs"))
 CONTAINER_ROOTS = ("/var/lib/docker/", "/var/lib/containers/", "/var/lib/containerd/", "/run/docker/", "/run/containerd/")
 CONTAINER_MARKS = ("/.local/share/containers/", "/.local/share/docker/")
-RUN_USER_FSTYPES = frozenset(("tmpfs", "fuse.portal"))
+# R11-9: the login mounts follow logins, so they are baselined as patterns (`<U>` stands for any uid) with a reason, written by `take`
+# and never reported gone; any other mount under /run/user is a new key.
+RUN_USER_PATTERNS = ("mount /run/user/<U> tmpfs", "mount /run/user/<U>/doc fuse.portal")
+RUN_USER_REASON = "R11-9: the login mounts (tmpfs at /run/user/<uid>, the portal under it) follow logins; a pattern, never new, never gone"
 NOT_READ = ("credentials uid temper could read that carry another party's authority (bearer tokens, ssh keys, database "
             "passwords), beyond D11's holders",
             "device nodes (/dev/net/tun, /dev/fuse, /dev/vfio/vfio)",
@@ -300,7 +306,7 @@ def normalise(path):
 def mount_key(mp, fstype):
     if fstype == "squashfs" and snap_key(mp) is not None:
         return "mount " + snap_key(mp) + " squashfs"
-    return None if run_user_key(mp) and fstype in RUN_USER_FSTYPES else "mount %s %s" % (mp, fstype)
+    return "mount %s %s" % (re.sub(r"^/run/user/\d+(?=/|$)", "/run/user/<U>", mp), fstype)
 
 
 # ---- the classes -----------------------------------------------------------------------------------------------
@@ -308,9 +314,7 @@ def mount_key(mp, fstype):
 def read_mounts(ctx):
     o = Obs()
     for mp, t in ctx["walked"]:
-        k = mount_key(mp, t)
-        if k:
-            o.keys.add(k)
+        o.keys.add(mount_key(mp, t))
     return o
 
 
@@ -342,14 +346,14 @@ def read_d1(ctx):
     return o
 
 
+SUDO_HEADINGS = re.compile(r"(Matching Defaults entries for \S+ on \S+:|Runas and Command-specific defaults for \S+:"
+                           r"|User \S+ may run the following commands on \S+:|User \S+ is not allowed to run sudo on \S+\.?)\Z")
+
+
 def sudo_lines(text):
-    out, on = [], False
-    for line in text.splitlines():
-        if "may run the following commands" in line:
-            on = True
-        elif on and line.strip():
-            out.append(" ".join(line.split()))
-    return out
+    """Every line of `sudo -l` in every section (Defaults included), whitespace-collapsed, but the headings of the sections the
+    script knows: a line of a section it does not know is a key as well, so it cannot be skipped."""
+    return [" ".join(line.split()) for line in text.splitlines() if line.strip() and not SUDO_HEADINGS.match(line.strip())]
 
 
 def read_d2(ctx):
@@ -408,15 +412,24 @@ def read_d3(ctx):
     s = ctx["subject"]
     for mp, _ in ctx["walked"]:
         for path in find_as(o, s, mp, "-xdev", "-type", "s", "-writable"):
-            o.keys.add("socket " + norm_run_user(path, s.uid))
+            o.keys.add("socket " + (snap_key(path) or norm_run_user(path, s.uid)))
     o.keys.update(abstract_sockets())
     return counted_refusals(o)
+
+
+def manager_location(uid):
+    """The cgroup directory of `uid`'s user manager, from the data file `user-manager-cgroup` (installed beside this script, read
+    as a root-owned input): one absolute /sys/fs/cgroup path holding `{uid}` once. Any other content refuses (83)."""
+    text = trusted(USER_MANAGER).strip()
+    if text.count("{uid}") != 1 or "\n" in text or not text.startswith("/sys/fs/cgroup/") or "/.." in text:
+        refuse("%s is not one /sys/fs/cgroup path holding {uid} once" % USER_MANAGER)
+    return text.replace("{uid}", str(uid))
 
 
 def read_d4(ctx):
     o = Obs()
     s = ctx["subject"]
-    own = re.compile(r"^/sys/fs/cgroup/user\.slice/user-%d\.slice/user@%d\.service(/|$)" % (s.uid, s.uid))
+    own = re.compile("^" + re.escape(manager_location(s.uid)) + "(/|$)")
     for path in find_as(o, s, "/sys/fs/cgroup", "-writable"):
         if not own.match(path):
             o.rules.append("cgroup " + path)
@@ -574,7 +587,7 @@ def as_uid_access(subject, w, x):
 
 
 def unit_paths():
-    r = run([tool("systemctl"), "list-units", "--type=service", "--all", "--no-legend", "--plain", "--no-pager"])
+    r = run([tool("systemctl"), "list-units", "--all", "--no-legend", "--plain", "--no-pager"])
     if r.returncode != 0:
         raise Unread("systemctl list-units failed")
     names = [line.split()[0] for line in r.stdout.splitlines() if line.strip()]
@@ -784,7 +797,7 @@ def judge(cls, o, baseline):
     base = baseline.get(cls, set())
     red += ["new: " + k for k in sorted(o.keys - base)]
     if cls in TWO_WAY and not o.unread:  # an incomplete read cannot claim that a baselined key is gone
-        red += ["gone: " + k for k in sorted(base - o.keys)]
+        red += ["gone: " + k for k in sorted(base - o.keys) if k not in RUN_USER_PATTERNS]
     return "red" if red else ("unread" if o.unread else "green"), red
 
 
@@ -800,6 +813,8 @@ def take(user, rev):
         refuse("the scratch uid breaks a rule class: " + "; ".join(broken)[:300])
     reason = "taken as scratch uid %s (uid temper's grants) %s" % (user, when)
     classes = {c: [{"key": k, "reason": reason} for k in sorted(results[c].keys)] for c in CLASSES if results[c].keys}
+    classes["MOUNTS"] = [e for e in classes.get("MOUNTS", []) if e["key"] not in RUN_USER_PATTERNS] + [
+        {"key": k, "reason": RUN_USER_REASON} for k in RUN_USER_PATTERNS]
     classes.setdefault("D1", []).extend([{"key": "aether:<primary>", "reason": "QA-1 rejected (owner 2026-12-01): aether's set is {aether, docker}"},
                       {"key": "aether:docker", "reason": "QA-1 rejected (owner 2026-12-01): aether keeps docker for good"}])
     out = {"version": 1, "taken_as": user, "taken": when, "classes": classes, "stage": {}}
