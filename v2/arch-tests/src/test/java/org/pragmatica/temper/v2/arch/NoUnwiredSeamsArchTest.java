@@ -66,7 +66,7 @@ class NoUnwiredSeamsArchTest {
     private static boolean answersYesOnly(JavaMethod method) {
         var calls = method.getCallsFromSelf();
 
-        return method.getFieldAccessesFromSelf().isEmpty()
+        return method.getFieldAccesses().isEmpty()
                && !calls.isEmpty()
                && calls.stream().allMatch(call -> ANSWERS_YES.contains(call.getTargetOwner().getName() + "." + call.getName()));
     }
