@@ -70,6 +70,16 @@ public sealed interface ControllerError extends Cause {
         }
     }
 
+    /// §5.3: a tunnel post that is neither `starting` nor `down(<result>)` (`up` is derived from a poll, never posted); nothing is stored.
+    record TunnelEventRefused(String text, String message) implements ControllerError {
+        static final Fn1<TunnelEventRefused, String> FACTORY = Causes.forOneValue("Not a tunnel event: [%s]; only starting or down(<result>)",
+                                                                                  TunnelEventRefused::new);
+
+        public static TunnelEventRefused tunnelEventRefused(String text) {
+            return FACTORY.apply(text);
+        }
+    }
+
     /// F14, the submit's guard: `b` above every ACTIVE, non-draining host's `H_nominal`.
     record BudgetExceedsFleet(Long budget, String message) implements ControllerError {
         static final Fn1<BudgetExceedsFleet, Long> FACTORY = Causes.forOneValue("Budget %d exceeds every ACTIVE host's H_nominal",
