@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.controller;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.Fn2;
+import org.pragmatica.lang.Functions.Fn3;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
@@ -26,6 +27,16 @@ public sealed interface ControllerError extends Cause {
 
         public static RecordConflict recordConflict(TicketId id) {
             return FACTORY.apply(id);
+        }
+    }
+
+    /// C-S3-ARCHIVE: an upload over a bound of the archive (`413`); nothing of it is stored.
+    record ArchiveTooLarge(String part, long bytes, long limit, String message) implements ControllerError {
+        static final Fn3<ArchiveTooLarge, String, Long, Long> FACTORY = Causes.forThreeValues("The %s is %s bytes, over the limit of %s",
+                                                                                              ArchiveTooLarge::new);
+
+        public static ArchiveTooLarge archiveTooLarge(String part, long bytes, long limit) {
+            return FACTORY.apply(part, bytes, limit);
         }
     }
 

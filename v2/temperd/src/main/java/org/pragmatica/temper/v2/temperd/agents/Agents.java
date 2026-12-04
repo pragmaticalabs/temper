@@ -5,6 +5,7 @@ import org.pragmatica.aether.resource.db.SqlConnector;
 import org.pragmatica.aether.slice.annotation.Slice;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 
 
 /// The Agents slice (design 11.1, `/agent/v1/`): the poll, the records upload and the blob store (`sources`). A slice reads rows, calls the core (`PollRound`) and writes
@@ -50,8 +51,25 @@ public interface Agents {
         }
     }
 
+    /// C-S3-ARCHIVE, the body of `PUT records/<id>`: the record and, beside it, the bounded archive (log tail and test-report XML).
+    /// MARKED GUESS: the wire shape (the protocol names none) is `{"record": {...}, "archive": {"log_tail": "...", "reports": "..."}}`,
+    /// the archive absent when the agent has none.
+    record UploadBody(TicketRecord record, Option<ArchiveBody> archive) {
+        public static UploadBody uploadBody(TicketRecord record, Option<ArchiveBody> archive) {
+            return new UploadBody(record, archive);
+        }
+    }
+
+    /// The archive of an upload as sent: the tail of the unit's log and the test-report XML, both text.
+    record ArchiveBody(String logTail, String reports) {
+        public static ArchiveBody archiveBody(String logTail, String reports) {
+            return new ArchiveBody(logTail, reports);
+        }
+    }
+
     /// IB4's answer: `201` stored, `200` the same hash already stored, `409` not the lease holder (a revoked or never-held epoch) or a
-    /// second hash (the first stays), `410` the host is retired, `404` no such ticket, `400` the body is no record of this host and id.
+    /// second hash (the first stays), `410` the host is retired, `404` no such ticket, `400` the body is no record of this host and id,
+    /// `413` the archive is over its bounds (C-S3-ARCHIVE).
     /// Each is a positive statement, so each is a reply; a database failure is a failure of the call.
     record RecordReply(int status, String body) {
         public static final int STORED = 201;
@@ -59,6 +77,7 @@ public interface Agents {
         public static final int BAD_REQUEST = 400;
         public static final int NOT_FOUND = 404;
         public static final int CONFLICT = 409;
+        public static final int TOO_LARGE = 413;
         public static final int GONE = 410;
 
         public static RecordReply recordReply(int status, String body) {
@@ -83,6 +102,10 @@ public interface Agents {
 
         public static RecordReply conflict(String message) {
             return new RecordReply(CONFLICT, message);
+        }
+
+        public static RecordReply tooLarge(String message) {
+            return new RecordReply(TOO_LARGE, message);
         }
 
         public static RecordReply gone() {
