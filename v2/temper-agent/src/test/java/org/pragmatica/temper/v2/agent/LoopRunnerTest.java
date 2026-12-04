@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.EntryFixtures.Calls;
@@ -13,6 +14,7 @@ import org.pragmatica.temper.v2.agent.adapter.LoopRunner;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.entry.PollReply;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
+import org.pragmatica.temper.v2.protocol.poll.PollBody;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.lang.Option.none;
@@ -30,13 +32,19 @@ class LoopRunnerTest {
         var ok = PollReply.answered(new AnswerBody(1, none(), List.of(), List.of(), List.of(), List.of(), List.of(), none(), none(), List.of()));
 
         return PollLoop.pollLoop(EntryFixtures.source(calls),
-                                 body -> attempts.incrementAndGet() <= failures
-                                         ? Causes.cause("connection refused").result()
-                                         : success(ok),
+                                 body -> exchange(calls, attempts, failures, ok, body),
                                  new EntryFixtures.RecordingBook(calls, List.of()),
                                  EntryFixtures.extras(calls),
                                  new EntryFixtures.MemoryEpochs(calls, 4),
                                  EntryFixtures.recordingOnly(calls));
+    }
+
+    private static Result<PollReply> exchange(Calls calls, AtomicInteger attempts, int failures, PollReply ok, PollBody body) {
+        calls.add("exchange@" + body.epoch());
+
+        return attempts.incrementAndGet() <= failures
+               ? Causes.cause("connection refused").result()
+               : success(ok);
     }
 
     private Unit run(PollLoop loop, int iterations) {
