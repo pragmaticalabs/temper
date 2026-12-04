@@ -273,7 +273,7 @@ class CutoverItemsIT {
         var n = 0;
         for (var prior : List.of("", "40000", "100")) {
             var h = host(dir, "x" + n++);
-            var shadow = h.get("etc/shadow").replace("aether:$6$salt$hash:20000:0:99999:7:::", "aether:$6$salt$hash:20000:0:99999:7:" + prior + "::");
+            var shadow = h.get("etc/shadow").replace("aether:$6$salt$hash:20000:0:99999:7:::", "aether:$6$salt$hash:20000:0:99999:7::" + prior + ":");
             h.put("etc/shadow", shadow);
             var stop = h.script("v1-stop", "--live", CutoverIT.TIP);
             if (stop.rc() != 0) { failures.add("expiry '" + prior + "': v1-stop rc " + stop.rc() + " " + CutoverReadsIT.tail(stop)); continue; }

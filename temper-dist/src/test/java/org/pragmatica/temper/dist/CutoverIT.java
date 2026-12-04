@@ -452,7 +452,7 @@ class CutoverIT {
                     h.script("v1-stop", "--live", TIP);
                     var first = h.get("var/lib/temper-cutover/v1-record");
                     var out = h.script("v1-stop", "--live", TIP);
-                    return out.rc() == 1 && h.get("var/lib/temper-cutover/v1-record").equals(first) ? List.of() : List.of("a second record was accepted: rc " + out.rc());
+                    return out.rc() == 1 && out.output().contains("record already exists") && h.get("var/lib/temper-cutover/v1-record").equals(first) ? List.of() : List.of("a second v1-stop was not refused for the record: rc " + out.rc() + " " + out.output().lines().filter(l -> l.startsWith("REFUSE")).toList());
                 }
                 if (id.equals("guard:no-record")) {
                     var h = original.fresh("$6$salt$hash", V1_LIST);
