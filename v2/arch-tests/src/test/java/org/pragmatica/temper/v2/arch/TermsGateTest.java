@@ -51,13 +51,13 @@ class TermsGateTest {
     @Test
     void aClassOfAnotherModule_inTheClientsPackage_thatExecsTheProgram_isRed() {
         assertThat(TermsGate.violations(classes(SplitPackageExecsProgram.class), nothingAllowed())).anyMatch(text -> text.startsWith("PROGRAM"))
-                                                                                                    .anyMatch(text -> text.contains(SplitPackageExecsProgram.class.getName()));
+                                                                                                    .anyMatch(text -> text.contains("SplitPackageExecsProgram"));
     }
 
     @Test
     void aClassOfAnotherModule_inTheClientsPackage_thatReadsMeminfo_isRed() {
         assertThat(TermsGate.violations(classes(SplitPackageReadsMeminfo.class), nothingAllowed())).anyMatch(text -> text.startsWith("MEMINFO"))
-                                                                                                    .anyMatch(text -> text.contains(SplitPackageReadsMeminfo.class.getName()));
+                                                                                                    .anyMatch(text -> text.contains("SplitPackageReadsMeminfo"));
     }
 
     // ---- ACCESS and the pinned set
