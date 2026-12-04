@@ -171,7 +171,7 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
     }
 
     /// MARKED GUESS: the lane the cancel names travels as the query parameter `lane` of `POST /api/v1/tickets/{id}/cancel?lane=L`
-    /// (C-S3-CANCEL leaves the carrier open); an absent or empty lane is a `400`, the slice never cancels without a named lane.
+    /// (C-S3-CANCEL fixes the lane compare, not its place on the wire); an absent or empty lane is a `400`, the slice never cancels without a named lane.
     private static Promise<TicketServed> cancelling(Tickets slice, String raw, Option<String> lane) {
         return TicketId.ticketId(raw)
                        .async()

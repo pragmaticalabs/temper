@@ -63,7 +63,7 @@ public interface Tickets {
         }
     }
 
-    /// The command of [#cancel]: which ticket, and the lane the request names (C-S3-CANCEL: asserted, not proven).
+    /// The command of [#cancel]: which ticket, and the lane the request names (C-S3-CANCEL: the lane compare binds every non-admin cancel; the admin cancel is [Admin]).
     record CancelCommand(TicketId id, String lane) {
         public static CancelCommand cancelCommand(TicketId id, String lane) {
             return new CancelCommand(id, lane);
