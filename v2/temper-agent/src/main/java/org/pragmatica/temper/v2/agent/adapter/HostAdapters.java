@@ -5,6 +5,7 @@ import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 
 import org.pragmatica.lang.Cause;
@@ -78,6 +79,13 @@ public sealed interface HostAdapters {
                            () -> Files.readString(file))
                      .fold(HostAdapters::absentIsAnAnswer,
                            text -> success(some(text)));
+    }
+
+    /// The attributes of a path, by a read that can fail (never a file-existence probe, which answers `false` for a path it cannot
+    /// see): the one place the agent stats a path, for the directory listing of `HostDirectories`, which is why the stat sits
+    /// here, in the adapter file the access gate names (`Files.read*` is refused anywhere else outside the seam).
+    static Result<BasicFileAttributes> attributes(Path path, Fn1<HostError, Throwable> failure) {
+        return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class));
     }
 
     private static Result<Option<String>> absentIsAnAnswer(Cause cause) {

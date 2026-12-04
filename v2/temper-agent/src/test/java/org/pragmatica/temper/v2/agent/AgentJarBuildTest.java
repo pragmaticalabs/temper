@@ -1,0 +1,57 @@
+package org.pragmatica.temper.v2.agent;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import java.util.jar.JarFile;
+import java.util.jar.Attributes.Name;
+
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// The unit's `ExecStart` target is built by this module (S2 WP7 fix round 1, item 5): the file the unit runs with `-jar` exists
+/// in the build output under its own name, and is runnable (a `Main-Class`, its dependencies inside). Without it S3A step 6 would
+/// start a unit that crash-loops every 5 s. Surefire runs this class in `integration-test`, after `package`; the `test` phase
+/// has no jar yet.
+class AgentJarBuildTest {
+    private static final String MAIN = "org.pragmatica.temper.v2.agent.adapter.AgentMain";
+
+    /// The path `-jar` names in the unit's `ExecStart`.
+    static String execStartJar(List<String> unit) {
+        var words = unit.stream()
+                        .filter(line -> line.startsWith("ExecStart="))
+                        .flatMap(line -> Arrays.stream(line.split("\\s+")))
+                        .toList();
+
+        return words.get(words.indexOf("-jar") + 1);
+    }
+
+    private static Path built() throws Exception {
+        var unit = Files.readAllLines(Path.of("..", "..", "ops", "v2", "agent", "temper-agent.service"));
+
+        return Path.of("target", Path.of(execStartJar(unit)).getFileName().toString());
+    }
+
+    @Test
+    void execStartJar_isInTheBuildOutput() throws Exception {
+        assertThat(built()).isRegularFile();
+    }
+
+    @Test
+    void execStartJar_isRunnable_withItsDependenciesInside() throws Exception {
+        try (var jar = new JarFile(built().toFile())) {
+            assertThat(jar.getManifest().getMainAttributes().getValue(Name.MAIN_CLASS)).isEqualTo(MAIN);
+            assertThat(jar.getEntry(MAIN.replace('.', '/') + ".class")).isNotNull();
+            assertThat(jar.getEntry("org/pragmatica/lang/Result.class")).isNotNull();
+            assertThat(jar.getEntry("org/pragmatica/json/JsonMapper.class")).isNotNull();
+            assertThat(jar.getEntry("org/pragmatica/temper/v2/protocol/poll/PollBody.class")).isNotNull();
+        }
+    }
+
+    @Test
+    void execStartJar_isReadFromTheUnit_notAssumed() {
+        assertThat(execStartJar(List.of("ExecStart=/usr/bin/java -Xmx${X} -jar %h/.temper/agent/a.jar"))).isEqualTo("%h/.temper/agent/a.jar");
+    }
+}

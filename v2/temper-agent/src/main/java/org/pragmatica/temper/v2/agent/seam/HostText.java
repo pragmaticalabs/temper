@@ -49,6 +49,13 @@ public sealed interface HostText {
                     .flatMap(found -> parsed(file, found));
     }
 
+    /// Like `find`, for a per-cgroup table entry, for the named cgroup.
+    static Result<Option<HostTable>> find(HostFiles files, HostPath file, String cgroup) {
+        return file.in(cgroup)
+                   .flatMap(files::find)
+                   .flatMap(found -> parsed(file, found));
+    }
+
     private static Result<Option<HostTable>> parsed(HostPath file, Option<String> found) {
         return found.fold(() -> success(Option.<HostTable> none()), text -> someTable(file, text));
     }
@@ -81,6 +88,44 @@ public sealed interface HostText {
         return Verify.ensure(value,
                              Verify.Is::nonNegative,
                              HostError.Unreadable.unreadable(what, "the figure " + value + " is negative"));
+    }
+
+    /// The kernel log (`journalctl -k -o cat`) read for the global kill line, `Out of memory: Killed process <pid> (<comm>) ...`.
+    /// A line is that line when it opens with the five columns `Out of memory: Killed process`, wherever else the phrase sits; it
+    /// then must carry a number and a `(`-led command name, or the log is unreadable (a kernel that rewords the line alarms,
+    /// never reads as "no kill line"). A text that ends inside a line is unreadable.
+    static Result<Boolean> globalKill(String what, String text) {
+        return complete(what, text).flatMap(whole -> killLines(what,
+                                                               whole.lines().toList()));
+    }
+
+    private static Result<Boolean> killLines(String what, List<String> lines) {
+        return Result.allOf(lines.stream().map(line -> killLine(what, line)).toList()).map(found -> found.contains(true));
+    }
+
+    private static Result<Boolean> killLine(String what, String line) {
+        var columns = columns(line);
+
+        return opensKill(columns)
+               ? killShape(what, line, columns)
+               : success(false);
+    }
+
+    private static boolean opensKill(List<String> columns) {
+        return columns.size() >= killOpening().size() && columns.subList(0,
+                                                                         killOpening().size())
+                                                                .equals(killOpening());
+    }
+
+    private static List<String> killOpening() {
+        return List.of("Out", "of", "memory:", "Killed", "process");
+    }
+
+    private static Result<Boolean> killShape(String what, String line, List<String> columns) {
+        return columns.size() >= 7 && columns.get(6)
+                                             .startsWith("(")
+               ? number(what, columns.get(5)).map(_ -> true)
+               : HostError.Malformed.malformed(what, "not a kill line, `Killed process <pid> (<comm>)`: " + line).result();
     }
 
     /// The named figure of a table. A table that lacks it was read short: unreadable, never a zero.
