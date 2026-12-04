@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.temperd.tickets;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.pragmatica.aether.http.adapter.ErrorMapper;
@@ -9,17 +10,25 @@ import org.pragmatica.aether.http.handler.security.SecurityPolicy;
 import org.pragmatica.http.HttpStatus;
 import org.pragmatica.http.routing.PathParameter;
 import org.pragmatica.http.routing.QueryParameter;
+import org.pragmatica.http.routing.RequestContext;
 import org.pragmatica.http.routing.Route;
 import org.pragmatica.http.routing.RouteMountMode;
 import org.pragmatica.http.routing.RouteSource;
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
+import org.pragmatica.temper.v2.controller.ControllerError.BudgetExceedsFleet;
+import org.pragmatica.temper.v2.controller.ControllerError.BudgetExceedsHost;
+import org.pragmatica.temper.v2.controller.ControllerError.PinnedHostUnknown;
 import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.SpecError.Malformed;
+import org.pragmatica.temper.v2.protocol.spec.SpecError.Refused;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.CancelCommand;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.ListQuery;
+import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitAnswer;
+import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitCommand;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.TicketQuery;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.TicketServed;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchTicket;
@@ -57,16 +66,31 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
 
     @Override
     public SliceRouter create(Tickets slice, JsonMapper jsonMapper, RouteMountMode mountMode) {
-        return SliceRouter.sliceRouter(RouteSource.routeSource(ticketRoute(slice), listRoute(slice), cancelRoute(slice)),
+        return SliceRouter.sliceRouter(RouteSource.routeSource(submitRoute(slice),
+                                                               ticketRoute(slice),
+                                                               listRoute(slice),
+                                                               cancelRoute(slice)),
                                        errors(),
                                        ProtocolJson.mapper(),
                                        mountMode);
     }
 
+    /// A core refusal of a submit is `422` (the request parsed, the fleet or the spec says no), a spec that does not parse is `400`.
     static ErrorMapper errors() {
-        return cause -> cause instanceof TicketAlreadySealed
-                        ? HttpStatus.CONFLICT.with(cause)
-                        : ErrorMapper.defaultMapper().map(cause);
+        return cause -> switch (cause) {
+            case TicketAlreadySealed _ -> HttpStatus.CONFLICT.with(cause);
+            case BudgetExceedsFleet _, BudgetExceedsHost _, PinnedHostUnknown _, Refused _ -> HttpStatus.UNPROCESSABLE_ENTITY.with(cause);
+            case Malformed _ -> HttpStatus.BAD_REQUEST.with(cause);
+            default -> ErrorMapper.defaultMapper().map(cause);
+        };
+    }
+
+    /// The body is read as raw bytes and parsed by the protocol's codec inside the slice, like every route of the slice that takes JSON.
+    private static Route<SubmitAnswer> submitRoute(Tickets slice) {
+        return Route.<SubmitAnswer> post("/api/v1/tickets")
+                    .to(request -> submitting(slice, request))
+                    .withSecurity(SecurityPolicy.roleRequired(SUBMIT_ROLE))
+                    .asJson();
     }
 
     private static Route<TicketServed> ticketRoute(Tickets slice) {
@@ -95,6 +119,13 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
                     .to((raw, _) -> cancelling(slice, raw))
                     .withSecurity(SecurityPolicy.roleRequired(SUBMIT_ROLE))
                     .asJson();
+    }
+
+    private static Promise<SubmitAnswer> submitting(Tickets slice, RequestContext request) {
+        return SubmitCommand.parse(new String(request.body(),
+                                              StandardCharsets.UTF_8))
+                            .async()
+                            .flatMap(slice::submit);
     }
 
     private static Promise<TicketServed> lookup(Tickets slice, String raw) {
