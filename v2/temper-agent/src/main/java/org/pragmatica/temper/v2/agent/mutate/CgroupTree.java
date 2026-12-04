@@ -67,12 +67,28 @@ public record CgroupTree(CgroupFs fs, long budget, long driverNeed) {
                                                 Integer.toString(MUTANT_OOM_SCORE_ADJ)));
     }
 
+    /// Starts a mutant's build already inside its cgroup: the launcher is held (`Gate`), moved, and only then released, so every
+    /// process the build forks is born in `m-<mid>/`. A launcher that cannot be moved or released is aborted, never released.
     public Result<Held> start(String mid, List<String> build, Launcher launcher) {
-        return launcher.launch(Gate.argv(build))
-                       .flatMap(held -> held.release()
-                                            .flatMap(_ -> admit(mid,
-                                                                held.pid()))
-                                            .map(_ -> held));
+        return cgroup(mid).flatMap(_ -> launcher.launch(Gate.argv(build)))
+                     .flatMap(held -> released(mid, held));
+    }
+
+    private Result<Held> released(String mid, Held held) {
+        return admit(mid,
+                     held.pid()).flatMap(_ -> held.release())
+                    .map(_ -> held)
+                    .fold(cause -> aborted(held, cause),
+                          Result::success);
+    }
+
+    /// BER (compensate by inverse): the launch is undone by `abort`, and the cause that stopped it is the one returned. An abort
+    /// that fails too is absorbed: the guarantee is that no mutant code ran (the launcher is blocked on `read` and never got its
+    /// line), held by the unwritten pipe, which the driver's exit closes. Pinned by `anAbortThatFailsLeavesTheCauseOfTheMove...`.
+    private static Result<Held> aborted(Held held, Cause cause) {
+        return held.abort()
+                   .mapError(_ -> cause)
+                   .flatMap(_ -> cause.result());
     }
 
     public Result<Unit> kill(String mid) {
