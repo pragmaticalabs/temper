@@ -21,7 +21,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.pragmatica.temper.v2.temperd.TemperdHarness.*;
+import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.*;
 
 /// A1 / L6 through HTTP (S3.md `TicketsSinceListsSealedTest`). Breaking input: a list read (`since=`) that omits `cause`, or a
 /// sealed ticket missing from it. Tickets in every state sit in one table; `since=` lists those submitted at or after it,

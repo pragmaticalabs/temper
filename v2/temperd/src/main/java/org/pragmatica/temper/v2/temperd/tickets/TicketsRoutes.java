@@ -18,11 +18,11 @@ import org.pragmatica.lang.Promise;
 import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
-import org.pragmatica.temper.v2.temperd.Tickets.CancelCommand;
-import org.pragmatica.temper.v2.temperd.Tickets.ListQuery;
-import org.pragmatica.temper.v2.temperd.Tickets.TicketQuery;
-import org.pragmatica.temper.v2.temperd.Tickets.TicketServed;
-import org.pragmatica.temper.v2.temperd.TicketsError.NoSuchTicket;
+import org.pragmatica.temper.v2.temperd.tickets.Tickets.CancelCommand;
+import org.pragmatica.temper.v2.temperd.tickets.Tickets.ListQuery;
+import org.pragmatica.temper.v2.temperd.tickets.Tickets.TicketQuery;
+import org.pragmatica.temper.v2.temperd.tickets.Tickets.TicketServed;
+import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchTicket;
 
 
 /// The hand-written routes of the Tickets slice, registered through `META-INF/services` (the SPI Terra's generated routes use

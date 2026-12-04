@@ -16,7 +16,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.spec.DedupKey;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
-import org.pragmatica.temper.v2.temperd.TicketsError.CorruptRow;
+import org.pragmatica.temper.v2.temperd.tickets.TicketsError.CorruptRow;
 
 
 /// The `tickets` table as the Tickets slice reads and writes it: one SELECT (the ticket joined to its stored record, when the
