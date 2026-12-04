@@ -95,7 +95,9 @@ class ReadingCoreTest {
     void ingestedRowWithoutItsRecord_isAFailure_neverAGuessedVerdict() {
         var served = Reading.served(ingested(), Option.none(), FLEET, clock(0, 10));
 
-        assertThat(served.fold(cause -> cause.message(), _ -> "a verdict was invented")).isEqualTo(RecordMissing.recordMissing(id("t1")).message());
+        String outcome = served.fold(cause -> cause.message(), _ -> "a verdict was invented");
+
+        assertThat(outcome).isEqualTo(RecordMissing.recordMissing(id("t1")).message());
     }
 
     @Test
