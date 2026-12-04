@@ -27,7 +27,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// - a ticket with no such host reserves nothing (F14): it waits, raises `budget-exceeds-fleet` when no ACTIVE host has
 ///   `H_nominal >= b` (`Alarms`), and expires at its deadline.
 ///
-/// Offerable hosts are ACTIVE, with a live epoch, not `STALE` (IB5's reservation row, `HostSilence.offerable`).
+/// Offerable hosts are ACTIVE, with a live epoch, not `STALE` and with no unreadable OOM window (IB5's reservation row, `HostSilence.offerable`).
 /// MARKED GUESSES: "the head of the highest class that fits no host" is read as the first such ticket in the order, and a
 /// head with no reservable host passes the reservation on to the next one; the polling host is "the first host where it fits"
 /// for the tickets it fits (offers are made only to the caller of a poll); `free` and `b` are one unit (the agent's).
