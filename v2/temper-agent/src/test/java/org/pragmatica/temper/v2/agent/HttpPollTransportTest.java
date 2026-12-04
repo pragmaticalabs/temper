@@ -6,8 +6,8 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import com.sun.net.httpserver.HttpServer;
@@ -40,11 +40,12 @@ import static org.pragmatica.temper.v2.agent.EntryFixtures.poll;
 /// epoch (410) is its own reply, and every other outcome is a failure whose text never carries the key.
 class HttpPollTransportTest {
     private HttpServer server;
-    private final List<String> methods = new ArrayList<>();
-    private final List<String> paths = new ArrayList<>();
-    private final List<String> keys = new ArrayList<>();
-    private final List<String> contentTypes = new ArrayList<>();
-    private final List<String> bodies = new ArrayList<>();
+    // Written by the server's handler thread, read by the test thread: copy-on-write lists publish every add safely (flake rule).
+    private final List<String> methods = new CopyOnWriteArrayList<>();
+    private final List<String> paths = new CopyOnWriteArrayList<>();
+    private final List<String> keys = new CopyOnWriteArrayList<>();
+    private final List<String> contentTypes = new CopyOnWriteArrayList<>();
+    private final List<String> bodies = new CopyOnWriteArrayList<>();
     private final AtomicInteger status = new AtomicInteger(200);
     private volatile String reply = "";
 
