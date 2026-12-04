@@ -186,8 +186,13 @@ final class DriftFixture implements AutoCloseable {
         tool("setpriv",
              ("echo \"$1 $2 $3 $4\" >> '%1$s'/setpriv.log\nwhile [ \"${1#--}\" != \"$1\" ]; do case \"$1\" in --reuid=*) export FAKE_UID=\"${1#--reuid=}\";; esac; shift; done\n"
               + "h='%2$s'/home/aether\n"  // the uid may not enter aether's home: closed for the length of its command, root's reads are not
-              + "if [ ! -f '%1$s'/home-searchable ] && [ -d \"$h\" ]; then m=$(/usr/bin/stat -c %%a \"$h\"); chmod 000 \"$h\"; \"$@\"; rc=$?; chmod \"$m\" \"$h\"; exit $rc; fi\n"
-              + "exec \"$@\"").formatted(a, root));
+              + "hm=; if [ ! -f '%1$s'/home-searchable ] && [ -d \"$h\" ]; then hm=$(/usr/bin/stat -c %%a \"$h\"); chmod 000 \"$h\"; fi\n"
+              // a file opened for ONE uid (chmodOnlyFor) is writable to that uid alone: for any other uid its write bits are off for the length of the command
+              + "undo=; if [ -n \"${FAKE_UID:-}\" ] && [ -f '%1$s'/open-for ]; then while read -r u p; do f='%2$s'\"$p\"; if [ \"$u\" != \"$FAKE_UID\" ] && [ -e \"$f\" ]; then undo=\"$undo $(/usr/bin/stat -c %%a \"$f\"):$f\"; chmod a-w \"$f\"; fi; done < '%1$s'/open-for; fi\n"
+              + "\"$@\"; rc=$?\n"
+              + "if [ -n \"$hm\" ]; then chmod \"$hm\" \"$h\"; fi\n"
+              + "for x in $undo; do chmod \"${x%%:*}\" \"${x#*:}\"; done\n"
+              + "exit $rc").formatted(a, root));
         tool("find",
              ("echo \"$*\" >> '%s'/find.log\n"
               + "if [ -z \"${FAKE_UID:-}\" ] && [ -d \"$1/home/aether\" ]; then\n"  // root's find: root enters what the uid may not
@@ -248,6 +253,15 @@ final class DriftFixture implements AutoCloseable {
         exec(List.of("/bin/chmod",
                      mode,
                      root.resolve(rel).toString()));
+    }
+
+    /// `chmod mode rel`, and the file is writable to `uid` ALONE: the fake setpriv switches the write bits off for every other uid while it
+    /// runs a command (the runner owns every file of the fake root, so without this each uid's kernel answer would be the same).
+    void chmodOnlyFor(int uid, String mode, String rel) throws Exception {
+        chmod(mode, rel);
+        var list = ans.resolve("open-for");
+
+        Files.writeString(list, (Files.exists(list) ? Files.readString(list) : "") + uid + " /" + rel + "\n");
     }
 
     void mounts(String mountinfo) throws IOException {

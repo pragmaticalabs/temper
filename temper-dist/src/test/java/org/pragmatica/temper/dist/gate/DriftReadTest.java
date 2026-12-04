@@ -526,10 +526,10 @@ class DriftReadTest {
             box.answer("show",
                        "ExecStart={ path=/opt/x/run ; argv[]=/opt/x/run ; }\nFragmentPath=/etc/systemd/system/a.service\nDropInPaths=/etc/systemd/system/a.service.d/o.conf\n\n");
             box.subject(DriftFixture.TEMPER);
-            box.chmod("666", which);
+            box.chmodOnlyFor(DriftFixture.TEMPER, "666", which);  // open to temper alone: aether's own check stays green
             var out = box.compare();
 
-            assertOnly(out, 82, "D9", "AETHER");  // the fake setpriv asks the kernel as the runner for every uid: a file open to temper is open to aether
+            assertOnly(out, 82, "D9");
             assertThat(out.out()).contains("/" + which);
             box.subject(DriftFixture.TEMPER);
         }
@@ -884,10 +884,10 @@ class DriftReadTest {
                    "Id=ssh.service\nExecStart={ path=/usr/bin/docker ; argv[]=/usr/bin/docker ; }\nFragmentPath=/etc/systemd/system/ssh.service\nDropInPaths=\n\nId=ssh.%s\nFragmentPath=/%s\nDropInPaths=\n\n".formatted(type, unit));
         box.mutate(() -> box.put(unit, "x"));
         box.subject(DriftFixture.TEMPER);
-        box.chmod("666", unit);
+        box.chmodOnlyFor(DriftFixture.TEMPER, "666", unit);  // open to temper alone: aether's own check stays green
         var out = box.compare();
 
-        assertOnly(out, 82, "D9", "AETHER");  // the fake setpriv asks the kernel as the runner for every uid: a file open to temper is open to aether
+        assertOnly(out, 82, "D9");
         assertThat(out.out()).contains("/" + unit);
     }
 
