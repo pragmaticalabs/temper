@@ -26,7 +26,6 @@ import org.pragmatica.temper.v2.temperd.tickets.Tickets.ListQuery;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitAnswer;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitCommand;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.TicketServed;
-import org.pragmatica.temper.v2.temperd.tickets.TicketsError.SubmitRefused;
 
 
 /// The refused submits (design 3.1: `submit`, a refusal -> `SEALED(REFUSED)`): one row of `refusals` per refusal, written by its own
@@ -165,6 +164,16 @@ sealed interface Refusals {
                           row.getObject("refused_at", OffsetDateTime.class)
                              .flatMap(at -> UtcInstant.utcInstant(at.toInstant())))
                      .map(RefusedRow::refusedRow);
+    }
+
+    /// The 422 of a submit the controller refused and sealed (design 3.1, `SEALED(REFUSED)`): the refusal's own message, then the id of
+    /// the ticket that records it, which `GET /api/v1/tickets/{id}` serves as `SEALED` with verdict `REFUSED(<reason>)`.
+    record SubmitRefused(RefusalReason reason, TicketId id, String message) implements Cause {
+        public static SubmitRefused submitRefused(Cause refusal, RefusalReason reason, TicketId id) {
+            return new SubmitRefused(reason,
+                                     id,
+                                     refusal.message() + " (sealed as ticket " + id.text() + ")");
+        }
     }
 
     record unused() implements Refusals {}
