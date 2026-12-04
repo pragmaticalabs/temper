@@ -1,0 +1,367 @@
+#!/usr/bin/python3 -IS
+"""temper-gate: the host's one privilege broker (design-v2-r13 section 13.4.4). Standard library only.
+
+This file carries the CHECK form: `temper-gate --check <row> [--worker-term]`. It runs steps 2-6 of the contract and execs
+nothing of the act. The ACT form (`temper-gate <row> -- <argv...>`: step 1 the caller, steps 4-5 the argv match and the target
+identity, step 7 the exec) is G2's; its seam is `act_form` below, which refuses until G2 fills it, and `evaluate`, the one
+evaluator both forms call.
+
+Test seam (not part of the installed interface): `main(argv, env)` takes an `Env`. The installed file calls it with
+`Env()` (root "/", /usr/bin/systemctl, owner root:root, this process's pid) and takes no file, path or variable from the
+caller. A repository test imports this file and passes an `Env` over fixture directories.
+"""
+import errno
+import hashlib
+import os
+import re
+import stat
+import subprocess
+import sys
+
+INPUT_DIR = "/etc/temper"
+ROWS, STANDING, HOSTS_MAP, LEDGER = "host-gates.rows", "standing", "hosts.map", "ledger"
+CGROUP_ROOT = "/sys/fs/cgroup"
+SYSTEMCTL_TIMEOUT = 10
+USAGE = 64  # not in the design: usage refusals sit outside 80-87 and apart from Python's own exit 2 (a wrong shebang)
+
+SCOPE_ID = re.compile(r"^docker-([0-9a-f]{64})\.scope$")
+USER_SERVICE = re.compile(r"^/user\.slice/user-([0-9]+)\.slice/user@\1\.service(/.*)?$")
+ROW_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+class Refusal(Exception):
+    def __init__(self, code, reason, residue=()):
+        Exception.__init__(self, reason)
+        self.code, self.reason, self.residue = code, reason, tuple(residue)
+
+
+class Env:
+    """Everything the gate reads from outside itself, in one place so a test can replace all of it."""
+
+    def __init__(self, root="/", systemctl="/usr/bin/systemctl", owner=(0, 0), self_pid=None):
+        self.root, self.systemctl, self.owner = root, systemctl, owner
+        self.self_pid = os.getpid() if self_pid is None else self_pid
+
+    def path(self, absolute):
+        return os.path.join(self.root, absolute.lstrip("/"))
+
+
+# ---- step 2: sources ---------------------------------------------------------------------------------------------
+
+def read_checked(env, name):
+    """One installed input, opened O_NOFOLLOW and checked on the open fd: owner, mode, regular. 86 / 83."""
+    where = env.path(INPUT_DIR + "/" + name)
+    try:
+        fd = os.open(where, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            raise Refusal(86, "%s is a symlink" % name)
+        raise Refusal(83, "%s unreadable: %s" % (name, e.strerror))
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise Refusal(86, "%s is not a regular file" % name)
+        if (info.st_uid, info.st_gid) != env.owner:
+            raise Refusal(86, "%s is not owned by root:root" % name)
+        if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            raise Refusal(86, "%s is group- or other-writable" % name)
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            return handle.read()
+    except OSError as e:
+        raise Refusal(83, "%s unreadable: %s" % (name, e.strerror))
+    finally:
+        os.close(fd)
+
+
+def read_sources(env):
+    """The rows, standing and host map, each equal to the ledger's last line. Returns their text."""
+    rows, standing, hosts = (read_checked(env, n) for n in (ROWS, STANDING, HOSTS_MAP))
+    ledger = read_checked(env, LEDGER)
+    lines = [l for l in ledger.decode("utf-8", "replace").splitlines() if l.strip()]
+    fields = lines[-1].split() if lines else []
+    if len(fields) != 7:
+        raise Refusal(83, "ledger has no well-formed last line")
+    for name, data, recorded in zip((ROWS, STANDING, HOSTS_MAP), (rows, standing, hosts), fields[2:5]):
+        if hashlib.md5(data).hexdigest() != recorded:
+            raise Refusal(83, "%s differs from the ledger's last line" % name)
+    return rows.decode("utf-8", "replace"), standing.decode("utf-8", "replace")
+
+
+# ---- step 3 and 4's row-level part: the rows file ---------------------------------------------------------------
+
+def parse_rows(text):
+    """id -> {"kind": ..., "gate_acts": n}. Keys are `key: value`; blocks end at a blank line; `#` lines are notes."""
+    rows, current = {}, None
+    for line in text.splitlines():
+        if not line.strip():
+            current = None
+        elif line.startswith("#") or ": " not in line and not line.endswith(":"):
+            continue
+        else:
+            key, _, value = line.partition(":")
+            value = value.strip()
+            if key == "id":
+                current = rows.setdefault(value, {"kind": "", "gate_acts": 0})
+            elif current is not None and key == "kind":
+                current["kind"] = value
+            elif current is not None and key == "act" and value.startswith("gate "):
+                current["gate_acts"] += 1
+    return rows
+
+
+def parse_standing(text):
+    """Standing(h), a recorded set. Lines (one per record; this format is a guess, the design leaves it open):
+         container <64-hex id> [name]
+         unit <uid> <unit name> <FragmentPath> <disposition>      (counted only when the disposition is keep-killable)
+    Anything else is malformed: 83, never an empty set."""
+    containers, units = set(), {}
+    for line in text.splitlines():
+        parts = line.split()
+        if not parts or parts[0].startswith("#"):
+            continue
+        if parts[0] == "container" and len(parts) >= 2 and re.fullmatch(r"[0-9a-f]{64}", parts[1]):
+            containers.add(parts[1])
+        elif parts[0] == "unit" and len(parts) == 5 and parts[1].isdigit():
+            if parts[4] == "keep-killable":
+                units[(int(parts[1]), parts[2])] = parts[3]
+        else:
+            raise Refusal(83, "standing holds a malformed line: %r" % line[:60])
+    return containers, units
+
+
+# ---- step 6: the reader -----------------------------------------------------------------------------------------
+
+class Host:
+    """The kernel's view, read once per call: every cgroup directory with the pids directly in it, and each pid's uid and
+    parent. An unreadable source raises 83; a process that exits between two reads is skipped, never guessed."""
+
+    def __init__(self, env, containers, units):
+        self.env, self.containers, self.units = env, containers, units
+        self.cgroups = self._walk(env.path(CGROUP_ROOT))
+        self.uid, self.ppid = {}, {}
+        for pids in self.cgroups.values():
+            for pid in pids:
+                self._read_process(pid)
+        self.login_min = self._uid_min()
+        self.gate_tree = self._descendants(env.self_pid)
+        self.login_uids = {u for u in self.uid.values() if u >= self.login_min}
+        self.login_uids |= self._user_slice_uids()
+
+    def _walk(self, base):
+        cgroups = {}
+        if not os.path.isdir(base):
+            raise Refusal(83, "cgroup tree unreadable: %s" % CGROUP_ROOT)
+        for here, _dirs, files in os.walk(base, onerror=_raise_unreadable):
+            if "cgroup.procs" in files:
+                rel = os.path.relpath(here, base)
+                cgroups["/" if rel == "." else "/" + rel] = self._read_pids(os.path.join(here, "cgroup.procs"))
+        return cgroups
+
+    @staticmethod
+    def _read_pids(where):
+        try:
+            with open(where) as f:
+                return [int(x) for x in f.read().split()]
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError) as e:
+            raise Refusal(83, "%s unreadable: %s" % (where, e))
+
+    def _read_process(self, pid):
+        try:
+            with open(self.env.path("/proc/%d/status" % pid)) as f:
+                uid = next(int(l.split()[1]) for l in f if l.startswith("Uid:"))
+            with open(self.env.path("/proc/%d/stat" % pid)) as f:
+                ppid = int(f.read().rpartition(")")[2].split()[1])
+        except (FileNotFoundError, ProcessLookupError):
+            return
+        except (OSError, ValueError, StopIteration) as e:
+            raise Refusal(83, "/proc/%d unreadable: %s" % (pid, e))
+        self.uid[pid], self.ppid[pid] = uid, ppid
+
+    def _uid_min(self):
+        try:
+            with open(self.env.path("/etc/login.defs")) as f:
+                for line in f:
+                    m = re.match(r"^UID_MIN\s+([0-9]+)\s*(#.*)?$", line)
+                    if m:
+                        return int(m.group(1))
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            raise Refusal(83, "login.defs unreadable: %s" % e.strerror)
+        return 1000  # login.defs's own default; a guess where the file or the key is absent
+
+    def _user_slice_uids(self):
+        found = set()
+        for cg in self.cgroups:
+            m = re.match(r"^/user\.slice/user-([0-9]+)\.slice$", cg)
+            if m:
+                found.add(int(m.group(1)))
+        return found
+
+    def _descendants(self, root):
+        tree, changed = {root}, True
+        while changed:
+            changed = False
+            for pid, parent in self.ppid.items():
+                if parent in tree and pid not in tree:
+                    tree.add(pid)
+                    changed = True
+        return tree
+
+    # -- standing ------------------------------------------------------------------------------------------------
+
+    def fragment_path(self, uid, unit):
+        command = [self.env.systemctl, "--machine=%d@" % uid, "--user", "show", "--property=FragmentPath", "--value", unit]
+        try:
+            done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                  timeout=SYSTEMCTL_TIMEOUT, env={"PATH": "/usr/sbin:/usr/bin", "LANG": "C"})
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise Refusal(83, "systemctl unreadable: %s" % e)
+        if done.returncode != 0:
+            raise Refusal(83, "systemctl show %s exited %d" % (unit, done.returncode))
+        return done.stdout.decode("utf-8", "replace").strip()
+
+    def keep_killable(self, uid, unit):
+        """A persistent user unit is standing only when recorded by name AND its FragmentPath is the recorded one."""
+        recorded = self.units.get((uid, unit))
+        return recorded is not None and self.fragment_path(uid, unit) == recorded
+
+    def standing_process(self, cgroup):
+        m = USER_SERVICE.match(cgroup)
+        if not m:
+            return False
+        uid, below = int(m.group(1)), (m.group(2) or "")
+        parts = [p for p in below.split("/") if p]
+        if parts and parts[0] == "init.scope":
+            return True
+        unit = next((p for p in parts if p.endswith((".service", ".scope"))), None)
+        return unit is not None and self.keep_killable(uid, unit)
+
+    # -- selection -----------------------------------------------------------------------------------------------
+
+    def processes(self, under=None):
+        """(pid, uid, cgroup) for every process outside the gate's own tree, optionally within one subtree."""
+        for cg, pids in sorted(self.cgroups.items()):
+            if under is not None and not (cg == under or cg.startswith(under.rstrip("/") + "/")):
+                continue
+            for pid in pids:
+                if pid in self.uid and pid not in self.gate_tree:
+                    yield pid, self.uid[pid], cg
+
+    def running_containers(self, under=None, outside=None):
+        """(id, cgroup) of every non-empty docker-<id>.scope, by the scope's name (the daemon's socket is never opened)."""
+        for cg in sorted(self.cgroups):
+            m = SCOPE_ID.match(cg.rsplit("/", 1)[-1])
+            if not m or (under and not cg.startswith(under + "/")) or (outside and cg.startswith(outside + "/")):
+                continue
+            if any(p for c, ps in self.cgroups.items() if c == cg or c.startswith(cg + "/") for p in ps):
+                yield m.group(1), cg
+
+
+def _raise_unreadable(error):
+    if not isinstance(error, FileNotFoundError):
+        raise Refusal(83, "cgroup tree unreadable: %s" % error)
+
+
+def proc_line(pid, uid, cg):
+    return "process pid=%d uid=%d cgroup=%s" % (pid, uid, cg)
+
+
+def container_line(cid, cg):
+    return "container id=%s cgroup=%s" % (cid, cg)
+
+
+def not_standing_containers(host, **where):
+    return [container_line(i, c) for i, c in host.running_containers(**where) if i not in host.containers]
+
+
+# ---- the per-row conditions: N(a) as the rows file states it (reaching rows) ------------------------------------
+
+def n_reboot(host):
+    login = [proc_line(p, u, c) for p, u, c in host.processes() if u in host.login_uids and not host.standing_process(c)]
+    v2 = ["v2 cgroup %s" % cg for cg, pids in sorted(host.cgroups.items())
+          if (cg == "/temper.slice" or cg.startswith("/temper.slice/")) and pids]
+    return login + not_standing_containers(host, under="/system.slice") + v2
+
+
+def n_login_cap_oom(host):
+    return [proc_line(p, u, c) for p, u, c in host.processes(under="/user.slice") if not host.standing_process(c)]
+
+
+def n_c7(host):
+    return [proc_line(p, u, c) for p, u, c in host.processes(under="/user.slice")
+            if USER_SERVICE.match(c) and not host.standing_process(c)]
+
+
+def n_system_cap_oom(host):
+    login = [proc_line(p, u, c) for p, u, c in host.processes(under="/system.slice") if u in host.login_uids]
+    return login + not_standing_containers(host, under="/system.slice")
+
+
+def n_worker_term(host):
+    return not_standing_containers(host, outside="/temper.slice")
+
+
+# A row absent from this table has no check-form evaluator: 83 (never 0). To add a row's condition, add it here (G2+).
+CONDITIONS = {("reboot", False): n_reboot, ("login-cap-oom", False): n_login_cap_oom, ("C7", False): n_c7,
+              ("system-cap-oom", False): n_system_cap_oom, ("v1-controller-restart", True): n_worker_term}
+
+
+def condition(host, row_id, kind, worker_term):
+    if kind == "read" and not worker_term:
+        return []
+    evaluate_row = CONDITIONS.get((row_id, worker_term))
+    if evaluate_row is None:
+        raise Refusal(83, "row %s has no check-form condition%s" % (row_id, " (per-worker term)" if worker_term else ""))
+    return evaluate_row(host)
+
+
+# ---- the one evaluator --------------------------------------------------------------------------------------------
+
+def evaluate(env, row_id, worker_term=False):
+    """Steps 2, 3, 4 (the row-level part: a row with no gate act is 87), 6. Raises Refusal; returns when the condition holds."""
+    rows_text, standing_text = read_sources(env)
+    row = parse_rows(rows_text).get(row_id)
+    if row is None:
+        raise Refusal(80, "no row %s" % row_id)
+    if row["gate_acts"] == 0:
+        raise Refusal(87, "row %s has no gate act" % row_id)
+    containers, units = parse_standing(standing_text)
+    residue = condition(Host(env, containers, units), row_id, row["kind"], worker_term)
+    if residue:
+        raise Refusal(82, "precondition of %s does not hold" % row_id, residue)
+
+
+def check_form(env, row_id, worker_term):
+    """Steps 2-6 and nothing after: no argv is read, nothing is executed."""
+    evaluate(env, row_id, worker_term)
+    return "temper-gate: check %s ok\n" % row_id
+
+
+def act_form(env, argv):
+    """SEAM (G2): step 1 (the caller), steps 4-5 (the argv match, the target identity), then `evaluate`, then step 7."""
+    raise Refusal(USAGE, "the act form is not installed in this build")
+
+
+def main(argv, env=None):
+    env = Env() if env is None else env
+    try:
+        if len(argv) in (3, 4) and argv[1] == "--check" and ROW_NAME.match(argv[2]):
+            if len(argv) == 4 and argv[3] != "--worker-term":
+                raise Refusal(USAGE, "usage: temper-gate --check <row> [--worker-term]")
+            sys.stdout.write(check_form(env, argv[2], len(argv) == 4))
+            return 0
+        if len(argv) >= 3 and argv[2] == "--" and ROW_NAME.match(argv[1]):
+            return act_form(env, argv[3:])
+        raise Refusal(USAGE, "usage: temper-gate --check <row> [--worker-term] | <row> -- <argv...>")
+    except Refusal as r:
+        for line in r.residue:
+            sys.stdout.write("residue: %s\n" % line)
+        sys.stderr.write("temper-gate: refuse %d %s\n" % (r.code, r.reason))
+        return r.code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
