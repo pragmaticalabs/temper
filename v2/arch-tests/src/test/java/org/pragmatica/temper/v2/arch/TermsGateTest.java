@@ -209,10 +209,8 @@ class TermsGateTest {
     }
 
     @Test
-    void theCommittedCeiling_isTheThreeC_AG4_T1Sites() {
-        assertThat(TermsGate.committedCeiling()).containsExactlyInAnyOrder("org/pragmatica/temper/v2/agent/seam/HostPath.java:<clinit>",
-                                                                           "org/pragmatica/temper/v2/agent/memory/MemInfo.java:memInfo",
-                                                                           "org/pragmatica/temper/v2/agent/book/Admission.java:memTotal");
+    void theCommittedCeiling_isTheOneC_AG4_T1Site() {
+        assertThat(TermsGate.committedCeiling()).containsExactly("org/pragmatica/temper/v2/agent/seam/HostPath.java:<clinit>");
     }
 
     @Test

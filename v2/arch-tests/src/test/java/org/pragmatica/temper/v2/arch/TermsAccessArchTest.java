@@ -23,15 +23,12 @@ class TermsAccessArchTest {
     /// moves them behind TermsClient, as `<package path>/<File>.java:<symbol>`, and no others:
     /// - WP1 `seam/HostPath.java`: `<clinit>`, the static initializer that builds the `MEMINFO` enum constant (the site list sees one site per
     ///   method, so `hostPathInitializer_namesMeminfoExactlyOnce` pins that it names the path once);
-    /// - WP1 `memory/MemInfo.java`: `memInfo(files)`, which reads it;
-    /// - WP3 `book/Admission.java`: `memTotal`, which calls `MemInfo.memInfo`.
-    /// They appear once WP1 and WP3 merge (T1 rebases onto the merged S2); on main none exists, and an absent entry is allowed
-    /// until the agent package is among the analysed classes, from when an entry without a site is red (STALE-EXCEPTION). Any
-    /// other site is red; this list must equal `meminfo-exception-ceiling.txt`, so a site added here is red until the ceiling
-    /// file is edited too. The list can only shrink: T3 is done when it is empty.
-    static final List<String> MEMINFO_EXCEPTIONS = List.of("org/pragmatica/temper/v2/agent/seam/HostPath.java:<clinit>",
-                                                           "org/pragmatica/temper/v2/agent/memory/MemInfo.java:memInfo",
-                                                           "org/pragmatica/temper/v2/agent/book/Admission.java:memTotal");
+    /// They appear once WP1 merges; WP1's `memory/MemInfo.java:memInfo` and WP3's `book/Admission.java:memTotal` were listed too and
+    /// are gone: both read the file through the `HostPath.MEMINFO` entry and name no `/proc/meminfo` literal, so the gate reports
+    /// them STALE-EXCEPTION since the agent package is analysed (T1 rebased onto the merged S2 book). An entry without a site is
+    /// red. Any other site is red; this list must equal `meminfo-exception-ceiling.txt`, so a site added here is red until the
+    /// ceiling file is edited too. The list can only shrink: T3 is done when it is empty.
+    static final List<String> MEMINFO_EXCEPTIONS = List.of("org/pragmatica/temper/v2/agent/seam/HostPath.java:<clinit>");
 
     @ArchTest
     static void everyV2Class_obeysTheCallGate(JavaClasses classes) {
