@@ -52,7 +52,9 @@ final class RootIoGate {
     private static final Pattern FILE_TEST = Pattern.compile("(?<![\\w-])(?:\\[\\[?|test)\\s+(?:!\\s+)?-[efdLhrwxsSbcpugkONG]\\s");
     private static final Pattern DEV_NULL_PIPE = Pattern.compile("2>\\s*/dev/null[^|;]*\\|(?!\\|)");
     private static final Pattern SET_DASHDASH = Pattern.compile("\\bset\\s+--\\s+(\\$\\(|`)");
-    private static final Pattern OR_TRUE = Pattern.compile("\\|\\|\\s*(?:(?:true|:)(?=\\s|;|$|\\))|[A-Za-z_]\\w*\\+?=)");
+    private static final Pattern OR_TRUE = Pattern.compile("\\|\\|\\s*(?:true|:)(?=\\s|;|$|\\))");
+    /// `|| x=value` drops the status, except `|| rc=$?`, which keeps it; only a root-io call is judged by this form.
+    private static final Pattern OR_ASSIGN = Pattern.compile("\\|\\|\\s*[A-Za-z_]\\w*\\+?=(?!\\$\\?)");
     private static final Pattern ROOT_IO_WORD = Pattern.compile("root-io|ROOT_IO|rootio");
     private static final Pattern SUBST_ASSIGN_ROOT_IO = Pattern.compile("=\\s*\"?\\$\\([^)]*(root-io|ROOT_IO)");
     private static final Pattern LOCAL_ASSIGN = Pattern.compile("^\\s*(local|declare|export|readonly|typeset)\\b[^=]*=\\s*\"?\\$\\(");
@@ -211,7 +213,8 @@ final class RootIoGate {
         if (on("set-dashdash") && SET_DASHDASH.matcher(clean).find()) {
             kinds.add("set -- $(...)");
         }
-        if (on("or-true") && OR_TRUE.matcher(clean).find() && (raw.contains("$(") || ROOT_IO_WORD.matcher(raw).find())) {
+        if (on("or-true") && ((OR_TRUE.matcher(clean).find() && (raw.contains("$(") || ROOT_IO_WORD.matcher(raw).find()))
+                              || (OR_ASSIGN.matcher(clean).find() && ROOT_IO_WORD.matcher(raw).find()))) {
             kinds.add("rc dropped by || true");
         }
         if (on("local-assign") && LOCAL_ASSIGN.matcher(raw).find() && ROOT_IO_WORD.matcher(raw).find()) {
