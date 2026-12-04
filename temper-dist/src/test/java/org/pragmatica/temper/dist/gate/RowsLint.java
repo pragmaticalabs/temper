@@ -63,6 +63,11 @@ final class RowsLint {
     private static final Pattern ANY_PLACEHOLDER = Pattern.compile("<[A-Z][A-Za-z0-9]*>");
     private static final String SHELL_CHARS = "*?[]$`;|&<>";
 
+    /// STUB for the red-first commit: the exemption table the F1 fix fills.
+    record Exemption(String chars, String reason) {}
+
+    static final Map<String, Exemption> EXEMPT = Map.of();
+
     private RowsLint() {}
 
     /// A block: single-valued keys in file order, and the act lines (a row may carry several).
@@ -116,6 +121,10 @@ final class RowsLint {
     }
 
     // ---- host-gates.rows ----
+    static List<String> rows(String text, Map<String, Exemption> exempt) {
+        return rows(text);
+    }
+
     static List<String> rows(String text) {
         var errs = new ArrayList<String>();
         var seen = new LinkedHashSet<String>();

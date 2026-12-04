@@ -1,6 +1,8 @@
 package org.pragmatica.temper.dist.gate;
 
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
@@ -332,6 +334,82 @@ class RowsLintTest {
         assertThat(RowsLint.rows(mutate(ROWS, "act: gate /usr/bin/systemctl reboot", "act: gate @signal reboot"))).noneMatch(e -> e.contains("not a literal absolute path"));
     }
 
+    // ---- F1: a token that holds a hole admits only what a substitution can produce ----
+    @Test
+    void aGlobAfterAPlaceholder_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS,
+                                        "act: gate /usr/bin/systemctl reboot",
+                                        "act: gate /usr/bin/systemctl reboot /home/<A>/*"))).anyMatch(e -> e.contains("carries a pattern or shell character"));
+    }
+
+    @Test
+    void aGlobInAUnitName_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "{unit:user@<T>.service}", "{unit:a*}"))).anyMatch(e -> e.contains("carries a pattern or shell character"));
+        assertThat(RowsLint.rows(mutate(ROWS, "{unit:user@<T>.service}", "{unit:temper-*}"))).anyMatch(e -> e.contains("carries a pattern or shell character"));
+        assertThat(RowsLint.rows(mutate(ROWS, "{unit:user@<T>.service}", "{unit:a[bc]}"))).anyMatch(e -> e.contains("carries a pattern or shell character"));
+    }
+
+    @Test
+    void aCharacterNoSubstitutionProduces_inARowNotOnTheList_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS,
+                                        "act: gate /usr/bin/systemctl reboot",
+                                        "act: gate /usr/bin/systemctl reboot x@<T>"))).anyMatch(e -> e.contains("a substitution cannot produce"));
+    }
+
+    @Test
+    void anEmptyUnitName_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "{unit:user@<T>.service}", "{unit:a.service|}"))).anyMatch(e -> e.contains("empty name"));
+    }
+
+    @Test
+    void theExemptionTable_isExactlyTheRowsThatNeedIt() {
+        var red = RowsLint.rows(ROWS, Map.of());
+
+        assertThat(red).isNotEmpty();
+        assertThat(RowsLint.EXEMPT.keySet()).containsExactlyInAnyOrder("sys-own", "v2-party-restart", "tunnel-stop", "s3a-rollback");
+        RowsLint.EXEMPT.forEach((id, why) -> {
+            assertThat(why.reason()).isNotBlank();
+            assertThat(red).anyMatch(e -> e.startsWith(id + ":"));
+            assertThat(RowsLint.rows(ROWS, withoutEntry(id))).anyMatch(e -> e.startsWith(id + ":"));
+        });
+        assertThat(red).allMatch(e -> RowsLint.EXEMPT.keySet().stream().anyMatch(id -> e.startsWith(id + ":")));
+    }
+
+    // ---- F2: a read row's acts are read acts, and only then is it exempt from the precondition ----
+    @Test
+    void aReadRowWithAWriteAct_andNoPrecondition_isRed() {
+        var row = mutateAct(ROWS, "/usr/local/lib/temper-gate/drift-read", "/usr/bin/systemctl stop temperd.service");
+
+        assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"))
+                                      .anyMatch(e -> e.startsWith("read-drift:") && e.contains("kill-capable row without a precondition"));
+    }
+
+    @Test
+    void aReadRowWithAConfinedAct_isRed() {
+        var row = mutate(ROWS, "act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)", "act: confined stop it | boundary: none");
+
+        assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
+    }
+
+    @Test
+    void aReadRowWithADockerWriteVerb_isRed() {
+        var row = mutateAct(ROWS, "events --since {ts} --until {ts} --filter event=create --format json", "rm -f {cid}");
+
+        assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-sys-events:") && e.contains("not a read act"));
+    }
+
+    @Test
+    void aReadRowWithOnlyReadActs_needsNoPrecondition() {
+        assertThat(RowsLint.rows(ROWS)).noneMatch(e -> e.startsWith("read-drift:") || e.startsWith("v1-closed-read:"));
+    }
+
+    @Test
+    void aReadActWithAnExtraArgument_isNotTheReadAct() {
+        var row = mutateAct(ROWS, "/usr/local/lib/temper-gate/drift-read", "/usr/local/lib/temper-gate/drift-read --fix");
+
+        assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
+    }
+
     // ---- helpers ----
     static String mutate(String text, String from, String to) {
         var at = text.indexOf(from);
@@ -358,6 +436,14 @@ class RowsLintTest {
                      .findFirst()
                      .orElseThrow()
                      .strip();
+    }
+
+    static Map<String, RowsLint.Exemption> withoutEntry(String id) {
+        var copy = new LinkedHashMap<>(RowsLint.EXEMPT);
+
+        copy.remove(id);
+
+        return copy;
     }
 
     static String without(String text, String id) {
