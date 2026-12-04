@@ -256,8 +256,8 @@ abstract class AdminTestBase {
     }
 
     /// `PUT /agent/v1/records/{id}` from `host`'s key (IB4: the record upload is a PUT).
-    HttpResponse<String> upload(String host, String id, String body) throws Exception {
-        return send(authorized(keyOf(host), "/agent/v1/records/" + id).PUT(HttpRequest.BodyPublishers.ofString(body)));
+    HttpResponse<String> upload(String host, String id, String record) throws Exception {
+        return send(authorized(keyOf(host), "/agent/v1/records/" + id).PUT(HttpRequest.BodyPublishers.ofString("{\"record\":" + record + "}")));
     }
 
     /// An admin call from another thread, answered whenever the transaction gets its locks.

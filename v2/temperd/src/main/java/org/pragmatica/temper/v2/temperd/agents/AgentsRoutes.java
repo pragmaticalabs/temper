@@ -141,6 +141,7 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
             case RecordReply.NOT_FOUND -> HttpStatus.NOT_FOUND;
             case RecordReply.CONFLICT -> HttpStatus.CONFLICT;
             case RecordReply.GONE -> HttpStatus.GONE;
+            case RecordReply.TOO_LARGE -> HttpStatus.REQUEST_ENTITY_TOO_LARGE;
             default -> HttpStatus.BAD_REQUEST;
         };
     }

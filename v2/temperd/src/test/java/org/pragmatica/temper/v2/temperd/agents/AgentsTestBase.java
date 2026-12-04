@@ -230,8 +230,23 @@ abstract class AgentsTestBase {
         return "{\"host\":\"" + host + "\",\"epoch\":" + epoch + "}";
     }
 
-    /// `PUT /agent/v1/records/{id}` with `key` (IB4: the record upload is a PUT).
-    HttpResponse<String> uploadRecord(String key, String id, String body) throws Exception {
+    /// The upload body of C-S3-ARCHIVE for `record`, with no archive.
+    static String envelope(String record) {
+        return "{\"record\":" + record + "}";
+    }
+
+    /// The upload body of C-S3-ARCHIVE for `record` and an archive of the two texts (no quote or backslash in either).
+    static String envelope(String record, String logTail, String reports) {
+        return "{\"record\":" + record + ",\"archive\":{\"log_tail\":\"" + logTail + "\",\"reports\":\"" + reports + "\"}}";
+    }
+
+    /// `PUT /agent/v1/records/{id}` with `key` (IB4: the record upload is a PUT), the record alone as the body's `record`.
+    HttpResponse<String> uploadRecord(String key, String id, String record) throws Exception {
+        return uploadBody(key, id, envelope(record));
+    }
+
+    /// `PUT /agent/v1/records/{id}` with `key` and the whole upload body as given.
+    HttpResponse<String> uploadBody(String key, String id, String body) throws Exception {
         try (var client = HttpClient.newHttpClient()) {
             return client.send(authorized(key, "/agent/v1/records/" + id)
                                        .PUT(HttpRequest.BodyPublishers.ofString(body)).build(),
@@ -240,10 +255,10 @@ abstract class AgentsTestBase {
     }
 
     /// `POST /agent/v1/records/{id}` with `key`: the verb the upload does not have.
-    HttpResponse<String> postRecord(String key, String id, String body) throws Exception {
+    HttpResponse<String> postRecord(String key, String id, String record) throws Exception {
         try (var client = HttpClient.newHttpClient()) {
             return client.send(authorized(key, "/agent/v1/records/" + id)
-                                       .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+                                       .POST(HttpRequest.BodyPublishers.ofString(envelope(record))).build(),
                                HttpResponse.BodyHandlers.ofString());
         }
     }
