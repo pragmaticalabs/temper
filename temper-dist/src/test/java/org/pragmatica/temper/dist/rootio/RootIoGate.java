@@ -25,6 +25,17 @@ import java.util.stream.Stream;
 final class RootIoGate {
     private RootIoGate() {}
 
+    /// Every check of the scanner by id. [RootIoGateMutationTest] switches one off at a time (the pattern is not evaluated) and requires
+    /// a fixture row to turn green, so no check is decoration. `disabled` is empty in every other test.
+    static final List<String> IDS = List.of("redirect-out", "redirect-in", "writer-command", "sed-i", "reader-first", "reader-always", "host-reader",
+                                            "file-test", "devnull-pipe", "set-dashdash", "or-true", "local-assign", "subst-assign", "bare-root-io",
+                                            "root-io-assign", "py-open", "py-os", "py-probe", "py-modules", "py-subprocess", "py-shell", "py-root-io-assign");
+    static volatile Set<String> disabled = Set.of();
+
+    private static boolean on(String id) {
+        return !disabled.contains(id);
+    }
+
     private static final Set<String> SAFE_TARGETS = Set.of("/dev/null", "/dev/stderr", "/dev/stdout", "/dev/tty");
     private static final Set<String> WRITERS = Set.of("cp", "mv", "install", "mkdir", "tee", "touch", "ln", "chmod", "chown", "dd");
     private static final Set<String> READERS_WHEN_FIRST = Set.of("cat", "head", "tail", "grep", "egrep", "fgrep", "awk", "sed", "sort", "wc",
@@ -145,26 +156,26 @@ final class RootIoGate {
         if (clean.isBlank()) {
             return kinds;
         }
-        if (!hasPipefail && DEV_NULL_PIPE.matcher(clean).find()) {
+        if (on("devnull-pipe") && !hasPipefail && DEV_NULL_PIPE.matcher(clean).find()) {
             kinds.add("2>/dev/null | without pipefail");
         }
-        if (SET_DASHDASH.matcher(clean).find()) {
+        if (on("set-dashdash") && SET_DASHDASH.matcher(clean).find()) {
             kinds.add("set -- $(...)");
         }
-        if (OR_TRUE.matcher(clean).find() && (raw.contains("$(") || ROOT_IO_WORD.matcher(raw).find())) {
+        if (on("or-true") && OR_TRUE.matcher(clean).find() && (raw.contains("$(") || ROOT_IO_WORD.matcher(raw).find())) {
             kinds.add("rc dropped by || true");
         }
-        if (LOCAL_ASSIGN.matcher(raw).find() && ROOT_IO_WORD.matcher(raw).find()) {
+        if (on("local-assign") && LOCAL_ASSIGN.matcher(raw).find() && ROOT_IO_WORD.matcher(raw).find()) {
             kinds.add("rc masked by local x=$(...)");
-        } else if (SUBST_ASSIGN_ROOT_IO.matcher(raw).find() && !RC_KEPT.matcher(raw).find()) {
+        } else if (on("subst-assign") && SUBST_ASSIGN_ROOT_IO.matcher(raw).find() && !RC_KEPT.matcher(raw).find()) {
             kinds.add("root-io rc not captured in $(...)");
         }
-        if (BARE_ROOT_IO.matcher(clean).find()) {
+        if (on("bare-root-io") && BARE_ROOT_IO.matcher(clean).find()) {
             kinds.add("root-io found by PATH");
         }
         var assign = ROOT_IO_ASSIGN.matcher(raw);
 
-        if (assign.find()) {
+        if (on("root-io-assign") && assign.find()) {
             var rhs = assign.group(1);
 
             if (rhs.contains(":-") || rhs.contains(":=") || !(rhs.contains("BASH_SOURCE") || rhs.contains("$0") || rhs.contains("HERE") || rhs.contains("dirname"))) {
@@ -174,7 +185,7 @@ final class RootIoGate {
         var segmented = clean.replace("$(", " ; ").replace("<(", " <<< ; ").replace(">(", " ; ").replace("`", " ; ");
 
         redirects(segmented, kinds);
-        if (FILE_TEST.matcher(segmented).find()) {
+        if (on("file-test") && FILE_TEST.matcher(segmented).find()) {
             kinds.add("file test");
         }
         commands(segmented, kinds);
@@ -184,8 +195,8 @@ final class RootIoGate {
     private static void redirects(String line, List<String> kinds) {
         var out = REDIRECT_OUT.matcher(line);
 
-        while (out.find()) {
-            var target = out.group(1);
+        while (on("redirect-out") && out.find()) {
+            var target = trimTarget(out.group(1));
 
             if (!target.isEmpty() && !target.startsWith(";") && !target.startsWith("<") && !SAFE_TARGETS.contains(target)) {
                 kinds.add("redirect to a file");
@@ -194,14 +205,24 @@ final class RootIoGate {
         }
         var in = REDIRECT_IN.matcher(line);
 
-        while (in.find()) {
-            var target = in.group(1);
+        while (on("redirect-in") && in.find()) {
+            var target = trimTarget(in.group(1));
 
             if (!target.isEmpty() && !target.startsWith(";") && !target.startsWith("<") && !SAFE_TARGETS.contains(target)) {
                 kinds.add("input redirect from a file");
                 break;
             }
         }
+    }
+
+    /// The redirect target up to the first shell metacharacter: `/dev/null)` is `/dev/null`.
+    private static String trimTarget(String raw) {
+        var end = 0;
+
+        while (end < raw.length() && ")|;&".indexOf(raw.charAt(end)) < 0) {
+            end++;
+        }
+        return raw.substring(0, end);
     }
 
     private static void commands(String line, List<String> kinds) {
@@ -218,15 +239,15 @@ final class RootIoGate {
                 var base = cmd.contains("/") ? cmd.substring(cmd.lastIndexOf('/') + 1) : cmd;
                 var fed = p > 0 || pipeline[p].contains("<<");
 
-                if (WRITERS.contains(base)) {
+                if (on("writer-command") && WRITERS.contains(base)) {
                     kinds.add("direct write command " + base);
-                } else if (base.equals("sed") && words.stream().anyMatch(w -> w.startsWith("-i") || w.equals("--in-place"))) {
+                } else if (on("sed-i") && base.equals("sed") && words.stream().anyMatch(w -> w.startsWith("-i") || w.equals("--in-place"))) {
                     kinds.add("direct write command sed -i");
-                } else if (READERS_ALWAYS.contains(base) || (READERS_WHEN_FIRST.contains(base) && !fed)) {
+                } else if ((on("reader-always") && READERS_ALWAYS.contains(base)) || (on("reader-first") && READERS_WHEN_FIRST.contains(base) && !fed)) {
                     kinds.add("direct read command " + base);
-                } else if (HOST_READERS.contains(base)
+                } else if (on("host-reader") && (HOST_READERS.contains(base)
                            || (base.equals("passwd") && words.stream().anyMatch(w -> w.equals("-S") || w.equals("--status")))
-                           || (base.equals("systemctl") && words.contains("show"))) {
+                           || (base.equals("systemctl") && words.contains("show")))) {
                     kinds.add("host read outside host-read: " + base);
                 }
             }
@@ -362,15 +383,16 @@ final class RootIoGate {
     }
 
     private static String pythonKind(String code) {
-        if (PY_OPEN.matcher(code).find() || PY_OS_WRITE.matcher(code).find() || PY_PATH_PROBE.matcher(code).find() || PY_MODULES.matcher(code).find()) {
+        if ((on("py-open") && PY_OPEN.matcher(code).find()) || (on("py-os") && PY_OS_WRITE.matcher(code).find())
+            || (on("py-probe") && PY_PATH_PROBE.matcher(code).find()) || (on("py-modules") && PY_MODULES.matcher(code).find())) {
             return "direct file operation";
         }
-        if (PY_SUBPROCESS_TOOL.matcher(code).find() || PY_SHELL.matcher(code).find()) {
+        if ((on("py-subprocess") && PY_SUBPROCESS_TOOL.matcher(code).find()) || (on("py-shell") && PY_SHELL.matcher(code).find())) {
             return "subprocess of a writer or host reader";
         }
         var assign = PY_ROOT_IO_ASSIGN.matcher(code);
 
-        if (assign.find() && !assign.group(1).contains("__file__")) {
+        if (on("py-root-io-assign") && assign.find() && !assign.group(1).contains("__file__")) {
             return "ROOT_IO not derived from the script's own location";
         }
         return null;
