@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.agent.unit;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
@@ -133,6 +134,23 @@ public sealed interface UnitError extends Cause {
 
         public static NotSealed notSealed(String ticket) {
             return FACTORY.apply(ticket);
+        }
+    }
+
+    /// The record's file could not be written: a step of fsync-then-rename failed, so there is no `record.json` and nothing was sealed.
+    record RecordNotWritten(String path, String reason, String message) implements UnitError {
+        public RecordNotWritten(String path, String reason, String message) {
+            this.path = path;
+            this.reason = reason;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<RecordNotWritten, String, String> FACTORY = Causes.forTwoValues("Cannot write %s: %s",
+                                                                                         RecordNotWritten::new);
+
+        public static RecordNotWritten recordNotWritten(String path, String reason) {
+            return FACTORY.apply(path, reason);
         }
     }
 }
