@@ -706,6 +706,94 @@ def resolve_a_relative_link_target_continues_from_the_directory_of_the_link():
     eq(m.resolve("/z/c"), "/q/c")
 
 
+def timer_findings_a_short_cron_line_names_nobody():
+    plant_cron("0 0 * *\nonly three words\n0 0 * * * aether job\n")
+    plant_run(R(0, "", ""))
+    eq(m.timer_findings("aether"), ["timers: crontab line of aether in /etc/crontab"])
+
+
+def view_group_getent_members_are_listed_without_empty_names():
+    plant_view("grp:x:5:u1,u2,,u3")
+    eq(m.View(ACCOUNT).group("grp"), (5, ["u1", "u2", "u3"]))
+
+
+def view_group_file_lines_with_and_without_a_member_field():
+    plant_view(None, "grp:x:5\nwh:x:6:a,,b\n")
+    v = m.View(ACCOUNT)
+    eq((v.groups["grp"], v.groups["wh"]), ((5, []), (6, ["a", "b"])))
+
+
+def host_read_follows_a_link_for_a_file_and_refuses_it_for_nofollow():
+    import tempfile
+    d = tempfile.mkdtemp()
+    with open(d + "/f", "w") as f:
+        f.write("x")
+    os.symlink("f", d + "/l")
+    m.ROOT = d
+    eq(m.host_read("/l").data, b"x")
+    eq(m.host_read("/l", "nofollow").state, m.UNREADABLE)
+    eq(m.host_read("/f", "nofollow").data, b"x")
+
+
+def root_only_file_wants_a_directory_of_uid_zero_under_the_real_root():
+    import stat, tempfile
+    m.ROOT, m.RUN_DIR = "", tempfile.mkdtemp()
+    other = os.geteuid() or 1
+    m.host_read = lambda p, k="file": m.Got(m.READ, None, NS(st_mode=stat.S_IFDIR | 0o755, st_uid=other), "")
+    raises(m.Refused, m.root_only_file, "D1", ["x"])
+
+
+def closure_red_runs_nothing_as_aether():
+    m.chain_hits = lambda *a, **k: (_ for _ in ()).throw(AssertionError("chain_hits (a program as aether) called"))
+    m.closure_red(m.Edges(), {"root"}, set())
+
+
+def closure_red_names_every_edge_that_reaches_and_each_principal_that_may_run_as_aether():
+    e = m.Edges()
+    e.add("u:aether", "u:root", "p1")
+    e.add("u:bob", "u:aether", "p2", "bob may run as aether")
+    e.add("u:bob", "u:zzz", "p3")
+    eq(m.closure_red(e, {"root"}, set()), [
+        "aether: p1 (path: aether -> root)",
+        "aether: principal bob: p2 (path: bob -> aether -> root)",
+        "aether: principal bob: bob may run as aether"])
+
+
+def units_skips_an_empty_block_of_the_show_answer():
+    m.UNIT_CACHE.clear()
+    plant_run(R(0, "a.service loaded\nb.service loaded\n", ""), R(0, "Id=a.service\n\n\n\nId=b.service\n", ""))
+    eq(m.units(), [{"Id": "a.service"}, {"Id": "b.service"}])
+
+
+def sshd_lines_an_include_that_nests_too_deep_or_lists_an_unreadable_dir_is_unread():
+    m.host_read = lambda p, k="file": m.Got(m.READ, ["sshd_config"] if k == "list" else b"Include sshd_config\n", None, "")
+    raises(m.Unread, m.sshd_lines, "/etc/ssh/sshd_config", [])
+    m.host_read = lambda p, k="file": (m.Got(m.UNREADABLE, None, None, "no") if k == "list" else m.Got(m.READ, b"Include extra.conf\n", None, ""))
+    raises(m.Unread, m.sshd_lines, "/etc/ssh/sshd_config", [])
+
+
+def sshd_lines_an_include_reads_only_the_names_matching_its_pattern_and_an_absolute_one_is_not_prefixed():
+    files = {"/etc/ssh/sshd_config": b"Include extra.conf /opt/x/*.conf\n", "/etc/ssh/extra.conf": b"Port 1\n", "/etc/ssh/other.conf": b"Port 2\n",
+             "/opt/x/a.conf": b"Port 3\n", "/opt/x/b.txt": b"Port 4\n"}
+    lists = {"/etc/ssh": ["extra.conf", "other.conf"], "/opt/x": ["a.conf", "b.txt"]}
+    m.host_read = lambda p, k="file": m.Got(m.READ, lists[p], None, "") if k == "list" else m.Got(m.READ, files[p], None, "")
+    eq(m.sshd_lines("/etc/ssh/sshd_config", []), [("port", "1"), ("port", "3")])
+
+
+def sudo_rules_a_runas_list_that_is_not_closed_is_unread():
+    head = "User u may run the following commands on h:\n"
+    plant_run(R(0, head + "    (root NOPASSWD: ALL\n", ""))
+    raises(m.Unread, m.sudo_rules, "u")
+
+
+def reach_sudo_a_group_given_by_gid_is_named_by_the_table_or_by_its_name_else_by_its_token():
+    m.sudo_rules = lambda name: [(":#5", "(:#5) ALL"), (":#6", "(:#6) ALL"), (":plain", "(:plain) ALL")]
+    v = NS(users={"bob": (5, 5)}, canon=lambda n: n, principal=lambda t: t, gid_name=lambda g: "n%d" % g)
+    e = m.Edges()
+    m.reach_sudo(m.Obs(), e, v, NS(), {5: "docker"})
+    eq([d for d, _, _ in e.table["u:bob"]], ["g:docker", "g:n6", "g:plain"])
+
+
 CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_login", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron")}
 
 if sys.argv[2] == "--list":
