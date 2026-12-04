@@ -17,6 +17,7 @@ import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.entry.Unwired;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 
 import static org.pragmatica.lang.Unit.unit;
 
@@ -38,17 +39,25 @@ public sealed interface AgentMain {
     }
 
     static Result<PollLoop> assemble(Map<String, String> env) {
-        return AgentEnvironment.read(env).flatMap(config -> AgentEnvironment.stateDir(env).map(dir -> loop(config, dir)));
+        return assemble(env, HostAdapters.processRunner());
     }
 
-    private static PollLoop loop(AgentConfig config, Path dir) {
+    /// The runner is the one process boundary (`systemctl`, the terms program); a test hands a recording one and keeps every other
+    /// seam the production one.
+    static Result<PollLoop> assemble(Map<String, String> env, CommandRunner runner) {
+        return AgentEnvironment.read(env).flatMap(config -> AgentEnvironment.stateDir(env).map(dir -> loop(config,
+                                                                                                           dir,
+                                                                                                           runner)));
+    }
+
+    private static PollLoop loop(AgentConfig config, Path dir, CommandRunner runner) {
         var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
         var host = Path.of("/");
         var files = HostAdapters.rootedFiles(host);
         var tickets = BookStores.jsonStore(DiskTickets.diskTickets(HostDirectories.rootedDirectories(host),
                                                                    files,
                                                                    dir.resolve("tickets").toString()));
-        var terms = TermsProgram.termsProgram(HostAdapters.processRunner(), files, dir.toString());
+        var terms = TermsProgram.termsProgram(runner, files, dir.toString());
         var disk = HostAdapters.fileStoreDisk();
         var refusals = Refusals.refusals();
 
