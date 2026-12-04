@@ -1,0 +1,74 @@
+package org.pragmatica.temper.v2.agent.unit;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.protocol.check.Components;
+
+
+/// Why the unit layer refuses to start a unit or to read what a unit left. Each names the one value that was wrong, never a
+/// default that would let the unit start or the exit be made up.
+public sealed interface UnitError extends Cause {
+    /// A budget of zero or less: `MemoryMax` would not be the job's `b`.
+    record NoBudget(String budget, String message) implements UnitError {
+        public NoBudget(String budget, String message) {
+            this.budget = budget;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NoBudget, String> FACTORY = Causes.forOneValue("A unit needs a budget above zero, not %s",
+                                                                        NoBudget::new);
+
+        public static NoBudget noBudget(long budget) {
+            return FACTORY.apply(Long.toString(budget));
+        }
+    }
+
+    /// A spec with no run deadline: the unit would start unbounded (C-S11-DEADLINE).
+    record NoRunDeadline(String ticket, String message) implements UnitError {
+        public NoRunDeadline(String ticket, String message) {
+            this.ticket = ticket;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NoRunDeadline, String> FACTORY = Causes.forOneValue("Ticket %s has no run deadline, so its unit would start unbounded",
+                                                                             NoRunDeadline::new);
+
+        public static NoRunDeadline noRunDeadline(String ticket) {
+            return FACTORY.apply(ticket);
+        }
+    }
+
+    /// A uid that is not digits: `DOCKER_HOST` would name no rootless socket.
+    record NotAUid(String uid, String message) implements UnitError {
+        public NotAUid(String uid, String message) {
+            this.uid = uid;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NotAUid, String> FACTORY = Causes.forOneValue("Not a numeric uid: %s", NotAUid::new);
+
+        public static NotAUid notAUid(String uid) {
+            return FACTORY.apply(uid);
+        }
+    }
+
+    /// A job script that is not an absolute path.
+    record NotAJobScript(String path, String message) implements UnitError {
+        public NotAJobScript(String path, String message) {
+            this.path = path;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NotAJobScript, String> FACTORY = Causes.forOneValue("Not an absolute job script path: %s",
+                                                                             NotAJobScript::new);
+
+        public static NotAJobScript notAJobScript(String path) {
+            return FACTORY.apply(path);
+        }
+    }
+}

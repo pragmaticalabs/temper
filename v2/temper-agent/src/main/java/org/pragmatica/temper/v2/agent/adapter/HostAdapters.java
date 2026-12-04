@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Duration;
 import java.util.List;
 
 import org.pragmatica.lang.Cause;
@@ -54,6 +55,11 @@ public sealed interface HostAdapters {
     /// the caller that needs one (every `systemctl` and `docker` call does) wraps it.
     static CommandRunner processRunner() {
         return HostAdapters::run;
+    }
+
+    /// RED-FIRST SKELETON: answers an empty success whatever the command and the deadline.
+    static CommandRunner boundedRunner(Duration limit) {
+        return argv -> success(CommandOutput.commandOutput(0, ""));
     }
 
     private static Result<Option<String>> find(Path root, String path) {
