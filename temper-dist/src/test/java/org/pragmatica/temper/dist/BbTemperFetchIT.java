@@ -228,6 +228,19 @@ class BbTemperFetchIT {
         assertThat(report.out()).contains("counts below are unavailable, not zero").doesNotContain("testcases");
     }
 
+    /// The real full run (c-full, 17ee0825f) was REFUSED by the completeness check: temper-worker's docker IT copies a nested job workspace under
+    /// `<module>/target/docker-it/evidence-*/` whose own `target/surefire-reports/TEST-*.xml` are fresh. They are the evidence of a build run INSIDE a
+    /// test, not this build's reports, so they are neither fetched nor a miss. Mutation: the docker-it prune dropped -> exit 72 naming it, red.
+    @Test
+    void aNestedJobsEvidenceUnderDockerIt_isNeitherAMiss_norFetched() throws Exception {
+        xml("m/target/surefire-reports", "TEST-a.xml", FRESH, 1);
+        xml("m/target/docker-it/evidence-1/home/.temper/jobs/7/units/main/reports/core/target/surefire-reports", "TEST-n.xml", FRESH, 1);
+        var run = fetch();
+
+        assertThat(run.rc()).as(run.err()).isZero();
+        assertThat(fetched()).containsExactly(".bb/build.log", "m/target/surefire-reports/TEST-a.xml");
+    }
+
     /// #189 F1: a host listing that cannot be read refuses the fetch; an unreadable directory is never a smaller (passing) listing. The input:
     /// a report directory the fetching user cannot enter. Mutation: find's errors discarded again (`2> /dev/null`) -> exit 0 with the
     /// readable files only, red.
