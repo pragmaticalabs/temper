@@ -10,7 +10,7 @@ subprocess and never imports it.
   mkdir [--mode OCT] [-p] PATH                a directory, its mode exact whatever the umask
   install-from-commit --src DIR --commit SHA --dest PATH [--subdir P]
                                               the tree of one commit, from git objects, never the working tree
-  host-read [--absent N,M] -- /abs/cmd ARGS   a host command's answer: rc 0 READ, its documented absent code ABSENT, else UNREADABLE
+  host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
 
 Exit: 0 ok/READ  2 usage  10 ABSENT  11 UNREADABLE  12 REFUSE (nothing written)  13 FAIL. stderr starts with the state word.
 
@@ -24,17 +24,25 @@ TEST SEAM (--seam-anchor DIR --seam-uid N [--seam-swap NAME=TARGET]), for tests 
 opened. Refused with the real root `/`, and when the effective uid is 0. It bypasses: the chain `/` -> DIR, the uid-0 requirement,
 the check of /usr/bin/git. Nothing else.
 """
+import sys
+
+# FIRST, before any other import: root-io refuses unless it runs isolated (-I) and without site (-S); a stdlib module of the caller's
+# PYTHONPATH, cwd or user site would otherwise run as root. `sys` is built in, so this check imports nothing that could be planted.
+if not (sys.flags.isolated and sys.flags.no_site):
+    sys.stderr.write("REFUSE: root-io must run as python3 -I -S (isolated, no site)\n")
+    sys.exit(12)
+
 import errno
 import os
 import re
 import stat
-import sys
 
 OK, USAGE, ABSENT, UNREADABLE, REFUSE, FAIL = 0, 2, 10, 11, 12, 13
 GIT = "/usr/bin/git"
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
-# host commands with a documented absent code ({} = the command has none): one mapping per tool, the caller cannot widen it
-ABSENT_CODES = {"getent": {2}, "dpkg-query": {1}, "systemctl": set(), "passwd": set()}
+# THE one table of absent exit codes: tool -> {subcommand -> codes}, None = any subcommand. A command not listed has none (every
+# non-zero exit is UNREADABLE). No call site names a code: `host-read` has no --absent option.
+ABSENT_CODES = {"getent": {None: {2}}, "dpkg-query": {None: {1}}, "systemctl": {"is-active": {3}}}
 
 
 class Done(Exception):
@@ -597,26 +605,14 @@ def commit_entries(src, sha, subdir):
 
 
 def cmd_host_read(c, args):
-    absent, i = None, 0
-    if args and args[0] == "--absent":
-        if len(args) < 2:
-            usage("--absent wants N[,M]")
-        try:
-            absent = {int(x) for x in args[1].split(",")}
-        except ValueError:
-            usage("--absent wants integers")
-        i = 2
-    if i >= len(args) or args[i] != "--" or i + 1 >= len(args):
-        usage("host-read [--absent N,M] -- /abs/cmd ARGS")
-    cmd = args[i + 1:]
+    if len(args) < 2 or args[0] != "--":
+        usage("host-read -- /abs/cmd ARGS")
+    cmd = args[1:]
     if not cmd[0].startswith("/"):
         usage("host-read wants the command by absolute path, not %r" % cmd[0])
     base = cmd[0].rsplit("/", 1)[-1]
-    if base in ABSENT_CODES:
-        if absent is not None:
-            usage("%s has one documented absent code mapping; --absent is for tools without one" % base)
-        absent = ABSENT_CODES[base]
-    absent = absent or set()
+    codes = ABSENT_CODES.get(base, {})
+    absent = codes.get(cmd[1] if len(cmd) > 1 else None, codes.get(None, set()))
     try:
         chain_check(c.chain, cmd[0], "tool")
     except Done as d:
