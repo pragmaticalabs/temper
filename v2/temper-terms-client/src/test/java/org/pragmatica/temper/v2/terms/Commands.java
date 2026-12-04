@@ -6,11 +6,13 @@ import java.util.List;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 
-/// The command set of r3 §1, one row per command: the client method, the arguments it must pass, the typed value 7 maps to.
+/// The command set of r3 §1 as extended by C-WP9-TERMS (`get disk_floor`, `sha256`), one row per command: the client method, the arguments it must pass, the typed value 7 maps to.
 /// A copy of the spec, kept apart from the client so a renamed term or a wrong type cannot agree with itself.
 record Commands(String method, String arguments, Object seven) {
     static final Bytes BYTES = new Bytes(7);
     static final Count COUNT = new Count(7);
+    /// What `sha256` prints in these tests: 64 lowercase hex characters (the client cannot tell a digest from any other 64).
+    static final String HEX = "7".repeat(64);
 
     static List<Commands> all() {
         return List.of(row("memtotal", "get memtotal", BYTES),
@@ -27,6 +29,7 @@ record Commands(String method, String arguments, Object seven) {
                        row("watermark", "get watermark", BYTES),
                        row("minFreeKbytes", "get min_free_kbytes", COUNT),
                        row("watermarkScaleFactor", "get watermark_scale_factor", COUNT),
+                       row("diskFloor", "get disk_floor", BYTES),
                        row("deriveQ", "derive q", BYTES),
                        row("deriveBmax", "derive bmax", BYTES),
                        row("deriveHNominal", "derive h_nominal", BYTES),
@@ -40,7 +43,8 @@ record Commands(String method, String arguments, Object seven) {
                        row("liveFree", "live free", BYTES),
                        row("liveKreclaimable", "live kreclaimable", BYTES),
                        row("check", "check", Unit.unit()),
-                       row("schema", "schema", COUNT));
+                       row("schema", "schema", COUNT),
+                       row("termsSha256", "sha256", new Sha256(HEX)));
     }
 
     private static Commands row(String method, String arguments, Object seven) {
@@ -52,9 +56,14 @@ record Commands(String method, String arguments, Object seven) {
         return method.equals("check");
     }
 
-    /// The text this command prints for the number 7.
+    /// `sha256` prints 64 hex characters, every other command but `check` one integer.
+    boolean printsInteger() {
+        return !printsNothing() && !method.equals("termsSha256");
+    }
+
+    /// The text this command prints for the number 7 (for `sha256`, for the digest `HEX`).
     String printedSeven() {
-        return printsNothing() ? "" : "7\n";
+        return printsNothing() ? "" : printsInteger() ? "7\n" : HEX + "\n";
     }
 
     Result<?> call(TermsClient client) {

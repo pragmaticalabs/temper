@@ -59,6 +59,7 @@ final class TermsGate {
                                                      TERMS_PACKAGE + ".Count",
                                                      TERMS_PACKAGE + ".Ppm",
                                                      TERMS_PACKAGE + ".Runner",
+                                                     TERMS_PACKAGE + ".Sha256",
                                                      TERMS_PACKAGE + ".TermsClient",
                                                      TERMS_PACKAGE + ".TermsError");
 

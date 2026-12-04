@@ -11,7 +11,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// The invariant (r4 §0 claims 1 and 4): exit 0 means stdout is exactly one integer (empty for `check`). Runs the real
-/// program for EVERY command of r3 §1, on a controller host and on a non-controller host.
+/// program for EVERY integer command of r3 §1 as extended by C-WP9-TERMS, on a controller host and on a non-controller host.
 class OneIntegerContractTest {
     static Stream<String> everyCommand() {
         return Commands.allStream();
@@ -22,8 +22,8 @@ class OneIntegerContractTest {
     }
 
     @Test
-    void commandSet_isTheR3Set() {
-        assertThat(Commands.all()).hasSize(14 + 9 + 3 + 1 + 1).doesNotHaveDuplicates();
+    void commandSet_isTheR3SetPlusDiskFloor() {
+        assertThat(Commands.all()).hasSize(15 + 9 + 3 + 1 + 1).doesNotHaveDuplicates();
         assertThat(Commands.deriveCommands()).hasSize(9);
     }
 

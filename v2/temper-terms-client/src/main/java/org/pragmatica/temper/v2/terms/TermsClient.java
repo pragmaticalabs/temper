@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.lang.utils.Causes;
 
 
 /// The only Java code that runs `temper-terms` (r4 §0 claim 2; the call gate `TermsAccessArchTest` enforces it). Each method
@@ -98,6 +99,16 @@ public final class TermsClient {
     /// The host's own `vm.watermark_scale_factor` (E3).
     public Result<Count> watermarkScaleFactor() {
         return count("get", "watermark_scale_factor");
+    }
+
+    /// STUB (red-first commit).
+    public Result<Bytes> diskFloor() {
+        return Causes.cause("diskFloor not implemented").result();
+    }
+
+    /// STUB (red-first commit).
+    public Result<Sha256> termsSha256() {
+        return Causes.cause("termsSha256 not implemented").result();
     }
 
     // ---- derive: every derive reads live and refuses 82 `memtotal-drop` when live total < file memtotal (r2 §1.2)
