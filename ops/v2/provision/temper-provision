@@ -9,7 +9,8 @@ the host untouched.
   temper-provision --src DIR --q0 SIZE --digest SHA256 --login-key FILE [--live TIP] [--root DIR --tools DIR]
 
   --src        a git checkout of temper holding ops/v2/gate/ (gate, lib/*, rows/host-gates.rows, rows/hosts.map)
-  --q0         temper.slice MemoryMax: bytes or K/M/G/T suffix. An argument, never computed from MemTotal (C-S0-CODE (3))
+  --q0         the owner's temper.slice MemoryMax: bytes or K/M/G/T suffix, validated here. An argument, never computed from the host
+               (C-S0-CODE (3)). temper.slice itself is written by seed-host only, never by this script
   --digest     the pinned fixture image digest, 64 hex: substituted for <D> in the rows
   --login-key  one OpenSSH public key line: the temper session's login key
   --root, --tools   a fake root and a directory of fake tools (tests only; refused with the real root "/")
@@ -424,22 +425,21 @@ def act_ledger(ctx, s):
 
 
 def slice_targets(ctx):
+    # temper.slice has ONE writer, seed-host (bigbang-plan section 2 S5: Q/S, MemoryMax, Delegate=yes); this step writes the drop-in only
     drop = "[Slice]\nMemoryMax=infinity\n".encode()
-    unit = ("[Unit]\nDescription=temper party\n\n[Slice]\nMemoryMax=%s\n" % ctx.args.q0).encode()
-    return [(ctx.p("/etc/systemd/system/user-%s.slice.d/90-temper.conf" % ctx.uid_t), drop),
-            (ctx.p("/etc/systemd/system/temper.slice"), unit)]
+    return [(ctx.p("/etc/systemd/system/user-%s.slice.d/90-temper.conf" % ctx.uid_t), drop)]
 
 
 def plan_slices(ctx, s):
     if ctx.uid_t is None:
-        return "DO", "user-<T>.slice drop-in MemoryMax=infinity; temper.slice MemoryMax=" + ctx.args.q0, "rm the two files; systemctl daemon-reload"
+        return "DO", "user-<T>.slice drop-in MemoryMax=infinity", "rm the drop-in; systemctl daemon-reload"
     sts = [file_state(p, d, 0o644) for p, d in slice_targets(ctx)]
     for st, d in sts:
         if st == "REFUSE":
             return st, d, ""
     if all(st == "SKIP" for st, _ in sts):
         return "SKIP", "slices", ""
-    return "DO", "user-%s.slice drop-in MemoryMax=infinity; temper.slice MemoryMax=%s" % (ctx.uid_t, ctx.args.q0), "rm the two files; systemctl daemon-reload"
+    return "DO", "user-%s.slice drop-in MemoryMax=infinity" % ctx.uid_t, "rm the drop-in; systemctl daemon-reload"
 
 
 def act_slices(ctx, s):
