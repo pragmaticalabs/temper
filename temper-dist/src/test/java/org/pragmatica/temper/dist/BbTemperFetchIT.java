@@ -250,11 +250,11 @@ class BbTemperFetchIT {
         xml("m/target/surefire-reports", "TEST-a.xml", FRESH, 1);
         xml("m/target/docker-it/evidence-1/target/surefire-reports", "TEST-e.xml", FRESH, 1);
         xml("outer/inner/target/docker-it/evidence-2/target/surefire-reports", "TEST-n.xml", FRESH, 1);
-        xml("docker-it/target/failsafe-reports-x/deeper", "TEST-d.xml", FRESH, 1);
+        xml("docker-it/other/target/surefire-reports", "TEST-d.xml", FRESH, 1);
         var run = fetch();
 
         assertThat(run.rc()).as(run.out()).isEqualTo(72);
-        assertThat(run.err()).contains("./outer/inner/target/docker-it/evidence-2/target/surefire-reports", "./docker-it/target/failsafe-reports-x/deeper")
+        assertThat(run.err()).contains("./outer/inner/target/docker-it/evidence-2/target/surefire-reports", "./docker-it/other/target/surefire-reports")
                              .doesNotContain("evidence-1");
         assertThat(fetched()).isEmpty();
     }
