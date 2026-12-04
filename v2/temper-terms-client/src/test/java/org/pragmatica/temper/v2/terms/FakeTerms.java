@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 /// A fake `temper-terms` executable that follows the CLI contract's observable shape: it records its arguments, prints what
 /// the test says and exits as the test says (or kills itself with SIGKILL). The script is written ONCE per JVM and only
@@ -14,6 +15,12 @@ final class FakeTerms {
                                          #!/bin/sh
                                          d=${0%/*}
                                          printf '%s\\n' "$*" > "$d/args"
+                                         if [ -f "$d/hang" ]; then
+                                           echo $$ > "$d/pid"
+                                           sleep 300 &
+                                           echo $! > "$d/childpid"
+                                           wait
+                                         fi
                                          cat "$d/out"
                                          if [ -f "$d/kill" ]; then kill -9 $$; fi
                                          exit "$(cat "$d/exit")"
@@ -58,6 +65,19 @@ final class FakeTerms {
         write("out", output);
         write("exit", Integer.toString(exitCode));
         remove("kill");
+        remove("hang");
+    }
+
+    /// The next run never exits on its own: it records its pid and its `sleep` child's pid, then waits on the child (300 s,
+    /// so a run that is not killed ends by itself and cannot stay behind for good).
+    void hangs() {
+        behaves(0, "");
+        write("hang", "");
+    }
+
+    /// The pids the last hanging run recorded: the program, then its child.
+    List<Long> hangingPids() {
+        return List.of(Long.parseLong(read("pid").strip()), Long.parseLong(read("childpid").strip()));
     }
 
     /// The next run prints nothing and is killed by SIGKILL (a signal, not an exit code).

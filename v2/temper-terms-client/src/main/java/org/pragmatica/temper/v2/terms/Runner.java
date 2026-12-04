@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.terms;
 import java.lang.ProcessBuilder.Redirect;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -17,6 +18,11 @@ import org.pragmatica.lang.utils.Causes;
 @FunctionalInterface
 interface Runner {
     Result<Completed> run(Path program, List<String> arguments);
+
+    /// The process seam with an injectable bound. [RED stub: the bound is not applied yet.]
+    static Runner bounded(Duration bound) {
+        return Runner::process;
+    }
 
     /// Starts the program, reads its whole standard output, and waits for its exit. Standard error is discarded: the exit
     /// code names the refusal (82, 83), and an unread pipe could block the program.

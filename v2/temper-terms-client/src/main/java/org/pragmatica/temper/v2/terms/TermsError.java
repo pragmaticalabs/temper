@@ -32,6 +32,16 @@ public sealed interface TermsError extends Cause {
         }
     }
 
+    /// The program was still running when the call's bound ran out, so it was killed. [RED stub: nothing produces it yet.]
+    record TimedOut(String command, long boundMillis, String message) implements TermsError {
+        static final Fn2<TimedOut, String, Long> FACTORY = Causes.forTwoValues("temper-terms %s did not finish within %s ms",
+                                                                               TimedOut::new);
+
+        static TimedOut timedOut(String command, long boundMillis) {
+            return FACTORY.apply(command, boundMillis);
+        }
+    }
+
     /// Exit 0 with output that is not `^[0-9]+\n$`: two numbers, a suffix, a sign, an empty output, no final newline. The
     /// output is carried as an excerpt, newlines escaped.
     record BadOutput(String command, String output, String message) implements TermsError {
