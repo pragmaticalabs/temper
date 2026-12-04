@@ -430,6 +430,11 @@ class RowsLintTest {
     }
 
     @Test
+    void aRowWithOnlyAnId_isRedNotAThrow() {
+        assertThat(RowsLint.rows(ROWS + "\nid: lonely\n")).contains("lonely: missing kind", "lonely: missing sys", "lonely: missing act");
+    }
+
+    @Test
     void aDroppedIdInSurvivingProse_isRed() {
         assertThat(RowsLint.rows(mutate(ROWS, "those are the first act's (C-E1)", "those are the first act's (C-E1), and `unseed` leaves them"))).anyMatch(e -> e.contains("dropped id unseed"));
     }

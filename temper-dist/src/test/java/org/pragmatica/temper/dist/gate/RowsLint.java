@@ -208,7 +208,7 @@ final class RowsLint {
 
         hostsOf(id, k.get("hosts"), errs);
         kind(id, k, row.acts(), errs);
-        if (!SYS.contains(k.get("sys"))) {
+        if (k.get("sys") == null || !SYS.contains(k.get("sys"))) {
             errs.add(id + ": sys '" + k.get("sys") + "'");
         }
 
@@ -247,7 +247,7 @@ final class RowsLint {
         var kind = k.get("kind");
         var pre = k.getOrDefault("pre", "");
 
-        if (!KINDS.contains(kind)) {
+        if (kind == null || !KINDS.contains(kind)) {
             errs.add(id + ": kind '" + kind + "'");
         }
 
