@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -123,11 +124,47 @@ class GateInputsTest {
         assertThat(result.err()).contains(input + " is a symlink");
     }
 
-    @Test
-    void anInputThatIsNotARegularFile_is86() throws Exception {
-        Files.delete(dir.resolve("etc/temper/standing"));
-        Files.createDirectory(dir.resolve("etc/temper/standing"));
-        assertThat(host.run("--check", "reboot").rc()).isEqualTo(86);
+    @ParameterizedTest
+    @CsvSource({"host-gates.rows,directory", "standing,directory", "hosts.map,directory", "ledger,directory",
+                "host-gates.rows,fifo", "standing,fifo", "hosts.map,fifo", "ledger,fifo"})
+    void anInputThatIsNotARegularFile_is86(String input, String kind) throws Exception {
+        var file = dir.resolve("etc/temper/" + input);
+
+        Files.delete(file);
+        if (kind.equals("directory")) {
+            Files.createDirectory(file);
+            // the host's umask may be 002: a group-writable directory would be refused 86 for the wrong reason
+            Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwxr-xr-x"));
+        } else {
+            new ProcessBuilder("mkfifo", "-m", "644", file.toString()).inheritIO().start().waitFor();
+        }
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).as("%s as a %s: the gate neither blocks on it nor reads it", input, kind).isEqualTo(86);
+        assertThat(result.err()).contains(input + " is not a regular file");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"host-gates.rows", "standing", "hosts.map", "ledger"})
+    void anAbsentInput_is83_andSaysAbsent(String input) throws Exception {
+        Files.delete(dir.resolve("etc/temper/" + input));
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains(input + " absent");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"host-gates.rows", "standing", "hosts.map", "ledger"})
+    void anUnreadableInput_is83_andSaysUnreadable(String input) throws Exception {
+        var file = dir.resolve("etc/temper/" + input);
+
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("---------"));
+        assumeFalse(Files.isReadable(file), "running as root: mode 000 is still readable");
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains(input + " unreadable");
     }
 
     @Test

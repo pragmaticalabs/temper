@@ -1,0 +1,203 @@
+package org.pragmatica.temper.dist.gate;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.regex.Pattern;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+
+
+/// The one-reader rule (CTO, 2026-12-04; found three times: S0A, lockout, G4): every host read in `temper-gate` goes through
+/// one function returning read or absent, and refusing (83) when unreadable. Two halves: a text gate over the script that
+/// fails on any host-read call or `OSError` handler outside the reader's marked region, and one behaviour test per read
+/// site for "absent" and for "unreadable" (before, several merged the two into one outcome).
+class GateReaderTest {
+    static final Pattern FORBIDDEN = Pattern.compile("os\\.path\\.(exists|isdir|isfile|islink|lexists)\\b"
+                                                     + "|(?<![\\w.])open\\("
+                                                     + "|\\b(listdir|scandir)\\("
+                                                     + "|\\bos\\.(open|fdopen|stat|lstat|fstat|walk|readlink|access)\\("
+                                                     + "|\\.(read_text|read_bytes|is_file|is_dir|exists)\\("
+                                                     + "|\\bsubprocess\\.(run|Popen|call|check_output|check_call)\\("
+                                                     + "|\\bexcept\\b[^\\n]*\\b(OSError|IOError|EnvironmentError|"
+                                                     + "FileNotFoundError|PermissionError|IsADirectoryError|"
+                                                     + "NotADirectoryError|ProcessLookupError)\\b"
+                                                     + "|\\bexcept\\s*:|\\bexcept\\s+\\(?(Base)?Exception\\b");
+
+    @TempDir
+    Path dir;
+
+    GateFixture host;
+
+    @BeforeEach
+    void quietHost() throws Exception {
+        host = new GateFixture(dir).process(1, 0, 0, "/init.scope", "systemd", 5000);
+    }
+
+    /// Every line of `script` outside the reader's `READER-BEGIN` .. `READER-END` region that matches [#FORBIDDEN].
+    static List<String> offenders(String script) {
+        var found = new ArrayList<String>();
+        var inside = false;
+        var lines = script.split("\n", -1);
+
+        for (var i = 0; i < lines.length; i++) {
+            if (lines[i].contains("READER-BEGIN")) inside = true;
+            if (!inside && FORBIDDEN.matcher(lines[i]).find()) found.add("line " + (i + 1) + ": " + lines[i].strip());
+            if (lines[i].contains("READER-END")) inside = false;
+        }
+
+        return found;
+    }
+
+    @Test
+    void noHostReadOrOSErrorHandlerSitsOutsideTheReader() throws Exception {
+        assertThat(offenders(Files.readString(GateFixture.GATE))).as("host reads outside the one reader").isEmpty();
+    }
+
+    @Test
+    void theReaderRegionIsOneMarkedBlockHoldingHostRead() throws Exception {
+        var script = Files.readString(GateFixture.GATE);
+        var begin = script.indexOf("READER-BEGIN");
+        var end = script.indexOf("READER-END");
+
+        assertThat(script.indexOf("READER-BEGIN", begin + 1)).as("one begin marker").isEqualTo(-1);
+        assertThat(script.indexOf("READER-END", end + 1)).as("one end marker").isEqualTo(-1);
+        assertThat(begin).isPositive();
+        assertThat(end).isGreaterThan(begin);
+        assertThat(script.substring(begin, end)).contains("def host_read(");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"os.path.exists('/x')", "os.path.isdir('/x')", "os.path.isfile('/x')", "os.path.islink('/x')",
+                            "os.path.lexists('/x')", "open('/x')", "os.listdir('/x')", "os.scandir('/x')", "os.open('/x', 0)",
+                            "os.walk('/x')", "os.stat('/x')", "pathlib.Path('/x').read_text()", "subprocess.run(['x'])"})
+    void aHostReadAddedElsewhere_failsTheTextGate(String call) throws Exception {
+        var script = Files.readString(GateFixture.GATE) + "\n\ndef sneaky():\n    return " + call + "\n";
+
+        assertThat(offenders(script)).as(call).anyMatch(l -> l.endsWith("return " + call));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"except OSError:", "except OSError as e:", "except (OSError, ValueError) as e:",
+                            "except FileNotFoundError:", "except (ProcessLookupError, ValueError):", "except Exception:",
+                            "except:"})
+    void anOSErrorHandlerAddedElsewhere_failsTheTextGate(String handler) throws Exception {
+        var script = Files.readString(GateFixture.GATE) + "\n\ndef sneaky():\n    try:\n        pass\n    " + handler + "\n        pass\n";
+
+        assertThat(offenders(script)).as(handler).anyMatch(l -> l.endsWith(handler));
+    }
+
+    @Test
+    void aHostReadInsideTheReader_isNotFlagged() throws Exception {
+        var script = Files.readString(GateFixture.GATE).replaceFirst("(?m)^.*READER-BEGIN.*$", "$0\n    os.path.exists('/x')");
+
+        assertThat(offenders(script)).isEmpty();
+    }
+
+    // ---- the cgroup tree
+
+    @Test
+    void anAbsentCgroupTree_is83() throws Exception {
+        host.installed();
+        deleteTree(dir.resolve("sys/fs/cgroup"));
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("cgroup tree absent");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "/system.slice"})
+    void anUnreadableCgroupDirectory_is83(String cgroup) throws Exception {
+        host.cgroup("/system.slice").installed();
+        var directory = dir.resolve("sys/fs/cgroup" + cgroup);
+
+        Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("-wx------"));
+        assumeFalse(Files.isReadable(directory), "running as root: a directory without r is still listable");
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("cgroup tree unreadable");
+        Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
+    // ---- /proc
+
+    @Test
+    void aProcessThatVanishedBetweenTheTwoReads_isSkipped_notRefused() throws Exception {
+        host.process(920, 1000, 1, "/system.slice/cron.service", "gone", 5000).installed();
+        Files.delete(dir.resolve("proc/920/status"));
+        Files.delete(dir.resolve("proc/920/stat"));
+        Files.delete(dir.resolve("proc/920"));
+
+        assertThat(host.run("--check", "reboot").rc()).as("a process that exits mid-walk is not residue").isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"status", "stat"})
+    void anUnreadableProcFile_is83(String name) throws Exception {
+        host.process(921, 1000, 1, "/system.slice/cron.service", "cron", 5000).installed();
+        var file = dir.resolve("proc/921/" + name);
+
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("---------"));
+        assumeFalse(Files.isReadable(file), "running as root: mode 000 is still readable");
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("proc/921/" + name + " unreadable");
+    }
+
+    // ---- /etc/login.defs
+
+    @Test
+    void anAbsentLoginDefs_defaultsUidMinTo1000() throws Exception {
+        host.process(922, 1000, 1, "/system.slice/cron.service", "c", 5000).installed();
+        Files.delete(dir.resolve("etc/login.defs"));
+
+        assertThat(host.run("--check", "reboot").rc()).as("uid 1000 is a login uid by the default").isEqualTo(82);
+    }
+
+    @Test
+    void anUnreadableLoginDefs_is83_neverTheDefault() throws Exception {
+        var file = dir.resolve("etc/login.defs");
+
+        host.installed();
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("---------"));
+        assumeFalse(Files.isReadable(file), "running as root: mode 000 is still readable");
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("login.defs unreadable");
+    }
+
+    // ---- systemctl (the one command read)
+
+    @Test
+    void anAbsentSystemctl_is83_andSaysAbsent() throws Exception {
+        host.unit(1002, "keeper.service", "/home/t/keeper.service")
+            .process(903, 1002, 1, GateCheckTest.PERSISTENT, "keeper", 5000)
+            .standing("unit 1002 keeper.service /home/t/keeper.service keep-killable\n")
+            .installed();
+        Files.delete(dir.resolve("systemctl"));
+        var result = host.run("--check", "C7");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("systemctl absent");
+    }
+
+    private static void deleteTree(Path root) throws Exception {
+        try (var tree = Files.walk(root)) {
+            tree.sorted(Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+        }
+    }
+}
