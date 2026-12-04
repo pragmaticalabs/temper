@@ -26,7 +26,7 @@ import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.*;
 /// cancel seals the row `CANCELLED` in the same call, without the agent; the row an accept would CAS against is then `SEALED`,
 /// so the accept matches nothing and no unit ever starts. A repeat is refused, a running ticket is only flagged, an offer
 /// older than `K` is cancelled from `WAITING`, a key without the submit role changes nothing, and (C-S3-CANCEL) a cancel naming
-/// another lane than the ticket's is refused `409` with the state unchanged (the lane is asserted, not proven).
+/// another lane than the ticket's is refused `409` with the state unchanged (the lane compare binds every non-admin cancel, C-S3-CANCEL as amended).
 class CancelWhileOfferedNeverRunsHttpTest {
     private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.SECONDS);
 

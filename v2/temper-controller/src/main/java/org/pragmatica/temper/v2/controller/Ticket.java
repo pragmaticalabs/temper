@@ -85,8 +85,9 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     }
 
     /// C-S3-CANCEL, the lane's cancel: accepted only when the request's lane equals the lane recorded at submit, else
-    /// [LaneMismatch] and the row is unchanged. The lane is asserted by the caller, not proven: this guards a lane against
-    /// cancelling another lane's ticket by mistake, it is not authentication. `ticketLane` is the lane column of the row
+    /// [LaneMismatch] and the row is unchanged. It binds every non-admin cancel (as amended: the admin cancel bypasses it, and the
+    /// admin key authenticates that bypass). The lane is named by the submit-role caller: the compare guards a lane against
+    /// cancelling another lane's ticket, the submit key authenticates the caller. `ticketLane` is the lane column of the row
     /// (the core's `Submission` does not carry it).
     public Result<Ticket> cancelledBy(String ticketLane, String requestLane, UtcInstant at) {
         return ticketLane.equals(requestLane)

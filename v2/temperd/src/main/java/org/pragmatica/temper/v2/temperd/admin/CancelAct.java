@@ -19,7 +19,8 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 /// lazy lapse the Tickets slice's cancel applies (an offer older than `K` or a queue deadline past is read as the lapse it is: the
 /// cancel never acts on a lease that has already ended), the state written, and the one `admin_acts` row. A sealed ticket is the
 /// core's `TicketAlreadySealed` (`409`); nothing is written then, row included. Who may cancel is the route's check: role `admin`;
-/// this admin path bypasses the lane compare of C-S3-CANCEL by that role (the lane's own cancel is `Ticket#cancelledBy`).
+/// this admin path bypasses the lane compare of C-S3-CANCEL (as amended: the admin key authenticates the bypass; the lane compare
+/// binds every non-admin cancel, `Ticket#cancelledBy`).
 /// The controller's start for the lapse is `ControllerClock`'s, the one source the Tickets slice, the poll and the fleet reads share.
 sealed interface CancelAct {
     String LOCKED = TicketRows.SELECT_ROWS + " WHERE t.id = ? FOR UPDATE";
