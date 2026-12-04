@@ -86,17 +86,22 @@ sealed interface RecordTransaction {
         return Wire.MAPPER.writeAsString(upload.record()).flatMap(json -> parsed(request, upload, json));
     }
 
+    /// The archive bounds are checked first and alone: `Result.all` would wrap their refusal in a composite cause, which the
+    /// reply mapping would read as a `400` instead of the `413` (C-S3-ARCHIVE).
     private static Result<Parsed> parsed(RecordRequest request, UploadBody upload, String json) {
+        return archive(request, upload).flatMap(archive -> parsed(request, upload, json, archive));
+    }
+
+    private static Result<Parsed> parsed(RecordRequest request, UploadBody upload, String json, Archive archive) {
         return Result.all(HostName.hostName(request.host()),
                           TicketId.ticketId(request.id()),
-                          Sha256.hex(json.getBytes(StandardCharsets.UTF_8)),
-                          archive(request, upload))
-                     .map((host, id, hash, archive) -> Parsed.parsed(host,
-                                                                     id,
-                                                                     upload.record(),
-                                                                     hash,
-                                                                     json,
-                                                                     archive))
+                          Sha256.hex(json.getBytes(StandardCharsets.UTF_8)))
+                     .map((host, id, hash) -> Parsed.parsed(host,
+                                                            id,
+                                                            upload.record(),
+                                                            hash,
+                                                            json,
+                                                            archive))
                      .flatMap(Parsed::agreed);
     }
 
