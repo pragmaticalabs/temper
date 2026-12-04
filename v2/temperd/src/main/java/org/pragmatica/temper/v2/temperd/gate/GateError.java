@@ -2,7 +2,9 @@ package org.pragmatica.temper.v2.temperd.gate;
 
 import org.pragmatica.http.HttpError;
 import org.pragmatica.http.HttpStatus;
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn2;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.utils.Causes;
 
 
@@ -29,10 +31,10 @@ public sealed interface GateError extends HttpError {
             return new Answered(status, json);
         }
 
-        /// The default client text is the status line; this answer's body is the stored row, so it is widened on purpose.
+        /// The problem detail of an error is its origin's client text, so the stored row travels as the origin of this answer.
         @Override
-        public String clientMessage() {
-            return message;
+        public Option<Cause> source() {
+            return Option.some(Causes.cause(message));
         }
     }
 }
