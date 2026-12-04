@@ -1,7 +1,9 @@
 package org.pragmatica.temper.v2.temperd.agents;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -11,6 +13,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// poll under the hosts lock, so exactly one poll turns the row `RUNNING` and the other is told `revoked`.
 class ConcurrentPollsOneOfferTest extends AgentsTestBase {
     private static final int OFFERS = 8;
+    private static final int POLLS = 6;
+    private static final int ROUNDS = 3;
 
     @Test
     void polls_racingForOneOffer_leaveOneRunnerPerTicket() throws Exception {
@@ -47,5 +51,23 @@ class ConcurrentPollsOneOfferTest extends AgentsTestBase {
         assertThat(answers).allSatisfy(response -> assertThat(answer(response).running()).extracting(id -> id.value())
                                                                                         .containsExactly("twice"));
         assertThat(query("SELECT state || '/' || last_seq FROM tickets WHERE id = 'twice'")).isEqualTo("RUNNING/1");
+    }
+
+    /// The one-sequence property of the poll's locks: the polls of one host answer `answer_seq` 1..n, each number once. Without the
+    /// `hosts FOR UPDATE` two concurrent polls read the same `answer_seq` and both answer (and store) the same next number.
+    @Test
+    void polls_ofOneHostAtOnce_answerEachSequenceNumberOnce() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+
+        var seen = new ArrayList<Long>();
+        for (var round = 0; round < ROUNDS; round++) {
+            var answers = postTogether(Collections.nCopies(POLLS, HOST_A), Collections.nCopies(POLLS, poll(1, List.of())));
+
+            assertThat(answers).extracting(response -> response.statusCode()).containsOnly(200);
+            answers.forEach(response -> seen.add(answer(response).answerSeq()));
+        }
+
+        assertThat(seen).containsExactlyInAnyOrderElementsOf(LongStream.rangeClosed(1, POLLS * ROUNDS).boxed().toList());
+        assertThat(query("SELECT answer_seq FROM hosts WHERE name = '" + HOST_A + "'")).isEqualTo(String.valueOf(POLLS * ROUNDS));
     }
 }
