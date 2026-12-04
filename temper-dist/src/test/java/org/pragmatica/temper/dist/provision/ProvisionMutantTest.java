@@ -28,13 +28,13 @@ class ProvisionMutantTest {
         void run(Path script, Path work) throws Exception;
     }
 
-    static Stream<String> steps() {
-        return ProvisionScenarios.STEPS.stream();
+    /// One mutant per BEFORE pair (15 distinct swaps; the old one-per-step form ran packages and user-temper as the same mutant and never swapped four pairs).
+    static Stream<org.junit.jupiter.params.provider.Arguments> pairs() {
+        return ProvisionScenarios.BEFORE.stream().map(p -> org.junit.jupiter.params.provider.Arguments.of((Object) p));
     }
 
-    /// Swaps the step's entry with its first partner's in the STEPS table.
-    static String reorder(String script, String step) {
-        var pair = ProvisionScenarios.BEFORE.stream().filter(p -> p[0].equals(step) || p[1].equals(step)).findFirst().orElseThrow();
+    /// Swaps the two entries of the pair in the STEPS table.
+    static String reorder(String script, String[] pair) {
         var lines = new ArrayList<>(List.of(script.split("\n", -1)));
         int a = entry(lines, pair[0]);
         int b = entry(lines, pair[1]);
@@ -88,13 +88,11 @@ class ProvisionMutantTest {
     private static final java.util.regex.Pattern LABEL = java.util.regex.Pattern.compile("<<([^>]+)>>");
 
     @ParameterizedTest
-    @MethodSource("steps")
-    void movingAStepAcrossItsPartnerIsRed(String step) throws Exception {
+    @MethodSource("pairs")
+    void swappingAPairIsRedByThatPairsAssertion(String[] pair) throws Exception {
         var original = Files.readString(ProvisionFixture.SCRIPT);
 
-        var pair = ProvisionScenarios.BEFORE.stream().filter(p -> p[0].equals(step) || p[1].equals(step)).findFirst().orElseThrow();
-
-        killed("order:" + step, original, reorder(original, step), ProvisionScenarios::freshLive, "order " + pair[0] + " before " + pair[1]);
+        killed("order:" + pair[0] + "/" + pair[1], original, reorder(original, pair), ProvisionScenarios::orderIsDeclared, "order " + pair[0] + " before " + pair[1]);
     }
 
     static Stream<Object[]> edits() {

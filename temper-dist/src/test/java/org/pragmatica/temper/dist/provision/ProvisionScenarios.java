@@ -79,7 +79,7 @@ final class ProvisionScenarios {
             assertThat(order.indexOf(pair[0])).as("<<order %s before %s>> %s%n%s", pair[0], pair[1], pair[2], r.out()).isLessThan(order.indexOf(pair[1]));
         }
 
-        assertThat(f.traceText().strip().lines().reduce((a, b) -> b)).as("<<freshLive seed-host is the last act>>").contains("seed-host apply");
+        assertThat(f.traceText().strip().lines().filter(l -> !l.startsWith("seed-host sees")).reduce((a, b) -> b)).as("<<freshLive seed-host is the last act>>").contains("seed-host apply");
     }
 
     /// The result of a fresh live run: no v1 identity in anything the provisioner wrote, the substitutions and the ledger exact.

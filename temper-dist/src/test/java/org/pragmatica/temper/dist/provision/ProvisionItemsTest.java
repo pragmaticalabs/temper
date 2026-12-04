@@ -213,6 +213,21 @@ class ProvisionItemsTest {
         }
 
         Files.write(passwd, lines);
+
+        if (name.equals("temper")) {
+            // everything the uid fed into (rows, ledger md5) is made consistent with the NEW uid, so the only thing left that can refuse is the identity
+            var rows = f.root.resolve("etc/temper/host-gates.rows");
+            var newRows = Files.readString(rows).replace("uid 1001", "uid 4242");
+            var ledger = f.root.resolve("etc/temper/ledger");
+            var ledgerLines = new ArrayList<>(Files.readAllLines(ledger));
+            var fields = ledgerLines.get(0).split(" ");
+
+            fields[2] = ProvisionScenarios.md5(newRows);
+            ledgerLines.set(0, String.join(" ", fields));
+            Files.writeString(rows, newRows);
+            Files.write(ledger, ledgerLines);
+        }
+
         refusedUntouched(f, "item4 replaced " + name);
     }
 

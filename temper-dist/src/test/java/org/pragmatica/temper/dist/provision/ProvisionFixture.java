@@ -318,23 +318,25 @@ final class ProvisionFixture {
 
     /// Gives every entry its mode back so the temp directory can be deleted (a directory is opened before it is listed).
     void relax() throws IOException {
-        Files.walkFileTree(work, new java.nio.file.SimpleFileVisitor<>() {
-            @Override
-            public java.nio.file.FileVisitResult preVisitDirectory(Path d, java.nio.file.attribute.BasicFileAttributes a) throws IOException {
-                Files.setPosixFilePermissions(d, PosixFilePermissions.fromString("rwxr-xr-x"));
+        relax(work);
+    }
 
-                return java.nio.file.FileVisitResult.CONTINUE;
-            }
+    private static void relax(Path p) throws IOException {
+        if (Files.isSymbolicLink(p)) {
+            return;
+        }
 
-            @Override
-            public java.nio.file.FileVisitResult visitFile(Path p, java.nio.file.attribute.BasicFileAttributes a) throws IOException {
-                if (!a.isSymbolicLink()) {
-                    Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rw-r--r--"));
+        if (Files.isDirectory(p)) {
+            Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
+
+            try (var s = Files.list(p)) {
+                for (var child : (Iterable<Path>) s::iterator) {
+                    relax(child);
                 }
-
-                return java.nio.file.FileVisitResult.CONTINUE;
             }
-        });
+        } else {
+            Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rw-r--r--"));
+        }
     }
 
     static void deleteTree(Path dir) throws IOException {
