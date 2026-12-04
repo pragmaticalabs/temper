@@ -22,6 +22,14 @@ public record Retirement(TicketStore tickets, UnitStop stop) {
 
     /// Stops every running unit of the book; the book that cannot be read fails (the units cannot be named).
     public Result<Unit> retire() {
-        return Result.success(Unit.unit());
+        return JobBook.jobBook(tickets).flatMap(this::stopAll);
+    }
+
+    private Result<Unit> stopAll(JobBook book) {
+        return Result.allOf(book.entries()
+                                .stream()
+                                .filter(BookEntry::running)
+                                .map(entry -> stop.stop(entry.id()))
+                                .toList()).mapToUnit();
     }
 }
