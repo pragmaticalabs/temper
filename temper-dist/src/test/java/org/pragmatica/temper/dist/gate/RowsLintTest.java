@@ -2,6 +2,7 @@ package org.pragmatica.temper.dist.gate;
 
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -367,11 +368,7 @@ class RowsLintTest {
 
         assertThat(red).isNotEmpty();
         assertThat(RowsLint.EXEMPT.keySet()).containsExactlyInAnyOrder("sys-own", "v2-party-restart", "tunnel-stop", "s3a-rollback");
-        RowsLint.EXEMPT.forEach((id, why) -> {
-            assertThat(why.reason()).isNotBlank();
-            assertThat(red).anyMatch(e -> e.startsWith(id + ":"));
-            assertThat(RowsLint.rows(ROWS, withoutEntry(id))).anyMatch(e -> e.startsWith(id + ":"));
-        });
+        RowsLint.EXEMPT.forEach((id, why) -> assertEntryNeeded(id, why, red));
         assertThat(red).allMatch(e -> RowsLint.EXEMPT.keySet().stream().anyMatch(id -> e.startsWith(id + ":")));
     }
 
@@ -436,6 +433,12 @@ class RowsLintTest {
                      .findFirst()
                      .orElseThrow()
                      .strip();
+    }
+
+    static void assertEntryNeeded(String id, RowsLint.Exemption why, List<String> red) {
+        assertThat(why.reason()).isNotBlank();
+        assertThat(red).anyMatch(e -> e.startsWith(id + ":"));
+        assertThat(RowsLint.rows(ROWS, withoutEntry(id))).anyMatch(e -> e.startsWith(id + ":"));
     }
 
     static Map<String, RowsLint.Exemption> withoutEntry(String id) {
