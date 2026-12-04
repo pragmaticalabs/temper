@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -255,5 +256,91 @@ class RootIoGateTest {
         Files.writeString(lib.resolve("v1-units"), "system cp a b > c\n");
 
         assertThat(RootIoGate.scanDirectory(lib, true)).hasSize(1).first().asString().contains("lib/helper: 2: direct write command cp");
+    }
+
+    // ---- fix round 1, item 6: the gate is evidence only over a non-empty, named file set; no failure-dropping form passes -----------
+
+    private static Path opsTree(Path tmp, String... scripts) throws IOException {
+        for (var directory : List.of("provision", "cutover", "lib")) {
+            Files.createDirectories(tmp.resolve(directory));
+        }
+        for (var script : scripts) {
+            Files.writeString(tmp.resolve(script), "#!/usr/bin/env bash\nset -euo pipefail\ntrue\n");
+        }
+        return tmp;
+    }
+
+    private static final Set<String> EXPECTED = Set.of("provision/temper-provision", "cutover/v1-stop", "cutover/temper-rollback", "cutover/cutover-lib.sh");
+
+    @Test
+    void scanOps_overATreeWithNoScriptAtAll_isRed(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        assertThat(RootIoGate.scanOps(opsTree(tmp), Set.of())).as("scanned zero files").isNotEmpty();
+    }
+
+    @Test
+    void scanOps_overAMissingTree_isRed(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        assertThat(RootIoGate.scanOps(tmp.resolve("renamed-away"), Set.of())).as("the directories do not exist").isNotEmpty();
+    }
+
+    @Test
+    void scanOps_whenOnlyTheExemptRootIoIsPresent_isRed(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        assertThat(RootIoGate.scanOps(opsTree(tmp, "lib/root-io"), Set.of())).as("the exempt helper is not evidence").isNotEmpty();
+    }
+
+    @Test
+    void scanOps_whenAnExpectedScriptIsMissingFromTheSet_isRed_namingIt(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        var ops = opsTree(tmp, "provision/temper-provision", "cutover/v1-stop", "cutover/cutover-lib.sh");
+
+        assertThat(RootIoGate.scanOps(ops, EXPECTED)).anyMatch(s -> s.contains("cutover/temper-rollback"));
+    }
+
+    @Test
+    void scanOps_overTheExpectedScriptsAllPresentAndClean_isGreen(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        var ops = opsTree(tmp, "provision/temper-provision", "cutover/v1-stop", "cutover/temper-rollback", "cutover/cutover-lib.sh");
+
+        assertThat(RootIoGate.scanOps(ops, EXPECTED)).isEmpty();
+    }
+
+    @Test
+    void scanOps_overTheExpectedScriptsWithOneBannedForm_isRedOnThatLine(@org.junit.jupiter.api.io.TempDir Path tmp) throws IOException {
+        var ops = opsTree(tmp, "provision/temper-provision", "cutover/v1-stop", "cutover/temper-rollback", "cutover/cutover-lib.sh");
+
+        Files.writeString(ops.resolve("cutover/v1-stop"), "#!/usr/bin/env bash\ncp a b\n");
+        assertThat(RootIoGate.scanOps(ops, EXPECTED)).hasSize(1).first().asString().contains("cutover/v1-stop: 2: direct write command cp");
+    }
+
+    static Stream<String> failureDroppingForms() {
+        return Stream.of("x=$(\"$ROOT_IO\" read f) || x=\"\"",
+                         "x=$(\"$ROOT_IO\" read f) || x=default",
+                         "x=$(\"$ROOT_IO\" read f) || x=0",
+                         "x=\"$(\"$ROOT_IO\" read f)\" || x=''",
+                         "x=$(\"$ROOT_IO\" read f) || x=$(echo none)",
+                         "\"$ROOT_IO\" write f || ok=1",
+                         "\"$ROOT_IO\" read --exists f || present=no",
+                         "x=$(\"$ROOT_IO\" read f) || :",
+                         "x=\"$(\"$ROOT_IO\" read f)\" || :  # tolerated",
+                         "\"$ROOT_IO\" write f || :",
+                         "\"$ROOT_IO\" write f ||:",
+                         "\"$ROOT_IO\" write f ||true",
+                         "\"$ROOT_IO\" write f || : ;");
+    }
+
+    @ParameterizedTest(name = "[{index}] {0}")
+    @MethodSource("failureDroppingForms")
+    void aRootIoFailureDroppedByAnAssignmentOrANoOp_isRed(String form) {
+        assertThat(bash(form)).as(form).isNotEmpty();
+    }
+
+    static Stream<String> shifts() {
+        return Stream.of("n=$((1<<3))", "n=$(( 1<<3 ))", "(( n = 1<<3 ))", "(( n = 1 << 3 ))", "echo $((x<<2))", "grep -q a <<< word", "cat <<< word");
+    }
+
+    @ParameterizedTest(name = "[{index}] {0}")
+    @MethodSource("shifts")
+    void anArithmeticShiftOrAHereString_isNotAHeredoc_theLinesAfterItAreStillScanned(String form) {
+        var sites = bash(form + "\ncp a b\nmv c d");
+
+        assertThat(sites).as(form).anyMatch(s -> s.contains(": direct write command cp: "));
+        assertThat(sites).as(form).anyMatch(s -> s.contains(": direct write command mv: "));
     }
 }

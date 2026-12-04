@@ -88,6 +88,18 @@ final class RootIoGate {
         return name.endsWith(".py") ? Boolean.TRUE : (name.endsWith(".sh") ? Boolean.FALSE : null);
     }
 
+    /// Every script of the ops tree `ops` (`provision`, `cutover`, `lib`) as findings, plus a finding for each of `expectedScripts`
+    /// (paths relative to `ops`) that is not in the scanned set. STUB of round 1 item 6, not yet the rule: it still reports only
+    /// sites, so an empty tree and a missing expected script are green; the red-first tests in RootIoGateTest pin the rule.
+    static List<String> scanOps(Path ops, Set<String> expectedScripts) throws IOException {
+        var found = new ArrayList<String>();
+
+        for (var directory : List.of("provision", "cutover", "lib")) {
+            found.addAll(scanDirectory(ops.resolve(directory), true));
+        }
+        return found;
+    }
+
     /// Every script under `dir` except `lib/root-io` itself, as `relative path: line: kind: text`; empty when `dir` does not exist.
     static List<String> scanDirectory(Path dir, boolean exemptRootIo) throws IOException {
         var found = new ArrayList<String>();
