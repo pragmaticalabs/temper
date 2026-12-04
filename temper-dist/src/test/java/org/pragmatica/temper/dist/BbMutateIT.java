@@ -120,6 +120,23 @@ class BbMutateIT {
         assertThat(out.outcomes()).containsEntry("mA", "RED").containsEntry("mB", "SURVIVED");
     }
 
+    /// #189: the report directories are the definition in the bb-queue-lib.sh beside the script, nothing spelled in bb-mutate. The same tool text
+    /// staged beside the real lib reads the fake's `surefire-reports` (mA RED); beside a lib that defines only `x-reports` the same build
+    /// leaves no report it reads, so mA is never RED. Mutation: the read of the definition removed or replaced by a list in bb-mutate -> red.
+    @Test
+    void theLibsDefinition_decidesWhichReportDirectoriesAreRead() throws Exception {
+        var lib = Files.readString(BbFixtures.OPS_BB.resolve("bb-queue-lib.sh"));
+
+        Files.writeString(dir.resolve("bb-queue-lib.sh"), lib);
+        var real = batchWith(Files.readString(TOOL), modules(null), mutation("mA", "A", "ATest", "MUT"));
+
+        Files.writeString(dir.resolve("bb-queue-lib.sh"), lib.replaceAll("(?m)^BB_REPORT_DIRS=.*$", "BB_REPORT_DIRS='x-reports'"));
+        var staged = batchWith(Files.readString(TOOL), modules(null), mutation("mA", "A", "ATest", "MUT"));
+
+        assertThat(real.outcomes()).containsEntry("mA", "RED");
+        assertThat(staged.outcomes()).containsEntry("mA", "NO-XML");
+    }
+
     /// A report of the right module that holds no testcases is no evidence: NOT-RUN in the batch, still NOT-RUN singly, tallied apart.
     @Test
     void anEmptyReport_isNotRun_neverSurvived() throws Exception {

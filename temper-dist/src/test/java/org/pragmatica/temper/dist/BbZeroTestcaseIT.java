@@ -274,6 +274,27 @@ class BbZeroTestcaseIT {
         assertThat(run.log()).doesNotContain("selected testcases");
     }
 
+    /// #189: the plugin report directories bb-build counts are the entries of BB_REPORT_DIRS in the bb-queue-lib.sh beside it, nothing spelled in
+    /// bb-build: an execution's own reportsDirectory (surefire-reports-one-carrier) counts with the real definition, and with a staged lib that
+    /// defines `surefire-custom-reports` the class reported there counts while one reported in surefire-reports does not.
+    /// Mutation: the read of the definition removed or replaced by a list in bb-build -> red.
+    @Test
+    void theLibsDefinition_decidesWhichPluginReportDirectoriesCount() throws Exception {
+        var carrier = run(report("m/target/surefire-reports-one-carrier", "org.x.FooTest", TWO), "-Dtest=FooTest");
+
+        assertThat(carrier.rc()).as(carrier.log()).isEqualTo("0");
+        assertThat(carrier.log()).contains("bb-build: selected testcases: FooTest=2\n");
+        Files.writeString(tools.resolve("bb-queue-lib.sh"),
+                          Files.readString(BbFixtures.OPS_BB.resolve("bb-queue-lib.sh"))
+                               .replaceAll("(?m)^BB_REPORT_DIRS=.*$", "BB_REPORT_DIRS='surefire-custom-reports failsafe-reports'"));
+        var custom = run(report("m/target/surefire-custom-reports", "org.x.FooTest", TWO), "-Dtest=FooTest");
+        var plain = run(report("m/target/surefire-reports", "org.x.BarTest", TWO), "-Dtest=BarTest");
+
+        assertThat(custom.rc()).as(custom.log()).isEqualTo("0");
+        assertThat(custom.log()).contains("bb-build: selected testcases: FooTest=2\n");
+        assertRefused(plain, "BarTest=0", "BarTest");
+    }
+
     @Test
     void fixtureReportsOutsideTargetReportDirs_doNotCount() throws Exception {
         var run = run(report("m/src/test/resources/target/surefire-reports", "org.x.FooTest", TWO)
