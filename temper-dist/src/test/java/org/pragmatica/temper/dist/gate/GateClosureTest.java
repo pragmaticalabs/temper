@@ -98,6 +98,41 @@ class GateClosureTest {
         assertThat(found).isEmpty();
     }
 
+    /// A component that is a link is owned when the link is aether's OR the file it leads to is (the kernel's answer for both); the
+    /// fixture cannot tell the two owners apart (every fake-root file is the runner's), so the owner lookup is planted. Kills "judge by
+    /// the link only" (the red would name the file the link leads to) and "judge by the target only" (a link of aether's would not be seen).
+    @Test
+    void aLinkIsOwned_whenTheLinkOrItsTargetIsAethers_andTheRedNamesTheLink() throws Exception {
+        var dir = Files.createTempDirectory("harness");
+        var harness = dir.resolve("harness.py");
+
+        Files.writeString(harness, """
+                import importlib.machinery, importlib.util, sys, types
+                loader = importlib.machinery.SourceFileLoader("drift_read", sys.argv[1])
+                m = importlib.util.module_from_spec(importlib.util.spec_from_loader("drift_read", loader))
+                loader.exec_module(m)
+                LINK, TARGET = "/opt/x/link", "/opt/y/real"
+                owners = {}
+                def planted(path, kind):
+                    return m.Got(m.READ, None, types.SimpleNamespace(st_uid=owners.get((path, kind), 0)), "")
+                m.need_unless_gone = planted
+                m.resolve = lambda p: TARGET if p == LINK else p
+                m.as_uid_access = lambda subject, w, x: (set(), set())
+                aether = m.Subject(m.AETHER, m.AETHER, (2002, 2002))
+                owners = {(LINK, "lstat"): 0, (LINK, "stat"): 2002, (TARGET, "lstat"): 2002, (TARGET, "stat"): 2002}
+                print("targetOwned", m.chain_hits(aether, [LINK], (), 2002)[0])
+                owners = {(LINK, "lstat"): 2002, (LINK, "stat"): 0, (TARGET, "lstat"): 0, (TARGET, "stat"): 0}
+                print("linkOwned", m.chain_hits(aether, [LINK], (), 2002)[0])
+                """);
+        var out = GateScripts.run(List.of("/usr/bin/python3", "-I", harness.toString(), GateScripts.DRIFT_READ.toString()), Map.of());
+
+        assertThat(out.rc()).as(out.err()).isZero();
+        assertThat(out.out().lines().toList()).containsExactly("targetOwned {'/opt/x/link': ('/opt/x/link', 'owned')}",
+                                                               "linkOwned {'/opt/x/link': ('/opt/x/link', 'owned')}");
+        Files.deleteIfExists(harness);
+        Files.deleteIfExists(dir);
+    }
+
     private static String pyString(Path path) {
         return "'" + path.toString().replace("\\", "\\\\").replace("'", "\\'") + "'";
     }
