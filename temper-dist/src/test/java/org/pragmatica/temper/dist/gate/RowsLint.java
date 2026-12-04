@@ -412,7 +412,7 @@ final class RowsLint {
 
         if (!first.containsKey(host) || !STAGES.contains(stage)) {
             errs.add("entry " + id + ": '" + part + "' is not '<host> from <stage>'");
-        } else if (STAGES.indexOf(stage) < STAGES.indexOf(first.get(host) [0])) {
+        } else if (STAGES.indexOf(stage) < STAGES.indexOf(first.get(host) [1])) {
             errs.add("entry " + id + ": " + host + " from " + stage + ", before the host's first act (S-1)");
         }
     }
