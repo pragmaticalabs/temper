@@ -23,7 +23,7 @@ class ConcurrentAcceptsOneRowTest extends GateTestBase {
             var answered = pending.get(20, TimeUnit.SECONDS);
 
             assertThat(answered.statusCode()).as(answered.body()).isEqualTo(409);
-            assertThat(answer(answered).path("accept").path("verdict").asString()).isEqualTo("reject");
+            assertThat(answer(answered).path("accept").path("verdict").asString()).as(answered.body()).isEqualTo("reject");
         }
         assertThat(query("SELECT count(*) FROM accepts")).isEqualTo("1");
         assertThat(query("SELECT verdict FROM accepts")).isEqualTo("reject");

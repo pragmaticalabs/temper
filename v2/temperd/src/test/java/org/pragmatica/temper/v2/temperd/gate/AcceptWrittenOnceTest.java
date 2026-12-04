@@ -30,7 +30,7 @@ class AcceptWrittenOnceTest extends GateTestBase {
         var second = post(ADMIN_KEY, body(7, SHA_A, "accept"));
 
         assertThat(second.statusCode()).as(second.body()).isEqualTo(409);
-        assertThat(answer(second).path("outcome").asString()).isEqualTo("conflict");
+        assertThat(answer(second).path("outcome").asString()).as(second.body()).isEqualTo("conflict");
         assertThat(answer(second).path("accept").path("verdict").asString()).as("the stored row, not the post").isEqualTo("reject");
         assertThat(query("SELECT count(*) FROM accepts")).isEqualTo("1");
         assertThat(query("SELECT verdict FROM accepts WHERE pr = 7")).isEqualTo("reject");
@@ -56,7 +56,7 @@ class AcceptWrittenOnceTest extends GateTestBase {
         var again = post(ADMIN_KEY, body(7, SHA_A, "accept").replace("rev-1", "rev-2"));
 
         assertThat(again.statusCode()).as(again.body()).isEqualTo(200);
-        assertThat(answer(again).path("outcome").asString()).isEqualTo("exists");
+        assertThat(answer(again).path("outcome").asString()).as(again.body()).isEqualTo("exists");
         assertThat(answer(again).path("accept").path("by").asString()).as("the stored row is returned").isEqualTo("rev-1");
         assertThat(query("SELECT count(*) FROM accepts")).isEqualTo("1");
         assertThat(query("SELECT accepted_at::text || reviewer FROM accepts")).as("the stored row is untouched").isEqualTo(before);
