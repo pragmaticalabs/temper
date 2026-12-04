@@ -1,0 +1,325 @@
+package org.pragmatica.temper.dist.gate;
+
+import java.util.Arrays;
+import java.util.stream.Collectors;
+
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+
+/// S0 G3: the lint of the gate's data files (design-v2-r13 §13.4.2, §13.4.7). The real files are clean; every mutation below is a
+/// copy of a real file with one thing broken, and each must turn the lint red with the reason named. A mutation that does not apply
+/// (its anchor absent from the file) fails the test, so a mutant never passes by touching nothing.
+class RowsLintTest {
+    static final String ROWS = GateData.read("host-gates.rows");
+    static final String ENTRY = GateData.read("entry-points.rows");
+    static final String STAGE_ROWS = GateData.stageRows();
+
+    // ---- the real files ----
+    @Test
+    void hostGatesRows_isClean() {
+        assertThat(RowsLint.rows(ROWS)).isEmpty();
+    }
+
+    @Test
+    void entryPointsRows_isClean() {
+        assertThat(RowsLint.entryPoints(ENTRY)).isEmpty();
+    }
+
+    @Test
+    void everyRowAStageNames_exists_andEveryRowIsNamed() {
+        assertThat(RowsLint.stageRows(ROWS, STAGE_ROWS)).isEmpty();
+    }
+
+    @Test
+    void thePlaceholderSet_isTheThree_inBothFiles() {
+        assertThat(RowsLint.placeholders(ROWS)).isEmpty();
+        assertThat(RowsLint.placeholders(ENTRY)).isEmpty();
+    }
+
+    // ---- mutations: a stage-named row deleted ----
+    @Test
+    void aStageNamedRow_deleted_turnsTheLintRed() {
+        var gone = without(ROWS, "C1");
+
+        assertThat(RowsLint.stageRows(gone, STAGE_ROWS)).anyMatch(e -> e.contains("names row C1"));
+    }
+
+    @Test
+    void aRowNoStageNames_turnsTheLintRed() {
+        var extra = ROWS + "\n" + block(ROWS, "C8").replace("id: C8", "id: C8-orphan") + "\n";
+
+        assertThat(RowsLint.stageRows(extra, STAGE_ROWS)).anyMatch(e -> e.contains("C8-orphan is named by no stage"));
+    }
+
+    // ---- mutations: one field corrupted ----
+    @Test
+    void anUnknownKind_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "kind: confined", "kind: confinded"))).anyMatch(e -> e.contains("kind 'confinded'"));
+    }
+
+    @Test
+    void anUnknownSys_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "sys: -", "sys: maybe"))).anyMatch(e -> e.contains("sys 'maybe'"));
+    }
+
+    @Test
+    void anUnknownHost_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "hosts: cloudbb-10", "hosts: cloudbb-11"))).anyMatch(e -> e.contains("hosts 'cloudbb-11'"));
+    }
+
+    @Test
+    void anEmptyHostList_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "hosts: cloudbb-10", "hosts: "))).anyMatch(e -> e.contains("is not a list of"));
+    }
+
+    @Test
+    void aMissingRequiredKey_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS,
+                                        "enforcer: the kernel's cap scope; `Q` (landed by `seed-host` before any check, RP-8)\n",
+                                        ""))).anyMatch(e -> e.contains("C1: missing enforcer"));
+    }
+
+    @Test
+    void aRowWithNoAct_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS,
+                                        "act: confined the unit's `RuntimeMaxSec` end; the stand-in loop ended by handle | boundary: own user manager; kill(2) uid match\n",
+                                        ""))).anyMatch(e -> e.contains("C8: missing act"));
+    }
+
+    @Test
+    void anUnknownKey_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "reach: the test unit\n", "reach: the test unit\nreachh: x\n"))).anyMatch(e -> e.contains("unknown key 'reachh'"));
+    }
+
+    @Test
+    void aDerivedKey_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "reach: the test unit\n", "reach: the test unit\nuses: S0:C1.sh\n"))).anyMatch(e -> e.contains("key 'uses' is derived"));
+    }
+
+    @Test
+    void aDuplicateKey_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "reach: the test unit\n", "reach: the test unit\nreach: again\n"))).anyMatch(e -> e.contains("duplicate key 'reach'"));
+    }
+
+    @Test
+    void aDuplicateId_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "id: C8", "id: C1"))).anyMatch(e -> e.contains("C1: duplicate id"));
+    }
+
+    @Test
+    void aKillCapableRowWithoutPrecondition_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "pre: headroom", "pre: -"))).anyMatch(e -> e.contains("kill-capable row without a precondition"));
+    }
+
+    @Test
+    void aReachingRowWithoutN_isRed() {
+        var reaching = ROWS.lines()
+                           .filter(l -> l.startsWith("pre: "))
+                           .filter(l -> l.contains("N(a)"))
+                           .findFirst()
+                           .orElseThrow();
+
+        assertThat(RowsLint.rows(mutate(ROWS, reaching, "pre: headroom"))).anyMatch(e -> e.contains("reaching row without N(a)"));
+    }
+
+    @Test
+    void aReachingRowThatKeepsNoStanding_isRed() {
+        var reaching = ROWS.lines()
+                           .filter(l -> l.startsWith("pre: "))
+                           .filter(l -> l.contains("N(a)"))
+                           .findFirst()
+                           .orElseThrow();
+
+        assertThat(RowsLint.rows(mutate(ROWS, reaching, "pre: N(a) only"))).anyMatch(e -> e.contains("does not subtract Standing(h)"));
+    }
+
+    @Test
+    void aSystemDaemonActWithoutGate_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "sys: -", "sys: act"))).anyMatch(e -> e.contains("a system-daemon act with no gate act"));
+    }
+
+    // ---- mutations: the act and its argv template ----
+    @Test
+    void anUnknownActMode_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "act: confined the unit's", "act: free the unit's"))).anyMatch(e -> e.contains("act mode 'free'"));
+    }
+
+    @Test
+    void aGateActWithoutTarget_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS,
+                                        "act: gate /usr/bin/systemctl reboot | target: the host",
+                                        "act: gate /usr/bin/systemctl reboot"))).anyMatch(e -> e.contains("gate act without a target predicate"));
+    }
+
+    @Test
+    void aConfinedActWithoutBoundary_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "| boundary: own user manager; kill(2) uid match", ""))).anyMatch(e -> e.contains("confined act without a boundary"));
+    }
+
+    @Test
+    void aRelativeProgram_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "act: gate /usr/bin/systemctl reboot", "act: gate systemctl reboot"))).anyMatch(e -> e.contains("is not a literal absolute path or a builtin"));
+    }
+
+    @Test
+    void aHoleInProgramPosition_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "act: gate /usr/bin/systemctl reboot", "act: gate {cid} reboot"))).anyMatch(e -> e.contains("a hole in the program position"));
+    }
+
+    @Test
+    void anUnknownHoleType_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "{cid}", "{cidx}"))).anyMatch(e -> e.contains("unknown hole type 'cidx'"));
+    }
+
+    @Test
+    void aMalformedHole_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "{cid}", "{cid"))).anyMatch(e -> e.contains("malformed hole token"));
+    }
+
+    @Test
+    void aUnitHoleWithoutNames_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "{unit:user@<T>.service}", "{unit}"))).anyMatch(e -> e.contains("unknown hole type 'unit'") || e.contains("unit hole without names"));
+    }
+
+    @Test
+    void aShellCharacterInAToken_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS,
+                                        "act: gate /usr/bin/systemctl reboot",
+                                        "act: gate /usr/bin/systemctl reboot;rm"))).anyMatch(e -> e.contains("carries a pattern or shell character"));
+    }
+
+    @Test
+    void aBytesHoleWithoutBound_isRed() {
+        var bound = ROWS.lines().filter(l -> l.startsWith("bound: ")).findFirst().orElseThrow();
+
+        assertThat(RowsLint.rows(mutate(ROWS, bound + "\n", ""))).anyMatch(e -> e.contains("a {bytes} hole with no row-declared bound"));
+    }
+
+    // ---- mutations: a fourth placeholder ----
+    @Test
+    void aFourthPlaceholderInATemplate_isRed() {
+        var four = mutate(ROWS, "act: gate /usr/bin/systemctl reboot", "act: gate /usr/bin/systemctl reboot --uid=<X>");
+
+        assertThat(RowsLint.rows(four)).anyMatch(e -> e.contains("placeholder <X> is not one of <T>, <A>, <D>"));
+    }
+
+    @Test
+    void aFourthPlaceholderInProse_isRed() {
+        assertThat(RowsLint.placeholders(mutate(ROWS, "reach: the test unit", "reach: the test unit <Z>"))).anyMatch(e -> e.contains("placeholder <Z>"));
+    }
+
+    @Test
+    void aLostPlaceholder_isRed() {
+        assertThat(RowsLint.placeholders(ROWS.replace("<A>", "A").replace("<D>", "D").replace("<T>", "T"))).anyMatch(e -> e.contains("want all of"));
+    }
+
+    @Test
+    void aFourthPlaceholderInEntryPoints_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY, "<T>", "<Q>"))).anyMatch(e -> e.contains("placeholder <Q>"));
+    }
+
+    // ---- mutations: entry-points.rows ----
+    @Test
+    void aMapLineWithTwoFields_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY,
+                                               "map: bigboy | bigboy-aether aether | bigboy-temper temper",
+                                               "map: bigboy | bigboy-aether aether"))).anyMatch(e -> e.contains("map wants"));
+    }
+
+    @Test
+    void aMissingMapBlock_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY,
+                                               "map: cloudbb-9 | cloudbb-9 aether | cloudbb-9-temper temper\n",
+                                               ""))).anyMatch(e -> e.contains("are not the first-act hosts"));
+    }
+
+    @Test
+    void aFirstActWithFourFields_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY, "first-act: bigboy | S3A | 1 | ", "first-act: bigboy | S3A | "))).anyMatch(e -> e.contains("first-act wants 5 fields"));
+    }
+
+    @Test
+    void anUnknownFirstActStage_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY, "first-act: bigboy | S3A", "first-act: bigboy | S9"))).anyMatch(e -> e.contains("unknown stage 'S9'"));
+    }
+
+    @Test
+    void anEntryPointBeforeTheFirstAct_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY,
+                                               "hosts: cloudbb-10 from S0; bigboy from S3A; cloudbb-9 from S8\nsteps: yes\ngate: yes\nfence: uid `temper`'s groups",
+                                               "hosts: cloudbb-10 from S0; bigboy from S0; cloudbb-9 from S8\nsteps: yes\ngate: yes\nfence: uid `temper`'s groups"))).anyMatch(e -> e.contains("before the host's first act"));
+    }
+
+    @Test
+    void anEntryPointOnAnUnknownHost_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY,
+                                               "hosts: bigboy from S3A\nsteps: no",
+                                               "hosts: bigboy2 from S3A\nsteps: no"))).anyMatch(e -> e.contains("is not '<host> from <stage>'"));
+    }
+
+    @Test
+    void aGateEntryThatRunsNoStep_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY, "steps: no\ngate: no", "steps: no\ngate: yes"))).anyMatch(e -> e.contains("gate yes but runs no step"));
+    }
+
+    @Test
+    void anEntryFlagNotYesNo_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY, "steps: no\ngate: no", "steps: maybe\ngate: no"))).anyMatch(e -> e.contains("steps 'maybe' is not yes|no"));
+    }
+
+    @Test
+    void anEntryMissingAKey_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY, "read: D1, D7 and D12 at each boundary\n", ""))).anyMatch(e -> e.contains("entry temper-login: missing read"));
+    }
+
+    @Test
+    void aDuplicateEntry_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY, "id: temper-manager", "id: temper-login"))).anyMatch(e -> e.contains("entry temper-login: duplicate id"));
+    }
+
+    @Test
+    void aMissingFirstActHost_isRed() {
+        assertThat(RowsLint.entryPoints(ENTRY.lines()
+                                             .filter(l -> !l.startsWith("first-act: bigboy"))
+                                             .collect(Collectors.joining("\n")))).anyMatch(e -> e.contains("first-act hosts"));
+    }
+
+    // ---- stage-rows.txt itself ----
+    @Test
+    void aMalformedStageRowsLine_isRed() {
+        assertThat(RowsLint.stageRows(ROWS, STAGE_ROWS + "S0\n")).anyMatch(e -> e.contains("is not '<stage> <row>'"));
+    }
+
+    @Test
+    void anUnknownStageInStageRows_isRed() {
+        assertThat(RowsLint.stageRows(ROWS, STAGE_ROWS + "S9 C1\n")).anyMatch(e -> e.contains("is not '<stage> <row>'"));
+    }
+
+    // ---- helpers ----
+    static String mutate(String text, String from, String to) {
+        var at = text.indexOf(from);
+
+        assertThat(at).as("mutation anchor present: %s", from).isGreaterThanOrEqualTo(0);
+
+        return text.substring(0, at) + to + text.substring(at + from.length());
+    }
+
+    static String block(String text, String id) {
+        return Arrays.stream(text.split("\n\n"))
+                     .filter(b -> b.stripLeading()
+                                   .lines()
+                                   .filter(l -> !l.startsWith("#"))
+                                   .findFirst()
+                                   .orElse("")
+                                   .equals("id: " + id))
+                     .findFirst()
+                     .orElseThrow()
+                     .strip();
+    }
+
+    static String without(String text, String id) {
+        return text.replace(block(text, id), "");
+    }
+}
