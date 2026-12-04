@@ -31,9 +31,10 @@ TEMPER, TPC = "temper", "tpc"
 TEMPER_GECOS, TPC_GECOS = "temper (provisioned)", "temper drift scratch (provisioned)"
 PACKAGES = ("uidmap", "slirp4netns", "passt")
 SEED_HOST = "/usr/local/sbin/seed-host"
-GATE_SBIN, GATE_LIB = "/usr/local/sbin/temper-gate", "/usr/local/lib/temper-gate"
+GATE_LIB = "/usr/local/lib/temper-gate"
+GATE_BROKER = GATE_LIB + "/temper-gate"  # the one sudo target (bigbang-plan section 2 S1)
 SUDOERS_DIR, SUDOERS = "/etc/sudoers.d", "/etc/sudoers.d/temper-gate"
-SUDOERS_LINE = "%s ALL=(root) NOPASSWD: %s\n" % (TEMPER, GATE_SBIN)
+SUDOERS_LINE = "%s ALL=(root) NOPASSWD: %s\n" % (TEMPER, GATE_BROKER)
 INPUT_DIR = "/etc/temper"
 SUBID_RANGE = "100000-165535"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "apt-get": "/usr/bin/apt-get", "dpkg-query": "/usr/bin/dpkg-query",
@@ -318,7 +319,7 @@ def act_login_key(ctx, s):
 
 
 def gate_targets(ctx, s):
-    t = [(ctx.p(GATE_SBIN), s["gate"], 0o755)]
+    t = [(ctx.p(GATE_BROKER), s["gate"], 0o755)]
     t += [(ctx.p(GATE_LIB + "/" + n), d, 0o755) for n, d in sorted(s["lib"].items())]
     return t
 
@@ -330,14 +331,13 @@ def plan_gate(ctx, s):
             return st, d, ""
     if all(st == "SKIP" for st, _ in sts):
         return "SKIP", "gate and lib files", ""
-    return "DO", "install %s and %s/*" % (GATE_SBIN, GATE_LIB), "rm %s; rm -r %s" % (GATE_SBIN, GATE_LIB)
+    return "DO", "install %s and %s/*" % (GATE_BROKER, GATE_LIB), "rm -r " + GATE_LIB
 
 
 def act_gate(ctx, s):
     for p, d, m in gate_targets(ctx, s):
         put_file(p, d, m)
-    for d in (os.path.dirname(ctx.p(GATE_SBIN)), ctx.p(GATE_LIB)):
-        os.chmod(d, 0o755)
+    os.chmod(ctx.p(GATE_LIB), 0o755)
 
 
 def plan_sudoers(ctx, s):
