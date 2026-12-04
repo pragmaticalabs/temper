@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
@@ -57,9 +58,58 @@ public sealed interface HostAdapters {
         return HostAdapters::run;
     }
 
-    /// RED-FIRST SKELETON: answers an empty success whatever the command and the deadline.
+    /// The plain runner with a deadline: standard error and output go to one file the call reads once the process has ended, so
+    /// a grandchild that keeps a pipe open cannot hold the read past the deadline. Past `limit` the process and everything under it
+    /// is killed (a descendant started after the snapshot is not reached: a unit's own `KillMode` is what bounds a job, this
+    /// bounds the `systemctl` and `docker` calls) and the call is a failure that names the command, never a partial output.
     static CommandRunner boundedRunner(Duration limit) {
-        return argv -> success(CommandOutput.commandOutput(0, ""));
+        return argv -> Result.lift(notRun(argv),
+                                   () -> Files.createTempFile("temper-command", ".out"))
+                             .flatMap(file -> released(file,
+                                                       bounded(argv, limit, file),
+                                                       argv));
+    }
+
+    private static Result<CommandOutput> bounded(List<String> argv, Duration limit, Path file) {
+        return Result.lift(notRun(argv),
+                           () -> new ProcessBuilder(argv).redirectErrorStream(true)
+                                                         .redirectOutput(file.toFile())
+                                                         .start())
+                     .flatMap(process -> exitWithin(process, argv, limit))
+                     .flatMap(exit -> Result.lift(notRun(argv),
+                                                  () -> Files.readString(file))
+                                            .map(text -> CommandOutput.commandOutput(exit, text)));
+    }
+
+    private static Result<Integer> exitWithin(Process process, List<String> argv, Duration limit) {
+        return Result.lift(notRun(argv),
+                           (ThrowingFn0<Boolean>)() -> process.waitFor(limit.toMillis(),
+                                                                       TimeUnit.MILLISECONDS))
+                     .flatMap(exited -> afterWait(exited, process, argv, limit));
+    }
+
+    private static Result<Integer> afterWait(boolean exited, Process process, List<String> argv, Duration limit) {
+        return exited
+               ? success(process.exitValue())
+               : expired(process, argv, limit);
+    }
+
+    private static Result<Integer> expired(Process process, List<String> argv, Duration limit) {
+        process.descendants().forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
+
+        return Result.lift(notRun(argv), (ThrowingFn0<Integer>) process::waitFor).flatMap(_ -> NotRun.notRun(String.join(" ",
+                                                                                                                         argv),
+                                                                                                             "exceeded the deadline of " + limit)
+                                                                                                     .result());
+    }
+
+    /// The command's own answer, after its output file is gone: a file that cannot be removed fails the call, so it is never
+    /// left behind unseen.
+    private static Result<CommandOutput> released(Path file, Result<CommandOutput> answer, List<String> argv) {
+        return Result.lift(notRun(argv),
+                           () -> Files.deleteIfExists(file))
+                     .flatMap(_ -> answer);
     }
 
     private static Result<Option<String>> find(Path root, String path) {
