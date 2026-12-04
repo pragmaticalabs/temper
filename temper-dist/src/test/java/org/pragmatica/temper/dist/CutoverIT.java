@@ -32,12 +32,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// source, is load-bearing: [#everyActAndGuard_isLoadBearing] deletes each tagged line in a copy and requires its scenario
 /// to go red, and the scenario is first required to be green on the original.
 class CutoverIT {
-    private static final Path CUT = Path.of("..", "ops", "v2", "cutover").toAbsolutePath().normalize();
-    private static final List<String> TOOLS = List.of("id", "systemctl", "loginctl", "usermod", "passwd", "gpasswd", "pkill", "pgrep", "crontab", "docker");
-    private static final List<String> V1_LIST = List.of("system temper-controller.service", "system kiln.service", "system temper-alarm.timer",
+    static final Path CUT = Path.of("..", "ops", "v2", "cutover").toAbsolutePath().normalize();
+    private static final List<String> TOOLS = List.of("id", "getent", "chage", "stat", "systemctl", "loginctl", "usermod", "passwd", "gpasswd", "pkill", "pgrep", "crontab", "at", "atq", "atrm",
+                                                   "runuser", "su", "docker", "sshd", "ssh-decision");
+    static final List<String> V1_LIST = List.of("system temper-controller.service", "system kiln.service", "system temper-alarm.timer",
                                                         "system temper-alarm.service", "system bb-co-gc*", "user bb-watch.service",
                                                         "container kiln-pg", "container temper-pg", "crontab aether");
-    private static final List<String> V2_UNITS = List.of("temperd.service", "temper-agent.service");
+    static final List<String> V2_UNITS = List.of("temperd.service", "temper-agent.service");
 
     record Outcome(int rc, String output) {}
 
@@ -52,7 +53,9 @@ class CutoverIT {
             var bin = Files.createDirectories(dir.resolve("bin"));
             for (var tool : TOOLS) { copyExec(CUT.resolve("test/fake-tool"), bin.resolve(tool)); }
             Files.createDirectories(host.cut());
-            for (var f : List.of("cutover-lib.sh", "v1-stop", "temper-rollback", "v2-units", "v1-cli-path")) { copyExec(CUT.resolve(f), host.cut().resolve(f)); }
+            try (Stream<Path> files = Files.list(CUT)) {
+                for (var f : (Iterable<Path>) files.filter(Files::isRegularFile)::iterator) { copyExec(f, host.cut().resolve(f.getFileName())); }
+            }
             var mutant = MUTANT.get();
             if (mutant != null) { Files.writeString(host.cut().resolve(mutant[0]), mutant[1]); }
             Files.write(host.cut().resolve("v1-units"), list);
@@ -105,24 +108,84 @@ class CutoverIT {
                     var rel = root().relativize(p).toString();
                     if (rel.isEmpty() || rel.startsWith("var/lib/temper-cutover") || rel.equals("fake/procs")
                         || V2_UNITS.stream().anyMatch(u -> rel.equals("fake/units/system/" + u))) { continue; }
-                    out.put(rel, Files.isDirectory(p) ? "<dir>" : Files.readString(p));
+                    out.put(rel, Files.isDirectory(p) ? "<dir>" : rel.equals("etc/group") ? membersAsSets(Files.readString(p)) : Files.readString(p));
                 }
             }
             return out;
         }
 
         List<String> calls() throws IOException { return Files.readAllLines(log()); }
+
+        /// Field `n` (1-based) of aether's line in etc/shadow.
+        String shadow(int n) throws IOException {
+            return get("etc/shadow").lines().filter(l -> l.startsWith("aether:")).findFirst().orElseThrow().split(":", -1)[n - 1];
+        }
+
+        /// A fault for `tool`: it exits `rc` with `message` when its arguments contain every `&`-separated part of `pattern`.
+        void fail(String tool, String pattern, String message) throws IOException {
+            var f = root().resolve("fake/fail/" + tool);
+            Files.createDirectories(f.getParent());
+            Files.writeString(f, pattern + "|" + message + "|1\n", java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        }
+
+        /// What `stat` reports for a path ending in `suffix` (default: root-owned, 755 for directories and executables, 644 otherwise).
+        void statOverride(String suffix, int uid, String mode) throws IOException {
+            Files.writeString(root().resolve("fake/stat-override"), suffix + " " + uid + " " + mode + "\n",
+                              java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        }
+
+        /// The ground truth of what aether can still do: "ssh-key-auth no" and so on (see fake-tool ssh-decision).
+        Map<String, String> decision() throws Exception {
+            var out = run(List.of("bash", dir.resolve("bin/ssh-decision").toString()), Map.of());
+            var m = new TreeMap<String, String>();
+            out.output().lines().forEach(l -> { var kv = l.split(" ", 2); if (kv.length == 2) { m.put(kv[0], kv[1]); } });
+            return m;
+        }
+
+        /// What aether can still do, as violations: every capability the decision model says is open.
+        List<String> reach() throws Exception {
+            var bad = new ArrayList<String>();
+            decision().forEach((k, v) -> { if (v.equals("yes")) { bad.add("aether can still: " + k); } });
+            return bad;
+        }
+
+        /// A sha-256 per file under `relative` (path -> digest), the checksum of a tree that must stay untouched.
+        Map<String, String> checksums(String relative) throws Exception {
+            var out = new TreeMap<String, String>();
+            try (Stream<Path> walk = Files.walk(root().resolve(relative))) {
+                for (var p : (Iterable<Path>) walk::iterator) {
+                    var rel = root().relativize(p).toString();
+                    if (Files.isDirectory(p)) { out.put(rel, "<dir>"); continue; }
+                    var d = java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(p));
+                    out.put(rel, java.util.HexFormat.of().formatHex(d));
+                }
+            }
+            return out;
+        }
     }
 
-    private static void copyExec(Path from, Path to) throws IOException {
+    /// etc/group with each member list sorted: gpasswd -a appends, so the order of a list is not part of a membership (fixlist item 2).
+    static String membersAsSets(String group) {
+        return group.lines().map(l -> {
+            var f = l.split(":", -1);
+            if (f.length < 4) { return l; }
+            f[3] = java.util.Arrays.stream(f[3].split(",")).filter(x -> !x.isEmpty()).sorted().collect(Collectors.joining(","));
+            return String.join(":", f);
+        }).collect(Collectors.joining("\n", "", "\n"));
+    }
+
+    static void copyExec(Path from, Path to) throws IOException {
         Files.copy(from, to);
         Files.setPosixFilePermissions(to, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
-    private static final String TIP = "abc1234";
+    static final String TIP = "abc1234";
+    /// bb-co-gc-run.service with only a /run link (UnitFileState enabled-runtime); the default fixture has it persistently enabled so a
+    /// test that is not about the runtime link does not fail on it.
+    static final String RUNTIME_UNIT = "enabled=enabled-runtime\nactive=active\nuser=aether\nexec=/home/aether/bin/gc-run\nwd=\ntriggers=\n";
 
     /// What a correct v1-stop leaves; every line is a violation naming what is still on.
-    private static List<String> stoppedViolations(Host h) throws IOException {
+    static List<String> stoppedViolations(Host h) throws IOException {
         var bad = new ArrayList<String>();
         for (var u : List.of("system/temper-controller.service", "system/kiln.service", "system/temper-alarm.timer", "system/bb-co-gc.timer",
                              "system/bb-co-gc-run.service", "user/bb-watch.service")) {
@@ -131,22 +194,22 @@ class CutoverIT {
             if (!s.contains("enabled=disabled")) { bad.add(u + " still enabled"); }
         }
         for (var c : List.of("kiln-pg", "temper-pg")) {
-            if (!h.get("fake/containers/" + c).equals("exited no\n")) { bad.add("container " + c + ": " + h.get("fake/containers/" + c).trim()); }
+            if (!h.get("fake/containers/" + c).equals("status=exited\npolicy=no\nretries=0\n")) { bad.add("container " + c + ": " + h.get("fake/containers/" + c).replace('\n', ' ').trim()); }
         }
-        if (h.has("fake/crontab")) { bad.add("crontab still there"); }
+        if (h.has("var/spool/cron/crontabs/aether")) { bad.add("crontab still there"); }
         if (h.has("var/lib/systemd/linger/aether")) { bad.add("linger still on"); }
         if (!h.get("etc/passwd").contains("aether:x:1001:1001::/home/aether:/usr/sbin/nologin")) { bad.add("shell not nologin"); }
-        if (!h.get("fake/hash").startsWith("!")) { bad.add("account not locked"); }
+        if (!h.shadow(2).startsWith("!")) { bad.add("account not locked"); }
         if (h.get("etc/group").contains("aether") && Pattern.compile("^(docker|sudo):.*aether", Pattern.MULTILINE).matcher(h.get("etc/group")).find()) { bad.add("still in a group"); }
         if (h.has("fake/procs")) { bad.add("aether processes not killed"); }
-        if (!h.get("fake/containers/grafana").equals("running always\n")) { bad.add("an unrelated container was touched"); }
+        if (!h.get("fake/containers/grafana").equals("status=running\npolicy=always\nretries=0\n")) { bad.add("an unrelated container was touched"); }
         if (!h.get("fake/units/system/ssh.service").contains("active=active")) { bad.add("an unrelated unit was touched"); }
         return bad;
     }
 
     /// The whole story on one fake bigboy: v1-stop live, v2 installed and running, temper-rollback live. Violations are what a
     /// correct pair of scripts never produces.
-    private static List<String> story(Host h) throws Exception {
+    static List<String> story(Host h) throws Exception {
         var bad = new ArrayList<String>();
         var before = h.snapshot();
         var stop = h.script("v1-stop", "--live", TIP);
@@ -194,7 +257,7 @@ class CutoverIT {
         assertThat(Files.getPosixFilePermissions(record.getParent())).isEqualTo(PosixFilePermissions.fromString("rwx------"));
         var text = Files.readString(record);
         assertThat(text).contains("# tip " + TIP, "unit system temper-controller.service enabled active", "unit user bb-watch.service enabled active",
-                                  "unit system bb-co-gc-run.service enabled-runtime active", "container kiln-pg running always", "container temper-pg running unless-stopped",
+                                  "unit system bb-co-gc-run.service enabled active", "container kiln-pg running always", "container temper-pg running unless-stopped",
                                   "shell /bin/bash", "lock P", "linger yes", "group docker alice,aether", "group sudo aether,bob", "cron */5 * * * * /home/aether/bin/bb-sockwatch");
         assertThat(text).doesNotContain("grafana", "ssh.service");
     }
@@ -223,14 +286,12 @@ class CutoverIT {
         assertThat(rb.output()).contains("DRY r3-restore-shell:", "DRY r5-restore-group: gpasswd -M alice,aether docker");
     }
 
-    /// The census enforcer. Failure input: a v1 unit enabled (or active, or only naming aether in ExecStart or WorkingDirectory)
-    /// but absent from v1-units -> REFUSE before any act.
+    /// The census enforcer. Failure input: a unit that runs as aether, enabled or active, but absent from v1-units -> REFUSE before any
+    /// act. (Text that merely names aether, in ExecStart or WorkingDirectory of a unit that runs as someone else, is not v1: S2, CutoverCensusIT.)
     @Test
     void aUnitNamingAetherThatTheListMisses_refusesBeforeAnythingIsStopped(@TempDir Path dir) throws Exception {
         var cases = Map.of("enabled system unit", "system/extra.service|enabled=enabled\nactive=inactive\nuser=aether\nexec=/x\nwd=\n",
                            "active-only unit", "system/extra.service|enabled=static\nactive=active\nuser=aether\nexec=/x\nwd=\n",
-                           "ExecStart under ~aether", "system/extra.service|enabled=enabled\nactive=active\nuser=root\nexec=/home/aether/bin/x\nwd=\n",
-                           "WorkingDirectory under ~aether", "system/extra.service|enabled=enabled\nactive=active\nuser=root\nexec=/usr/bin/x\nwd=/home/aether/w\n",
                            "enabled user unit", "user/extra.service|enabled=enabled\nactive=inactive\nuser=\nexec=/home/aether/x\nwd=\n");
         for (var c : cases.entrySet()) {
             var h = Host.create(Files.createDirectories(dir.resolve("h" + Math.abs(c.getKey().hashCode()))), "$6$salt$hash", V1_LIST);
@@ -296,6 +357,7 @@ class CutoverIT {
     @Test
     void census_printsWhatNamesAether_andChangesNothing(@TempDir Path dir) throws Exception {
         var h = Host.create(dir, "$6$salt$hash", List.of("# nothing listed yet"));
+        h.put("fake/units/system/bb-co-gc-run.service", RUNTIME_UNIT);
         var before = h.snapshot();
 
         var census = h.script("v1-stop", "--census");
@@ -437,7 +499,7 @@ class CutoverIT {
     }
 
     /// Runs `body` while `script` of every Host created in it is the mutated copy.
-    private static List<String> withMutant(String script, List<String> mutated, java.util.concurrent.Callable<List<String>> body) throws Exception {
+    static List<String> withMutant(String script, List<String> mutated, java.util.concurrent.Callable<List<String>> body) throws Exception {
         MUTANT.set(new String[] {script, String.join("\n", mutated) + "\n"});
         try {
             return body.call();
@@ -446,5 +508,5 @@ class CutoverIT {
         }
     }
 
-    private static final ThreadLocal<String[]> MUTANT = new ThreadLocal<>();
+    static final ThreadLocal<String[]> MUTANT = new ThreadLocal<>();
 }

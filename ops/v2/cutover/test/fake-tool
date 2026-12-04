@@ -1,61 +1,286 @@
 #!/usr/bin/env bash
-# Fake systemctl/loginctl/usermod/gpasswd/pkill/pgrep/passwd/crontab/docker/id for the cutover tests: every one is this file,
-# dispatching on its name, keeping all state as files under $FAKE_ROOT (fake/, etc/passwd, etc/group, var/lib/systemd/linger).
-# Never touches anything outside $FAKE_ROOT and $FAKE_LOG. Real-tool behaviour copied where it matters: usermod -L/-U act on
-# the hash prefix "!" and -U refuses to leave an empty hash; gpasswd -d keeps the order of the others.
+# Fake host tools for the cutover tests: every one is this file, dispatching on its name, keeping all state as files under
+# $FAKE_ROOT (fake/, etc/passwd, etc/group, etc/shadow, var/...). Never touches anything outside $FAKE_ROOT and $FAKE_LOG.
+# Tools: id getent chage stat systemctl loginctl usermod passwd gpasswd pkill pgrep crontab at atq atrm runuser su docker sshd
+#        ssh-decision (the test's ground truth, not a host tool: what sshd, PAM, cron, atd and systemd would let aether do).
+# Real-tool behaviour copied where it matters (all [unverified] against a real host; the model is written from the tools' man pages):
+#   usermod -L/-U act on the hash prefix "!", -U refuses to leave an empty hash; usermod -e sets shadow field 8;
+#   gpasswd -d fails for a non-member, -a/-M fail for a user that does not exist (-M validates every name), order is kept;
+#   pkill exits 1 when nothing matched; crontab -u needs root and says "no crontab for" when there is none;
+#   systemctl --user needs --machine=aether@.host to reach aether's manager (without it: root's manager, down); the manager is
+#   up while linger is on (or a session exists), answers only after fake/um-latency failed attempts following enable-linger,
+#   and takes its units down when linger goes off; `disable` of a user unit removes its *.wants link under ~aether, `enable`
+#   makes it; `disable` (no --runtime) leaves a /run link in place, `disable --runtime` leaves a persistent link in place;
+#   docker update --restart=NAME[:N] keeps the count; docker start of temper-pg fails while temper2-pg runs (port 55432).
+# Faults: a line "<substring>[&<substring>...][|<message>[|<rc>]]" in $FAKE_ROOT/fake/fail/<tool> makes that tool exit <rc> (1)
+#   with <message> when its arguments contain every <substring>.
 me=${0##*/}
 F=$FAKE_ROOT/fake
-echo "$me $*" >> "$FAKE_LOG"
-setv() { awk -v k="$2" -v v="$3" 'BEGIN{FS=OFS="="} $1==k{print k"="v; next} {print}' "$1" > "$1.new" && mv "$1.new" "$1"; }
-getv() { sed -n "s/^$2=//p" "$1"; }
+R=$FAKE_ROOT
+[ "$me" = ssh-decision ] || echo "$me $*" >> "$FAKE_LOG"
+today=$(( $(date +%s) / 86400 ))
+
+if [ -f "$F/fail/$me" ]; then
+  while IFS='|' read -r pat msg rc; do
+    [ -n "$pat" ] || continue
+    hit=1; IFS='&' read -ra parts <<< "$pat"
+    for p in "${parts[@]}"; do case " $* " in *"$p"*) ;; *) hit=0;; esac; done
+    if [ $hit = 1 ]; then echo "${msg:-fake: injected failure}" >&2; exit "${rc:-1}"; fi
+  done < "$F/fail/$me"
+fi
+
+caller_uid() { cat "$F/uid" 2>/dev/null || echo 0; }
+setv() { awk -v k="$2" -v v="$3" 'BEGIN{FS=OFS="="} $1==k{print k"="v; found=1; next} {print} END{if(!found) print k"="v}' "$1" > "$1.new" && mv "$1.new" "$1"; }
+getv() { sed -n "s/^$2=//p" "$1" | head -1; }
+uid_of() { awk -F: -v u="$1" '$1==u{print $3}' "$R/etc/passwd"; }
+user_exists() { grep -q "^$1:" "$R/etc/passwd"; }
+shadow_get() { awk -F: -v u="$1" -v n="$2" '$1==u{print $n}' "$R/etc/shadow"; }
+shadow_set() { awk -F: -v OFS=: -v u="$1" -v n="$2" -v v="$3" '$1==u{$n=v} {print}' "$R/etc/shadow" > "$R/etc/shadow.new" && mv "$R/etc/shadow.new" "$R/etc/shadow"; }
+to_days() { # YYYY-MM-DD | days | "" | -1  ->  days since epoch, or empty
+  case $1 in ''|-1) echo "";; *-*-*) echo $(( $(date -u -d "$1" +%s) / 86400 ));; *) echo "$1";; esac
+}
+um_up() { # is aether's user manager reachable?
+  [ ! -e "$F/user-manager-down" ] || return 1
+  [ -e "$R/var/lib/systemd/linger/aether" ] || [ -e "$F/session" ] || return 1
+  if [ -s "$F/um-pending" ] && [ "$(cat "$F/um-pending")" -gt 0 ]; then echo $(( $(cat "$F/um-pending") - 1 )) > "$F/um-pending"; return 1; fi
+  return 0
+}
+
+sshd_cfg() { # effective sshd settings, first value wins (DenyUsers/AllowUsers accumulate); Match blocks are NOT modelled
+  cat "$R"/etc/ssh/sshd_config.d/*.conf "$R/etc/ssh/sshd_config" 2>/dev/null | awk '
+    tolower($1)=="match" {stop=1}
+    stop || /^[[:space:]]*(#|$)/ {next}
+    { k=tolower($1); $1=""; sub(/^ /,"");
+      if (k=="denyusers"||k=="allowusers") acc[k]=acc[k]" "$0; else if (!(k in v)) v[k]=$0 }
+    END { for (k in v) print k" "v[k]; for (k in acc) print k" "acc[k] }' | sort
+}
+cfg() { sshd_cfg | awk -v k="$1" -v d="$2" '$1==k{$1=""; sub(/^ /,""); print; f=1} END{if(!f) print d}'; }
+
 case $me in
-id) echo 0; exit 0;;
+id)
+  case $1 in
+    -u) if [ $# -ge 2 ]; then uid_of "$2"; else caller_uid; fi; exit 0;;
+    -un) if [ $# -ge 2 ]; then echo "$2"; else echo root; fi; exit 0;;
+    -g) awk -F: -v u="$2" '$1==u{print $4}' "$R/etc/passwd"; exit 0;;
+    -Gn) { awk -F: -v u="$2" '$1==u{print $4}' "$R/etc/passwd" | while read -r g; do awk -F: -v g="$g" '$3==g{print $1}' "$R/etc/group"; done
+           awk -F: -v u="$2" '{n=split($4,m,","); for(i=1;i<=n;i++) if(m[i]==u) print $1}' "$R/etc/group"; } | sort -u | tr '\n' ' '; echo; exit 0;;
+  esac
+  caller_uid; exit 0;;
+getent)
+  db=$1; key=${2:-}
+  case $db in
+    passwd|group|shadow) if [ -z "$key" ]; then cat "$R/etc/$db"; else grep "^$key:" "$R/etc/$db" || exit 2; fi; exit 0;;
+  esac; exit 2;;
+chage)
+  case $1 in
+    -l) e=$(shadow_get "$2" 8); if [ -z "$e" ]; then x=never; else x="day $e"; fi
+        printf 'Last password change\t\t\t\t\t: Jan 01, 2026\nAccount expires\t\t\t\t\t\t: %s\n' "$x"; exit 0;;
+    -E) shadow_set "$3" 8 "$(to_days "$2")"; exit 0;;
+  esac; exit 0;;
+stat)
+  fmt=; paths=()
+  while [ $# -gt 0 ]; do case $1 in -c) fmt=$2; shift 2;; --format=*) fmt=${1#--format=}; shift;; -L|--dereference) shift;; *) paths+=("$1"); shift;; esac; done
+  for p in "${paths[@]}"; do
+    uid=0; if [ -d "$p" ]; then mode=755; elif [ -x "$p" ]; then mode=755; else mode=644; fi
+    if [ -f "$F/stat-override" ]; then
+      while read -r suffix ouid omode; do
+        [ -n "$suffix" ] || continue
+        case $p in *"$suffix") uid=$ouid; mode=$omode;; esac
+      done < "$F/stat-override"
+    fi
+    owner=root; [ "$uid" = 0 ] || owner=uid$uid
+    out=${fmt//%a/$mode}; out=${out//%u/$uid}; out=${out//%U/$owner}; out=${out//%g/0}; out=${out//%G/root}; out=${out//%n/$p}
+    echo "$out"
+  done; exit 0;;
 systemctl)
-  scope=system; args=()
-  for a in "$@"; do case $a in --user) scope=user;; --machine=*|--no-legend|--no-pager|--plain|--type=*|--all) ;; *) args+=("$a");; esac; done
-  if [ $scope = user ] && [ -e "$F/user-manager-down" ]; then echo "Failed to connect to bus" >&2; exit 1; fi
+  scope=system; args=(); machine=
+  for a in "$@"; do case $a in --user) scope=user;; --machine=*) machine=${a#--machine=};; --no-legend|--no-pager|--plain|--type=*|--all) ;; *) args+=("$a");; esac; done
+  if [ $scope = user ]; then
+    [ "$machine" = "aether@.host" ] || { echo "Failed to connect to bus: No medium found" >&2; exit 1; }
+    um_up || { echo "Failed to connect to bus: No such file or directory" >&2; exit 1; }
+  fi
   d=$F/units/$scope; set -- "${args[@]}"; cmd=$1; shift
+  wants=$R/home/aether/.config/systemd/user/default.target.wants
+  state_of() { # persistent link + runtime link -> UnitFileState
+    local e rt; e=$(getv "$1" enabled); rt=$(getv "$1" rtlink)
+    case $e in enabled) echo enabled;; enabled-runtime) echo enabled-runtime;; *) if [ "$rt" = yes ]; then echo enabled-runtime; else echo "$e"; fi;; esac
+  }
   case $cmd in
-    list-unit-files) for u in "$d"/*; do [ -f "$u" ] && echo "${u##*/} $(getv "$u" enabled)"; done; exit 0;;
-    list-units) for u in "$d"/*; do [ -f "$u" ] && echo "${u##*/} loaded $(getv "$u" active) running desc"; done; exit 0;;
-    show) names=(); while [ $# -gt 0 ]; do case $1 in -p) shift 2;; -*) shift;; *) names+=("$1"); shift;; esac; done
-          for n in "${names[@]}"; do u=$d/$n
-            if [ -f "$u" ]; then printf 'Id=%s\nUser=%s\nExecStart=%s\nWorkingDirectory=%s\nUnitFileState=%s\nActiveState=%s\n\n' \
-              "$n" "$(getv "$u" user)" "$(getv "$u" exec)" "$(getv "$u" wd)" "$(getv "$u" enabled)" "$(getv "$u" active)"
-            else printf 'Id=%s\nUnitFileState=\nActiveState=inactive\n\n' "$n"; fi; done; exit 0;;
-    stop|start|disable|enable) rt=0; [ "$1" = --runtime ] && { rt=1; shift; }; u=$d/$1
+    list-unit-files) for u in "$d"/*; do [ -f "$u" ] || continue; if [ -n "$(getv "$u" alias-of)" ]; then echo "${u##*/} alias"; else echo "${u##*/} $(state_of "$u")"; fi; done; exit 0;;
+    list-units) for u in "$d"/*; do [ -f "$u" ] || continue; [ -n "$(getv "$u" alias-of)" ] || echo "${u##*/} loaded $(getv "$u" active) running desc"; done; exit 0;;
+    show) names=(); props=(); while [ $# -gt 0 ]; do case $1 in -p) props+=("$2"); shift 2;; -*) shift;; *) names+=("$1"); shift;; esac; done
+          [ ${#props[@]} -gt 0 ] || props=(Id User ExecStart WorkingDirectory UnitFileState ActiveState Triggers Unit DropInPaths)
+          for n in "${names[@]}"; do u=$d/$n; id=$n
+            if [ -f "$u" ] && [ -n "$(getv "$u" alias-of)" ]; then id=$(getv "$u" alias-of); u=$d/$id; fi
+            if [ -f "$u" ]; then
+              usr=$(getv "$u" dropin-user); [ -n "$usr" ] || usr=$(getv "$u" user)
+              trg=$(getv "$u" triggers); [ -n "$trg" ] || case $id in *.timer|*.socket|*.path) trg="${id%.*}.service";; esac
+              dip=; [ -z "$(getv "$u" dropin-user)" ] || dip="/etc/systemd/system/$id.d/override.conf"
+              for p in "${props[@]}"; do case $p in
+                Id) echo "Id=$id";; User) echo "User=$usr";; ExecStart) echo "ExecStart=$(getv "$u" exec)";; WorkingDirectory) echo "WorkingDirectory=$(getv "$u" wd)";;
+                UnitFileState) echo "UnitFileState=$(state_of "$u")";; ActiveState) echo "ActiveState=$(getv "$u" active)";;
+                Triggers) echo "Triggers=$trg";; Unit) echo "Unit=$trg";; DropInPaths) echo "DropInPaths=$dip";; esac; done
+            else
+              for p in "${props[@]}"; do case $p in Id) echo "Id=$n";; ActiveState) echo "ActiveState=inactive";; LoadState) echo "LoadState=not-found";; *) echo "$p=";; esac; done
+            fi; echo; done; exit 0;;
+    stop|start|disable|enable) rt=0; [ "${1:-}" = --runtime ] && { rt=1; shift; }; u=$d/$1
           [ -f "$u" ] || { echo "Unit $1 not found" >&2; exit 1; }
-          case $cmd in stop) setv "$u" active inactive;; start) setv "$u" active active;; disable) setv "$u" enabled disabled;;
-            enable) if [ $rt = 1 ]; then setv "$u" enabled enabled-runtime; else setv "$u" enabled enabled; fi;; esac; exit 0;;
+          e=$(getv "$u" enabled)
+          case $cmd in
+            stop) setv "$u" active inactive;;
+            start) setv "$u" active active;;
+            disable)
+              if [ $rt = 1 ]; then setv "$u" rtlink no; [ "$e" != enabled-runtime ] || setv "$u" enabled disabled
+              else [ "$e" != enabled ] || setv "$u" enabled disabled
+                   if [ $scope = user ]; then rm -f "$wants/$1"; fi; fi;;
+            enable)
+              if [ $rt = 1 ]; then if [ "$e" = enabled ]; then setv "$u" rtlink yes; else setv "$u" enabled enabled-runtime; fi
+              else setv "$u" enabled enabled; if [ $scope = user ]; then mkdir -p "$wants" && : > "$wants/$1"; fi; fi;;
+          esac; exit 0;;
   esac; exit 2;;
 loginctl)
-  case $1 in disable-linger) rm -f "$FAKE_ROOT/var/lib/systemd/linger/$2";;
-    enable-linger) mkdir -p "$FAKE_ROOT/var/lib/systemd/linger"; : > "$FAKE_ROOT/var/lib/systemd/linger/$2";; esac; exit 0;;
+  case $1 in
+    disable-linger) rm -f "$R/var/lib/systemd/linger/$2"
+                    if [ ! -e "$F/session" ]; then for u in "$F/units/user"/*; do [ -f "$u" ] && setv "$u" active inactive; done; fi;;
+    enable-linger) mkdir -p "$R/var/lib/systemd/linger"; : > "$R/var/lib/systemd/linger/$2"
+                   if [ -f "$F/um-latency" ]; then cp "$F/um-latency" "$F/um-pending"; else echo 0 > "$F/um-pending"; fi
+                   for u in "$F/units/user"/*; do [ -f "$u" ] && [ "$(getv "$u" enabled)" = enabled ] && setv "$u" active active; done;;
+  esac; exit 0;;
 usermod)
   case $1 in
-    -L) h=$(cat "$F/hash"); case $h in '!'*) ;; *) h="!$h";; esac; printf '%s' "$h" > "$F/hash";;
-    -U) h=$(cat "$F/hash"); h=${h#!}; [ -n "$h" ] || { echo "usermod: unlocking would result in a passwordless account" >&2; exit 1; }; printf '%s' "$h" > "$F/hash";;
-    -s) awk -F: -v OFS=: -v u="$3" -v s="$2" '$1==u{$7=s} {print}' "$FAKE_ROOT/etc/passwd" > "$FAKE_ROOT/etc/passwd.new" && mv "$FAKE_ROOT/etc/passwd.new" "$FAKE_ROOT/etc/passwd";;
+    -L) h=$(shadow_get "$2" 2); case $h in '!'*) ;; *) h="!$h";; esac; shadow_set "$2" 2 "$h";;
+    -U) h=$(shadow_get "$2" 2); h=${h#!}; [ -n "$h" ] || { echo "usermod: unlocking would result in a passwordless account" >&2; exit 1; }; shadow_set "$2" 2 "$h";;
+    -s) awk -F: -v OFS=: -v u="$3" -v s="$2" '$1==u{$7=s} {print}' "$R/etc/passwd" > "$R/etc/passwd.new" && mv "$R/etc/passwd.new" "$R/etc/passwd";;
+    -e) shadow_set "$3" 8 "$(to_days "$2")";;
   esac; exit 0;;
 passwd)
-  case $1 in -S) h=$(cat "$F/hash"); case $h in '') s=NP;; '!'*|'*'*) s=L;; *) s=P;; esac; echo "$2 $s 2026-01-01 0 99999 7 -1";;
-    -d) : > "$F/hash";; esac; exit 0;;
+  case $1 in
+    -S) h=$(shadow_get "$2" 2); case $h in '') s=NP;; '!'*|'*'*) s=L;; *) s=P;; esac; echo "$2 $s 2026-01-01 0 99999 7 -1";;
+    -d) shadow_set "$2" 2 "";;
+    -l) h=$(shadow_get "$2" 2); case $h in '!'*) ;; *) h="!$h";; esac; shadow_set "$2" 2 "$h";;
+  esac; exit 0;;
 gpasswd)
   case $1 in
-    -d) awk -F: -v OFS=: -v u="$2" -v g="$3" '$1==g{n=split($4,m,","); o=""; for(i=1;i<=n;i++) if(m[i]!=u) o=(o==""?m[i]:o","m[i]); $4=o} {print}' "$FAKE_ROOT/etc/group" > "$FAKE_ROOT/etc/group.new" && mv "$FAKE_ROOT/etc/group.new" "$FAKE_ROOT/etc/group";;
-    -M) awk -F: -v OFS=: -v l="$2" -v g="$3" '$1==g{$4=l} {print}' "$FAKE_ROOT/etc/group" > "$FAKE_ROOT/etc/group.new" && mv "$FAKE_ROOT/etc/group.new" "$FAKE_ROOT/etc/group";;
+    -d) user_exists "$2" || { echo "gpasswd: user '$2' does not exist" >&2; exit 3; }
+        grep -q "^$3:" "$R/etc/group" || { echo "gpasswd: group '$3' does not exist" >&2; exit 3; }
+        awk -F: -v u="$2" -v g="$3" '$1==g{n=split($4,m,","); for(i=1;i<=n;i++) if(m[i]==u) ok=1} END{exit !ok}' "$R/etc/group" || { echo "gpasswd: user '$2' is not a member of '$3'" >&2; exit 3; }
+        awk -F: -v OFS=: -v u="$2" -v g="$3" '$1==g{n=split($4,m,","); o=""; for(i=1;i<=n;i++) if(m[i]!=u) o=(o==""?m[i]:o","m[i]); $4=o} {print}' "$R/etc/group" > "$R/etc/group.new" && mv "$R/etc/group.new" "$R/etc/group";;
+    -a) user_exists "$2" || { echo "gpasswd: user '$2' does not exist" >&2; exit 3; }
+        grep -q "^$3:" "$R/etc/group" || { echo "gpasswd: group '$3' does not exist" >&2; exit 3; }
+        awk -F: -v OFS=: -v u="$2" -v g="$3" '$1==g{n=split($4,m,","); for(i=1;i<=n;i++) if(m[i]==u) ok=1; if(!ok) $4=($4==""?u:$4","u)} {print}' "$R/etc/group" > "$R/etc/group.new" && mv "$R/etc/group.new" "$R/etc/group";;
+    -M) grep -q "^$3:" "$R/etc/group" || { echo "gpasswd: group '$3' does not exist" >&2; exit 3; }
+        for m in $(echo "$2" | tr ',' ' '); do user_exists "$m" || { echo "gpasswd: user '$m' does not exist" >&2; exit 3; }; done
+        awk -F: -v OFS=: -v l="$2" -v g="$3" '$1==g{$4=l} {print}' "$R/etc/group" > "$R/etc/group.new" && mv "$R/etc/group.new" "$R/etc/group";;
   esac; exit 0;;
-pkill) rm -f "$F/procs"; exit 0;;
+pkill)
+  [ -e "$F/procs" ] || exit 1
+  case " $* " in
+    *" -KILL "*|*" -9 "*) [ -e "$F/immortal" ] || rm -f "$F/procs";;
+    *) [ -e "$F/immortal" ] || [ -e "$F/stubborn" ] || rm -f "$F/procs";;
+  esac; exit 0;;
 pgrep) [ -e "$F/procs" ]; exit $?;;
 crontab)
-  case $3 in -l) [ -f "$F/crontab" ] || { echo "no crontab for aether" >&2; exit 1; }; cat "$F/crontab";;
-    -r) rm -f "$F/crontab";; *) cp "$3" "$F/crontab";; esac; exit 0;;
-docker)
-  shift_args=("$@"); case $1 in
-    inspect) c=$F/containers/${@: -1}; [ -f "$c" ] || exit 1; cat "$c";;
-    stop) c=$F/containers/$2; [ -f "$c" ] || exit 1; echo "exited $(cut -d' ' -f2 "$c")" > "$c";;
-    start) c=$F/containers/$2; [ -f "$c" ] || exit 1; echo "running $(cut -d' ' -f2 "$c")" > "$c";;
-    update) c=$F/containers/$3; [ -f "$c" ] || exit 1; echo "$(cut -d' ' -f1 "$c") ${2#--restart=}" > "$c";;
+  user=; mode=; file=
+  while [ $# -gt 0 ]; do case $1 in -u) user=$2; shift 2;; -l) mode=l; shift;; -r) mode=r; shift;; *) file=$1; shift;; esac; done
+  spool=$R/var/spool/cron/crontabs/${user:-root}
+  if [ -n "$user" ] && [ "$(caller_uid)" != 0 ]; then echo "crontab: must be privileged to use -u" >&2; exit 1; fi
+  case $mode in
+    l) [ -f "$spool" ] || { echo "no crontab for ${user:-root}" >&2; exit 1; }; cat "$spool";;
+    r) [ -f "$spool" ] || { echo "no crontab for ${user:-root}" >&2; exit 1; }; rm -f "$spool";;
+    *) mkdir -p "${spool%/*}"; cp "$file" "$spool";;
   esac; exit 0;;
+at|atq|atrm)
+  spool=$R/var/spool/cron/atjobs; mkdir -p "$spool"; as=${FAKE_AS:-root}
+  if [ $me = atq ] || { [ $me = at ] && [ "${1:-}" = -l ]; }; then
+    for j in "$spool"/*; do [ -f "$j" ] || continue
+      u=$(sed -n 's/^# atrun uid=\([0-9]*\).*/\1/p' "$j"); on=$(awk -F: -v u="$u" '$3==u{print $1}' "$R/etc/passwd")
+      printf '%s\t%s a %s\n' "$(sed -n 's/^# fake-id //p' "$j")" "$(sed -n 's/^# fake-time //p' "$j")" "$on"; done; exit 0; fi
+  if [ $me = atrm ] || { [ $me = at ] && [ "${1:-}" = -r ]; }; then [ $me = atrm ] || shift
+    for id in "$@"; do j=$(grep -l "^# fake-id $id\$" "$spool"/* 2>/dev/null | head -1); if [ -n "$j" ]; then rm -f "$j"; else echo "Cannot find jobid $id" >&2; exit 1; fi; done; exit 0; fi
+  if [ "${1:-}" = -c ]; then j=$(grep -l "^# fake-id $2\$" "$spool"/* 2>/dev/null | head -1); [ -n "$j" ] || exit 1; cat "$j"; exit 0; fi
+  time=; src=-
+  while [ $# -gt 0 ]; do case $1 in -t) time=$2; shift 2;; -f) src=$2; shift 2;; -q|-m|-M|-v) shift;; *) time=${time:-$*}; break;; esac; done
+  id=$(( $(ls "$spool" | wc -l) + 1 )); uid=$(uid_of "$as"); [ -n "$uid" ] || uid=0
+  { echo '#!/bin/sh'; echo "# atrun uid=$uid gid=$uid"; echo "# fake-id $id"; echo "# fake-time $time"; cat "$src"; } > "$spool/a$(printf %05d $id)"
+  exit 0;;
+runuser|su)
+  as=; cmd=()
+  while [ $# -gt 0 ]; do case $1 in
+    -u) as=$2; shift 2; [ "${1:-}" != -- ] || shift; cmd=("$@"); break;;
+    -c) cmd=(bash -c "$2"); shift 2;;
+    -s|-g|-G) shift 2;;
+    -l|-m|-p|-) shift;;
+    --) shift; cmd=("$@"); break;;
+    *) as=${as:-$1}; shift;; esac; done
+  FAKE_AS=$as exec "${cmd[@]}";;
+docker)
+  c_status() { getv "$F/containers/$1" status; }
+  case $1 in
+    inspect) shift; fmt=; names=()
+             while [ $# -gt 0 ]; do case $1 in -f|--format) fmt=$2; shift 2;; --type) shift 2;; *) names+=("$1"); shift;; esac; done
+             for n in "${names[@]}"; do c=$F/containers/$n; [ -f "$c" ] || { echo "Error: No such container: $n" >&2; exit 1; }
+               st=$(getv "$c" status); pol=$(getv "$c" policy); rc=$(getv "$c" retries)
+               out=${fmt:-'{{.State.Status}}'}
+               out=${out//'{{.State.Status}}'/$st}; out=${out//'{{.HostConfig.RestartPolicy.Name}}'/$pol}
+               out=${out//'{{.HostConfig.RestartPolicy.MaximumRetryCount}}'/${rc:-0}}
+               out=${out//'{{.State.Paused}}'/$([ "$st" = paused ] && echo true || echo false)}
+               out=${out//'{{.State.Restarting}}'/$([ "$st" = restarting ] && echo true || echo false)}
+               out=${out//'{{.State.Running}}'/$(case $st in running|restarting|paused) echo true;; *) echo false;; esac)}
+               echo "$out"; done; exit 0;;
+    stop) [ -f "$F/containers/$2" ] || { echo "Error: No such container: $2" >&2; exit 1; }; setv "$F/containers/$2" status exited; exit 0;;
+    start) [ -f "$F/containers/$2" ] || { echo "Error: No such container: $2" >&2; exit 1; }
+           if [ "$2" = temper-pg ] && [ "$(c_status temper2-pg 2>/dev/null)" = running ]; then echo "Error: port is already allocated (55432)" >&2; exit 1; fi
+           setv "$F/containers/$2" status running; exit 0;;
+    update) pol=${2#--restart=}; c=$F/containers/$3; [ -f "$c" ] || { echo "Error: No such container: $3" >&2; exit 1; }
+            case $pol in *:*) setv "$c" policy "${pol%%:*}"; setv "$c" retries "${pol#*:}";; *) setv "$c" policy "$pol"; setv "$c" retries 0;; esac; exit 0;;
+    rm) shift; force=0; [ "${1:-}" = -f ] && { force=1; shift; }
+        for n in "$@"; do [ -f "$F/containers/$n" ] || { echo "Error: No such container: $n" >&2; exit 1; }
+          [ "$force" = 1 ] || [ "$(c_status "$n")" != running ] || { echo "Error: cannot remove a running container" >&2; exit 1; }
+          rm -f "$F/containers/$n"; done; exit 0;;
+  esac; exit 0;;
+sshd)
+  [ "$1" = -T ] || exit 0
+  sshd_cfg; exit 0;;
+ssh-decision)
+  uid=$(uid_of aether); home=$(awk -F: '$1=="aether"{print $6}' "$R/etc/passwd")
+  hash=$(shadow_get aether 2); expire=$(shadow_get aether 8)
+  locked=no; case $hash in '!'*|'*'*) locked=yes;; esac
+  expired=no; if [ -n "$expire" ] && [ "$expire" -le "$today" ]; then expired=yes; fi
+  usepam=$(cfg usepam no)
+  pam_ok=$([ "$expired" = no ] && echo yes || echo no)
+  if [ -f "$R/etc/pam.d/sshd" ]; then
+    first=$(grep -E '^account' "$R/etc/pam.d/sshd" | grep -Eo 'pam_(permit|deny|unix)\.so' | head -1)
+    case $first in pam_permit.so) pam_ok=yes;; pam_deny.so) pam_ok=no;; esac
+  fi
+  if [ "$usepam" = yes ]; then acct=$pam_ok; else acct=yes; { [ "$locked" = no ] && [ "$expired" = no ]; } || acct=no; fi
+  denied=no
+  for u in $(cfg denyusers ""); do case $u in aether|"$uid") denied=yes;; esac; done
+  allow=$(cfg allowusers ""); if [ -n "$allow" ]; then denied=yes; for u in $allow; do [ "$u" = aether ] && denied=no; done; fi
+  haskey=no
+  for f in $(cfg authorizedkeysfile ".ssh/authorized_keys"); do f=${f//%u/aether}; f=${f//%h/$home}; case $f in /*) ;; *) f=$home/$f;; esac
+    if grep -qs 'ssh-' "$R$f"; then haskey=yes; fi; done
+  akc=$(cfg authorizedkeyscommand none); if [ "$akc" != none ] && grep -qs 'ssh-' "$F/akc-keys"; then haskey=yes; fi
+  key=no; if [ "$haskey" = yes ] && [ "$(cfg pubkeyauthentication yes)" = yes ] && [ "$denied" = no ] && [ "$acct" = yes ]; then key=yes; fi
+  hashok=no; if [ -n "$hash" ] && [ "$locked" = no ]; then hashok=yes; fi
+  if [ -z "$hash" ] && [ "$(cfg permitemptypasswords no)" = yes ]; then hashok=yes; fi
+  pw=no; if [ "$(cfg passwordauthentication yes)" = yes ] && [ "$hashok" = yes ] && [ "$denied" = no ] && [ "$acct" = yes ]; then pw=yes; fi
+  auth=no; if [ "$key" = yes ] || [ "$pw" = yes ]; then auth=yes; fi
+  fwd=no; if [ "$auth" = yes ]; then case $(cfg allowtcpforwarding yes) in no|remote) ;; *) [ "$(cfg disableforwarding no)" = yes ] || fwd=yes;; esac; fi
+  cron=no; if [ -f "$R/var/spool/cron/crontabs/aether" ] && [ "$pam_ok" = yes ]; then cron=yes; fi
+  at=no; if grep -qs "^# atrun uid=$uid " "$R"/var/spool/cron/atjobs/*; then at=yes; fi
+  um=no; if [ -e "$R/var/lib/systemd/linger/aether" ] || [ -e "$F/session" ]; then um=yes; fi
+  runs_as() { local u d=$F/units/system/$1; u=$(getv "$d" dropin-user); [ -n "$u" ] || u=$(getv "$d" user)
+              [ -n "$u" ] && { [ "$u" = aether ] || [ "$u" = "$uid" ] || [ "$(uid_of "$u")" = "$uid" ]; }; }
+  on() { local e a; e=$(getv "$F/units/system/$1" enabled); a=$(getv "$F/units/system/$1" active); case $e in enabled|enabled-runtime) return 0;; esac; [ "$a" = active ]; }
+  su=no
+  for f in "$F/units/system"/*; do [ -f "$f" ] || continue; n=${f##*/}
+    if runs_as "$n" && on "$n"; then su=yes; fi
+    case $n in *.timer|*.socket|*.path) t=$(getv "$f" triggers); [ -n "$t" ] || t="${n%.*}.service"
+      if [ -f "$F/units/system/$t" ] && runs_as "$t" && on "$n"; then su=yes; fi;; esac
+  done
+  pr=no; [ -e "$F/procs" ] && pr=yes
+  echo "ssh-key-auth $key"; echo "ssh-password-auth $pw"; echo "ssh-session $auth"; echo "ssh-forward $fwd"
+  echo "cron $cron"; echo "at $at"; echo "user-manager $um"; echo "system-units $su"; echo "processes $pr"
+  exit 0;;
 esac
 echo "fake-tool: no fake for $me" >&2; exit 99
