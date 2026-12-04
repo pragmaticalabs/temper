@@ -26,7 +26,7 @@ class SubmitSourceHttpTest extends SubmitTestBase {
         var accepted = submit(raw(4));
 
         assertThat(accepted.statusCode()).as(accepted.body()).isEqualTo(200);
-        assertThat(harness.queryString("SELECT last_ref_at > now() - interval '1 hour' FROM blobs WHERE sha256 = '" + BUNDLE + "'"))
+        assertThat(harness.queryString("SELECT (last_ref_at > now() - interval '1 hour')::text FROM blobs WHERE sha256 = '" + BUNDLE + "'"))
                 .isEqualTo("true");
     }
 
