@@ -90,7 +90,7 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     /// `201` stored; a repeat of the stored hash answers `200` through [Refused] (MARKED GUESS: the route declares `201`, and a
     /// success has one status).
     private static Route<String> recordRoute(Agents slice) {
-        return Route.withRequestContext(Route.<Handler<String>> post("/agent/v1/records/")
+        return Route.withRequestContext(Route.<Handler<String>> put("/agent/v1/records/")
                                              .withPath(PathParameter.aString())
                                              .to(id -> Promise.success(request -> upload(slice, id, request)))
                                              .withSecurity(SecurityPolicy.roleRequired(AGENT_ROLE))
