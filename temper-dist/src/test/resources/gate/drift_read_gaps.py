@@ -432,6 +432,55 @@ def polkit_returns_a_block_closed_without_a_semicolon_leaves_no_condition_behind
        [("YES", ['subject.user == "a"']), ("NO", [])])
 
 
+def polkit_returns_a_brace_in_a_string_is_not_a_block_edge():
+    code = 'if (subject.user == "a") { var s = "}"; return polkit.Result.YES; }'
+    eq(m.polkit_returns("r", code), [("YES", ['subject.user == "a"'])])
+
+
+def polkit_returns_a_closing_brace_ends_the_single_statements_open_inside_its_block():
+    one = 'if (subject.user == "a") { if (x) return polkit.Result.NO }\nreturn polkit.Result.YES;'
+    eq(m.polkit_returns("r", one), [("NO", ['subject.user == "a"', "x"]), ("YES", [])])
+    two = 'if (subject.user == "a") { if (x) f(); else return polkit.Result.NO }\nreturn polkit.Result.YES;'
+    eq(m.polkit_returns("r", two), [("NO", ['subject.user == "a"']), ("YES", [])])
+
+
+def timer_findings_unreadable_cron_dir_or_file_is_unread():
+    m.present = lambda p, k="stat": False
+    m.host_read = lambda p, k="file": m.Got(m.UNREADABLE if k == "list" else m.ABSENT, None, None, "denied")
+    raises(m.Unread, m.timer_findings, "aether")
+    m.host_read = lambda p, k="file": m.Got(m.UNREADABLE if k == "file" else m.ABSENT, None, None, "denied")
+    raises(m.Unread, m.timer_findings, "aether")
+
+
+def polkit_returns_a_compound_statement_as_a_braceless_body_is_unread():
+    for code in ('if (subject.user == "a") if (x) { return polkit.Result.YES; }\nreturn polkit.Result.NO;',
+                 'if (subject.user == "a") while (x) { return polkit.Result.YES; }\nreturn polkit.Result.NO;',
+                 'if (subject.user == "o") if (x) { f(); } else { return polkit.Result.YES; }\nreturn polkit.Result.NO;',
+                 'if (subject.user == "a") x = {k: 1};\nreturn polkit.Result.YES;'):
+        raises(m.Unread, m.polkit_returns, "r", code)
+
+
+def polkit_returns_an_else_ends_the_braceless_statement_before_it_with_no_semicolon():
+    eq(m.polkit_returns("r", 'if (subject.user == "a") return polkit.Result.NO\nelse return polkit.Result.YES\n'),
+       [("NO", ['subject.user == "a"']), ("YES", [])])
+    eq(m.polkit_returns("r", 'if (subject.user == "a") return polkit.Result.YES\nelse return polkit.Result.NO\nreturn polkit.Result.NO;'),
+       [("YES", ['subject.user == "a"']), ("NO", []), ("NO", [])])
+
+
+def polkit_returns_a_parenthesis_in_a_string_of_the_condition_does_not_close_it():
+    eq(m.polkit_returns("r", 'if (subject.user == ")") return polkit.Result.YES;\nreturn polkit.Result.NO;'),
+       [("YES", ['subject.user == ")"']), ("NO", [])])
+
+
+def polkit_returns_a_template_literal_is_unread():
+    raises(m.Unread, m.polkit_returns, "r", 'var t = `}`; if (subject.user == "a") { return polkit.Result.YES; }')
+
+
+def polkit_wrapped_an_escaped_quote_does_not_end_the_string():
+    eq(m.polkit_wrapped('("a\\")")'), True)
+    eq(m.polkit_wrapped('("a\\")") || ("b")'), False)
+
+
 CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_login", "plant_empty_cron", "plant_pid_ns", "plant_view")}
 
 if sys.argv[2] == "--list":
