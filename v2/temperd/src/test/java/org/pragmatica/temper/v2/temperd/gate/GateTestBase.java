@@ -120,14 +120,14 @@ abstract class GateTestBase {
         return send(request("/api/v1/accepts" + query, key).GET());
     }
 
-    /// The answer of a post: the body as served, or the JSON an error answer carries in its message (the status is the caller's check).
+    /// The answer of a post: the body as served, or the JSON an error answer carries in its problem `detail` (or `message`) (the status is the caller's check).
     static JsonNode answer(HttpResponse<String> response) {
         var node = json(response.body());
 
         if (node.has("outcome")) {
             return node;
         }
-        var message = node.path("message").asString("");
+        var message = node.path("detail").asString(node.path("message").asString(""));
         var start = message.indexOf('{');
 
         return start < 0 ? node : json(message.substring(start));
