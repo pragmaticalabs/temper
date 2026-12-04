@@ -61,13 +61,13 @@ class GateSurfaceTest {
     }
 
     @Test
-    void theCheckFormsOnlyCommand_isTheReadOnlyFragmentPathRead() throws Exception {
+    void theCheckFormsOnlyCommand_isTheReadersReadOnlyCommandRead() throws Exception {
         var calls = List.of(Files.readString(GateFixture.GATE).split("\n"))
                         .stream()
                         .filter(l -> l.matches(".*(subprocess\\.(run|Popen|call|check_call|check_output)\\(|os\\.(exec|system|popen|spawn|posix_spawn)).*"))
                         .collect(Collectors.toList());
 
         assertThat(calls).hasSize(1);
-        assertThat(calls.getFirst()).contains("subprocess.run(command");
+        assertThat(calls.getFirst()).contains("subprocess.run(argv");
     }
 }

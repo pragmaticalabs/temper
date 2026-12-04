@@ -215,7 +215,7 @@ class GateReaderTest {
         var result = host.races(raceCase);
 
         assertThat(result.err()).isEmpty();
-        assertThat(result.out().strip()).isEqualTo("rc=0");
+        assertThat(result.out()).startsWith("temper-gate: check reboot ok").endsWith("rc=0\n");
     }
 
     @ParameterizedTest
@@ -272,7 +272,7 @@ class GateReaderTest {
         var result = host.run("--check", "reboot");
 
         assertThat(result.rc()).isEqualTo(82);
-        assertThat(result.err().lines().filter(l -> l.contains("pid=926"))).as("counted once, not again through the link").hasSize(1);
+        assertThat(result.out().lines().filter(l -> l.contains("pid=926"))).as("counted once, not again through the link").hasSize(1);
     }
 
     @Test
