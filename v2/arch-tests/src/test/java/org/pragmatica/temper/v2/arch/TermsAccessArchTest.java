@@ -46,4 +46,11 @@ class TermsAccessArchTest {
         assertThat(classes.contain("org.pragmatica.temper.v2.terms.TermsClient")).isTrue();
         assertThat(classes.contain("org.pragmatica.temper.v2.protocol.spec.Spec")).isTrue();
     }
+
+    /// Instrument check for the exemption: it names classes that exist, so a renamed or removed client class cannot leave a
+    /// name that exempts nothing (and a class added to the client module is gated until it is listed).
+    @ArchTest
+    static void theExemptClasses_areTheClientModulesClasses(JavaClasses classes) {
+        assertThat(TermsGate.CLIENT_CLASSES).isNotEmpty().allMatch(classes::contain);
+    }
 }
