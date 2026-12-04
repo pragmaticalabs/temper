@@ -8,10 +8,12 @@ import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.spec.SpecError;
 import org.pragmatica.temper.v2.protocol.verdict.CauseTable;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
@@ -46,6 +48,12 @@ public sealed interface Reading {
                                                                                                                     Verdict.Running.running(cause.text()))).or(Served::unfinished));
             case Waiting _, Offered _ -> Result.success(Served.unfinished());
         };
+    }
+
+    /// The verdict and the cause of a submit the controller refused (design 3.1, `submit` -> `SEALED(REFUSED)`): the refused record the
+    /// protocol builds for the reason yields `REFUSED(<reason>)` and its cause through the same two functions as any record.
+    static Result<Served> refused(TicketId id, RefusalReason reason, UtcInstant at) {
+        return ofRecord(TicketRecord.refused(id, SpecError.Refused.refused(reason), "", at));
     }
 
     private static Result<Served> ofRecord(TicketRecord record) {
