@@ -1,0 +1,192 @@
+package org.pragmatica.temper.dist;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// #189: `bb-temper fetch` (and the per-module lines of `bb-temper report`) take every report directory the build wrote
+/// under `<module>/target/`, not only `surefire-reports` and `failsafe-reports`: an execution with its own
+/// `reportsDirectory` (temper-controller's `surefire-reports-one-carrier`) is a test-report directory too. The fetch FAILS
+/// (exit 72, the directories named) when a fresh `TEST-*.xml` on the host is outside the fetched set, and takes only files
+/// newer than `.bb/run.marker`: a directory whose files are all older is not a miss. Against an `ssh` stub that runs the
+/// remote command locally, in a sandbox HOME.
+class BbTemperFetchIT {
+    private static final Instant NOW = Instant.now();
+    private static final FileTime MARKER = FileTime.from(NOW.minusSeconds(600));
+    private static final FileTime FRESH = FileTime.from(NOW.minusSeconds(60));
+    private static final FileTime OLD = FileTime.from(NOW.minusSeconds(6000));
+
+    @TempDir
+    Path dir;
+
+    private Path home;
+    private Path co;
+    private Path out;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        home = Files.createDirectories(dir.resolve("th"));
+        TestHosts.write(home);
+        var bin = Files.createDirectories(dir.resolve("bin"));
+
+        MacScripts.executable(bin.resolve("ssh"), "exec bash -c \"${@: -1}\"\n");
+        Files.createDirectories(home.resolve(".temper/bb-bind"));
+        Files.writeString(home.resolve(".temper/bb-bind/fx-x"), "bigboy\n");
+        co = Files.createDirectories(home.resolve("work/co/fx-x/.bb")).getParent();
+        Files.writeString(co.resolve(".bb/build.log"), "BUILD SUCCESS\n");
+        Files.setLastModifiedTime(Files.createFile(co.resolve(".bb/run.marker")), MARKER);
+        out = dir.resolve("fetched");
+    }
+
+    private Path xml(String relDir, String name, FileTime mtime, int testcases) throws IOException {
+        var d = Files.createDirectories(co.resolve(relDir));
+        var f = d.resolve(name);
+
+        Files.writeString(f, "<testsuite>" + "<testcase name=\"t\"/>".repeat(testcases) + "</testsuite>\n");
+        Files.setLastModifiedTime(f, mtime);
+        return f;
+    }
+
+    private MacScripts.Result temper(String verb, String... more) throws Exception {
+        var env = MacScripts.env(Map.of("HOME",
+                                        home.toString(),
+                                        "PATH",
+                                        dir.resolve("bin") + ":/usr/bin:/bin",
+                                        "BB_OWNER",
+                                        "fx"));
+        var command = new ArrayList<>(List.of("bash", MacScripts.BB_TEMPER.toString(), verb, "fx-x"));
+
+        command.addAll(List.of(more));
+        return MacScripts.run(command, env, dir);
+    }
+
+    private MacScripts.Result fetch() throws Exception {
+        return temper("fetch", out.toString());
+    }
+
+    private List<String> fetched() throws IOException {
+        if (!Files.exists(out)) {
+            return List.of();
+        }
+        try (Stream<Path> s = Files.walk(out)) {
+            return s.filter(Files::isRegularFile).map(p -> out.relativize(p).toString()).sorted().toList();
+        }
+    }
+
+    /// Arm (a), the issue's input: a module with an execution writing to `target/surefire-reports-<x>` -> its XML is in the fetch,
+    /// beside the default directories. Mutation: the glob back to the two exact names -> the one-carrier file is missing
+    /// (and, with the completeness check on, the fetch is refused: red either way).
+    @Test
+    void anExecutionsOwnReportsDirectory_isInTheFetch() throws Exception {
+        xml("m/target/surefire-reports", "TEST-a.xml", FRESH, 1);
+        xml("m/target/failsafe-reports", "TEST-b.xml", FRESH, 1);
+        xml("m/target/surefire-reports-one-carrier", "TEST-c.xml", FRESH, 10);
+        var run = fetch();
+
+        assertThat(run.rc()).as(run.err()).isZero();
+        assertThat(fetched()).containsExactly(".bb/build.log",
+                                              "m/target/failsafe-reports/TEST-b.xml",
+                                              "m/target/surefire-reports-one-carrier/TEST-c.xml",
+                                              "m/target/surefire-reports/TEST-a.xml");
+    }
+
+    /// The bb-test launcher's own XML (`target/bb-test-reports/<ticket>/[run<i>/]`) is a build-written report directory too: it is
+    /// fetched, not refused. Mutation: the name pattern narrowed to surefire/failsafe -> the fetch is refused (exit 72), red.
+    @Test
+    void theBbTestLaunchersReports_areInTheFetch() throws Exception {
+        xml("m/target/bb-test-reports/1-1", "TEST-a.xml", FRESH, 1);
+        xml("m/target/bb-test-reports/2-1/run2", "TEST-b.xml", FRESH, 1);
+        var run = fetch();
+
+        assertThat(run.rc()).as(run.err()).isZero();
+        assertThat(fetched()).containsExactly(".bb/build.log",
+                                              "m/target/bb-test-reports/1-1/TEST-a.xml",
+                                              "m/target/bb-test-reports/2-1/run2/TEST-b.xml");
+    }
+
+    /// Arm (b): a fresh report directory outside the fetched set (a nested module's target, a directory no name pattern takes) fails
+    /// the fetch with exit 72 naming it, and nothing is fetched. Mutation: the completeness check removed -> exit 0, red.
+    @Test
+    void aReportDirectoryTheFetchDoesNotTake_failsTheFetch_namingIt() throws Exception {
+        xml("m/target/surefire-reports", "TEST-a.xml", FRESH, 1);
+        xml("outer/inner/target/surefire-reports", "TEST-n.xml", FRESH, 1);
+        xml("m/target/custom-xml", "TEST-x.xml", FRESH, 1);
+        var run = fetch();
+
+        assertThat(run.rc()).as(run.out()).isEqualTo(72);
+        assertThat(run.err()).contains("./outer/inner/target/surefire-reports", "./m/target/custom-xml")
+                             .doesNotContain("./m/target/surefire-reports\n");
+        assertThat(fetched()).isEmpty();
+    }
+
+    /// A directory whose files are all older than the marker is not a miss and is not fetched (the run did not write it). Mutation:
+    /// the marker filter dropped from the completeness check -> the stale directory fails the fetch, red; dropped from the fetch ->
+    /// the stale file is fetched, red.
+    @Test
+    void aDirectoryOlderThanTheMarker_isNeitherAMiss_norFetched() throws Exception {
+        xml("m/target/surefire-reports", "TEST-a.xml", FRESH, 1);
+        xml("m/target/surefire-reports-old", "TEST-o.xml", OLD, 1);
+        xml("outer/inner/target/surefire-reports", "TEST-n.xml", OLD, 1);
+        xml("m/target/custom-xml", "TEST-x.xml", OLD, 1);
+        var run = fetch();
+
+        assertThat(run.rc()).as(run.err()).isZero();
+        assertThat(fetched()).containsExactly(".bb/build.log", "m/target/surefire-reports/TEST-a.xml");
+    }
+
+    /// Fixture XML is no report directory: under a module's `src/`, copied into `target/classes` or `target/test-classes`, or inside
+    /// the checkout's own `.m2-local` and `.git`, however fresh, it neither fails the fetch nor is fetched. Mutation: any of the
+    /// prunes removed -> that file is a miss, exit 72, red.
+    @Test
+    void fixtureXml_andTheLocalMavenRepo_areNotMisses() throws Exception {
+        xml("m/target/surefire-reports", "TEST-a.xml", FRESH, 1);
+        xml("m/src/test/resources/fx", "TEST-f.xml", FRESH, 1);
+        xml("m/target/test-classes/fx", "TEST-g.xml", FRESH, 1);
+        xml("m/target/classes/fx", "TEST-h.xml", FRESH, 1);
+        xml(".m2-local/x/target/surefire-reports", "TEST-z.xml", FRESH, 1);
+        xml(".git/fx", "TEST-y.xml", FRESH, 1);
+        var run = fetch();
+
+        assertThat(run.rc()).as(run.err()).isZero();
+        assertThat(fetched()).containsExactly(".bb/build.log", "m/target/surefire-reports/TEST-a.xml");
+    }
+
+    /// A fetch with no report at all is as before: build.log only, exit 0.
+    @Test
+    void aBuildWithNoReports_fetchesTheBuildLogOnly() throws Exception {
+        var run = fetch();
+
+        assertThat(run.rc()).as(run.err()).isZero();
+        assertThat(fetched()).containsExactly(".bb/build.log");
+    }
+
+    /// The report arm counts the execution's own directory too, as its own line (label: the directory name without `-reports`);
+    /// the default directories keep their legacy `surefire` / `failsafe` lines. Mutation: the report loop back to the two exact
+    /// names -> no `surefire-one-carrier` line, red.
+    @Test
+    void report_countsAnExecutionsOwnReportsDirectory_asItsOwnLine() throws Exception {
+        xml("m/target/surefire-reports", "TEST-a.xml", FRESH, 2);
+        xml("m/target/failsafe-reports", "TEST-b.xml", FRESH, 3);
+        xml("m/target/surefire-reports-one-carrier", "TEST-c.xml", FRESH, 10);
+        xml("m/target/surefire-reports-old", "TEST-o.xml", OLD, 7);
+        var run = temper("report");
+
+        assertThat(run.rc()).as(run.err()).isZero();
+        assertThat(run.out()).contains("m surefire 2 testcases, failures 0",
+                                       "m failsafe 3 testcases, failures 0",
+                                       "m surefire-one-carrier 10 testcases, failures 0")
+                             .doesNotContain("surefire-old");
+    }
+}
