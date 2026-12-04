@@ -154,6 +154,17 @@ class ControllerClientTest {
     }
 
     @Test
+    void aMissingRoute_is404_exits30_andNamesThePath() throws Exception {
+        try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(404, "{}"))) {
+            var failure = failureOf(client(controller, "k").ticket("t-7"));
+
+            assertThat(failure).isInstanceOf(ReadFailure.Missing.class);
+            assertThat(failure.code()).isEqualTo(30);
+            assertThat(failure.message()).contains("/api/v1/tickets/t-7");
+        }
+    }
+
+    @Test
     void aServerError_isUnreach21_notAVerdict() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(503, "{}"))) {
             var failure = failureOf(client(controller, "k").ticket("t-1"));
