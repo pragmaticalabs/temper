@@ -73,7 +73,8 @@ public record GateRoutes() implements SliceRouterFactory<Gate> {
         return Route.<List<Accept>> get("/api/v1/accepts")
                     .withQuery(QueryParameter.aString("pr"),
                                QueryParameter.aString("sha"))
-                    .to((pr, sha) -> slice.find(Lookup.lookup(pr, sha)))
+                    .to((pr, sha) -> slice.find(Lookup.lookup(pr.or(""),
+                                                              sha.or(""))))
                     .withSecurity(SecurityPolicy.roleRequired(GET_ROLE))
                     .asJson();
     }

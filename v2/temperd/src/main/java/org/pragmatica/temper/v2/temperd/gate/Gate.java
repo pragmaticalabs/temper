@@ -42,6 +42,13 @@ public interface Gate {
         }
     }
 
+    /// The checked key of a lookup.
+    record Key(long pr, String sha) {
+        static Key key(long pr, String sha) {
+            return new Key(pr, sha);
+        }
+    }
+
     Promise<AcceptAnswer> post(PostCommand command);
     /// The row at the key: none or one.
     Promise<List<Accept>> find(Lookup lookup);
@@ -67,10 +74,12 @@ public interface Gate {
         public Promise<List<Accept>> find(Lookup lookup) {
             return Result.all(Accept.pr(parsed(lookup.pr())),
                               Accept.sha(lookup.sha()))
+                         .map(Key::key)
                          .mapError(failure -> BadRequest.badRequest("key",
                                                                     failure.message()))
                          .async()
-                         .flatMap(this::stored);
+                         .flatMap(key -> stored(key.pr(),
+                                                key.sha()));
         }
 
         private Promise<AcceptAnswer> written(AcceptPost post) {
