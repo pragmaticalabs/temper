@@ -21,9 +21,10 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// MARKED GUESS: `spec` and `dedup_key` hold the JSON of the protocol mapper (`Spec`, `DedupKey`): the Tickets slice that writes
 /// them must write the same.
 sealed interface TicketRows {
-    String SELECT = "SELECT id, spec::text AS spec, priority, " + utc("submitted_at") + " AS submitted_at, " + utc("deadline")
-                    + " AS deadline, budget, COALESCE(pin, '') AS pin, source, COALESCE(dedup_key, '') AS dedup_key, last_seq,"
-                    + " state, COALESCE(state_detail::text, '{}') AS state_detail FROM tickets";
+    String SELECT = "SELECT id, spec::text AS spec, priority, " + utc("submitted_at")
+                  + " AS submitted_at, " + utc("deadline")
+                  + " AS deadline, budget, COALESCE(pin, '') AS pin, source, COALESCE(dedup_key, '') AS dedup_key, last_seq,"
+                  + " state, COALESCE(state_detail::text, '{}') AS state_detail FROM tickets";
 
     String UPDATE = "UPDATE tickets SET state = ?, state_detail = ?::jsonb, last_seq = ? WHERE id = ?";
 
@@ -43,14 +44,12 @@ sealed interface TicketRows {
 
     /// The UPDATE parameters of every row of `rows`, for one `batch`.
     static Result<List<Object[]>> updates(List<Ticket> rows) {
-        return Result.allOf(rows.stream()
-                                .map(TicketRows::update)
-                                .toList());
+        return Result.allOf(rows.stream().map(TicketRows::update).toList());
     }
 
     private static Result<Object[]> update(Ticket row) {
-        return Wire.MAPPER.writeAsString(StateDetail.of(row.state()))
-                          .map(detail -> new Object[]{StateDetail.name(row.state()), detail, row.lastSeq(), row.id().value()});
+        return Wire.MAPPER.writeAsString(StateDetail.of(row.state())).map(detail -> new Object[]{StateDetail.name(row.state()), detail, row.lastSeq(), row.id()
+                                                                                                                                                          .value()});
     }
 
     private static Result<Submission> submission(RowAccessor row) {
