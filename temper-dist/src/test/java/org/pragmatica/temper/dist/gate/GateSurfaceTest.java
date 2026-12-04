@@ -1,7 +1,7 @@
 package org.pragmatica.temper.dist.gate;
 
 import java.nio.file.Files;
-import java.util.List;
+import java.util.ArrayList;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// The installed file's surface (design 13.4.4: the shebang, "the installed gate takes no file argument", standard library
-/// only, the act form left to G2). These run the file itself with no seam: every case is refused before any input is read,
+/// only, the act form of B2). These run the file itself with no seam: every case is refused before any input is read,
 /// so they hold on a host whether or not `/etc/temper` exists.
 class GateSurfaceTest {
     @Test
@@ -34,6 +34,7 @@ class GateSurfaceTest {
                                                       "import hashlib",
                                                       "import os",
                                                       "import re",
+                                                      "import resource",
                                                       "import stat",
                                                       "import subprocess",
                                                       "import sys");
@@ -52,22 +53,23 @@ class GateSurfaceTest {
         assertThat(result.out()).isEmpty();
     }
 
+    /// B2: the file holds exactly two process sites, the reader's `subprocess.run` (a read-only `systemctl show`, in
+    /// `_read_command`) and the act form's one `os.execve` (step 7, in `exec_replace`). Any third site, or either site in
+    /// another function, fails here; `--check` reaches no execve (GateActTest pins that on the running file).
     @Test
-    void theActFormIsNotBuiltYet_andRefusesRatherThanExecs() throws Exception {
-        var result = GateFixture.runInstalled("reboot", "--", "/usr/bin/systemctl", "reboot");
+    void theFileHoldsExactlyTwoProcessSites_theReadersRunAndTheActFormsOneExecve() throws Exception {
+        var sites = new ArrayList<String>();
+        var function = "";
 
-        assertThat(result.rc()).isEqualTo(64);
-        assertThat(result.err()).contains("the act form is not installed in this build");
-    }
+        for (var line : Files.readString(GateFixture.GATE).split("\n")) {
+            if (line.startsWith("def ")) function = line.substring(4, line.indexOf('('));
+            if (line.matches(".*(subprocess\\.(run|Popen|call|check_call|check_output)\\(|os\\.(exec|system|popen|spawn|posix_spawn)).*")) {
+                sites.add(function + ": " + line.strip());
+            }
+        }
 
-    @Test
-    void theCheckFormsOnlyCommand_isTheReadersReadOnlyCommandRead() throws Exception {
-        var calls = List.of(Files.readString(GateFixture.GATE).split("\n"))
-                        .stream()
-                        .filter(l -> l.matches(".*(subprocess\\.(run|Popen|call|check_call|check_output)\\(|os\\.(exec|system|popen|spawn|posix_spawn)).*"))
-                        .collect(Collectors.toList());
-
-        assertThat(calls).hasSize(1);
-        assertThat(calls.getFirst()).contains("subprocess.run(argv");
+        assertThat(sites).hasSize(2);
+        assertThat(sites.get(0)).startsWith("_read_command: ").contains("subprocess.run(argv");
+        assertThat(sites.get(1)).startsWith("exec_replace: ").contains("os.execve(path, argv, environment)");
     }
 }
