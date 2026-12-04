@@ -290,6 +290,7 @@ public record Grammar(String what,
                                                               counts("oom_kill", "oom"),
                                                               List.of(Shape.COUNT),
                                                               List.of("oom_kill", "oom"));
+
     /// `/proc/<pid>/status` (and `/proc/self/status`): `Key:\tvalue...`. `Uid:` is required with its four ids (real, effective, saved,
     /// filesystem; the agent reads the first) and `Groups:` with 0..n group ids (an empty `Groups:` is no group). Every other key
     /// (`Name:`, `State:`, `Cpus_allowed_list:` which holds `0-3,5`, which is not a number) is any `Key:` line, and its value is
