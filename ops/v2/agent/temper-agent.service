@@ -9,10 +9,14 @@ After=network-online.target
 EnvironmentFile=%h/.temper/agent.env
 # The host's name is the machine's own (%H); TEMPER_AGENT_HOST is required by the agent.
 Environment=TEMPER_AGENT_HOST=%H
-# GUESS: A (the agent's cap) is not fixed in the design text read; 256M cap with a 128m heap leaves room for metaspace and threads.
-MemoryMax=256M
+# No memory figure lives in this file (D1065-1066, C-AG4): MemoryMax and -Xmx come only from `temper-terms derive agent memory_max|xmx`,
+# which the installer (a writer role) runs and writes, as bytes, into two files this unit names. GUESS: the file names and the variable.
+#   %h/.config/systemd/user/temper-agent.service.d/10-limits.conf   [Service] MemoryMax=<derive agent memory_max>   (a drop-in)
+#   %h/.temper/agent-limits.env                                     TEMPER_AGENT_XMX=<derive agent xmx>           (the file below)
+# No leading `-` on the EnvironmentFile: without the installer's file the agent does not start, so it never runs on a JVM default heap.
+EnvironmentFile=%h/.temper/agent-limits.env
 MemorySwapMax=0
-ExecStart=/usr/bin/java -Xmx128m -jar %h/.temper/agent/agent.jar
+ExecStart=/usr/bin/java -Xmx${TEMPER_AGENT_XMX} -jar %h/.temper/agent/agent.jar
 # The job units (temper-job-<id>) survive the agent, so a restart adopts them from the book; IB1 makes every state restartable.
 Restart=always
 # GUESS: 5 s between restarts, matching the poll period.
