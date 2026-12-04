@@ -668,12 +668,10 @@ class RootIoTest {
     }
 
     @Test
-    void hostRead_anUnlistedTool_hasNoAbsentCodeUnlessTheCallerNamesOne() throws Exception {
+    void hostRead_anUnlistedTool_hasNoAbsentCode() throws Exception {
         var foo = tool("foo", "exit 2");
 
         assertThat(fx.call().run("host-read", "--", foo.toString()).rc()).isEqualTo(UNREADABLE);
-        assertThat(fx.call().run("host-read", "--absent", "2", "--", foo.toString()).rc()).isEqualTo(ABSENT);
-        assertThat(fx.call().run("host-read", "--absent", "2,5", "--", tool("foo", "exit 5").toString()).rc()).isEqualTo(ABSENT);
     }
 
     @Test
@@ -1114,5 +1112,80 @@ class RootIoTest {
         } else {
             assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
         }
+    }
+
+    // ---- fix round 1, items 3-5: isolation enforced, caller derived, one absent-code table ------------------------------------------
+
+    private static final String PYTHON = "/usr/bin/python3";
+
+    @ParameterizedTest(name = "python3 {0}")
+    @ValueSource(strings = {"", "-I", "-S"})
+    void python_withoutBothIsolationFlags_isRefused(String flags) throws Exception {
+        var prefix = new ArrayList<>(List.of(PYTHON));
+
+        if (!flags.isEmpty()) {
+            prefix.add(flags);
+        }
+        var out = fx.call().prefix(prefix.toArray(String[]::new)).run("canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.out()).isEmpty();
+    }
+
+    @Test
+    void python_withBothIsolationFlags_runs() throws Exception {
+        var out = fx.call().prefix(PYTHON, "-I", "-S").run("canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+    }
+
+    @Test
+    void python_withoutTheFlags_importsNothingFromPythonPathBeforeRefusing() throws Exception {
+        var planted = RootIoFixture.dir(fx.base.resolve("planted"), "rwxr-xr-x");
+        var marker = fx.base.resolve("marker");
+
+        Files.writeString(planted.resolve("re.py"), "open('" + marker + "', 'w').write('x')\n");
+        var out = fx.call().prefix(PYTHON).env("PYTHONPATH", planted.toString()).run("canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(marker).as("root-io imported a module of the caller's PYTHONPATH before it checked its own flags").doesNotExist();
+    }
+
+    private Path childRunner(String name, String mode) throws IOException {
+        var script = fx.caller.getParent().resolve(name);
+
+        Files.writeString(script, "#!/bin/sh\n\"$@\"\n");
+        RootIoFixture.mode(script, mode);
+        return script;
+    }
+
+    @Test
+    void caller_aScriptThatDeclaresAnotherScriptsPath_isJudgedByItsOwnChain_nothingIsWritten() throws Exception {
+        var evil = childRunner("evil", "rwxrwxr-x");
+
+        var out = fx.call().prefix(evil.toString()).stdin("x").run("write", "/etc/pwned");
+
+        assertThat(out.rc()).as("the declared --caller is the trusted fixture caller; the real one is group-writable: " + out.err()).isIn(REFUSE, USAGE);
+        assertThat(fx.root.resolve("etc/pwned")).doesNotExist();
+    }
+
+    @Test
+    void caller_aTrustedScriptThatRunsRootIoAsItsChild_isAccepted() throws Exception {
+        var runner = childRunner("runner", "rwxr-xr-x");
+
+        var out = fx.call().caller(runner).prefix(runner.toString()).stdin("x").run("write", "/etc/ok");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.text(fx.root.resolve("etc/ok"))).isEqualTo("x");
+    }
+
+    @ParameterizedTest(name = "{0} --absent {1}, tool exits {2}")
+    @CsvSource({"getent, 2, 2", "dpkg-query, 1, 1", "systemctl, 3, 3", "foo, 2, 2", "foo, '2,5', 5"})
+    void hostRead_theAbsentFlag_isNeverHonoured_theTableInsideRootIoIsTheOnlyMapping(String name, String codes, int exit) throws Exception {
+        var tool = tool(name, "exit " + exit);
+
+        var out = fx.call().run("host-read", "--absent", codes, "--", tool.toString(), "x");
+
+        assertThat(out.rc()).as(out.err()).isIn(USAGE, UNREADABLE);
     }
 }
