@@ -1105,7 +1105,7 @@ def polkit_wrapped(term):
     """Whether the first parenthesis of `term` closes at its last character."""
     if not term.startswith("("):
         return False
-    depth, quote = 0, None
+    term, depth, quote = re.sub(r"\\.", "__", term), 0, None  # an escaped character is no quote and no parenthesis
     for i, c in enumerate(term):
         if quote:
             quote = None if c == quote else quote
@@ -1164,14 +1164,14 @@ def polkit_returns(path, text):
         if m:
             depth, j = 1, m.end()
             while j < len(code) and depth:
-                depth += (code[j] == "(") - (code[j] == ")")
-                j += 1
+                q = POLKIT_STRING.match(code, j) if code[j] in "\"'" else None  # a parenthesis inside a string does not count
+                depth, j = depth + (code[j] == "(") - (code[j] == ")"), q.end() if q else j + 1
             pending = code[m.end():j - 1]
             i = j
             continue
         if re.compile(r"(?<![\w.])else\b").match(code, i):
-            pending = ELSE if pending is None else pending
-            i += 4
+            if stack and stack[-1][1]: stack.pop()  # an `else` ends the statement before it that has no `;`
+            pending, i = (ELSE if pending is None else pending), i + 4
             continue
         m = re.compile(r"(?<![\w.])return\s+polkit\.Result\.(\w+)").match(code, i)
         if m:
@@ -1179,16 +1179,16 @@ def polkit_returns(path, text):
             i = m.end()
             continue
         if c == "{":
+            if stack and stack[-1][1]: raise Unread("polkit rule %s: a block or object literal as the body of a statement without braces" % path)
             stack.append([pending, False])
             pending = None
-        elif c == "}":
-            if stack:
-                stack.pop()
+        elif c == "}":  # the brace ends the single statements still open inside its block (no `;` before it), then the block
+            while stack and stack.pop()[1]: pass
         elif c == ";":
             while stack and stack[-1][1]:
                 stack.pop()
         i += 1
-    if len(re.findall(r"polkit\.Result\b", code)) != len(found):
+    if len(re.findall(r"polkit\.Result\b", code)) != len(found) or "`" in code:  # a template literal is not read
         raise Unread("polkit rule %s uses polkit.Result in a form it cannot follow" % path)
     return found
 
