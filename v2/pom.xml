@@ -19,6 +19,7 @@
         <module>temper-terms</module>
         <module>temper-controller</module>
         <module>temperd</module>
+        <module>temper-cli</module>
     </modules>
 
     <properties>
