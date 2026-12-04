@@ -1,0 +1,30 @@
+# temper-agent user unit (design 5.4): installed for uid temper, under temper.slice (the user manager's Slice=, set by seed-host).
+# GUESS marks: every value that the design does not pin.
+[Unit]
+Description=temper agent
+After=network-online.target
+
+[Service]
+# GUESS: the key and the controller address come from a 0600 file the seed step writes; the key is never in this unit.
+EnvironmentFile=%h/.temper/agent.env
+# The host's name is the machine's own (%H); TEMPER_AGENT_HOST is required by the agent.
+Environment=TEMPER_AGENT_HOST=%H
+# No memory figure lives in this file (D1065-1066, C-AG4): MemoryMax and -Xmx come only from `temper-terms derive agent memory_max|xmx`,
+# which the installer (a writer role) runs and writes, as bytes, into two files this unit names. GUESS: the file names and the variable.
+#   %h/.config/systemd/user/temper-agent.service.d/10-limits.conf   [Service] MemoryMax=<derive agent memory_max>   (a drop-in)
+#   %h/.temper/agent-limits.env                                     TEMPER_AGENT_XMX=<derive agent xmx>           (the file below)
+# No leading `-` on the EnvironmentFile: without the installer's file the agent does not start, so it never runs on a JVM default heap.
+EnvironmentFile=%h/.temper/agent-limits.env
+MemorySwapMax=0
+# Invariant: the agent never runs without its MemoryMax. Without the drop-in above the unit's effective MemoryMax is `infinity`, so this
+# ExecStartPre= (before ExecStart, hence before the JVM) refuses the start unless systemd reports a byte figure for this very unit.
+# An empty answer, a failing query or a non-byte value refuses too. It names no figure, so the literal-figure rule holds.
+ExecStartPre=/bin/sh -c 'm=$$(systemctl --user show -p MemoryMax --value %n) && case "$$m" in ""|*[!0-9]*) exit 1;; esac'
+ExecStart=/usr/bin/java -Xmx${TEMPER_AGENT_XMX} -jar %h/.temper/agent/agent.jar
+# The job units (temper-job-<id>) survive the agent, so a restart adopts them from the book; IB1 makes every state restartable.
+Restart=always
+# GUESS: 5 s between restarts, matching the poll period.
+RestartSec=5
+
+[Install]
+WantedBy=default.target
