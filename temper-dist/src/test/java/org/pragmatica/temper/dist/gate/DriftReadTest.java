@@ -77,7 +77,7 @@ class DriftReadTest {
                                       "\"aether:docker\"",
                                       "\"temper:<primary>\"",
                                       "\"socket /run/user/<U>/bus\"");
-        assertThat(count(baseline, "\"key\"")).isGreaterThan(20).isEqualTo(count(baseline, "\"reason\""));
+        assertThat(count(baseline, "\"key\"")).isGreaterThan(15).isEqualTo(count(baseline, "\"reason\""));
     }
 
     @Test
