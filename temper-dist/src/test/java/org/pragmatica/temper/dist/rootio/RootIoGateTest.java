@@ -90,6 +90,9 @@ class RootIoGateTest {
                          Arguments.of("x=$(root-io read f)", "root-io rc not captured in $(...)"),
                          Arguments.of("local x=$(\"$ROOT_IO\" read f)", "rc masked by local x=$(...)"),
                          Arguments.of("export x=$(\"$ROOT_IO\" read f) || rc=$?", "rc masked by local x=$(...)"),
+                         Arguments.of("x=$(\"$ROOT_IO\" read f) || rc=$?", "rc captured but never read"),
+                         Arguments.of("x=$(\"$ROOT_IO\" read f) || rc=$?\necho done\necho \"$rcx $rc_other\"", "rc captured but never read"),
+                         Arguments.of("echo \"$rc\"\n\"$ROOT_IO\" write f || rc=$?", "rc captured but never read"),
                          Arguments.of("root-io read /etc/x", "root-io found by PATH"),
                          Arguments.of("ROOT_IO=${ROOT_IO:-/usr/local/bin/root-io}", "ROOT_IO not derived from the script's own location"),
                          Arguments.of("ROOT_IO=/usr/local/lib/root-io", "ROOT_IO not derived from the script's own location"));
@@ -115,13 +118,13 @@ class RootIoGateTest {
     }
 
     static Stream<String> cleanBash() {
-        return Stream.of("\"$ROOT_IO\" read /etc/passwd --caller x || rc=$?",
+        return Stream.of("\"$ROOT_IO\" read /etc/passwd --caller x || rc=$?; echo \"$rc\"",
                          "if \"$ROOT_IO\" read --exists /etc/x; then :; fi",
-                         "x=$(\"$ROOT_IO\" read /etc/x) || rc=$?",
+                         "x=$(\"$ROOT_IO\" read /etc/x) || rc=$?\n[ \"$rc\" -eq 0 ] || exit 1",
                          "x=$(\"$ROOT_IO\" read /etc/x) && echo ok",
                          "if x=$(\"$ROOT_IO\" read f); then :; fi",
                          "while x=$(\"$ROOT_IO\" read f); do :; done",
-                         "printf '%s' \"$x\" | \"$ROOT_IO\" write /etc/x || rc=$?",
+                         "printf '%s' \"$x\" | \"$ROOT_IO\" write /etc/x || rc=$?\nif (( rc )); then exit 1; fi",
                          "echo hi >&2",
                          "cmd 2>&1",
                          "cmd >/dev/null 2>&1",

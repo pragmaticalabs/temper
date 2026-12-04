@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -28,7 +29,7 @@ final class RootIoGate {
     /// Every check of the scanner by id. [RootIoGateMutationTest] switches one off at a time (the pattern is not evaluated) and requires
     /// a fixture row to turn green, so no check is decoration. `disabled` is empty in every other test.
     static final List<String> IDS = List.of("redirect-out", "redirect-in", "writer-command", "sed-i", "reader-first", "reader-always", "host-reader",
-                                            "file-test", "devnull-pipe", "set-dashdash", "or-true", "local-assign", "subst-assign", "bare-root-io",
+                                            "file-test", "devnull-pipe", "set-dashdash", "or-true", "rc-unread", "local-assign", "subst-assign", "bare-root-io",
                                             "root-io-assign", "py-open", "py-os", "py-probe", "py-modules", "py-subprocess", "py-shell", "py-root-io-assign");
     static volatile Set<String> disabled = Set.of();
 
@@ -55,6 +56,9 @@ final class RootIoGate {
     private static final Pattern OR_TRUE = Pattern.compile("\\|\\|\\s*(?:true|:)(?=\\s|;|$|\\))");
     /// `|| x=value` drops the status, except `|| rc=$?`, which keeps it; only a root-io call is judged by this form.
     private static final Pattern OR_ASSIGN = Pattern.compile("\\|\\|\\s*[A-Za-z_]\\w*\\+?=(?!\\$\\?)");
+    /// `|| rc=$?` keeps the status only if rc is read afterwards: a `$rc` / `${rc` / `(( rc` later in the file. Static limit: ANY later read of
+    /// that name counts (another function, a reassignment in between, a branch not taken), so this is a floor, not a flow analysis.
+    private static final Pattern RC_CAPTURE = Pattern.compile("\\|\\|\\s*([A-Za-z_]\\w*)=\\$\\?");
     private static final Pattern ROOT_IO_WORD = Pattern.compile("root-io|ROOT_IO|rootio");
     private static final Pattern SUBST_ASSIGN_ROOT_IO = Pattern.compile("=\\s*\"?\\$\\([^)]*(root-io|ROOT_IO)");
     private static final Pattern LOCAL_ASSIGN = Pattern.compile("^\\s*(local|declare|export|readonly|typeset)\\b[^=]*=\\s*\"?\\$\\(");
@@ -193,6 +197,18 @@ final class RootIoGate {
             }
             for (var kind : lineKinds(line, hasPipefail)) {
                 found.add((start + 1) + ": " + kind + ": " + line.strip());
+            }
+            if (on("rc-unread") && ROOT_IO_WORD.matcher(line).find()) {
+                var capture = RC_CAPTURE.matcher(line);
+
+                while (capture.find()) {
+                    var name = Pattern.quote(capture.group(1));
+                    var after = line.substring(capture.end()) + "\n" + String.join("\n", Arrays.copyOfRange(physical, i + 1, physical.length));
+
+                    if (!Pattern.compile("\\$\\{?" + name + "\\b|\\(\\(\\s*[^)]*\\b" + name + "\\b").matcher(after).find()) {
+                        found.add((start + 1) + ": rc captured but never read: " + line.strip());
+                    }
+                }
             }
         }
         return found;

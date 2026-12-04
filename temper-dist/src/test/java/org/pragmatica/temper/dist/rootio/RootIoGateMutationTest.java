@@ -32,6 +32,7 @@ class RootIoGateMutationTest {
         ROWS.put("devnull-pipe", new Row("foo 2>/dev/null | head -1", false, "2>/dev/null | without pipefail", false));
         bash("set-dashdash", "set -- $(a b)", "set -- $(...)");
         bash("or-true", "\"$ROOT_IO\" write f || true", "rc dropped by || true");
+        bash("rc-unread", "x=$(\"$ROOT_IO\" read f) || rc=$?", "rc captured but never read");
         bash("local-assign", "local x=$(\"$ROOT_IO\" read f)", "rc masked by local x=$(...)");
         bash("subst-assign", "x=$(\"$ROOT_IO\" read f)", "root-io rc not captured in $(...)");
         bash("bare-root-io", "root-io read /etc/x", "root-io found by PATH");
