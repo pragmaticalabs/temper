@@ -1,0 +1,88 @@
+package org.pragmatica.temper.v2.agent.book;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Verify;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.memory.Headroom;
+import org.pragmatica.temper.v2.agent.memory.MemInfo;
+import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.protocol.check.Components;
+import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
+
+import static org.pragmatica.lang.Result.success;
+
+
+/// AD3: the agent is the authority on admission to its own host. It reads `H`, the book and `MemTotal` at each decision and applies
+/// `AdmissionRule`; an offer for an id already in the book is answered from the book, not admitted again (G-h). `agentCgroup` is the agent unit's cgroup (D711) and `agentTerm` is `A`, a term and not a host reading.
+public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, String agentCgroup, long agentTerm) {
+    private static final String MEM_TOTAL = "MemTotal";
+
+    private static final Cause NEGATIVE_TERM = Causes.cause("The agent term A is a byte count and cannot be negative");
+
+    public Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, String agentCgroup, long agentTerm) {
+        this.files = files;
+        this.cgroups = cgroups;
+        this.tickets = tickets;
+        this.agentCgroup = agentCgroup;
+        this.agentTerm = agentTerm;
+        Components.nonNull(this);
+    }
+
+    public static Result<Admission> admission(HostFiles files,
+                                              TicketStore tickets,
+                                              String agentCgroup,
+                                              long agentTerm) {
+        return Verify.ensure(agentTerm, Verify.Is::nonNegative, NEGATIVE_TERM).map(term -> new Admission(files,
+                                                                                                         Cgroups.cgroups(files),
+                                                                                                         tickets,
+                                                                                                         agentCgroup,
+                                                                                                         term));
+    }
+
+    /// D761-762: `H = Q - A - pinned_residue` and the book, read now. `free = H - book` is what a poll reports.
+    public Result<Standing> standing() {
+        return JobBook.jobBook(tickets).flatMap(this::standingOf);
+    }
+
+    /// AD3: accepts or refuses one offer. A refusal is a `Decision`; a failure means an input could not be read, and the caller
+    /// accepts nothing (C-S2-HOSTREAD). An offer whose Spec has no run deadline is refused before any input is read
+    /// (C-S11-DEADLINE: every unit starts bounded).
+    public Result<Decision> decide(Offer offer, Option<Long> hCtlOverride) {
+        return offer.spec()
+                    .runDeadlineSeconds()
+                    .isEmpty()
+               ? success(Decision.refused(offer, Refusal.NO_RUN_DEADLINE))
+               : Result.all(memTotal(),
+                            JobBook.jobBook(tickets))
+                       .flatMap((total, book) -> decided(offer, hCtlOverride, total, book));
+    }
+
+    /// G-h: an id already in the book is not admitted again (`Decision.reoffered`); any other offer meets the rules.
+    private Result<Decision> decided(Offer offer, Option<Long> hCtlOverride, long total, JobBook book) {
+        return book.find(offer.id())
+                   .map(held -> Decision.reoffered(offer, held))
+                   .map(Result::success)
+                   .or(() -> admitted(offer, hCtlOverride, total, book));
+    }
+
+    private Result<Decision> admitted(Offer offer, Option<Long> hCtlOverride, long total, JobBook book) {
+        return standingOf(book).map(standing -> AdmissionRule.decide(offer, hCtlOverride, total, standing));
+    }
+
+    private Result<Standing> standingOf(JobBook book) {
+        return Result.all(cgroups.memoryMax(Cgroups.QUEUE),
+                          cgroups.residue(Cgroups.QUEUE,
+                                          agentCgroup,
+                                          book.jobCgroups()))
+                     .map((queue, residue) -> Standing.standing(Headroom.h(queue, agentTerm, residue),
+                                                                residue,
+                                                                book.sum()));
+    }
+
+    private Result<Long> memTotal() {
+        return MemInfo.memInfo(files).flatMap(info -> info.field(MEM_TOTAL));
+    }
+}

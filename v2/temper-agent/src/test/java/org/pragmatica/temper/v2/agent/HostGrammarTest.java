@@ -6,10 +6,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.guard.Guards;
@@ -18,16 +14,24 @@ import org.pragmatica.temper.v2.agent.seam.Grammar;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
+import org.pragmatica.temper.v2.agent.window.EventCounts;
+import org.pragmatica.temper.v2.agent.window.Vmstat;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+
 /// C-S2-PARSE: every host text file has one grammar, and every line is read against it. The same obligations are asserted for
-/// each of the seven files (`Host`), through the reader that consumes that file, so a grammar cannot be loosened for one file
+/// each of the ten files (`Host`), through the reader that consumes that file, so a grammar cannot be loosened for one file
 /// only: a line that does not match, an unknown unit, a repeated key, a missing required key, a read cut short, and each
 /// required key in the LAST line (a reader that skips its last line reads it as missing). The grammar table is the `Host` list:
 /// its lines, its required lines, its unit lines.
 class HostGrammarTest {
-    private static final long RESERVE = 1L << 40;
+    private static final long RESERVE = 1L<< 40;
 
     /// One host file: where it is, its valid lines, which of them the reader needs (`required`), which carry the `kB` unit
     /// (`kilobytes`), and the reader of the agent that consumes it.
@@ -62,7 +66,11 @@ class HostGrammarTest {
                            List.of(0, 1, 2, 3, 4),
                            List.of(),
                            Host::pinned),
-        CGROUP_MEMORY_CURRENT(HostPath.CGROUP_MEMORY_CURRENT.in(Cgroups.QUEUE).unwrap(), List.of("1000000"), List.of(0), List.of(), Host::pinned),
+        CGROUP_MEMORY_CURRENT(HostPath.CGROUP_MEMORY_CURRENT.in(Cgroups.QUEUE).unwrap(),
+                              List.of("1000000"),
+                              List.of(0),
+                              List.of(),
+                              Host::pinned),
         CGROUP_MEMORY_MAX(HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE).unwrap(),
                           List.of("13958643712"),
                           List.of(0),
@@ -77,73 +85,95 @@ class HostGrammarTest {
                          "c_max                           4    9"),
                  List.of(0, 1, 3),
                  List.of(),
-                 Host::guards);
+                 Host::guards),
+        VMSTAT(HostPath.VMSTAT.path(),
+               List.of("nr_free_pages 123", "oom_kill 2", "pgfault 9"),
+               List.of(1),
+               List.of(),
+               Vmstat::oomKill),
+        CGROUP_MEMORY_EVENTS(HostPath.CGROUP_MEMORY_EVENTS.in(Cgroups.QUEUE).unwrap(),
+                             List.of("low 0", "high 0", "max 4", "oom 3", "oom_kill 2", "oom_group_kill 0"),
+                             List.of(3, 4),
+                             List.of(),
+                             files -> Host.events(files, HostPath.CGROUP_MEMORY_EVENTS)),
+        CGROUP_MEMORY_EVENTS_LOCAL(HostPath.CGROUP_MEMORY_EVENTS_LOCAL.in(Cgroups.QUEUE).unwrap(),
+                                   List.of("low 0", "high 0", "max 4", "oom 3", "oom_kill 2", "oom_group_kill 0"),
+                                   List.of(3, 4),
+                                   List.of(),
+                                   files -> Host.events(files, HostPath.CGROUP_MEMORY_EVENTS_LOCAL));
         final String path;
         final List<String> lines;
         final List<Integer> required;
         final List<Integer> kilobytes;
         final Function<HostFiles, Result<?>> reader;
-
-        Host(String path, List<String> lines, List<Integer> required, List<Integer> kilobytes, Function<HostFiles, Result<?>> reader) {
+        Host(String path,
+             List<String> lines,
+             List<Integer> required,
+             List<Integer> kilobytes,
+             Function<HostFiles, Result<?>> reader) {
             this.path = path;
             this.lines = lines;
             this.required = required;
             this.kilobytes = kilobytes;
             this.reader = reader;
         }
-
         /// The lines whose key the grammar names, so the figure is read: the required ones, and the count `HugePages_Total`.
         List<Integer> declared() {
             return this == MEMINFO
                    ? List.of(0, 1, 3, 4)
                    : movable();
         }
-
         /// Well-formed lines of keys the grammar does not name, each with a value that is not a number.
         List<String> unlistedWithNoNumber() {
             return switch (this) {
-                case MEMINFO -> List.of("Cached:         lots kB", "HugePages_Free:    lots", "Foo:   99999999999999999999 kB");
-                case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("foo lots", "foo 99999999999999999999");
-                case ARCSTATS -> List.of("foo                             4    lots", "bar                             lots 5");
+                case MEMINFO -> List.of("Cached:         lots kB",
+                                        "HugePages_Free:    lots",
+                                        "Foo:   99999999999999999999 kB");
+                case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT, VMSTAT, CGROUP_MEMORY_EVENTS, CGROUP_MEMORY_EVENTS_LOCAL -> List.of("foo lots",
+                                                                                                                               "foo 99999999999999999999");
+                case ARCSTATS -> List.of("foo                             4    lots",
+                                         "bar                             lots 5");
                 default -> List.<String> of();
             };
         }
-
         /// Well-formed lines of keys the grammar does not name, with a number.
         List<String> unlisted() {
             return switch (this) {
                 case MEMINFO -> List.of("Cached:         5 kB", "HugePages_Free:    3");
                 case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("workingset_refault_anon 3");
                 case ARCSTATS -> List.of("other                           4    7");
+                case VMSTAT -> List.of("pgmajfault 4");
+                case CGROUP_MEMORY_EVENTS, CGROUP_MEMORY_EVENTS_LOCAL -> List.of("future_key 5");
                 default -> List.<String> of();
             };
         }
-
         /// Lines that break the file's generic line form (the key's suffix, the column count, the unit column).
         List<String> breakingTheGenericForm() {
             return switch (this) {
                 case MEMINFO -> List.of("Foo 12", "Foo: 12 xB", "Foo: 1 2 3 kB", "Foo:");
-                case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("Foo", "Foo 1 2");
+                case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT, VMSTAT, CGROUP_MEMORY_EVENTS, CGROUP_MEMORY_EVENTS_LOCAL -> List.of("Foo",
+                                                                                                                               "Foo 1 2");
                 case ARCSTATS -> List.of("foo 4", "foo 4 5 6");
                 default -> List.of("Foo 12");
             };
         }
-
         /// The required lines that may stand last: the two header lines of `arcstats` stay first.
         List<Integer> movable() {
             return this == ARCSTATS
                    ? List.of(3)
                    : required;
         }
-
         private static Result<?> guards(HostFiles files) {
-            return Guards.read(files, GuardFixture.PLENTY, GuardFixture.terms(RESERVE, Option.some(0L)));
+            return Guards.read(files,
+                               GuardFixture.PLENTY,
+                               GuardFixture.terms(RESERVE, Option.some(0L)));
         }
-
         private static Result<?> pinned(HostFiles files) {
             return Cgroups.cgroups(files).pinned(Cgroups.QUEUE);
         }
-
+        private static Result<?> events(HostFiles files, HostPath file) {
+            return EventCounts.eventCounts(files, file, Cgroups.QUEUE);
+        }
         private static Result<?> memoryMax(HostFiles files) {
             return Cgroups.cgroups(files).memoryMax(Cgroups.QUEUE);
         }
@@ -160,13 +190,16 @@ class HostGrammarTest {
         for (var each : Host.values()) {
             fake.file(each.path, text(each.lines));
         }
-        return fake.file(host.path, text).files();
+
+        return fake.file(host.path, text)
+                   .files();
     }
 
     private static List<String> with(List<String> lines, int index, String line) {
         var copy = new ArrayList<>(lines);
 
         copy.set(index, line);
+
         return copy;
     }
 
@@ -174,6 +207,7 @@ class HostGrammarTest {
         var copy = new ArrayList<>(lines);
 
         copy.add(index, line);
+
         return copy;
     }
 
@@ -181,6 +215,7 @@ class HostGrammarTest {
         var copy = new ArrayList<>(lines);
 
         copy.remove(index);
+
         return copy;
     }
 
@@ -188,6 +223,7 @@ class HostGrammarTest {
         var copy = new ArrayList<>(lines);
 
         copy.add(copy.remove(index));
+
         return copy;
     }
 
@@ -217,6 +253,7 @@ class HostGrammarTest {
         for (var index : host.movable()) {
             read(root, host, "line " + index + " last", text(lastOne(host.lines, index)), problems);
         }
+
         assertThat(problems).isEmpty();
     }
 
@@ -228,6 +265,7 @@ class HostGrammarTest {
         for (var index : host.required) {
             refused(root, host, "line " + index + " removed", text(removed(host.lines, index)), problems);
         }
+
         assertThat(problems).isEmpty();
     }
 
@@ -241,8 +279,13 @@ class HostGrammarTest {
         for (var index : host.movable()) {
             var whole = text(lastOne(host.lines, index));
 
-            refused(root, host, "required line " + index + " last, no line end", whole.substring(0, whole.length() - 1), problems);
+            refused(root,
+                    host,
+                    "required line " + index + " last, no line end",
+                    whole.substring(0, whole.length() - 1),
+                    problems);
         }
+
         assertThat(problems).isEmpty();
     }
 
@@ -252,8 +295,13 @@ class HostGrammarTest {
         var problems = new ArrayList<String>();
 
         for (var index = 0; index < host.lines.size(); index++) {
-            refused(root, host, "extra column on line " + index, text(with(host.lines, index, host.lines.get(index) + " extra")), problems);
+            refused(root,
+                    host,
+                    "extra column on line " + index,
+                    text(with(host.lines, index, host.lines.get(index) + " extra")),
+                    problems);
         }
+
         assertThat(problems).isEmpty();
     }
 
@@ -266,6 +314,7 @@ class HostGrammarTest {
             refused(root, host, "garbage at " + index, text(inserted(host.lines, index, "garbage")), problems);
             refused(root, host, "blank line at " + index, text(inserted(host.lines, index, "")), problems);
         }
+
         assertThat(problems).isEmpty();
     }
 
@@ -276,10 +325,16 @@ class HostGrammarTest {
 
         for (var index = 0; index < host.lines.size(); index++) {
             if (host == Host.ARCSTATS && index == 1) {
-                continue; // the second header line repeated is an unlisted row `name type data`: see theSecondArcstatsHeaderLineRepeatedIsAnUnlistedRow
+                continue;  // the second header line repeated is an unlisted row `name type data`: see theSecondArcstatsHeaderLineRepeatedIsAnUnlistedRow
             }
-            refused(root, host, "line " + index + " twice", text(inserted(host.lines, index, host.lines.get(index))), problems);
+
+            refused(root,
+                    host,
+                    "line " + index + " twice",
+                    text(inserted(host.lines, index, host.lines.get(index))),
+                    problems);
         }
+
         assertThat(problems).isEmpty();
     }
 
@@ -294,6 +349,7 @@ class HostGrammarTest {
 
             refused(root, host, "line " + index + " holds no number", text(with(host.lines, index, line)), problems);
         }
+
         assertThat(problems).isEmpty();
     }
 
@@ -308,6 +364,7 @@ class HostGrammarTest {
 
             refused(root, host, "line " + index + " holds -5", text(with(host.lines, index, line)), problems);
         }
+
         assertThat(problems).isEmpty();
     }
 
@@ -332,19 +389,56 @@ class HostGrammarTest {
         for (var index : host.kilobytes) {
             var line = host.lines.get(index);
 
-            refused(root, host, "xB on line " + index, text(with(host.lines, index, line.replace(" kB", " xB"))), problems);
-            refused(root, host, "MB on line " + index, text(with(host.lines, index, line.replace(" kB", " MB"))), problems);
+            refused(root,
+                    host,
+                    "xB on line " + index,
+                    text(with(host.lines, index, line.replace(" kB", " xB"))),
+                    problems);
+            refused(root,
+                    host,
+                    "MB on line " + index,
+                    text(with(host.lines, index, line.replace(" kB", " MB"))),
+                    problems);
         }
+
+        for (var index = 0; index < host.lines.size() && host.kilobytes.isEmpty(); index++) {
+            var line = host.lines.get(index);
+
+            refused(root, host, "a kB unit on line " + index, text(with(host.lines, index, line + " kB")), problems);
+            refused(root,
+                    host,
+                    "an unknown unit on line " + index,
+                    text(with(host.lines, index, line + " xB")),
+                    problems);
+        }
+
         if (host == Host.MEMINFO) {
-            refused(root, host, "a count with the kB unit", text(with(host.lines, 4, "HugePages_Total:       7 kB")), problems);
-            refused(root, host, "a count with an unknown unit", text(with(host.lines, 4, "HugePages_Total:       7 xB")), problems);
+            refused(root,
+                    host,
+                    "a count with the kB unit",
+                    text(with(host.lines, 4, "HugePages_Total:       7 kB")),
+                    problems);
+            refused(root,
+                    host,
+                    "a count with an unknown unit",
+                    text(with(host.lines, 4, "HugePages_Total:       7 xB")),
+                    problems);
             refused(root, host, "MemFree with no unit", text(with(host.lines, 1, "MemFree:        10000")), problems);
             refused(root, host, "MemTotal with no unit", text(with(host.lines, 0, "MemTotal:       100000")), problems);
             refused(root, host, "KReclaimable with no unit", text(with(host.lines, 3, "KReclaimable:   3000")), problems);
             refused(root, host, "a key with no colon", text(with(host.lines, 0, "MemTotal       100000 kB")), problems);
-            refused(root, host, "an unlisted key with no colon", text(with(host.lines, 2, "MemAvailable   1 kB")), problems);
-            refused(root, host, "an unlisted count with no colon", text(inserted(host.lines, 5, "HugePages_Free 3")), problems);
+            refused(root,
+                    host,
+                    "an unlisted key with no colon",
+                    text(with(host.lines, 2, "MemAvailable   1 kB")),
+                    problems);
+            refused(root,
+                    host,
+                    "an unlisted count with no colon",
+                    text(inserted(host.lines, 5, "HugePages_Free 3")),
+                    problems);
         }
+
         assertThat(problems).isEmpty();
     }
 
@@ -356,32 +450,43 @@ class HostGrammarTest {
             case MEMINFO -> List.of("Cached:         5 kB", "Active(anon):    7 kB", "HugePages_Free:    3");
             case ROOT_MEMORY_STAT, CGROUP_MEMORY_STAT -> List.of("workingset_refault_anon 3");
             case ARCSTATS -> List.of("other                           4    7");
+            case VMSTAT -> List.of("pgmajfault 4");
+            case CGROUP_MEMORY_EVENTS, CGROUP_MEMORY_EVENTS_LOCAL -> List.of("future_key 5");
             default -> List.<String> of();
         };
 
         for (var line : extra) {
             read(root, host, "unlisted " + line, text(inserted(host.lines, host.lines.size(), line)), problems);
         }
+
         assertThat(problems).isEmpty();
     }
 
     @Test
     void theTableOfThisTestCoversEveryEntryOfHostPathWithItsGrammar() {
         for (var entry : HostPath.values()) {
-            var host = List.of(Host.values()).stream()
-                           .filter(each -> each.path.equals(entry.perCgroup() ? entry.in(Cgroups.QUEUE).unwrap() : entry.path()))
+            var host = List.of(Host.values())
+                           .stream()
+                           .filter(each -> each.path.equals(entry.perCgroup()
+                                                            ? entry.in(Cgroups.QUEUE)
+                                                                   .unwrap()
+                                                            : entry.path()))
                            .findFirst();
 
             assertThat(host).as(entry + " has a fixture").isPresent();
             assertThat(host.get().required).as(entry + " required lines")
-                                           .hasSize(entry.grammar().required().size() + entry.grammar().header().size());
+                      .hasSize(entry.grammar().required().size() + entry.grammar().header().size());
         }
+
         assertThat(Host.values()).hasSize(HostPath.values().length);
     }
 
     private static Grammar grammarOf(Host host) {
-        return List.of(HostPath.values()).stream()
-                   .filter(entry -> host.path.equals(entry.perCgroup() ? entry.in(Cgroups.QUEUE).unwrap() : entry.path()))
+        return List.of(HostPath.values())
+                   .stream()
+                   .filter(entry -> host.path.equals(entry.perCgroup()
+                                                     ? entry.in(Cgroups.QUEUE).unwrap()
+                                                     : entry.path()))
                    .findFirst()
                    .orElseThrow()
                    .grammar();
@@ -394,7 +499,9 @@ class HostGrammarTest {
 
         assertThat(HostText.table(grammar, text(host.lines)).isSuccess()).isTrue();
         for (var index : host.required) {
-            assertThat(HostText.table(grammar, text(removed(host.lines, index))).isFailure()).as(host + " without line " + index).isTrue();
+            assertThat(HostText.table(grammar,
+                                      text(removed(host.lines, index))).isFailure()).as(host + " without line " + index)
+                      .isTrue();
         }
     }
 
@@ -406,6 +513,7 @@ class HostGrammarTest {
         for (var line : host.unlistedWithNoNumber()) {
             read(root, host, "unlisted " + line, text(inserted(host.lines, host.lines.size(), line)), problems);
         }
+
         assertThat(problems).isEmpty();
     }
 
@@ -416,9 +524,10 @@ class HostGrammarTest {
 
         for (var line : host.unlisted()) {
             var table = HostText.table(grammar, text(inserted(host.lines, host.lines.size(), line))).unwrap();
-            var key = line.trim().split("[:\\s]+")[0];
+            var key = line.trim().split("[:\\s]+") [0];
 
-            assertThat(grammar.keys().keySet()).as(host + " names every key the table holds").containsAll(table.figures().keySet());
+            assertThat(grammar.keys().keySet()).as(host + " names every key the table holds")
+                      .containsAll(table.figures().keySet());
             assertThat(table.figures()).as(host + " holds " + key).doesNotContainKey(key);
             assertThat(table.plain(key).isFailure()).as(host + " plain " + key).isTrue();
             assertThat(table.bytes(key).isFailure()).as(host + " bytes " + key).isTrue();
@@ -440,12 +549,24 @@ class HostGrammarTest {
 
         for (var index : host.movable()) {
             var line = host.lines.get(index);
-            var cut = line.substring(0, line.trim().lastIndexOf(' ') < 0 ? 0 : line.trim().lastIndexOf(' '));
+            var cut = line.substring(0,
+                                     line.trim().lastIndexOf(' ') < 0
+                                     ? 0
+                                     : line.trim().lastIndexOf(' '));
 
             refused(root, host, "line " + index + " lacks its last column", text(with(host.lines, index, cut)), problems);
-            refused(root, host, "line " + index + " has one more column", text(with(host.lines, index, line + " 1")), problems);
-            refused(root, host, "line " + index + " has one more kB column", text(with(host.lines, index, line + " kB")), problems);
+            refused(root,
+                    host,
+                    "line " + index + " has one more column",
+                    text(with(host.lines, index, line + " 1")),
+                    problems);
+            refused(root,
+                    host,
+                    "line " + index + " has one more kB column",
+                    text(with(host.lines, index, line + " kB")),
+                    problems);
         }
+
         assertThat(problems).isEmpty();
     }
 
@@ -453,27 +574,34 @@ class HostGrammarTest {
     @EnumSource(Host.class)
     void aLineBreakingTheGenericFormMakesTheWholeFileUnreadableWhereverItStands(Host host, @TempDir Path root) {
         var problems = new ArrayList<String>();
-        var first = host == Host.ARCSTATS ? 2 : 0;
+        var first = host == Host.ARCSTATS
+                    ? 2
+                    : 0;
 
         for (var line : host.breakingTheGenericForm()) {
             for (var index = first; index <= host.lines.size(); index++) {
                 refused(root, host, "`" + line + "` at " + index, text(inserted(host.lines, index, line)), problems);
             }
         }
+
         assertThat(problems).isEmpty();
     }
 
     @ParameterizedTest
     @EnumSource(Host.class)
-    void aWellFormedUnlistedLineIsReadAtAnyPositionAndNeverRefusedMerelyForBeingUnlisted(Host host, @TempDir Path root) {
+    void aWellFormedUnlistedLineIsReadAtAnyPositionAndNeverRefusedMerelyForBeingUnlisted(Host host,
+                                                                                         @TempDir Path root) {
         var problems = new ArrayList<String>();
-        var first = host == Host.ARCSTATS ? 2 : 0;
+        var first = host == Host.ARCSTATS
+                    ? 2
+                    : 0;
 
         for (var line : host.unlisted()) {
             for (var index = first; index <= host.lines.size(); index++) {
                 read(root, host, "`" + line + "` at " + index, text(inserted(host.lines, index, line)), problems);
             }
         }
+
         assertThat(problems).isEmpty();
     }
 
@@ -495,7 +623,12 @@ class HostGrammarTest {
 
     @Test
     void aKeyedGrammarThatNamesAKeyLikeItsOwnWhatDoesNotApplyThatShapeToUnlistedKeys() {
-        var grammar = Grammar.grammar("t", ":", List.of(), Map.of("t", Grammar.Shape.COUNT), List.of(Grammar.Shape.COUNT), List.of());
+        var grammar = Grammar.grammar("t",
+                                      ":",
+                                      List.of(),
+                                      Map.of("t", Grammar.Shape.COUNT),
+                                      List.of(Grammar.Shape.COUNT),
+                                      List.of());
         var table = HostText.table(grammar, "Foo: lots\nt: 4\n").unwrap();
 
         assertThat(table.figures()).containsOnlyKeys("t");
@@ -507,6 +640,7 @@ class HostGrammarTest {
         var grammar = grammarOf(host);
         var bare = grammar.keys().values().stream().anyMatch(shape -> !shape.keyed());
 
-        assertThat(grammar.generic().isEmpty()).as(host + " generic form empty iff it holds a bare figure").isEqualTo(bare);
+        assertThat(grammar.generic().isEmpty()).as(host + " generic form empty iff it holds a bare figure")
+                  .isEqualTo(bare);
     }
 }
