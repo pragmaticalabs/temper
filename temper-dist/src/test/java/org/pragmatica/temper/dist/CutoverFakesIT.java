@@ -165,6 +165,24 @@ class CutoverFakesIT {
         expectDecision(bad, h, "system-units", "no", "the timer removed");
         h.put("fake/units/system/drop.service", "enabled=enabled\nactive=active\nuser=root\ndropin-user=aether\nexec=/usr/bin/true\nwd=\ntriggers=\n");
         expectDecision(bad, h, "system-units", "yes", "a drop-in User=aether over a root unit");
+        h.put("fake/units/system/user@1001.service", "enabled=static\nactive=active\nuser=root\nexec=/usr/lib/systemd/systemd --user\nwd=\ntriggers=\n");
+        expectDecision(bad, h, "user-service", "yes", "user@1001.service active");
+        call(h, "loginctl", "disable-linger", "aether");
+        expectDecision(bad, h, "user-service", "no", "linger off, no session: logind stops user@1001");
+        h.put("fake/session", "");
+        call(h, "loginctl", "enable-linger", "aether");
+        call(h, "loginctl", "disable-linger", "aether");
+        expectDecision(bad, h, "user-service", "yes", "linger off but a session keeps user@1001");
+        call(h, "loginctl", "terminate-user", "aether");
+        expectDecision(bad, h, "user-service", "no", "terminate-user");
+        h.put("etc/sudoers.d/x", "x ALL=(aether) NOPASSWD: ALL\n");
+        expectDecision(bad, h, "sudo-as-aether", "yes", "a sudoers Runas (aether) line");
+        h.put("etc/sudoers.d/x", "# x ALL=(aether) NOPASSWD: ALL\nx ALL=(alice) ALL\n");
+        expectDecision(bad, h, "sudo-as-aether", "no", "a commented line and a Runas of someone else");
+        h.put("etc/polkit-1/rules.d/50-x.rules", "polkit.addRule(function(a, s) { if (s.user == \"x\" && a.lookup(\"user\") == \"aether\") return polkit.Result.YES; });\n");
+        expectDecision(bad, h, "polkit-as-aether", "yes", "a polkit rule granting x the right to act as aether");
+        h.put("etc/polkit-1/rules.d/50-x.rules", "// aether Result.YES\n");
+        expectDecision(bad, h, "polkit-as-aether", "no", "a commented polkit rule");
         return bad;
     }
 
@@ -212,6 +230,10 @@ class CutoverFakesIT {
         new Probe("plain disable clears the /run link", "systemctl", "else [ \"$e\" != enabled ] || setv \"$u\" enabled disabled", "else setv \"$u\" enabled disabled", false, CutoverFakesIT::userManager),
         new Probe("AllowUsers overrides DenyUsers", "ssh-decision", "[ $denied = no ]; then denied=yes;", "true; then denied=yes;", false, CutoverFakesIT::reachDecision),
         new Probe("terminate-user keeps the session", "loginctl", "terminate-user) rm -f \"$F/session\";", "terminate-user) ", false, CutoverFakesIT::reachDecision),
+        new Probe("logind keeps user@ up with linger off", "loginctl", "user_svc inactive; fi;;", "fi;;", false, CutoverFakesIT::reachDecision),
+        new Probe("sudoers Runas ignored", "ssh-decision", "sd=yes", "sd=no", false, CutoverFakesIT::reachDecision),
+        new Probe("polkit rules ignored", "ssh-decision", "pk=yes", "pk=no", false, CutoverFakesIT::reachDecision),
+        new Probe("user@ state ignored", "ssh-decision", "us=yes", "us=no", false, CutoverFakesIT::reachDecision),
         new Probe("PAM account ignored", "ssh-decision", "if [ \"$usepam\" = yes ]; then acct=$pam_ok;", "if false; then acct=$pam_ok;", false, CutoverFakesIT::reachDecision),
         new Probe("AuthorizedKeysCommand ignored", "ssh-decision", "akc=$(cfg authorizedkeyscommand none)", "akc=none", false, CutoverFakesIT::reachDecision),
         new Probe("at queue ignored", "ssh-decision", "at=yes", "at=no", false, CutoverFakesIT::reachDecision),

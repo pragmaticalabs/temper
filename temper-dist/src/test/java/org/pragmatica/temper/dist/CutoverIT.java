@@ -106,7 +106,7 @@ class CutoverIT {
             try (Stream<Path> walk = Files.walk(root())) {
                 for (var p : (Iterable<Path>) walk::iterator) {
                     var rel = root().relativize(p).toString();
-                    if (rel.isEmpty() || rel.startsWith("var/lib/temper-cutover") || rel.equals("fake/procs")
+                    if (rel.isEmpty() || rel.startsWith("var/lib/temper-cutover") || rel.equals("fake/procs") || rel.equals("fake/um-pending")
                         || V2_UNITS.stream().anyMatch(u -> rel.equals("fake/units/system/" + u))) { continue; }
                     out.put(rel, Files.isDirectory(p) ? "<dir>" : rel.equals("etc/group") ? membersAsSets(Files.readString(p)) : Files.readString(p));
                 }

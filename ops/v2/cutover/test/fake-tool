@@ -46,6 +46,10 @@ um_up() { # is aether's user manager reachable?
   return 0
 }
 
+user_svc() { # aether's user@<uid>.service in the system manager (only when a test installs it): $1 = active|inactive
+  local ub; ub=$F/units/system/user@$(uid_of aether).service; [ ! -f "$ub" ] || setv "$ub" active "$1"
+}
+
 sshd_cfg() { # effective sshd settings, first value wins (DenyUsers/AllowUsers accumulate); Match blocks are NOT modelled
   cat "$R"/etc/ssh/sshd_config.d/*.conf "$R/etc/ssh/sshd_config" 2>/dev/null | awk '
     tolower($1)=="match" {stop=1}
@@ -141,11 +145,11 @@ systemctl)
 loginctl)
   case $1 in
     disable-linger) rm -f "$R/var/lib/systemd/linger/$2"
-                    if [ ! -e "$F/session" ]; then for u in "$F/units/user"/*; do [ -f "$u" ] && setv "$u" active inactive; done; fi;;
-    terminate-user) rm -f "$F/session"; for u in "$F/units/user"/*; do [ -f "$u" ] && setv "$u" active inactive; done;;
+                    if [ ! -e "$F/session" ]; then for u in "$F/units/user"/*; do [ -f "$u" ] && setv "$u" active inactive; done; user_svc inactive; fi;;
+    terminate-user) rm -f "$F/session"; for u in "$F/units/user"/*; do [ -f "$u" ] && setv "$u" active inactive; done; user_svc inactive;;
     enable-linger) mkdir -p "$R/var/lib/systemd/linger"; : > "$R/var/lib/systemd/linger/$2"
                    if [ -f "$F/um-latency" ]; then cp "$F/um-latency" "$F/um-pending"; else echo 0 > "$F/um-pending"; fi
-                   for u in "$F/units/user"/*; do [ -f "$u" ] && [ "$(getv "$u" enabled)" = enabled ] && setv "$u" active active; done;;
+                   for u in "$F/units/user"/*; do [ -f "$u" ] && [ "$(getv "$u" enabled)" = enabled ] && setv "$u" active active; done; user_svc active;;
   esac; exit 0;;
 usermod)
   case $1 in
@@ -280,8 +284,12 @@ ssh-decision)
       if [ -f "$F/units/system/$t" ] && runs_as "$t" && on "$n"; then su=yes; fi;; esac
   done
   pr=no; [ -e "$F/procs" ] && pr=yes
+  us=no; ub=$F/units/system/user@$uid.service; if [ -f "$ub" ] && [ "$(getv "$ub" active)" = active ]; then us=yes; fi
+  sd=no; if cat "$R"/etc/sudoers "$R"/etc/sudoers.d/* 2>/dev/null | grep -v '^[[:space:]]*#' | grep -Eq '\([^)]*aether[^)]*\)'; then sd=yes; fi
+  pk=no; if cat "$R"/etc/polkit-1/rules.d/*.rules 2>/dev/null | grep -v '^[[:space:]]*//' | grep 'aether' | grep -q 'Result.YES'; then pk=yes; fi
   echo "ssh-key-auth $key"; echo "ssh-password-auth $pw"; echo "ssh-session $auth"; echo "ssh-forward $fwd"
   echo "cron $cron"; echo "at $at"; echo "user-manager $um"; echo "system-units $su"; echo "processes $pr"
+  echo "user-service $us"; echo "sudo-as-aether $sd"; echo "polkit-as-aether $pk"
   exit 0;;
 esac
 echo "fake-tool: no fake for $me" >&2; exit 99
