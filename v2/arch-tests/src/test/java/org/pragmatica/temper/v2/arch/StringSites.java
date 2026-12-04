@@ -44,6 +44,17 @@ final class StringSites {
         return symbols;
     }
 
+    /// How many instructions of `method` load a string for which `naming` is true; 0 when the method is absent. Unlike
+    /// `symbols`, which collapses a method to one site, this counts each use, so a second use in the same method is visible.
+    static long loads(byte[] classFile, String method, Predicate<String> naming) {
+        return ClassFile.of().parse(classFile).methods().stream()
+                        .filter(candidate -> candidate.methodName().stringValue().equals(method))
+                        .flatMap(candidate -> candidate.code().stream())
+                        .flatMap(code -> code.elementList().stream())
+                        .filter(element -> loadsNamed(element, naming))
+                        .count();
+    }
+
     private static boolean loadsNamed(CodeElement element, Predicate<String> naming) {
         return switch (element) {
             case ConstantInstruction.LoadConstantInstruction load -> isNamed(load.constantEntry(), naming);

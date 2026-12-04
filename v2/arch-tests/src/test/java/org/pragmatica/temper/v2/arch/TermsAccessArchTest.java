@@ -21,14 +21,15 @@ class TermsAccessArchTest {
 
     /// The meminfo exception CEILING (CTO ruling C-AG4-T1): exactly the sites that may keep reading `/proc/meminfo` until T3
     /// moves them behind TermsClient, as `<package path>/<File>.java:<symbol>`, and no others:
-    /// - WP1 `seam/HostPath.java`: `MEMINFO`, the "/proc/meminfo" literal;
+    /// - WP1 `seam/HostPath.java`: `<clinit>`, the static initializer that builds the `MEMINFO` enum constant (the site list sees one site per
+    ///   method, so `hostPathInitializer_namesMeminfoExactlyOnce` pins that it names the path once);
     /// - WP1 `memory/MemInfo.java`: `memInfo(files)`, which reads it;
     /// - WP3 `book/Admission.java`: `memTotal`, which calls `MemInfo.memInfo`.
     /// They appear once WP1 and WP3 merge (T1 rebases onto the merged S2); on main none exists, and an absent entry is allowed
     /// until the agent package is among the analysed classes, from when an entry without a site is red (STALE-EXCEPTION). Any
     /// other site is red; this list must equal `meminfo-exception-ceiling.txt`, so a site added here is red until the ceiling
     /// file is edited too. The list can only shrink: T3 is done when it is empty.
-    static final List<String> MEMINFO_EXCEPTIONS = List.of("org/pragmatica/temper/v2/agent/seam/HostPath.java:MEMINFO",
+    static final List<String> MEMINFO_EXCEPTIONS = List.of("org/pragmatica/temper/v2/agent/seam/HostPath.java:<clinit>",
                                                            "org/pragmatica/temper/v2/agent/memory/MemInfo.java:memInfo",
                                                            "org/pragmatica/temper/v2/agent/book/Admission.java:memTotal");
 
@@ -37,6 +38,13 @@ class TermsAccessArchTest {
         var policy = TermsGate.Policy.policy(PINNED, MEMINFO_EXCEPTIONS, TermsGate.committedCeiling(), TermsGate.agentPresent(classes));
 
         assertThat(TermsGate.violations(classes, policy)).isEmpty();
+    }
+
+    /// C-AG4-T1: the `<clinit>` entry covers exactly one naming. A second static field naming `/proc/meminfo` in HostPath loads it
+    /// again in the same initializer, which the one-site entry would hide; this makes it red.
+    @ArchTest
+    static void hostPathInitializer_namesMeminfoExactlyOnce(JavaClasses classes) {
+        assertThat(TermsGate.meminfoLoads(classes, "org.pragmatica.temper.v2.agent.seam.HostPath", "<clinit>")).isEqualTo(1);
     }
 
     /// Instrument check: the gate looks at something. A classpath that lost the client or the protocol module would

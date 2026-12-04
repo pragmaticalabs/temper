@@ -193,6 +193,12 @@ final class TermsGate {
     }
 
     /// The sites that name the literal, plus the methods that directly call one of those methods (one hop).
+    /// How many times `method` of the class named `className` loads the meminfo path (C-AG4-T1: the HostPath exception is keyed to
+    /// its static initializer, which the site list sees as one site however many fields name the path, so the count is pinned).
+    static long meminfoLoads(JavaClasses classes, String className, String method) {
+        return StringSites.loads(bytes(classes.get(className)), method, text -> text.contains(MEMINFO));
+    }
+
     private static Set<String> meminfoSites(List<JavaClass> classes) {
         var sites = sites(classes, text -> text.contains(MEMINFO));
         var withCallers = new TreeSet<>(sites);

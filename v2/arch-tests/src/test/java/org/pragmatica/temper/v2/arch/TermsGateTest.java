@@ -13,6 +13,8 @@ import org.pragmatica.temper.archfixtures.Clean;
 import org.pragmatica.temper.archfixtures.ConcatsTomlPath;
 import org.pragmatica.temper.archfixtures.ExecsProgram;
 import org.pragmatica.temper.archfixtures.NamesMeminfo;
+import org.pragmatica.temper.archfixtures.NamesMeminfoOnceInInitializer;
+import org.pragmatica.temper.archfixtures.NamesMeminfoTwiceInInitializer;
 import org.pragmatica.temper.archfixtures.NamesTermsPath;
 import org.pragmatica.temper.archfixtures.ReadsMeminfo;
 import org.pragmatica.temper.archfixtures.RuntimeExecsProgram;
@@ -208,8 +210,17 @@ class TermsGateTest {
 
     @Test
     void theCommittedCeiling_isTheThreeC_AG4_T1Sites() {
-        assertThat(TermsGate.committedCeiling()).containsExactlyInAnyOrder("org/pragmatica/temper/v2/agent/seam/HostPath.java:MEMINFO",
+        assertThat(TermsGate.committedCeiling()).containsExactlyInAnyOrder("org/pragmatica/temper/v2/agent/seam/HostPath.java:<clinit>",
                                                                            "org/pragmatica/temper/v2/agent/memory/MemInfo.java:memInfo",
                                                                            "org/pragmatica/temper/v2/agent/book/Admission.java:memTotal");
+    }
+
+    @Test
+    void meminfoLoads_countsEachNamingInTheStaticInitializer() {
+        var once = classes(NamesMeminfoOnceInInitializer.class);
+        var twice = classes(NamesMeminfoTwiceInInitializer.class);
+
+        assertThat(TermsGate.meminfoLoads(once, NamesMeminfoOnceInInitializer.class.getName(), "<clinit>")).isEqualTo(1);
+        assertThat(TermsGate.meminfoLoads(twice, NamesMeminfoTwiceInInitializer.class.getName(), "<clinit>")).isEqualTo(2);
     }
 }
