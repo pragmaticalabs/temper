@@ -835,16 +835,15 @@ class RootIoTest {
     }
 
     @Test
-    void install_isIdempotent_andDoesNotDeleteWhatItDidNotInstall() throws Exception {
+    void install_isIdempotent() throws Exception {
         repoWithTree();
         opt();
         install();
-        Files.writeString(fx.root.resolve("opt/ops/stale"), "s");
 
         var out = install();
 
         assertThat(out.rc()).as(out.err()).isEqualTo(OK);
-        assertThat(fx.root.resolve("opt/ops/stale")).exists();
+        assertThat(fx.text(fx.root.resolve("opt/ops/a.txt"))).isEqualTo("one\n");
     }
 
     @Test
@@ -936,5 +935,184 @@ class RootIoTest {
         RootIoFixture.mode(fx.root.resolve("opt"), "rwxrwxr-x");
 
         assertThat(install().rc()).isEqualTo(REFUSE);
+    }
+
+    // ---- fix round 1, items 1-2: install proves the bytes from the sha down; dest is exactly the tree -----------------------------
+
+    private static final String GIT_CONSTANT = "GIT = \"/usr/bin/git\"";
+
+    /// root-io's copy in the fixture with `GIT` pointing at a wrapper that answers `ls-tree` with `lsTreeBody` (shell, `$GITDIR` is the
+    /// --git-dir argument) and every other git command with the real git: a git whose tree answer is not the commit's tree. Everything
+    /// else, every blob, stays genuine, so only root-io's own proof from the sha can tell. The seam skips the chain check of GIT.
+    private void gitThatAnswersTheTreeLike(String lsTreeBody) throws IOException {
+        var wrapper = fx.tool("lying-git", "GITDIR=\nfor a in \"$@\"; do case \"$a\" in --git-dir=*) GITDIR=$a;; esac; done\n"
+                                          + "case \" $* \" in\n*\" ls-tree \"*)\n" + lsTreeBody + "\n;;\n*) exec " + GIT + " \"$@\";;\nesac");
+        var original = Files.readString(fx.rootIo);
+        var patched = original.replace(GIT_CONSTANT, "GIT = \"" + wrapper + "\"");
+
+        assertThat(patched).as("root-io still names its git as " + GIT_CONSTANT + " (the wrapper could not be put in its place)").isNotEqualTo(original);
+        Files.writeString(fx.rootIo, patched);
+    }
+
+    private String commitChange(String file, String content, String message) throws Exception {
+        Files.writeString(repo.resolve(file), content);
+        git("add", "-A");
+        git("commit", "-q", "-m", message);
+        return git("rev-parse", "HEAD");
+    }
+
+    @Test
+    void install_throughAGitThatTellsTheTruth_stillInstalls_soTheWrapperIsNotTheCauseOfTheRefusalsBelow() throws Exception {
+        repoWithTree();
+        opt();
+        gitThatAnswersTheTreeLike("exec " + GIT + " \"$@\"");
+
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.text(fx.root.resolve("opt/ops/a.txt"))).isEqualTo("one\n");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"swapped", "extra", "missing", "modeDropped", "modeAdded"})
+    void install_aGitThatAnswersAnotherTreeThanTheCommits_isRefused_nothingIsInstalled(String lie) throws Exception {
+        repoWithTree();
+        opt();
+        var blob = git("rev-parse", commit + ":a.txt");
+        var other = commitChange("a.txt", "two\n", "c2");
+        var real = "/usr/bin/git \"$@\"";
+        var toLines = " | tr '\\000' '\\n'";
+        var toNuls = " | tr '\\n' '\\000'";
+        var body = switch (lie) {
+            case "swapped" -> "exec " + GIT + " \"$GITDIR\" ls-tree -r -z --full-tree " + other;
+            case "extra" -> real + "; printf '100644 blob " + blob + "\\textra.sh\\000'";
+            case "missing" -> real + toLines + " | grep -v \"$(printf '\\ta.txt')$\"" + toNuls;
+            case "modeDropped" -> real + toLines + " | sed 's/^100755 /100644 /'" + toNuls;
+            default -> real + toLines + " | sed 's/^100644 /100755 /'" + toNuls;
+        };
+
+        gitThatAnswersTheTreeLike(body);
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(fx.root.resolve("opt/ops")).as("nothing is written for a tree root-io could not prove").doesNotExist();
+    }
+
+    @Test
+    void install_aTreeObjectReplacedUnderTheCommit_isRefused_nothingIsInstalled() throws Exception {
+        repoWithTree();
+        opt();
+        var other = commitChange("a.txt", "two\n", "c2");
+        var pinned = git("rev-parse", commit + "^{tree}");
+        var forged = git("rev-parse", other + "^{tree}");
+        var objects = repo.resolve(".git/objects");
+
+        Files.copy(objects.resolve(forged.substring(0, 2)).resolve(forged.substring(2)), objects.resolve(pinned.substring(0, 2)).resolve(pinned.substring(2)),
+                   java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"uploadpack", "sshCommand"})
+    void install_aPromisorRemoteInTheSource_runsNoCommand_whenABlobIsMissing(String executor) throws Exception {
+        repoWithTree();
+        opt();
+        var marker = fx.base.resolve("fired");
+        var blob = git("rev-parse", commit + ":a.txt");
+
+        git("config", "core.repositoryformatversion", "1");
+        git("config", "extensions.partialClone", "origin");
+        git("config", "remote.origin.promisor", "true");
+        if (executor.equals("uploadpack")) {
+            git("config", "remote.origin.url", "file://" + tmp.resolve("nowhere.git"));
+            git("config", "remote.origin.uploadpack", "touch " + marker + "; git-upload-pack");
+        } else {
+            git("config", "remote.origin.url", "ssh://nohost.invalid/r.git");
+            git("config", "core.sshCommand", fx.tool("ssh-marker", "touch " + marker + "\nexit 1").toString());
+        }
+        Files.delete(repo.resolve(".git/objects").resolve(blob.substring(0, 2)).resolve(blob.substring(2)));
+        var out = install();
+
+        assertThat(marker).as("a command named by the source repo's config ran (root-io's git fetched a missing blob)").doesNotExist();
+        assertThat(out.rc()).as("a missing blob is never an installed file: " + out.err()).isNotEqualTo(OK);
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void install_aSourceWithFsmonitorHooksAndPagerInItsConfig_runsNoneOfThem() throws Exception {
+        repoWithTree();
+        opt();
+        var marker = fx.base.resolve("fired");
+        var touch = fx.tool("touch-marker", "touch " + marker);
+        var hooks = RootIoFixture.dir(tmp.resolve("hooks"), "rwxr-xr-x");
+
+        for (var hook : List.of("post-checkout", "post-index-change", "reference-transaction", "post-merge", "pre-auto-gc")) {
+            Files.copy(touch, hooks.resolve(hook));
+            RootIoFixture.mode(hooks.resolve(hook), "rwxr-xr-x");
+            Files.copy(touch, repo.resolve(".git/hooks").resolve(hook));
+            RootIoFixture.mode(repo.resolve(".git/hooks").resolve(hook), "rwxr-xr-x");
+        }
+        git("config", "core.hooksPath", hooks.toString());
+        git("config", "core.fsmonitor", touch.toString());
+        git("config", "core.pager", touch.toString());
+        git("config", "gc.auto", "1");
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(marker).as("a command named by the source repo's config or hooks ran").doesNotExist();
+    }
+
+    private Path dest() {
+        return fx.root.resolve("opt/ops");
+    }
+
+    @Test
+    void install_aFileInDestThatIsNotInTheTree_isGoneAfterwards_orTheInstallIsRefused() throws Exception {
+        repoWithTree();
+        opt();
+        install();
+        var outside = RootIoFixture.dir(tmp.resolve("outside"), "rwxr-xr-x");
+
+        Files.writeString(outside.resolve("keep"), "k");
+        Files.writeString(dest().resolve("stale"), "s");
+        Files.writeString(dest().resolve("bin/old.sh"), "#!/bin/sh\n");
+        Files.createDirectories(dest().resolve("gone/deeper"));
+        Files.writeString(dest().resolve("gone/deeper/x"), "x");
+        Files.createSymbolicLink(dest().resolve("link"), outside);
+
+        var out = install();
+
+        if (out.rc() == OK) {
+            assertThat(dest().resolve("stale")).doesNotExist();
+            assertThat(dest().resolve("bin/old.sh")).doesNotExist();
+            assertThat(dest().resolve("gone/deeper/x")).doesNotExist();
+            assertThat(Files.exists(dest().resolve("link"), java.nio.file.LinkOption.NOFOLLOW_LINKS)).as("a stale symlink is removed, never followed").isFalse();
+            assertThat(fx.text(dest().resolve("a.txt"))).isEqualTo("one\n");
+        } else {
+            assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        }
+        assertThat(outside.resolve("keep")).as("removal never follows a link out of dest").exists();
+    }
+
+    @Test
+    void install_aScriptDeletedByALaterCommit_isNotLeftInstalledAndExecutable() throws Exception {
+        repoWithTree();
+        opt();
+        install();
+        git("rm", "-q", "bin/run.sh");
+        git("commit", "-q", "-m", "drop run.sh");
+        commit = git("rev-parse", "HEAD");
+
+        var out = install();
+
+        if (out.rc() == OK) {
+            assertThat(dest().resolve("bin/run.sh")).as("the old script must not survive the new tree").doesNotExist();
+            assertThat(fx.text(dest().resolve("a.txt"))).isEqualTo("one\n");
+        } else {
+            assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        }
     }
 }
