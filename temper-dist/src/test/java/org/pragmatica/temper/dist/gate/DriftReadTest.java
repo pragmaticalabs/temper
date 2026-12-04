@@ -1144,7 +1144,7 @@ class DriftReadTest {
         box.mutate(() -> box.put("opt/o/run", "x"));
         var fragment = which.equals("fragment") ? "/etc/systemd/system/o.service" : "/usr/lib/none.service";
         var dropIn = which.equals("dropin") ? "/etc/systemd/system/o.service.d/a.conf" : "";
-        var exec = which.equals("exec") ? "/opt/o/run" : "/usr/bin/docker";
+        var exec = which.equals("exec") ? "/opt/o/run" : "/opt/none/run";  // a path of the box would be aether's too: only the named file may be what turns it red
 
         aUnit("o.service",
               "User=root\nActiveState=active\nUnitFileState=enabled\nFragmentPath=%s\nDropInPaths=%s\nExecStart={ path=%s ; argv[]=x ; }".formatted(fragment,
