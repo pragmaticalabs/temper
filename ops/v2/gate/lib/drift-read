@@ -364,7 +364,7 @@ def read_d2(ctx):
     return o
 
 
-REFUSAL = re.compile(r"(/\S*/)?find: .*: Permission denied\Z")
+REFUSAL = re.compile(r"(?:/\S*/)?find: ['\u2018](.*)['\u2019]: Permission denied\Z")
 
 
 def find_complaints(stderr):
@@ -378,7 +378,7 @@ def find_as(o, subject, path, *test):
     refusal behind it, is Unread."""
     r = run(subject.drop(tool("find"), p(path), *test))
     bad = find_complaints(r.stderr)
-    refused = [x for x in r.stderr.splitlines() if REFUSAL.match(x)]
+    refused = [os.path.normpath(m.group(1)) for m in map(REFUSAL.match, r.stderr.splitlines()) if m]
     if r.returncode > 1 or bad or (r.returncode != 0 and not refused):
         raise Unread("find %s as the uid failed (rc %d, %d complaint line(s))" % (path, r.returncode, len(bad)))
     o.refused.update(refused)

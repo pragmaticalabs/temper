@@ -710,17 +710,17 @@ class DriftReadTest {
     }
 
     @Test
-    void d5_aSetuidFileInAPrivateDirectory_isRed_itsNameNeverOnStdout_aCountAndARootOnlyFileAre() throws Exception {
+    void d5_aSetuidFileInADirectoryOnlyRootMaySee_isRed_itsNameNeverOnStdout_aCountAndARootOnlyFileAre() throws Exception {
         box.mutate(() -> {
-            box.put("home/aether/private/su", "x");
-            box.chmod("4755", "home/aether/private/su");
+            box.put("opt/hidden/su", "x");
+            box.chmod("4755", "opt/hidden/su");
         });
         var out = box.compare();
 
         assertOnly(out, 82, "D5");
-        assertThat(out.out()).doesNotContain("aether").doesNotContain("private");
+        assertThat(out.out()).doesNotContain("hidden");
         assertThat(out.out()).contains("red: 1 new, 0 gone name(s) held back; root-only file " + "/run/temper/drift-read.D5");
-        assertThat(Files.readString(box.rootOnly("D5"))).contains("new: /home/aether/private/su mode=4755");
+        assertThat(Files.readString(box.rootOnly("D5"))).contains("new: /opt/hidden/su mode=4755");
         assertThat(Files.getPosixFilePermissions(box.rootOnly("D5"))).containsExactlyInAnyOrder(java.nio.file.attribute.PosixFilePermission.OWNER_READ,
                                                                                                 java.nio.file.attribute.PosixFilePermission.OWNER_WRITE);
     }
