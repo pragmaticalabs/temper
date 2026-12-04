@@ -12,6 +12,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import org.pragmatica.temper.testsupport.HermeticProcess;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
@@ -136,7 +138,7 @@ class GateInputsTest {
             // the host's umask may be 002: a group-writable directory would be refused 86 for the wrong reason
             Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwxr-xr-x"));
         } else {
-            new ProcessBuilder("mkfifo", "-m", "644", file.toString()).inheritIO().start().waitFor();
+            HermeticProcess.builder("mkfifo", "-m", "644", file.toString()).inheritIO().start().waitFor();
         }
         var result = host.run("--check", "reboot");
 
