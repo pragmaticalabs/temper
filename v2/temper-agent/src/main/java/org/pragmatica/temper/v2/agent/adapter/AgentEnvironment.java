@@ -1,0 +1,87 @@
+package org.pragmatica.temper.v2.agent.adapter;
+
+import java.net.URI;
+import java.nio.file.Path;
+import java.util.Map;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.adapter.AgentConfig.Remote;
+import org.pragmatica.temper.v2.agent.entry.AgentKey;
+import org.pragmatica.temper.v2.agent.entry.ConfigError;
+import org.pragmatica.temper.v2.agent.entry.FaultPoint;
+
+import static org.pragmatica.lang.Result.success;
+
+
+/// The agent's settings, read from its environment (MARKED GUESS: the names; the design names none). The key's value is read
+/// into an `AgentKey` and is never printed, joined into a message or kept as text; a refusal names the variable, not what was in
+/// it.
+///
+/// | Variable | Meaning |
+/// |---|---|
+/// | `TEMPER_AGENT_KEY` | the agent's Terra API key (required) |
+/// | `TEMPER_AGENT_HOST` | the host's name (required; the unit sets it from `%H`) |
+/// | `TEMPER_AGENT_CONTROLLER_URL` | the controller, default `http://127.0.0.1:8443` |
+/// | `TEMPER_AGENT_ALLOW_REMOTE` | `1` lets a non-loopback controller be named, over https only |
+/// | `TEMPER_AGENT_FAULT` | a fault point's name, for the S3A kill matrix |
+/// | `TEMPER_AGENT_DIR` | the state directory, default `$HOME/.temper` |
+public sealed interface AgentEnvironment {
+    String KEY = "TEMPER_AGENT_KEY";
+    String HOST = "TEMPER_AGENT_HOST";
+    String CONTROLLER_URL = "TEMPER_AGENT_CONTROLLER_URL";
+    String ALLOW_REMOTE = "TEMPER_AGENT_ALLOW_REMOTE";
+    String FAULT = "TEMPER_AGENT_FAULT";
+    String DIR = "TEMPER_AGENT_DIR";
+
+    static Result<AgentConfig> read(Map<String, String> env) {
+        return Result.all(AgentKey.agentKey(env.get(KEY)),
+                          controller(env),
+                          fault(env))
+                     .flatMap((key, url, point) -> AgentConfig.agentConfig(url,
+                                                                           remote(env),
+                                                                           key,
+                                                                           env.get(HOST),
+                                                                           point));
+    }
+
+    /// The state directory: `TEMPER_AGENT_DIR`, or `.temper` under `HOME` (design 5.1: `~/.temper`).
+    static Result<Path> stateDir(Map<String, String> env) {
+        return present(env, DIR).map(Path::of)
+                      .orElse(() -> present(env, "HOME").map(home -> Path.of(home, ".temper")))
+                      .toResult(ConfigError.General.MISSING_STATE_DIR);
+    }
+
+    private static Result<URI> controller(Map<String, String> env) {
+        return Result.lift(thrown -> ConfigError.General.NOT_HTTP,
+                           () -> URI.create(present(env, CONTROLLER_URL).or(AgentConfig.DEFAULT_CONTROLLER)));
+    }
+
+    private static Result<Option<FaultPoint>> fault(Map<String, String> env) {
+        return present(env, FAULT).map(AgentEnvironment::selected)
+                      .or(noFault());
+    }
+
+    private static Result<Option<FaultPoint>> selected(String name) {
+        return FaultPoint.faultPoint(name).map(Option::some);
+    }
+
+    private static Result<Option<FaultPoint>> noFault() {
+        return success(Option.none());
+    }
+
+    private static Remote remote(Map<String, String> env) {
+        return present(env, ALLOW_REMOTE).filter("1"::equals)
+                      .map(on -> Remote.ALLOWED)
+                      .or(Remote.LOOPBACK_ONLY);
+    }
+
+    private static Option<String> present(Map<String, String> env, String name) {
+        return Option.option(env.get(name))
+                     .map(String::trim)
+                     .filter(text -> !text.isEmpty());
+    }
+
+    record unused() implements AgentEnvironment {}
+}
