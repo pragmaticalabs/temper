@@ -19,6 +19,7 @@
 # after another (the /proc census last); a process that writes and exits between two of them can be missed by both. The reader neither locks
 # nor bounds the window; a caller that needs more than a snapshot reads again.
 # Existence (M-1): every path test is three-way, read / proven absent (ENOENT) / `unreadable`; a failed stat of any other kind is never "absent".
+# That holds for the census's /proc walk, /proc/sys/kernel/random/boot_id and /run/user/<uid> (and the systemctl that reads it) as well.
 set -u
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 [ "$(id -u)" = 0 ] || { echo "v1-closed: needs root (uid 0)" >&2; exit 4; }
@@ -131,6 +132,9 @@ else
   fi
 fi
 
+# gone <pid>: a pid whose directory is proven absent (ENOENT, it exited) is not listed; any other stat of it is `census-unreadable`
+gone() { st3 "/proc/$1"; [ "$ST" = ABSENT ] || echo "census-unreadable $1"; }
+
 # census: presence, never a verdict. The reader's own ancestry chain (a pid walk at the read) is not listed.
 chain=" $$ "; p=$$
 while [ "${p:-0}" -gt 1 ] 2>/dev/null; do
@@ -138,18 +142,21 @@ while [ "${p:-0}" -gt 1 ] 2>/dev/null; do
   chain="$chain$p "
 done
 boot=$(tr -d '\n' < /proc/sys/kernel/random/boot_id 2>/dev/null)
+[ -n "$boot" ] || unread /proc/sys/kernel/random/boot_id
 seen=0; one=no
 for s in /proc/[0-9]*/status; do
-  [ -e "$s" ] || continue; pid=${s#/proc/}; pid=${pid%/status}
+  pid=${s#/proc/}; pid=${pid%/status}
+  st3 "$s"
+  if [ "$ST" = ABSENT ]; then continue; elif [ "$ST" = UNREAD ]; then echo "census-unreadable $pid"; continue; fi
   l=$(awk '/^Uid:/{print $2, $3, $4, $5}' "$s" 2>/dev/null)
-  if [ -z "$l" ]; then [ -d "/proc/$pid" ] && echo "census-unreadable $pid"; continue; fi
+  if [ -z "$l" ]; then gone "$pid"; continue; fi
   seen=$((seen+1)); [ "$pid" = 1 ] && one=yes
   mine=no; for x in $l; do [ "$x" = "$uid" ] && mine=yes; done
   [ "$mine" = yes ] || continue
   case $chain in *" $pid "*) continue ;; esac
   ticks=$(sed -E 's/^.*\) //' "/proc/$pid/stat" 2>/dev/null | awk '{print $20}')
   if ! de=$(stat -L -c '%d:%i' "/proc/$pid/exe" 2>/dev/null) || [ -z "$ticks" ]; then
-    [ -d "/proc/$pid" ] && echo "census-unreadable $pid"; continue
+    gone "$pid"; continue
   fi
   argv=$(tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null | sed 's/ *$//')
   [ -n "$argv" ] || argv="[$(cat "/proc/$pid/comm" 2>/dev/null)]"
@@ -158,16 +165,19 @@ done
 { [ "$seen" -ge 1 ] && [ "$one" = yes ]; } || unread /proc
 
 st3 "/run/user/$uid"
-if [ "$ST" = UNREAD ]; then unread "/run/user/$uid"; fi
-if [ "$ST" = directory ] && command -v systemctl >/dev/null; then
-  if lu=$(systemctl --user --machine="$U@.host" list-units --all --plain --no-legend 2>&1); then
-    printf '%s\n' "$lu" | awk 'NF{print $1}' | while IFS= read -r unit; do
-      fp=$(systemctl --user --machine="$U@.host" show -p FragmentPath --value "$unit" 2>/dev/null)
-      put "census unit ${unit// /_} ${fp:--}"
-    done
-  else unread "user units of $U"
-  fi
-fi
+case $ST in
+  ABSENT) ;;
+  directory)
+    if ! command -v systemctl >/dev/null; then unread "systemctl /run/user/$uid"
+    elif lu=$(systemctl --user --machine="$U@.host" list-units --all --plain --no-legend 2>&1); then
+      printf '%s\n' "$lu" | awk 'NF{print $1}' | while IFS= read -r unit; do
+        fp=$(systemctl --user --machine="$U@.host" show -p FragmentPath --value "$unit" 2>/dev/null)
+        put "census unit ${unit// /_} ${fp:--}"
+      done
+    else unread "user units of $U"
+    fi ;;
+  *) unread "/run/user/$uid" ;;
+esac
 
 # docker: the socket decides that a daemon is here (M-2); the CLI is only the way to read it. A socket and no CLI on the pinned PATH is a read
 # that cannot be made, never "no daemon".

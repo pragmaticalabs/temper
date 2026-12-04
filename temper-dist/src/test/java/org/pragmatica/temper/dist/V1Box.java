@@ -94,9 +94,12 @@ final class V1Box implements AutoCloseable {
         return run(seconds, stdin, "docker", "exec", "-i", name, "bash", "-c", script);
     }
 
-    /// Shell functions over the box's mount namespace, told apart by the root mount line of /proc/N/mountinfo (/proc/N/ns/mnt needs
-    /// CAP_SYS_PTRACE, which the box does not have; mountinfo is readable by everyone). A process with no mountinfo (a zombie, one
-    /// that just exited) has no namespace to compare and is skipped. `uidpids <lo> <hi> in|out` prints `<pid> <uid>` of every process
+    /// Shell functions over the box's mount namespace, told apart by the root mount line of /proc/N/mountinfo. The box's capability set
+    /// is C-S0A-BOX-2's, listed with the reason of each flag in [#FLAGS]: `--pid=host`, `--cap-add SYS_ADMIN`, `--cap-add AUDIT_CONTROL`,
+    /// `--cap-add SYS_PTRACE`, `--security-opt apparmor=unconfined`; no `--privileged`, no device access, the default seccomp profile stays.
+    /// The confinement does not rest on that set: SYS_PTRACE would let /proc/N/ns/mnt be read, but mountinfo needs no capability, and the
+    /// kill below is confined by the namespace comparison alone. A process with no mountinfo (a zombie, one that just exited) has no
+    /// namespace to compare and is skipped. `uidpids <lo> <hi> in|out` prints `<pid> <uid>` of every process
     /// with a real, effective, saved or fs uid in [lo, hi] whose mount namespace is (in) or is not (out) the box's.
     static final String CONFINED = """
         own=$(awk '$5=="/"' /proc/self/mountinfo)
