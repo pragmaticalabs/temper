@@ -27,9 +27,10 @@ import org.pragmatica.temper.v2.temperd.tickets.TicketsError.CorruptRow;
 public sealed interface TicketRows {
     String TABLE = "tickets";
 
-    String SELECT = "SELECT t.id, t.spec::text AS spec, t.priority, t.submitted_at, t.deadline, t.budget, t.pin, t.source,"
-                  + " t.dedup_key, t.last_seq, t.state, t.state_detail::text AS state_detail, t.lane,"
-                  + " r.body::text AS record_body FROM tickets t LEFT JOIN records r ON r.id = t.id";
+    String SELECT = "SELECT t.id, t.spec::text AS spec, t.priority, t.submitted_at, t.deadline, t.budget, t.pin, t.pin IS NOT NULL AS pin_set, t.source,"
+                  + " t.dedup_key, t.dedup_key IS NOT NULL AS dedup_key_set, t.last_seq, t.state, t.state_detail::text AS state_detail,"
+                  + " t.state_detail IS NOT NULL AS state_detail_set, t.lane,"
+                  + " r.body::text AS record_body, r.body IS NOT NULL AS record_body_set FROM tickets t LEFT JOIN records r ON r.id = t.id";
 
     String UPDATE_STATE = "UPDATE tickets SET state = ?, state_detail = ?::jsonb WHERE id = ?";
 
