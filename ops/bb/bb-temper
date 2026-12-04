@@ -475,7 +475,7 @@ EOF_REPORT
     mkdir -p "$1"
     # #189. TOOK: the fetched set, every TEST-*.xml newer than the run marker in a <module>/target/<dir> for each glob <dir> of BB_REPORT_DIRS
     # (the host's bb-queue-lib.sh: one definition for every bb tool; no host lib that defines it: exit 73, never a narrower guess). ALL: every such file anywhere in the checkout
-    # except where no test writes a report of this build (src/, target/classes, target/test-classes: fixture XML; target/docker-it: the evidence of a build run inside a test) and the build's own caches (.m2-local,
+    # except where no test writes a report of this build (src/, target/classes, target/test-classes: fixture XML; <module>/target/docker-it only, directly under a reactor module: the evidence of a build run inside a test) and the build's own caches (.m2-local,
     # .git). ALL minus TOOK is a miss: the fetch is refused, so a count built from it cannot silently omit a report directory.
     # F1: a listing that cannot be read (find's stderr, or no run.marker) is a refusal too, exit 74: an unreadable directory is never a smaller listing.
     read -r -d '' FETCH_SETS <<'EOF_SETS' || true
@@ -484,7 +484,7 @@ BRD=$(bash -c 'LIB_READONLY=1; . "$HOME/tools/bb-queue-lib.sh" > /dev/null 2>&1 
 [ -f .bb/run.marker ] || { echo "bb-temper: no .bb/run.marker in the checkout: this run's reports cannot be told from older ones" >&2; exit 74; }
 t=$(mktemp -d) || exit 1; trap 'rm -rf "$t"' EXIT
 for g in $BRD; do for d in ./*/target/$g; do [ -d "$d" ] && find "$d" -type f -name 'TEST-*.xml' -newer .bb/run.marker; done; done 2>> "$t/err" | sort > "$t/took"
-find . \( -name .git -o -name .m2-local -o -path '*/src' -o -path '*/target/classes' -o -path '*/target/test-classes' -o -path '*/target/docker-it' \) -prune -o -type f -name 'TEST-*.xml' -newer .bb/run.marker -print 2>> "$t/err" | sort > "$t/all"
+find . \( -name .git -o -name .m2-local -o -path '*/src' -o -path '*/target/classes' -o -path '*/target/test-classes' -o -regex '\./[^/]*/target/docker-it' \) -prune -o -type f -name 'TEST-*.xml' -newer .bb/run.marker -print 2>> "$t/err" | sort > "$t/all"
 [ ! -s "$t/err" ] || { echo "bb-temper: fetch refused: the host listing of test reports is incomplete (find could not read):" >&2; sort -u "$t/err" | sed 's/^/  /' >&2; exit 74; }
 EOF_SETS
     miss=$(rsh_ro "cd ~/$CO || exit 1; $FETCH_SETS; comm -13 \"\$t/took\" \"\$t/all\" | sed 's|/[^/]*\$||' | sort -u") || die "$?" "fetch: the report check failed"
