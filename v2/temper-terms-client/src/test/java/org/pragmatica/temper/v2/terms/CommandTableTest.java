@@ -33,12 +33,16 @@ class CommandTableTest {
         assertThat(fake.lastArguments()).isEqualTo(command.arguments());
     }
 
+    static Stream<Commands> numberCommands() {
+        return Commands.all().stream().filter(command -> !command.printsNothing());
+    }
+
     @ParameterizedTest
-    @MethodSource("commands")
+    @MethodSource("numberCommands")
     void command_readsTheNumberItIsGiven_notAConstant(Commands command) {
         var fake = FakeTerms.shared();
 
-        fake.behaves(0, command.printsNothing() ? "" : "1234567890123\n");
+        fake.behaves(0, "1234567890123\n");
 
         command.call(fake.client())
                .onFailure(cause -> fail(cause.message()))
