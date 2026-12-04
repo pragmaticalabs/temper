@@ -28,5 +28,11 @@ public sealed interface GateError extends HttpError {
         public static Answered answered(HttpStatus status, String json) {
             return new Answered(status, json);
         }
+
+        /// The default client text is the status line; this answer's body is the stored row, so it is widened on purpose.
+        @Override
+        public String clientMessage() {
+            return message;
+        }
     }
 }
