@@ -34,6 +34,7 @@ import org.pragmatica.terra.launcher.TerraLaunchPlan;
 import org.testcontainers.containers.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 
 import static org.pragmatica.lang.io.TimeSpan.timeSpan;
 

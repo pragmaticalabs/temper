@@ -23,6 +23,9 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollRequest;
+import org.pragmatica.temper.v2.temperd.rows.HostRows;
+import org.pragmatica.temper.v2.temperd.rows.HostRows.Stored;
+import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 
 
 /// One `POST /agent/v1/poll` in ONE transaction, in the lock order every writer of these tables keeps: the `hosts` rows
@@ -37,8 +40,6 @@ sealed interface PollTransaction {
     String ROWS_WHERE = " WHERE id = ANY (string_to_array(?, ',')) OR state IN ('WAITING', 'OFFERED')"
                       + " OR (state = 'RUNNING' AND state_detail->>'host' = ?) ORDER BY id FOR UPDATE";
 
-    String AUDIT = "UPDATE tickets SET audit = audit || ? WHERE id = ?";
-
     /// The poll as read: who, what, and the clock of this poll.
     record Parsed(HostName host, PollBody poll, ReadClock clock) {
         static Parsed parsed(HostName host, PollBody poll, ReadClock clock) {
@@ -47,13 +48,13 @@ sealed interface PollTransaction {
     }
 
     /// The rows the transaction holds locked.
-    record Locked(Parsed parsed, List<HostRows> hosts, List<Ticket> rows) {
-        static Locked locked(Parsed parsed, List<HostRows> hosts, List<Ticket> rows) {
+    record Locked(Parsed parsed, List<Stored> hosts, List<Ticket> rows) {
+        static Locked locked(Parsed parsed, List<Stored> hosts, List<Ticket> rows) {
             return new Locked(parsed, hosts, rows);
         }
 
         Fleet fleet() {
-            return Fleet.fleet(hosts.stream().map(HostRows::host).toList());
+            return Fleet.fleet(hosts.stream().map(Stored::host).toList());
         }
 
         Host host() {
@@ -66,7 +67,7 @@ sealed interface PollTransaction {
             return Option.from(hosts.stream().filter(row -> row.host()
                                                                .name()
                                                                .equals(parsed.host())).findFirst())
-                         .map(HostRows::answerSeq)
+                         .map(Stored::answerSeq)
                          .or(0L);
         }
     }
@@ -101,13 +102,13 @@ sealed interface PollTransaction {
         return tx.update(HostRows.INSERT,
                          parsed.host().text(),
                          parsed.poll().h())
-                 .flatMap(_ -> tx.queryList(HostRows.SELECT + " ORDER BY name FOR UPDATE", HostRows::hostRows))
+                 .flatMap(_ -> tx.queryList(HostRows.SELECT + " ORDER BY name FOR UPDATE", HostRows::stored))
                  .flatMap(hosts -> lockRows(tx, parsed, hosts))
                  .flatMap(locked -> answered(tx, locked));
     }
 
-    private static Promise<Locked> lockRows(SqlConnector tx, Parsed parsed, List<HostRows> hosts) {
-        return tx.queryList(TicketRows.SELECT + ROWS_WHERE,
+    private static Promise<Locked> lockRows(SqlConnector tx, Parsed parsed, List<Stored> hosts) {
+        return tx.queryList(TicketRows.SELECT_ROWS + ROWS_WHERE,
                             TicketRows::ticket,
                             reportedIds(parsed.poll()),
                             parsed.host().text())
@@ -155,7 +156,7 @@ sealed interface PollTransaction {
                          writes.host())
                  .flatMap(_ -> tx.batch(TicketRows.UPDATE,
                                         writes.tickets()))
-                 .flatMap(_ -> tx.batch(AUDIT,
+                 .flatMap(_ -> tx.batch(TicketRows.AUDIT,
                                         writes.audit()));
     }
 
