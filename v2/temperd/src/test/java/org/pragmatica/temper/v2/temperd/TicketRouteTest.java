@@ -88,7 +88,7 @@ class TicketRouteTest {
                                   + String.join("','", TABLES) + "')");
 
         assertThat(List.of(present.split(","))).containsExactlyInAnyOrderElementsOf(TABLES);
-        assertThat(queryString("SELECT COUNT(*) FROM aether_schema_history WHERE status = 'SUCCESS'")).isEqualTo("1");
+        assertThat(queryString("SELECT COUNT(*) FROM aether_schema_history WHERE status = 'SUCCESS'")).isEqualTo("2");
     }
 
     @Test
