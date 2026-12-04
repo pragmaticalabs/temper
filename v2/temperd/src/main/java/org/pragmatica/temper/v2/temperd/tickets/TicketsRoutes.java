@@ -37,6 +37,7 @@ import org.pragmatica.temper.v2.temperd.tickets.Tickets.TicketServed;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.BadRequest;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.MethodNotAllowed;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchTicket;
+import org.pragmatica.temper.v2.temperd.tickets.TicketsError.SubmitRefused;
 
 
 /// The hand-written routes of the Tickets slice, registered through `META-INF/services` (the SPI Terra's generated routes use
@@ -85,7 +86,7 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
     static ErrorMapper errors() {
         return cause -> switch (cause) {
             case TicketAlreadySealed _, LaneMismatch _ -> HttpStatus.CONFLICT.with(cause);
-            case BudgetExceedsFleet _, BudgetExceedsHost _, PinnedHostUnknown _, Refused _ -> HttpStatus.UNPROCESSABLE_ENTITY.with(cause);
+            case BudgetExceedsFleet _, BudgetExceedsHost _, PinnedHostUnknown _, Refused _, SubmitRefused _ -> HttpStatus.UNPROCESSABLE_ENTITY.with(cause);
             case Malformed _ -> HttpStatus.BAD_REQUEST.with(cause);
             default -> ErrorMapper.defaultMapper().map(cause);
         };

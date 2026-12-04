@@ -38,7 +38,7 @@ class TicketRouteTest {
     @Test
     void start_emptyDatabase_createsTheNineTablesThroughTerraMigrations() throws Exception {
         assertThat(List.of(harness.tablesPresent(TABLES).split(","))).containsExactlyInAnyOrderElementsOf(TABLES);
-        assertThat(harness.queryString("SELECT COUNT(*) FROM aether_schema_history WHERE status = 'SUCCESS'")).isEqualTo("4");
+        assertThat(harness.queryString("SELECT COUNT(*) FROM aether_schema_history WHERE status = 'SUCCESS'")).isEqualTo("5");
     }
 
     @Test
