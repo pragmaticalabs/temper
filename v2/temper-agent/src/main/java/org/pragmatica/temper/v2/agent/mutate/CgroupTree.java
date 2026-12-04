@@ -1,36 +1,114 @@
 package org.pragmatica.temper.v2.agent.mutate;
 
+import java.util.regex.Pattern;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
 
+/// MU1 (D1272-1280): the unit's sub-cgroups. The driver sits in `driver/`; each mutant's build runs in `m-<mid>/` with
+/// `memory.max = b - D` (`D` the driver's measured need) and its processes at `oom_score_adj` -700 under the driver's -800, so an
+/// overrunning build is killed there and never the driver (N8). A mutant is ended by writing `cgroup.kill` of ITS cgroup, never
+/// the unit's: the unit's would take the driver with it. Marked guesses: `cgroup.subtree_control` is written `+memory +cpu`
+/// once the driver has left the unit root (cgroup v2's no-internal-process rule), and an OOM is the `oom` counter of the
+/// mutant's `memory.events.local` as the design words it (`oom_kill` is not read). Both unverified until the host step (C10).
 public record CgroupTree(CgroupFs fs, long budget, long driverNeed) {
-    public static Result<CgroupTree> cgroupTree(CgroupFs fs, long budget, long driverNeed) {
-        return Causes.cause("stub").result();
+    private static final String DRIVER = "driver";
+    private static final int MUTANT_OOM_SCORE_ADJ = -700;
+    private static final Pattern MUTANT_ID = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9_.-]*$");
+
+    private static final Fn1<Cause, String> BAD_ID = Causes.forOneValue("A mutant id must be a plain name, not '%s'");
+
+    private static final Fn1<Cause, String> NO_ROOM = Causes.forOneValue("The driver's need leaves no memory for a mutant: %s");
+
+    private static final Fn1<Cause, String> NO_COUNTER = Causes.forOneValue("No counter %s in the file");
+
+    public CgroupTree(CgroupFs fs, long budget, long driverNeed) {
+        this.fs = fs;
+        this.budget = budget;
+        this.driverNeed = driverNeed;
+        Components.nonNull(this);
     }
 
+    /// The tree of a unit whose budget is `budget` bytes and whose driver needs `driverNeed`: refused when `b - D` is not above 0.
+    public static Result<CgroupTree> cgroupTree(CgroupFs fs, long budget, long driverNeed) {
+        return Verify.ensure(driverNeed,
+                             need -> need >= 0 && budget - need > 0,
+                             need -> NO_ROOM.apply("b=" + budget + " D=" + need))
+                     .map(_ -> new CgroupTree(fs, budget, driverNeed));
+    }
+
+    /// The driver leaves the unit root, then the controllers are handed to the children.
     public Result<Unit> joinDriver(long pid) {
-        return Result.unitResult();
+        return fs.create(DRIVER)
+                 .flatMap(_ -> fs.write(DRIVER,
+                                        "cgroup.procs",
+                                        Long.toString(pid)))
+                 .flatMap(_ -> fs.write("", "cgroup.subtree_control", "+memory +cpu"));
     }
 
     public Result<Unit> open(String mid) {
-        return Result.unitResult();
+        return cgroup(mid).flatMap(cgroup -> fs.create(cgroup)
+                                               .flatMap(_ -> fs.write(cgroup,
+                                                                      "memory.max",
+                                                                      Long.toString(budget - driverNeed))));
     }
 
     public Result<Unit> admit(String mid, long pid) {
-        return Result.unitResult();
+        return cgroup(mid).flatMap(cgroup -> fs.write(cgroup,
+                                                      "cgroup.procs",
+                                                      Long.toString(pid)))
+                     .flatMap(_ -> fs.writeProc(pid,
+                                                "oom_score_adj",
+                                                Integer.toString(MUTANT_OOM_SCORE_ADJ)));
     }
 
     public Result<Unit> kill(String mid) {
-        return Result.unitResult();
+        return cgroup(mid).flatMap(cgroup -> fs.write(cgroup, "cgroup.kill", "1"));
     }
 
+    /// The mutant's CPU so far, `usage_usec` of its `cpu.stat`.
     public Result<Long> cpuUsec(String mid) {
-        return Causes.cause("stub").result();
+        return counter(mid, "cpu.stat", "usage_usec");
     }
 
+    /// Whether the mutant's build was killed at its limit: the `oom` counter of its `memory.events.local` is above 0.
     public Result<Boolean> oomed(String mid) {
-        return Causes.cause("stub").result();
+        return counter(mid, "memory.events.local", "oom").map(count -> count > 0);
+    }
+
+    private Result<Long> counter(String mid, String file, String key) {
+        return cgroup(mid).flatMap(cgroup -> fs.read(cgroup, file))
+                     .flatMap(text -> keyed(text, key));
+    }
+
+    private static Result<Long> keyed(String text, String key) {
+        return text.lines()
+                   .map(line -> line.split(" "))
+                   .filter(parts -> parts.length == 2 && parts[0].equals(key))
+                   .findFirst()
+                   .map(parts -> number(parts[1], key))
+                   .orElseGet(() -> NO_COUNTER.apply(key).result());
+    }
+
+    private static Result<Long> number(String text, String key) {
+        return Option.option(text)
+                     .filter(digits -> digits.chars()
+                                             .allMatch(Character::isDigit) && digits.length() < 19)
+                     .map(Long::parseLong)
+                     .toResult(NO_COUNTER.apply(key));
+    }
+
+    private static Result<String> cgroup(String mid) {
+        return Verify.ensure(mid,
+                             id -> MUTANT_ID.matcher(id).matches(),
+                             BAD_ID)
+                     .map(id -> "m-" + id);
     }
 }
