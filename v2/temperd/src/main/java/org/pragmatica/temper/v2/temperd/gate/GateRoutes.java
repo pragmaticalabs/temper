@@ -1,0 +1,97 @@
+package org.pragmatica.temper.v2.temperd.gate;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+import org.pragmatica.aether.http.adapter.ErrorMapper;
+import org.pragmatica.aether.http.adapter.SliceRouter;
+import org.pragmatica.aether.http.adapter.SliceRouterFactory;
+import org.pragmatica.aether.http.handler.security.SecurityPolicy;
+import org.pragmatica.http.HttpStatus;
+import org.pragmatica.http.routing.QueryParameter;
+import org.pragmatica.http.routing.Route;
+import org.pragmatica.http.routing.RouteMountMode;
+import org.pragmatica.http.routing.RouteSource;
+import org.pragmatica.http.routing.SuccessSpec;
+import org.pragmatica.json.JsonMapper;
+import org.pragmatica.lang.Promise;
+import org.pragmatica.temper.v2.protocol.accept.Accept;
+import org.pragmatica.temper.v2.protocol.accept.AcceptAnswer;
+import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.temperd.gate.Gate.Lookup;
+import org.pragmatica.temper.v2.temperd.gate.Gate.PostCommand;
+import org.pragmatica.temper.v2.temperd.gate.GateError.Answered;
+
+
+/// The hand-written routes of the Gate slice, registered through `META-INF/services`: `POST /api/v1/accepts`, role `admin` (G3), answers
+/// `201` written, `200` exists, `409` conflict, each with the [AcceptAnswer] as JSON (MARKED GUESS G2: the design names the routes, not
+/// the statuses); `GET /api/v1/accepts?pr=&sha=`, role `submit`, answers the JSON list of the rows at the key, none or one. A part that
+/// is no key or no post is `400`. A route holds one role, so the `admin` key does not read (MARKED GUESS, G3 limit).
+public record GateRoutes() implements SliceRouterFactory<Gate> {
+    static final String POST_ROLE = "admin";
+    static final String GET_ROLE = "submit";
+
+    @Override
+    public Class<Gate> sliceType() {
+        return Gate.class;
+    }
+
+    @Override
+    public int routeSecurityContract() {
+        return SliceRouterFactory.ROUTE_SECURITY_CONTRACT;
+    }
+
+    @Override
+    public SliceRouter create(Gate slice) {
+        return create(slice, ProtocolJson.mapper());
+    }
+
+    @Override
+    public SliceRouter create(Gate slice, JsonMapper jsonMapper) {
+        return create(slice, jsonMapper, RouteMountMode.pathMode());
+    }
+
+    @Override
+    public SliceRouter create(Gate slice, JsonMapper jsonMapper, RouteMountMode mountMode) {
+        return SliceRouter.sliceRouter(RouteSource.routeSource(postRoute(slice), getRoute(slice)),
+                                       ErrorMapper.defaultMapper(),
+                                       ProtocolJson.mapper(),
+                                       mountMode);
+    }
+
+    private static Route<AcceptAnswer> postRoute(Gate slice) {
+        return Route.<AcceptAnswer> post("/api/v1/accepts")
+                    .to(request -> slice.post(PostCommand.postCommand(new String(request.body(),
+                                                                                 StandardCharsets.UTF_8)))
+                                        .flatMap(GateRoutes::served))
+                    .withSecurity(SecurityPolicy.roleRequired(POST_ROLE))
+                    .asJson()
+                    .withSuccess(SuccessSpec.successSpec(HttpStatus.CREATED.code()));
+    }
+
+    private static Route<List<Accept>> getRoute(Gate slice) {
+        return Route.<List<Accept>> get("/api/v1/accepts")
+                    .withQuery(QueryParameter.aString("pr"),
+                               QueryParameter.aString("sha"))
+                    .to((pr, sha) -> slice.find(Lookup.lookup(pr, sha)))
+                    .withSecurity(SecurityPolicy.roleRequired(GET_ROLE))
+                    .asJson();
+    }
+
+    /// A written answer is the route's `201`; the other two are positive statements with their own status, carried as an error answer
+    /// whose message is the answer's JSON.
+    private static Promise<AcceptAnswer> served(AcceptAnswer answer) {
+        return switch (answer.outcome()) {
+            case WRITTEN -> Promise.success(answer);
+            case EXISTS -> answered(HttpStatus.OK, answer);
+            case CONFLICT -> answered(HttpStatus.CONFLICT, answer);
+        };
+    }
+
+    private static Promise<AcceptAnswer> answered(HttpStatus status, AcceptAnswer answer) {
+        return ProtocolJson.mapper()
+                           .writeAsString(answer)
+                           .async()
+                           .flatMap(json -> Answered.answered(status, json).promise());
+    }
+}
