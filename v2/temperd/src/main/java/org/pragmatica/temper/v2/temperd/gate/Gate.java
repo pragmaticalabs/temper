@@ -72,7 +72,7 @@ public interface Gate {
 
         @Override
         public Promise<List<Accept>> find(Lookup lookup) {
-            return Result.all(Accept.pr(parsed(lookup.pr())),
+            return Result.all(Accept.pr(parse(lookup.pr())),
                               Accept.sha(lookup.sha()))
                          .map(Key::key)
                          .mapError(failure -> BadRequest.badRequest("key",
@@ -118,12 +118,6 @@ public interface Gate {
                    : row.verdict() == posted
                      ? Outcome.EXISTS
                      : Outcome.CONFLICT;
-        }
-
-        private static long parsed(String raw) {
-            return raw == null
-                   ? 0
-                   : parse(raw);
         }
 
         private static long parse(String raw) {
