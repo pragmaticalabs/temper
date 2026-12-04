@@ -49,7 +49,7 @@ public sealed interface AgentEnvironment {
     /// The state directory: `TEMPER_AGENT_DIR`, or `.temper` under `HOME` (design 5.1: `~/.temper`).
     static Result<Path> stateDir(Map<String, String> env) {
         return present(env, DIR).map(Path::of)
-                      .or(() -> present(env, "HOME").map(home -> Path.of(home, ".temper")))
+                      .orElse(() -> present(env, "HOME").map(home -> Path.of(home, ".temper")))
                       .toResult(ConfigError.General.MISSING_STATE_DIR);
     }
 
