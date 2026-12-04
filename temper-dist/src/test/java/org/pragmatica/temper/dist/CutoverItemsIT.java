@@ -52,15 +52,16 @@ class CutoverItemsIT {
         assertThat(CutoverIT.stoppedViolations(h)).isEmpty();
     }
 
-    @Test
-    void item1_aProcessThatSurvivesKill_isStillRed(@TempDir Path dir) throws Exception {
-        var h = host(dir, "p");
+    static int survivorRc(CutoverIT.Host h) throws Exception {
         h.put("fake/immortal", "");
+        return h.script("v1-stop", "--live", CutoverIT.TIP).rc();
+    }
 
-        var stop = h.script("v1-stop", "--live", CutoverIT.TIP);
-
-        assertThat(stop.rc()).as(stop.output()).isEqualTo(2);
-        assertThat(stop.output()).contains("RED").contains("survive");
+    @Test
+    void item1_aProcessThatSurvivesKill_isStillRed_guardWithItsOwnMutant(@TempDir Path dir) throws Exception {
+        assertThat(survivorRc(host(dir, "p0"))).as("original").isEqualTo(2);
+        var mutant = CutoverIT.withMutant("v1-stop", mutate("v1-stop", "survive pkill -KILL", null), () -> List.of(String.valueOf(survivorRc(sneak(dir, "p1")))));
+        assertThat(mutant.get(0)).as("mutant: survivors no longer checked").isNotEqualTo("2");
     }
 
     // ---- item 2: the rollback restores exactly the memberships step 2 removed -------------------------------------------------------
@@ -146,13 +147,24 @@ class CutoverItemsIT {
         return bad;
     }
 
-    /// path suffix -> {uid, mode} as the fake `stat` reports it
-    static final Map<String, String[]> UNTRUSTED_STOP = new LinkedHashMap<>(Map.of(
-        "v1-units group-writable", new String[] {"/v1-units", "0", "664"},
-        "v1-units owned by another user", new String[] {"/v1-units", "1001", "644"},
-        "cutover-lib.sh world-writable", new String[] {"/cutover-lib.sh", "0", "666"},
-        "v1-stop itself group-writable", new String[] {"/v1-stop", "0", "775"},
-        "the script directory group-writable", new String[] {"/cut", "0", "775"}));
+    /// Real permission bits on the test's own copies, so the answer is judged by outcome only (REFUSE, nothing written), never by how the
+    /// product looks. Another owner than root cannot be made without root: only the writable-by-others inputs are tested [unverified: owner].
+    static void chmod(Path p, String octal) throws IOException {
+        var bits = new StringBuilder();
+        for (var c : octal.toCharArray()) { var d = c - '0'; bits.append((d & 4) != 0 ? 'r' : '-').append((d & 2) != 0 ? 'w' : '-').append((d & 1) != 0 ? 'x' : '-'); }
+        Files.setPosixFilePermissions(p, java.nio.file.attribute.PosixFilePermissions.fromString(bits.toString()));
+    }
+
+    interface Target { Path of(CutoverIT.Host h); }
+
+    static final Map<String, Object[]> UNTRUSTED_STOP = new LinkedHashMap<>();
+    static {
+        UNTRUSTED_STOP.put("v1-units group-writable", new Object[] {(Target) h -> h.cut().resolve("v1-units"), "664"});
+        UNTRUSTED_STOP.put("cutover-lib.sh world-writable", new Object[] {(Target) h -> h.cut().resolve("cutover-lib.sh"), "666"});
+        UNTRUSTED_STOP.put("v1-stop itself group-writable", new Object[] {(Target) h -> h.cut().resolve("v1-stop"), "775"});
+        UNTRUSTED_STOP.put("the script directory group-writable", new Object[] {(Target) h -> h.cut(), "775"});
+        UNTRUSTED_STOP.put("a directory above the scripts world-writable", new Object[] {(Target) h -> h.dir().getParent(), "777"});
+    }
 
     @Test
     void item5_rootRefusesToRunUntrustedScriptsLibOrLists_v1Stop(@TempDir Path dir) throws Exception {
@@ -160,45 +172,48 @@ class CutoverItemsIT {
         var n = 0;
         for (var e : UNTRUSTED_STOP.entrySet()) {
             var h = host(dir, "t" + n++);
-            h.statOverride(e.getValue()[0], Integer.parseInt(e.getValue()[1]), e.getValue()[2]);
+            chmod(((Target) e.getValue()[0]).of(h), (String) e.getValue()[1]);
             var before = h.snapshot();
             refusedBefore(h, h.script("v1-stop", "--live", CutoverIT.TIP), before, 0, false).forEach(v -> failures.add(e.getKey() + ": " + v));
+            chmod(dir, "755");
         }
-        var up = host(dir, "dirchain");
-        up.statOverride(up.dir().getParent().toString(), 0, "777");
-        refusedBefore(up, up.script("v1-stop", "--live", CutoverIT.TIP), up.snapshot(), 0, false).forEach(v -> failures.add("a directory above the scripts world-writable: " + v));
         assertThat(failures).isEmpty();
     }
 
     @Test
     void item5_rootRefusesToRunUntrustedScriptsLibOrLists_rollback(@TempDir Path dir) throws Exception {
         var failures = new ArrayList<String>();
-        var cases = new LinkedHashMap<String, String[]>();
-        cases.put("v2-units group-writable", new String[] {"/v2-units", "0", "664"});
-        cases.put("cutover-lib.sh owned by another user", new String[] {"/cutover-lib.sh", "1001", "644"});
-        cases.put("temper-rollback world-writable", new String[] {"/temper-rollback", "0", "777"});
+        var cases = new LinkedHashMap<String, Object[]>();
+        cases.put("v2-units group-writable", new Object[] {(Target) h -> h.cut().resolve("v2-units"), "664"});
+        cases.put("cutover-lib.sh world-writable", new Object[] {(Target) h -> h.cut().resolve("cutover-lib.sh"), "666"});
+        cases.put("temper-rollback world-writable", new Object[] {(Target) h -> h.cut().resolve("temper-rollback"), "777"});
         var n = 0;
         for (var e : cases.entrySet()) {
             var h = stopped(dir, "r" + n++);
             var after = h.snapshot();
             var calls = h.calls().size();
-            h.statOverride(e.getValue()[0], Integer.parseInt(e.getValue()[1]), e.getValue()[2]);
+            chmod(((Target) e.getValue()[0]).of(h), (String) e.getValue()[1]);
             refusedBefore(h, h.script("temper-rollback", "--live", CutoverIT.TIP), after, calls, true).forEach(v -> failures.add(e.getKey() + ": " + v));
         }
         assertThat(failures).isEmpty();
     }
 
-    @Test
-    void item5_aPathInTheEnvironmentDoesNotChooseTheList_guard(@TempDir Path dir) throws Exception {
-        var h = host(dir, "e");
+    static List<String> envScenario(CutoverIT.Host h) throws Exception {
         var evil = Files.writeString(h.dir().resolve("evil-units"), "system ssh.service\nsystem cron.service\n");
         var env = new LinkedHashMap<String, String>();
         for (var k : List.of("HERE", "LIST", "V2", "V1_UNITS", "V2_UNITS", "CUT", "CUTOVER_LIST", "CUTOVER_LIB", "CUTOVER_V1_UNITS", "CUTOVER_DIR")) { env.put(k, evil.toString()); }
-
         var stop = h.run(List.of("bash", h.cut().resolve("v1-stop").toString(), "--live", CutoverIT.TIP), env);
+        var bad = new ArrayList<String>();
+        if (stop.rc() != 0) { bad.add("v1-stop rc " + stop.rc() + ": " + CutoverReadsIT.tail(stop)); }
+        bad.addAll(CutoverIT.stoppedViolations(h));
+        return bad;
+    }
 
-        assertThat(stop.rc()).as(stop.output()).isZero();
-        assertThat(CutoverIT.stoppedViolations(h)).as("ssh.service and cron.service must not have been chosen").isEmpty();
+    @Test
+    void item5_aPathInTheEnvironmentDoesNotChooseTheList_guardWithItsOwnMutant(@TempDir Path dir) throws Exception {
+        assertThat(envScenario(host(dir, "e0"))).as("original: green by design, the script sets LIST itself").isEmpty();
+        var mutant = CutoverIT.withMutant("v1-stop", mutate("v1-stop", "^LIST=", "LIST=${V1_UNITS:-$HERE/v1-units}"), () -> envScenario(sneak(dir, "e1")));
+        assertThat(mutant).as("mutant: the list path read from the environment").isNotEmpty();
     }
 
     // ---- item 6: restart policy with its count, record dir owner, docker states other than running/exited ------------------------------
@@ -212,19 +227,19 @@ class CutoverItemsIT {
     }
 
     @Test
-    void item6_aRecordWhoseDirectoryOrFileIsNotRootOnly_isNotTrusted(@TempDir Path dir) throws Exception {
+    void item6_aRecordWhoseDirectoryOrFileIsWritableByOthers_isNotTrusted(@TempDir Path dir) throws Exception {
         var failures = new ArrayList<String>();
-        var cases = new LinkedHashMap<String, String[]>();
-        cases.put("record directory owned by another user", new String[] {"var/lib/temper-cutover", "1001", "700"});
-        cases.put("record directory world-writable", new String[] {"var/lib/temper-cutover", "0", "777"});
-        cases.put("record file owned by another user", new String[] {"/v1-record", "1001", "600"});
-        cases.put("record file group-writable", new String[] {"/v1-record", "0", "660"});
+        var cases = new LinkedHashMap<String, Object[]>();
+        cases.put("record directory world-writable", new Object[] {(Target) h -> h.root().resolve("var/lib/temper-cutover"), "777"});
+        cases.put("record directory group-writable", new Object[] {(Target) h -> h.root().resolve("var/lib/temper-cutover"), "770"});
+        cases.put("record file group-writable", new Object[] {(Target) h -> h.root().resolve(RECORD), "660"});
+        cases.put("record file world-writable", new Object[] {(Target) h -> h.root().resolve(RECORD), "666"});
         var n = 0;
         for (var e : cases.entrySet()) {
             var h = stopped(dir, "d" + n++);
             var after = h.snapshot();
             var calls = h.calls().size();
-            h.statOverride(e.getValue()[0], Integer.parseInt(e.getValue()[1]), e.getValue()[2]);
+            chmod(((Target) e.getValue()[0]).of(h), (String) e.getValue()[1]);
             refusedBefore(h, h.script("temper-rollback", "--live", CutoverIT.TIP), after, calls, true).forEach(v -> failures.add(e.getKey() + ": " + v));
         }
         assertThat(failures).isEmpty();
@@ -438,5 +453,11 @@ class CutoverItemsIT {
         var out = redOutputWithout(dir, "all", List.of("a5-remove-crontab", "a6-disable-linger", "a7-nologin-shell", "a8-lock", "a9-drop-group"));
 
         assertThat(out).contains("crontab still present", "linger still on", "shell is /bin/bash", "account not locked", "still in group: docker", "still in group: sudo");
+
+        var first = mutate("v1-stop", "^\\s*\\[ -z \"\\$bad\" \\] \\|\\| \\{ echo \"\\$bad\" >&2", "  [ -z \"$bad\" ] || { echo \"$bad\" | head -1 >&2; red \"v1 is not fully stopped\"; }");
+        var firstOnly = CutoverIT.withMutant("v1-stop", mutate(mutate(first, "# act:a5-remove-crontab\\s*$"), "# act:a6-disable-linger\\s*$"), () -> {
+            try { return List.of(host(dir, "one").script("v1-stop", "--live", CutoverIT.TIP).output()); } catch (Exception e) { throw new IllegalStateException(e); }
+        }).get(0);
+        assertThat(firstOnly).as("mutant: only the first violation is printed").contains("linger still on").doesNotContain("crontab still present");
     }
 }
