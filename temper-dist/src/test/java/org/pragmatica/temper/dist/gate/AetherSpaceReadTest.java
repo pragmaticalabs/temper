@@ -194,6 +194,26 @@ class AetherSpaceReadTest {
     }
 
     @Test
+    void aTableThatIsNotTheHostsArray_isNotAHostBlock() throws Exception {
+        Files.writeString(toml,
+                          "[[hosts]]\nname = \"real\"\n[[servers]]\nname = \"decoy-array\"\n[hosts]\nname = \"decoy-table\"\n");
+        var out = run();
+
+        assertThat(out.rc()).isZero();
+        assertThat(out.out()).isEqualTo("real -\n");
+    }
+
+    @Test
+    void aMultiLineStringHoldingAFakeHostsHeader_isRefused_notParsed() throws Exception {
+        Files.writeString(toml, "[[hosts]]\nname = \"real\"\nnote = \"\"\"\n[[hosts]]\nname = \"decoy\"\n\"\"\"\n");
+        var out = run();
+
+        assertThat(out.rc()).isEqualTo(83);
+        assertThat(out.out()).isEmpty();
+        assertThat(out.err()).doesNotContain("decoy");
+    }
+
+    @Test
     void aMarkerlessFakeRoot_isRefused() throws Exception {
         Files.writeString(toml, TOML);
         Files.delete(root.resolve(".fake-root"));
