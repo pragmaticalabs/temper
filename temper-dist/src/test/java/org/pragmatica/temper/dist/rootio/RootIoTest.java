@@ -365,6 +365,15 @@ class RootIoTest {
         assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"664", "666", "757", "10000", "rw"})
+    void aModeThatIsGroupOrOtherWritableOrNotOctal_isAUsageError_forWriteAndMkdir(String mode) throws Exception {
+        assertThat(fx.call().stdin("x").run("write", "--mode", mode, "/etc/f").rc()).as("write " + mode).isEqualTo(USAGE);
+        assertThat(fx.call().run("mkdir", "--mode", mode, "/etc/d").rc()).as("mkdir " + mode).isEqualTo(USAGE);
+        assertThat(fx.root.resolve("etc/f")).doesNotExist();
+        assertThat(fx.root.resolve("etc/d")).doesNotExist();
+    }
+
     // ---- mkdir ---------------------------------------------------------------------------------------------------------------
 
     @Test
