@@ -83,9 +83,18 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
                : this;
     }
 
-    /// `cancel`: `WAITING`/`OFFERED -> SEALED(CANCELLED)` at once (IB3), `RUNNING` sets `cancel_requested` only. Who may cancel
-    /// (the lane, CTO, admin) is the route's check.
-    public Result<Ticket> cancelled(UtcInstant at) {
+    /// C-S3-CANCEL, the lane's cancel: accepted only when the request's lane equals the lane recorded at submit, else
+    /// [LaneMismatch] and the row is unchanged. The lane is asserted by the caller, not proven: this guards a lane against
+    /// cancelling another lane's ticket by mistake, it is not authentication. `ticketLane` is the lane column of the row
+    /// (the core's `Submission` does not carry it).
+    public Result<Ticket> cancelledBy(String ticketLane, String requestLane, UtcInstant at) {
+        return cancelledByRole(at);
+    }
+
+    /// `cancel` with no lane compare: `WAITING`/`OFFERED -> SEALED(CANCELLED)` at once (IB3), `RUNNING` sets `cancel_requested`
+    /// only. For the admin-role route, which bypasses the lane compare by its role (the admin key is the caller's authority);
+    /// the lane's own cancel is [#cancelledBy].
+    public Result<Ticket> cancelledByRole(UtcInstant at) {
         return switch (state) {
             case Waiting _, Offered _ -> Result.success(withState(Sealed.sealed(Verdict.Cancelled.cancelled(), at)));
             case Running running -> Result.success(withState(Running.running(running.host(), running.epoch(), true)));

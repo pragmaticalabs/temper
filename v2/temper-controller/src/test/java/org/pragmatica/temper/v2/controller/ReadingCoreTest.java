@@ -102,7 +102,7 @@ class ReadingCoreTest {
 
     @Test
     void controllerSeals_areServedTheirVerdictAndCause() {
-        var cancelled = waiting("t1", 0, 1).cancelled(at(5)).unwrap();
+        var cancelled = waiting("t1", 0, 1).cancelledByRole(at(5)).unwrap();
         var expired = waiting("t2", 0, 1).lapsed(clock(0, 4000));
 
         var cancelledServed = Reading.served(cancelled, Option.none(), FLEET, clock(0, 10)).unwrap();

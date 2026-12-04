@@ -12,7 +12,7 @@ import org.pragmatica.temper.v2.protocol.admin.AdminAct;
 /// (`ours`, `product`, `service`); a call without a valid one is refused before any write, and a call that is accepted commits its
 /// effect and exactly one `admin_acts` row in ONE transaction, so an effect never commits without its row (A1, L5). The
 /// rules live in `temper-controller` ([org.pragmatica.temper.v2.controller.Host]'s transitions, `Ticket#retiredFrom`,
-/// `Ticket#cancelled`); this slice reads rows, calls the core and writes rows. Served routes: [AdminRoutes].
+/// `Ticket#cancelledByRole`); this slice reads rows, calls the core and writes rows. Served routes: [AdminRoutes].
 /// Not built here (MARKED GUESS, left): `agent deploy|upload` and `cutover start`, which need columns and semantics the design
 /// does not fix (`desired_agent`, `cutover_started_at`).
 @Slice
@@ -60,7 +60,7 @@ public interface Admin {
     Promise<Acted> retire(HostCommand command);
     /// `RETIRED -> NEW`: the host's next poll issues a new epoch.
     Promise<Acted> readmit(HostCommand command);
-    /// The cancel of a ticket by an admin key: the core's `Ticket#cancelled`.
+    /// The cancel of a ticket by an admin key: the core's `Ticket#cancelledByRole`.
     Promise<Acted> cancel(CancelCommand command);
     /// Sets the priority class of a lane.
     Promise<Acted> prio(PrioCommand command);
