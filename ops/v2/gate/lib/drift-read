@@ -300,8 +300,7 @@ def read_d2(ctx):
 
 def find_complaints(stderr):
     """The stderr lines that are not find's own refusals of a directory the uid may not enter (find names itself by argv[0])."""
-    own = ("find: ", tool("find") + ": ")
-    return [x for x in stderr.splitlines() if x.strip() and not x.startswith(own)]
+    return [x for x in stderr.splitlines() if x.strip() and re.match(r"(/\S*/)?find: ", x) is None]
 
 
 def find_as(subject, path, *test):
