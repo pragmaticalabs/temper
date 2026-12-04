@@ -62,7 +62,7 @@ class GateInputsTest {
     void aReinstallAppendsALine_andOnlyTheLastGoverns() throws Exception {
         host.standing("container %s temper-pg\n".formatted(GateFixture.CID));
         assertThat(host.run("--check", "reboot").rc()).as("rewritten, not yet installed").isEqualTo(83);
-        host.install("seed-host apply");
+        host.install("seed-host-apply");
         assertThat(host.run("--check", "reboot").rc()).as("the install act appended its line").isZero();
         assertThat(Files.readAllLines(dir.resolve("etc/temper/ledger"))).hasSize(2);
     }
@@ -87,6 +87,35 @@ class GateInputsTest {
     void aLedgerWithoutAWellFormedLastLine_is83(String content) throws Exception {
         Files.writeString(dir.resolve("etc/temper/ledger"), content);
         assertThat(host.run("--check", "reboot").rc()).isEqualTo(83);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"nine-fields", "seven-fields", "uppercase-md5", "double-space", "short-sha", "uppercase-sha", "tab-separator", "two-word-act",
+                "leading-space", "trailing-space", "bad-utc"})
+    void aLedgerLastLineThatIsNotExactlyTheEightFieldForm_is83(String defect) throws Exception {
+        var file = dir.resolve("etc/temper/ledger");
+        var good = Files.readString(file).stripTrailing();
+        var f = good.split(" ");
+        var line = switch (defect) {
+            case "nine-fields" -> good + " extra";
+            case "seven-fields" -> String.join(" ", f[0], f[1], f[2], f[3], f[4], f[6], f[7]);
+            case "uppercase-md5" -> good.replace(f[2], f[2].toUpperCase().replace('X', 'A'));
+            case "double-space" -> good.replace(f[1] + " ", f[1] + "  ");
+            case "short-sha" -> good.substring(0, good.length() - 1);
+            case "uppercase-sha" -> good.substring(0, good.length() - 1) + "A";
+            case "tab-separator" -> good.replace(f[1] + " ", f[1] + "\t");
+            case "two-word-act" -> good.replace(f[1], "seed host");
+            case "leading-space" -> " " + good;
+            case "trailing-space" -> good + " ";
+            default -> good.replace(f[0], "2026-12-04 00:00:00");
+        };
+        Files.writeString(file, line + "\n");
+        assertThat(f).as("the fixture's own line is eight fields").hasSize(8);
+        assertThat(f[2]).as("the md5 has a letter to upper-case").matches(".*[a-f].*");
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("ledger has no well-formed last line");
     }
 
     @Test
@@ -200,7 +229,7 @@ class GateInputsTest {
 
     @Test
     void aMalformedStanding_is83_neverAnEmptySet() throws Exception {
-        host.standing("container not-a-container-id\n").install("seed-host apply");
+        host.standing("container not-a-container-id\n").install("seed-host-apply");
         assertThat(host.run("--check", "reboot").rc()).isEqualTo(83);
     }
 

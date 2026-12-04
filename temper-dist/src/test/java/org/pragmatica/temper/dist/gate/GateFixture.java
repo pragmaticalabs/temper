@@ -92,13 +92,16 @@ final class GateFixture {
         return install("first-act");
     }
 
-    /// An install act: the bytes on disk and one appended ledger line `<UTC> <act> <md5 rows> <md5 standing> <md5 hosts.map> <md5 terms> <rev> <sha>`.
+    /// An install act: the bytes on disk and one appended ledger line `<UTC> <act> <md5 rows> <md5 standing> <md5 hosts.map> <md5 terms> <rev> <sha>` (exactly eight single-space fields, C-LEDGER-FORM; the act is one token, the sha 40 lowercase hex).
+    static final String SHA = "0123456789abcdef0123456789abcdef01234567";
+
     GateFixture install(String act) throws IOException {
-        var line = "2026-12-04T00:00:00Z %s %s %s %s %s rev0 sha0\n".formatted(act,
+        var line = "2026-12-04T00:00:00Z %s %s %s %s %s rev0 %s\n".formatted(act,
                                                                             md5("host-gates.rows"),
                                                                             md5("standing"),
                                                                             md5("hosts.map"),
-                                                                            md5("terms"));
+                                                                            md5("terms"),
+                                                                            SHA);
         var ledger = root.resolve("etc/temper/ledger");
 
         Files.writeString(ledger,
