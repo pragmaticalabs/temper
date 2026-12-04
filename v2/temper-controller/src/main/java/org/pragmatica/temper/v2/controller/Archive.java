@@ -1,7 +1,5 @@
 package org.pragmatica.temper.v2.controller;
 
-import java.nio.charset.StandardCharsets;
-
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.controller.ControllerError.ArchiveTooLarge;
@@ -32,7 +30,31 @@ public record Archive(String logTail, String reports) {
                              bytes -> ArchiveTooLarge.archiveTooLarge(part, bytes, limit));
     }
 
+    /// The UTF-8 size of `text`, counted here (the domain package takes no I/O import). A lone surrogate counts one byte,
+    /// as `String#getBytes` writes it (`?`).
     private static long bytes(String text) {
-        return text.getBytes(StandardCharsets.UTF_8).length;
+        return text.codePoints()
+                   .mapToLong(Archive::utf8Size)
+                   .sum();
+    }
+
+    private static long utf8Size(int codePoint) {
+        return codePoint < 0x80
+               ? 1
+               : sizeAbove(codePoint);
+    }
+
+    private static long sizeAbove(int codePoint) {
+        return codePoint < 0x800
+               ? 2
+               : sizeAboveTwo(codePoint);
+    }
+
+    private static long sizeAboveTwo(int codePoint) {
+        return Character.isSurrogate((char) codePoint) && codePoint < 0x10000
+               ? 1
+               : codePoint < 0x10000
+                 ? 3
+                 : 4;
     }
 }
