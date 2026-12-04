@@ -56,7 +56,7 @@ class RowsLintTest {
     // ---- mutations: one field corrupted ----
     @Test
     void anUnknownKind_isRed() {
-        assertThat(RowsLint.rows(mutate(ROWS, "kind: confined", "kind: confinded"))).anyMatch(e -> e.contains("kind 'confinded'"));
+        assertThat(RowsLint.rows(mutate(ROWS, "\nkind: confined\n", "\nkind: confinded\n"))).anyMatch(e -> e.contains("kind 'confinded'"));
     }
 
     @Test
@@ -170,12 +170,12 @@ class RowsLintTest {
 
     @Test
     void anUnknownHoleType_isRed() {
-        assertThat(RowsLint.rows(mutate(ROWS, "{cid}", "{cidx}"))).anyMatch(e -> e.contains("unknown hole type 'cidx'"));
+        assertThat(RowsLint.rows(mutateAct(ROWS, "{cid}", "{cidx}"))).anyMatch(e -> e.contains("unknown hole type 'cidx'"));
     }
 
     @Test
     void aMalformedHole_isRed() {
-        assertThat(RowsLint.rows(mutate(ROWS, "{cid}", "{cid"))).anyMatch(e -> e.contains("malformed hole token"));
+        assertThat(RowsLint.rows(mutateAct(ROWS, "{cid}", "{cid"))).anyMatch(e -> e.contains("malformed hole token"));
     }
 
     @Test
@@ -304,6 +304,12 @@ class RowsLintTest {
         assertThat(at).as("mutation anchor present: %s", from).isGreaterThanOrEqualTo(0);
 
         return text.substring(0, at) + to + text.substring(at + from.length());
+    }
+
+    static String mutateAct(String text, String from, String to) {
+        var line = text.lines().filter(l -> l.startsWith("act: ") && l.contains(from)).findFirst().orElseThrow();
+
+        return mutate(text, line, line.replace(from, to));
     }
 
     static String block(String text, String id) {

@@ -361,7 +361,7 @@ final class RowsLint {
             errs.add("map blocks " + e.maps().keySet() + " are not the first-act hosts " + e.firstActs().keySet());
         }
 
-        e.firstActs().values().forEach(f -> stage(f[0], "first-act " + f[0], errs));
+        e.firstActs().values().forEach(f -> stage(f[1], "first-act " + f[0], errs));
         var seen = new LinkedHashSet<String>();
 
         for (var entry : e.entries()) {
