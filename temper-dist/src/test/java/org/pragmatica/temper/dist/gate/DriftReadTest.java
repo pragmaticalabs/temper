@@ -77,7 +77,9 @@ class DriftReadTest {
                                       "\"aether:docker\"",
                                       "\"temper:<primary>\"",
                                       "\"socket /run/user/<U>/bus\"");
-        assertThat(count(baseline, "\"key\"")).isGreaterThan(15).isEqualTo(count(baseline, "\"reason\""));
+        assertThat(count(baseline, "\"key\"")).isGreaterThan(15)
+                                                  // the stage's revision pin carries a reason too, without a key
+                                                  .isEqualTo(count(baseline, "\"reason\"") - 1);
     }
 
     @Test
