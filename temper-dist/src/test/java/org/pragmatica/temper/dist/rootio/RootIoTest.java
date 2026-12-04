@@ -1180,12 +1180,20 @@ class RootIoTest {
     }
 
     @ParameterizedTest(name = "{0} --absent {1}, tool exits {2}")
-    @CsvSource({"getent, 2, 2", "dpkg-query, 1, 1", "systemctl, 3, 3", "foo, 2, 2", "foo, '2,5', 5"})
+    @CsvSource({"getent, 2, 2", "getent, 3, 3", "dpkg-query, 1, 1", "systemctl, 3, 3", "foo, 2, 2", "foo, '2,5', 5"})
     void hostRead_theAbsentFlag_isNeverHonoured_theTableInsideRootIoIsTheOnlyMapping(String name, String codes, int exit) throws Exception {
         var tool = tool(name, "exit " + exit);
 
         var out = fx.call().run("host-read", "--absent", codes, "--", tool.toString(), "x");
 
         assertThat(out.rc()).as(out.err()).isIn(USAGE, UNREADABLE);
+    }
+
+    @Test
+    void hostRead_systemctlIsActive_rc3IsAbsent_butSystemctlShow_rc3IsUnreadable_theTableIsKeyedByToolAndSubcommand() throws Exception {
+        var systemctl = tool("systemctl", "exit 3");
+
+        assertThat(fx.call().run("host-read", "--", systemctl.toString(), "is-active", "u").rc()).as("is-active: 3 is its documented not-active answer").isEqualTo(ABSENT);
+        assertThat(fx.call().run("host-read", "--", systemctl.toString(), "show", "u").rc()).as("show has no absent code").isEqualTo(UNREADABLE);
     }
 }
