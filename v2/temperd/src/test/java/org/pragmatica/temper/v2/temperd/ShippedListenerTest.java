@@ -70,4 +70,12 @@ class ShippedListenerTest {
             }
         }
     }
+
+    private void copyShippedBeside() throws IOException {
+        try (var tree = Files.walk(Path.of("src/main/terra"))) {
+            for (var source : tree.filter(Files::isRegularFile).toList()) {
+                Files.copy(source, directory.resolve(source.getFileName().toString()));
+            }
+        }
+    }
 }
