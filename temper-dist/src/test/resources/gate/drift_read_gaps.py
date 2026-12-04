@@ -577,7 +577,136 @@ def compare_names_the_held_back_names_only_when_there_are_some():
         eq("held back" in buf.getvalue(), want, repr(held))
 
 
-CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_login", "plant_empty_cron", "plant_pid_ns", "plant_view")}
+def plant_polkit(files):
+    """The first polkit rule dir lists `files` ({name: text}), the second is empty."""
+    def read(p, k="file"):
+        if k == "list":
+            return m.Got(m.READ, sorted(files) if p == m.POLKIT_RULE_DIRS[0] else [], None, "")
+        return m.Got(m.READ, files[p.rsplit("/", 1)[1]].encode(), None, "")
+    m.host_read = read
+    return NS(users={"root": (0, 0), "bob": (5, 5)}, canon=lambda n: n, members=lambda n: ["carol"] if n == "wheel" else [])
+
+
+GRANT_BOB = 'if (subject.user == "bob") { return polkit.Result.YES; }\nreturn polkit.Result.NO;'
+BOB_TO_ROOT = [("u:root", "polkit rule /etc/polkit-1/rules.d/b.rules grants it root (user bob)", None)]
+
+
+def reach_polkit_reads_only_files_named_rules():
+    v = plant_polkit({"a.txt": GRANT_BOB, "b.rules": GRANT_BOB})
+    e = m.Edges()
+    m.reach_polkit(e, v)
+    eq(dict(e.table), {"u:bob": BOB_TO_ROOT})
+
+
+def reach_polkit_an_admin_rule_names_its_users_and_groups_and_only_an_admin_rule_does():
+    v = plant_polkit({"b.rules": 'polkit.addAdminRule(function(a, s) { return ["unix-user:bob", "unix-group:wheel"]; });',
+                      "c.rules": 'var x = "unix-user:bob";'})
+    e = m.Edges()
+    m.reach_polkit(e, v)
+    eq(dict(e.table), {"u:bob": BOB_TO_ROOT,
+                       "u:carol": [("u:root", "polkit rule /etc/polkit-1/rules.d/b.rules grants it root (group wheel)", None)]})
+
+
+def reach_polkit_an_unknown_result_is_unread_a_denial_grants_nothing_an_unconditional_grant_is_everyone():
+    raises(m.Unread, m.reach_polkit, m.Edges(), plant_polkit({"b.rules": "return polkit.Result.WEIRD;"}))
+    e = m.Edges()
+    m.reach_polkit(e, plant_polkit({"b.rules": "return polkit.Result.NO;"}))
+    eq(dict(e.table), {})
+    m.reach_polkit(e, plant_polkit({"b.rules": "return polkit.Result.YES;"}))
+    eq(dict(e.table), {"u:bob": [("u:root", "polkit rule /etc/polkit-1/rules.d/b.rules grants it root (everyone)", None)]})
+
+
+def polkit_who_a_conjunction_of_group_terms_admits_what_its_first_group_term_admits():
+    eq(m.polkit_who('subject.isInGroup("a") && subject.isInGroup("b")'), frozenset([("g", "a")]))
+
+
+def plant_cron(text):
+    m.CRON_SPOOLS, m.CRON_FILES, m.CRON_DIRS = (), ("/etc/crontab",), ()
+    m.host_read = lambda p, k="file": m.Got(m.READ, text.encode(), None, "")
+
+
+def timer_findings_counts_only_the_job_lines_that_name_the_user():
+    plant_cron("#0 0 0 0 0 aether x\nMAILTO=x a b c d aether\n\n@reboot aether job\n0 0 * * * aether job\n0 0 * * * other job\n")
+    plant_run(R(0, "", ""))
+    eq(m.timer_findings("aether"), ["timers: crontab line of aether in /etc/crontab"] * 2)
+
+
+def timer_findings_keeps_the_cron_findings_when_there_is_no_atq_and_no_at_spool():
+    plant_cron("0 0 * * * aether job\n")
+    m.run = lambda argv, stdin=None: (_ for _ in ()).throw(m.Unread("no atq"))
+    m.tool = lambda name: "/usr/bin/" + name
+    m.is_dir = lambda p: False
+    eq(m.timer_findings("aether"), ["timers: crontab line of aether in /etc/crontab"])
+    m.is_dir = lambda p: True
+    raises(m.Unread, m.timer_findings, "aether")
+
+
+def read_aether_a_view_that_cannot_be_built_is_unread_and_no_step_runs():
+    m.find_account = lambda: (ACCOUNT, True)
+    m.View = lambda account: (_ for _ in ()).throw(m.Unread("boom"))
+    o = m.read_aether({"take": False, "subject": NS(user="u"), "taken_as": "t"})
+    eq((o.unread, o.rules), (["aether: boom"], []))
+
+
+def reach_units_names_the_user_of_a_unit_and_the_timer_that_starts_an_aether_unit():
+    units = [{"Id": "a.service", "User": "aether", "ActiveState": "inactive", "UnitFileState": "enabled"},
+             {"Id": "c.service", "User": "2001", "P": "/x", "ActiveState": "inactive"},
+             {"Id": "b.service", "P": "/y", "ActiveState": "inactive"},
+             {"Id": "t.timer", "ActiveState": "active", "Triggers": "a.service b.service gone.service"}]
+    m.units = lambda: units
+    m.unit_files = lambda d: set(d.get("P", "").split())
+    m.chain_hits = lambda *a, **k: ({"/x": ("/x/c", "owned"), "/y": ("/y/c", "writable")}, None)
+    v = NS(uid=2002, gid=2002, aether={"aether"}, principal=lambda t: "P" + t, canon=lambda n: "C" + n)
+    o, e = m.Obs(), m.Edges()
+    m.reach_units(o, e, v, None)
+    eq(o.rules, ["aether: unit a.service runs as aether and is inactive, enabled",
+                 "aether: unit a.service runs as aether and is started by timer t.timer (active, ?)"])
+    eq(dict(e.table), {"u:aether": [
+        ("u:P#2001", "unit c.service: /x/c is owned by aether, so aether runs as P#2001", None),
+        ("u:Croot", "unit b.service: path /y: component /y/c writable by aether, so aether runs as Croot", None)]})
+
+
+def sshd_lines_a_line_of_one_word_has_empty_arguments_and_an_include_is_followed():
+    files = {"/etc/ssh/sshd_config": b"X11Forwarding\nInclude extra.conf\n", "/etc/ssh/extra.conf": b"Port 22\n"}
+    def read(p, k="file"):
+        if k == "list":
+            return m.Got(m.READ, ["extra.conf"], None, "")
+        return m.Got(m.READ, files[p], None, "")
+    m.host_read = read
+    eq(m.sshd_lines("/etc/ssh/sshd_config", []), [("x11forwarding", ""), ("port", "22")])
+
+
+def reach_sudo_a_negated_user_or_group_is_no_edge():
+    m.sudo_rules = lambda name: [("!x:!g", "(!x:!g) ALL"), ("y:g", "(y:g) ALL")]
+    v = NS(users={"bob": (5, 5)}, canon=lambda n: n, principal=lambda t: t, gid_name=lambda g: g)
+    e = m.Edges()
+    m.reach_sudo(m.Obs(), e, v, NS(), {})
+    eq([d for d, _, _ in e.table["u:bob"]], ["u:y", "g:g"])
+
+
+def view_group_a_record_without_a_member_field_has_no_members():
+    plant_view("grp:x:5")
+    eq(m.View(ACCOUNT).group("grp"), (5, []))
+
+
+def resolve_a_relative_link_target_continues_from_the_directory_of_the_link():
+    def read(p, k="file"):
+        if p == "/a/l" and k == "lstat":
+            return m.Got(m.READ, None, NS(st_mode=0o120777), "")
+        if p == "/a/l" and k == "link":
+            return m.Got(m.READ, "b", None, "")
+        if p == "/z" and k == "lstat":
+            return m.Got(m.READ, None, NS(st_mode=0o120777), "")
+        if p == "/z" and k == "link":
+            return m.Got(m.READ, "/q", None, "")
+        return m.Got(m.ABSENT, None, None, "gone")
+    m.host_read = read
+    eq(m.resolve("/a/l/c"), "/a/b/c")
+    eq(m.resolve("/a/z/c"), "/a/z/c")
+    eq(m.resolve("/z/c"), "/q/c")
+
+
+CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_login", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron")}
 
 if sys.argv[2] == "--list":
     print("\n".join(CHECKS))
