@@ -455,6 +455,18 @@ class CutoverIT {
                     var out = h.script("temper-rollback", "--live", TIP);
                     return out.rc() == 1 && h.calls().stream().noneMatch(l -> l.startsWith("usermod")) ? List.of() : List.of("rollback ran without a record: rc " + out.rc());
                 }
+                if (id.equals("act:r7-enable-runtime")) {
+                    // a unit whose /run link only is enabled: step 2's plain `disable` cannot be what the record holds on a green host (item 4), so the
+                    // record is forged to say enabled-runtime and the rollback must put exactly that back
+                    var h = original.fresh("$6$salt$hash", V1_LIST);
+                    var stop = h.script("v1-stop", "--live", TIP);
+                    if (stop.rc() != 0) { return List.of("v1-stop rc " + stop.rc()); }
+                    var rec = "var/lib/temper-cutover/v1-record";
+                    h.put(rec, h.get(rec).replace("unit system bb-co-gc-run.service enabled ", "unit system bb-co-gc-run.service enabled-runtime "));
+                    var back = h.script("temper-rollback", "--live", TIP);
+                    var unit = h.get("fake/units/system/bb-co-gc-run.service");
+                    return back.rc() == 0 && unit.contains("enabled=enabled-runtime") ? List.of() : List.of("rollback rc " + back.rc() + ", unit: " + unit.replace('\n', ' '));
+                }
                 return story(original.fresh(id.equals("act:r4b-unlock-empty") ? "" : "$6$salt$hash", V1_LIST));
             } catch (Exception e) {
                 throw new IllegalStateException(e);
