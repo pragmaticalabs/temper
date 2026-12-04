@@ -80,6 +80,12 @@ public sealed interface TicketsError extends HttpError {
                                      refusal.message() + " (sealed as ticket " + id.text() + ")");
         }
 
+        /// The client is told the refusal and the ticket that records it: that is what the refusal is for.
+        @Override
+        public String clientMessage() {
+            return message();
+        }
+
         @Override
         public HttpStatus status() {
             return HttpStatus.UNPROCESSABLE_ENTITY;

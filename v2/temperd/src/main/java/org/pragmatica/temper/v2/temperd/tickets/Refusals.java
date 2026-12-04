@@ -12,6 +12,7 @@ import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.utils.Causes.CompositeCause;
 import org.pragmatica.temper.v2.controller.ControllerError.BudgetExceedsFleet;
 import org.pragmatica.temper.v2.controller.ControllerError.BudgetExceedsHost;
 import org.pragmatica.temper.v2.controller.ReadClock;
@@ -61,8 +62,18 @@ sealed interface Refusals {
         return switch (cause) {
             case Refused refused -> Option.some(refused.reason());
             case BudgetExceedsFleet _, BudgetExceedsHost _ -> Option.some(RefusalReason.BUDGET_OVER_SCORE_BOUND);
+            case CompositeCause composite -> firstReason(composite);
             default -> Option.none();
         };
+    }
+
+    /// A composite of failures (several parts of one request failed together) is sealed for the first member that names a reason.
+    private static Option<RefusalReason> firstReason(CompositeCause composite) {
+        return composite.stream()
+                        .map(Refusals::reasonOf)
+                        .filter(Option::isPresent)
+                        .findFirst()
+                        .orElseGet(Option::none);
     }
 
     /// The answer to a failed submit: a refusal the design seals is written as the ticket it seals, any other failure stays what it was.
