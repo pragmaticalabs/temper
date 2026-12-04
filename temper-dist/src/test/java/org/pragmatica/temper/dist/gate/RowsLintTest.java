@@ -297,6 +297,41 @@ class RowsLintTest {
         assertThat(RowsLint.stageRows(ROWS, STAGE_ROWS + "S9 C1\n")).anyMatch(e -> e.contains("is not '<stage> <row>'"));
     }
 
+    @Test
+    void aReachingRowWithNoGateAct_isRed() {
+        var reaching = ROWS.lines().filter(l -> l.startsWith("pre: ") && l.contains("N(a)")).findFirst().orElseThrow();
+        var at = ROWS.indexOf(reaching);
+        var end = ROWS.indexOf("\n\n", at);
+        var body = ROWS.substring(at, end);
+        var confined = body.lines()
+                           .map(l -> l.startsWith("act: gate ")
+                                     ? "act: confined x | boundary: y"
+                                     : l)
+                           .collect(Collectors.joining("\n"));
+
+        assertThat(RowsLint.rows(ROWS.substring(0, at) + confined + ROWS.substring(end))).anyMatch(e -> e.contains("reaching row with no gate act"));
+    }
+
+    @Test
+    void anIdThatIsNotARowId_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "\nid: C8\n", "\nid: C8 x\n"))).anyMatch(e -> e.contains("id is not a row id"));
+    }
+
+    @Test
+    void anEmptyGateTemplate_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "act: gate /usr/bin/systemctl reboot | target:", "act: gate  | target:"))).anyMatch(e -> e.contains("empty gate template"));
+    }
+
+    @Test
+    void aFileWithNoRows_isRed() {
+        assertThat(RowsLint.rows("# only a comment\n")).anyMatch(e -> e.equals("no rows"));
+    }
+
+    @Test
+    void theSignalBuiltin_isAProgram() {
+        assertThat(RowsLint.rows(mutate(ROWS, "act: gate /usr/bin/systemctl reboot", "act: gate @signal reboot"))).noneMatch(e -> e.contains("not a literal absolute path"));
+    }
+
     // ---- helpers ----
     static String mutate(String text, String from, String to) {
         var at = text.indexOf(from);
