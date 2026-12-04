@@ -36,7 +36,8 @@ GATE_BROKER = GATE_LIB + "/temper-gate"  # the one sudo target (bigbang-plan sec
 SUDOERS_DIR, SUDOERS = "/etc/sudoers.d", "/etc/sudoers.d/temper-gate"
 SUDOERS_LINE = "%s ALL=(root) NOPASSWD: %s\n" % (TEMPER, GATE_BROKER)
 INPUT_DIR = "/etc/temper"
-SUBID_RANGE = "100000-165535"
+RECORD = INPUT_DIR + "/provisioned"  # "<name> <uid>" per uid this script created: the only proof a uid is ours
+SUBID_START, SUBID_COUNT = 100000, 65536  # the first block of this size that no existing /etc/subuid or /etc/subgid range touches
 REAL_TOOLS = {"getent": "/usr/bin/getent", "apt-get": "/usr/bin/apt-get", "dpkg-query": "/usr/bin/dpkg-query",
               "useradd": "/usr/sbin/useradd", "usermod": "/usr/sbin/usermod", "loginctl": "/usr/bin/loginctl",
               "visudo": "/usr/sbin/visudo", "systemctl": "/usr/bin/systemctl", "chown": "/usr/bin/chown", "git": "/usr/bin/git"}
@@ -105,14 +106,14 @@ def put_file(path, data, mode):
     os.rename(tmp, path)
 
 
-def file_state(path, data, mode):
-    """absent -> DO; same bytes and mode -> SKIP; anything else is foreign -> REFUSE."""
+def file_state(path, data, mode, same=None):
+    """absent -> DO; same bytes and mode -> SKIP; anything else is foreign -> REFUSE. `same(have, want)` overrides byte equality."""
     if os.path.islink(path):
         return "REFUSE", "%s is a symlink" % path
     have = read_bytes(path)
     if have is None:
         return "DO", path
-    if have == data and mode_of(path) == mode:
+    if (same(have, data) if same else have == data) and mode_of(path) == mode:
         return "SKIP", path
     return "REFUSE", "%s exists and differs (bytes or mode %o)" % (path, mode_of(path))
 
@@ -131,9 +132,25 @@ def locked(ctx, name):
     return r.returncode == 0 and len(f) > 1 and f[1][:1] in ("!", "*")
 
 
-def is_ours(ctx, name, gecos):
+def recorded(ctx, name):
+    """the uid the provisioner recorded when it created `name`, or None. GECOS proves nothing: any user can chfn it."""
+    for line in (read_bytes(ctx.p(RECORD)) or b"").decode("utf-8", "replace").splitlines():
+        f = line.split()
+        if len(f) == 2 and f[0] == name:
+            return f[1]
+    return None
+
+
+def record_created(ctx, name):
     e = passwd(ctx, name)
-    return e is not None and e[4] == gecos and locked(ctx, name)
+    if e is None:
+        raise Failed("uid %s is missing after useradd" % name)
+    put_file(ctx.p(RECORD), (read_bytes(ctx.p(RECORD)) or b"") + ("%s %s\n" % (name, e[2])).encode(), 0o644)
+
+
+def is_ours(ctx, name):
+    e = passwd(ctx, name)
+    return e is not None and recorded(ctx, name) == e[2] and locked(ctx, name)
 
 
 # ---- preflight: reads only ---------------------------------------------------------------------------------------------
@@ -156,9 +173,10 @@ def load_sources(ctx):
             raise Refuse("source file missing under %s: %s" % (gate, k))
     if not srcs["lib"] or any(v is None for v in srcs["lib"].values()):
         raise Refuse("no gate lib files under %s" % libdir)
-    for line in srcs["rows"].decode("utf-8", "replace").splitlines():
-        if line.startswith("act:") and "<A>" in line:
-            raise Refuse("an act row carries <A>: a fresh host has no uid to substitute")
+    for k, what in (("rows", "rows"), ("hosts", "hosts.map")):
+        for line in srcs[k].decode("utf-8", "replace").splitlines():
+            if not line.strip().startswith("#") and ("<A>" in line or V1_LOGIN in line.lower()):
+                raise Refuse("%s line %r carries <A> or the v1 login: a rebuilt host has no such uid" % (what, line.strip()[:60]))
     key = read_bytes(a.login_key)
     if key is None:
         raise Refuse("login key file unreadable: %s" % a.login_key)
@@ -195,10 +213,14 @@ def preflight(ctx):
         raise Refuse("--q0 is bytes or K/M/G/T suffixed, given by the owner and never computed from the host")
     if not DIGEST.match(a.digest or ""):
         raise Refuse("--digest is 64 lowercase hex")
-    if passwd(ctx, TEMPER) is not None and not is_ours(ctx, TEMPER, TEMPER_GECOS):
-        raise Refuse("uid %s exists and was not made by this provisioner" % TEMPER)
-    if passwd(ctx, TPC) is not None and not is_ours(ctx, TPC, TPC_GECOS):
-        raise Refuse("uid %s exists and was not made by this provisioner" % TPC)
+    for name in (TEMPER, TPC):
+        if passwd(ctx, name) is not None and not is_ours(ctx, name):
+            raise Refuse("uid %s exists and the provisioner's record does not name it (or it is not locked)" % name)
+        if passwd(ctx, name) is None and recorded(ctx, name) is not None:
+            raise Refuse("the provisioner's record names uid %s, which does not exist" % name)
+    if passwd(ctx, TEMPER) is None and any(l.startswith(TEMPER + ":") for f in ("/etc/subuid", "/etc/subgid")
+                                           for l in (read_bytes(ctx.p(f)) or b"").decode().splitlines()):
+        raise Refuse("a stale %s range in /etc/subuid or /etc/subgid names no uid" % TEMPER)
     head = ctx.run("git", "-C", a.src, "rev-parse", "HEAD", ok=range(0, 256))
     ctx.tip = head.stdout.strip()
     if head.returncode != 0 or not re.match(r"^[0-9a-f]{40}$", ctx.tip):
@@ -226,7 +248,7 @@ def allow_bytes(ctx):
 
 
 def plan_packages(ctx, s):
-    out = ctx.run("dpkg-query", "--show", "-f=${db:Status-Abbrev}\\n", *PACKAGES, ok=range(0, 256)).stdout.split()
+    out = ctx.run("dpkg-query", "--show", "-f", "${db:Status-Abbrev}\\n", *PACKAGES, ok=range(0, 256)).stdout.split()
     if len(out) == len(PACKAGES) and all(o == "ii" for o in out):
         return "SKIP", "packages installed", ""
     return "DO", "apt-get install -y " + " ".join(PACKAGES), "apt-get remove " + " ".join(PACKAGES) + " (only if absent before)"
@@ -257,19 +279,41 @@ def subid_present(ctx):
                for f in ("/etc/subuid", "/etc/subgid"))
 
 
+def free_subid_range(ctx):
+    """one block that no range in /etc/subuid or /etc/subgid overlaps (both files take the same block); an unreadable line refuses."""
+    taken = []
+    for f in ("/etc/subuid", "/etc/subgid"):
+        for line in (read_bytes(ctx.p(f)) or b"").decode("utf-8", "replace").splitlines():
+            if not line.strip():
+                continue
+            fields = line.split(":")
+            if len(fields) != 3 or not fields[1].isdigit() or not fields[2].isdigit():
+                raise Refuse("%s holds a line that is not name:start:count: %r" % (f, line[:60]))
+            taken.append((int(fields[1]), int(fields[1]) + int(fields[2])))
+    start = SUBID_START
+    for lo, hi in sorted(taken):
+        if lo < start + SUBID_COUNT and start < hi:
+            start = hi
+    if start + SUBID_COUNT > 2 ** 32:
+        raise Refuse("no free subuid/subgid block of %d ids" % SUBID_COUNT)
+    return "%d-%d" % (start, start + SUBID_COUNT - 1)
+
+
 def plan_user_temper(ctx, s):
     if passwd(ctx, TEMPER) is None:
-        return "DO", "useradd locked uid %s + subuid/subgid" % TEMPER, "userdel -r %s; remove its /etc/subuid, /etc/subgid lines" % TEMPER
+        return "DO", "useradd locked uid %s + subuid/subgid %s" % (TEMPER, free_subid_range(ctx)), "userdel -r %s; remove its /etc/subuid, /etc/subgid lines" % TEMPER
     if subid_present(ctx):
-        return "SKIP", "uid temper made by this provisioner", ""
-    return "DO", "subuid/subgid for temper", "remove temper's /etc/subuid, /etc/subgid lines"
+        return "SKIP", "uid temper recorded by this provisioner", ""
+    return "DO", "subuid/subgid %s for temper" % free_subid_range(ctx), "remove temper's /etc/subuid, /etc/subgid lines"
 
 
 def act_user_temper(ctx, s):
     if passwd(ctx, TEMPER) is None:
         ctx.run("useradd", "--create-home", "--shell", "/bin/bash", "--comment", TEMPER_GECOS, "--password", "!", TEMPER)
+        record_created(ctx, TEMPER)
     if not subid_present(ctx):
-        ctx.run("usermod", "--add-subuids", SUBID_RANGE, "--add-subgids", SUBID_RANGE, TEMPER)
+        block = free_subid_range(ctx)
+        ctx.run("usermod", "--add-subuids", block, "--add-subgids", block, TEMPER)
     e = passwd(ctx, TEMPER)
     if e is None or not subid_present(ctx):
         raise Failed("uid temper or its subuid/subgid is missing after useradd")
@@ -288,12 +332,13 @@ def act_linger(ctx, s):
 
 def plan_tpc(ctx, s):
     if passwd(ctx, TPC) is not None:
-        return "SKIP", "uid tpc made by this provisioner", ""
+        return "SKIP", "uid tpc recorded by this provisioner", ""
     return "DO", "useradd system uid tpc, locked, no login", "userdel tpc"
 
 
 def act_tpc(ctx, s):
     ctx.run("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", TPC_GECOS, "--password", "!", TPC)
+    record_created(ctx, TPC)
 
 
 def key_path(ctx):
@@ -362,6 +407,12 @@ def substitute(ctx, data):
     return data.replace(b"<T>", ctx.uid_t.encode()).replace(b"<D>", ctx.args.digest.encode())
 
 
+def rows_same(have, want):
+    """seed-host rewrites <A> in the installed rows (and may do so before it fails): every other byte must be the substituted source's."""
+    parts = [re.escape(x) for x in want.split(b"<A>")]
+    return re.fullmatch(rb"\S+".join(parts), have, re.S) is not None
+
+
 def etc_targets(ctx, s):
     inputs = [("host-gates.rows", s["rows"]), ("standing", b""), ("hosts.map", s["hosts"])]
     return [(ctx.p(INPUT_DIR + "/" + n), substitute(ctx, d) if n != "standing" else d) for n, d in inputs]
@@ -374,7 +425,7 @@ def plan_etc(ctx, s):
         if d is None:  # uid temper does not exist yet: only an absent file is not foreign
             sts.append(("DO", p) if read_bytes(p) is None and not os.path.islink(p) else ("REFUSE", "%s exists but uid temper does not" % p))
         else:
-            sts.append(file_state(p, d, 0o644))
+            sts.append(file_state(p, d, 0o644, rows_same if p.endswith("/host-gates.rows") else None))
     for st, d in sts:
         if st == "REFUSE":
             return st, d, ""
@@ -448,10 +499,15 @@ def act_slices(ctx, s):
     ctx.run("systemctl", "daemon-reload")
 
 
-def plan_seed(ctx, s):
+def seed_done(ctx):
+    """seed-host's own result is a ledger line it appended past line 1; no other appender's line counts (guess: its second field is `seed-host`)"""
     lines = ledger_lines(ctx) or []
-    if len(lines) > 1:
-        return "SKIP", "ledger has a line past line 1: seed-host applied", ""
+    return any(l.split()[1:2] == ["seed-host"] for l in lines[1:])
+
+
+def plan_seed(ctx, s):
+    if seed_done(ctx):
+        return "SKIP", "ledger holds a seed-host line: seed-host applied", ""
     return "DO", SEED_HOST + " apply", "seed-host's own inverse (S2)"
 
 
@@ -462,6 +518,8 @@ def act_seed(ctx, s):
     r = subprocess.run([ctx.p(SEED_HOST), "apply"], env=env, capture_output=True, text=True, check=False)
     if r.returncode != 0:
         raise Failed("seed-host apply: rc %d: %s" % (r.returncode, (r.stderr or r.stdout).strip()[:200]))
+    if not seed_done(ctx):
+        raise Failed("seed-host apply exited 0 and left no ledger line: not done")
 
 
 STEPS = [

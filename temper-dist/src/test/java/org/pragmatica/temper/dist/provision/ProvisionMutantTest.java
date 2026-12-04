@@ -137,7 +137,7 @@ class ProvisionMutantTest {
                         "symlinked authorized_keys"),
                 foreign("the uid tpc check removed", "    if passwd(ctx, TPC) is not None and not is_ours(ctx, TPC, TPC_GECOS):", "    if False:", "uid tpc not ours"),
                 foreign("a temper that is not locked is ours", "    return e is not None and e[4] == gecos and locked(ctx, name)", "    return e is not None and e[4] == gecos",
-                        "unlocked temper with our GECOS"),
+                        "unlocked recorded temper"),
                 foreign("a foreign ledger line 1 is accepted", "        return \"REFUSE\", \"ledger line 1 is not this provisioner's\", \"\"",
                         "        return \"SKIP\", \"ledger line 1\", \"\"", "foreign ledger line 1")));
 

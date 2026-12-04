@@ -39,7 +39,7 @@ final class ProvisionScenarios {
     static final String V1 = "aether";
     static final Pattern PLAN = Pattern.compile("^plan (\\S+)\\s", Pattern.MULTILINE);
     /// The foreign-state inputs, one per guard: each must be refused with nothing written (L2 F3).
-    static final List<String> FOREIGN = List.of("uid tpc not ours", "unlocked temper with our GECOS", "unlocked tpc with our GECOS", "cron.allow other content",
+    static final List<String> FOREIGN = List.of("uid tpc not ours", "unlocked recorded temper", "unlocked recorded tpc", "cron.allow other content",
                                                 "at.allow other content", "symlinked authorized_keys", "foreign gate lib file", "foreign hosts.map before uid temper",
                                                 "foreign ledger line 1", "foreign user slice drop-in");
 
@@ -339,13 +339,15 @@ final class ProvisionScenarios {
 
         switch (input) {
             case "uid tpc not ours" -> f.appendPasswd("tpc:x:1002:1002:somebody else:/nonexistent:/usr/sbin/nologin");
-            case "unlocked temper with our GECOS" -> {
+            case "unlocked recorded temper" -> {
                 f.appendPasswd("temper:x:1005:1005:temper (provisioned):/home/temper:/bin/bash");
                 f.appendShadow("temper:$6$salt$hash:19000:0:99999:7:::");
+                f.plant("etc/temper/provisioned", "temper 1005\n");
             }
-            case "unlocked tpc with our GECOS" -> {
+            case "unlocked recorded tpc" -> {
                 f.appendPasswd("tpc:x:1006:1006:temper drift scratch (provisioned):/nonexistent:/usr/sbin/nologin");
                 f.appendShadow("tpc:$6$salt$hash:19000:0:99999:7:::");
+                f.plant("etc/temper/provisioned", "tpc 1006\n");
             }
             case "cron.allow other content" -> f.plant("etc/cron.allow", "somebody\n");
             case "at.allow other content" -> f.plant("etc/at.allow", "somebody\n");
