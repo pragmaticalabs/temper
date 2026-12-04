@@ -26,6 +26,7 @@ public sealed interface ExitCodes {
             case ORPHANED -> 22;
             case EJECTED -> 23;
             case HOST_SILENT -> 24;
+            case PROTOCOL -> PROTOCOL;
         };
     }
 

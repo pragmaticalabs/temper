@@ -21,7 +21,8 @@ public enum WaitOutcome implements WireName {
     UNREACH("unreach"),
     ORPHANED("orphaned"),
     EJECTED("ejected"),
-    HOST_SILENT("host-silent");
+    HOST_SILENT("host-silent"),
+    PROTOCOL("protocol");
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown wait outcome: %s");
     private final String text;
     WaitOutcome(String text) {
