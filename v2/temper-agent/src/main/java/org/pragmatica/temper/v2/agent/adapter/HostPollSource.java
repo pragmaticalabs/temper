@@ -11,7 +11,6 @@ import org.pragmatica.temper.v2.agent.book.JobBook;
 import org.pragmatica.temper.v2.agent.book.Standing;
 import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.entry.PollSource;
-import org.pragmatica.temper.v2.agent.entry.Unwired;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.guard.Guards;
@@ -38,6 +37,8 @@ public record HostPollSource(HostFiles files,
                              TermsSource terms,
                              Refusals refusals,
                              Consumer<Alarm> alarms) implements PollSource {
+    public static final String AGENT_VERSION = "v2-s2wp9";
+
     public HostPollSource(HostFiles files,
                           TicketStore tickets,
                           String agentCgroup,
@@ -106,7 +107,7 @@ public record HostPollSource(HostFiles files,
         var h = reportedH(guards, standing);
 
         return new PollBody(epoch,
-                            Unwired.AGENT_VERSION,
+                            AGENT_VERSION,
                             read.sha256(),
                             h,
                             Headroom.free(h, standing.book()),

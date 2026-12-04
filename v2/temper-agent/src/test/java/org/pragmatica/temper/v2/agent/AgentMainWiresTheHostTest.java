@@ -8,11 +8,10 @@ import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.adapter.AgentMain;
 import org.pragmatica.temper.v2.agent.adapter.HostBook;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
-import org.pragmatica.temper.v2.agent.entry.Unwired;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// The entry point wires the production source and the production book, not the `Unwired` ones (the seams WP7 left): a loop
+/// The entry point wires the production source and the production book, not the stand-ins WP7 left (deleted): a loop
 /// assembled from the environment polls with `HostPollSource` and decides offers with `HostBook`.
 class AgentMainWiresTheHostTest {
     @Test
@@ -21,6 +20,5 @@ class AgentMainWiresTheHostTest {
 
         assertThat(loop.source()).isInstanceOf(HostPollSource.class);
         assertThat(loop.book()).isInstanceOf(HostBook.class);
-        assertThat(loop.book()).isNotInstanceOf(Unwired.NoBook.class);
     }
 }
