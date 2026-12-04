@@ -22,7 +22,7 @@ class SeedNotWritableTest {
         var fx = new JobFixture(root, Map.of()).bundled();
         Files.setPosixFilePermissions(fx.tail, PosixFilePermissions.fromString("r-xr-xr-x"));
 
-        var done = fx.job(Map.of("STUB_TAIL_WRITE", fx.tail.toString()), "--bundle", fx.bundle.toString(), "--sha", fx.sha, "--no-gate", "--", "install");
+        var done = fx.job(Map.of("STUB_TAIL_WRITE", fx.tail.toString()), "--bundle", fx.bundle.toString(), "--no-gate", "--", "install");
 
         assertThat(done.exit()).as(done.output()).isZero();
         assertThat(fx.file("runs/1/exit")).isEqualTo("7\n");

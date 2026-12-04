@@ -16,7 +16,7 @@ class GateOnByDefaultTest {
     void aBundleSourceRunsTheGateBeforeTheRun() throws Exception {
         var fx = new JobFixture(root, Map.of()).bundled();
 
-        var done = fx.job("--bundle", fx.bundle.toString(), "--sha", fx.sha, "--", "test");
+        var done = fx.job("--bundle", fx.bundle.toString(), "--", "test");
 
         assertThat(done.exit()).as(done.output()).isZero();
         assertThat(fx.calls()).hasSize(2);
@@ -29,7 +29,7 @@ class GateOnByDefaultTest {
     void aFailingGateStopsTheJobBeforeAnyRun() throws Exception {
         var fx = new JobFixture(root, Map.of()).bundled();
 
-        var done = fx.job(Map.of("STUB_LICENSE_FAIL", "1"), "--bundle", fx.bundle.toString(), "--sha", fx.sha, "--", "test");
+        var done = fx.job(Map.of("STUB_LICENSE_FAIL", "1"), "--bundle", fx.bundle.toString(), "--", "test");
 
         assertThat(done.exit()).as(done.output()).isEqualTo(5);
         assertThat(fx.calls()).hasSize(1);
@@ -41,7 +41,7 @@ class GateOnByDefaultTest {
     void aShaSourceHasNoGate() throws Exception {
         var fx = new JobFixture(root, Map.of()).mirrored();
 
-        var done = fx.job("--sha", fx.sha, "--", "test");
+        var done = fx.job("--", "test");
 
         assertThat(done.exit()).as(done.output()).isZero();
         assertThat(fx.calls()).hasSize(1);

@@ -56,6 +56,12 @@ final class JobFixture {
             exit 0
             """);
         bin.resolve("mvn").toFile().setExecutable(true);
+        write(bin.resolve("git"), """
+            #!/usr/bin/env bash
+            case " $* " in *" rev-parse HEAD "*) [ -n "${FAKE_HEAD:-}" ] && { echo "$FAKE_HEAD"; exit 0; };; esac
+            exec "$REAL_GIT" "$@"
+            """);
+        bin.resolve("git").toFile().setExecutable(true);
     }
 
     JobFixture bundled() throws IOException {
@@ -69,22 +75,51 @@ final class JobFixture {
         return this;
     }
 
+    /// The agent's two steps: `prepare`, the verdict from the facts by [SourceCheckReader] alone, and `run` only on `ok`.
     Done job(Map<String, String> env, String... extra) throws IOException, InterruptedException {
-        var command = new ArrayList<>(List.of("bash", JOB.toString(), "--ws", ws.toString(), "--out", out.toString(), "--mirror",
-                                              mirror.toString(), "--tail", tail.toString()));
-        command.addAll(List.of(extra));
-        var builder = new ProcessBuilder(command).redirectErrorStream(true);
-        builder.environment().put("PATH", bin + ":" + System.getenv("PATH"));
-        builder.environment().put("STUB_CALLS", calls.toString());
-        builder.environment().putAll(env);
-        var process = builder.start();
-        var output = new String(process.getInputStream().readAllBytes());
+        var prepared = phase("prepare", sha, env, extra);
 
-        return new Done(process.waitFor(), output);
+        if (prepared.exit() != 0) {
+            return prepared;
+        }
+
+        var verdict = SourceCheckReader.read(sha, file("source-check")).unwrap();
+
+        return verdict == SourceOutcome.OK
+               ? phase("run", sha, env, extra).seen(verdict)
+               : prepared.seen(verdict);
     }
 
     Done job(String... extra) throws IOException, InterruptedException {
         return job(Map.of(), extra);
+    }
+
+    Done phase(String phase, String shaArg, Map<String, String> env, String... extra) throws IOException, InterruptedException {
+        var command = new ArrayList<>(List.of("bash", JOB.toString(), "--phase", phase, "--ws", ws.toString(), "--out", out.toString(),
+                                              "--sha", shaArg, "--mirror", mirror.toString(), "--maven-args",
+                                              MavenArgs.forWorkspace(ws.toString(), org.pragmatica.lang.Option.some(tail.toString()))));
+        command.addAll(List.of(extra));
+        var builder = new ProcessBuilder(command).redirectErrorStream(true);
+        builder.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        builder.environment().put("STUB_CALLS", calls.toString());
+        builder.environment().put("REAL_GIT", "/usr/bin/git");
+        builder.environment().putAll(env);
+        var process = builder.start();
+        var output = new String(process.getInputStream().readAllBytes());
+
+        return new Done(process.waitFor(), output, null);
+    }
+
+    /// Every file job.sh left under `out`, as one text.
+    String everything() throws IOException {
+        try (var files = Files.walk(out)) {
+            var all = new StringBuilder();
+            for (var file : files.filter(Files::isRegularFile).toList()) {
+                all.append(Files.readString(file));
+            }
+
+            return all.toString();
+        }
     }
 
     String file(String name) throws IOException {
@@ -97,7 +132,11 @@ final class JobFixture {
         return Files.exists(calls) ? Files.readAllLines(calls) : List.of();
     }
 
-    record Done(int exit, String output) {}
+    record Done(int exit, String output, SourceOutcome verdict) {
+        Done seen(SourceOutcome outcome) {
+            return new Done(exit, output, outcome);
+        }
+    }
 
     static void write(Path path, String text) throws IOException {
         Files.createDirectories(path.getParent());

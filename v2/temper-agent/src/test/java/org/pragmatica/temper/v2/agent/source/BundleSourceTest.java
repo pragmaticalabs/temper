@@ -18,7 +18,7 @@ class BundleSourceTest {
     void aBundleIsUnbundledAndTheWorkspaceStandsAtTheSha() throws Exception {
         var fx = new JobFixture(root, Map.of()).bundled();
 
-        var done = fx.job("--bundle", fx.bundle.toString(), "--sha", fx.sha, "--", "test");
+        var done = fx.job("--bundle", fx.bundle.toString(), "--", "test");
 
         assertThat(done.exit()).as(done.output()).isZero();
         assertThat(Files.readString(fx.ws.resolve("a.txt"))).isEqualTo("aaa\n");
@@ -27,15 +27,30 @@ class BundleSourceTest {
     }
 
     @Test
-    void aShaThatIsNotTheFullHeadIsAHeadMismatchAndMavenNeverRuns() throws Exception {
+    void aShaThatIsNotFortyLowercaseHexIsAUsageErrorBeforeAnyGitCall() throws Exception {
         var fx = new JobFixture(root, Map.of()).bundled();
-        var abbreviated = fx.sha.substring(0, 12);
 
-        var done = fx.job("--bundle", fx.bundle.toString(), "--sha", abbreviated, "--", "test");
+        var done = fx.phase("prepare", fx.sha.substring(0, 12), Map.of(), "--bundle", fx.bundle.toString());
+        var upper = fx.phase("prepare", fx.sha.toUpperCase(), Map.of(), "--bundle", fx.bundle.toString());
 
-        assertThat(done.exit()).as(done.output()).isEqualTo(4);
-        assertThat(SourceCheckReader.read(abbreviated, fx.file("source-check")).unwrap()).isEqualTo(SourceOutcome.HEAD_MISMATCH);
+        assertThat(done.exit()).as(done.output()).isEqualTo(2);
+        assertThat(upper.exit()).isEqualTo(2);
+        assertThat(Files.exists(fx.ws)).isFalse();
+        assertThat(fx.file("trace")).isEmpty();
+    }
+
+    @Test
+    void aHeadThatIsNotTheShaIsReportedAsFactsAndTheReaderAloneJudgesItAndNoMavenRuns() throws Exception {
+        var fx = new JobFixture(root, Map.of()).bundled();
+        var other = "f".repeat(40);
+
+        var done = fx.job(Map.of("FAKE_HEAD", other), "--bundle", fx.bundle.toString(), "--", "test");
+
+        assertThat(done.exit()).as(done.output()).isZero();
+        assertThat(fx.file("source-check")).isEqualTo("HEAD " + other + "\n");
+        assertThat(done.verdict()).isEqualTo(SourceOutcome.HEAD_MISMATCH);
         assertThat(fx.calls()).isEmpty();
+        assertThat(fx.everything() + done.output()).doesNotContain("mismatch", "dirty", "verdict", "refused");
     }
 
     @Test
@@ -44,10 +59,11 @@ class BundleSourceTest {
         fx.bundled();
         JobFixture.git(fx.mirror, "config", "filter.x.smudge", "tr a b");
 
-        var done = fx.job("--bundle", fx.bundle.toString(), "--sha", fx.sha, "--", "test");
+        var done = fx.job("--bundle", fx.bundle.toString(), "--", "test");
 
-        assertThat(done.exit()).as(done.output()).isEqualTo(4);
-        assertThat(SourceCheckReader.read(fx.sha, fx.file("source-check")).unwrap()).isEqualTo(SourceOutcome.DIRTY);
+        assertThat(done.exit()).as(done.output()).isZero();
+        assertThat(done.verdict()).isEqualTo(SourceOutcome.DIRTY);
+        assertThat(fx.everything() + done.output()).doesNotContain("mismatch", "dirty", "verdict");
         assertThat(fx.calls()).isEmpty();
     }
 
@@ -56,7 +72,7 @@ class BundleSourceTest {
         var fx = new JobFixture(root, Map.of()).bundled();
         Files.writeString(fx.bundle, "not a bundle");
 
-        var done = fx.job("--bundle", fx.bundle.toString(), "--sha", fx.sha, "--", "test");
+        var done = fx.job("--bundle", fx.bundle.toString(), "--", "test");
 
         assertThat(done.exit()).isEqualTo(4);
         assertThat(fx.file("source-failed")).isEqualTo("fetch-failed\n");
