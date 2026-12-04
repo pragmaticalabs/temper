@@ -579,6 +579,20 @@ class RootIoTest {
         assertThat(out.err()).contains("uid 0");
     }
 
+    /// Runs where `unshare -r` is refused (no user namespaces): the helper is started through a shim that makes os.geteuid() answer
+    /// the given uid and then runs the helper's own file as __main__ with its own argv, so the uid-0 guard is judged on every host.
+    private static final String GETEUID_SHIM = "import os,runpy,sys;u=int(sys.argv[1]);os.geteuid=lambda:u;sys.argv=sys.argv[2:];runpy.run_path(sys.argv[0],run_name='__main__')";
+
+    @Test
+    void seam_whenTheProcessUidIsZero_isRefused_onAnyHost() throws Exception {
+        var control = fx.call().prefix("/usr/bin/python3", "-I", "-S", "-c", GETEUID_SHIM, "1000").run("canon");
+        var out = fx.call().prefix("/usr/bin/python3", "-I", "-S", "-c", GETEUID_SHIM, "0").run("canon");
+
+        assertThat(control.rc()).as("control: the shim alone must not break the helper: " + control.err()).isEqualTo(OK);
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("uid 0");
+    }
+
     @Test
     void usage_missingCaller_unknownSubcommand_noSubcommand() throws Exception {
         assertThat(fx.call().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "canon").rc()).as("no --caller").isEqualTo(USAGE);
