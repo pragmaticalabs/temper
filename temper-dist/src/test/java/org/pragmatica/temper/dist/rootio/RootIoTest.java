@@ -1014,7 +1014,7 @@ class RootIoTest {
     }
 
     @ParameterizedTest(name = "{0}")
-    @ValueSource(strings = {"uploadpack", "sshCommand"})
+    @ValueSource(strings = {"uploadpack", "sshCommand", "ext"})
     void install_aPromisorRemoteInTheSource_runsNoCommand_whenABlobIsMissing(String executor) throws Exception {
         repoWithTree();
         opt();
@@ -1027,6 +1027,9 @@ class RootIoTest {
         if (executor.equals("uploadpack")) {
             git("config", "remote.origin.url", "file://" + tmp.resolve("nowhere.git"));
             git("config", "remote.origin.uploadpack", "touch " + marker + "; git-upload-pack");
+        } else if (executor.equals("ext")) {
+            git("config", "protocol.ext.allow", "always");
+            git("config", "remote.origin.url", "ext::touch " + marker);
         } else {
             git("config", "remote.origin.url", "ssh://nohost.invalid/r.git");
             git("config", "core.sshCommand", fx.tool("ssh-marker", "touch " + marker + "\nexit 1").toString());
@@ -1039,10 +1042,8 @@ class RootIoTest {
         assertThat(fx.root.resolve("opt/ops")).doesNotExist();
     }
 
-    @Test
-    void install_aSourceWithFsmonitorHooksAndPagerInItsConfig_runsNoneOfThem() throws Exception {
-        repoWithTree();
-        opt();
+    /// The source repo's config and hooks all name one marker command, so any execution of them by git shows as `marker`.
+    private Path liveMarkers() throws Exception {
         var marker = fx.base.resolve("fired");
         var touch = fx.tool("touch-marker", "touch " + marker);
         var hooks = RootIoFixture.dir(tmp.resolve("hooks"), "rwxr-xr-x");
@@ -1050,17 +1051,40 @@ class RootIoTest {
         for (var hook : List.of("post-checkout", "post-index-change", "reference-transaction", "post-merge", "pre-auto-gc")) {
             Files.copy(touch, hooks.resolve(hook));
             RootIoFixture.mode(hooks.resolve(hook), "rwxr-xr-x");
-            Files.copy(touch, repo.resolve(".git/hooks").resolve(hook));
-            RootIoFixture.mode(repo.resolve(".git/hooks").resolve(hook), "rwxr-xr-x");
         }
         git("config", "core.hooksPath", hooks.toString());
         git("config", "core.fsmonitor", touch.toString());
         git("config", "core.pager", touch.toString());
         git("config", "gc.auto", "1");
+        return marker;
+    }
+
+    @Test
+    void install_aSourceWithFsmonitorHooksAndPagerInItsConfig_runsNoneOfThem() throws Exception {
+        repoWithTree();
+        opt();
+        var marker = liveMarkers();
+
         var out = install();
 
         assertThat(out.rc()).as(out.err()).isEqualTo(OK);
         assertThat(marker).as("a command named by the source repo's config or hooks ran").doesNotExist();
+    }
+
+    /// Validates the instrument of the test above: the same markers DO fire when git runs a working-tree verb in the source repo, so a
+    /// root-io that did that (status, checkout, diff, archive of the worktree) would turn the test above red. Today's verbs
+    /// (cat-file -t, ls-tree, cat-file --batch) trigger none of fsmonitor, hooks and pager; only a lazy fetch executes repo config.
+    @Test
+    void theFsmonitorProbe_goesRed_whenGitRunsAWorkingTreeVerbInTheSource() throws Exception {
+        repoWithTree();
+        opt();
+        var marker = liveMarkers();
+
+        gitThatAnswersTheTreeLike("/usr/bin/git -C " + repo + " status >/dev/null 2>&1; exec " + GIT + " \"$@\"");
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(marker).as("the markers are live: a working-tree verb in the source runs them").exists();
     }
 
     private Path dest() {
