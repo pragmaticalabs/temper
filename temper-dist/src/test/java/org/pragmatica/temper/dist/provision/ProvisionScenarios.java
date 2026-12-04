@@ -370,6 +370,39 @@ final class ProvisionScenarios {
         assertThat(f.traceText()).as("<<foreign %s no tool called>>", input).isEqualTo(traceBefore);
     }
 
+    /// The ledger holds line 1 only (seed-host never ran, or left nothing): seed-host runs. Checked on the ledger text, independent of what the fake
+    /// seed-host writes (L2 F6).
+    static void seedHostRunsWhenTheLedgerHasOnlyLineOne(Path script, Path work) throws Exception {
+        var f = fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH seed rule setup>>").isZero();
+
+        var ledger = f.root.resolve("etc/temper/ledger");
+
+        Files.writeString(ledger, Files.readString(ledger).lines().findFirst().orElseThrow() + "\n");
+
+        var r = f.live(script);
+
+        assertThat(r.out()).as("<<seed-host runs on line 1 alone>>").containsPattern("plan seed-host\\s+DO");
+        assertThat(f.traceText().lines().filter(l -> l.equals("seed-host apply")).count()).as("<<seed-host was called again>>").isEqualTo(2);
+    }
+
+    /// The ledger holds a seed-host line written by hand, not by the fake: seed-host is SKIP and is not called again.
+    static void seedHostIsSkippedOnASeedHostLine(Path script, Path work) throws Exception {
+        var f = fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH seed rule setup>>").isZero();
+
+        var ledger = f.root.resolve("etc/temper/ledger");
+
+        Files.writeString(ledger, Files.readString(ledger).lines().findFirst().orElseThrow() + "\n2026-02-02T00:00:00Z seed-host apply by-hand\n");
+
+        var r = f.live(script);
+
+        assertThat(r.out()).as("<<seed-host is skipped on a seed-host line>>").containsPattern("plan seed-host\\s+SKIP");
+        assertThat(f.traceText().lines().filter(l -> l.equals("seed-host apply")).count()).as("<<seed-host was not called again>>").isEqualTo(1);
+    }
+
     static String md5(String s) {
         try {
             var d = java.security.MessageDigest.getInstance("MD5").digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8));

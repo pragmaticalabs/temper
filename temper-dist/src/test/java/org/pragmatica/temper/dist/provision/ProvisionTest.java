@@ -75,12 +75,32 @@ class ProvisionTest {
         ProvisionScenarios.wrongTipRefused(ProvisionFixture.SCRIPT, work);
     }
 
+    /// C-S0-CODE (3), verbatim: `grep -nE 'MemTotal|meminfo'` over the whole file finds nothing. Docstring and comments are in the file.
     @Test
     void theProvisionerNeverComputesFromMemTotal() throws Exception {
-        var code = Files.readString(ProvisionFixture.SCRIPT).lines().filter(l -> !l.stripLeading().startsWith("#")).reduce("", (a, b) -> a + b + "\n");
-        var body = code.substring(code.indexOf("import argparse"));
+        assertThat(memLines(Files.readString(ProvisionFixture.SCRIPT))).as("<<C-S0-CODE (3) grep over the whole file>>").isEmpty();
+    }
 
-        assertThat(body).doesNotContain("meminfo").doesNotContain("sysconf").doesNotContain("MemTotal");
+    static java.util.List<String> memLines(String text) {
+        var found = new java.util.ArrayList<String>();
+        var n = 0;
+
+        for (var line : text.split("\n", -1)) {
+            n++;
+
+            if (java.util.regex.Pattern.compile("MemTotal|meminfo").matcher(line).find()) {
+                found.add(n + ": " + line.strip());
+            }
+        }
+
+        return found;
+    }
+
+    @Test
+    void theMemTotalScanSeesADocstringAComment() {
+        assertThat(memLines("\"\"\"never from MemTotal\"\"\"\nx = 1\n")).hasSize(1);
+        assertThat(memLines("# reads /proc/meminfo\n")).hasSize(1);
+        assertThat(memLines("q0 = args.q0\n")).isEmpty();
     }
 
     @Test

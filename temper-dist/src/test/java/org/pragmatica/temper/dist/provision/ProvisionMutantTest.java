@@ -127,6 +127,11 @@ class ProvisionMutantTest {
                      ProvisionScenarios::packagesAndSubidRange, "subuid and subgid range flags"),
                 edit("the subuid range moves", "SUBID_RANGE = \"100000-165535\"", "SUBID_RANGE = \"200000-265535\"", ProvisionScenarios::packagesAndSubidRange,
                      "subuid and subgid range flags"),
+                // L2 F6: the seed-host skip rule, with a check that does not go through the fake
+                edit("seed-host is skipped on line 1 alone", "    if len(lines) > 1:", "    if len(lines) > 0:", ProvisionScenarios::seedHostRunsWhenTheLedgerHasOnlyLineOne,
+                     "seed-host runs on line 1 alone"),
+                edit("seed-host is never skipped", "    if len(lines) > 1:", "    if len(lines) > 99:", ProvisionScenarios::seedHostIsSkippedOnASeedHostLine,
+                     "seed-host is skipped on a seed-host line"),
                 // L2 F3: every foreign-state guard turned into a DO survives only if no input reaches it
                 foreign("a file that differs is installed over", "    return \"REFUSE\", \"%s exists and differs (bytes or mode %o)\" % (path, mode_of(path))",
                      "    return \"DO\", path", "cron.allow other content"),
