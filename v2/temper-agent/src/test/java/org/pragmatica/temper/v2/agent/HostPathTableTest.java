@@ -1,0 +1,64 @@
+package org.pragmatica.temper.v2.agent;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// The table's values, pinned once: OpenZFS exposes the ARC statistics at `/proc/spl/kstat/zfs/arcstats` (checked on
+/// bigboy, C-S2-HOSTREAD H1); `/sys/module/zfs/kstat/arcstats` does not exist. A wrong value here turns the host test
+/// `PathTableHostIT` red on a ZFS host.
+class HostPathTableTest {
+    @Test
+    void arcstatsIsUnderProcSplKstat() {
+        assertThat(HostPath.ARCSTATS.path()).isEqualTo("/proc/spl/kstat/zfs/arcstats");
+    }
+
+    @Test
+    void theArcParameterIsTheModuleParameter() {
+        assertThat(HostPath.ARC_MAX.path()).isEqualTo("/sys/module/zfs/parameters/zfs_arc_max");
+    }
+
+    @Test
+    void theFixedPathsAreTheKernelsOwn() {
+        assertThat(HostPath.MEMINFO.path()).isEqualTo("/proc/meminfo");
+        assertThat(HostPath.ROOT_MEMORY_STAT.path()).isEqualTo("/sys/fs/cgroup/memory.stat");
+    }
+
+    @Test
+    void aCgroupEntryTakesTheCgroupName() {
+        assertThat(HostPath.CGROUP_MEMORY_MAX.in("temper.slice").unwrap()).isEqualTo("/sys/fs/cgroup/temper.slice/memory.max");
+        assertThat(HostPath.CGROUP_MEMORY_CURRENT.in("a/b.service").unwrap()).isEqualTo("/sys/fs/cgroup/a/b.service/memory.current");
+        assertThat(HostPath.CGROUP_MEMORY_STAT.in("user.slice").unwrap()).isEqualTo("/sys/fs/cgroup/user.slice/memory.stat");
+    }
+
+    @Test
+    void theControlGroupTextOfSystemctlWithItsLeadingSlashNamesTheSameFileAsTheNameWithout() {
+        var spelt = "/user.slice/user-1001.slice/user@1001.service/app.slice/temper-docker.service";
+
+        assertThat(HostPath.CGROUP_MEMORY_MAX.in(spelt).unwrap())
+            .isEqualTo(HostPath.CGROUP_MEMORY_MAX.in(spelt.substring(1)).unwrap())
+            .isEqualTo("/sys/fs/cgroup" + spelt + "/memory.max");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/../../etc", "../x", "x/../../../proc/meminfo", "", "/", ".", "..", "a/./b", "a//b", "a/", "//a", "a\u0000b"})
+    void aNameThatIsNotAPathOfNamesIsUnreadableForEveryPerCgroupEntry(String name) {
+        for (var entry : HostPath.values()) {
+            if (entry.perCgroup()) {
+                assertThat(FakeHost.isUnreadable(entry.in(name))).as(entry + " in " + name).isTrue();
+            }
+        }
+    }
+
+    @Test
+    void onlyTheZfsEntriesAreZfsOnlyAndOnlyTheCgroupEntriesArePerCgroup() {
+        assertThat(HostPath.values()).filteredOn(HostPath::zfsOnly).containsExactly(HostPath.ARC_MAX, HostPath.ARCSTATS);
+        assertThat(HostPath.values()).filteredOn(HostPath::perCgroup)
+                                     .containsExactly(HostPath.CGROUP_MEMORY_CURRENT,
+                                                      HostPath.CGROUP_MEMORY_STAT,
+                                                      HostPath.CGROUP_MEMORY_MAX);
+    }
+}

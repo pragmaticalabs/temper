@@ -1,0 +1,133 @@
+package org.pragmatica.temper.v2.agent.adapter;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileStore;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Functions.ThrowingFn0;
+import org.pragmatica.lang.Functions.ThrowingFn1;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.seam.CommandOutput;
+import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.seam.DiskProbe;
+import org.pragmatica.temper.v2.agent.seam.HostError;
+import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
+import org.pragmatica.temper.v2.agent.seam.HostError.NotRun;
+import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
+import org.pragmatica.temper.v2.agent.seam.HostFiles;
+
+import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.some;
+import static org.pragmatica.lang.Result.success;
+
+
+/// The one adapter boundary of the agent: the JDK file, statfs and process calls behind the seams. Everything above it
+/// takes a seam and returns a `Result`.
+public sealed interface HostAdapters {
+    /// Reads files under `root`, the host path `/proc/meminfo` being `<root>/proc/meminfo`. Production passes `/`. A path
+    /// that leaves the root after normalisation (`/../x`) is refused.
+    static HostFiles rootedFiles(Path root) {
+        return path -> find(root, path);
+    }
+
+    /// The usable bytes of the filesystem holding the path (`FileStore.getUsableSpace`, statfs's `f_bavail`).
+    static DiskProbe fileStoreDisk() {
+        return fileStoreDisk(Files::getFileStore);
+    }
+
+    /// The same read over the given lookup of the filesystem holding a path: the seam a test fills with a statfs-shaped
+    /// store whose usable, total and unallocated bytes differ, so the figure that is read is the one the disk guard needs
+    /// (the bytes an unprivileged job can still write, not the filesystem's size).
+    static DiskProbe fileStoreDisk(ThrowingFn1<FileStore, Path> stores) {
+        return path -> usableSpace(stores, path);
+    }
+
+    /// Starts the argument vector, merges standard error into standard output and waits for the exit. It sets no deadline:
+    /// the caller that needs one (every `systemctl` and `docker` call does) wraps it.
+    static CommandRunner processRunner() {
+        return HostAdapters::run;
+    }
+
+    private static Result<Option<String>> find(Path root, String path) {
+        return confined(root, path).flatMap(file -> readIfPresent(file, path));
+    }
+
+    private static Result<Path> confined(Path root, String path) {
+        var base = root.normalize();
+        var target = base.resolve("." + path).normalize();
+
+        return target.startsWith(base)
+               ? success(target)
+               : HostError.Malformed.malformed("host path", path + " leaves the root").result();
+    }
+
+    /// The three-way read (C-S2-HOSTREAD M2), by reading and classifying how the read ended; the file is never probed first,
+    /// because a probe answers `false` for a file it cannot see. Design-out, not absorption: the one failure turned into
+    /// a value is the JDK's `NoSuchFileException`, the host's own "no such file or directory" (a missing parent included),
+    /// which is `none`. Every other `IOException` (`AccessDeniedException` under a directory that cannot be entered, a
+    /// directory read as a file, an I/O error) stays `Unreadable`. `HostReadThreeWayTest` pins both sides.
+    private static Result<Option<String>> readIfPresent(Path file, String path) {
+        return Result.lift(readFailure(path),
+                           () -> Files.readString(file))
+                     .fold(HostAdapters::absentIsAnAnswer,
+                           text -> success(some(text)));
+    }
+
+    private static Result<Option<String>> absentIsAnAnswer(Cause cause) {
+        return cause instanceof Absent
+               ? success(none())
+               : cause.result();
+    }
+
+    private static Fn1<HostError, Throwable> readFailure(String path) {
+        return thrown -> failure(thrown, path);
+    }
+
+    private static HostError failure(Throwable thrown, String path) {
+        return thrown instanceof NoSuchFileException
+               ? Absent.absent(path)
+               : Unreadable.unreadable(path,
+                                       Causes.fromThrowable(thrown).message());
+    }
+
+    private static Result<Long> usableSpace(ThrowingFn1<FileStore, Path> stores, String path) {
+        return Result.lift(unreadable(path),
+                           () -> stores.apply(Path.of(path))
+                                       .getUsableSpace());
+    }
+
+    private static Result<CommandOutput> run(List<String> argv) {
+        return Result.lift(notRun(argv),
+                           () -> new ProcessBuilder(argv).redirectErrorStream(true)
+                                                         .start())
+                     .flatMap(process -> collect(process, argv));
+    }
+
+    private static Result<CommandOutput> collect(Process process, List<String> argv) {
+        return Result.all(Result.lift(notRun(argv),
+                                      (ThrowingFn0<String>)() -> new String(process.getInputStream().readAllBytes(),
+                                                                            StandardCharsets.UTF_8)),
+                          Result.lift(notRun(argv),
+                                      (ThrowingFn0<Integer>) process::waitFor))
+                     .map((output, exit) -> CommandOutput.commandOutput(exit, output));
+    }
+
+    private static Fn1<Unreadable, Throwable> unreadable(String path) {
+        return thrown -> Unreadable.unreadable(path,
+                                               Causes.fromThrowable(thrown).message());
+    }
+
+    private static Fn1<NotRun, Throwable> notRun(List<String> argv) {
+        return thrown -> NotRun.notRun(String.join(" ", argv),
+                                       Causes.fromThrowable(thrown).message());
+    }
+
+    record unused() implements HostAdapters {}
+}
