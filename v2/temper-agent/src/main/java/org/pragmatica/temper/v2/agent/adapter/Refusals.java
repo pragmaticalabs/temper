@@ -4,8 +4,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Refused;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+
+import static org.pragmatica.lang.Unit.unit;
 
 
 /// The refusals this process has made, listed under `refused[]` of every poll (MARKED GUESS G5: held in memory, one per id, the last
@@ -19,16 +22,15 @@ public final class Refusals {
         return new Refusals();
     }
 
-    public void record(Refused refused) {
+    public Unit record(Refused refused) {
         byId.put(refused.id(), refused);
+        return unit();
     }
 
-    public void forget(TicketId id) {
+    /// An id that is accepted after it was refused leaves `refused[]`.
+    public Unit forget(TicketId id) {
         byId.remove(id);
-    }
-
-    public void clear() {
-        byId.clear();
+        return unit();
     }
 
     public List<Refused> listed() {

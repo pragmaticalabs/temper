@@ -20,6 +20,8 @@ import static org.pragmatica.lang.Result.success;
 /// (D714).
 public record Cgroups(HostFiles files) {
     public static final String QUEUE = "temper.slice";
+    /// The agent unit: its pinned bytes are `A`, not residue (`Headroom`).
+    public static final String AGENT = QUEUE + "/temper-agent.service";
     public static final String LOGIN = "user.slice";
     public static final String STANDING = "system.slice";
 

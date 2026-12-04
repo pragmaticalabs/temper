@@ -16,14 +16,16 @@ import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.entry.Unwired;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
+import org.pragmatica.temper.v2.agent.memory.Cgroups;
 
 import static org.pragmatica.lang.Unit.unit;
 
 
 /// The agent's entry point (design 5.1): read the environment, refuse to start without a key or on a controller that is not
 /// local, wire the loop and run it. `assemble` is the whole of it but the run, so the refusals are tested without a process.
-/// The seams still `Unwired` (window, job book, drift) are listed in the S2 WP7 facts; they are the places to wire once those
-/// merge.
+/// The poll source and the job book's decisions are the host's (`HostPollSource`, `HostBook`: the guards, `H`, the `b` bound); what
+/// is still `Unwired` is the answer's extras (window, `H_ctl_override`, acks, self-update), the job book's writes (`UnwiredWriter`,
+/// S2 WP8) and the drift guard (PR #202).
 public sealed interface AgentMain {
     @Contract
     static void main(String[] args) {
@@ -42,12 +44,27 @@ public sealed interface AgentMain {
     private static PollLoop loop(AgentConfig config, Path dir) {
         var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
 
-        return PollLoop.pollLoop(Unwired.source(),
+        var host = Path.of("/");
+        var files = HostAdapters.rootedFiles(host);
+        var tickets = BookStores.jsonStore(DiskTickets.diskTickets(HostDirectories.rootedDirectories(host),
+                                                                   files,
+                                                                   dir.resolve("tickets").toString()));
+        var terms = TermsProgram.termsProgram(HostAdapters.processRunner(), files, dir.toString());
+        var disk = HostAdapters.fileStoreDisk();
+        var refusals = Refusals.refusals();
+
+        return PollLoop.pollLoop(HostPollSource.hostPollSource(files,
+                                                               tickets,
+                                                               Cgroups.AGENT,
+                                                               disk,
+                                                               terms,
+                                                               refusals,
+                                                               alarm -> System.err.println(alarmLine(alarm))),
                                  HttpPollTransport.httpPollTransport(HttpClient.newHttpClient(),
                                                                      config.controller(),
                                                                      config.key(),
                                                                      hooks),
-                                 Unwired.book(),
+                                 HostBook.hostBook(files, tickets, Cgroups.AGENT, disk, terms, new UnwiredWriter(), refusals),
                                  Unwired.extras(),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);
