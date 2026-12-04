@@ -9,22 +9,27 @@ class SourceCheckReaderTest {
 
     @Test
     void theExpectedHeadAndACleanTreeIsOk() {
-        assertThat(SourceCheckReader.read(SHA, "HEAD " + SHA + "\n").unwrap()).isEqualTo(SourceOutcome.OK);
+        assertThat(SourceCheckReader.read(SHA, SHA + "\n", "0\n").unwrap()).isEqualTo(SourceOutcome.OK);
     }
 
     @Test
     void anotherHeadIsAMismatchEvenOnADirtyTree() {
-        assertThat(SourceCheckReader.read(SHA, "HEAD 0123456\n M a.txt\n").unwrap()).isEqualTo(SourceOutcome.HEAD_MISMATCH);
+        assertThat(SourceCheckReader.read(SHA, "0123456\n", "3\n").unwrap()).isEqualTo(SourceOutcome.HEAD_MISMATCH);
     }
 
     @Test
     void aPorcelainLineMakesTheTreeDirty() {
-        assertThat(SourceCheckReader.read(SHA, "HEAD " + SHA + "\n?? new.txt\n").unwrap()).isEqualTo(SourceOutcome.DIRTY);
+        assertThat(SourceCheckReader.read(SHA, SHA + "\n", "1\n").unwrap()).isEqualTo(SourceOutcome.DIRTY);
     }
 
     @Test
-    void textWithoutAHeadLineIsAFailureNotOk() {
-        assertThat(SourceCheckReader.read(SHA, " M a.txt\n").isFailure()).isTrue();
-        assertThat(SourceCheckReader.read(SHA, "").isFailure()).isTrue();
+    void anEmptyHeadIsAFailureNotOk() {
+        assertThat(SourceCheckReader.read(SHA, "", "0\n").isFailure()).isTrue();
+    }
+
+    @Test
+    void anUnreadableDirtyFigureIsAFailureNotClean() {
+        assertThat(SourceCheckReader.read(SHA, SHA + "\n", "").isFailure()).isTrue();
+        assertThat(SourceCheckReader.read(SHA, SHA + "\n", "many\n").isFailure()).isTrue();
     }
 }

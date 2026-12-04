@@ -1,31 +1,26 @@
 package org.pragmatica.temper.v2.agent.source;
 
-import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
-import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 
 
-/// Reads the job's source-check output: a `HEAD <sha>` line, then the lines of `git status --porcelain`. Another head is a
-/// mismatch whatever the tree looks like; text without a head line is a failure, never `ok` (G18: job.sh stops on the same two
-/// conditions).
+/// The verdict on the job's source facts, and the only place it is decided (one authority): `source-head` holds what
+/// `git rev-parse HEAD` printed and `source-dirty` the number of lines `git status --porcelain` printed, a bare figure read through
+/// [HostText#number] (host text is parsed only by the grammar parser). Another head is a mismatch whatever the tree looks like; an
+/// empty head or an unreadable figure is a failure, never `ok`.
 public sealed interface SourceCheckReader {
-    String HEAD = "HEAD ";
-
-    static Result<SourceOutcome> read(String expectedSha, String text) {
-        var lines = text.lines().toList();
-
-        return Option.from(lines.stream().findFirst().filter(line -> line.startsWith(HEAD)))
-                     .map(line -> line.replace(HEAD, ""))
-                     .toResult(Causes.cause("source check: no HEAD line"))
-                     .map(head -> outcome(expectedSha,
-                                          head,
-                                          lines.stream().skip(1).anyMatch(line -> !line.isBlank())));
+    static Result<SourceOutcome> read(String expectedSha, String headText, String dirtyText) {
+        return HostText.number("source-dirty", dirtyText).flatMap(dirty -> headText.isBlank()
+                                                                           ? Result.<SourceOutcome> failure(org.pragmatica.lang.utils.Causes.cause("source check: no head"))
+                                                                           : Result.success(outcome(expectedSha,
+                                                                                                    headText.strip(),
+                                                                                                    dirty)));
     }
 
-    private static SourceOutcome outcome(String expectedSha, String head, boolean modified) {
+    private static SourceOutcome outcome(String expectedSha, String head, long dirtyLines) {
         return ! head.equals(expectedSha)
                ? SourceOutcome.HEAD_MISMATCH
-               : modified
+               : dirtyLines > 0
                  ? SourceOutcome.DIRTY
                  : SourceOutcome.OK;
     }

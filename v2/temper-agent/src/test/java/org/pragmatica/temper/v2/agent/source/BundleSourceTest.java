@@ -21,7 +21,8 @@ class BundleSourceTest {
         var done = fx.job("--bundle", fx.bundle.toString(), "--", "test");
 
         assertThat(done.exit()).as(done.output()).isZero();
-        assertThat(fx.file("source-check")).startsWith("HEAD " + fx.sha);
+        assertThat(fx.file("source-head")).isEqualTo(fx.sha + "\n");
+        assertThat(fx.file("source-dirty")).isEqualTo("0\n");
         assertThat(Files.exists(fx.ws.resolve("a.txt"))).isTrue();
         assertThat(Files.readString(fx.ws.resolve("a.txt"))).isEqualTo("aaa\n");
         assertThat(fx.file("trace")).startsWith("unbundle\nworktree\nverify\nconfig-check\n");
@@ -48,7 +49,7 @@ class BundleSourceTest {
         var done = fx.job(Map.of("FAKE_HEAD", other), "--bundle", fx.bundle.toString(), "--", "test");
 
         assertThat(done.exit()).as(done.output()).isZero();
-        assertThat(fx.file("source-check")).isEqualTo("HEAD " + other + "\n");
+        assertThat(fx.file("source-head")).isEqualTo(other + "\n");
         assertThat(done.verdict()).isEqualTo(SourceOutcome.HEAD_MISMATCH);
         assertThat(fx.calls()).isEmpty();
         assertThat(fx.everything() + done.output()).doesNotContain("mismatch", "dirty", "verdict", "refused");

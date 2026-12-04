@@ -3,12 +3,12 @@
 #   job.sh --phase prepare|run --ws DIR --out DIR --sha SHA(40 lowercase hex) --mirror DIR [--bundle FILE] --maven-args STR
 #          [--no-gate] [--runs N] [--gate-goals "G..."] -- <mvn args>
 # Two phases, ONE verdict authority (lead, 2026-12-04): job.sh reports facts, SourceCheckReader alone decides. `prepare` fetches or
-# unbundles, adds the worktree and writes the facts (<out>/source-check: `HEAD <rev-parse>` + `git status --porcelain`) and exits
+# unbundles, adds the worktree and writes the facts (<out>/source-head: the `git rev-parse HEAD` line; <out>/source-dirty: how many lines `git status --porcelain` printed; source-status: those lines) and exits
 # 0 whatever they show; the agent reads them with SourceCheckReader and starts `run` only on `ok`. `run` is gate, the mvn runs and
 # the final status. The one rule job.sh keeps is its own refusal (repo-local-in-config, a job-level refusal the record carries).
 # Exit: 0 done, 2 usage (incl. a --sha that is not 40 lowercase hex, before any git call), 3 refused (<out>/refused),
 # 4 source failed (<out>/source-failed = fetch-failed), 5 gate failed.
-# Output files: trace, source-check, gate (ran|skipped|none), refused, tree-changed (true|false), runs/<i>/exit.
+# Output files: trace, source-head, source-dirty, source-status, gate (ran|skipped|none), refused, tree-changed (true|false), runs/<i>/exit.
 set -u
 for v in $(compgen -e | grep '^GIT_'); do unset "$v"; done
 phase= ws= out= sha= mirror= bundle= margs= gate=1 runs=1
@@ -49,7 +49,9 @@ if [ "$phase" = prepare ]; then
 
   step verify
   head=$(git -C "$ws" rev-parse HEAD); porcelain=$(git -C "$ws" status --porcelain)
-  { echo "HEAD $head"; [ -z "$porcelain" ] || echo "$porcelain"; } > "$out/source-check"
+  echo "$head" > "$out/source-head"
+  printf '%s\n' "$porcelain" > "$out/source-status"
+  printf '%s\n' "$(printf '%s' "$porcelain" | grep -c .)" > "$out/source-dirty"
 
   step config-check
   if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/maven.config"; then

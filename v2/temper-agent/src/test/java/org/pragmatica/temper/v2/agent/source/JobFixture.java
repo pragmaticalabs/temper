@@ -83,7 +83,7 @@ final class JobFixture {
             return prepared;
         }
 
-        var verdict = SourceCheckReader.read(sha, file("source-check")).unwrap();
+        var verdict = SourceCheckReader.read(sha, file("source-head"), file("source-dirty")).unwrap();
 
         return verdict == SourceOutcome.OK
                ? phase("run", sha, env, extra).seen(verdict)
