@@ -168,8 +168,12 @@ final class DriftFixture implements AutoCloseable {
         tool("passwd", "cat '%s'/passwd.\"$2\"".formatted(a));
         tool("loginctl", "cat '%s'/sessions".formatted(a));
         tool("systemctl",
-             // `--type=service` lists services only, as the real one does: a script that asks for it never sees a .socket
-             "case \"$1\" in list-units) case \"$*\" in *--type=service*) grep '[.]service ' '%1$s'/units;; *) cat '%1$s'/units;; esac;; show) cat '%1$s'/show;; esac".formatted(a));
+             // `--type=service` lists services only, as the real one does: a script that asks for it never sees a .socket. `show`
+             // answers, as the real one does, only for the units it is asked about: a block of the answer file that carries an `Id=`
+             // line is printed only when that unit is among the arguments; a block without one is always printed.
+             ("case \"$1\" in list-units) case \"$*\" in *--type=service*) grep '[.]service ' '%1$s'/units;; *) cat '%1$s'/units;; esac;; "
+             + "show) shift; names=\" \"; for a in \"$@\"; do names=\"$names$a \"; done; "
+             + "awk -v names=\"$names\" 'BEGIN { RS = \"\"; ORS = \"\\n\\n\" } { id = \"\"; if (match($0, /(^|\\n)Id=[^\\n]*/)) { id = substr($0, RSTART, RLENGTH); sub(/^\\n?Id=/, \"\", id) } if (id == \"\" || index(names, \" \" id \" \")) print }' '%1$s'/show;; esac").formatted(a));
         tool("atq", "cat '%s'/atq".formatted(a));
         tool("setpriv",
              "echo \"$1 $2 $3 $4\" >> '%s'/setpriv.log\nwhile [ \"${1#--}\" != \"$1\" ]; do case \"$1\" in --reuid=*) export FAKE_UID=\"${1#--reuid=}\";; esac; shift; done\nexec \"$@\"".formatted(a));

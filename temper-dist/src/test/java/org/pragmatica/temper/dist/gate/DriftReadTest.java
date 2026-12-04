@@ -875,7 +875,7 @@ class DriftReadTest {
         box.answer("units",
                    "ssh.service loaded active running OpenBSD Secure Shell server\nssh.%s loaded active waiting other\n".formatted(type));
         box.answer("show",
-                   "ExecStart={ path=/usr/bin/docker ; argv[]=/usr/bin/docker ; }\nFragmentPath=/etc/systemd/system/ssh.service\nDropInPaths=\n\nFragmentPath=/%s\nDropInPaths=\n\n".formatted(unit));
+                   "Id=ssh.service\nExecStart={ path=/usr/bin/docker ; argv[]=/usr/bin/docker ; }\nFragmentPath=/etc/systemd/system/ssh.service\nDropInPaths=\n\nId=ssh.%s\nFragmentPath=/%s\nDropInPaths=\n\n".formatted(type, unit));
         box.mutate(() -> box.put(unit, "x"));
         box.subject(DriftFixture.TEMPER);
         box.chmod("666", unit);
