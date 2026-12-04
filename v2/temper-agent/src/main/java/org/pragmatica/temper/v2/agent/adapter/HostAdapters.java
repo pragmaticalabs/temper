@@ -99,7 +99,7 @@ public sealed interface HostAdapters {
         return thrown -> failure(thrown, path);
     }
 
-    private static HostError failure(Throwable thrown, String path) {
+    static HostError failure(Throwable thrown, String path) {
         return thrown instanceof NoSuchFileException
                ? Absent.absent(path)
                : Unreadable.unreadable(path,

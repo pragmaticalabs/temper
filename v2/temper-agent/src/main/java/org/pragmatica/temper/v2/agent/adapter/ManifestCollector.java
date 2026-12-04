@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -30,7 +29,6 @@ import org.pragmatica.temper.v2.agent.manifest.PomModule;
 import org.pragmatica.temper.v2.agent.manifest.read.ClassInfos;
 import org.pragmatica.temper.v2.agent.manifest.read.EffectivePom;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
-import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
 import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 
@@ -123,20 +121,14 @@ public record ManifestCollector(CommandRunner runner) {
     /// can fail, never probed: a probe answers `false` for a path it cannot see, and that is not "absent".
     private static Result<Boolean> directory(Path path) {
         return HostAdapters.attributes(path,
-                                       thrown -> attributeFailure(path, thrown),
+                                       thrown -> HostAdapters.failure(thrown,
+                                                                      path.toString()),
                                        LinkOption.NOFOLLOW_LINKS)
                            .map(BasicFileAttributes::isDirectory)
                            .fold(cause -> cause instanceof Absent
                                           ? success(false)
                                           : cause.<Boolean> result(),
                                  Result::success);
-    }
-
-    private static HostError attributeFailure(Path path, Throwable thrown) {
-        return thrown instanceof NoSuchFileException
-               ? Absent.absent(path.toString())
-               : Unreadable.unreadable(path.toString(),
-                                       Causes.fromThrowable(thrown).message());
     }
 
     /// The classes under `real`, named by their path relative to it.
