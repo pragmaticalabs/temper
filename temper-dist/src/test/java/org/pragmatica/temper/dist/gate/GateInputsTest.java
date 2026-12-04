@@ -3,6 +3,7 @@ package org.pragmatica.temper.dist.gate;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Arrays;
 import java.util.Comparator;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -91,7 +92,7 @@ class GateInputsTest {
 
     @ParameterizedTest
     @CsvSource({"nine-fields", "seven-fields", "uppercase-md5", "double-space", "short-sha", "uppercase-sha", "tab-separator", "two-word-act",
-                "leading-space", "trailing-space", "bad-utc"})
+                "leading-space", "trailing-space", "bad-utc", "utc-no-zone", "utc-offset", "utc-word"})
     void aLedgerLastLineThatIsNotExactlyTheEightFieldForm_is83(String defect) throws Exception {
         var file = dir.resolve("etc/temper/ledger");
         var good = Files.readString(file).stripTrailing();
@@ -107,6 +108,9 @@ class GateInputsTest {
             case "two-word-act" -> good.replace(f[1], "seed host");
             case "leading-space" -> " " + good;
             case "trailing-space" -> good + " ";
+            case "utc-no-zone" -> good.replace(f[0], "2026-12-04T00:00:00");
+            case "utc-offset" -> good.replace(f[0], "2026-12-04T00:00:00+01:00");
+            case "utc-word" -> good.replace(f[0], "yesterday");
             default -> good.replace(f[0], "2026-12-04 00:00:00");
         };
         Files.writeString(file, line + "\n");
@@ -116,6 +120,24 @@ class GateInputsTest {
 
         assertThat(result.rc()).isEqualTo(83);
         assertThat(result.err()).contains("ledger has no well-formed last line");
+    }
+
+    /// One mutation per gap: a ledger field separator that is anything but one space (a longer run, or a tab) is 83, in each of
+    /// the seven gaps (the md5 gaps, the rev gap and the sha gap are separate positions of the one pattern).
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3, 4, 5, 6})
+    void aLedgerGapThatIsNotOneSpace_is83_inEachGap(int gap) throws Exception {
+        var file = dir.resolve("etc/temper/ledger");
+        var f = Files.readString(file).stripTrailing().split(" ");
+
+        for (var separator : new String[]{"  ", "\t", "\u00a0"}) {
+            var line = String.join(" ", Arrays.copyOfRange(f, 0, gap + 1)) + separator
+                       + String.join(" ", Arrays.copyOfRange(f, gap + 1, f.length));
+            Files.writeString(file, line + "\n");
+            var result = host.run("--check", "reboot");
+
+            assertThat(result.rc()).as("gap %d, separator %s".formatted(gap, separator.codePoints().boxed().toList())).isEqualTo(83);
+        }
     }
 
     @Test

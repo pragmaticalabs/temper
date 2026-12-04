@@ -90,6 +90,19 @@ class GateActTest {
             id: t-prose
             kind: read
             act: gate /usr/bin/systemctl stop kiln.service | target: the id recorded as `kiln-pg` in Standing(bigboy)
+
+            id: t-user
+            kind: read
+            act: gate /usr/bin/systemctl --user restart temperd.service | target: the unit's `FragmentPath` = `/etc/systemd/system/temperd.service`
+            act: gate /usr/bin/systemctl --machine=m restart temperd.service | target: the same
+
+            id: h-builtin
+            kind: read
+            act: gate @drop-ins apply | target: the host
+
+            id: h-dash
+            kind: read
+            act: gate /usr/bin/systemctl stop {unit:a.service|--now} | target: the host
             """;
 
     @TempDir
@@ -468,6 +481,26 @@ class GateActTest {
     @Test
     void aTargetNoReaderCanEvaluate_is85() throws Exception {
         refused(asTemper("t-prose", "/usr/bin/systemctl", "stop", "kiln.service"), 85);
+    }
+
+    @Test
+    void aFragmentPathTargetOnAUserOrMachineArgv_is85_evenWhenTheSystemUnitIsAtThatPath() throws Exception {
+        refused(asTemper("t-user", "/usr/bin/systemctl", "--user", "restart", "temperd.service"), 85);
+        refused(asTemper("t-user", "/usr/bin/systemctl", "--machine=m", "restart", "temperd.service"), 85);
+    }
+
+    // ---- step 4 and 7: holes never match a dash token, a builtin is not built ------------------------------------------
+
+    @Test
+    void aHoleNeverMatchesATokenStartingWithADash_even_whenTheRowsOwnChoicesListOne() throws Exception {
+        assertThat(asTemper("h-dash", "/usr/bin/systemctl", "stop", "a.service").rc()).as("a choice without a dash").isZero();
+        Files.delete(log());
+        refused(asTemper("h-dash", "/usr/bin/systemctl", "stop", "--now"), 81);
+    }
+
+    @Test
+    void aBuiltinActIsRefusedUsage_andNothingIsExecd() throws Exception {
+        refused(asTemper("h-builtin", "@drop-ins", "apply"), 64);
     }
 
     // ---- step 4: the {bytes} bound -------------------------------------------------------------------------------------
