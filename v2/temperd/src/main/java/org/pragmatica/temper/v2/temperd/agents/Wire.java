@@ -1,4 +1,4 @@
-package org.pragmatica.temper.v2.temperd;
+package org.pragmatica.temper.v2.temperd.agents;
 
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Option;
