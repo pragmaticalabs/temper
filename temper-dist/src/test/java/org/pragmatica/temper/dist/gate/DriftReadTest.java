@@ -1256,10 +1256,17 @@ class DriftReadTest {
             box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")).replace("temper:x:2001:2001", "temper:x:2001:2005"));
             box.put("etc/group", Files.readString(box.root.resolve("etc/group")) + "tprim:x:2005:\n");
         });
+        // moving temper's primary gid is itself a D1 change against the baseline: only the AETHER finding is asked for here
         box.answer("idn.aether", "2002 2005\n");
-        aetherRed(box.compare(), "holds group tprim (gid 2005)");
+        var primary = box.compare();
+
+        assertThat(verdict(primary, "AETHER")).as(primary.out()).isEqualTo("red");
+        assertThat(primary.out()).contains("  red: aether: holds group tprim (gid 2005)");
         box.answer("idn.aether", "2002 2001\n");
-        aetherRed(box.compare(), "holds group temper (gid 2001)");
+        var named = box.compare();
+
+        assertThat(verdict(named, "AETHER")).as(named.out()).isEqualTo("red");
+        assertThat(named.out()).contains("  red: aether: holds group temper (gid 2001)");
     }
 
     @Test

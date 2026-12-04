@@ -813,7 +813,8 @@ def read_aether(ctx):
     if account is None:
         return o
     if len(account) != 7 or not (account[2].isdigit() and account[3].isdigit()):
-        raise Unread("passwd line of aether is malformed")
+        o.unread.append("aether: passwd line of aether is malformed")
+        return o
     for check in (aether_login, aether_groups, aether_sudo, aether_units):
         try:
             check(o, ctx["subject"], account)
