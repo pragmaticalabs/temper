@@ -26,6 +26,9 @@ final class DriftFixture implements AutoCloseable {
     final Path root;
     final Path bin;
     final Path ans;
+    /// Where each user manager's cgroup lives, `%1$d` the uid: S0 C2(a), under `temper.slice`. A test moves it with [#managersAt].
+    static final String C2A_MANAGER = "sys/fs/cgroup/temper.slice/user@%1$d.service";
+    private String managerAt = C2A_MANAGER;
     private int subject = TPC;
     private boolean homeSearchable;
 
@@ -68,6 +71,7 @@ final class DriftFixture implements AutoCloseable {
                              "usr/local/lib/temper-gate/v1-closed")) {
             put(f, "#!/bin/sh\n");
         }
+        put("usr/local/lib/temper-gate/user-manager-cgroup", Files.readString(GateScripts.LIB.resolve("user-manager-cgroup")));
 
         put("etc/temper/host-gates.rows", "rows\n");
         put("etc/temper/standing", "standing\n");
@@ -85,7 +89,8 @@ final class DriftFixture implements AutoCloseable {
         put("run/temper/.keep", "");
         put("sys/fs/cgroup/.keep", "");
         for (var uid : List.of(TEMPER, TPC)) {
-            put("sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/x".formatted(uid, uid), "");
+            put(manager(uid) + "/x", "");
+            put(manager(uid) + "/app.slice/a.service/y", "");
             socket("run/user/%d/bus".formatted(uid));
             process(100 + (uid == TPC
                            ? 100
@@ -162,7 +167,9 @@ final class DriftFixture implements AutoCloseable {
         tool("pkcheck", "f='%s'/pk.\"$2\"; if [ -f \"$f\" ]; then exit \"$(cat \"$f\")\"; fi; exit 1".formatted(a));
         tool("passwd", "cat '%s'/passwd.\"$2\"".formatted(a));
         tool("loginctl", "cat '%s'/sessions".formatted(a));
-        tool("systemctl", "case \"$1\" in list-units) cat '%1$s'/units;; show) cat '%1$s'/show;; esac".formatted(a));
+        tool("systemctl",
+             // `--type=service` lists services only, as the real one does: a script that asks for it never sees a .socket
+             "case \"$1\" in list-units) case \"$*\" in *--type=service*) grep '[.]service ' '%1$s'/units;; *) cat '%1$s'/units;; esac;; show) cat '%1$s'/show;; esac".formatted(a));
         tool("atq", "cat '%s'/atq".formatted(a));
         tool("setpriv",
              "echo \"$1 $2 $3 $4\" >> '%s'/setpriv.log\nwhile [ \"${1#--}\" != \"$1\" ]; do case \"$1\" in --reuid=*) export FAKE_UID=\"${1#--reuid=}\";; esac; shift; done\nexec \"$@\"".formatted(a));
@@ -295,16 +302,11 @@ final class DriftFixture implements AutoCloseable {
         walk(root, true);
         for (var uid : List.of(TEMPER, TPC)) {
             var own = uid == subject;
-            var cg = root.resolve("sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service".formatted(uid, uid));
+            var cg = root.resolve(manager(uid));
 
-            setMode(cg,
-                    own
-                    ? "rwxr-xr-x"
-                    : "r-xr-xr-x");
-            setMode(cg.resolve("x"),
-                    own
-                    ? "rw-r--r--"
-                    : "r--r--r--");
+            if (own) {
+                grantTheSubtree(cg);
+            }
             setMode(root.resolve("run/user/%d/bus".formatted(uid)),
                     own
                     ? "rwxr-xr-x"
@@ -316,6 +318,45 @@ final class DriftFixture implements AutoCloseable {
                 homeSearchable
                 ? "rwxr-xr-x"
                 : "---------");
+    }
+
+    /// The uid's own manager is delegated to it: every directory and file of the subtree is writable by the (test) user.
+    private void grantTheSubtree(Path path) throws IOException {
+        if (Files.isDirectory(path)) {
+            setMode(path, "rwxr-xr-x");
+            try (Stream<Path> children = Files.list(path)) {
+                for (var child : children.toList()) {
+                    grantTheSubtree(child);
+                }
+            }
+        } else {
+            setMode(path, "rw-r--r--");
+        }
+    }
+
+    String manager(int uid) {
+        return managerAt.formatted(uid);
+    }
+
+    /// Both users' managers move to `template` (`%1$d` the uid), the old location gone: the A1 inputs (the old user.slice path).
+    void managersAt(String template) throws Exception {
+        mutate(() -> {
+            for (var uid : List.of(TEMPER, TPC)) {
+                deleteTree(root.resolve(manager(uid)));
+            }
+            managerAt = template;
+            for (var uid : List.of(TEMPER, TPC)) {
+                put(manager(uid) + "/x", "");
+            }
+        });
+    }
+
+    private static void deleteTree(Path path) throws IOException {
+        try (Stream<Path> all = Files.walk(path)) {
+            for (var p : all.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(p);
+            }
+        }
     }
 
     private void unlock() throws Exception {

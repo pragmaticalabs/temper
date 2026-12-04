@@ -1,8 +1,10 @@
 package org.pragmatica.temper.dist.gate;
 
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -320,11 +322,11 @@ class DriftReadTest {
 
     @Test
     void d4_aWritableCgroupOutsideTheUidsOwnManager_isRed() throws Exception {
-        box.chmod("777", "sys/fs/cgroup/user.slice");
+        box.chmod("777", "sys/fs/cgroup/temper.slice");
         var out = box.compare();
 
         assertOnly(out, 82, "D4");
-        assertThat(out.out()).contains("cgroup /sys/fs/cgroup/user.slice");
+        assertThat(out.out()).contains("cgroup /sys/fs/cgroup/temper.slice");
     }
 
     @Test
@@ -637,6 +639,17 @@ class DriftReadTest {
             11 1 7:3 / /mnt/x rw - ext4 /dev/sdb1 rw
             """;
 
+    private static final String MOUNTS_WITHOUT_LOGINS = """
+            1 0 8:1 / / rw - ext4 /dev/sda1 rw
+            2 1 0:5 / /proc rw - proc proc rw
+            3 1 0:6 / /sys rw - sysfs sysfs rw
+            4 3 0:7 / /sys/fs/cgroup rw - cgroup2 cgroup2 rw
+            5 1 0:8 / /run rw - tmpfs tmpfs rw
+            7 1 8:2 / /usr/local rw - ext4 /dev/sda2 rw
+            8 1 7:1 / /snap/core20/2922 ro - squashfs /dev/loop1 ro
+            9 1 0:10 / /var/lib/docker/overlay2/x/merged rw - overlay overlay rw
+            """;
+
     private void addMount(String line) throws Exception {
         var current = Files.readString(box.root.resolve("proc/self/mountinfo"));
 
@@ -739,7 +752,7 @@ class DriftReadTest {
     }
 
     private static long count(String text, String needle) {
-        return text.split(java.util.regex.Pattern.quote(needle), -1).length - 1;
+        return text.split(Pattern.quote(needle), -1).length - 1;
     }
 
     private static String verdict(GateScripts.Out out, String cls) {
@@ -762,6 +775,205 @@ class DriftReadTest {
                                  ? "red"
                                  : "green");
         }
+    }
+
+    // ---- G4 fix round 1, A1: D4 accepts exactly the manager location the one data file holds (S0 C2(a): temper.slice) ----------------
+    @Test
+    void d4_aManagerAtTheOldUserSlicePath_isRed() throws Exception {
+        box.managersAt("sys/fs/cgroup/user.slice/user-%1$d.slice/user@%1$d.service");
+        var out = box.compare();
+
+        assertOnly(out, 82, "D4");
+        assertThat(out.out()).contains("cgroup /sys/fs/cgroup/user.slice/user-2001.slice/user@2001.service");
+    }
+
+    @Test
+    void d4_theC2aManagerWithAWritableBaselineEqualSubtree_isGreen() throws Exception {
+        assertThat(Files.exists(box.root.resolve("sys/fs/cgroup/temper.slice/user@2001.service/app.slice/a.service/y"))).isTrue();
+        assertOnly(box.compare(), 0);
+    }
+
+    @Test
+    void d4_theLocationIsTheDataFilesNotTheScripts_anotherLocationInTheFileMovesTheAcceptedSubtree() throws Exception {
+        box.mutate(() -> box.put("usr/local/lib/temper-gate/user-manager-cgroup", "/sys/fs/cgroup/other.slice/user@{uid}.service\n"));
+        var out = box.compare();
+
+        assertOnly(out, 82, "D4");
+        assertThat(out.out()).contains("cgroup /sys/fs/cgroup/temper.slice/user@2001.service");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\n", "/sys/fs/cgroup/temper.slice/user@2001.service\n", "/etc/{uid}\n", "relative/{uid}\n",
+                            "/sys/fs/cgroup/{uid}/{uid}\n"})
+    void d4_aDataFileThatIsNotALocationOfTheShape_isRefused83(String content) throws Exception {
+        box.mutate(() -> box.put("usr/local/lib/temper-gate/user-manager-cgroup", content));
+        var out = box.compare();
+
+        assertThat(out.rc()).as(out.out() + out.err()).isEqualTo(83);
+        assertThat(out.out()).isEmpty();
+    }
+
+    @Test
+    void d4_aMissingDataFile_isRefused83() throws Exception {
+        box.mutate(() -> Files.delete(box.root.resolve("usr/local/lib/temper-gate/user-manager-cgroup")));
+        var out = box.compare();
+
+        assertThat(out.rc()).as(out.out() + out.err()).isEqualTo(83);
+        assertThat(out.out()).isEmpty();
+    }
+
+    // ---- G4 fix round 1, A4: D2 reads every section of `sudo -l`, Defaults included -------------------------------------------------
+    private static String sudoAnswer(String defaults, String runas, String extra) {
+        return "Matching Defaults entries for temper on h:\n    %s\n\n".formatted(defaults)
+               + (runas.isEmpty()
+                  ? ""
+                  : "Runas and Command-specific defaults for temper:\n    %s\n\n".formatted(runas))
+               + extra
+               + "User temper may run the following commands on h:\n    (root) NOPASSWD: /usr/local/sbin/temper-gate\n";
+    }
+
+    @Test
+    void d2_theBaselinedDefaultsAndTheGateLine_areGreen() throws Exception {
+        box.answer("sudoU.temper", sudoAnswer("env_reset", "", ""));
+        assertOnly(box.compare(), 0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"!env_reset", "env_reset, env_keep+=PYTHONPATH", "env_reset, setenv"})
+    void d2_aDefaultsEntryTheBaselineDoesNotHold_isRed(String defaults) throws Exception {
+        box.answer("sudoU.temper", sudoAnswer(defaults, "", ""));
+        var out = box.compare();
+
+        assertOnly(out, 82, "D2");
+        assertThat(out.out()).contains("new: " + defaults);
+    }
+
+    @Test
+    void d2_aCommandSpecificDefaultsLine_isRed() throws Exception {
+        box.answer("sudoU.temper", sudoAnswer("env_reset", "Defaults!/usr/local/sbin/temper-gate !env_reset, setenv", ""));
+        var out = box.compare();
+
+        assertOnly(out, 82, "D2");
+        assertThat(out.out()).contains("new: Defaults!/usr/local/sbin/temper-gate !env_reset, setenv");
+    }
+
+    @Test
+    void d2_aSectionTheScriptDoesNotKnow_isRed_neverSkipped() throws Exception {
+        box.answer("sudoU.temper", sudoAnswer("env_reset", "", "Some new section of sudo for temper:\n\n"));
+        var out = box.compare();
+
+        assertOnly(out, 82, "D2");
+        assertThat(out.out()).contains("new: Some new section of sudo for temper:");
+    }
+
+    // ---- G4 fix round 1, A5: D9 reads every system unit type, not services only -------------------------------------------------
+    @ParameterizedTest
+    @ValueSource(strings = {"socket", "timer", "path"})
+    void d9_aUidWritableUnitOfAnotherType_isRed(String type) throws Exception {
+        var unit = "etc/systemd/system/ssh." + type;
+
+        box.answer("units",
+                   "ssh.service loaded active running OpenBSD Secure Shell server\nssh.%s loaded active waiting other\n".formatted(type));
+        box.answer("show",
+                   "ExecStart={ path=/usr/bin/docker ; argv[]=/usr/bin/docker ; }\nFragmentPath=/etc/systemd/system/ssh.service\nDropInPaths=\n\nFragmentPath=/%s\nDropInPaths=\n\n".formatted(unit));
+        box.mutate(() -> box.put(unit, "x"));
+        box.subject(DriftFixture.TEMPER);
+        box.chmod("666", unit);
+        var out = box.compare();
+
+        assertOnly(out, 82, "D9");
+        assertThat(out.out()).contains("/" + unit);
+    }
+
+    // ---- G4 fix round 1, A11: the /run/user exemptions are baseline patterns with a reason; D3 normalises snap revisions ----------------
+    @ParameterizedTest
+    @ValueSource(strings = {"mount /run/user/<U> tmpfs", "mount /run/user/<U>/doc fuse.portal"})
+    void mounts_theBaselineCarriesTheRunUserLoginMountsAsPatterns_eachWithItsReason(String key) throws Exception {
+        assertThat(box.baseline()).containsPattern("\"key\": \"%s\",\\s*\"reason\": \"[^\"]*R11-9[^\"]*\"".formatted(Pattern.quote(key)));
+    }
+
+    @Test
+    void mounts_aLoginsRunUserMounts_atAnyUid_areGreen_withOrWithoutTheLoginPresent() throws Exception {
+        box.mutate(() -> box.put("run/user/1234/doc/.keep", ""));
+        addMount("10 1 0:11 / /run/user/1234 rw - tmpfs tmpfs rw");
+        addMount("11 1 0:12 / /run/user/1234/doc rw - fuse.portal portal rw");
+        assertOnly(box.compare(), 0);
+        box.mutate(() -> box.mounts(MOUNTS_WITHOUT_LOGINS));
+        assertOnly(box.compare(), 0);
+    }
+
+    @Test
+    void mounts_aRunUserMountOfAnotherFstype_isRed() throws Exception {
+        box.mutate(() -> box.put("run/user/1234/.keep", ""));
+        addMount("10 1 7:2 / /run/user/1234 rw - ext4 /dev/sdb1 rw");
+        var out = box.compare();
+
+        assertOnly(out, 82, "MOUNTS");
+        assertThat(out.out()).contains("new: mount /run/user/<U> ext4");
+    }
+
+    @Test
+    void mounts_withoutTheBaselinesPatterns_aLoginMountIsRed_theExemptionIsNotInTheCode() throws Exception {
+        var stripped = box.baseline().replaceAll(",\\s*\\{\\s*\"key\": \"mount /run/user/<U>[^\"]*\",\\s*\"reason\": \"[^\"]*\"\\s*\\}", "");
+
+        assertThat(stripped).isNotEqualTo(box.baseline());
+        box.mutate(() -> box.put("etc/temper/drift-baseline.json", stripped));
+        var out = box.compare();
+
+        assertOnly(out, 82, "MOUNTS");
+        assertThat(out.out()).contains("new: mount /run/user/<U> tmpfs");
+    }
+
+    @Test
+    void d3_aSocketInASnapRevision_isTheSameKeyAtTheNextRevision() throws Exception {
+        box.mutate(() -> box.socket("snap/core20/2922/run/s"));
+        box.takeBaseline();
+        newSnapRevision("core20", "3015", "");
+        box.mutate(() -> box.socket("snap/core20/3015/run/s"));
+        assertOnly(box.compare(), 0);
+    }
+
+    @Test
+    void d3_aSocketInASnapRevision_isRedWhenTheBaselineHoldsNoSuchSocket() throws Exception {
+        newSnapRevision("core20", "3015", "");
+        box.mutate(() -> box.socket("snap/core20/3015/run/s"));
+        var out = box.compare();
+
+        assertOnly(out, 82, "D3");
+        assertThat(out.out()).contains("new: socket snap:core20:run/s");
+    }
+
+    // ---- G4 fix round 1, item 15: the failed-tool and parse branches the report lists --------------------------------------------------
+    @ParameterizedTest
+    @ValueSource(strings = {"not a mountinfo line", "1 0 8:1 / - ext4 /dev/sda1 rw", "1 0 8:1 / / rw - "})
+    void aMalformedMountinfoLine_isRefused83_naming_it(String line) throws Exception {
+        box.mutate(() -> box.mounts(MOUNTS_WITHOUT_LOGINS + line + "\n"));
+        var out = box.compare();
+
+        assertRefused(out, "malformed mountinfo line");
+    }
+
+    @Test
+    void aSymlinkLoopInAGatePath_leavesD9Unread_neverGreen() throws Exception {
+        box.mutate(() -> {
+            var dir = box.root.resolve("usr/local/lib/temper-gate");
+
+            Files.delete(dir.resolve("v1-closed"));
+            Files.createSymbolicLink(dir.resolve("v1-closed"), Path.of("/usr/local/lib/temper-gate/loop"));
+            Files.createSymbolicLink(dir.resolve("loop"), Path.of("/usr/local/lib/temper-gate/v1-closed"));
+        });
+        var out = box.compare();
+
+        assertThat(out.rc()).as("rc of\n%s%s", out.out(), out.err()).isEqualTo(83);
+        assertThat(verdict(out, "D9")).as(out.out()).isEqualTo("unread");
+        assertThat(out.out()).contains("unread-classes: D9").contains("symlink loop");
+    }
+
+    @Test
+    void aSubjectWithNoPasswdLine_isRefused83_onCompareAndOnTake() throws Exception {
+        assertRefused(box.run("take", "nosuchuser", DriftFixture.REV), "no such user: nosuchuser");
+        box.mutate(() -> box.put("etc/passwd", "root:x:0:0::/root:/bin/sh\ntpc:x:2999:2999::/home/tpc:/bin/sh\n"));
+        assertRefused(box.compare(), "no such user: temper");
     }
 
     private static void assertRefused(GateScripts.Out out, String why) {
