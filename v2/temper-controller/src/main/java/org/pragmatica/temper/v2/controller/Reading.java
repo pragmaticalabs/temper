@@ -40,20 +40,16 @@ public sealed interface Reading {
     /// `record` is the row's stored record, when the `records` table holds one.
     static Result<Served> served(Ticket ticket, Option<TicketRecord> record, Fleet fleet, ReadClock clock) {
         return switch (ticket.state()) {
-            case Ingested _ -> record.toResult(RecordMissing.recordMissing(ticket.id()))
-                                     .flatMap(Reading::ofRecord);
+            case Ingested _ -> record.toResult(RecordMissing.recordMissing(ticket.id())).flatMap(Reading::ofRecord);
             case Sealed sealed -> Result.success(ofVerdict(ticket, sealed.verdict()));
-            case Running _ -> Result.success(HostSilence.ticketSilence(ticket, fleet, clock)
-                                                        .map(cause -> ofVerdict(ticket,
-                                                                                Verdict.Running.running(cause.text())))
-                                                        .or(Served::unfinished));
+            case Running _ -> Result.success(HostSilence.ticketSilence(ticket, fleet, clock).map(cause -> ofVerdict(ticket,
+                                                                                                                    Verdict.Running.running(cause.text()))).or(Served::unfinished));
             case Waiting _, Offered _ -> Result.success(Served.unfinished());
         };
     }
 
     private static Result<Served> ofRecord(TicketRecord record) {
-        return VerdictRules.verdict(record)
-                           .map(verdict -> Served.served(verdict, CauseTable.cause(record, verdict)));
+        return VerdictRules.verdict(record).map(verdict -> Served.served(verdict, CauseTable.cause(record, verdict)));
     }
 
     private static Served ofVerdict(Ticket ticket, Verdict verdict) {
@@ -64,8 +60,7 @@ public sealed interface Reading {
         return TicketRecord.refused(ticket.id(),
                                     SpecError.Refused.refused(RefusalReason.NO_PHASE_OR_GOAL),
                                     "",
-                                    ticket.submission()
-                                          .submittedAt());
+                                    ticket.submission().submittedAt());
     }
 
     record unused() implements Reading {}
