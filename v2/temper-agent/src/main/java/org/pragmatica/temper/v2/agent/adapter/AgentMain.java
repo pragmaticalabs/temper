@@ -15,6 +15,7 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.entry.Unwired;
+import org.pragmatica.temper.v2.agent.guard.Alarm;
 
 import static org.pragmatica.lang.Unit.unit;
 
@@ -66,7 +67,13 @@ public sealed interface AgentMain {
                               AgentMain::sleep,
                               () -> ThreadLocalRandom.current().nextDouble(),
                               System.err::println,
+                              alarm -> System.err.println(alarmLine(alarm)),
                               () -> true);
+    }
+
+    /// The journal line of a raised local alarm: the unit's stderr is the journal, so this is how an operator finds it.
+    static String alarmLine(Alarm alarm) {
+        return "temper-agent alarm raised: " + alarm.text();
     }
 
     private static Result<Unit> sleep(Duration duration) {

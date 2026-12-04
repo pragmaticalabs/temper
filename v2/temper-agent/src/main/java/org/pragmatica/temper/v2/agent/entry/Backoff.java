@@ -14,6 +14,11 @@ public sealed interface Backoff {
         return Duration.ofMillis(PERIOD_MILLIS);
     }
 
+    /// The wait for a failure no retry mends (a rejected key): the ceiling at once, with no jitter above it.
+    static Duration atCeiling() {
+        return Duration.ofMillis(CEILING_MILLIS);
+    }
+
     /// `jitter` is a draw in `[0, 1)`; `failures` is the number of failed polls in a row, at least 1.
     static Duration afterFailures(int failures, double jitter) {
         return Duration.ofMillis(Math.min(CEILING_MILLIS, Math.round(doubled(failures) * (1 + jitter / 2))));

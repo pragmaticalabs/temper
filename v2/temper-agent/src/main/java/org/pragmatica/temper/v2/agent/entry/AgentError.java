@@ -24,6 +24,23 @@ public sealed interface AgentError extends Cause {
         }
     }
 
+    /// A `401`: the controller does not accept the agent's key. Retrying cannot mend it, so it is its own cause, which the runner
+    /// alarms on and backs off at the ceiling for; the text names the status, never the key.
+    record KeyRejected(int status, String message) implements AgentError {
+        public KeyRejected(int status, String message) {
+            this.status = status;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<KeyRejected, Integer> FACTORY = Causes.forOneValue("The controller rejected the agent key (%s)",
+                                                                            KeyRejected::new);
+
+        public static KeyRejected keyRejected(int status) {
+            return FACTORY.apply(status);
+        }
+    }
+
     record NoAnswer(String reason, String message) implements AgentError {
         public NoAnswer(String reason, String message) {
             this.reason = reason;

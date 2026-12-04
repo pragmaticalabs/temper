@@ -28,8 +28,9 @@ import static org.pragmatica.lang.Result.success;
 
 
 /// `POST /agent/v1/poll` (design 5.1) over `java.net.http`: the poll body as JSON, the key in `X-API-Key` (MARKED GUESS: the
-/// header's name; the design says only "one Terra API key per agent"), `200` is the answer, `410` is the retired epoch, anything
-/// else, and any failure to talk, is a failure of this poll. No failure text carries the key, a header or a response body.
+/// header's name; the design says only "one Terra API key per agent"), `200` is the answer, `410` is the retired epoch, `401` is
+/// the rejected key (its own failure, which the runner alarms on), anything else, and any failure to talk, is a failure of this poll.
+/// No failure text carries the key, a header or a response body.
 /// The fault point `POLL_ANSWERED` sits between the controller's reply (its transaction, the compare-and-set of IB1 step 2,
 /// is done) and the reading of that reply.
 public sealed interface HttpPollTransport {
@@ -77,6 +78,7 @@ public sealed interface HttpPollTransport {
         return switch (response.statusCode()) {
             case 200 -> mapper.readString(response.body(), AnswerBody.class).map(PollReply::answered).mapError(cause -> AgentError.BadAnswer.badAnswer(cause.message()));
             case 410 -> success(PollReply.retired());
+            case 401 -> AgentError.KeyRejected.keyRejected(response.statusCode()).result();
             default -> AgentError.Refused.refused(response.statusCode()).result();
         };
     }
