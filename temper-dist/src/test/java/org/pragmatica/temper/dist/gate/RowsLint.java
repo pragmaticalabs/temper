@@ -93,15 +93,6 @@ final class RowsLint {
                                                    new ReadAct("/usr/bin/docker -H unix:///var/run/docker.sock events", true),
                                                    new ReadAct("/usr/local/lib/temper-gate/drift-read", false));
 
-    /// STUBS for the red-first commit: the F5 joins and the F6 derivation the fix fills.
-    static List<String> joins(String rowsText, String stepsText, String entryText) {
-        return List.of();
-    }
-
-    static String stageRowLines(String stepsText) {
-        return "";
-    }
-
     private RowsLint() {}
 
     /// A block: single-valued keys in file order, and the act lines (a row may carry several).
@@ -219,13 +210,17 @@ final class RowsLint {
     }
 
     private static void hostsOf(String id, String hosts, List<String> errs) {
-        var list = hosts == null
-                   ? List.<String> of()
-                   : Arrays.stream(hosts.split(",")).map(String::strip).filter(s -> !s.isEmpty()).toList();
+        var list = hostList(hosts);
 
         if (list.isEmpty() || !HOSTS.containsAll(list)) {
             errs.add(id + ": hosts '" + hosts + "' is not a list of " + String.join(", ", HOSTS));
         }
+    }
+
+    private static List<String> hostList(String hosts) {
+        return hosts == null
+               ? List.of()
+               : Arrays.stream(hosts.split(",")).map(String::strip).filter(s -> !s.isEmpty()).toList();
     }
 
     private static void kind(String id, Map<String, String> k, List<String> acts, List<String> errs) {
@@ -510,14 +505,24 @@ final class RowsLint {
         }
     }
 
+    /// An entry point's `hosts:` part, `<host> from <stage>`.
+    record HostFrom(String host, String stage) {
+        static HostFrom parse(String part) {
+            var at = part.indexOf(" from ");
+
+            return new HostFrom(at < 0
+                                ? part
+                                : part.substring(0, at),
+                                at < 0
+                                ? ""
+                                : part.substring(at + 6).strip());
+        }
+    }
+
     private static void fromStage(String id, String part, Map<String, String[]> first, List<String> errs) {
-        var at = part.indexOf(" from ");
-        var host = at < 0
-                   ? part
-                   : part.substring(0, at);
-        var stage = at < 0
-                    ? ""
-                    : part.substring(at + 6).strip();
+        var parsed = HostFrom.parse(part);
+        var host = parsed.host();
+        var stage = parsed.stage();
 
         if (!first.containsKey(host) || !STAGES.contains(stage)) {
             errs.add("entry " + id + ": '" + part + "' is not '<host> from <stage>'");
@@ -577,5 +582,168 @@ final class RowsLint {
         ids.stream().filter(id -> !named.contains(id)).forEach(id -> errs.add("row " + id + " is named by no stage"));
 
         return errs;
+    }
+
+    // ---- host-steps.rows, and the joins over it (gen-views.py join_errors, check) ----
+    /// One line of `host-steps.rows`: `step: <stage> | <host> | <when> | <step> | <row id | V<n>>`.
+    record Step(String stage, String host, String when, String step, String ref) {}
+
+    private static final Pattern TABLE_V = Pattern.compile("V[1-9][0-9]?");
+    private static final Pattern STEP_NUMBER = Pattern.compile("[0-9]+(\\.[0-9]+)*");
+
+    /// The parse layer of the step table: every other check below runs on the `Step` list.
+    static List<Step> steps(String text, List<String> errs) {
+        var out = new ArrayList<Step>();
+
+        for (var line : text.split("\n", -1)) {
+            if (line.startsWith("step: ")) {
+                var f = Arrays.stream(line.substring(6).split(" \\| ", -1)).map(String::strip).toArray(String[]::new);
+
+                if (f.length == 5) {
+                    out.add(new Step(f[0], f[1], f[2], f[3], f[4]));
+                } else {
+                    errs.add("host-steps.rows: " + f.length + " fields, want 5: " + line);
+                }
+            } else if (!line.isBlank() && !line.startsWith("#")) {
+                errs.add("host-steps.rows: not a step line: " + line);
+            }
+        }
+
+        return out;
+    }
+
+    /// The `stage row` lines the stages name, derived from the step table (every step whose ref is a row, not a Table V act), in
+    /// first-seen order, one line per pair (F6: derived, not kept as a second file).
+    static String stageRowLines(String stepsText) {
+        var out = new LinkedHashSet<String>();
+
+        for (var step : steps(stepsText, new ArrayList<>())) {
+            if (!TABLE_V.matcher(step.ref()).matches()) {
+                out.add(step.stage() + " " + step.ref());
+            }
+        }
+
+        return out.isEmpty()
+               ? ""
+               : String.join("\n", out) + "\n";
+    }
+
+    /// S-1, C-E1, R12-4 and C-S1 over the step table (F5): the frozen generator's `join_errors` and the step half of its `check`.
+    static List<String> joins(String rowsText, String stepsText, String entryText) {
+        var errs = new ArrayList<String>();
+        var steps = steps(stepsText, errs);
+        var byId = new LinkedHashMap<String, Block>();
+
+        blocks(rowsText, new ArrayList<>(), ROW_KEYS, DERIVED).forEach(b -> byId.putIfAbsent(b.keys().getOrDefault("id", "?"), b));
+        var entries = entries(entryText, new ArrayList<>());
+
+        for (var step : steps) {
+            step(step, byId, entries, errs);
+        }
+
+        for (var id : byId.keySet()) {
+            if (steps.stream().noneMatch(s -> s.ref().equals(id))) {
+                errs.add(id + ": no step in host-steps.rows runs the row (C-S1)");
+            }
+        }
+
+        return errs;
+    }
+
+    private static void step(Step step, Map<String, Block> byId, Entries entries, List<String> errs) {
+        var tag = "step " + step.stage() + ":" + step.host() + ":" + step.when() + ":" + step.step() + " (" + step.ref() + ")";
+
+        if (!HOSTS.contains(step.host())) {
+            errs.add(tag + ": unknown host");
+        } else if (!STAGES.contains(step.stage())) {
+            errs.add(tag + ": unknown stage");
+        } else {
+            place(step, tag, byId, entries, errs);
+        }
+    }
+
+    private static void place(Step step, String tag, Map<String, Block> byId, Entries entries, List<String> errs) {
+        var first = entries.firstActs().get(step.host());
+        var where = first == null
+                    ? "host has no first act"
+                    : side(step, first);
+
+        if (!List.of("before", "after", "at").contains(where)) {
+            errs.add(tag + ": " + where);
+        } else if (where.equals("at")) {
+            errs.add(tag + ": at " + step.host() + "'s first act itself (" + first[1] + ", " + first[2] + "): a step is before it (Table V) or after it (a row)");
+        } else if (TABLE_V.matcher(step.ref()).matches()) {
+            if (where.equals("after")) {
+                errs.add(tag + ": a Table V act after " + step.host() + "'s first act (" + first[1] + ", " + first[2] + "): a row, not a v1-era act (S-1)");
+            }
+        } else {
+            rowStep(step, tag, where, first, byId.get(step.ref()), entries, errs);
+        }
+    }
+
+    private static void rowStep(Step step, String tag, String where, String[] first, Block row, Entries entries, List<String> errs) {
+        if (row == null) {
+            errs.add(tag + ": names no row and no Table V id");
+        } else if (where.equals("before")) {
+            errs.add(tag + ": before " + step.host() + "'s first act (" + first[1] + ", " + first[2] + "): a v1-era act, not a row (S-1)");
+        } else if (!hostList(row.keys().get("hosts")).contains(step.host())) {
+            errs.add(tag + ": host " + step.host() + " is outside row " + step.ref() + "'s hosts (" + row.keys().get("hosts") + ") (R12-4)");
+        } else {
+            entryPoint(step, tag, row.acts().stream().anyMatch(a -> Act.parse(a).mode().equals("gate")), entries, errs);
+        }
+    }
+
+    private static void entryPoint(Step step, String tag, boolean needsGate, Entries entries, List<String> errs) {
+        var live = entries.entries()
+                          .stream()
+                          .filter(e -> "yes".equals(e.keys().get("steps")) && runsFrom(e, step))
+                          .toList();
+
+        if (live.isEmpty()) {
+            errs.add(tag + ": no uid-temper entry point runs steps on " + step.host() + " at " + step.stage() + " (C-E1)");
+        } else if (needsGate && live.stream().noneMatch(e -> "yes".equals(e.keys().get("gate")))) {
+            errs.add(tag + ": no entry point on " + step.host() + " at " + step.stage() + " may reach the gate (C-E1)");
+        }
+    }
+
+    /// The entry point runs from a stage at or before the step's, on the step's host.
+    private static boolean runsFrom(Block entry, Step step) {
+        return Arrays.stream(entry.keys().getOrDefault("hosts", "").split(";"))
+                     .map(part -> HostFrom.parse(part.strip()))
+                     .anyMatch(h -> h.host().equals(step.host()) && STAGES.indexOf(h.stage()) >= 0 && STAGES.indexOf(h.stage()) <= STAGES.indexOf(step.stage()));
+    }
+
+    /// `before`, `after` or `at` the host's first act, or the reason the step's place is malformed (C-S1: a step's place, not its row's).
+    private static String side(Step step, String[] first) {
+        var stage = STAGES.indexOf(step.stage());
+        var firstStage = STAGES.indexOf(first[1]);
+
+        if (stage != firstStage) {
+            return step.when().equals("-")
+                   ? stage < firstStage
+                     ? "before"
+                     : "after"
+                   : "when '" + step.when() + "' outside " + step.host() + "'s first-act stage " + first[1] + " (want -)";
+        }
+
+        if (!STEP_NUMBER.matcher(step.when()).matches() || !STEP_NUMBER.matcher(first[2]).matches()) {
+            return "when '" + step.when() + "' in " + step.host() + "'s first-act stage " + first[1] + " is not a step number";
+        }
+
+        var order = compare(step.when(), first[2]);
+
+        return order < 0
+               ? "before"
+               : order > 0
+                 ? "after"
+                 : "at";
+    }
+
+    /// Dotted numbers as the generator compares them (tuples of ints: `2.8.1` is after `2.8`).
+    private static int compare(String a, String b) {
+        var x = Arrays.stream(a.split("\\.")).mapToInt(Integer::parseInt).toArray();
+        var y = Arrays.stream(b.split("\\.")).mapToInt(Integer::parseInt).toArray();
+
+        return Arrays.compare(x, y);
     }
 }

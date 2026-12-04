@@ -88,7 +88,7 @@ class RowsJoinsTest {
 
     @Test
     void aRowNoStepRuns_isRed() {
-        assertThat(RowsLint.joins(ROWS, STEPS.replace("| C1\n", "| C1x\n"), ENTRY)).anyMatch(e -> e.contains("no step in host-steps.rows runs the row C1"));
+        assertThat(RowsLint.joins(ROWS, STEPS.replace("| C1\n", "| C1x\n"), ENTRY)).anyMatch(e -> e.startsWith("C1:") && e.contains("no step in host-steps.rows runs the row"));
     }
 
     // ---- F6: the stage-named rows come from the frozen step table ----
