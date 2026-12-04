@@ -51,10 +51,12 @@ sealed interface PrioAct {
         return transaction.update(UPSERT,
                                   parsed.act().target(),
                                   parsed.priority())
-                          .flatMap(_ -> AdminLog.record(transaction,
-                                                        parsed.act()))
-                          .map(_ -> Acted.acted(parsed.act(),
-                                                String.valueOf(parsed.priority())));
+                          .flatMap(_ -> AdminLog.now())
+                          .flatMap(at -> AdminLog.record(transaction,
+                                                         parsed.act(),
+                                                         at))
+                          .map(stamped -> Acted.acted(stamped,
+                                                      String.valueOf(parsed.priority())));
     }
 
     record unused() implements PrioAct {}
