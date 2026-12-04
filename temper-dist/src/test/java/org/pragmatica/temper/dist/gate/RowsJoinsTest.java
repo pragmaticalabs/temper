@@ -97,12 +97,12 @@ class RowsJoinsTest {
         var lines = List.of(RowsLint.stageRowLines(STEPS).split("\n"));
 
         assertThat(GateData.class.getResource("stage-rows.txt")).isNull();
-        assertThat(lines).hasSize(59);
-        assertThat(lines.stream().filter(l -> l.startsWith("S0 ")).count()).isEqualTo(15);
-        assertThat(lines.stream().filter(l -> l.startsWith("S2 ")).count()).isEqualTo(15);
-        assertThat(lines.stream().filter(l -> l.startsWith("S3A ")).count()).isEqualTo(6);
+        assertThat(lines).hasSize(46);
+        assertThat(lines.stream().filter(l -> l.startsWith("S0 ")).count()).isEqualTo(14);
+        assertThat(lines.stream().filter(l -> l.startsWith("S2 ")).count()).isEqualTo(14);
+        assertThat(lines.stream().filter(l -> l.startsWith("S3A ")).count()).isEqualTo(4);
         assertThat(lines.stream().filter(l -> l.startsWith("S6 ")).count()).isEqualTo(4);
-        assertThat(lines.stream().filter(l -> l.startsWith("S8 ")).count()).isEqualTo(19);
+        assertThat(lines.stream().filter(l -> l.startsWith("S8 ")).count()).isEqualTo(10);
         assertThat(lines).noneMatch(l -> l.matches("\\S+ V[0-9]+"));
         assertThat(RowsLint.stageRows(ROWS, RowsLint.stageRowLines(STEPS))).isEmpty();
     }

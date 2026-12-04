@@ -93,6 +93,27 @@ final class RowsLint {
                                                    new ReadAct("/usr/bin/docker -H unix:///var/run/docker.sock events", true),
                                                    new ReadAct("/usr/local/lib/temper-gate/drift-read", false));
 
+    /// BB3 (bigbang-plan.md §1, C-BB-PLAN §5.3): the ten rows dropped from the gate's data. The lint refuses each as a whole token in any
+    /// of the three rows files, comments and prose included (a row's id, a step's last field, a surviving row's text).
+    static final List<String> DROPPED_IDS = List.of("sockwatch-stop",
+                                                    "aether-terminate",
+                                                    "v1-closed-read",
+                                                    "controller-hosts-read",
+                                                    "v1-controller-restart",
+                                                    "kiln-stop",
+                                                    "temper-pg-recreate",
+                                                    "s3a-rollback",
+                                                    "temperd-stop",
+                                                    "unseed");
+
+    static List<String> droppedIds(String text) {
+        return List.of();
+    }
+
+    static List<String> hostsMapLint(String mapText, String entryText) {
+        return List.of();
+    }
+
     private RowsLint() {}
 
     /// A block: single-valued keys in file order, and the act lines (a row may carry several).

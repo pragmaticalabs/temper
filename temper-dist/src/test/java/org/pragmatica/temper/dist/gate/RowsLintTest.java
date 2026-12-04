@@ -367,7 +367,7 @@ class RowsLintTest {
         var red = RowsLint.rows(ROWS, Map.of());
 
         assertThat(red).isNotEmpty();
-        assertThat(RowsLint.EXEMPT.keySet()).containsExactlyInAnyOrder("sys-own", "v2-party-restart", "tunnel-stop", "s3a-rollback");
+        assertThat(RowsLint.EXEMPT.keySet()).containsExactlyInAnyOrder("sys-own", "v2-party-restart", "tunnel-stop");
         RowsLint.EXEMPT.forEach((id, why) -> assertEntryNeeded(id, why, red));
         assertThat(red).allMatch(e -> RowsLint.EXEMPT.keySet().stream().anyMatch(id -> e.startsWith(id + ":")));
     }
@@ -397,7 +397,7 @@ class RowsLintTest {
 
     @Test
     void aReadRowWithOnlyReadActs_needsNoPrecondition() {
-        assertThat(RowsLint.rows(ROWS)).noneMatch(e -> e.startsWith("read-drift:") || e.startsWith("v1-closed-read:"));
+        assertThat(RowsLint.rows(ROWS)).noneMatch(e -> e.startsWith("read-drift:"));
     }
 
     @Test
@@ -405,6 +405,92 @@ class RowsLintTest {
         var row = mutateAct(ROWS, "/usr/local/lib/temper-gate/drift-read", "/usr/local/lib/temper-gate/drift-read --fix");
 
         assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
+    }
+
+    // ---- BB3: the ten dropped ids are in no rows file (bigbang-plan.md §1; C-BB-PLAN §5.3) ----
+    static final String STEPS = GateData.read("host-steps.rows");
+
+    @Test
+    void theDroppedIdList_isThePlansTen() {
+        assertThat(RowsLint.DROPPED_IDS).containsExactlyInAnyOrder("sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read",
+                                                                   "v1-controller-restart", "kiln-stop", "temper-pg-recreate", "s3a-rollback",
+                                                                   "temperd-stop", "unseed");
+    }
+
+    @Test
+    void noDroppedIdAppears_inTheRealFiles() {
+        assertThat(RowsLint.droppedIds(ROWS)).as("host-gates.rows").isEmpty();
+        assertThat(RowsLint.droppedIds(ENTRY)).as("entry-points.rows").isEmpty();
+        assertThat(RowsLint.droppedIds(STEPS)).as("host-steps.rows").isEmpty();
+    }
+
+    @Test
+    void aDroppedIdInHostGatesRows_isRed() {
+        RowsLint.DROPPED_IDS.forEach(id -> assertThat(RowsLint.rows(ROWS + "\nid: " + id + "\n")).as(id).anyMatch(e -> e.contains("dropped id " + id)));
+    }
+
+    @Test
+    void aDroppedIdInSurvivingProse_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "those are the first act's (C-E1)", "those are the first act's (C-E1), and `unseed` leaves them"))).anyMatch(e -> e.contains("dropped id unseed"));
+    }
+
+    @Test
+    void aDroppedIdInEntryPointsRows_isRed() {
+        RowsLint.DROPPED_IDS.forEach(id -> assertThat(RowsLint.entryPoints(ENTRY + "\n# " + id + "\n")).as(id).anyMatch(e -> e.contains("dropped id " + id)));
+    }
+
+    @Test
+    void aDroppedIdInHostStepsRows_isRed() {
+        RowsLint.DROPPED_IDS.forEach(id -> assertThat(RowsLint.joins(ROWS, STEPS + "step: S8 | cloudbb-10 | - | x | " + id + "\n", ENTRY)).as(id)
+                                                                                                                                      .anyMatch(e -> e.contains("dropped id " + id)));
+    }
+
+    @Test
+    void aNameHoldingAnId_isNotTheId() {
+        assertThat(RowsLint.droppedIds("s0a-item-7-sockwatch-stop UnseedRestoresHostTest unseeded my-unseed x_kiln-stop")).isEmpty();
+        assertThat(RowsLint.droppedIds("act: gate /usr/local/lib/temper-gate/temper-pg-recreate {cid}")).anyMatch(e -> e.contains("dropped id temper-pg-recreate"));
+        assertThat(RowsLint.droppedIds("a (`unseed`) b")).anyMatch(e -> e.contains("dropped id unseed"));
+    }
+
+    @Test
+    void aV1ReadProgram_isNotAReadAct() {
+        assertThat(RowsLint.READ_ACTS).noneMatch(r -> r.tokens().contains("v1-closed") || r.tokens().contains("controller-hosts"));
+        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/local/lib/temper-gate/drift-read", "/usr/local/lib/temper-gate/controller-hosts"))).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
+    }
+
+    // ---- BB3: hosts.map is `<block> <v2alias> <v2uid>`, no v1 column ----
+    static final String MAP = GateData.read("hosts.map");
+
+    @Test
+    void hostsMap_isClean() {
+        assertThat(RowsLint.hostsMapLint(MAP, ENTRY)).isEmpty();
+    }
+
+    @Test
+    void aV1ColumnPairInHostsMap_isRed() {
+        assertThat(RowsLint.hostsMapLint(mutate(MAP, "cloudbb-9 cloudbb-9-temper temper", "cloudbb-9 cloudbb-9 aether cloudbb-9-temper temper"), ENTRY)).anyMatch(e -> e.contains("wants 3 fields"));
+    }
+
+    @Test
+    void aV1AliasInHostsMap_isRed() {
+        assertThat(RowsLint.hostsMapLint(mutate(MAP, "cloudbb-9 cloudbb-9-temper temper", "cloudbb-9 cloudbb-9 temper"), ENTRY)).anyMatch(e -> e.contains("v1 alias"));
+        assertThat(RowsLint.hostsMapLint(mutate(MAP, "bigboy bigboy-temper temper", "bigboy bigboy-aether temper"), ENTRY)).anyMatch(e -> e.contains("v1 alias"));
+    }
+
+    @Test
+    void aV1UidInHostsMap_isRed() {
+        assertThat(RowsLint.hostsMapLint(mutate(MAP, "cloudbb-10 cloudbb-10-temper temper", "cloudbb-10 cloudbb-10-temper aether"), ENTRY)).anyMatch(e -> e.contains("v1 uid"));
+    }
+
+    @Test
+    void aHostsMapThatIsNotTheEntryPointsLogin_isRed() {
+        assertThat(RowsLint.hostsMapLint(mutate(MAP, "cloudbb-10 cloudbb-10-temper temper", "cloudbb-10 cloudbb-10-other temper"), ENTRY)).anyMatch(e -> e.contains("is not the login"));
+    }
+
+    @Test
+    void aHostsMapMissingABlock_orWithAnExtraOne_isRed() {
+        assertThat(RowsLint.hostsMapLint(mutate(MAP, "cloudbb-9 cloudbb-9-temper temper\n", ""), ENTRY)).anyMatch(e -> e.contains("blocks"));
+        assertThat(RowsLint.hostsMapLint(MAP + "cloudbb-11 cloudbb-11-temper temper\n", ENTRY)).anyMatch(e -> e.contains("blocks"));
     }
 
     // ---- helpers ----
