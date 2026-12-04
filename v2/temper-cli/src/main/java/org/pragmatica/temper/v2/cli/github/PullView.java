@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.cli.github;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
+
 /// One read of a pull request: `nodeId` is the GraphQL id the two writes take, `headOid` the full head commit, `inQueue` whether a merge-queue entry exists.
 public record PullView(String nodeId,
                        PullState state,

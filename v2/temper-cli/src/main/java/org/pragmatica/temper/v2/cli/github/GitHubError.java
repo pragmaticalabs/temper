@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.cli.github;
 
 import org.pragmatica.lang.Cause;
 
+
 /// Why a GitHub call gave no answer. The four are told apart so a caller never reads a failure as "nothing there".
 public sealed interface GitHubError extends Cause {
     /// `gh` ran and exited non-zero; `detail` is its stderr.
