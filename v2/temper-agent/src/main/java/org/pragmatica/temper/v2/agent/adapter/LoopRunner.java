@@ -29,11 +29,19 @@ public sealed interface LoopRunner {
         var waiting = true;
 
         while (waiting && running.getAsBoolean()) {
-            failures = loop.pollOnce().fold(cause -> failed(log, cause.message(), failures), done -> 0);
+            failures = poll(loop, log, failures);
             waiting = sleeper.apply(wait(failures, jitter)).isSuccess();
         }
 
         return unit();
+    }
+
+    private static int poll(PollLoop loop, Consumer<String> log, int before) {
+        return loop.pollOnce()
+                   .fold(cause -> failed(log,
+                                         cause.message(),
+                                         before),
+                         done -> 0);
     }
 
     private static int failed(Consumer<String> log, String reason, int before) {
