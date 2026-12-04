@@ -430,6 +430,7 @@ class CutoverIT {
             }
             assertThat(changed).as("mutation of " + tag).isGreaterThan(0);
             var violations = withMutant(script, mutated, () -> scenarios.apply(id));
+            System.out.println("MUTANT " + tag + (violations.isEmpty() ? " SURVIVED" : " RED: " + violations.get(0)));
             if (violations.isEmpty()) { survivors.add(tag); }
         }
         assertThat(survivors).as("mutants no scenario caught").isEmpty();
