@@ -1248,6 +1248,166 @@ class RootIoTest {
         }
     }
 
+    // ---- fix round 1, item 1 (continued): what root-io accepts in a tree it proved, how git is run, what it leaves behind --------------------------
+
+    /// `git args` with `stdin` as its input, in the source repo; the output, stripped.
+    private String gitWithInput(byte[] stdin, String... args) throws Exception {
+        var input = Files.createTempFile(tmp, "git", ".in");
+
+        Files.write(input, stdin);
+        var command = new ArrayList<String>(List.of(GIT, "-C", repo.toString()));
+
+        command.addAll(List.of(args));
+        var output = Files.createTempFile(tmp, "git", ".out");
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
+
+        builder.redirectErrorStream(true);
+        builder.redirectInput(input.toFile());
+        builder.redirectOutput(output.toFile());
+        var process = builder.start();
+
+        assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
+        assertThat(process.exitValue()).as(String.join(" ", args) + ": " + Files.readString(output)).isZero();
+        return Files.readString(output).strip();
+    }
+
+    private static byte[] treeBody(String... modeNameIdTriples) {
+        var body = new java.io.ByteArrayOutputStream();
+
+        for (int i = 0; i < modeNameIdTriples.length; i += 3) {
+            body.writeBytes((modeNameIdTriples[i] + " " + modeNameIdTriples[i + 1] + "\0").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            body.writeBytes(java.util.HexFormat.of().parseHex(modeNameIdTriples[i + 2]));
+        }
+        return body.toByteArray();
+    }
+
+    /// Writes a tree object with exactly `body` (git is told not to check it) and a commit over it; `commit` becomes that commit.
+    private void commitOverRawTree(byte[] body) throws Exception {
+        var tree = gitWithInput(body, "hash-object", "-w", "-t", "tree", "--literally", "--stdin");
+        var raw = ("tree " + tree + "\nauthor t <t@t> 1 +0000\ncommitter t <t@t> 1 +0000\n\nraw\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+        commit = gitWithInput(raw, "hash-object", "-w", "-t", "commit", "--literally", "--stdin");
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({"dotdotName, 100644, '..'", "dotName, 100644, '.'", "dotGitName, 100644, .git", "slashInName, 100644, 'a/b'", "emptyName, 100644, ''",
+                "unsupportedMode, 100664, x.txt", "symlinkMode, 120000, x.txt", "submoduleMode, 160000, x.txt"})
+    void install_aTreeEntryThatIsUnsafeOrNotAPlainFile_isRefused_nothingIsInstalled(String row, String mode, String name) throws Exception {
+        repoWithTree();
+        opt();
+        var blob = git("rev-parse", commit + ":a.txt");
+
+        commitOverRawTree(treeBody(mode, name, blob));
+        var out = install();
+
+        assertThat(out.rc()).as(row + ": " + out.err()).isEqualTo(REFUSE);
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void install_aTreeWithTwoEntriesOfOneName_isRefused_nothingIsInstalled() throws Exception {
+        repoWithTree();
+        opt();
+        var blob = git("rev-parse", commit + ":a.txt");
+
+        commitOverRawTree(treeBody("100644", "a.txt", blob, "100644", "a.txt", blob));
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void install_aFileEntryThatNamesATreeObject_andADirectoryEntryThatNamesABlob_areRefused() throws Exception {
+        repoWithTree();
+        opt();
+        var blob = git("rev-parse", commit + ":a.txt");
+        var tree = git("rev-parse", commit + ":bin");
+
+        commitOverRawTree(treeBody("100644", "x.txt", tree));
+        assertThat(install().rc()).as("a file entry naming a tree object").isEqualTo(REFUSE);
+        commitOverRawTree(treeBody("40000", "x", blob));
+        assertThat(install().rc()).as("a directory entry naming a blob").isEqualTo(REFUSE);
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void install_aBlobIdGivenAsTheCommit_isRefused_evenWhenItsTextLooksLikeACommit() throws Exception {
+        repoWithTree();
+        opt();
+        var tree = git("rev-parse", commit + "^{tree}");
+
+        commit = gitWithInput(("tree " + tree + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8), "hash-object", "-w", "--stdin");
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @ParameterizedTest(name = "--subdir {0}")
+    @ValueSource(strings = {"a.txt", "nope", "bin/nope"})
+    void install_aSubdirThatIsAFileOrIsNotThere_isRefused_nothingIsInstalled(String subdir) throws Exception {
+        repoWithTree();
+        opt();
+
+        var out = install("--subdir", subdir);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void install_runsGitOverAFreshGitDirWithNoConfig_theSourceOnlyAsAlternates_andLeavesNothingBehind() throws Exception {
+        repoWithTree();
+        opt();
+        var record = fx.base.resolve("git-record");
+
+        useGit(fx.tool("recording-git", "for a in \"$@\"; do case \"$a\" in --git-dir=*) D=${a#--git-dir=};; esac; done\n"
+                                         + "{ echo \"DIR=$D\"; echo \"CWD=$(pwd)\"; echo \"LS=$(ls -A \"$D\" | tr '\\n' ' ')\"; env | grep '^GIT_' | sort; } >> " + record
+                                         + "\nexec /usr/bin/git \"$@\""));
+        var out = install();
+        var lines = Files.readAllLines(record);
+        var dir = lines.stream().filter(l -> l.startsWith("DIR=")).findFirst().orElseThrow().substring(4);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(dir).as("a fresh directory, not the source").doesNotStartWith(repo.toString()).contains("root-io-");
+        assertThat(lines).as("no config in it (only HEAD, objects, refs), cwd is it").contains("LS=HEAD objects refs ", "CWD=" + dir);
+        assertThat(lines).contains("GIT_NO_LAZY_FETCH=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
+                                  "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + repo.resolve(".git/objects"));
+        assertThat(Path.of(dir)).as("the scratch git-dir is removed afterwards").doesNotExist();
+    }
+
+    @Test
+    void install_aRefusedInstall_alsoRemovesItsScratchGitDir() throws Exception {
+        repoWithTree();
+        opt();
+        var record = fx.base.resolve("git-record");
+
+        useGit(fx.tool("recording-git", "for a in \"$@\"; do case \"$a\" in --git-dir=*) D=${a#--git-dir=};; esac; done\necho \"DIR=$D\" >> " + record
+                                         + "\nexec /usr/bin/git \"$@\""));
+        commit = "0".repeat(40);
+        var out = install();
+        var dir = Files.readAllLines(record).get(0).substring(4);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(Path.of(dir)).doesNotExist();
+    }
+
+    @Test
+    void caller_aParentWithNoScriptArgument_isRefused() throws Exception {
+        var out = fx.call().stdin(fx.rootIo + " --root " + fx.root + " --seam-anchor " + fx.base + " --seam-uid " + fx.uid + " canon\n").raw("/bin/sh", "-e");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("absolute path");
+    }
+
+    @Test
+    void hostRead_withoutTheDoubleDash_isAUsageError() throws Exception {
+        var getent = tool("getent", "exit 0");
+
+        assertThat(fx.call().run("host-read", getent.toString(), "passwd", "x").rc()).isEqualTo(USAGE);
+    }
+
     // ---- fix round 1, items 3-5: isolation enforced, caller derived, one absent-code table ------------------------------------------
 
     private static final String PYTHON = "/usr/bin/python3";
