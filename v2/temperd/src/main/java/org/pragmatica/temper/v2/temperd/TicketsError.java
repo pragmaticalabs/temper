@@ -4,6 +4,7 @@ import org.pragmatica.http.HttpError;
 import org.pragmatica.http.HttpStatus;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.Fn2;
+import org.pragmatica.lang.Functions.Fn3;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
@@ -42,13 +43,10 @@ public sealed interface TicketsError extends HttpError {
     /// The 500 of a stored row the slice cannot read back as a ticket or a host: the database holds what no write of this
     /// application produces. The row's id and the reason stay components.
     record CorruptRow(String table, String key, String reason, String message) implements TicketsError {
-        static final Fn2<CorruptRow, String, String> FACTORY = Causes.forTwoValues("Corrupt row %s: %s", CorruptRow::new);
+        static final Fn3<CorruptRow, String, String, String> FACTORY = Causes.forThreeValues("Corrupt row %s/%s: %s", CorruptRow::new);
 
         public static CorruptRow corruptRow(String table, String key, String reason) {
-            return new CorruptRow(table,
-                                  key,
-                                  reason,
-                                  FACTORY.apply(table + "/" + key, reason).message());
+            return FACTORY.apply(table, key, reason);
         }
 
         @Override
