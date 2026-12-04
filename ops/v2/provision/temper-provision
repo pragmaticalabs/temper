@@ -1,0 +1,532 @@
+#!/usr/bin/python3 -IS
+"""temper-provision: the fresh-host provisioner (bigbang-plan section 4, G5). Standard library only; run as root on a REBUILT host.
+
+DRY by default: it reads the host, prints each step as SKIP (done), DO (would act) or REFUSE (a foreign state), and the step's inverse,
+and writes nothing. It acts only as `--live <tip>`, where <tip> is the HEAD of the source checkout `--src` (the ledger records it).
+Resumable: every step reads its own result first. Live, the whole plan is read BEFORE the first write: any REFUSE ends the run with
+the host untouched.
+
+  temper-provision --src DIR --q0 SIZE --digest SHA256 --login-key FILE [--live TIP] [--root DIR --tools DIR]
+
+  --src        a git checkout of temper holding ops/v2/gate/ (gate, lib/*, rows/host-gates.rows, rows/hosts.map)
+  --q0         temper.slice MemoryMax: bytes or K/M/G/T suffix. An argument, never computed from MemTotal (C-S0-CODE (3))
+  --digest     the pinned fixture image digest, 64 hex: substituted for <D> in the rows
+  --login-key  one OpenSSH public key line: the temper session's login key
+  --root, --tools   a fake root and a directory of fake tools (tests only; refused with the real root "/")
+
+Exit: 0 done (or dry plan with no REFUSE), 2 usage, 3 refused (nothing written by this run), 4 a step failed.
+The provisioner never creates, reads or names uid `aether`: a host where `getent passwd aether` succeeds is refused before any write.
+"""
+import argparse
+import datetime
+import hashlib
+import os
+import re
+import subprocess
+import sys
+
+V1_LOGIN = "aether"
+TEMPER, TPC = "temper", "tpc"
+TEMPER_GECOS, TPC_GECOS = "temper (provisioned)", "temper drift scratch (provisioned)"
+PACKAGES = ("uidmap", "slirp4netns", "passt")
+SEED_HOST = "/usr/local/sbin/seed-host"
+GATE_SBIN, GATE_LIB = "/usr/local/sbin/temper-gate", "/usr/local/lib/temper-gate"
+SUDOERS_DIR, SUDOERS = "/etc/sudoers.d", "/etc/sudoers.d/temper-gate"
+SUDOERS_LINE = "%s ALL=(root) NOPASSWD: %s\n" % (TEMPER, GATE_SBIN)
+INPUT_DIR = "/etc/temper"
+SUBID_RANGE = "100000-165535"
+REAL_TOOLS = {"getent": "/usr/bin/getent", "apt-get": "/usr/bin/apt-get", "dpkg-query": "/usr/bin/dpkg-query",
+              "useradd": "/usr/sbin/useradd", "usermod": "/usr/sbin/usermod", "loginctl": "/usr/bin/loginctl",
+              "visudo": "/usr/sbin/visudo", "systemctl": "/usr/bin/systemctl", "chown": "/usr/bin/chown", "git": "/usr/bin/git"}
+# the real flags each tool must advertise (`<tool> --help`), checked before any write
+FLAGS = {"useradd": ("--create-home", "--shell", "--comment", "--password", "--system", "--no-create-home"),
+         "usermod": ("--add-subuids", "--add-subgids"), "visudo": ("--check", "--file"),
+         "loginctl": ("enable-linger",), "apt-get": ("-y",), "systemctl": ("daemon-reload",), "dpkg-query": ("--show",)}
+
+
+class Refuse(Exception):
+    pass
+
+
+class Failed(Exception):
+    pass
+
+
+class Ctx:
+    def __init__(self, args):
+        self.args, self.root, self.tools = args, args.root, args.tools
+        self.uid_t = None
+        self.tip = None
+        self.changed_units = False
+
+    def p(self, path):
+        return self.root.rstrip("/") + path if self.root != "/" else path
+
+    def tool(self, name):
+        return os.path.join(self.tools, name) if self.tools else REAL_TOOLS[name]
+
+    def run(self, name, *argv, ok=(0,), text_in=None):
+        env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive"}
+        if self.tools:
+            env["PROVISION_ROOT"] = self.root
+        r = subprocess.run([self.tool(name)] + list(argv), env=env, input=text_in, capture_output=True, text=True, check=False)
+        if r.returncode not in ok:
+            raise Failed("%s %s: rc %d: %s" % (name, " ".join(argv[:3]), r.returncode, (r.stderr or r.stdout).strip()[:200]))
+        return r
+
+
+def md5(data):
+    return hashlib.md5(data).hexdigest()
+
+
+def read_bytes(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def mode_of(path):
+    return os.stat(path).st_mode & 0o7777
+
+
+def put_file(path, data, mode):
+    os.makedirs(os.path.dirname(path), mode=0o755, exist_ok=True)
+    tmp = path + ".provision-new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    try:
+        os.write(fd, data)
+        os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+    os.rename(tmp, path)
+
+
+def file_state(path, data, mode):
+    """absent -> DO; same bytes and mode -> SKIP; anything else is foreign -> REFUSE."""
+    if os.path.islink(path):
+        return "REFUSE", "%s is a symlink" % path
+    have = read_bytes(path)
+    if have is None:
+        return "DO", path
+    if have == data and mode_of(path) == mode:
+        return "SKIP", path
+    return "REFUSE", "%s exists and differs (bytes or mode %o)" % (path, mode_of(path))
+
+
+def passwd(ctx, name):
+    r = ctx.run("getent", "passwd", name, ok=(0, 2))
+    if r.returncode == 2:
+        return None
+    f = r.stdout.strip().split(":")
+    return f if len(f) >= 7 else None
+
+
+def locked(ctx, name):
+    r = ctx.run("getent", "shadow", name, ok=(0, 2))
+    f = r.stdout.strip().split(":")
+    return r.returncode == 0 and len(f) > 1 and f[1][:1] in ("!", "*")
+
+
+def is_ours(ctx, name, gecos):
+    e = passwd(ctx, name)
+    return e is not None and e[4] == gecos and locked(ctx, name)
+
+
+# ---- preflight: reads only ---------------------------------------------------------------------------------------------
+
+SIZE = re.compile(r"^[1-9][0-9]*[KMGT]?$")
+DIGEST = re.compile(r"^[0-9a-f]{64}$")
+KEY = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9]+|sk-[a-z0-9@.-]+) [A-Za-z0-9+/=]+( [^\n]*)?$")
+
+
+def load_sources(ctx):
+    a = ctx.args
+    gate = os.path.join(a.src, "ops/v2/gate")
+    srcs = {"gate": read_bytes(os.path.join(gate, "temper-gate")),
+            "rows": read_bytes(os.path.join(gate, "rows/host-gates.rows")),
+            "hosts": read_bytes(os.path.join(gate, "rows/hosts.map"))}
+    libdir = os.path.join(gate, "lib")
+    srcs["lib"] = {n: read_bytes(os.path.join(libdir, n)) for n in sorted(os.listdir(libdir))} if os.path.isdir(libdir) else {}
+    for k in ("gate", "rows", "hosts"):
+        if srcs[k] is None:
+            raise Refuse("source file missing under %s: %s" % (gate, k))
+    if not srcs["lib"] or any(v is None for v in srcs["lib"].values()):
+        raise Refuse("no gate lib files under %s" % libdir)
+    for line in srcs["rows"].decode("utf-8", "replace").splitlines():
+        if line.startswith("act:") and "<A>" in line:
+            raise Refuse("an act row carries <A>: a fresh host has no uid to substitute")
+    key = read_bytes(a.login_key)
+    if key is None:
+        raise Refuse("login key file unreadable: %s" % a.login_key)
+    text = key.decode("utf-8", "replace").strip("\n")
+    if "\n" in text or not KEY.match(text):
+        raise Refuse("login key file is not exactly one OpenSSH public key line")
+    if V1_LOGIN in text.lower():
+        raise Refuse("login key names the v1 identity")
+    srcs["key"] = (text + "\n").encode()
+    return srcs
+
+
+def preflight(ctx):
+    a = ctx.args
+    if ctx.root == "/" and ctx.tools:
+        raise Refuse("--tools is for a fake root only")
+    if ctx.root != "/" and not ctx.tools:
+        raise Refuse("--root needs --tools: a fake root never reaches the real tools")
+    if ctx.root == "/" and a.live and os.geteuid() != 0:
+        raise Refuse("--live needs root")
+    # S4 first: a rebuilt host carries no v1 identity
+    if passwd(ctx, V1_LOGIN) is not None:
+        raise Refuse("getent passwd %s succeeds: a rebuilt host carries no v1 identity" % V1_LOGIN)
+    for name, flags in sorted(FLAGS.items()):
+        try:
+            r = ctx.run(name, "--help", ok=range(0, 256))
+        except OSError as e:
+            raise Refuse("tool %s unusable: %s" % (name, e))
+        have = (r.stdout or "") + (r.stderr or "")
+        for fl in flags:
+            if fl not in have:
+                raise Refuse("%s --help does not advertise %s" % (name, fl))
+    if not SIZE.match(a.q0 or ""):
+        raise Refuse("--q0 is bytes or K/M/G/T suffixed, no computation from MemTotal")
+    if not DIGEST.match(a.digest or ""):
+        raise Refuse("--digest is 64 lowercase hex")
+    if passwd(ctx, TEMPER) is not None and not is_ours(ctx, TEMPER, TEMPER_GECOS):
+        raise Refuse("uid %s exists and was not made by this provisioner" % TEMPER)
+    if passwd(ctx, TPC) is not None and not is_ours(ctx, TPC, TPC_GECOS):
+        raise Refuse("uid %s exists and was not made by this provisioner" % TPC)
+    head = ctx.run("git", "-C", a.src, "rev-parse", "HEAD", ok=range(0, 256))
+    ctx.tip = head.stdout.strip()
+    if head.returncode != 0 or not re.match(r"^[0-9a-f]{40}$", ctx.tip):
+        raise Refuse("--src is not a git checkout")
+    if a.live and a.live != ctx.tip:
+        raise Refuse("--live %s is not the source's HEAD %s" % (a.live, ctx.tip))
+    sd = ctx.p(SEED_HOST)
+    if not (os.path.isfile(sd) and not os.path.islink(sd) and os.access(sd, os.X_OK)):
+        raise Refuse("%s is absent or not an executable file: S2's seed-host installs it first (never a stub)" % SEED_HOST)
+    e = passwd(ctx, TEMPER)
+    ctx.uid_t = e[2] if e else None
+    return load_sources(ctx)
+
+
+# ---- steps: plan(ctx, srcs) -> (state, detail, inverse); act(ctx, srcs) ---------------------------------------------------
+
+def crontab_owners(ctx):
+    d = ctx.p("/var/spool/cron/crontabs")
+    names = set(os.listdir(d)) if os.path.isdir(d) else set()
+    return sorted((names | {"root"}) - {TEMPER, TPC, V1_LOGIN})
+
+
+def allow_bytes(ctx):
+    return ("\n".join(crontab_owners(ctx)) + "\n").encode()
+
+
+def plan_packages(ctx, s):
+    out = ctx.run("dpkg-query", "--show", "-f=${db:Status-Abbrev}\\n", *PACKAGES, ok=range(0, 256)).stdout.split()
+    if len(out) == len(PACKAGES) and all(o == "ii" for o in out):
+        return "SKIP", "packages installed", ""
+    return "DO", "apt-get install -y " + " ".join(PACKAGES), "apt-get remove " + " ".join(PACKAGES) + " (only if absent before)"
+
+
+def act_packages(ctx, s):
+    ctx.run("apt-get", "install", "-y", *PACKAGES)
+
+
+def plan_allow(ctx, s):
+    data = allow_bytes(ctx)
+    sts = [file_state(ctx.p(p), data, 0o644) for p in ("/etc/cron.allow", "/etc/at.allow")]
+    for st, d in sts:
+        if st == "REFUSE":
+            return st, d, ""
+    if all(st == "SKIP" for st, _ in sts):
+        return "SKIP", "cron.allow, at.allow", ""
+    return "DO", "write /etc/cron.allow, /etc/at.allow: " + " ".join(crontab_owners(ctx)), "rm /etc/cron.allow /etc/at.allow"
+
+
+def act_allow(ctx, s):
+    for p in ("/etc/cron.allow", "/etc/at.allow"):
+        put_file(ctx.p(p), allow_bytes(ctx), 0o644)
+
+
+def subid_present(ctx):
+    return all(any(l.startswith(TEMPER + ":") for l in (read_bytes(ctx.p(f)) or b"").decode().splitlines())
+               for f in ("/etc/subuid", "/etc/subgid"))
+
+
+def plan_user_temper(ctx, s):
+    if passwd(ctx, TEMPER) is None:
+        return "DO", "useradd locked uid %s + subuid/subgid" % TEMPER, "userdel -r %s; remove its /etc/subuid, /etc/subgid lines" % TEMPER
+    if subid_present(ctx):
+        return "SKIP", "uid temper made by this provisioner", ""
+    return "DO", "subuid/subgid for temper", "remove temper's /etc/subuid, /etc/subgid lines"
+
+
+def act_user_temper(ctx, s):
+    if passwd(ctx, TEMPER) is None:
+        ctx.run("useradd", "--create-home", "--shell", "/bin/bash", "--comment", TEMPER_GECOS, "--password", "!", TEMPER)
+    if not subid_present(ctx):
+        ctx.run("usermod", "--add-subuids", SUBID_RANGE, "--add-subgids", SUBID_RANGE, TEMPER)
+    e = passwd(ctx, TEMPER)
+    if e is None or not subid_present(ctx):
+        raise Failed("uid temper or its subuid/subgid is missing after useradd")
+    ctx.uid_t = e[2]
+
+
+def plan_linger(ctx, s):
+    if os.path.exists(ctx.p("/var/lib/systemd/linger/" + TEMPER)):
+        return "SKIP", "linger on", ""
+    return "DO", "loginctl enable-linger temper", "loginctl disable-linger temper"
+
+
+def act_linger(ctx, s):
+    ctx.run("loginctl", "enable-linger", TEMPER)
+
+
+def plan_tpc(ctx, s):
+    if passwd(ctx, TPC) is not None:
+        return "SKIP", "uid tpc made by this provisioner", ""
+    return "DO", "useradd system uid tpc, locked, no login", "userdel tpc"
+
+
+def act_tpc(ctx, s):
+    ctx.run("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", TPC_GECOS, "--password", "!", TPC)
+
+
+def key_path(ctx):
+    e = passwd(ctx, TEMPER)
+    home = e[5] if e else "/home/" + TEMPER
+    return ctx.p(home + "/.ssh/authorized_keys"), home
+
+
+def plan_login_key(ctx, s):
+    path, _ = key_path(ctx)
+    st, d = file_state(path, s["key"], 0o600)
+    return st, d, "rm " + path
+
+
+def act_login_key(ctx, s):
+    path, home = key_path(ctx)
+    ssh = os.path.dirname(path)
+    os.makedirs(ssh, mode=0o700, exist_ok=True)
+    os.chmod(ssh, 0o700)
+    ctx.run("chown", TEMPER + ":" + TEMPER, ssh)
+    put_file(path, s["key"], 0o600)
+    ctx.run("chown", TEMPER + ":" + TEMPER, path)
+
+
+def gate_targets(ctx, s):
+    t = [(ctx.p(GATE_SBIN), s["gate"], 0o755)]
+    t += [(ctx.p(GATE_LIB + "/" + n), d, 0o755) for n, d in sorted(s["lib"].items())]
+    return t
+
+
+def plan_gate(ctx, s):
+    sts = [file_state(p, d, m) for p, d, m in gate_targets(ctx, s)]
+    for st, d in sts:
+        if st == "REFUSE":
+            return st, d, ""
+    if all(st == "SKIP" for st, _ in sts):
+        return "SKIP", "gate and lib files", ""
+    return "DO", "install %s and %s/*" % (GATE_SBIN, GATE_LIB), "rm %s; rm -r %s" % (GATE_SBIN, GATE_LIB)
+
+
+def act_gate(ctx, s):
+    for p, d, m in gate_targets(ctx, s):
+        put_file(p, d, m)
+    for d in (os.path.dirname(ctx.p(GATE_SBIN)), ctx.p(GATE_LIB)):
+        os.chmod(d, 0o755)
+
+
+def plan_sudoers(ctx, s):
+    st, d = file_state(ctx.p(SUDOERS), SUDOERS_LINE.encode(), 0o440)
+    return st, d, "rm " + SUDOERS
+
+
+def act_sudoers(ctx, s):
+    aside = ctx.p(SUDOERS_DIR + "/.temper-gate.new")
+    put_file(aside, SUDOERS_LINE.encode(), 0o440)
+    try:
+        ctx.run("visudo", "--check", "--file", aside)
+    except Failed:
+        os.unlink(aside)
+        raise
+    os.rename(aside, ctx.p(SUDOERS))
+
+
+def substitute(ctx, data):
+    if ctx.uid_t is None:
+        return None
+    return data.replace(b"<T>", ctx.uid_t.encode()).replace(b"<D>", ctx.args.digest.encode())
+
+
+def etc_targets(ctx, s):
+    inputs = [("host-gates.rows", s["rows"]), ("standing", b""), ("hosts.map", s["hosts"])]
+    return [(ctx.p(INPUT_DIR + "/" + n), substitute(ctx, d) if n != "standing" else d) for n, d in inputs]
+
+
+def plan_etc(ctx, s):
+    t = etc_targets(ctx, s)
+    sts = []
+    for p, d in t:
+        if d is None:  # uid temper does not exist yet: only an absent file is not foreign
+            sts.append(("DO", p) if read_bytes(p) is None and not os.path.islink(p) else ("REFUSE", "%s exists but uid temper does not" % p))
+        else:
+            sts.append(file_state(p, d, 0o644))
+    for st, d in sts:
+        if st == "REFUSE":
+            return st, d, ""
+    if all(st == "SKIP" for st, _ in sts):
+        return "SKIP", "/etc/temper inputs", ""
+    return "DO", "write %s: rows (<T>,<D> substituted), standing (empty), hosts.map" % INPUT_DIR, "rm -r " + INPUT_DIR
+
+
+def act_etc(ctx, s):
+    os.makedirs(ctx.p(INPUT_DIR), mode=0o755, exist_ok=True)
+    os.chmod(ctx.p(INPUT_DIR), 0o755)
+    for p, d in etc_targets(ctx, s):
+        put_file(p, d, 0o644)
+
+
+def ledger_fields(ctx, s):
+    t = etc_targets(ctx, s)
+    if any(d is None for _, d in t):
+        return None
+    return ["provision", md5(t[0][1]), md5(t[1][1]), md5(t[2][1]), md5(s["rows"]), ctx.tip]
+
+
+def ledger_lines(ctx):
+    d = read_bytes(ctx.p(INPUT_DIR + "/ledger"))
+    return None if d is None else [l for l in d.decode("utf-8", "replace").splitlines() if l.strip()]
+
+
+def plan_ledger(ctx, s):
+    lines = ledger_lines(ctx)
+    inv = "truncate the ledger (line 1 is the host's first act)"
+    if not lines:
+        return "DO", "append ledger line 1: provision, md5 of rows, standing, hosts.map, unsubstituted rows, tip", inv
+    want = ledger_fields(ctx, s)
+    if want is None or lines[0].split()[1:] != want:
+        return "REFUSE", "ledger line 1 is not this provisioner's", ""
+    return "SKIP", "ledger line 1", ""
+
+
+def act_ledger(ctx, s):
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    line = (stamp + " " + " ".join(ledger_fields(ctx, s)) + "\n").encode()
+    fd = os.open(ctx.p(INPUT_DIR + "/ledger"), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o644)
+    try:
+        os.write(fd, line)
+        os.fchmod(fd, 0o644)
+    finally:
+        os.close(fd)
+
+
+def slice_targets(ctx):
+    drop = "[Slice]\nMemoryMax=infinity\n".encode()
+    unit = ("[Unit]\nDescription=temper party\n\n[Slice]\nMemoryMax=%s\n" % ctx.args.q0).encode()
+    return [(ctx.p("/etc/systemd/system/user-%s.slice.d/90-temper.conf" % ctx.uid_t), drop),
+            (ctx.p("/etc/systemd/system/temper.slice"), unit)]
+
+
+def plan_slices(ctx, s):
+    if ctx.uid_t is None:
+        return "DO", "user-<T>.slice drop-in MemoryMax=infinity; temper.slice MemoryMax=" + ctx.args.q0, "rm the two files; systemctl daemon-reload"
+    sts = [file_state(p, d, 0o644) for p, d in slice_targets(ctx)]
+    for st, d in sts:
+        if st == "REFUSE":
+            return st, d, ""
+    if all(st == "SKIP" for st, _ in sts):
+        return "SKIP", "slices", ""
+    return "DO", "user-%s.slice drop-in MemoryMax=infinity; temper.slice MemoryMax=%s" % (ctx.uid_t, ctx.args.q0), "rm the two files; systemctl daemon-reload"
+
+
+def act_slices(ctx, s):
+    for p, d in slice_targets(ctx):
+        put_file(p, d, 0o644)
+    ctx.run("systemctl", "daemon-reload")
+
+
+def plan_seed(ctx, s):
+    lines = ledger_lines(ctx) or []
+    if len(lines) > 1:
+        return "SKIP", "ledger has a line past line 1: seed-host applied", ""
+    return "DO", SEED_HOST + " apply", "seed-host's own inverse (S2)"
+
+
+def act_seed(ctx, s):
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+    if ctx.tools:
+        env["PROVISION_ROOT"] = ctx.root
+    r = subprocess.run([ctx.p(SEED_HOST), "apply"], env=env, capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        raise Failed("seed-host apply: rc %d: %s" % (r.returncode, (r.stderr or r.stdout).strip()[:200]))
+
+
+STEPS = [
+    ("packages", plan_packages, act_packages),
+    ("allow-lists", plan_allow, act_allow),
+    ("user-temper", plan_user_temper, act_user_temper),
+    ("linger", plan_linger, act_linger),
+    ("user-tpc", plan_tpc, act_tpc),
+    ("login-key", plan_login_key, act_login_key),
+    ("gate-files", plan_gate, act_gate),
+    ("sudoers", plan_sudoers, act_sudoers),
+    ("etc-temper", plan_etc, act_etc),
+    ("ledger", plan_ledger, act_ledger),
+    ("slices", plan_slices, act_slices),
+    ("seed-host", plan_seed, act_seed),
+]
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="temper-provision", add_help=True)
+    ap.add_argument("--src", required=True)
+    ap.add_argument("--q0", required=True)
+    ap.add_argument("--digest", required=True)
+    ap.add_argument("--login-key", required=True)
+    ap.add_argument("--live", default=None)
+    ap.add_argument("--root", default="/")
+    ap.add_argument("--tools", default=None)
+    try:
+        args = ap.parse_args(argv)
+    except SystemExit as e:
+        return 2 if e.code else 0
+    os.umask(0o022)
+    ctx = Ctx(args)
+    try:
+        srcs = preflight(ctx)
+        print("preflight ok: no %s, uid temper absent or ours, tools advertise their flags, seed-host present, tip %s" % (V1_LOGIN, ctx.tip))
+        plans, refused = [], False
+        for name, plan, act in STEPS:
+            st, detail, inverse = plan(ctx, srcs)
+            plans.append((name, st, act))
+            print("plan %-12s %-6s %s" % (name, st, detail))
+            if inverse and st != "SKIP":
+                print("     undo: " + inverse)
+            refused = refused or st == "REFUSE"
+        if refused:
+            print("REFUSED: a step is in a foreign state; nothing was written")
+            return 3
+        if not args.live:
+            print("DRY: nothing written. Re-run with --live %s to act." % ctx.tip)
+            return 0
+        for name, st, act in plans:
+            if st == "SKIP":
+                print("skip %s" % name)
+                continue
+            act(ctx, srcs)
+            print("act  %s done" % name)
+        print("DONE tip %s" % ctx.tip)
+        return 0
+    except Refuse as e:
+        print("REFUSED: %s; nothing was written" % e)
+        return 3
+    except (Failed, OSError) as e:
+        print("FAILED: %s" % e)
+        return 4
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
