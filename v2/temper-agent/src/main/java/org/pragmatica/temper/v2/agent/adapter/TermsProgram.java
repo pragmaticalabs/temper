@@ -56,6 +56,6 @@ public record TermsProgram(CommandRunner runner, HostFiles files, String workspa
     }
 
     private Result<String> sha256() {
-        return HostState.sha256(files, TERMS_FILE);
+        return HostState.read(files, TERMS_FILE).flatMap(Sha256::of);
     }
 }
