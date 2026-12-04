@@ -52,7 +52,7 @@ final class RootIoGate {
     private static final Pattern FILE_TEST = Pattern.compile("(?<![\\w-])(?:\\[\\[?|test)\\s+(?:!\\s+)?-[efdLhrwxsSbcpugkONG]\\s");
     private static final Pattern DEV_NULL_PIPE = Pattern.compile("2>\\s*/dev/null[^|;]*\\|(?!\\|)");
     private static final Pattern SET_DASHDASH = Pattern.compile("\\bset\\s+--\\s+(\\$\\(|`)");
-    private static final Pattern OR_TRUE = Pattern.compile("\\|\\|\\s*(true|:)(?=\\s|;|$|\\))");
+    private static final Pattern OR_TRUE = Pattern.compile("\\|\\|\\s*(?:(?:true|:)(?=\\s|;|$|\\))|[A-Za-z_]\\w*\\+?=)");
     private static final Pattern ROOT_IO_WORD = Pattern.compile("root-io|ROOT_IO|rootio");
     private static final Pattern SUBST_ASSIGN_ROOT_IO = Pattern.compile("=\\s*\"?\\$\\([^)]*(root-io|ROOT_IO)");
     private static final Pattern LOCAL_ASSIGN = Pattern.compile("^\\s*(local|declare|export|readonly|typeset)\\b[^=]*=\\s*\"?\\$\\(");
@@ -60,7 +60,7 @@ final class RootIoGate {
     private static final Pattern BARE_ROOT_IO = Pattern.compile("(?<![\\w./$\"{-])root-io\\b(?![\\w./-])");
     private static final Pattern ROOT_IO_ASSIGN = Pattern.compile("^\\s*(?:readonly\\s+|declare\\s+(?:-r\\s+)?|export\\s+)?ROOT_IO=(.*)$");
     private static final Pattern PIPEFAIL = Pattern.compile("(?m)^\\s*set\\s+[^#\\n]*pipefail");
-    private static final Pattern HEREDOC = Pattern.compile("<<-?\\s*(['\"]?)(\\w+)\\1");
+    private static final Pattern HEREDOC = Pattern.compile("(?<!<)<<(?!<)-?\\s*(['\"]?)(\\w+)\\1");
 
     private static final Pattern PY_OPEN = Pattern.compile("(?<![\\w.])open\\(");
     private static final Pattern PY_OS_WRITE = Pattern.compile("\\bos\\.(open|write|writev|makedirs|mkdir|rename|renames|replace|symlink|link|unlink|"
@@ -88,15 +88,51 @@ final class RootIoGate {
         return name.endsWith(".py") ? Boolean.TRUE : (name.endsWith(".sh") ? Boolean.FALSE : null);
     }
 
-    /// Every script of the ops tree `ops` (`provision`, `cutover`, `lib`) as findings. STUB of round 1 item 6, not yet the rule: it
-    /// ignores the data file `ops/gate-scripts.txt` (one path relative to `ops` per line, `#` comments; the scripts the gate must
-    /// scan), so an empty tree, a missing list and a missing or unlisted script are all green; the red-first tests in RootIoGateTest
-    /// pin the rule. A list whose only entries are the exempt `lib/root-io` must answer one finding starting `NO-EVIDENCE`.
-    static List<String> scanOps(Path ops) throws IOException {
-        var found = new ArrayList<String>();
+    /// The data file, one path relative to the ops tree per line (`#` comments), naming the scripts the gate scans.
+    static final String LIST_FILE = "gate-scripts.txt";
 
-        for (var directory : List.of("provision", "cutover", "lib")) {
-            found.addAll(scanDirectory(ops.resolve(directory), true));
+    /// The gate over the ops tree `ops`: evidence only over a non-empty, named file set. Findings: `NO-EVIDENCE: ...` when the tree or the
+    /// list is missing, or when no script besides the exempt `lib/root-io` is listed and present (zero call sites scanned: never green);
+    /// `MISSING: path` for a listed script that is not on disk; `UNLISTED: path` for a script in the tree that mentions root-io and is not
+    /// listed (the list cannot fall behind); and, for every listed script, its banned forms as `path: line: kind: text`.
+    static List<String> scanOps(Path ops) throws IOException {
+        var base = ops.toAbsolutePath().normalize();
+        var list = base.resolve(LIST_FILE);
+
+        if (!Files.isRegularFile(list)) {
+            return List.of("NO-EVIDENCE: " + list + " is not a file: the gate has no named file set to scan");
+        }
+        var listed = Files.readAllLines(list).stream().map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#")).distinct().toList();
+        var found = new ArrayList<String>();
+        var scanned = 0;
+
+        for (var path : listed) {
+            var file = base.resolve(path).normalize();
+
+            if (!file.startsWith(base) || !Files.isRegularFile(file)) {
+                found.add("MISSING: " + path + " is listed in " + LIST_FILE + " and is not a file of the tree");
+            } else if (!path.equals("lib/root-io")) {
+                var text = Files.readString(file);
+                var python = isPython(file, text);
+
+                scanned++;
+                if (python != null) {
+                    sites(text, python).forEach(site -> found.add(path + ": " + site));
+                }
+            }
+        }
+        try (Stream<Path> all = Files.walk(base)) {
+            for (var file : all.filter(Files::isRegularFile).sorted().toList()) {
+                var path = base.relativize(file).toString();
+                var text = Files.readString(file);
+
+                if (!listed.contains(path) && isPython(file, text) != null && ROOT_IO_WORD.matcher(text).find()) {
+                    found.add("UNLISTED: " + path + " mentions root-io and is not in " + LIST_FILE);
+                }
+            }
+        }
+        if (scanned == 0) {
+            found.add(0, "NO-EVIDENCE: " + LIST_FILE + " names no script besides the exempt lib/root-io: zero call sites scanned");
         }
         return found;
     }
@@ -148,7 +184,7 @@ final class RootIoGate {
             if (line.stripLeading().startsWith("#")) {
                 continue;
             }
-            var heredoc = HEREDOC.matcher(line);
+            var heredoc = HEREDOC.matcher(ARITHMETIC.matcher(line).replaceAll(" "));
 
             if (heredoc.find()) {
                 heredocEnd = heredoc.group(2);
