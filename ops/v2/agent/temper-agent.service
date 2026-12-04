@@ -1,0 +1,22 @@
+# temper-agent user unit (design 5.4): installed for uid temper, under temper.slice (the user manager's Slice=, set by seed-host).
+# GUESS marks: every value that the design does not pin.
+[Unit]
+Description=temper agent
+After=network-online.target
+
+[Service]
+# GUESS: the key and the controller address come from a 0600 file the seed step writes; the key is never in this unit.
+EnvironmentFile=%h/.temper/agent.env
+# The host's name is the machine's own (%H); TEMPER_AGENT_HOST is required by the agent.
+Environment=TEMPER_AGENT_HOST=%H
+# GUESS: A (the agent's cap) is not fixed in the design text read; 256M cap with a 128m heap leaves room for metaspace and threads.
+MemoryMax=256M
+MemorySwapMax=0
+ExecStart=/usr/bin/java -Xmx128m -jar %h/.temper/agent/agent.jar
+# The job units (temper-job-<id>) survive the agent, so a restart adopts them from the book; IB1 makes every state restartable.
+Restart=always
+# GUESS: 5 s between restarts, matching the poll period.
+RestartSec=5
+
+[Install]
+WantedBy=default.target
