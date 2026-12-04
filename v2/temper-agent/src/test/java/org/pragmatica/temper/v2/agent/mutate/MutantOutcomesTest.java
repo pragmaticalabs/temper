@@ -135,6 +135,19 @@ class MutantOutcomesTest {
     }
 
     @Test
+    void aMethodLevelEntryNamesItsOwnClassOnlyNeverOneNestedInIt() {
+        var ran = Map.of("org.x.Outer$Inner", 2);
+        var failure = List.of("org.x.Outer$Inner#m");
+
+        assertThat(MutantOutcomes.classify(run(1, ran, failure), List.of("Outer#m"), false, Reading.WITHIN))
+                .isEqualTo(MutantOutcome.NOT_RUN);
+        assertThat(MutantOutcomes.classify(run(1, Map.of("org.x.Outer", 1, "org.x.Outer$Inner", 2), failure),
+                                           List.of("Outer#m"),
+                                           false,
+                                           Reading.WITHIN)).isEqualTo(MutantOutcome.KILLED_ELSEWHERE);
+    }
+
+    @Test
     void aParameterisedTestIsExpectedByTheNameTheReportSpellsAndNoOther() {
         var ran = Map.of("org.x.TTest", 4);
         var expect = List.of("TTest#m(int)[2]");
