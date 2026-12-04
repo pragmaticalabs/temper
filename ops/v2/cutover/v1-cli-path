@@ -1,0 +1,3 @@
+# The directory that held the v1 CLI on the Mac before step 5 removed it from PATH (one line). temper-rollback prints
+# `export PATH="<dir>:$PATH"` from it.
+$HOME/.local/bin   # unverified: where bb-submit and temper sit now (command -v on the Mac, 2026-12-04); step 5 may move them

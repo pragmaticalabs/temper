@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# v1-stop [--census] [--live <tip>]: bigbang-plan section 3 step 2, as the owner's root command on bigboy.
+# Stops and disables every v1 unit, removes aether's crontab, turns linger off, gives aether the nologin shell, locks the
+# account, drops it from every supplementary group, then pkill -U aether. Nothing under ~aether is touched.
+# DRY unless --live <tip>. Before acting it records the prior state (var/lib/temper-cutover/v1-record, root-only) and prints
+# the rollback line. --census only reads and prints the units that name aether, in v1-units' format (for the verified list).
+# Refuses (exit 1, nothing changed) while v1-units has a "# unverified" line, while a record exists, or while the census
+# finds an enabled or active unit that names aether and is not in v1-units. Exit 2 = RED: an act or the final check failed.
+set -u
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "$HERE/cutover-lib.sh"
+parse_args "$@"
+LIST=$HERE/v1-units
+ROLLBACK_LINE="$HERE/temper-rollback --live ${TIP:-<tip>}"
+[ -r "$LIST" ] || refuse "no unit list $LIST"
+need_root
+load_account
+
+# --- the list: "<system|user|container|crontab> <name-or-glob>" ---
+LIST_SYS=() LIST_USER=() LIST_CT=() LIST_CRON=0
+if [ $CENSUS = 0 ]; then
+  if grep -v '^[[:space:]]*#' "$LIST" | grep -q '# unverified'; then # guard:unverified
+    refuse "$(grep -v '^[[:space:]]*#' "$LIST" | grep -c '# unverified') line(s) of v1-units are marked '# unverified'; replace them with the output of: v1-stop --census"
+  fi
+fi
+while read -r kind name; do
+  case $kind in
+    system) LIST_SYS+=("$name");; user) LIST_USER+=("$name");; container) LIST_CT+=("$name");;
+    crontab) [ "$name" = "$AETHER" ] || refuse "v1-units: crontab entries name the account '$AETHER', got '$name'"; LIST_CRON=1;;
+    *) refuse "v1-units: cannot read the line '$kind $name'";;
+  esac
+done < <(grep -v '^[[:space:]]*#' "$LIST" | sed 's/[[:space:]]*#.*//' | awk 'NF')
+
+# --- the census: units naming aether, enabled or active, in the system manager and in aether's user manager ---
+EXTRA=() SEEN=()
+USER_DOWN=0
+for scope in system user; do
+  if universe $scope; then :; else
+    [ $scope = user ] || refuse "cannot read the system manager (systemctl list-unit-files failed)"
+    USER_DOWN=1
+    wants=$(find "$R$AHOME/.config/systemd/user" -path '*.wants/*' \( -type l -o -type f \) 2>/dev/null | sed 's|.*/||' | sort -u)
+    [ -z "$wants" ] || refuse "aether's user manager is unreachable but it has enabled user units ($(echo $wants)); start it (loginctl enable-linger / a session) and rerun"
+    continue
+  fi
+  pats=(); if [ $scope = system ]; then pats=(${LIST_SYS[@]+"${LIST_SYS[@]}"}); else pats=(${LIST_USER[@]+"${LIST_USER[@]}"}); fi
+  matched=()
+  for p in ${pats[@]+"${pats[@]}"}; do
+    hit=0
+    while read -r n; do
+      [ -n "$n" ] || continue
+      # shellcheck disable=SC2053
+      if [[ $n == $p ]]; then matched+=("$n"); hit=1; fi
+    done <<< "$UN"
+    [ $hit = 1 ] || echo "note: $scope $p is not on this host (nothing to stop)" >&2
+  done
+  matched=($(printf '%s\n' ${matched[@]+"${matched[@]}"} | sort -u))
+  # stop order: timers, sockets and paths before the services they start
+  ordered=($(printf '%s\n' ${matched[@]+"${matched[@]}"} | awk '/\.(timer|socket|path)$/{print "0 "$0; next} NF{print "1 "$0}' | sort | awk '{print $2}'))
+  if [ $scope = system ]; then SYS_SET=(${ordered[@]+"${ordered[@]}"}); else USER_SET=(${ordered[@]+"${ordered[@]}"}); fi
+  # shellcheck disable=SC2086
+  while IFS='|' read -r n ufs as att; do
+    [ "$att" = 1 ] && is_on "$ufs" "$as" || continue
+    SEEN+=("$scope $n  # enabled=$ufs active=$as")
+    in=0; for k in ${matched[@]+"${matched[@]}"}; do [ "$k" = "$n" ] && in=1; done
+    if [ $in = 0 ]; then EXTRA+=("$scope $n  # enabled=$ufs active=$as"); fi
+  done < <(props $scope $UC)
+done
+if [ $LIST_CRON = 0 ] && crontab -u "$AETHER" -l >/dev/null 2>&1; then EXTRA+=("crontab $AETHER  # $AETHER has a crontab and v1-units has no 'crontab $AETHER' line"); fi
+for f in "$R"/etc/cron.d/* "$R/etc/crontab"; do
+  [ -f "$f" ] && grep -qw "$AETHER" "$f" && EXTRA+=("cron-file ${f#"$R"}  # names $AETHER; v1-stop does not handle system cron files")
+done
+
+if [ $CENSUS = 1 ]; then
+  echo "# census $(date -u +%FT%TZ): units naming $AETHER, enabled or active (read only)"
+  [ ${#SEEN[@]} -eq 0 ] || printf '%s\n' "${SEEN[@]}"
+  for k in ${EXTRA[@]+"${EXTRA[@]}"}; do case $k in cron*) echo "$k";; esac; done
+  exit 0
+fi
+if [ ${#EXTRA[@]} -gt 0 ]; then # guard:census
+  { echo "REFUSE: the census found $(printf '%s\n' "${EXTRA[@]}" | wc -l | tr -d ' ') unit(s) naming $AETHER that v1-units does not list; nothing was stopped:"
+    printf '  %s\n' "${EXTRA[@]}"; } >&2
+  exit 1
+fi
+[ ! -e "$REC" ] || refuse "a record already exists ($REC): v1-stop ran before. Run the rollback, or archive the record on purpose; recording again would overwrite the true prior state" # guard:record-exists
+CT_SET=(); for c in ${LIST_CT[@]+"${LIST_CT[@]}"}; do if cstate "$c" >/dev/null; then CT_SET+=("$c"); else echo "note: container $c is not on this host (nothing to stop)" >&2; fi; done
+NOLOGIN=; for p in /usr/sbin/nologin /sbin/nologin; do [ -x "$R$p" ] && { NOLOGIN=$p; break; }; done
+[ -n "$NOLOGIN" ] || refuse "no nologin shell found (/usr/sbin/nologin, /sbin/nologin)"
+
+# --- record the prior state, print the rollback line ---
+STATE=$(read_state)
+if [ $LIVE = 1 ]; then
+  mkdir -p -m 0700 "$REC_DIR" && chmod 0700 "$REC_DIR"
+  umask 077
+  { echo "# v1-stop record: the state before step 2 (read by temper-rollback)"; echo "# tip $TIP"; echo "# at $(date -u +%FT%TZ)"
+    echo "$STATE"; } > "$REC.tmp" && mv "$REC.tmp" "$REC" || red "cannot write the record $REC"
+  echo "recorded: $REC ($(grep -vc '^#' "$REC") lines)"
+else
+  echo "DRY: would record $(echo "$STATE" | wc -l | tr -d ' ') lines to $REC (mode 0600)"
+fi
+echo "rollback: $ROLLBACK_LINE"
+
+# --- the acts (timers first; user manager before linger goes off; pkill last) ---
+for scope in user system; do
+  names=(); if [ $scope = system ]; then names=(${SYS_SET[@]+"${SYS_SET[@]}"}); else names=(${USER_SET[@]+"${USER_SET[@]}"}); fi
+  for n in ${names[@]+"${names[@]}"}; do
+    set -- $(echo "$STATE" | awk -v s=$scope -v n="$n" '$1=="unit"&&$2==s&&$3==n'); ufs=$4; as=$5
+    ! is_active "$as" || act a1-stop-unit sc $scope stop "$n" # act:a1-stop-unit
+    ! is_enabled "$ufs" || act a2-disable-unit sc $scope disable "$n" # act:a2-disable-unit
+  done
+done
+for c in ${CT_SET[@]+"${CT_SET[@]}"}; do
+  set -- $(echo "$STATE" | awk -v n="$c" '$1=="container"&&$2==n'); st=$3; rp=$4
+  [ "$st" != running ] || act a3-stop-container docker stop "$c" # act:a3-stop-container
+  [ "$rp" = no ] || act a4-no-restart docker update --restart=no "$c" # act:a4-no-restart
+done
+if [ "$LIST_CRON" = 1 ] && echo "$STATE" | grep -q '^cron-present'; then
+  act a5-remove-crontab crontab -u "$AETHER" -r # act:a5-remove-crontab
+fi
+if echo "$STATE" | grep -q '^linger yes'; then act a6-disable-linger loginctl disable-linger "$AETHER"; fi # act:a6-disable-linger
+act a7-nologin-shell usermod -s "$NOLOGIN" "$AETHER" # act:a7-nologin-shell
+if [ "$(echo "$STATE" | awk '$1=="lock"{print $2}')" != L ]; then act a8-lock usermod -L "$AETHER"; fi # act:a8-lock
+while read -r k g members; do
+  [ "$k" = group ] || continue
+  act a9-drop-group gpasswd -d "$AETHER" "$g" # act:a9-drop-group
+done <<< "$STATE"
+act a10-pkill pkill -U "$AETHER" # act:a10-pkill
+
+# --- the check: every v1 unit off, account locked ---
+if [ $LIVE = 1 ]; then
+  sleep "${CUTOVER_GRACE:-2}"
+  if pgrep -U "$AETHER" >/dev/null 2>&1; then
+    pkill -KILL -U "$AETHER"; sleep "${CUTOVER_GRACE:-2}"
+    ! pgrep -U "$AETHER" >/dev/null 2>&1 || red "processes of $AETHER survive pkill -KILL"
+  fi
+  AFTER=$(read_state)
+  bad=$(echo "$AFTER" | awk -v nl="$NOLOGIN" '
+      $1=="unit"{ if ($4=="enabled"||$4=="enabled-runtime"||$5=="active"||$5=="activating") print "unit still on: "$0 }
+      $1=="container"{ if ($3=="running"||($3!="absent"&&$4!="no")) print "container still on: "$0 }
+      $1=="shell"&&$2!=nl{ print "shell is "$2 }
+      $1=="lock"&&$2!="L"{ print "account not locked: "$0 }
+      $1=="linger"&&$2!="no"{ print "linger still on" }
+      $1=="group"{ print "still in group: "$2 }
+      $1=="cron-present"{ print "crontab still present" }')
+  [ -z "$bad" ] || { echo "$bad" >&2; red "v1 is not fully stopped"; }
+  echo "v1-stop: done; v1 units off, $AETHER locked (tip $TIP)"
+fi

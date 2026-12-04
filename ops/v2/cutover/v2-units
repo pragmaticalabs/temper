@@ -1,0 +1,7 @@
+# v2 units that temper-rollback stops and disables first (bigbang-plan section 3 "Rollback": temperd, the bigboy agent, the tunnels).
+#   system <unit-or-glob>     entries that are not on the host are skipped with a note
+# These names do not exist yet (S1 provisioner, S2 agent): every line is a guess, and temper-rollback warns while any
+# "# unverified" line exists. After a run, `systemctl list-units 'temper*'` must show nothing v2 still active.
+system temperd.service             # unverified: plan names "temperd"
+system temper-agent*.service       # unverified: "the bigboy agent"; the unit name is not fixed anywhere I read
+system temper-tunnel*.service      # unverified: "the tunnels"; the unit name is not fixed anywhere I read

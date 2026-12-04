@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Fake systemctl/loginctl/usermod/gpasswd/pkill/pgrep/passwd/crontab/docker/id for the cutover tests: every one is this file,
+# dispatching on its name, keeping all state as files under $FAKE_ROOT (fake/, etc/passwd, etc/group, var/lib/systemd/linger).
+# Never touches anything outside $FAKE_ROOT and $FAKE_LOG. Real-tool behaviour copied where it matters: usermod -L/-U act on
+# the hash prefix "!" and -U refuses to leave an empty hash; gpasswd -d keeps the order of the others.
+me=${0##*/}
+F=$FAKE_ROOT/fake
+echo "$me $*" >> "$FAKE_LOG"
+setv() { awk -v k="$2" -v v="$3" 'BEGIN{FS=OFS="="} $1==k{print k"="v; next} {print}' "$1" > "$1.new" && mv "$1.new" "$1"; }
+getv() { sed -n "s/^$2=//p" "$1"; }
+case $me in
+id) echo 0; exit 0;;
+systemctl)
+  scope=system; args=()
+  for a in "$@"; do case $a in --user) scope=user;; --machine=*|--no-legend|--no-pager|--plain|--type=*|--all) ;; *) args+=("$a");; esac; done
+  if [ $scope = user ] && [ -e "$F/user-manager-down" ]; then echo "Failed to connect to bus" >&2; exit 1; fi
+  d=$F/units/$scope; set -- "${args[@]}"; cmd=$1; shift
+  case $cmd in
+    list-unit-files) for u in "$d"/*; do [ -f "$u" ] && echo "${u##*/} $(getv "$u" enabled)"; done; exit 0;;
+    list-units) for u in "$d"/*; do [ -f "$u" ] && echo "${u##*/} loaded $(getv "$u" active) running desc"; done; exit 0;;
+    show) names=(); while [ $# -gt 0 ]; do case $1 in -p) shift 2;; -*) shift;; *) names+=("$1"); shift;; esac; done
+          for n in "${names[@]}"; do u=$d/$n
+            if [ -f "$u" ]; then printf 'Id=%s\nUser=%s\nExecStart=%s\nWorkingDirectory=%s\nUnitFileState=%s\nActiveState=%s\n\n' \
+              "$n" "$(getv "$u" user)" "$(getv "$u" exec)" "$(getv "$u" wd)" "$(getv "$u" enabled)" "$(getv "$u" active)"
+            else printf 'Id=%s\nUnitFileState=\nActiveState=inactive\n\n' "$n"; fi; done; exit 0;;
+    stop|start|disable|enable) rt=0; [ "$1" = --runtime ] && { rt=1; shift; }; u=$d/$1
+          [ -f "$u" ] || { echo "Unit $1 not found" >&2; exit 1; }
+          case $cmd in stop) setv "$u" active inactive;; start) setv "$u" active active;; disable) setv "$u" enabled disabled;;
+            enable) if [ $rt = 1 ]; then setv "$u" enabled enabled-runtime; else setv "$u" enabled enabled; fi;; esac; exit 0;;
+  esac; exit 2;;
+loginctl)
+  case $1 in disable-linger) rm -f "$FAKE_ROOT/var/lib/systemd/linger/$2";;
+    enable-linger) mkdir -p "$FAKE_ROOT/var/lib/systemd/linger"; : > "$FAKE_ROOT/var/lib/systemd/linger/$2";; esac; exit 0;;
+usermod)
+  case $1 in
+    -L) h=$(cat "$F/hash"); case $h in '!'*) ;; *) h="!$h";; esac; printf '%s' "$h" > "$F/hash";;
+    -U) h=$(cat "$F/hash"); h=${h#!}; [ -n "$h" ] || { echo "usermod: unlocking would result in a passwordless account" >&2; exit 1; }; printf '%s' "$h" > "$F/hash";;
+    -s) awk -F: -v OFS=: -v u="$3" -v s="$2" '$1==u{$7=s} {print}' "$FAKE_ROOT/etc/passwd" > "$FAKE_ROOT/etc/passwd.new" && mv "$FAKE_ROOT/etc/passwd.new" "$FAKE_ROOT/etc/passwd";;
+  esac; exit 0;;
+passwd)
+  case $1 in -S) h=$(cat "$F/hash"); case $h in '') s=NP;; '!'*|'*'*) s=L;; *) s=P;; esac; echo "$2 $s 2026-01-01 0 99999 7 -1";;
+    -d) : > "$F/hash";; esac; exit 0;;
+gpasswd)
+  case $1 in
+    -d) awk -F: -v OFS=: -v u="$2" -v g="$3" '$1==g{n=split($4,m,","); o=""; for(i=1;i<=n;i++) if(m[i]!=u) o=(o==""?m[i]:o","m[i]); $4=o} {print}' "$FAKE_ROOT/etc/group" > "$FAKE_ROOT/etc/group.new" && mv "$FAKE_ROOT/etc/group.new" "$FAKE_ROOT/etc/group";;
+    -M) awk -F: -v OFS=: -v l="$2" -v g="$3" '$1==g{$4=l} {print}' "$FAKE_ROOT/etc/group" > "$FAKE_ROOT/etc/group.new" && mv "$FAKE_ROOT/etc/group.new" "$FAKE_ROOT/etc/group";;
+  esac; exit 0;;
+pkill) rm -f "$F/procs"; exit 0;;
+pgrep) [ -e "$F/procs" ]; exit $?;;
+crontab)
+  case $3 in -l) [ -f "$F/crontab" ] || { echo "no crontab for aether" >&2; exit 1; }; cat "$F/crontab";;
+    -r) rm -f "$F/crontab";; *) cp "$3" "$F/crontab";; esac; exit 0;;
+docker)
+  shift_args=("$@"); case $1 in
+    inspect) c=$F/containers/${@: -1}; [ -f "$c" ] || exit 1; cat "$c";;
+    stop) c=$F/containers/$2; [ -f "$c" ] || exit 1; echo "exited $(cut -d' ' -f2 "$c")" > "$c";;
+    start) c=$F/containers/$2; [ -f "$c" ] || exit 1; echo "running $(cut -d' ' -f2 "$c")" > "$c";;
+    update) c=$F/containers/$3; [ -f "$c" ] || exit 1; echo "$(cut -d' ' -f1 "$c") ${2#--restart=}" > "$c";;
+  esac; exit 0;;
+esac
+echo "fake-tool: no fake for $me" >&2; exit 99
