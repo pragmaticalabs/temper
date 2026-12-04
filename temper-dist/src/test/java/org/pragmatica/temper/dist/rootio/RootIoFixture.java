@@ -48,7 +48,7 @@ final class RootIoFixture {
         Files.copy(ROOT_IO, rootIo);
         mode(rootIo, "rwxr-xr-x");
         caller = cutover.resolve("caller");
-        Files.writeString(caller, "#!/bin/sh\n");
+        Files.writeString(caller, "#!/bin/sh\n\"$@\"\nexit $?\n");
         mode(caller, "rwxr-xr-x");
         dir(root.resolve("etc"), "rwxr-xr-x");
     }
@@ -125,6 +125,7 @@ final class RootIoFixture {
             return this;
         }
 
+        /// The script that runs root-io as its child: root-io derives its caller from the process tree, so every call has one.
         Call caller(Path value) {
             callerArg = value;
             return this;
@@ -161,13 +162,14 @@ final class RootIoFixture {
         }
 
         Out run(String... sub) throws IOException, InterruptedException {
-            var command = new ArrayList<String>(prefix);
+            var command = new ArrayList<String>();
 
+            command.add(callerArg.toString());
+            command.addAll(prefix);
             command.add(exe.toString());
             if (rootArg != null) {
                 command.addAll(List.of("--root", rootArg));
             }
-            command.addAll(List.of("--caller", callerArg.toString()));
             trust.forEach(t -> command.addAll(List.of("--trust", t)));
             command.addAll(seam);
             command.addAll(List.of(sub));

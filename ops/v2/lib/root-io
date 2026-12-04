@@ -2,7 +2,7 @@
 """root-io: the one place a root-run v2 ops script reads as trusted, or writes (C-ROOT-IO). Bash calls it; python runs it as a
 subprocess and never imports it.
 
-  root-io [--root DIR] --caller PATH [--trust PATH]... [seam options] SUBCOMMAND ARGS
+  root-io [--root DIR] [--trust PATH]... [seam options] SUBCOMMAND ARGS
 
   canon                                       print the canonical root
   read [--exists|--list] PATH                 the file's bytes | present? | sorted names
@@ -15,7 +15,7 @@ subprocess and never imports it.
 Exit: 0 ok/READ  2 usage  10 ABSENT  11 UNREADABLE  12 REFUSE (nothing written)  13 FAIL. stderr starts with the state word.
 
 Trust (one check, applied to every path): walked from `/` one component at a time with O_NOFOLLOW dirfds, fstat on each fd, every
-component owned by uid 0 and not group/other-writable, no check-then-open. root-io applies it to its own path, to --caller and every
+component owned by uid 0 and not group/other-writable, no check-then-open. root-io applies it to its own path, to its caller and every
 --trust path, then requires itself to be the caller's sibling `../lib/root-io` (never found by PATH or env), then to the operation.
 The environment is never read: this file is run with -I, children get a fixed environment.
 
@@ -206,7 +206,7 @@ def parse_global(argv):
     c = Ctx()
     c.root, c.caller, c.trust, c.anchor, c.uid, c.swap = "/", None, [], None, None, None
     i = 0
-    wants = {"--root", "--caller", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap"}
+    wants = {"--root", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap"}
     while i < len(argv) and argv[i].startswith("--") and argv[i] in wants:
         if i + 1 >= len(argv):
             usage("%s wants a value" % argv[i])
@@ -214,8 +214,6 @@ def parse_global(argv):
         i += 2
         if key == "--root":
             c.root = val
-        elif key == "--caller":
-            c.caller = val
         elif key == "--trust":
             c.trust.append(val)
         elif key == "--seam-anchor":
@@ -230,8 +228,6 @@ def parse_global(argv):
                 usage("--seam-swap wants NAME=TARGET")
             name, target = val.split("=", 1)
             c.swap = [name, target, False]
-    if c.caller is None:
-        usage("--caller PATH is required (the script that calls root-io)")
     if (c.anchor is None) != (c.uid is None):
         usage("--seam-anchor and --seam-uid go together")
     if c.swap and c.anchor is None:
@@ -240,6 +236,34 @@ def parse_global(argv):
     if not c.rest:
         usage("no subcommand (canon read write mkdir install-from-commit host-read)")
     return c
+
+
+# parent-command-line options that take a value (bash, python): skipped when looking for the script argument
+VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file", "-W", "-X"}
+
+
+def parent_script():
+    """The script that started root-io, derived from the process tree (/proc/PPID/cmdline: the interpreter, its options, then the script),
+    never declared by the caller. Honest limits: Linux /proc only; the parent's own argv is what it says it is (a parent that is not a
+    script run by its absolute path, or whose options root-io does not know, is REFUSED, never guessed)."""
+    ppid = os.getppid()
+    try:
+        with open("/proc/%d/cmdline" % ppid, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        refuse("the caller cannot be derived from the process tree (/proc/%d/cmdline: %s)" % (ppid, e.strerror))
+    args = [a.decode("utf-8", "surrogateescape") for a in raw.split(b"\0")[1:]]
+    i = 0
+    while i < len(args) and len(args[i]) > 1 and args[i][0] in "-+":
+        if args[i] == "--":
+            i += 1
+            break
+        if not args[i].startswith("--") and "c" in args[i][1:]:
+            refuse("the caller is a command string (-c), not a script")
+        i += 2 if args[i] in VALUE_OPTIONS else 1
+    if i >= len(args) or not args[i].startswith("/"):
+        refuse("the caller must be a script started by its absolute path; its parent process runs %r" % (args[i] if i < len(args) else ""))
+    return args[i]
 
 
 def establish(c):
@@ -268,6 +292,7 @@ def establish(c):
         refuse("root-io must be invoked by an absolute path derived from its caller's location, not %r (PATH, cwd)" % own)
     walker = Walker(c.anchor, c.trusted_uid)
     chain_check(walker, own, "root-io")
+    c.caller = parent_script()
     chain_check(walker, c.caller, "caller")
     for t in c.trust:
         chain_check(walker, t, "trusted path")

@@ -523,8 +523,8 @@ class RootIoTest {
 
         Files.copy(fx.rootIo, shadow);
         RootIoFixture.mode(shadow, "rwxr-xr-x");
-        var out = fx.call().raw("/usr/bin/env", "PATH=" + shadow.getParent() + ":" + fx.lib, "root-io", "--root", fx.root.toString(), "--caller",
-                                fx.caller.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "read", "/etc/passwd");
+        var out = fx.call().raw(fx.caller.toString(), "/usr/bin/env", "PATH=" + shadow.getParent() + ":" + fx.lib, "root-io", "--root", fx.root.toString(),
+                                "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "read", "/etc/passwd");
 
         assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
     }
@@ -533,8 +533,8 @@ class RootIoTest {
     void rootIo_invokedByARelativePath_isRefused() throws Exception {
         fx.file("/etc/passwd", "x\n");
 
-        var out = fx.call().raw("/bin/sh", "-c", "cd \"$1\" && shift && exec ./root-io \"$@\"", "sh", fx.lib.toString(), "--root", fx.root.toString(),
-                                "--caller", fx.caller.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "read", "/etc/passwd");
+        var out = fx.call().raw(fx.caller.toString(), "/bin/sh", "-c", "cd \"$1\" && shift && exec ./root-io \"$@\"", "sh", fx.lib.toString(), "--root",
+                                fx.root.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "read", "/etc/passwd");
 
         assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
         assertThat(out.err()).contains("absolute");
@@ -560,7 +560,7 @@ class RootIoTest {
 
     @Test
     void seam_halfGiven_isAUsageError() throws Exception {
-        var out = fx.call().noSeam().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "--caller", fx.caller.toString(), "--seam-uid", "1", "canon");
+        var out = fx.call().noSeam().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-uid", "1", "canon");
 
         assertThat(out.rc()).isEqualTo(USAGE);
     }
@@ -594,8 +594,9 @@ class RootIoTest {
     }
 
     @Test
-    void usage_missingCaller_unknownSubcommand_noSubcommand() throws Exception {
-        assertThat(fx.call().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "canon").rc()).as("no --caller").isEqualTo(USAGE);
+    void usage_aDeclaredCaller_unknownSubcommand_noSubcommand() throws Exception {
+        assertThat(fx.call().raw(fx.caller.toString(), fx.rootIo.toString(), "--root", fx.root.toString(), "--caller", fx.caller.toString(), "canon").rc())
+            .as("--caller is not an option: the caller is derived, never declared").isEqualTo(USAGE);
         assertThat(fx.call().run("frobnicate").rc()).as("unknown subcommand").isEqualTo(USAGE);
         assertThat(fx.call().run().rc()).as("no subcommand").isEqualTo(USAGE);
     }
@@ -1178,7 +1179,7 @@ class RootIoTest {
     private Path childRunner(String name, String mode) throws IOException {
         var script = fx.caller.getParent().resolve(name);
 
-        Files.writeString(script, "#!/bin/sh\n\"$@\"\n");
+        Files.writeString(script, "#!/bin/sh\n\"$@\"\nexit $?\n");
         RootIoFixture.mode(script, mode);
         return script;
     }
@@ -1187,9 +1188,14 @@ class RootIoTest {
     void caller_aScriptThatDeclaresAnotherScriptsPath_isJudgedByItsOwnChain_nothingIsWritten() throws Exception {
         var evil = childRunner("evil", "rwxrwxr-x");
 
-        var out = fx.call().prefix(evil.toString()).stdin("x").run("write", "/etc/pwned");
+        var out = fx.call().caller(evil).stdin("x").raw(evil.toString(), fx.rootIo.toString(), "--root", fx.root.toString(), "--caller", fx.caller.toString(),
+                                                         "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "write", "/etc/pwned");
 
-        assertThat(out.rc()).as("the declared --caller is the trusted fixture caller; the real one is group-writable: " + out.err()).isIn(REFUSE, USAGE);
+        assertThat(out.rc()).as("it declares the trusted fixture caller; the real one is group-writable: " + out.err()).isIn(REFUSE, USAGE);
+        var plain = fx.call().caller(evil).stdin("x").run("write", "/etc/pwned");
+
+        assertThat(plain.rc()).as(plain.err()).isEqualTo(REFUSE);
+        assertThat(plain.err()).as("the real caller is the one judged").contains("caller");
         assertThat(fx.root.resolve("etc/pwned")).doesNotExist();
     }
 
@@ -1197,10 +1203,53 @@ class RootIoTest {
     void caller_aTrustedScriptThatRunsRootIoAsItsChild_isAccepted() throws Exception {
         var runner = childRunner("runner", "rwxr-xr-x");
 
-        var out = fx.call().caller(runner).prefix(runner.toString()).stdin("x").run("write", "/etc/ok");
+        var out = fx.call().caller(runner).stdin("x").run("write", "/etc/ok");
 
         assertThat(out.rc()).as(out.err()).isEqualTo(OK);
         assertThat(fx.text(fx.root.resolve("etc/ok"))).isEqualTo("x");
+    }
+
+    /// root-io run by `interpreter` (so its parent process is that interpreter), the seam on.
+    private RootIoFixture.Out viaInterpreter(List<String> interpreter, String... sub) throws Exception {
+        var command = new ArrayList<>(interpreter);
+
+        command.add(fx.rootIo.toString());
+        command.addAll(List.of("--root", fx.root.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid)));
+        command.addAll(List.of(sub));
+        return fx.call().raw(command.toArray(String[]::new));
+    }
+
+    @Test
+    void caller_interpreterOptionsBeforeTheScript_areSkipped_aValueOptionTakesItsValue() throws Exception {
+        var script = fx.caller.toString();
+
+        assertThat(viaInterpreter(List.of("/bin/sh", "-e", script), "canon").rc()).as("-e").isEqualTo(OK);
+        assertThat(viaInterpreter(List.of("/bin/sh", "-o", "nounset", script), "canon").rc()).as("-o nounset (a value option)").isEqualTo(OK);
+        assertThat(viaInterpreter(List.of("/bin/sh", "--", script), "canon").rc()).as("--").isEqualTo(OK);
+    }
+
+    @Test
+    void caller_aCommandString_isRefused_notReadAsAScript() throws Exception {
+        var out = viaInterpreter(List.of("/bin/sh", "-c", "\"$@\"; exit $?", "sh"), "canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("command string");
+    }
+
+    @Test
+    void caller_aScriptStartedByARelativePath_isRefused() throws Exception {
+        var out = fx.call().directory(fx.caller.getParent()).raw("/bin/sh", "caller", fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-anchor",
+                                                                 fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("absolute path");
+    }
+
+    @Test
+    void caller_aParentThatIsNoScript_isRefused() throws Exception {
+        var out = fx.call().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
     }
 
     @ParameterizedTest(name = "{0} --absent {1}, tool exits {2}")
