@@ -7,6 +7,8 @@ import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.archfixtures.CallsClient;
+import org.pragmatica.temper.archfixtures.CallsMeminfoReader;
+import org.pragmatica.temper.archfixtures.CallsTheCaller;
 import org.pragmatica.temper.archfixtures.Clean;
 import org.pragmatica.temper.archfixtures.ConcatsTomlPath;
 import org.pragmatica.temper.archfixtures.ExecsProgram;
@@ -14,6 +16,7 @@ import org.pragmatica.temper.archfixtures.NamesMeminfo;
 import org.pragmatica.temper.archfixtures.NamesTermsPath;
 import org.pragmatica.temper.archfixtures.ReadsMeminfo;
 import org.pragmatica.temper.archfixtures.RuntimeExecsProgram;
+import org.pragmatica.temper.v2.agent.fixture.AgentMarker;
 import org.pragmatica.temper.v2.arch.TermsGate.Policy;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,7 +32,11 @@ class TermsGateTest {
     }
 
     private static Policy nothingAllowed() {
-        return Policy.policy(Set.of(), List.of(), 0);
+        return Policy.policy(Set.of(), List.of(), Set.of(), true);
+    }
+
+    private static Policy listing(Set<String> pinned, List<String> entries, Set<String> ceiling, boolean staleIsRed) {
+        return Policy.policy(pinned, entries, ceiling, staleIsRed);
     }
 
     @Test
@@ -48,21 +55,21 @@ class TermsGateTest {
 
     @Test
     void aPinnedClass_thatCallsTheClient_isGreen() {
-        var policy = Policy.policy(Set.of(CallsClient.class.getName()), List.of(), 0);
+        var policy = Policy.policy(Set.of(CallsClient.class.getName()), List.of(), Set.of(), true);
 
         assertThat(TermsGate.violations(classes(CallsClient.class), policy)).isEmpty();
     }
 
     @Test
     void aPinnedClassThatIsNotAnalysed_isRed() {
-        var policy = Policy.policy(Set.of("org.pragmatica.temper.v2.agent.Poll"), List.of(), 0);
+        var policy = Policy.policy(Set.of("org.pragmatica.temper.v2.agent.Poll"), List.of(), Set.of(), true);
 
         assertThat(TermsGate.violations(classes(Clean.class), policy)).singleElement().asString().startsWith("STALE-PIN");
     }
 
     @Test
     void pinningOneClass_doesNotPinAnother() {
-        var policy = Policy.policy(Set.of(Clean.class.getName()), List.of(), 0);
+        var policy = Policy.policy(Set.of(Clean.class.getName()), List.of(), Set.of(), true);
 
         assertThat(TermsGate.violations(classes(CallsClient.class, Clean.class), policy)).isNotEmpty().allMatch(text -> text.startsWith("ACCESS"));
     }
@@ -83,7 +90,7 @@ class TermsGateTest {
 
     @Test
     void aPinnedClass_isStillRedWhenItNamesTheProgram() {
-        var policy = Policy.policy(Set.of(ExecsProgram.class.getName()), List.of(), 0);
+        var policy = Policy.policy(Set.of(ExecsProgram.class.getName()), List.of(), Set.of(), true);
 
         assertThat(TermsGate.violations(classes(ExecsProgram.class), policy)).singleElement().asString().startsWith("PROGRAM");
     }
@@ -112,45 +119,81 @@ class TermsGateTest {
         assertThat(TermsGate.violations(classes(ReadsMeminfo.class), nothingAllowed())).singleElement().asString().startsWith("MEMINFO " + FIXTURES + "ReadsMeminfo.java:path ");
     }
 
+    private static final String MEMINFO_SITE = FIXTURES + "NamesMeminfo.java:MEMINFO";
+    private static final String READER_SITE = FIXTURES + "ReadsMeminfo.java:path";
+    private static final String CALLER_SITE = FIXTURES + "CallsMeminfoReader.java:read";
+
     @Test
-    void aListedSite_withMatchingCeiling_isGreen() {
-        var policy = Policy.policy(Set.of(), List.of(FIXTURES + "NamesMeminfo.java:MEMINFO"), 1);
+    void aListedSite_inTheCeiling_isGreen() {
+        var policy = listing(Set.of(), List.of(MEMINFO_SITE), Set.of(MEMINFO_SITE), true);
 
         assertThat(TermsGate.violations(classes(NamesMeminfo.class), policy)).isEmpty();
     }
 
     @Test
-    void aStaleEntry_isRed() {
-        var policy = Policy.policy(Set.of(), List.of(FIXTURES + "Gone.java:MEMINFO"), 1);
+    void aMethodThatDirectlyCallsAReader_isASite_unlessListed() {
+        var all = classes(ReadsMeminfo.class, CallsMeminfoReader.class);
 
-        assertThat(TermsGate.violations(classes(Clean.class), policy)).singleElement().asString().startsWith("STALE-EXCEPTION entry " + FIXTURES + "Gone.java:MEMINFO");
+        assertThat(TermsGate.violations(all, listing(Set.of(), List.of(READER_SITE), Set.of(READER_SITE), true))).singleElement().asString().startsWith("MEMINFO " + CALLER_SITE + " ");
+        assertThat(TermsGate.violations(all, listing(Set.of(), List.of(READER_SITE, CALLER_SITE), Set.of(READER_SITE, CALLER_SITE), true))).isEmpty();
     }
 
     @Test
-    void anEntryAddedAboveTheCeiling_isRed_evenForARealSite() {
-        var policy = Policy.policy(Set.of(), List.of(FIXTURES + "NamesMeminfo.java:MEMINFO"), 0);
+    void aCallerOfACaller_isNotASite_oneHopOnly() {
+        var all = classes(ReadsMeminfo.class, CallsMeminfoReader.class, CallsTheCaller.class);
+        var listed = List.of(READER_SITE, CALLER_SITE);
 
-        assertThat(TermsGate.violations(classes(NamesMeminfo.class), policy)).singleElement().asString().startsWith("CEILING ").contains("can only shrink");
+        assertThat(TermsGate.violations(all, listing(Set.of(), listed, Set.copyOf(listed), true))).isEmpty();
     }
 
     @Test
-    void aCeilingAboveTheList_isRed_becauseSlackIsRoomToAdd() {
-        var policy = Policy.policy(Set.of(), List.of(), 1);
+    void anAbsentCeilingEntry_isGreenWhileStaleIsOff_andRedOnce() {
+        var entry = FIXTURES + "Gone.java:MEMINFO";
 
-        assertThat(TermsGate.violations(classes(Clean.class), policy)).singleElement().asString().startsWith("CEILING-SLACK");
+        assertThat(TermsGate.violations(classes(Clean.class), listing(Set.of(), List.of(entry), Set.of(entry), false))).isEmpty();
+        assertThat(TermsGate.violations(classes(Clean.class), listing(Set.of(), List.of(entry), Set.of(entry), true))).singleElement().asString().startsWith("STALE-EXCEPTION entry " + entry);
+    }
+
+    @Test
+    void anEntryBeyondTheCeiling_isRed_evenForARealSite() {
+        var policy = listing(Set.of(), List.of(MEMINFO_SITE), Set.of(), true);
+
+        assertThat(TermsGate.violations(classes(NamesMeminfo.class), policy)).singleElement().asString().startsWith("CEILING entry " + MEMINFO_SITE).contains("can only shrink");
+    }
+
+    @Test
+    void aCeilingEntryMissingFromTheList_isRed_becauseSlackIsRoomToAdd() {
+        var policy = listing(Set.of(), List.of(), Set.of(MEMINFO_SITE), false);
+
+        assertThat(TermsGate.violations(classes(Clean.class), policy)).singleElement().asString().startsWith("CEILING-SLACK ceiling entry " + MEMINFO_SITE);
+    }
+
+    @Test
+    void aSwappedEntry_isRed_sameSizeIsNotTheSameCeiling() {
+        var policy = listing(Set.of(), List.of(FIXTURES + "Other.java:MEMINFO"), Set.of(MEMINFO_SITE), false);
+
+        assertThat(TermsGate.violations(classes(Clean.class), policy)).anyMatch(text -> text.startsWith("CEILING entry")).anyMatch(text -> text.startsWith("CEILING-SLACK"));
     }
 
     @Test
     void aMalformedOrDuplicateEntry_isRed() {
-        var malformed = Policy.policy(Set.of(), List.of("NamesMeminfo"), 1);
-        var duplicate = Policy.policy(Set.of(), List.of(FIXTURES + "NamesMeminfo.java:MEMINFO", FIXTURES + "NamesMeminfo.java:MEMINFO"), 2);
+        var malformed = listing(Set.of(), List.of("NamesMeminfo"), Set.of("NamesMeminfo"), false);
+        var duplicate = listing(Set.of(), List.of(MEMINFO_SITE, MEMINFO_SITE), Set.of(MEMINFO_SITE), true);
 
         assertThat(TermsGate.violations(classes(Clean.class), malformed)).anyMatch(text -> text.startsWith("EXCEPTION-MALFORMED"));
         assertThat(TermsGate.violations(classes(NamesMeminfo.class), duplicate)).anyMatch(text -> text.startsWith("EXCEPTION-DUPLICATE"));
     }
 
     @Test
-    void theCommittedCeiling_isZeroOnMain() {
-        assertThat(TermsGate.committedCeiling()).isZero();
+    void agentPresent_isTrueOnlyWhenAnAgentPackageClassIsAnalysed() {
+        assertThat(TermsGate.agentPresent(classes(AgentMarker.class))).isTrue();
+        assertThat(TermsGate.agentPresent(classes(Clean.class))).isFalse();
+    }
+
+    @Test
+    void theCommittedCeiling_isTheThreeC_AG4_T1Sites() {
+        assertThat(TermsGate.committedCeiling()).containsExactlyInAnyOrder("org/pragmatica/temper/v2/agent/seam/HostPath.java:MEMINFO",
+                                                                           "org/pragmatica/temper/v2/agent/memory/MemInfo.java:memInfo",
+                                                                           "org/pragmatica/temper/v2/agent/book/Admission.java:memTotal");
     }
 }

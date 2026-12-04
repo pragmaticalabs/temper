@@ -1,1 +1,6 @@
-0
+# The ceiling of C-AG4-T1: the exact sites that may keep reading /proc/meminfo until T3 moves them behind TermsClient
+# (temper-terms live). TermsAccessArchTest.MEMINFO_EXCEPTIONS must equal this set. It can only shrink: any other site is red,
+# and an entry added here must come with a CTO ruling (a second file to edit is the point: growth is never one edit).
+org/pragmatica/temper/v2/agent/seam/HostPath.java:MEMINFO
+org/pragmatica/temper/v2/agent/memory/MemInfo.java:memInfo
+org/pragmatica/temper/v2/agent/book/Admission.java:memTotal
