@@ -316,6 +316,18 @@ class DriftReadTest {
     }
 
     @Test
+    void d5_aSetgidCopyOnAnotherMount_isRed() throws Exception {
+        box.mutate(() -> {
+            box.put("usr/local/lib/temper-probe/sg", "x");
+            box.chmod("2755", "usr/local/lib/temper-probe/sg");
+        });
+        var out = box.compare();
+
+        assertOnly(out, 82, "D5");
+        assertThat(out.out()).contains("new: /usr/local/lib/temper-probe/sg mode=2755");
+    }
+
+    @Test
     void d5_aCapKillCopy_isRed() throws Exception {
         box.mutate(() -> box.put("usr/local/lib/temper-probe/kill", "x"));
         box.answer("getcap", box.root + "/usr/local/lib/temper-probe/kill cap_kill=ep\n");
