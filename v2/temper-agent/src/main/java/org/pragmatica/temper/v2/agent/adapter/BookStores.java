@@ -40,12 +40,12 @@ public sealed interface BookStores {
 
     /// The text of `grant.json` (the grant writer's).
     static Result<String> grantText(GrantRecord record) {
-        return org.pragmatica.lang.utils.Causes.cause("RED-FIRST STUB").result();
+        return MAPPER.writeAsString(record);
     }
 
     /// The reading `grantText` inverts.
     static Result<GrantRecord> grantRecord(String text) {
-        return org.pragmatica.lang.utils.Causes.cause("RED-FIRST STUB").result();
+        return MAPPER.readString(text, GrantRecord.class);
     }
 
     /// The budget of a `grant.json`; the other fields are ignored.
