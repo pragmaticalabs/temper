@@ -354,4 +354,92 @@ class DriftReadReachTest {
         assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("unread");
     }
 
+    // ---- 10. F5: every exec / env path of a unit is checked down its whole chain ---------------------------------------------------
+    private static final List<String> UNIT_PATH_LINES = List.of("ExecStart={ path=/opt/x/run ; argv[]=/opt/x/run ; ignore_errors=no ; }",
+                                                                "ExecStartPre={ path=/opt/x/run ; argv[]=/opt/x/run ; ignore_errors=no ; }",
+                                                                "ExecStartPost={ path=/opt/x/run ; argv[]=/opt/x/run ; ignore_errors=no ; }",
+                                                                "ExecStop={ path=/opt/x/run ; argv[]=/opt/x/run ; ignore_errors=no ; }",
+                                                                "ExecStopPost={ path=/opt/x/run ; argv[]=/opt/x/run ; ignore_errors=no ; }",
+                                                                "ExecReload={ path=/opt/x/run ; argv[]=/opt/x/run ; ignore_errors=no ; }",
+                                                                "ExecCondition={ path=/opt/x/run ; argv[]=/opt/x/run ; ignore_errors=no ; }",
+                                                                "EnvironmentFiles=/opt/x/run (ignore_errors=no)",
+                                                                "WorkingDirectory=/opt/x");
+
+    private void aUnitWithExecPath(String line) throws Exception {
+        box.mutate(() -> box.put("opt/x/run", "x"));
+        aUnit("o.service",
+              "User=root\nActiveState=active\nUnitFileState=enabled\nFragmentPath=/etc/systemd/system/o.service\n" + line);
+    }
+
+    static List<String> unitPathLines() {
+        return UNIT_PATH_LINES;
+    }
+
+    @ParameterizedTest
+    @MethodSource("unitPathLines")
+    void anExecOrEnvPathOfAUnit_inADirectoryTheUidsCanWrite_isRed_forTheUidAndForAether(String line) throws Exception {
+        aUnitWithExecPath(line);
+        box.chmod("777", "opt/x");
+        var out = box.compare();
+
+        assertThat(verdict(out, "D9")).as("D9 of\n%s", out.out()).isEqualTo("red");
+        assertThat(lines(out, "D9")).as(out.out()).contains("/opt/x");
+        assertThat(verdict(out, "AETHER")).as("AETHER of\n%s", out.out()).isEqualTo("red");
+        assertThat(lines(out, "AETHER")).as(out.out()).contains("/opt/x");
+        assertThat(out.rc()).isEqualTo(82);
+    }
+
+    @ParameterizedTest
+    @MethodSource("unitPathLines")
+    void anExecOrEnvPathOfAUnit_inADirectoryNobodyCanWrite_isGreen(String line) throws Exception {
+        aUnitWithExecPath(line);
+        var out = box.compare();
+
+        assertThat(out.rc()).as(out.out()).isZero();
+    }
+
+    // ---- 11. F6: a baseline is not taken from a uid that reaches docker or any root-equivalent group ----------------------------------
+    @ParameterizedTest
+    @ValueSource(strings = {"docker:998", "disk:6", "lxd:110", "sudo:27", "adm:4"})
+    void take_refusesABaselineInWhichTemperIsInARootEquivalentGroup(String named) throws Exception {
+        var name = named.split(":")[0];
+        var gid = Integer.parseInt(named.split(":")[1]);
+
+        group(name, gid, "tpc");
+        box.answer("id.tpc", "tpc " + name + "\n");
+        box.subject(DriftFixture.TPC);
+        var out = box.run("take", "tpc", DriftFixture.REV);
+
+        assertThat(out.rc()).as("rc of take, stdout:\n%s", out.out()).isEqualTo(83);
+        assertThat(out.out()).as("no baseline is printed").isEmpty();
+        assertThat(out.err()).contains("refused").contains(name);
+    }
+
+    @Test
+    void take_refusesABaselineInWhichTemperHoldsDockerOnlyOnARunningProcess() throws Exception {
+        group("docker", 998, "");
+        box.mutate(() -> box.process(399,
+                                     DriftFixture.TPC,
+                                     "2999 998",
+                                     "0000000000000000",
+                                     "/user.slice/user-2999.slice/user@2999.service/app.slice/a.service",
+                                     "user:[4026531837]"));
+        box.subject(DriftFixture.TPC);
+        var out = box.run("take", "tpc", DriftFixture.REV);
+
+        assertThat(out.rc()).as("rc of take, stdout:\n%s", out.out()).isEqualTo(83);
+        assertThat(out.out()).isEmpty();
+        assertThat(out.err()).contains("refused").contains("docker");
+    }
+
+    @Test
+    void take_acceptsABaselineInWhichTemperIsInAnOtherGroup() throws Exception {
+        group("systemd-journal", 997, "tpc");
+        box.answer("id.tpc", "tpc systemd-journal\n");
+        box.subject(DriftFixture.TPC);
+        var out = box.run("take", "tpc", DriftFixture.REV);
+
+        assertThat(out.rc()).as(out.err()).isZero();
+        assertThat(out.out()).contains("\"version\"");
+    }
 }

@@ -22,7 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// cannot be copied into a script without this going red. The gate has its own failure input: the literal copied into `drift-read`.
 class UserManagerLocationGateTest {
     private static final String DATA_FILE = "user-manager-cgroup";
-    private static final List<Pattern> LITERALS = List.of(Pattern.compile("temper\\.slice"), Pattern.compile("user@"));
+    /// B4 F8: the location as a literal AND as a regular expression (`temper\\.slice`, `temper[.]slice`): the escaped form is a second definition.
+    private static final List<Pattern> LITERALS = List.of(Pattern.compile("temper(\\\\?\\.|\\[\\.\\])slice"), Pattern.compile("user@"));
 
     /// The names of the files (by name, text) that hold the location as a literal: any file but the data file itself.
     static List<String> filesHoldingTheLocation(Map<String, String> files) {
@@ -66,6 +67,25 @@ class UserManagerLocationGateTest {
         lib.merge("drift-read", "\n" + copied + "\n", String::concat);
 
         assertThat(filesHoldingTheLocation(lib)).containsExactly("drift-read");
+    }
+
+    /// B4 F8 failure inputs: the regex forms of the location copied into `drift-read` (a `re.match` of the slice) are RED.
+    @ParameterizedTest
+    @ValueSource(strings = {"M = re.compile(r\"/(temper\\.slice|user\\.slice)(/|$)\")", "M = r'temper\\.slice'", "M = r'temper[.]slice'",
+                            "M = r'/sys/fs/cgroup/temper\\.slice/user@%d\\.service'", "M = r'user@%d\\.service'"})
+    void theLocationCopiedAsARegex_isRed(String copied) throws IOException {
+        var lib = new TreeMap<>(gateLib());
+
+        lib.merge("drift-read", "\n" + copied + "\n", String::concat);
+
+        assertThat(filesHoldingTheLocation(lib)).containsExactly("drift-read");
+    }
+
+    @Test
+    void driftRead_holdsTheSliceNameInNoForm_theDataFileHoldsItOnce() throws IOException {
+        var text = Files.readString(GateScripts.DRIFT_READ);
+
+        assertThat(Pattern.compile("temper(\\\\?\\.|\\[\\.\\])slice").matcher(text).find()).as("drift-read names the temper slice").isFalse();
     }
 
     @Test

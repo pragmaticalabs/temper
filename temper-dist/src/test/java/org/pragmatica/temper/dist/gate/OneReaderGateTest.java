@@ -30,7 +30,14 @@ class OneReaderGateTest {
                                                         Pattern.compile("except\\s+OSError"),
                                                         Pattern.compile("except\\s+\\(?\\s*(FileNotFoundError|PermissionError|NotADirectoryError)"),
                                                         Pattern.compile("os\\.(readlink|lstat|stat|scandir|walk)\\("),
-                                                        Pattern.compile("os\\.open\\([^\\n]*O_RDONLY"));
+                                                        Pattern.compile("os\\.open\\([^\\n]*O_RDONLY"),
+                                                        // B4 F7: the forms the first set let through
+                                                        Pattern.compile("except\\b[^:\\n]*\\b(OSError|IOError|EnvironmentError|FileNotFoundError|PermissionError|NotADirectoryError|IsADirectoryError)\\b"),
+                                                        Pattern.compile("(?<![\\w.])io\\.open\\("),
+                                                        // any os.open but the pure create of a file (O_WRONLY with O_CREAT): flags that read are a read
+                                                        Pattern.compile("os\\.open\\((?![^\\n]*O_WRONLY[^\\n]*O_CREAT)"),
+                                                        Pattern.compile("(?<![\\w.])(glob\\.)?i?glob\\("),
+                                                        Pattern.compile("(?<![\\w.])os\\.access\\("));
 
     /// The lines outside `host_read` (and not comment lines) that carry a banned token, as `line: text`.
     static List<String> sitesOutsideTheReader(String script) {
@@ -100,6 +107,34 @@ class OneReaderGateTest {
 
         assertThat(sitesOutsideTheReader(outside)).as(form).hasSize(1);
         assertThat(sitesOutsideTheReader(inside)).as(form + " inside the reader").isEmpty();
+    }
+
+    /// B4 F7 failure inputs: each form planted outside the reader is RED, inside it is not.
+    @ParameterizedTest
+    @ValueSource(strings = {"except (OSError, ValueError):", "except (ValueError, OSError) as e:", "except (X, OSError):", "except IOError:",
+                            "except (IOError, X):", "except EnvironmentError:", "except (subprocess.TimeoutExpired, OSError) as e:",
+                            "io.open(x)", "with io.open(x, 'rb') as f:", "os.open(x, os.O_NOFOLLOW)", "os.open(x, 0)", "os.open(x, flags)",
+                            "os.open(x, os.O_RDWR)", "os.open(x, os.O_RDWR | os.O_CREAT)", "glob.glob(x)", "glob.iglob(x)", "glob(x)", "iglob(x)",
+                            "os.access(x, os.R_OK)", "os.access(x, os.X_OK)"})
+    void everyBypassFormOfTheFirstGate_isFlaggedOutsideTheReader_andNotInside(String form) {
+        var outside = "import os\ndef other():\n    " + form + "\n";
+        var inside = "import os\ndef host_read(path):\n    " + form + "\n\ndef after():\n    pass\n";
+
+        assertThat(sitesOutsideTheReader(outside)).as(form).hasSize(1);
+        assertThat(sitesOutsideTheReader(inside)).as(form + " inside the reader").isEmpty();
+    }
+
+    /// GUESS G-B4-2: creating a file (`O_WRONLY | O_CREAT`, the root-only publish) is a write, not a host read.
+    @Test
+    void aPureCreateOfAFile_isNotAHostRead() {
+        assertThat(sitesOutsideTheReader("def other():\n    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)\n")).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"except ValueError:", "except (ValueError, KeyError):", "except Unread as e:", "except subprocess.TimeoutExpired:",
+                            "fnmatch.fnmatchcase(a, b)", "reglob(x)", "self.glob(x)", "os.accessed(x)", "myio.open_it(x)"})
+    void aLookAlikeOfTheBypassForms_isNotFlagged(String form) {
+        assertThat(sitesOutsideTheReader("def other():\n    " + form + "\n")).as(form).isEmpty();
     }
 
     @ParameterizedTest
