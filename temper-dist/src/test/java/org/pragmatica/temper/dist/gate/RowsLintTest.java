@@ -490,7 +490,7 @@ class RowsLintTest {
     @Test
     void aHostsMapMissingABlock_orWithAnExtraOne_isRed() {
         assertThat(RowsLint.hostsMapLint(mutate(MAP, "cloudbb-9 cloudbb-9-temper temper\n", ""), ENTRY)).anyMatch(e -> e.contains("blocks"));
-        assertThat(RowsLint.hostsMapLint(MAP + "cloudbb-11 cloudbb-11-temper temper\n", ENTRY)).anyMatch(e -> e.contains("blocks"));
+        assertThat(RowsLint.hostsMapLint(MAP + "cloudbb-11 cloudbb-11-temper temper\n", ENTRY)).anyMatch(e -> e.contains("unknown or repeated"));
     }
 
     // ---- helpers ----

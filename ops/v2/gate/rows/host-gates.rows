@@ -260,7 +260,7 @@ sys: -
 red: TemperGateTest foreign arm (a non-v2 child of `temper.slice`): `--check queue-oom` exits 82
 
 id: seed-host
-action: `seed-host apply` lands `Q`, `S`, `L`, `t_L`, the drop-ins, rootless `temper-docker`'s prerequisites (`/etc/subuid`/`subgid`, the rootlesskit AppArmor profile) and the rows file, `<T>`, `<A>` and `<D>` substituted, appending the md5 of each gate input it writes and the source revision to the root-owned ledger `/etc/temper/ledger` in the same act (C-G2, R12-2; M2 step 3; S2). It installs no package (R10-8): `uidmap`, `slirp4netns` and `passt` are the owner's first-act root step on every host; `seed-host` reads them with `dpkg-query` and exits 83 if one is absent. It writes no cron or at file: those are the first act's (C-E1), and `unseed` leaves them. On cloudbb-10 at S0 the first act (S0-B) lands a provisional `temper.slice` `MemoryMax=Q0` before any check (RP-8); `seed-host` takes it over at S2
+action: `seed-host apply` lands `Q`, `S`, `L`, `t_L`, the drop-ins, rootless `temper-docker`'s prerequisites (`/etc/subuid`/`subgid`, the rootlesskit AppArmor profile) and the rows file, `<T>`, `<A>` and `<D>` substituted, appending the md5 of each gate input it writes and the source revision to the root-owned ledger `/etc/temper/ledger` in the same act (C-G2, R12-2; M2 step 3; S2). It installs no package (R10-8): `uidmap`, `slirp4netns` and `passt` are the owner's first-act root step on every host; `seed-host` reads them with `dpkg-query` and exits 83 if one is absent. It writes no cron or at file: those are the first act's (C-E1). On cloudbb-10 at S0 the first act (S0-B) lands a provisional `temper.slice` `MemoryMax=Q0` before any check (RP-8); `seed-host` takes it over at S2
 hosts: cloudbb-10, bigboy, cloudbb-9
 reach: `temper.slice`, `system.slice`, `user.slice`
 own: -
@@ -272,20 +272,6 @@ enforcer: DAC; sudoers allows only the gate
 breaks: a terms file uid `temper` can write: the drift read's D9
 sys: -
 red: SeedGateNumericTest: `user.slice` pinned above L/(1+m); the call exits 82; mutation: drop the condition: `seed-host` writes `L`: red
-
-id: unseed
-action: `seed-host unseed` (M5, the drill, `UnseedRestoresHostTest`): stops and removes `temper-docker` and the drop-ins; caps raised to `infinity` end nothing. It leaves the first act's files (uid `temper`, the gate, `/etc/temper`, `cron.allow`, `at.allow`, the login key): those go only with the first act's own rollback
-hosts: cloudbb-10, bigboy, cloudbb-9
-reach: the v2 party
-own: own: the v2 party
-kind: confined
-pre: v2-party other-work = 0 (M5's drain: 0 units, 0 unacknowledged records)
-privilege: root
-act: gate /usr/local/sbin/seed-host unseed | target: the terms file
-enforcer: DAC; sudoers allows only the gate
-breaks: as `seed-host`
-sys: -
-red: the drill: M5 with one job running exits 82 until it seals; mutation (no drain read) leaves a unit: red
 
 id: rootless-recheck
 action: S8, after step 3 on each moved host: the move script runs C6 (r1) and (h1) on `temper-docker` (`docker run --rm`), records the `dockerd`/`rootlesskit` version pair, and reads `docker info .Driver` != `vfs`, stopping the move on red (C-P1's per-host re-check, restated for rootless; R10-12)
@@ -301,113 +287,6 @@ enforcer: the move script's exit status; red stops the move before step 4
 breaks: a host whose `temper-docker` runs rootful (a hand install): (r1) reads `rootless` absent
 sys: -
 red: MoveRecheckRootlessTest: a fixture host whose `temper-docker` reports no `rootless` security option, and one whose `.Driver` reads `vfs`; without the step the move reaches step 4: red
-
-id: sockwatch-stop
-action: stop `bb-sockwatch` by pid at M2 step 2.6 on a host past its first act (bigboy; cloudbb-10's drill re-move). On cloudbb-10 at S0A (item 7, done) and on cloudbb-9 at its move it is a v1-era act of `aether` (S-1; Table V)
-# where: cloudbb-10 at the drill's re-move; bigboy at its move, if it still runs
-hosts: bigboy, cloudbb-10
-reach: one pid
-own: named: the pid
-kind: confined
-pre: identity: uid `aether`, `argv[0..1]` = `bash /home/aether/tools/bb-sockwatch`, the recorded start time, read through the pidfd's `/proc` entry (P-7); never a pattern kill
-privilege: kill(2): uid `aether`, or `CAP_KILL`
-act: gate @signal TERM {pid} {start} | target: uid `aether`; `argv[0]`=`bash`, `argv[1]`=`/home/aether/tools/bb-sockwatch`; start time = {start}
-enforcer: kill(2) uid match; the gate's pidfd
-breaks: pid reuse between the read and the signal: closed by the pidfd
-sys: -
-red: TemperGateTest identity arm (P-7): a fixture `bash /tmp/sleep-loop` of uid `aether` with the right pid and start time exits 85, run in a throwaway container with a user `aether` (r13g: none runs on a closed host); mutation: check `exe` only: red
-
-id: aether-terminate
-action: r13g: the close's stop on a host past its first act (bigboy at its move; cloudbb-10 at the drill's re-move): end every process whose uid is `aether`'s and whose census disposition is `remove`, after a1-a6 (design §13.2.2), so the `mark` act can write the marker. Before a host's first act the stop is the owner's root `pkill -KILL -U aether` (Table V, V5, V16)
-# where: M2 step 2.7, between `v1-identity-close.sh close` and `mark`
-hosts: bigboy, cloudbb-10
-reach: every pid whose `/proc/<pid>/status` `Uid:` line holds `aether`'s uid, listed by the census with disposition `remove`
-own: named: each pid and its start time from the census listing
-kind: confined
-pre: identity: uid `aether` (any of the four uids) and the recorded start time, read through the pidfd's `/proc` entry (P-7); never a pattern kill
-privilege: kill(2): uid `aether`, or `CAP_KILL`
-act: gate @signal KILL {pid} {start} | target: uid `aether`; start time = {start}
-enforcer: kill(2) uid match; the gate's pidfd
-breaks: pid reuse between the read and the signal: closed by the pidfd; a process started after the census: not reached, and `mark` refuses (P08)
-sys: -
-red: TemperGateTest identity arm (P-7): a fixture `sleep 600` of the fixture uid `tfixture` given as {pid} exits 85 (uid mismatch); mutation: drop the uid check: the fixture dies: red
-
-id: v1-closed-read
-action: r13g: the reader `ops/bb/v1-closed.sh` (design §13.2.3) as root, on a host past its first act, in mode `drain` or `closed`; it prints the gate's key lines and the census, and writes nothing (P16: it exits 4 unless uid 0)
-# where: M2 steps 2.4 and 2.7 on bigboy and on cloudbb-10's drill re-move; V11's arms after S0-B
-hosts: cloudbb-10, bigboy
-reach: -
-own: -
-kind: read
-pre: -
-privilege: root (it reads `aether`'s queue directories, its account's shadow fields, every pid's status and root's dockerd)
-act: gate /usr/local/lib/temper-gate/v1-closed drain | target: the fixed root script (a gate input, md5 in the ledger), mode `drain`, no path argument
-act: gate /usr/local/lib/temper-gate/v1-closed closed | target: the same script, mode `closed`, no path argument
-enforcer: the kernel's DAC refuses uid `temper`'s direct read of `aether`'s space and of `/etc/shadow`; sudoers allows only the gate
-breaks: a reader that takes a path argument (then it reads anything root can)
-sys: -
-red: V1ClosedCheck (S8, on bigboy and the drill's re-move): the row's `closed` output equals the owner's root run of the same script, line for line; mutation: give the script a path argument: its `/etc/shadow` arm prints a line: red
-
-id: controller-hosts-read
-action: C-G3 (R12-1): root reads v1's `controller.toml` in `aether`'s space for uid `temper` and prints only each `[[hosts]]` block name and its `retireAt` (or `-`), or `absent` where the file does not exist; it writes the same lines, the file's md5 and the read time to `/run/temper/controller-hosts` (root:root 0644, written to a temporary file and renamed), so the output is root-owned. uid `temper` reads nothing under `/home/aether` directly (`/home/aether` is 750 on all three hosts, `controller.toml` 600 on bigboy) and no ACL is added (D11's baseline relies on that refusal)
-# where: the Mac driver calls it on bigboy; `AetherSpaceReadTest` runs it on each host past its first act
-hosts: cloudbb-10, bigboy, cloudbb-9
-reach: -
-own: -
-kind: read
-pre: -
-privilege: root (DAC: `/home/aether` 750, `~/.config/temper` 700, `controller.toml` 600 `aether:aether`)
-act: gate /usr/local/lib/temper-gate/controller-hosts | target: the fixed root script (a gate input, md5 in the ledger): opens `/home/aether/.config/temper/controller.toml` with `O_NOFOLLOW`, takes no argument, prints only block names and `retireAt` values
-enforcer: the kernel's DAC refuses uid `temper`'s direct read; sudoers allows only the gate
-breaks: a step that opens a path under `/home/aether` as uid `temper` (the DAC refuses it: EACCES, 83); a reader that takes a path argument (then it reads anything root can)
-sys: -
-red: AetherSpaceReadTest (each host past its first act): as uid `temper`, a direct open of `/home/aether/.config/temper/controller.toml` exits 83 (EACCES) and the row exits 0 (bigboy: the block names; cloudbb-10 and cloudbb-9: `absent`); mutation: give the script a path argument: the test's `/etc/shadow` arm prints a line: red; mutation: add uid `temper` to group `aether`: the direct arm exits 0: red
-
-id: v1-controller-restart
-action: restart v1's controller (`temper-controller.service`) on bigboy past its first act (S3A): each move's (i1), (i2); the drill's reopen and re-move; rollbacks' restore of the block (M5 step 7 (a)). S0A items 8 and 10 were v1-era acts of `aether` (Table V)
-# where: the controller; its reach is every v1 worker host
-hosts: bigboy
-reach: the controller unit; each worker link; a retired host's worker exits on it (FrameLoop.java:83-84); unknown: whether a non-retired worker's running units survive
-own: named: the unit; the retired host's worker pid
-kind: reaching
-pre: identity on bigboy and P0-1 (0 active units for the retired host); for each w in W PAST its first act: N(a) on w (every non-empty `docker-<id>.scope` outside `temper.slice` whose id is not in Standing(w)), by the check form over ssh; for each w in W BEFORE its first act: no gate term (S-1): w is read by its v1 rows, P0-1 for w, recorded in the transcript. W = the `[[hosts]]` blocks of bigboy's `controller.toml`, as row `controller-hosts-read` prints them (C-G3), with no `retireAt` <= now, each resolved through the recorded host map for the stage (C-R2, C-E1)
-privilege: uid `aether` (its user manager), or root (`systemctl --machine=aether@.host --user`)
-act: gate /usr/bin/systemctl --machine=aether@.host --user restart temper-controller.service | target: the unit's `FragmentPath` = the recorded path
-enforcer: the user-manager uid boundary; the worker check from the Mac (`temper-gate --check v1-controller-restart --all-workers`: W from `controller-hosts-read`'s root-owned output on bigboy, each worker's installed inputs against its ledger, C-G2, C-G3) precedes the call (RP-4)
-breaks: `aether`'s own shell restarts it (RP-2); the stateless gate on bigboy reads only bigboy (RP-4)
-sys: act
-red: ControllerRestartGatesEveryWorkerTest: a fixture `controller.toml` with an extra moved worker whose check exits 82; an unmoved worker is printed `v1-era: P0-1` and never logged into; an unmapped block name; a mapped alias whose remote `hostname` differs: each exits 83 or 82 and the restart does not run; its host arm on bigboy (S8, real modes): W comes only from `controller-hosts-read`, and a driver that opens `controller.toml` directly exits 83; mutation: take W from a typed list: red
-
-id: kiln-stop
-action: bigboy's move step 2: stop and disable `kiln.service` (a user unit of `aether`) and stop `kiln-pg` (a system-daemon container)
-hosts: bigboy
-reach: the unit; the container
-own: named: the unit (name and `FragmentPath`), the container id
-kind: confined
-pre: identity
-privilege: uid `aether` or root for the unit; `docker` group for the container (HF-1)
-act: gate /usr/bin/systemctl --machine=aether@.host --user disable --now kiln.service | target: `FragmentPath` = the recorded path
-act: gate /usr/bin/docker -H unix:///var/run/docker.sock stop {cid} | target: the id recorded as `kiln-pg` in Standing(bigboy)
-other: `aether` and `siy` hold `docker` on bigboy (HF-2, RP-2)
-enforcer: the user-manager uid boundary; socket DAC
-breaks: `aether` acting directly (RP-2)
-sys: act
-red: TemperGateTest identity arm (a fixture unit named `kiln.service` with another `FragmentPath`): exits 85
-
-id: temper-pg-recreate
-action: bigboy's move step 3, and its rollback: recreate `temper-pg` on the system daemon on its named volume
-hosts: bigboy
-reach: the container
-own: named: the id recorded in Standing(bigboy)
-kind: confined
-pre: identity; `temperd` stopped
-privilege: `docker` group (HF-1); root to rewrite Standing(bigboy)
-act: gate /usr/local/lib/temper-gate/temper-pg-recreate {cid} | target: {cid} = the id recorded in Standing(bigboy); the fixed root script (C-G2: it rewrites `/etc/temper/standing` and appends the new md5 to `/etc/temper/ledger` in the same act) removes it, runs the literal `docker run --cgroup-parent=system.slice --memory=P --memory-swap=P --oom-score-adj=-900 …` and writes the new id
-act: gate /usr/local/lib/temper-gate/temper-pg-recreate --rollback {cid} | target: the same
-enforcer: socket DAC
-breaks: as `kiln-stop`
-sys: act
-red: TemperPgGateTest: `temper-pg` renamed to a fixture container of another id: the call exits 85; mutation: match by name: the fixture is removed: red
 
 id: tunnel-stop
 action: stop or break a tunnel `temper-tunnel@<h>` (S3A C9 (a), (b); S8's host-silent window; S8 cloudbb-9's rollback `disable --now`)
@@ -439,37 +318,6 @@ enforcer: polkit for `temperd`; the user-manager boundary for the agent
 breaks: uid `temper` signalling `temperd`'s processes directly: kill(2) allows it; that is v2's own party (RP-6)
 sys: -
 red: TemperGateTest v2-party arm with `--check kill-matrix`
-
-id: s3a-rollback
-action: S3A's rollback: stop and disable `temperd` and both tunnel units
-hosts: bigboy
-reach: the named units
-own: named: the units
-kind: confined
-pre: identity
-privilege: manage-units or root
-act: gate /usr/bin/systemctl disable --now temperd.service | target: `FragmentPath` = `/etc/systemd/system/temperd.service`
-act: gate /usr/bin/systemctl disable --now {unit:temper-tunnel@cloudbb-9.service|temper-tunnel@cloudbb-10.service} | target: the recorded `FragmentPath`
-enforcer: polkit
-breaks: none beyond G
-sys: -
-red: TemperGateTest identity arm with `--check s3a-rollback`
-
-id: temperd-stop
-action: S8 bigboy: stop `temperd` for move step 3 (the `temper-pg` recreate runs while it is stopped) and start it after; bigboy's rollback stops `temper-agent` and `temperd` (R9-7)
-hosts: bigboy
-reach: `temperd.service`; the agent unit
-own: named: the units (name, `FragmentPath`)
-kind: confined
-pre: identity
-privilege: manage-units or root for `temperd`; own manager for the agent
-act: gate /usr/bin/systemctl stop temperd.service | target: `FragmentPath` = `/etc/systemd/system/temperd.service`
-act: gate /usr/bin/systemctl start temperd.service | target: the same
-act: confined `systemctl --user stop temper-agent.service` | boundary: own user manager
-enforcer: polkit; the user-manager boundary
-breaks: none beyond G
-sys: -
-red: TemperdStopGateTest: a fixture `temperd.service` with another `FragmentPath`: exits 85; mutation: drop the identity read: red
 
 id: controller-deploy
 action: S8 M3: one controller deploy and one rollback by symlink, each restarting `temperd` (R9-7)

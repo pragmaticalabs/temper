@@ -76,9 +76,6 @@ final class RowsLint {
                                                                       "the systemd template instance `user@<T>.service` (design-v2-r13.md:74, :98: uid temper's user manager)"),
                                                         "tunnel-stop",
                                                         new Exemption("@",
-                                                                      "the systemd template instances `temper-tunnel@<host>.service` (design-v2-r13.md:352, :961-962)"),
-                                                        "s3a-rollback",
-                                                        new Exemption("@",
                                                                       "the systemd template instances `temper-tunnel@<host>.service` (design-v2-r13.md:352, :961-962)"));
 
     /// F2, the act table's kind column: the acts a `kind: read` row may carry, each a gate template's tokens (`open`: more arguments may
@@ -87,10 +84,7 @@ final class RowsLint {
     /// :345, :360, :543, :558. Settles with: the Architect's own act table.
     record ReadAct(String tokens, boolean open) {}
 
-    static final List<ReadAct> READ_ACTS = List.of(new ReadAct("/usr/local/lib/temper-gate/v1-closed drain", false),
-                                                   new ReadAct("/usr/local/lib/temper-gate/v1-closed closed", false),
-                                                   new ReadAct("/usr/local/lib/temper-gate/controller-hosts", false),
-                                                   new ReadAct("/usr/bin/docker -H unix:///var/run/docker.sock events", true),
+    static final List<ReadAct> READ_ACTS = List.of(new ReadAct("/usr/bin/docker -H unix:///var/run/docker.sock events", true),
                                                    new ReadAct("/usr/local/lib/temper-gate/drift-read", false));
 
     /// BB3 (bigbang-plan.md §1, C-BB-PLAN §5.3): the ten rows dropped from the gate's data. The lint refuses each as a whole token in any
@@ -107,11 +101,15 @@ final class RowsLint {
                                                     "unseed");
 
     static List<String> droppedIds(String text) {
-        return List.of();
-    }
+        var errs = new ArrayList<String>();
 
-    static List<String> hostsMapLint(String mapText, String entryText) {
-        return List.of();
+        for (var id : DROPPED_IDS) {
+            if (Pattern.compile("(?<![A-Za-z0-9_-])" + Pattern.quote(id) + "(?![A-Za-z0-9_-])").matcher(text).find()) {
+                errs.add("dropped id " + id + " appears (bigbang-plan.md §1; C-BB-PLAN §5.3)");
+            }
+        }
+
+        return errs;
     }
 
     private RowsLint() {}
@@ -180,6 +178,7 @@ final class RowsLint {
         }
 
         errs.addAll(placeholders(text));
+        errs.addAll(droppedIds(text));
         if (seen.isEmpty()) {
             errs.add("no rows");
         }
@@ -494,6 +493,7 @@ final class RowsLint {
         }
 
         errs.addAll(placeholders(text));
+        errs.addAll(droppedIds(text));
 
         return errs;
     }
@@ -559,16 +559,57 @@ final class RowsLint {
     }
 
     // ---- hosts.map ----
-    /// `hosts.map`, generated from `entry-points.rows`' `map:` lines: one line per block, `<block> <v1 alias> <v1 id -un> <v2 alias>
-    /// <v2 id -un>` (the v1-era login, then the login from the host's first act; C-R2, C-E1).
+    /// `hosts.map`, generated from `entry-points.rows`' `map:` lines: one line per block, `<block> <v2 alias> <v2 id -un>` (the login from
+    /// the host's first act; C-R2, C-E1). The v1-era login of the `map:` line is not carried (bigbang-plan.md §2, G3).
     static String hostsMap(String entryText) {
         var out = new StringBuilder();
 
         for (var m : entries(entryText, new ArrayList<>()).maps().values()) {
-            out.append(m[0]).append(' ').append(m[1]).append(' ').append(m[2]).append('\n');
+            out.append(m[0]).append(' ').append(m[2]).append('\n');
         }
 
         return out.toString();
+    }
+
+    /// The lint of `hosts.map` against `entry-points.rows`: exactly `<block> <v2 alias> <v2 id -un>` per block, and the v2 login of that
+    /// block's `map:` line. A v1 column is named: a fifth/fourth field, the v1 alias, the v1 uid.
+    static List<String> hostsMapLint(String mapText, String entryText) {
+        var errs = new ArrayList<String>();
+        var maps = entries(entryText, new ArrayList<>()).maps();
+        var seen = new LinkedHashSet<String>();
+
+        for (var line : mapText.split("\n", -1)) {
+            if (!line.isEmpty()) {
+                hostsMapLine(line, maps, seen, errs);
+            }
+        }
+
+        if (!seen.equals(maps.keySet())) {
+            errs.add("hosts.map blocks " + seen + " are not the entry points' map blocks " + maps.keySet());
+        }
+
+        return errs;
+    }
+
+    private static void hostsMapLine(String line, Map<String, String[]> maps, Set<String> seen, List<String> errs) {
+        var f = line.split(" ", -1);
+
+        if (f.length != 3) {
+            errs.add("hosts.map line wants 3 fields '<block> <v2 alias> <v2 uid>' (no v1 column): " + line);
+        } else if (!maps.containsKey(f[0]) || !seen.add(f[0])) {
+            errs.add("hosts.map block " + f[0] + " is unknown or repeated: " + line);
+        } else {
+            var v1 = maps.get(f[0])[1].split(" ");
+            var v2 = maps.get(f[0])[2].split(" ");
+
+            if (f[1].equals(v1[0]) && !f[1].equals(v2[0])) {
+                errs.add("hosts.map carries the v1 alias " + f[1] + ": " + line);
+            } else if (f[2].equals(v1[1]) && !f[2].equals(v2[1])) {
+                errs.add("hosts.map carries the v1 uid " + f[2] + ": " + line);
+            } else if (!f[1].equals(v2[0]) || !f[2].equals(v2[1])) {
+                errs.add("hosts.map line is not the login of the entry point's map line (" + String.join(" ", v2) + "): " + line);
+            }
+        }
     }
 
     // ---- the rows the stages name ----
@@ -661,6 +702,8 @@ final class RowsLint {
         for (var step : steps) {
             step(step, byId, entries, errs);
         }
+
+        errs.addAll(droppedIds(stepsText));
 
         for (var id : byId.keySet()) {
             if (steps.stream().noneMatch(s -> s.ref().equals(id))) {
