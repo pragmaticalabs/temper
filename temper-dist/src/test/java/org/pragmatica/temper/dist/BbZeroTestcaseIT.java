@@ -391,6 +391,20 @@ class BbZeroTestcaseIT {
         assertRefused(old, "fx.ATest=0", "fx.ATest");
     }
 
+    /// #189 F4: a lib that names no launcher entry (every entry a plugin's) is a refusal of the launch's count, never a count of nothing read as
+    /// a pass or a directory guessed. Mutation: the empty-name refusal removed in bb-build -> the join of '' reads the ticket's directory
+    /// under target/, no such report, still 0 testcases but without the reason: the message assertion goes red.
+    @Test
+    void aLibWithoutALauncherEntry_refusesTheLaunchCount_namingTheReason() throws Exception {
+        Files.writeString(tools.resolve("bb-queue-lib.sh"),
+                          Files.readString(BbFixtures.OPS_BB.resolve("bb-queue-lib.sh"))
+                               .replaceAll("(?m)^BB_REPORT_DIRS=.*$", "BB_REPORT_DIRS='surefire-reports* failsafe-reports*'"));
+        var run = launchIn("bb-test-reports", report("$D", "junit-jupiter", cases("fx.ATest")), "1", "fx.ATest");
+
+        assertThat(run.rc()).as(run.log()).isEqualTo("19");
+        assertThat(run.log()).contains("no launcher report directory: BB_LAUNCHER_REPORT_DIR (bb-queue-lib.sh) is empty or missing");
+    }
+
     @Test
     void aLaunchCountsOnlyItsOwnTicketsReports() throws Exception {
         var run = launch(report("m/target/bb-test-reports/other-ticket", "junit-jupiter", cases("fx.ATest"))
