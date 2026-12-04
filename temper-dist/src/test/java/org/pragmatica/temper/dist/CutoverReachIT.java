@@ -182,7 +182,7 @@ class CutoverReachIT {
         }
     }
 
-    static final String USER_SERVICE = "enabled=static\nactive=active\nuser=root\nexec=/usr/lib/systemd/systemd --user\nwd=\ntriggers=\n";
+    static final String USER_SERVICE = "enabled=static\nactive=active\nuser=1001\nexec=/usr/lib/systemd/systemd --user\nwd=\ntriggers=\n";
     static final String CLOSED_BY_LOCK = "UsePAM no\nPasswordAuthentication no\n";
 
     static CutoverIT.Host hostClosedByTheLock(Path dir) throws Exception {
@@ -197,22 +197,22 @@ class CutoverReachIT {
         for (var m : mentions) { assertThat(stop.output().toLowerCase()).as("the RED names " + m).contains(m); }
     }
 
-    /// C-BB6-USERUNITS (a): aether's user units are left alone, so a user@<uid>.service that is still active after step 2 (a login session holds
-    /// it) is a failed final check, not something v1-stop reaches into. Control: with no session, linger off takes it down and the run is green.
+    /// C-BB6-USERUNITS (a): aether's user units are left alone, so a user@<uid>.service (it runs AS aether's uid: User=%i) that is still active after
+    /// step 2 because a login session holds it is a failed final check, not something v1-stop reaches into. The unit is deliberately not in
+    /// v1-units: either the census REFUSES it (exit 1, nothing changed; lane B may exempt or list it) or the final check is RED (exit 2); both name it.
     @Test
     void aUserServiceThatStaysActive_makesTheFinalCheckRed(@TempDir Path dir) throws Exception {
-        var h = hostClosedByTheLock(Files.createDirectories(dir.resolve("red")));
+        var h = hostClosedByTheLock(dir);
         h.put("fake/units/system/user@1001.service", USER_SERVICE);
         h.put("fake/session", "");
         assertThat(h.decision().get("user-service")).isEqualTo("yes");
+        var before = h.snapshot();
 
-        assertRed(h.script("v1-stop", "--live", CutoverIT.TIP), "user@1001");
+        var stop = h.script("v1-stop", "--live", CutoverIT.TIP);
 
-        var c = hostClosedByTheLock(Files.createDirectories(dir.resolve("green")));
-        c.put("fake/units/system/user@1001.service", USER_SERVICE);
-        var ok = c.script("v1-stop", "--live", CutoverIT.TIP);
-        assertThat(ok.rc()).as(ok.output()).isZero();
-        assertThat(c.reach()).isEmpty();
+        assertThat(stop.rc()).as(stop.output()).isIn(1, 2);
+        assertThat(stop.output()).contains("user@1001");
+        if (stop.rc() == 1) { assertThat(h.snapshot()).as("a refusal changes nothing").isEqualTo(before); }
     }
 
     /// C-BB6-USERUNITS (b): someone else able to act as aether (a sudoers Runas line, a polkit rule) is a door step 2 does not edit away: RED naming it.

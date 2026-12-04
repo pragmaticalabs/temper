@@ -137,4 +137,17 @@ class CutoverCensusIT {
 
         assertThat(refusedBeforeAnyAct(runs, stop, before, "sockwatch")).isEmpty();
     }
+
+    /// user@<uid>.service has User=%i: it runs AS aether's uid, so the census finds it (read only). Whether v1-units must list it or the census
+    /// exempts it as the user manager is lane B's decision; this test only forbids hiding it.
+    @Test
+    void census_findsTheUserManagerService_becauseItRunsAsAether(@TempDir Path dir) throws Exception {
+        var h = CutoverIT.Host.create(dir, "$6$salt$hash", List.of("# nothing listed yet"));
+        h.put("fake/units/system/user@1001.service", unit("static", "active", "1001", "/usr/lib/systemd/systemd --user", "", ""));
+
+        var census = h.script("v1-stop", "--census");
+
+        assertThat(census.rc()).as(census.output()).isZero();
+        assertThat(census.output()).contains("system user@1001.service");
+    }
 }
