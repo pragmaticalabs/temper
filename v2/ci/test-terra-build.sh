@@ -23,7 +23,7 @@ echo jar > "$d/core-9.9.9-rcT.jar"; echo jar > "$d/core-9.9.9-rcT-sources.jar"; 
 echo third > "$r/org/other/x.jar"
 MVN
 chmod +x "$tmp/bin/mvn"
-export PATH=$tmp/bin:$PATH MVN_MARK=$tmp/mvn.calls TERRA_REPO=$up TERRA_BRANCH=pinned
+export PATH=$tmp/bin:$PATH MVN=$tmp/bin/mvn TERRA_MVN_ARGS= MVN_MARK=$tmp/mvn.calls TERRA_REPO=$up TERRA_BRANCH=pinned
 
 refused() {  # refused <name> <pin sha> [prepare-cmd]: terra-build.sh must exit non-zero and never call mvn
     local n=$1 pin=$2; : > "$MVN_MARK"; rm -rf "$tmp/o-$n" "$tmp/o-$n.src"
