@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 /// #189: `bb-temper fetch` (and the per-module lines of `bb-temper report`) take every report directory the build wrote
 /// under `<module>/target/`, not only `surefire-reports` and `failsafe-reports`: an execution with its own
@@ -225,5 +226,59 @@ class BbTemperFetchIT {
         assertThat(fetch.err()).contains("defines no BB_REPORT_DIRS");
         assertThat(fetched()).isEmpty();
         assertThat(report.out()).contains("counts below are unavailable, not zero").doesNotContain("testcases");
+    }
+
+    /// #189 F1: a host listing that cannot be read refuses the fetch; an unreadable directory is never a smaller (passing) listing. The input:
+    /// a report directory the fetching user cannot enter. Mutation: find's errors discarded again (`2> /dev/null`) -> exit 0 with the
+    /// readable files only, red.
+    @Test
+    void anUnreadableDirectoryOnTheHost_refusesTheFetch_nonzero() throws Exception {
+        xml("m/target/surefire-reports", "TEST-a.xml", FRESH, 1);
+        var hidden = xml("m/target/failsafe-reports-x", "TEST-h.xml", FRESH, 1).getParent();
+
+        assertThat(hidden.toFile().setReadable(false) && hidden.toFile().setExecutable(false)).isTrue();
+        try {
+            assumeFalse(Files.isReadable(hidden), "root reads everything: the input cannot be built");
+            var run = fetch();
+
+            assertThat(run.rc()).as(run.out()).isEqualTo(74);
+            assertThat(run.err()).contains("failsafe-reports-x");
+            assertThat(fetched()).isEmpty();
+        } finally {
+            hidden.toFile().setReadable(true);
+            hidden.toFile().setExecutable(true);
+        }
+    }
+
+    /// #189 F1: no .bb/run.marker means the run's reports cannot be told from older ones: the fetch is refused, never an empty listing.
+    /// Mutation: the marker check removed -> find fails silently, nothing is listed, exit 0, red.
+    @Test
+    void aMissingRunMarker_refusesTheFetch_nonzero() throws Exception {
+        xml("m/target/surefire-reports", "TEST-a.xml", FRESH, 1);
+        Files.delete(co.resolve(".bb/run.marker"));
+        var run = fetch();
+
+        assertThat(run.rc()).as(run.out()).isEqualTo(74);
+        assertThat(run.err()).contains("run.marker");
+        assertThat(fetched()).isEmpty();
+    }
+
+    /// #189 F1, report side: a report directory the user cannot enter is named as unavailable, never left out of the counts as if empty.
+    /// Mutation: the discard back on the report's find -> no such line, red.
+    @Test
+    void report_namesAnUnreadableDirectory_asUnavailable_notAsZero() throws Exception {
+        xml("m/target/surefire-reports", "TEST-a.xml", FRESH, 1);
+        var hidden = xml("m/target/failsafe-reports-x", "TEST-h.xml", FRESH, 1).getParent();
+
+        assertThat(hidden.toFile().setReadable(false) && hidden.toFile().setExecutable(false)).isTrue();
+        try {
+            assumeFalse(Files.isReadable(hidden), "root reads everything: the input cannot be built");
+            var report = temper("report");
+
+            assertThat(report.out()).contains("m surefire 1 testcases").containsPattern("m failsafe-x .*unreadable.*not zero");
+        } finally {
+            hidden.toFile().setReadable(true);
+            hidden.toFile().setExecutable(true);
+        }
     }
 }
