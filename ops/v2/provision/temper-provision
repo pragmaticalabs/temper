@@ -483,6 +483,10 @@ def slice_targets(ctx):
 
 def plan_slices(ctx, s):
     if ctx.uid_t is None:
+        d = ctx.p("/etc/systemd/system")
+        stray = sorted(n for n in (os.listdir(d) if os.path.isdir(d) else []) if n.startswith("user-") and os.path.lexists(os.path.join(d, n, "90-temper.conf")))
+        if stray:  # no uid temper yet, so a drop-in of that name belongs to no uid of ours
+            return "REFUSE", "%s/%s/90-temper.conf exists but uid temper does not" % (d, stray[0]), ""
         return "DO", "user-<T>.slice drop-in MemoryMax=infinity", "rm the drop-in; systemctl daemon-reload"
     sts = [file_state(p, d, 0o644) for p, d in slice_targets(ctx)]
     for st, d in sts:
