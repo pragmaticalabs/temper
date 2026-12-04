@@ -8,6 +8,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.book.GrantBudget;
+import org.pragmatica.temper.v2.agent.book.GrantRecord;
 import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -35,6 +36,16 @@ public sealed interface BookStores {
     /// The reading `acceptText` inverts.
     static Result<AcceptRecord> acceptRecord(String text) {
         return MAPPER.readString(text, AcceptRecord.class);
+    }
+
+    /// The text of `grant.json` (the grant writer's).
+    static Result<String> grantText(GrantRecord record) {
+        return org.pragmatica.lang.utils.Causes.cause("RED-FIRST STUB").result();
+    }
+
+    /// The reading `grantText` inverts.
+    static Result<GrantRecord> grantRecord(String text) {
+        return org.pragmatica.lang.utils.Causes.cause("RED-FIRST STUB").result();
     }
 
     /// The budget of a `grant.json`; the other fields are ignored.

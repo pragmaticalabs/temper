@@ -1,0 +1,264 @@
+package org.pragmatica.temper.v2.agent;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.agent.adapter.BookStores;
+import org.pragmatica.temper.v2.agent.adapter.RunWindow;
+import org.pragmatica.temper.v2.agent.adapter.WindowAdapters;
+import org.pragmatica.temper.v2.agent.book.BookPaths;
+import org.pragmatica.temper.v2.agent.seam.CommandOutput;
+import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.agent.window.SealWindow;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.record.WindowKills;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// S2 WP10, IK's production reads end to end (D845-893): the baseline goes into `grant.json` at grant, the end is read from it at
+/// seal before the release, and the window comes from the seven-row table. Each row is a failure input here: the window the
+/// seal gets is the row's value, so a path that drops a read, reads the wrong baseline or reads another unit's cgroup turns one
+/// of them red. The unit twins of the table stay in `WindowTableTest` and `WindowReaderTest`.
+class RunWindowTest {
+    private static final TicketId ID = FakeTickets.id("7");
+    private static final Exit FAILED = Exit.Exited.exited(1);
+    private static final Exit OOM = Exit.Oom.oom();
+    private static final String JOB = "temper.slice/temper-job-7.service";
+    private static final String ISO = "temper.slice/temper-iso-7.slice";
+    private static final String ENTERED = "Thu 2026-12-03 09:00:00 UTC";
+    private static final String GLOBAL_LINE = "Out of memory: Killed process 4242 (java) total-vm:1kB\n";
+
+    /// A host with one run granted: the baseline is read now and sits in the ticket's `grant.json`.
+    private record Run(WindowFixture host, FakeTickets tickets, RunWindow window) {
+        static Run granted(Path root, boolean isolated) {
+            var host = baselineHost(root, isolated);
+            var tickets = FakeTickets.empty();
+            var window = RunWindow.runWindow(tickets, host.reader());
+
+            tickets.file("7", BookPaths.GRANT, window.grantText(1, 3, 100).unwrap());
+            return new Run(host, tickets, window);
+        }
+
+        WindowKills seal(Exit exit) {
+            return window.atSeal(ID, false, exit).unwrap().kills();
+        }
+    }
+
+    private static WindowFixture baselineHost(Path root, boolean isolated) {
+        var host = WindowFixture.under(root).vmstat(10).root("user.slice", 4, 0).root("temper.slice", 1, 1).queueLocal(2)
+                                .docker(3, ENTERED, WindowFixture.DOCKER_GROUP, 5).own(JOB, 0, 0);
+
+        return isolated ? host.own(ISO, 0, 0) : host;
+    }
+
+    @Test
+    void theGrantTextCarriesTheBudgetTheBookSumsAndTheBaseline(@TempDir Path root) {
+        var run = Run.granted(root, false);
+        var text = run.tickets().find(ID, BookPaths.GRANT).unwrap().unwrap();
+
+        var record = BookStores.grantRecord(text).unwrap();
+
+        assertThat(BookStores.grantBudget(text).unwrap().b()).isEqualTo(100);
+        assertThat(record.epoch()).isEqualTo(1);
+        assertThat(record.answerSeq()).isEqualTo(3);
+        assertThat(record.baseline()).isEqualTo(run.host().reader().baseline().unwrap());
+    }
+
+    @Test
+    void row1ADockerRestartSinceTheGrantReadsDockerRestart(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        run.host().docker(4, ENTERED, WindowFixture.DOCKER_GROUP, 5);
+
+        assertThat(run.seal(FAILED)).isEqualTo(WindowKills.DOCKER_RESTART);
+    }
+
+    @Test
+    void row2AKillNoRootChildCountsReadsHostOomAndIsLost(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        run.host().vmstat(11);
+        var window = run.window().atSeal(ID, false, FAILED).unwrap();
+
+        assertThat(window.kills()).isEqualTo(WindowKills.HOST_OOM);
+        assertThat(window.kills().lostReason().isPresent()).isTrue();
+    }
+
+    @Test
+    void row2AKillInARootChildWithoutALimitEventReadsHostOom(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        run.host().vmstat(12).root("user.slice", 6, 0);
+
+        assertThat(run.seal(FAILED)).isEqualTo(WindowKills.HOST_OOM);
+    }
+
+    @Test
+    void row2ACounterReadingHostOomWithNoJournalLineStaysLost(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        run.host().vmstat(13).root("user.slice", 7, 0).journal("");
+
+        assertThat(run.seal(OOM)).isEqualTo(WindowKills.HOST_OOM);
+        assertThat(run.seal(FAILED)).isEqualTo(WindowKills.HOST_OOM);
+    }
+
+    @Test
+    void row2AJournalLineWithQuietCountersAddsHostOom(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        run.host().journal(GLOBAL_LINE);
+
+        assertThat(run.seal(FAILED)).isEqualTo(WindowKills.HOST_OOM);
+    }
+
+    @Test
+    void row3AnOomExitWithNoKernelKillInTheUnitReadsOomd(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        assertThat(run.seal(OOM)).isEqualTo(WindowKills.OOMD);
+    }
+
+    @Test
+    void row4AKillInTheStandingDependenciesReadsStandingOom(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        run.host().docker(3, ENTERED, WindowFixture.DOCKER_GROUP, 6);
+
+        assertThat(run.seal(FAILED)).isEqualTo(WindowKills.STANDING_OOM);
+    }
+
+    @Test
+    void row5TemperSlicesOwnLimitReadsQueueOom(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        run.host().queueLocal(3);
+
+        assertThat(run.seal(FAILED)).isEqualTo(WindowKills.QUEUE_OOM);
+    }
+
+    @Test
+    void row6TheRunsOwnLimitReadsOwnAndAnOomExitIsItsOwnOutcome(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        run.host().own(JOB, 1, 1).root("temper.slice", 2, 2);
+
+        assertThat(run.seal(OOM)).isEqualTo(WindowKills.OWN);
+    }
+
+    @Test
+    void row7AnotherLimitsKillLeavesTheRunsOwnOutcomeAndNoKillReadsNone(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        assertThat(run.seal(FAILED)).isEqualTo(WindowKills.NONE);
+        run.host().vmstat(11).root("user.slice", 5, 1);
+        assertThat(run.seal(FAILED)).isEqualTo(WindowKills.OTHER);
+    }
+
+    @Test
+    void aReleasedNeighboursOwnLimitKillReadsOtherAndItsCgroupIsNeverRead(@TempDir Path root) throws Exception {
+        var neighbour = "user.slice/app-neighbour.scope";
+        var run = Run.granted(root, false);
+        run.host().own(neighbour, 0, 0);
+        var seen = new ArrayList<String>();
+        var sealing = RunWindow.runWindow(run.tickets(), run.host().readerOver(recording(run.host(), seen)));
+
+        Files.delete(run.host().onDisk(HostPath.CGROUP_MEMORY_EVENTS.in(neighbour).unwrap()));
+        run.host().vmstat(11).root("user.slice", 5, 1);
+        var window = sealing.atSeal(ID, false, FAILED).unwrap();
+
+        assertThat(window.kills()).isEqualTo(WindowKills.OTHER);
+        assertThat(seen).noneMatch(path -> path.contains("neighbour"));
+    }
+
+    @Test
+    void theSealReadsOnlyTheRootChildrenTheQueueTheDockerUnitAndTheRunsOwnCgroups(@TempDir Path root) {
+        var run = Run.granted(root, true);
+        var seen = new ArrayList<String>();
+        var sealing = RunWindow.runWindow(run.tickets(), run.host().readerOver(recording(run.host(), seen)));
+
+        sealing.atSeal(ID, true, FAILED).unwrap();
+
+        assertThat(seen).containsExactlyInAnyOrder(HostPath.VMSTAT.path(),
+                                                   events(HostPath.CGROUP_MEMORY_EVENTS, "user.slice"),
+                                                   events(HostPath.CGROUP_MEMORY_EVENTS, "temper.slice"),
+                                                   events(HostPath.CGROUP_MEMORY_EVENTS_LOCAL, "temper.slice"),
+                                                   events(HostPath.CGROUP_MEMORY_EVENTS, WindowFixture.DOCKER_GROUP),
+                                                   events(HostPath.CGROUP_MEMORY_EVENTS, JOB),
+                                                   events(HostPath.CGROUP_MEMORY_EVENTS, ISO));
+    }
+
+    @Test
+    void aPlainJobsOwnSetIsItsUnitAloneAndAnIsolatedJobsAddsItsSlice(@TempDir Path root) {
+        var plain = Run.granted(root.resolve("plain"), false);
+        var isolated = Run.granted(root.resolve("iso"), true);
+
+        plain.host().own(JOB, 0, 0);
+        isolated.host().own(ISO, 1, 1).root("temper.slice", 2, 2);
+
+        assertThat(plain.seal(OOM)).isEqualTo(WindowKills.OOMD);
+        assertThat(isolated.window().atSeal(ID, true, OOM).unwrap().kills()).isEqualTo(WindowKills.OWN);
+        assertThat(isolated.window().atSeal(ID, false, OOM).unwrap().kills()).isEqualTo(WindowKills.OOMD);
+        assertThat(BookPaths.isoCgroup(ID)).isEqualTo(ISO);
+    }
+
+    @Test
+    void theEndIsReadBeforeTheReleaseAndAfterItTheOwnCgroupIsGone(@TempDir Path root) throws Exception {
+        var run = Run.granted(root, false);
+        SealWindow hook = run.window();
+
+        assertThat(hook.atSeal(ID, false, FAILED).isSuccess()).isTrue();
+        Files.delete(run.host().onDisk(HostPath.CGROUP_MEMORY_EVENTS.in(JOB).unwrap()));
+        assertThat(hook.atSeal(ID, false, FAILED).isFailure()).isTrue();
+    }
+
+    @Test
+    void aSealWithoutAGrantFileHasNoBaselineAndFails(@TempDir Path root) {
+        var host = baselineHost(root, false);
+        var window = RunWindow.runWindow(FakeTickets.empty().bare("7"), host.reader());
+
+        assertThat(window.atSeal(ID, false, FAILED).isFailure()).isTrue();
+    }
+
+    @Test
+    void aGrantFileWithoutABaselineFailsNeverReadsAsAZeroBaseline(@TempDir Path root) {
+        var host = baselineHost(root, false);
+        var window = RunWindow.runWindow(FakeTickets.empty().granted("7", 100), host.reader());
+
+        assertThat(window.atSeal(ID, false, FAILED).isFailure()).isTrue();
+    }
+
+    @Test
+    void theProductionReaderReadsTheHostUnderItsRoot(@TempDir Path root) {
+        baselineHost(root, false);
+        CommandRunner systemctl = argv -> org.pragmatica.lang.Result.success(CommandOutput.commandOutput(0,
+                                                                                                         argv.getFirst().equals("systemctl") && argv.contains("--property=NRestarts")
+                                                                                                         ? "3\n"
+                                                                                                         : "\n"));
+
+        var baseline = WindowAdapters.reader(root, systemctl, Clock.fixed(WindowFixture.START, ZoneOffset.UTC)).baseline().unwrap();
+
+        assertThat(baseline.vmstat()).isEqualTo(10);
+        assertThat(baseline.roots()).containsOnlyKeys("user.slice", "temper.slice");
+        assertThat(baseline.docker().restarts()).isEqualTo(3);
+    }
+
+    private static String events(HostPath entry, String cgroup) {
+        return entry.in(cgroup).unwrap();
+    }
+
+    private static org.pragmatica.temper.v2.agent.seam.HostFiles recording(WindowFixture host, List<String> seen) {
+        return path -> {
+            seen.add(path);
+            return host.files().find(path);
+        };
+    }
+}
