@@ -281,7 +281,7 @@ def take_pins_a_stage_rev_only_when_given():
 
 
 def caps_of_names_the_file_before_equals_or_the_last_word():
-    plant_run(R(0, "/usr/bin/ping = cap_net_raw+ep\n/usr/bin/x cap_chown+ep\n", ""))
+    plant_run(R(0, "/usr/bin/ping = cap_net_raw+ep\n/usr/bin/x cap_chown+ep\nnospace\n", ""))
     eq(m.caps_of("/usr"), {"/usr/bin/ping": "cap_net_raw+ep", "/usr/bin/x": "cap_chown+ep"})
 
 
@@ -357,8 +357,8 @@ def edges_add_keeps_no_self_edge_and_no_duplicate():
     eq(e.table["u:a"], [("u:b", "p", None), ("u:b", "q", None)])
 
 
-def plant_view(getent_answer):
-    m.read_text = lambda p: "root:x:0:0::/:/bin/sh\n" if p == "/etc/passwd" else ""
+def plant_view(getent_answer, group=""):
+    m.read_text = lambda p: "root:x:0:0::/:/bin/sh\n" if p == "/etc/passwd" else (group if p == "/etc/group" else "")
     m.getent = lambda db, key: getent_answer
 
 
@@ -479,6 +479,98 @@ def polkit_returns_a_template_literal_is_unread():
 def polkit_wrapped_an_escaped_quote_does_not_end_the_string():
     eq(m.polkit_wrapped('("a\\")")'), True)
     eq(m.polkit_wrapped('("a\\")") || ("b")'), False)
+
+
+def run_a_timeout_is_unread():
+    def late(*a, **k):
+        raise m.subprocess.TimeoutExpired("x", 1)
+    m.subprocess.run = late
+    raises(m.Unread, m.run, ["/bin/x"])
+
+
+def read_d5_a_gone_file_is_skipped_and_caps_on_a_skipped_mount_are_not_read():
+    m.need_unless_gone = lambda p, k="file": None
+    m.caps_of = lambda mp: {}
+    plant_run(R(0, "/a/gone\n", ""))
+    eq(m.read_d5({"walked": [("/a", "ext4")], "skipped": []}).keys, set())
+    m.need_unless_gone = lambda p, k="file": NS(st=NS(st_mode=0o104755))
+    m.caps_of = lambda mp: {"/s/x": "cap_a", "/a/y": "cap_b"}
+    plant_run(R(0, "", ""))
+    eq(m.read_d5({"walked": [("/a", "ext4")], "skipped": [("/s", "tmpfs")]}).keys, {"/a/y mode=4755 caps=cap_b"})
+
+
+def host_read_a_device_is_unreadable():
+    eq(m.host_read("/dev/null").state, m.UNREADABLE)
+
+
+def view_group_file_lines_without_a_numeric_gid_are_skipped():
+    plant_view(None, "short\nbad:x:nan:\nok:x:5:u\n")
+    eq(set(m.View(ACCOUNT).groups), {"ok"})
+
+
+def read_d11_short_lines_and_headers_are_skipped():
+    plant_run(R(0, "Netid State\nLISTEN 0 4 0.0.0.0:22 users\nshort 1\n", ""))
+    eq(m.read_d11({}).keys, {"tcp 0.0.0.0:22", "unix users"})
+
+
+def units_without_any_unit_asks_for_no_properties():
+    m.UNIT_CACHE.clear()
+    plant_run(R(0, "", ""), R(1, "", ""))
+    eq(m.units(), [])
+
+
+def view_group_malformed_getent_record_is_unread():
+    for record in ("g:x", "g:x:abc:"):
+        plant_view(record)
+        raises(m.Unread, m.View(ACCOUNT).group, "nogroup")
+
+
+def polkit_who_a_conjunction_admits_what_its_narrowest_user_term_admits():
+    eq(m.polkit_who('subject.user == "a" && subject.active'), frozenset([("u", "a")]))
+    eq(m.polkit_who('subject.user == "a" && subject.user == "b"'), frozenset())
+    eq(m.polkit_who('subject.isInGroup("g") && subject.local'), frozenset([("g", "g")]))
+    eq(m.polkit_who('subject.isInGroup("g") && subject.user == "a"'), frozenset([("u", "a")]))
+    eq(m.polkit_who('action.id == "x" && subject.local'), None)
+
+
+def polkit_who_a_neutral_alternative_admits_everyone():
+    eq(m.polkit_who('subject.user == "a" || action.id == "x"'), None)
+
+
+def sshd_lines_a_match_block_that_may_apply_to_aether_is_noted():
+    for block, noted in ((b"Match User aether\n Port 1\n", 1), (b"Match Group wheel\n Port 1\n", 1), (b"Match User !bob\n", 1), (b"Match User bob,al\n", 0)):
+        m.host_read = lambda p, k="file", b=block: m.Got(m.READ, b, None, "")
+        notes = []
+        m.sshd_lines("/etc/ssh/sshd_config", notes)
+        eq(len(notes), noted, repr(block))
+
+
+def sudo_rules_a_defaults_heading_ends_the_rules_section():
+    plant_run(R(0, "User u may run the following commands on h:\n    (root) ALL\nMatching Defaults entries for u on h:\n    env_reset\n", ""))
+    eq(m.sudo_rules("u"), [("root", "(root) ALL")])
+
+
+def aether_keys_an_absolute_keys_file_is_not_joined_to_home():
+    m.sshd_lines = lambda p, notes: [("authorizedkeysfile", "/abs/keys .ssh/k2")]
+    seen = []
+    m.host_read = lambda p, k="file": seen.append(p) or m.Got(m.READ, b"ssh-rsa AAA\n", None, "")
+    eq(m.aether_keys(ACCOUNT, [])[1], "/abs/keys")
+    m.sshd_lines = lambda p, notes: [("authorizedkeysfile", ".ssh/k2")]
+    eq(m.aether_keys(ACCOUNT, [])[1], "/home/aether/.ssh/k2")
+
+
+def compare_names_the_held_back_names_only_when_there_are_some():
+    m.load_baseline = lambda: ({}, {}, None)
+    m.Subject = lambda a, b: NS(user="temper", uid=1)
+    m.collect = lambda *a: ([], [], {c: m.Obs() for c in m.CLASSES})
+    m.judge = lambda cls, o, b: ("green", [])
+    m.root_only_file = lambda cls, held: "F"
+    for held, want in (([], False), (["new: x"], True)):
+        m.hold_back = lambda cls, red, h=held: (red, h)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            m.compare()
+        eq("held back" in buf.getvalue(), want, repr(held))
 
 
 CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_login", "plant_empty_cron", "plant_pid_ns", "plant_view")}
