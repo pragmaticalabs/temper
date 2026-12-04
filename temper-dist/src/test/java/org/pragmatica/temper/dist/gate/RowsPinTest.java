@@ -14,6 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RowsPinTest {
     static final String HOST_GATES_ROWS_MD5 = "142fda069f02862a712236c73429c522";
     static final String ENTRY_POINTS_ROWS_MD5 = "e4ee9c38adbbb7567fabc250874aa1ed";
+    static final String HOST_STEPS_ROWS_MD5 = "51a0d2046621c6c7f50942260848afc6";
     static final String HOSTS_MAP_MD5 = "c03151517a915d0da6218870e99631e6";
 
     @Test
@@ -24,6 +25,11 @@ class RowsPinTest {
     @Test
     void entryPointsRows_isTheFrozenCopy() {
         assertThat(GateData.md5("entry-points.rows")).isEqualTo(ENTRY_POINTS_ROWS_MD5);
+    }
+
+    @Test
+    void hostStepsRows_isTheFrozenCopy() {
+        assertThat(GateData.md5("host-steps.rows")).isEqualTo(HOST_STEPS_ROWS_MD5);
     }
 
     @Test

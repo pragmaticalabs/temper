@@ -68,6 +68,15 @@ final class RowsLint {
 
     static final Map<String, Exemption> EXEMPT = Map.of();
 
+    /// STUBS for the red-first commit: the F5 joins and the F6 derivation the fix fills.
+    static List<String> joins(String rowsText, String stepsText, String entryText) {
+        return List.of();
+    }
+
+    static String stageRowLines(String stepsText) {
+        return "";
+    }
+
     private RowsLint() {}
 
     /// A block: single-valued keys in file order, and the act lines (a row may carry several).
