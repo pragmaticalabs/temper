@@ -13,14 +13,9 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 public interface BookWriter {
     /// Writes `accept.json` for an accepted offer.
     Result<Unit> accept(AcceptRecord record);
-
     Result<Option<TicketId>> grant(TicketId id, long epoch, long answerSeq);
-
     Result<Unit> start(TicketId id);
-
     Result<Unit> revoke(TicketId id);
-
     Result<Unit> discardOlderThan(long epoch);
-
     Result<Unit> retire();
 }

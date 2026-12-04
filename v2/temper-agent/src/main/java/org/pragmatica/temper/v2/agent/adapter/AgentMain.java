@@ -43,7 +43,6 @@ public sealed interface AgentMain {
 
     private static PollLoop loop(AgentConfig config, Path dir) {
         var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
-
         var host = Path.of("/");
         var files = HostAdapters.rootedFiles(host);
         var tickets = BookStores.jsonStore(DiskTickets.diskTickets(HostDirectories.rootedDirectories(host),
@@ -64,7 +63,13 @@ public sealed interface AgentMain {
                                                                      config.controller(),
                                                                      config.key(),
                                                                      hooks),
-                                 HostBook.hostBook(files, tickets, Cgroups.AGENT, disk, terms, new UnwiredWriter(), refusals),
+                                 HostBook.hostBook(files,
+                                                   tickets,
+                                                   Cgroups.AGENT,
+                                                   disk,
+                                                   terms,
+                                                   new UnwiredWriter(),
+                                                   refusals),
                                  Unwired.extras(),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);

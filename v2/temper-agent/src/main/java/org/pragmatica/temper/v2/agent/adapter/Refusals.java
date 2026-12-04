@@ -24,12 +24,14 @@ public final class Refusals {
 
     public Unit record(Refused refused) {
         byId.put(refused.id(), refused);
+
         return unit();
     }
 
     /// An id that is accepted after it was refused leaves `refused[]`.
     public Unit forget(TicketId id) {
         byId.remove(id);
+
         return unit();
     }
 

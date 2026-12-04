@@ -42,12 +42,7 @@ public record TermsProgram(CommandRunner runner, HostFiles files, String workspa
 
     @Override
     public Result<AgentTerms> read() {
-        return Result.all(term("A"),
-                          term("arc_cap"),
-                          term("reserve"),
-                          term("disk_floor"),
-                          sha256())
-                     .flatMap(this::terms);
+        return Result.all(term("A"), term("arc_cap"), term("reserve"), term("disk_floor"), sha256()).flatMap(this::terms);
     }
 
     private Result<AgentTerms> terms(long a, long arcCap, long reserve, long diskFloor, String sha256) {
@@ -77,8 +72,6 @@ public record TermsProgram(CommandRunner runner, HostFiles files, String workspa
     private Result<String> sha256() {
         return files.read(TERMS_FILE)
                     .flatMap(text -> Result.lift(Causes::fromThrowable,
-                                                 () -> HexFormat.of()
-                                                                .formatHex(MessageDigest.getInstance("SHA-256")
-                                                                                        .digest(text.getBytes(StandardCharsets.UTF_8)))));
+                                                 () -> HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)))));
     }
 }

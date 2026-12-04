@@ -68,19 +68,24 @@ public record HostPollSource(HostFiles files,
     @Override
     public Result<PollBody> snapshot(long epoch) {
         return terms.read()
-                    .flatMap(read -> Guards.read(files, disk, read.guard())
+                    .flatMap(read -> Guards.read(files,
+                                                 disk,
+                                                 read.guard())
                                            .map(this::raised)
                                            .flatMap(guards -> body(epoch, read, guards)));
     }
 
     private GuardReading raised(GuardReading guards) {
-        guards.alarms()
-              .forEach(alarms);
+        guards.alarms().forEach(alarms);
+
         return guards;
     }
 
     private Result<PollBody> body(long epoch, AgentTerms read, GuardReading guards) {
-        return Admission.admission(files, tickets, agentCgroup, read.a())
+        return Admission.admission(files,
+                                   tickets,
+                                   agentCgroup,
+                                   read.a())
                         .flatMap(admission -> Result.all(admission.standing(),
                                                          JobBook.jobBook(tickets),
                                                          Cgroups.cgroups(files).partitions())
@@ -114,10 +119,7 @@ public record HostPollSource(HostFiles files,
                             refusals.listed(),
                             List.of(),
                             List.of(),
-                            guards.alarms()
-                                  .stream()
-                                  .map(Alarm::text)
-                                  .toList());
+                            guards.alarms().stream().map(Alarm::text).toList());
     }
 
     private static long reportedH(GuardReading guards, Standing standing) {
@@ -135,7 +137,8 @@ public record HostPollSource(HostFiles files,
 
     private static Stream<Accepted> listed(BookEntry entry) {
         return entry.seq()
-                    .map(seq -> Accepted.accepted(entry.id(), seq))
+                    .map(seq -> Accepted.accepted(entry.id(),
+                                                  seq))
                     .stream();
     }
 }

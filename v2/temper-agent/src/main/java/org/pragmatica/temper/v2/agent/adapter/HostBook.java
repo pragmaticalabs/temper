@@ -92,8 +92,13 @@ public record HostBook(HostFiles files,
     }
 
     private Result<Decision> decided(Offer offer, AgentTerms read) {
-        return Result.all(Guards.read(files, disk, read.guard()),
-                          Admission.admission(files, tickets, agentCgroup, read.a()))
+        return Result.all(Guards.read(files,
+                                      disk,
+                                      read.guard()),
+                          Admission.admission(files,
+                                              tickets,
+                                              agentCgroup,
+                                              read.a()))
                      .flatMap((guards, admission) -> admission.decide(offer,
                                                                       override(guards))
                                                               .flatMap(decision -> diskGated(offer, guards, decision)));
@@ -108,18 +113,18 @@ public record HostBook(HostFiles files,
 
     private Result<Decision> diskGated(Offer offer, GuardReading guards, Decision decision) {
         return switch (decision) {
-            case Decision.Accepted _ when guards.refusesOffers() -> tickets.accept(offer.id())
-                                                                                  .map(held -> held.isPresent()
-                                                                                               ? decision
-                                                                                               : Decision.refused(offer, Refusal.DISK_LOW));
+            case Decision.Accepted _ when guards.refusesOffers() -> tickets.accept(offer.id()).map(held -> held.isPresent()
+                                                                                                           ? decision
+                                                                                                           : Decision.refused(offer,
+                                                                                                                              Refusal.DISK_LOW));
             default -> success(decision);
         };
     }
 
     private Result<Unit> recorded(Decision decision) {
         return switch (decision) {
-            case Decision.Accepted accepted -> writer.accept(accepted.record())
-                                                     .map(done -> refusals.forget(accepted.record().id()));
+            case Decision.Accepted accepted -> writer.accept(accepted.record()).map(done -> refusals.forget(accepted.record()
+                                                                                                                    .id()));
             case Decision.Refused refused -> success(refusals.record(refused.listed()));
         };
     }

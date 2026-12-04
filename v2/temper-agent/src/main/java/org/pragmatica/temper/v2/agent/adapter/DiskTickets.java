@@ -36,9 +36,7 @@ public record DiskTickets(HostDirectory directories, HostFiles files, String dir
                                          ? success(List.<String> of())
                                          : cause.<List<String>> result(),
                                 names -> success(names))
-                          .flatMap(names -> Result.allOf(names.stream()
-                                                              .map(TicketId::ticketId)
-                                                              .toList()));
+                          .flatMap(names -> Result.allOf(names.stream().map(TicketId::ticketId).toList()));
     }
 
     @Override
