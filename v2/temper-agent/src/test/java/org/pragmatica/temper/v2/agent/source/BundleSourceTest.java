@@ -21,8 +21,9 @@ class BundleSourceTest {
         var done = fx.job("--bundle", fx.bundle.toString(), "--", "test");
 
         assertThat(done.exit()).as(done.output()).isZero();
-        assertThat(Files.readString(fx.ws.resolve("a.txt"))).isEqualTo("aaa\n");
         assertThat(fx.file("source-check")).startsWith("HEAD " + fx.sha);
+        assertThat(Files.exists(fx.ws.resolve("a.txt"))).isTrue();
+        assertThat(Files.readString(fx.ws.resolve("a.txt"))).isEqualTo("aaa\n");
         assertThat(fx.file("trace")).startsWith("unbundle\nworktree\nverify\nconfig-check\n");
     }
 

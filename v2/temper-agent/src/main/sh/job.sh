@@ -1,2 +1,79 @@
 #!/usr/bin/env bash
+# The job's source phase (WP4; the step order is SourcePlan's, every step is traced to <out>/trace).
+#   job.sh --phase prepare|run --ws DIR --out DIR --sha SHA(40 lowercase hex) --mirror DIR [--bundle FILE] --maven-args STR
+#          [--no-gate] [--runs N] [--gate-goals "G..."] -- <mvn args>
+# Two phases, ONE verdict authority (lead, 2026-12-04): job.sh reports facts, SourceCheckReader alone decides. `prepare` fetches or
+# unbundles, adds the worktree and writes the facts (<out>/source-check: `HEAD <rev-parse>` + `git status --porcelain`) and exits
+# 0 whatever they show; the agent reads them with SourceCheckReader and starts `run` only on `ok`. `run` is gate, the mvn runs and
+# the final status. The one rule job.sh keeps is its own refusal (repo-local-in-config, a job-level refusal the record carries).
+# Exit: 0 done, 2 usage (incl. a --sha that is not 40 lowercase hex, before any git call), 3 refused (<out>/refused),
+# 4 source failed (<out>/source-failed = fetch-failed), 5 gate failed.
+# Output files: trace, source-check, gate (ran|skipped|none), refused, tree-changed (true|false), runs/<i>/exit.
+set -u
+for v in $(compgen -e | grep '^GIT_'); do unset "$v"; done
+phase= ws= out= sha= mirror= bundle= margs= gate=1 runs=1
+goals="license:check jbct:check compile"   # G4 (guess): the gate's goals, one mvn call; --gate-goals overrides
+usage() { echo "job.sh: $1" >&2; exit 2; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --phase) phase=${2:?}; shift 2;;
+    --ws) ws=${2:?}; shift 2;;
+    --out) out=${2:?}; shift 2;;
+    --sha) sha=${2:?}; shift 2;;
+    --mirror) mirror=${2:?}; shift 2;;
+    --bundle) bundle=${2:?}; shift 2;;
+    --maven-args) margs=${2:?}; shift 2;;
+    --runs) runs=${2:?}; shift 2;;
+    --gate-goals) goals=${2:?}; shift 2;;
+    --no-gate) gate=0; shift;;
+    --) shift; break;;
+    *) usage "unknown argument $1";;
+  esac
+done
+[ -n "$ws" ] && [ -n "$out" ] && [ -n "$sha" ] && [ -n "$mirror" ] && [ -n "$margs" ] || usage "missing argument"
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || usage "--sha is not 40 lowercase hex"
+case "$phase" in prepare|run) ;; *) usage "--phase is prepare or run";; esac
+mkdir -p "$out"; [ "$phase" = run ] || : > "$out/trace"
+step() { echo "$1" >> "$out/trace"; }
+source_failed() { echo fetch-failed > "$out/source-failed"; exit 4; }
+mvn_in_ws() { ( cd "$ws" && MAVEN_ARGS=$margs mvn -B "$@" ); }
+
+if [ "$phase" = prepare ]; then
+  if [ -n "$bundle" ]; then
+    step unbundle; git -C "$mirror" bundle unbundle "$bundle" > /dev/null 2>&1 || source_failed
+  else
+    step fetch
+    git -C "$mirror" cat-file -e "$sha^{commit}" 2> /dev/null || git -C "$mirror" fetch --quiet origin "$sha" > /dev/null 2>&1 || source_failed
+  fi
+  step worktree; git -C "$mirror" worktree add --detach "$ws" "$sha" > /dev/null 2>&1 || source_failed
+
+  step verify
+  head=$(git -C "$ws" rev-parse HEAD); porcelain=$(git -C "$ws" status --porcelain)
+  { echo "HEAD $head"; [ -z "$porcelain" ] || echo "$porcelain"; } > "$out/source-check"
+
+  step config-check
+  if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/maven.config"; then
+    echo repo-local-in-config > "$out/refused"; exit 3
+  fi
+  exit 0
+fi
+
+if [ -z "$bundle" ]; then echo none > "$out/gate"
+elif [ "$gate" = 0 ]; then echo skipped > "$out/gate"
+else
+  step gate; echo ran > "$out/gate"
+  # shellcheck disable=SC2086
+  mvn_in_ws $goals > "$out/gate.log" 2>&1 || exit 5
+fi
+
+i=1
+while [ "$i" -le "$runs" ]; do
+  step run; mkdir -p "$out/runs/$i"
+  TEMPER_RUN_DIR="$out/runs/$i" mvn_in_ws "$@" > "$out/runs/$i/mvn.log" 2>&1
+  echo $? > "$out/runs/$i/exit"
+  i=$((i + 1))
+done
+
+step status
+if [ -n "$(git -C "$ws" status --porcelain)" ]; then echo true; else echo false; fi > "$out/tree-changed"
 exit 0
