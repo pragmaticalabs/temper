@@ -78,6 +78,7 @@ class GateTotalTest {
                 GateFixture.ROWS + "\n" + ONE + "kind: \n",
                 GateFixture.ROWS + "\n" + ONE + "nothing to see here\n",
                 GateFixture.ROWS + "\n" + ONE + "Frobnicate: x\n",
+                GateFixture.ROWS + "\n" + ONE + "frobnicate: x\n",
                 GateFixture.ROWS + "\n" + ONE + "Kind: read\n",
                 GateFixture.ROWS + "\n" + ONE + "kind:  read\n",
                 GateFixture.ROWS + "\n" + ONE + "kind : read\n",
@@ -318,6 +319,20 @@ class GateTotalTest {
         var result = GateFixture.runInstalled("--parse", file.toString());
 
         assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.out()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"a b", "tab\there"})
+    void parse_ofAPathOutsideThePathGrammar_is83(String directory) throws Exception {
+        var file = dir.resolve(directory).resolve("hosts.map");
+
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "a b c\n");
+        var result = GateFixture.runInstalled("--parse", file.toString());
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("is not a path to");
         assertThat(result.out()).isEmpty();
     }
 
