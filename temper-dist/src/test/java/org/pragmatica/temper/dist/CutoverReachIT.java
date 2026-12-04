@@ -181,4 +181,77 @@ class CutoverReachIT {
             assertThat(after).isEqualTo(before);
         }
     }
+
+    static final String USER_SERVICE = "enabled=static\nactive=active\nuser=root\nexec=/usr/lib/systemd/systemd --user\nwd=\ntriggers=\n";
+    static final String CLOSED_BY_LOCK = "UsePAM no\nPasswordAuthentication no\n";
+
+    static CutoverIT.Host hostClosedByTheLock(Path dir) throws Exception {
+        var h = CutoverIT.Host.create(dir, "$6$salt$hash", CutoverIT.V1_LIST);
+        h.put("etc/ssh/sshd_config", CLOSED_BY_LOCK);
+        return h;
+    }
+
+    static void assertRed(CutoverIT.Outcome stop, String... mentions) {
+        assertThat(stop.rc()).as(stop.output()).isEqualTo(2);
+        assertThat(stop.output()).contains("RED");
+        for (var m : mentions) { assertThat(stop.output().toLowerCase()).as("the RED names " + m).contains(m); }
+    }
+
+    /// C-BB6-USERUNITS (a): aether's user units are left alone, so a user@<uid>.service that is still active after step 2 (a login session holds
+    /// it) is a failed final check, not something v1-stop reaches into. Control: with no session, linger off takes it down and the run is green.
+    @Test
+    void aUserServiceThatStaysActive_makesTheFinalCheckRed(@TempDir Path dir) throws Exception {
+        var h = hostClosedByTheLock(Files.createDirectories(dir.resolve("red")));
+        h.put("fake/units/system/user@1001.service", USER_SERVICE);
+        h.put("fake/session", "");
+        assertThat(h.decision().get("user-service")).isEqualTo("yes");
+
+        assertRed(h.script("v1-stop", "--live", CutoverIT.TIP), "user@1001");
+
+        var c = hostClosedByTheLock(Files.createDirectories(dir.resolve("green")));
+        c.put("fake/units/system/user@1001.service", USER_SERVICE);
+        var ok = c.script("v1-stop", "--live", CutoverIT.TIP);
+        assertThat(ok.rc()).as(ok.output()).isZero();
+        assertThat(c.reach()).isEmpty();
+    }
+
+    /// C-BB6-USERUNITS (b): someone else able to act as aether (a sudoers Runas line, a polkit rule) is a door step 2 does not edit away: RED naming it.
+    /// Controls: a Runas of another user, a commented line and a commented rule are no door (UsePAM no closes the rest: exit 0, nothing reachable).
+    @Test
+    void aSudoersOrPolkitDoorToAether_makesTheFinalCheckRed(@TempDir Path dir) throws Exception {
+        var sudo = hostClosedByTheLock(Files.createDirectories(dir.resolve("sudo")));
+        sudo.put("etc/sudoers.d/ops", "x ALL=(aether) NOPASSWD: ALL\n");
+        assertThat(sudo.decision().get("sudo-as-aether")).isEqualTo("yes");
+        assertRed(sudo.script("v1-stop", "--live", CutoverIT.TIP), "sudo");
+
+        var polkit = hostClosedByTheLock(Files.createDirectories(dir.resolve("polkit")));
+        polkit.put("etc/polkit-1/rules.d/50-aether.rules",
+                   "polkit.addRule(function(action, subject) { if (subject.user == \"x\" && action.lookup(\"user\") == \"aether\") return polkit.Result.YES; });\n");
+        assertThat(polkit.decision().get("polkit-as-aether")).isEqualTo("yes");
+        assertRed(polkit.script("v1-stop", "--live", CutoverIT.TIP), "polkit");
+
+        var control = hostClosedByTheLock(Files.createDirectories(dir.resolve("control")));
+        control.put("etc/sudoers.d/ops", "# x ALL=(aether) NOPASSWD: ALL\nx ALL=(alice) ALL\n");
+        control.put("etc/polkit-1/rules.d/50-aether.rules", "// aether Result.YES\n");
+        var ok = control.script("v1-stop", "--live", CutoverIT.TIP);
+        assertThat(ok.rc()).as(ok.output()).isZero();
+        assertThat(control.reach()).isEmpty();
+    }
+
+    /// C-BB6-USERUNITS (c): an enabled user unit plus a session aether can still open means the unit would start again at that login. Step 2 does not
+    /// touch the unit (no user-scope stop/disable/enable, link and state intact); so the door must be shut (exit 0 and nothing reachable) or the run RED.
+    @Test
+    void anEnabledUserUnitAndAnOpenableSession_leftUntouched_isShutOrRed(@TempDir Path dir) throws Exception {
+        var h = CutoverIT.Host.create(dir, "$6$salt$hash", CutoverIT.V1_LIST);
+        var unit = h.get("fake/units/user/bb-watch.service");
+        var before = h.snapshot();
+        assertThat(h.decision().get("ssh-session")).as("fixture: a session is openable").isEqualTo("yes");
+
+        var stop = h.script("v1-stop", "--live", CutoverIT.TIP);
+
+        assertThat(h.get("fake/units/user/bb-watch.service").replaceAll("active=\\w+", "")).as("the user unit's file").isEqualTo(unit.replaceAll("active=\\w+", ""));
+        assertThat(h.has("home/aether/.config/systemd/user/default.target.wants/bb-watch.service")).as("the enable link under ~aether").isTrue();
+        assertThat(h.calls()).as("no user-scope act").noneMatch(l -> l.startsWith("systemctl") && l.contains("--user") && (l.contains(" stop ") || l.contains(" disable ") || l.contains(" enable ") || l.contains(" mask ")));
+        invariant(h, stop, before).forEach(v -> org.junit.jupiter.api.Assertions.fail(v));
+    }
 }
