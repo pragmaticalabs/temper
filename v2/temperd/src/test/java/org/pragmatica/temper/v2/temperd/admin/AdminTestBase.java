@@ -257,7 +257,8 @@ abstract class AdminTestBase {
 
     /// `PUT /agent/v1/records/{id}` from `host`'s key (IB4: the record upload is a PUT).
     HttpResponse<String> upload(String host, String id, String record) throws Exception {
-        return send(authorized(keyOf(host), "/agent/v1/records/" + id).PUT(HttpRequest.BodyPublishers.ofString("{\"record\":" + record + "}")));
+        return send(authorized(keyOf(host), "/agent/v1/records/" + id).PUT(HttpRequest.BodyPublishers.ofString("{\"record\":" + record
+                                                                                                              + "}")));
     }
 
     /// An admin call from another thread, answered whenever the transaction gets its locks.
@@ -281,6 +282,19 @@ abstract class AdminTestBase {
         try (var handle = connection.createStatement()) {
             handle.execute("SELECT name FROM hosts FOR UPDATE");
         }
+
+        return connection;
+    }
+
+    /// A second connection holding `table` locked exclusively until it commits: a transaction that needs a row of it waits.
+    Connection holdTable(String table) throws SQLException {
+        var connection = DriverManager.getConnection(jdbcUrl);
+
+        connection.setAutoCommit(false);
+        try (var handle = connection.createStatement()) {
+            handle.execute("LOCK TABLE " + table + " IN ACCESS EXCLUSIVE MODE");
+        }
+
         return connection;
     }
 
