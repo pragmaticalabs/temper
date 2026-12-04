@@ -127,6 +127,21 @@ public interface Agents {
         }
     }
 
+    /// The record of ticket `id` to read back (RP-B 14b).
+    record RecordFetch(String id) {
+        public static RecordFetch recordFetch(String id) {
+            return new RecordFetch(id);
+        }
+    }
+
+    /// A stored record as it is read back: `sha256` is the hash it was stored with, `record` the exact text that hash covers, `logTail`
+    /// and `reports` the archive.
+    record RecordServed(String sha256, String record, String logTail, String reports) {
+        public static RecordServed recordServed(String sha256, String record, String logTail, String reports) {
+            return new RecordServed(sha256, record, logTail, reports);
+        }
+    }
+
     /// The stored bytes of one blob.
     record Source(byte[] content) {
         public static Source source(byte[] content) {
@@ -140,6 +155,8 @@ public interface Agents {
     Promise<String> store(StoreRequest request);
     /// The blob, or none when no row has that `sha256`.
     Promise<Option<Source>> source(SourceRequest request);
+    /// The stored record with its hash and archive, or none when the ticket has no stored record.
+    Promise<Option<RecordServed>> record(RecordFetch request);
 
     /// The slice over Postgres: every operation is one transaction or one statement of its own class.
     record agents(SqlConnector connector) implements Agents {
@@ -161,6 +178,11 @@ public interface Agents {
         @Override
         public Promise<Option<Source>> source(SourceRequest request) {
             return BlobStore.source(connector, request);
+        }
+
+        @Override
+        public Promise<Option<RecordServed>> record(RecordFetch request) {
+            return RecordRead.record(connector, request);
         }
     }
 

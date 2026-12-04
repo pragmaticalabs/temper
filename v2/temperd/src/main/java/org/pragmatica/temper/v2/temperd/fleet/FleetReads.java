@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.temperd.fleet;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.pragmatica.aether.resource.db.Sql;
 import org.pragmatica.aether.resource.db.SqlConnector;
@@ -18,6 +19,7 @@ import org.pragmatica.temper.v2.controller.Report;
 import org.pragmatica.temper.v2.controller.SilenceCause;
 import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.controller.TunnelEvent;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
@@ -103,6 +105,10 @@ public interface FleetReads {
     }
 
     record fleetReads(SqlConnector connector) implements FleetReads {
+        /// RP-B: the tickets with a refused upload that no stored record has closed (`upload-refused(<id>)`).
+        private static final String REFUSED_UPLOADS = "SELECT r.id FROM upload_refusals r"
+                                                    + " WHERE NOT EXISTS (SELECT 1 FROM records WHERE records.id = r.id) ORDER BY r.id";
+
         private static final String OPEN_TICKETS = TicketRows.SELECT_ROWS
                                                  + " WHERE t.state IN ('WAITING', 'OFFERED') ORDER BY t.id";
 
@@ -117,7 +123,10 @@ public interface FleetReads {
         public Promise<List<AlarmServed>> alarms() {
             return Promise.all(ControllerClock.read().async(),
                                HostRows.fleet(connector),
-                               connector.queryList(OPEN_TICKETS, TicketRows::ticket))
+                               connector.queryList(OPEN_TICKETS, TicketRows::ticket),
+                               connector.queryList(REFUSED_UPLOADS,
+                                                   row -> row.getString("id")
+                                                             .flatMap(TicketId::ticketId)))
                           .map(fleetReads::alarmsServed);
         }
 
@@ -128,13 +137,16 @@ public interface FleetReads {
                         .toList();
         }
 
-        private static List<AlarmServed> alarmsServed(ReadClock clock, Fleet fleet, List<Ticket> open) {
-            return Alarms.list(open,
-                               fleet,
-                               Option.none(),
-                               List.of(),
-                               clock)
-                         .stream()
+        private static List<AlarmServed> alarmsServed(ReadClock clock,
+                                                      Fleet fleet,
+                                                      List<Ticket> open,
+                                                      List<TicketId> refused) {
+            return Stream.concat(Alarms.list(open,
+                                             fleet,
+                                             Option.none(),
+                                             List.of(),
+                                             clock).stream(),
+                                 Alarms.uploadRefused(refused).stream())
                          .map(AlarmServed::served)
                          .toList();
         }

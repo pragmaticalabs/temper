@@ -6,6 +6,7 @@ import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 
@@ -19,6 +20,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// | the agent's local alarms (`foreign-unit`, `container-leaked`, `partition-drift`, `arc-uncapped`, `reserve-low`, `upload-refused`, `v1-present`, and any other it reports), `<name>(<h>)` | h's latest poll lists it, h live |
 /// | `window-unreadable(<h>)` | the agent's latest poll lists it (an unreadable kill window); the host is also refused offers, see `HostSilence.offerable` |
 /// | `revoked-held(<id>)` | the answer to h's latest poll revoked an id that poll held (§5.1), h live |
+/// | `upload-refused(<id>)` | a `PUT records` of the ticket was refused (IB4: not the sealed hash, or no statement of it) and the ticket is not `INGESTED` |
 /// | `side-by-side-overdue` | `now - cutover_started_at > 24 h` and a host of the terms list has not moved (no epoch, or `v1-present`) |
 ///
 /// `owner-gate-open` is local to the Mac and printed by the CLI, not here. MARKED GUESS: a local alarm carries its host as
@@ -32,6 +34,8 @@ public sealed interface Alarms {
     /// has no dedicated field and S2 names no alarm for it, so the name is the controller's).
     String WINDOW_UNREADABLE = "window-unreadable";
     String V1_PRESENT = "v1-present";
+    /// The agent's local alarm of that name has a host as its subject; the controller's own is about the ticket (RP-B).
+    String UPLOAD_REFUSED = "upload-refused";
     String SIDE_BY_SIDE_OVERDUE = "side-by-side-overdue";
     /// Q12's bound (M3).
     Duration SIDE_BY_SIDE_BOUND = Duration.ofHours(24);
@@ -53,6 +57,14 @@ public sealed interface Alarms {
                      .flatMap(List::stream)
                      .distinct()
                      .toList();
+    }
+
+    /// `refused` are the tickets whose last upload was refused and that are not `INGESTED` (the slice reads them; a stored record closes the alarm).
+    static List<Alarm> uploadRefused(List<TicketId> refused) {
+        return refused.stream()
+                      .map(id -> Alarm.about(UPLOAD_REFUSED,
+                                             id.text()))
+                      .toList();
     }
 
     private static List<Alarm> offerRefused(List<Ticket> waiting) {

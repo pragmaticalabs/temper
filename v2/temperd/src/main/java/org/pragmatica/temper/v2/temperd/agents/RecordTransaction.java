@@ -37,13 +37,17 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 /// C-S3-ARCHIVE: the body also carries the bounded archive ([Agents.UploadBody]); the core's [Archive] enforces the bounds, an upload
 /// over either is `413` and, the bounds being checked with the body parsed and before any row is read, nothing is stored. The archive
 /// row is inserted with the records row, in the same transaction.
+/// RP-B: the lease check passed, the upload is stored only when its hash is the one the agent stated (`guarded`); the exact bytes
+/// that hash covers are kept beside the JSONB body (`records.raw`), and the read route serves them.
 /// MARKED GUESSES: the hash is the SHA-256 of the record's own JSON as the protocol's mapper writes it (the archive is not in it: a
 /// retry of the same record with a longer log tail is a repeat, not a conflict), the record is stored in that form, and the host
 /// named by the record must be the host of the key (a record of another host is a `400`, not a lease question).
 sealed interface RecordTransaction {
-    String INSERT = "INSERT INTO records(id, hash, body) VALUES (?, ?, ?::jsonb)";
+    String INSERT = "INSERT INTO records(id, hash, body, raw) VALUES (?, ?, ?::jsonb, ?)";
     String INSERT_ARCHIVE = "INSERT INTO archives(id, log_tail, reports) VALUES (?, ?, ?)";
     Cause NOT_THIS_UPLOAD = Causes.cause("The record names another ticket or another host than the upload does");
+    String NOT_STATED = "No sealed statement of this record from this epoch: the record is refused";
+    String NOT_THE_SEALED = "The record is not the sealed one: its hash is not the stated hash";
 
     /// The upload as read: who, which ticket, the record (`content`) and the hash of its bytes.
     record Parsed(HostName host, TicketId id, TicketRecord content, String hash, String body, Archive archive) {
@@ -152,9 +156,36 @@ sealed interface RecordTransaction {
 
     private static Promise<RecordReply> accepted(SqlConnector tx, Parsed parsed, Upload upload) {
         return switch (upload) {
-            case Stored stored -> store(tx, parsed, stored);
+            case Stored stored -> guarded(tx, parsed, stored);
             case Repeat _ -> Promise.success(RecordReply.repeated(parsed.hash()));
         };
+    }
+
+    /// RP-B, the LEVEL A invariant: the record is stored only when it hashes to what the agent stated it sealed (`sealed[]` of its poll,
+    /// kept by [Sealing]). Otherwise nothing is stored (no `records`, no archive, the ticket stays `RUNNING`, so no ack), the refusal
+    /// is written for the alarm `upload-refused(<id>)`, and the answer is `409` (IB4: the agent keeps its buffer). MARKED GUESS: an
+    /// upload with no statement is refused the same way.
+    private static Promise<RecordReply> guarded(SqlConnector tx, Parsed parsed, Stored stored) {
+        return Sealing.statement(tx,
+                                 parsed.host(),
+                                 parsed.content().epoch(),
+                                 parsed.id())
+                      .flatMap(statement -> statement.filter(parsed.hash()::equals)
+                                                     .isPresent()
+                                            ? store(tx, parsed, stored)
+                                            : refused(tx, parsed, statement));
+    }
+
+    private static Promise<RecordReply> refused(SqlConnector tx, Parsed parsed, Option<String> statement) {
+        var reason = statement.fold(() -> NOT_STATED, _ -> NOT_THE_SEALED);
+
+        return Sealing.refused(tx,
+                               parsed.host(),
+                               parsed.content().epoch(),
+                               parsed.id(),
+                               parsed.hash(),
+                               reason)
+                      .map(_ -> RecordReply.conflict(reason));
     }
 
     private static Promise<RecordReply> store(SqlConnector tx, Parsed parsed, Stored stored) {
@@ -164,7 +195,8 @@ sealed interface RecordTransaction {
                          .flatMap(_ -> tx.update(INSERT,
                                                  parsed.id().value(),
                                                  parsed.hash(),
-                                                 parsed.body()))
+                                                 parsed.body(),
+                                                 utf8(parsed.body())))
                          .flatMap(_ -> tx.update(INSERT_ARCHIVE,
                                                  parsed.id().value(),
                                                  utf8(parsed.archive().logTail()),

@@ -23,6 +23,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollRequest;
+import org.pragmatica.temper.v2.temperd.agents.Agents.RecordFetch;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordRequest;
 import org.pragmatica.temper.v2.temperd.agents.Agents.SourceRequest;
@@ -74,7 +75,8 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
         return SliceRouter.sliceRouter(RouteSource.routeSource(pollRoute(slice),
                                                                recordRoute(slice),
                                                                ingestRoute(slice),
-                                                               sourceRoute(slice)),
+                                                               sourceRoute(slice),
+                                                               recordReadRoute(slice)),
                                        ErrorMapper.defaultMapper(),
                                        jsonMapper,
                                        mountMode);
@@ -103,6 +105,22 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
                     .to(request -> slice.store(StoreRequest.storeRequest(request.body())))
                     .withSecurity(SecurityPolicy.roleRequired(SUBMIT_ROLE))
                     .as(TEXT);
+    }
+
+    /// MARKED GUESS (RP-B 14b; the design names no read route): `GET /api/v1/records/{id}`, role `submit`; the answer is the JSON
+    /// `{"sha256", "record", "log_tail", "reports"}` with `record` the exact stored text as a JSON string.
+    private static Route<String> recordReadRoute(Agents slice) {
+        return Route.<String> get("/api/v1/records/")
+                    .withPath(PathParameter.aString())
+                    .to(id -> record(slice, id))
+                    .withSecurity(SecurityPolicy.roleRequired(SUBMIT_ROLE))
+                    .as(JSON_TEXT);
+    }
+
+    private static Promise<String> record(Agents slice, String id) {
+        return slice.record(RecordFetch.recordFetch(id))
+                    .flatMap(found -> found.fold(() -> Refused.refused(HttpStatus.NOT_FOUND, "No record " + id).<String> promise(),
+                                                 served -> Wire.MAPPER.writeAsString(served).async()));
     }
 
     private static Route<byte[]> sourceRoute(Agents slice) {
