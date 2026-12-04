@@ -37,13 +37,18 @@
 #                                       one stderr line naming it; never a refusal.
 #   bb-temper wait <name>               block until .bb/rc exists, then print rc and the BUILD/Tests summary lines (rc 124 or 137 of a finished ticket: and bb-result's `outcome: OOM-KILLED|KILLED (<why>)` line, #131)
 #   bb-temper report <name>             rc, wall time and per-module testcase/failure/skip counts from the XML reports (the same outcome line for rc 124 or 137)
-#   bb-temper fetch <name> <local-dir>  copy build.log and all surefire/failsafe XML reports to <local-dir>
+#   bb-temper fetch <name> <local-dir>  copy build.log and every report directory the build wrote (#189: <module>/target/*-reports*:
+#                                       surefire-reports, failsafe-reports, an execution's own surefire-reports-<x>, bb-test-reports/<ticket>)
+#                                       to <local-dir>. Only TEST-*.xml newer than .bb/run.marker. FAILS (exit 72, the directories named, nothing
+#                                       fetched) when such a file exists anywhere else in the checkout (except src/, target/classes,
+#                                       target/test-classes, .m2-local, .git): a count built from the fetch would silently omit it.
 #   bb-temper rm [--kill] <name>        remove your checkout (only "$BB_OWNER-" names). First, under the host's queue lock
 #                                       (`bb-queue release`), every WAITING ticket of the checkout is cancelled; a RUNNING one
 #                                       refuses the rm (exit 3, names the ticket and --kill) so a tree is never deleted under a
 #                                       live maven. --kill cancels the running ticket first (`bb-queue cancel --running`: its
 #                                       waiter tree and every process with its cwd in the checkout or below), then removes.
 # Exit: 0 ok; 2 usage; 3 refused; 69 host unreachable (path choice, see "path choice" below); 70 (wait; report prints rc=unknown) the ticket has no numeric rc (orphaned: waiter died, reap, too-late cancel); 71
+#   72 (fetch) a report directory on the host is outside the fetched set.
 #   RC-MISMATCH (wait, report): a finished ticket's rc and the checkout's .bb/rc disagree; 78 host config missing or malformed; else the failing step's code.
 #   `wait` exits with maven's rc (the ticket's), 7 for a deduped call. GUARANTEE: the verdict comes from mvn's exit status, never from the checkout; any later disagreement in the checkout is detected (RC-MISMATCH, exit 71); deliberate tampering with queue/done by the same uid stays possible.
 set -euo pipefail
@@ -452,7 +457,8 @@ echo rc=$rcv wall=$(( $(cat .bb/end 2>/dev/null || date +%s) - $(cat .bb/start 2
 echo "$src"
 [ -z "$tk_refused" ] || echo "refused: $tk_refused"
 if [ -n "$tk_id" ] && [ "$fin" = 1 ] && [ "$tk_state" = finished ]; then case $tk_rc in 124|137) [ ! -x ~/tools/bb-result ] || ~/tools/bb-result "$tk_id" --outcome 2> /dev/null || true;; esac; fi   # #131
-for m in */; do for d in surefire failsafe; do f=$(find ${m}target/$d-reports -maxdepth 1 -name 'TEST-*.xml' -newer .bb/run.marker 2>/dev/null); [ -n "$f" ] || continue
+for m in */; do for r in ${m}target/surefire-reports* ${m}target/failsafe-reports*; do [ -d "$r" ] || continue   # #189: an execution's own reportsDirectory counts too
+  d=$(echo "${r##*/}" | sed 's/-reports//'); f=$(find $r -maxdepth 1 -name 'TEST-*.xml' -newer .bb/run.marker 2>/dev/null); [ -n "$f" ] || continue
   echo "${m%/} $d $(cat $f | grep -o '<testcase ' | wc -l) testcases, failures $(cat $f | grep -c '<failure') errors $(cat $f | grep -c '<error') skipped $(cat $f | grep -c '<skipped')"; done; done
 echo 'known on Linux: temper-worker 1 skip = JobGcTest#aDeleteFailingMidway (macOS uchg; ops/dev/known-skips)'
 if [ -n "$tk_id" ] && [ "$fin" = 1 ] && [ "$tk_state" = finished ] && [ -n "$tk_rc" ] && [ "$file_rc" != "$tk_rc" ]; then echo "RC-MISMATCH ticket=$tk_rc file=$file_rc: the ticket record is the verdict; re-run the build in a fresh checkout; never edit or restore .bb/rc" >&2; exit 71; fi
@@ -463,9 +469,21 @@ EOF_REPORT
   fetch)
     [ $# -eq 1 ] || die 2 "fetch <name> <local-dir>"
     mkdir -p "$1"
+    # #189. TOOK: the fetched set, every TEST-*.xml newer than the run marker in a <module>/target/*-reports* directory (surefire-reports,
+    # failsafe-reports, an execution's own surefire-reports-<x>, bb-test-reports/<ticket>). ALL: every such file anywhere in the checkout
+    # except where no test writes a report (src/, target/classes, target/test-classes: fixture XML) and the build's own caches (.m2-local,
+    # .git). ALL minus TOOK is a miss: the fetch is refused, so a count built from it cannot silently omit a report directory.
+    read -r -d '' FETCH_SETS <<'EOF_SETS' || true
+t=$(mktemp -d) || exit 1; trap 'rm -rf "$t"' EXIT
+for d in ./*/target/*-reports*; do [ -d "$d" ] && find "$d" -type f -name 'TEST-*.xml' -newer .bb/run.marker; done 2> /dev/null | sort > "$t/took"
+find . \( -name .git -o -name .m2-local -o -path '*/src' -o -path '*/target/classes' -o -path '*/target/test-classes' \) -prune -o -type f -name 'TEST-*.xml' -newer .bb/run.marker -print 2> /dev/null | sort > "$t/all"
+EOF_SETS
+    miss=$(rsh_ro "cd ~/$CO || exit 1; $FETCH_SETS; comm -13 \"\$t/took\" \"\$t/all\" | sed 's|/[^/]*\$||' | sort -u") || die 1 "fetch: the report check failed (rc $?)"
+    [ -z "$miss" ] || { echo "bb-temper: fetch refused: test-report directories on the host outside the fetched set (<module>/target/*-reports*):" >&2
+      echo "$miss" | sed 's/^/  /' >&2; exit 72; }
     # The whole pipeline is retried (a partial stream from a dropped session would leave a broken archive)
     for i in 1 2 3 4 5 6; do
-      rsh "cd ~/$CO && tar cf - .bb/build.log \$(find ./*/target/surefire-reports ./*/target/failsafe-reports -maxdepth 1 -name 'TEST-*.xml' -newer .bb/run.marker 2>/dev/null)" | tar xf - -C "$1" && break
+      rsh "cd ~/$CO && $FETCH_SETS; tar cf - -T \"\$t/took\" .bb/build.log" | tar xf - -C "$1" && break
       [ "$i" -lt 6 ] || die 1 "fetch failed 6 times"
       echo "bb-temper: fetch failed, retry $i/5 in 30 s" >&2; sleep 30
     done

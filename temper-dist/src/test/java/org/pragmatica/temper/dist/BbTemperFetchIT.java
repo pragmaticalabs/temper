@@ -184,9 +184,9 @@ class BbTemperFetchIT {
         var run = temper("report");
 
         assertThat(run.rc()).as(run.err()).isZero();
-        assertThat(run.out()).contains("m surefire 2 testcases, failures 0",
-                                       "m failsafe 3 testcases, failures 0",
-                                       "m surefire-one-carrier 10 testcases, failures 0")
+        assertThat(run.out()).containsPattern("m surefire\\s+2 testcases, failures 0")
+                             .containsPattern("m failsafe\\s+3 testcases, failures 0")
+                             .containsPattern("m surefire-one-carrier\\s+10 testcases, failures 0")
                              .doesNotContain("surefire-old");
     }
 }
