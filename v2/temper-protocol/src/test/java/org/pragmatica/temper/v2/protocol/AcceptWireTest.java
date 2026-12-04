@@ -21,6 +21,10 @@ class AcceptWireTest {
     private static final org.pragmatica.json.JsonMapper MAPPER = ProtocolJson.mapper();
     private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
 
+    private static org.pragmatica.lang.Result<AcceptPost> parse(String json) {
+        return MAPPER.readString(json, AcceptPost.class);
+    }
+
     private static String post(String pr, String sha, String verdict, String by, String report) {
         return "{\"pr\":" + pr
              + ",\"sha\":" + sha
@@ -36,7 +40,7 @@ class AcceptWireTest {
 
     @Test
     void aValidPost_parsesToItsParts() {
-        var parsed = AcceptPost.parse(valid()).unwrap();
+        var parsed = parse(valid()).unwrap();
 
         assertThat(parsed.pr()).isEqualTo(7L);
         assertThat(parsed.sha()).isEqualTo(SHA);
@@ -47,7 +51,7 @@ class AcceptWireTest {
 
     @Test
     void aShaOfAnotherSpelling_isRefusedByEveryWayIn() {
-        assertThat(AcceptPost.parse(valid()).isSuccess()).as("control").isTrue();
+        assertThat(parse(valid()).isSuccess()).as("control").isTrue();
         for (var bad : List.of("0123456789ab",
                                SHA.toUpperCase(),
                                SHA + "0",
@@ -56,7 +60,7 @@ class AcceptWireTest {
                                " " + SHA,
                                SHA + "\n",
                                "g" + SHA.substring(1))) {
-            assertThat(AcceptPost.parse(post("7", "\"" + bad + "\"", "\"accept\"", "\"r\"", "\"p\"")).isFailure()).as("post [%s]",
+            assertThat(parse(post("7", "\"" + bad + "\"", "\"accept\"", "\"r\"", "\"p\"")).isFailure()).as("post [%s]",
                                                                                                                       bad)
                       .isTrue();
             assertThat(Accept.sha(bad).isFailure()).as("Accept.sha [%s]", bad).isTrue();
@@ -80,9 +84,9 @@ class AcceptWireTest {
 
     @Test
     void aPullRequestThatIsNotPositive_isRefused() {
-        assertThat(AcceptPost.parse(valid()).isSuccess()).as("control").isTrue();
+        assertThat(parse(valid()).isSuccess()).as("control").isTrue();
         for (var bad : List.of("0", "-1", "\"7\"", "7.5", "null", "true")) {
-            assertThat(AcceptPost.parse(post(bad, "\"" + SHA + "\"", "\"accept\"", "\"r\"", "\"p\"")).isFailure()).as("pr [%s]",
+            assertThat(parse(post(bad, "\"" + SHA + "\"", "\"accept\"", "\"r\"", "\"p\"")).isFailure()).as("pr [%s]",
                                                                                                                       bad)
                       .isTrue();
         }
@@ -94,38 +98,38 @@ class AcceptWireTest {
 
     @Test
     void aVerdictThatIsNotAcceptOrReject_isRefused() {
-        assertThat(AcceptPost.parse(valid()).isSuccess()).as("control").isTrue();
+        assertThat(parse(valid()).isSuccess()).as("control").isTrue();
         for (var bad : List.of("\"ACCEPT\"", "\"Accept\"", "\"maybe\"", "\"\"", "1", "null", "true")) {
-            assertThat(AcceptPost.parse(post("7", "\"" + SHA + "\"", bad, "\"r\"", "\"p\"")).isFailure()).as("verdict [%s]",
+            assertThat(parse(post("7", "\"" + SHA + "\"", bad, "\"r\"", "\"p\"")).isFailure()).as("verdict [%s]",
                                                                                                              bad)
                       .isTrue();
         }
 
-        assertThat(AcceptPost.parse(post("7", "\"" + SHA + "\"", "\"reject\"", "\"r\"", "\"p\"")).unwrap().verdict()).isEqualTo(AcceptVerdict.REJECT);
+        assertThat(parse(post("7", "\"" + SHA + "\"", "\"reject\"", "\"r\"", "\"p\"")).unwrap().verdict()).isEqualTo(AcceptVerdict.REJECT);
         assertThat(AcceptVerdict.acceptVerdict("accept").unwrap()).isEqualTo(AcceptVerdict.ACCEPT);
         assertThat(AcceptVerdict.acceptVerdict("REJECT").isFailure()).isTrue();
     }
 
     @Test
     void aReviewerOrAReportThatIsBlankOrMissing_isRefused() {
-        assertThat(AcceptPost.parse(valid()).isSuccess()).as("control").isTrue();
+        assertThat(parse(valid()).isSuccess()).as("control").isTrue();
         for (var bad : List.of("\"\"", "\" \"", "\"\\n\"", "null", "1")) {
-            assertThat(AcceptPost.parse(post("7", "\"" + SHA + "\"", "\"accept\"", bad, "\"p\"")).isFailure()).as("by [%s]",
+            assertThat(parse(post("7", "\"" + SHA + "\"", "\"accept\"", bad, "\"p\"")).isFailure()).as("by [%s]",
                                                                                                                   bad)
                       .isTrue();
-            assertThat(AcceptPost.parse(post("7", "\"" + SHA + "\"", "\"accept\"", "\"r\"", bad)).isFailure()).as("report [%s]",
+            assertThat(parse(post("7", "\"" + SHA + "\"", "\"accept\"", "\"r\"", bad)).isFailure()).as("report [%s]",
                                                                                                                   bad)
                       .isTrue();
         }
 
-        assertThat(AcceptPost.parse("{\"pr\":7,\"sha\":\"" + SHA + "\",\"verdict\":\"accept\",\"report\":\"p\"}").isFailure()).as("by missing")
+        assertThat(parse("{\"pr\":7,\"sha\":\"" + SHA + "\",\"verdict\":\"accept\",\"report\":\"p\"}").isFailure()).as("by missing")
                   .isTrue();
-        assertThat(AcceptPost.parse("{\"pr\":7,\"sha\":\"" + SHA + "\",\"verdict\":\"accept\",\"by\":\"r\"}").isFailure()).as("report missing")
+        assertThat(parse("{\"pr\":7,\"sha\":\"" + SHA + "\",\"verdict\":\"accept\",\"by\":\"r\"}").isFailure()).as("report missing")
                   .isTrue();
-        assertThat(AcceptPost.parse("{\"sha\":\"" + SHA + "\",\"verdict\":\"accept\",\"by\":\"r\",\"report\":\"p\"}").isFailure()).as("pr missing")
+        assertThat(parse("{\"sha\":\"" + SHA + "\",\"verdict\":\"accept\",\"by\":\"r\",\"report\":\"p\"}").isFailure()).as("pr missing")
                   .isTrue();
-        assertThat(AcceptPost.parse("not json").isFailure()).isTrue();
-        assertThat(AcceptPost.parse("").isFailure()).isTrue();
+        assertThat(parse("not json").isFailure()).isTrue();
+        assertThat(parse("").isFailure()).isTrue();
     }
 
     @Test
