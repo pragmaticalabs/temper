@@ -46,7 +46,7 @@ class GateStrictTest {
     @ParameterizedTest
     @CsvSource({"host-gates.rows,CR", "host-gates.rows,NEL", "host-gates.rows,LS", "host-gates.rows,TAB",
                 "host-gates.rows,NUL", "host-gates.rows,DEL", "host-gates.rows,NBSP", "host-gates.rows,E-ACUTE",
-                "host-gates.rows,LATIN1", "hosts.map,CR", "hosts.map,NEL", "hosts.map,LS", "hosts.map,TAB",
+                "host-gates.rows,LATIN1", "host-gates.rows,US", "hosts.map,US", "hosts.map,CR", "hosts.map,NEL", "hosts.map,LS", "hosts.map,TAB",
                 "hosts.map,NUL", "hosts.map,DEL", "hosts.map,NBSP", "hosts.map,E-ACUTE", "hosts.map,LATIN1"})
     void aByteOutsideThePrintableAscii_is83(String file, String which) throws Exception {
         var inject = switch (which) {
@@ -56,6 +56,7 @@ class GateStrictTest {
             case "TAB" -> new byte[]{'\t'};
             case "NUL" -> new byte[]{0};
             case "DEL" -> new byte[]{0x7f};
+            case "US" -> new byte[]{0x1f};
             case "NBSP" -> bytes(" ");
             case "E-ACUTE" -> bytes("é");
             default -> new byte[]{(byte) 0xe9};
@@ -111,7 +112,8 @@ class GateStrictTest {
     @ValueSource(strings = {"cloudbb-10 | cloudbb-10-temper temper", "cloudbb-10 cloudbb-10-temper",
                             "cloudbb-10 cloudbb-10-temper temper extra", "cloudbb-10  cloudbb-10-temper temper",
                             "cloudbb-10 cloudbb-10-temper te per", "cloudbb-10 cloudbb/10 temper", "cloudbb-10 cloudbb-10-temper t;mper",
-                            " cloudbb-10 cloudbb-10-temper temper", "", "# a comment"})
+                            " cloudbb-10 cloudbb-10-temper temper", "", "# a comment", "c|oudbb cloudbb-10-temper temper",
+                            "-cloudbb cloudbb-10-temper temper", "cloudbb-10 -alias temper", "cloudbb-10 cloudbb-10-temper -temper"})
     void aMalformedHostsMapLine_is83(String line) throws Exception {
         var result = checkWith("hosts.map", bytes(line + "\n"));
 
@@ -125,6 +127,16 @@ class GateStrictTest {
 
         assertThat(result.rc()).isEqualTo(83);
         assertThat(result.err()).contains("hosts.map holds no block");
+    }
+
+    @Test
+    void everyPrintableAsciiByte_isAccepted() throws Exception {
+        var all = new StringBuilder("# ");
+
+        for (var c = 0x20; c <= 0x7e; c++) all.append((char) c);
+        var result = checkWith("host-gates.rows", bytes(GateFixture.ROWS + all + "\n"));
+
+        assertThat(result.rc()).isZero();
     }
 
     @Test
