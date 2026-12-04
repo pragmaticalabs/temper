@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # temper-rollback [--live <tip>]: the exact inverse of v1-stop (bigbang-plan section 3, "Rollback"), as the owner's root command.
-# Stops and disables the v2 units (v2-units), then restores EXACTLY the record v1-stop wrote: shell, password lock, groups,
-# linger, containers, crontab, and every unit's enabled and active state. Prints the Mac PATH line that restores the v1 CLI.
-# DRY unless --live <tip>. No record -> REFUSE. The final check reads the state again and diffs it against the record: any
-# difference is RED (exit 2). Honest limit: rollback restores v1 on bigboy only; rebuilt cloud hosts carry no v1.
+# Stops and disables the v2 units and containers (v2-units), then restores what the record says v1-stop changed: v1 containers
+# first, then shell, password lock, account expiry, aether's memberships (re-added one by one, never a whole group list rewritten),
+# linger, every system unit's enabled and active state, and the crontab. aether's user units are never acted on (C-BB6-USERUNITS):
+# they come back with the user manager when linger does. Prints the Mac PATH line that restores the v1 CLI.
+# DRY unless --live <tip>. No record, or a record that others can write -> REFUSE. The final check reads the state again and diffs it
+# against the record: any difference is RED (exit 2). Honest limit: rollback restores v1 on bigboy only; rebuilt cloud hosts carry no v1.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/cutover-lib.sh"
@@ -15,63 +17,79 @@ if [ ! -r "$REC" ]; then # guard:no-record
   refuse "no record at $REC: v1-stop has not run on this host (or its record was already rolled back); nothing to restore"
 fi
 [ -r "$V2" ] || refuse "no unit list $V2"
+if find "$REC_DIR" "$REC" -maxdepth 0 -perm /077 2>/dev/null | grep -q .; then # guard:record-trust
+  refuse "the record or its directory ($REC) is accessible to group or others; a root rollback does not trust it (it must be 0700/0600)"
+fi
 need_root
 load_account
 load_set "$REC"
 WANT=$(grep -v '^#' "$REC")
 
-# --- v2 units to stop: v2-units entries that exist on this host ---
-V2_SYS=()
+# --- v2 units and containers to stop: v2-units entries that exist on this host ---
+V2_SYS=() V2_CT=()
 if universe system; then :; else refuse "cannot read the system manager (systemctl list-unit-files failed)"; fi
 unverified=$(grep -v '^[[:space:]]*#' "$V2" | grep -c '# unverified')
 while read -r kind pat; do
-  [ "$kind" = system ] || refuse "v2-units: cannot read the line '$kind $pat'"
-  hit=0
-  while read -r n; do
-    [ -n "$n" ] || continue
-    # shellcheck disable=SC2053
-    if [[ $n == $pat ]]; then V2_SYS+=("$n"); hit=1; fi
-  done <<< "$UN"
-  [ $hit = 1 ] || echo "note: v2 unit $pat is not on this host (nothing to stop)" >&2
+  case $kind in
+    system)
+      hit=0
+      while read -r n; do
+        [ -n "$n" ] || continue
+        # shellcheck disable=SC2053
+        if [[ $n == $pat ]]; then V2_SYS+=("$n"); hit=1; fi
+      done <<< "$UN"
+      [ $hit = 1 ] || echo "note: v2 unit $pat is not on this host (nothing to stop)" >&2;;
+    container)
+      if cstate "$pat" >/dev/null; then V2_CT+=("$pat"); else echo "note: v2 container $pat is not on this host (nothing to stop)" >&2; fi;;
+    *) refuse "v2-units: cannot read the line '$kind $pat'";;
+  esac
 done < <(grep -v '^[[:space:]]*#' "$V2" | sed 's/[[:space:]]*#.*//' | awk 'NF')
 [ "$unverified" = 0 ] || echo "WARNING: $unverified line(s) of v2-units are marked '# unverified'; after the run check: systemctl list-units 'temper*' (nothing v2 may stay active)" >&2
 
-# --- acts: v2 off, then the account, then v1 units (linger first so the user manager exists) ---
+# rec <unit-scope> <name>: the recorded "<UnitFileState> <ActiveState>" of a unit ("" when the record has none)
+rec() { echo "$WANT" | awk -v s=$1 -v n="$2" '$1=="unit"&&$2==s&&$3==n{print $4" "$5; exit}'; }
+
+# --- acts: v2 off (units, containers), v1 containers, the account, v1 system units (reverse of the stop order to start) ---
 for n in ${V2_SYS[@]+"${V2_SYS[@]}"}; do
-  set -- $(props system "$n" | tr '|' ' '); ufs=$2; as=$3
+  IFS='|' read -r _ ufs as _ <<< "$(props system "$n")"
   ! is_active "$as" || act r1-stop-v2 sc system stop "$n" # act:r1-stop-v2
   ! is_enabled "$ufs" || act r2-disable-v2 sc system disable "$n" # act:r2-disable-v2
 done
+for c in ${V2_CT[@]+"${V2_CT[@]}"}; do
+  read -r st _ <<< "$(cstate "$c")"
+  ! ct_up "$st" || act r1b-stop-v2-container docker stop "$c" # act:r1b-stop-v2-container
+done
+for c in ${CT_SET[@]+"${CT_SET[@]}"}; do # v1 containers before v1 units: the units may need them (temper-pg's port is free now)
+  read -r st rp <<< "$(echo "$WANT" | awk -v n="$c" '$1=="container"&&$2==n{print $3" "$4; exit}')"
+  [ "${st:-absent}" != absent ] || continue
+  [ "${rp:-no}" = no ] || act r9-restart-policy docker update "--restart=$rp" "$c" # act:r9-restart-policy
+  case ${st:-} in running|restarting|paused) act r10-start-container docker start "$c";; esac # act:r10-start-container
+  [ "${st:-}" != paused ] || act r10b-repause-container docker pause "$c" # act:r10b-repause-container
+done
 REC_SHELL=$(echo "$WANT" | awk '$1=="shell"{print $2}')
 REC_LOCK=$(echo "$WANT" | awk '$1=="lock"{print $2}')
+REC_EXPIRE=$(echo "$WANT" | awk '$1=="expire"{print $2}')
 CUR_LOCK=$(passwd -S "$AETHER" | awk '{print $2}')
 act r3-restore-shell usermod -s "$REC_SHELL" "$AETHER" # act:r3-restore-shell
 if [ "$REC_LOCK" = P ] && [ "$CUR_LOCK" = L ]; then act r4-unlock usermod -U "$AETHER"; fi # act:r4-unlock
 if [ "$REC_LOCK" = NP ] && [ "$CUR_LOCK" = L ]; then act r4b-unlock-empty passwd -d "$AETHER"; fi # act:r4b-unlock-empty
-while read -r k g members; do
+EXP=; [ "${REC_EXPIRE:-never}" = never ] || EXP=$(days_to_date "$REC_EXPIRE") # "" removes the expiry
+act r4c-restore-expiry usermod -e "$EXP" "$AETHER" # act:r4c-restore-expiry
+while read -r k g members; do # exactly the memberships step 2 removed: aether is added back, nobody else is touched
   [ "$k" = group ] || continue
-  act r5-restore-group gpasswd -M "$members" "$g" # act:r5-restore-group
+  act r5-restore-group gpasswd -a "$AETHER" "$g" # act:r5-restore-group
 done <<< "$WANT"
 if echo "$WANT" | grep -q '^linger yes'; then act r6-enable-linger loginctl enable-linger "$AETHER"; fi # act:r6-enable-linger
-for scope in system user; do
-  names=(); if [ $scope = system ]; then names=(${SYS_SET[@]+"${SYS_SET[@]}"}); else names=(${USER_SET[@]+"${USER_SET[@]}"}); fi
-  # enable everything first, then start the services before the timers that trigger them (reverse of the stop order)
-  for n in ${names[@]+"${names[@]}"}; do
-    set -- $(echo "$WANT" | awk -v s=$scope -v n="$n" '$1=="unit"&&$2==s&&$3==n'); ufs=$4
-    [ "$ufs" != enabled ] || act r7-enable-unit sc $scope enable "$n" # act:r7-enable-unit
-    [ "$ufs" != enabled-runtime ] || act r7-enable-unit sc $scope enable --runtime "$n" # act:r7-enable-runtime
-  done
-  for ((i = ${#names[@]} - 1; i >= 0; i--)); do
-    n=${names[$i]}
-    set -- $(echo "$WANT" | awk -v s=$scope -v n="$n" '$1=="unit"&&$2==s&&$3==n'); as=$5
-    ! is_active "$as" || act r8-start-unit sc $scope start "$n" # act:r8-start-unit
-  done
+# enable everything first, then start the services before the timers that trigger them (reverse of the stop order)
+for n in ${SYS_SET[@]+"${SYS_SET[@]}"}; do
+  read -r ufs _ <<< "$(rec system "$n")"
+  [ "${ufs:-}" != enabled ] || act r7-enable-unit sc system enable "$n" # act:r7-enable-unit
+  [ "${ufs:-}" != enabled-runtime ] || act r7-enable-unit sc system enable --runtime "$n" # act:r7-enable-runtime
 done
-for c in ${CT_SET[@]+"${CT_SET[@]}"}; do
-  set -- $(echo "$WANT" | awk -v n="$c" '$1=="container"&&$2==n'); st=$3; rp=$4
-  [ "$st" = absent ] && continue
-  [ "$rp" = no ] || act r9-restart-policy docker update "--restart=$rp" "$c" # act:r9-restart-policy
-  [ "$st" != running ] || act r10-start-container docker start "$c" # act:r10-start-container
+for ((i = ${#SYS_SET[@]} - 1; i >= 0; i--)); do
+  n=${SYS_SET[$i]}
+  read -r _ as <<< "$(rec system "$n")"
+  ! is_active "${as:-}" || act r8-start-unit sc system start "$n" # act:r8-start-unit
 done
 if echo "$WANT" | grep -q '^cron-present'; then
   CRON=$(mktemp); echo "$WANT" | sed -n 's/^cron //p' > "$CRON"
@@ -83,15 +101,20 @@ fi
 if [ $LIVE = 1 ]; then
   bad=
   for n in ${V2_SYS[@]+"${V2_SYS[@]}"}; do
-    set -- $(props system "$n" | tr '|' ' ')
-    if is_on "$2" "$3"; then bad="$bad
-v2 unit still on: $n ($2 $3)"; fi
+    IFS='|' read -r _ ufs as _ <<< "$(props system "$n")"
+    if is_on "$ufs" "$as"; then bad="$bad
+v2 unit still on: $n ($ufs $as)"; fi
+  done
+  for c in ${V2_CT[@]+"${V2_CT[@]}"}; do
+    read -r st _ <<< "$(cstate "$c")"
+    if ct_up "$st"; then bad="$bad
+v2 container still on: $c ($st)"; fi
   done
   NOW=$(read_state)
-  if [ "$NOW" != "$WANT" ]; then
+  if [ "$(state_norm "$NOW")" != "$(state_norm "$WANT")" ]; then
     bad="$bad
 the state differs from the record (< record, > now):
-$(diff <(echo "$WANT") <(echo "$NOW") | grep '^[<>]')"
+$(diff <(state_norm "$WANT") <(state_norm "$NOW") | grep '^[<>]')"
   fi
   [ -z "$bad" ] || { echo "$bad" >&2; red "the rollback did not restore the record"; }
   mv "$REC" "$REC.rolled-back.$(date -u +%Y%m%dT%H%M%SZ)"

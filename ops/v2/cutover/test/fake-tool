@@ -144,6 +144,7 @@ systemctl)
   esac; exit 2;;
 loginctl)
   case $1 in
+    list-sessions) [ ! -e "$F/session" ] || echo "c1 $(uid_of aether) aether seat0 -"; exit 0;;
     disable-linger) rm -f "$R/var/lib/systemd/linger/$2"
                     if [ ! -e "$F/session" ]; then for u in "$F/units/user"/*; do [ -f "$u" ] && setv "$u" active inactive; done; user_svc inactive; fi;;
     terminate-user) rm -f "$F/session"; for u in "$F/units/user"/*; do [ -f "$u" ] && setv "$u" active inactive; done; user_svc inactive;;
@@ -232,6 +233,9 @@ docker)
                out=${out//'{{.State.Restarting}}'/$([ "$st" = restarting ] && echo true || echo false)}
                out=${out//'{{.State.Running}}'/$(case $st in running|restarting|paused) echo true;; *) echo false;; esac)}
                echo "$out"; done; exit 0;;
+    pause|unpause) [ -f "$F/containers/$2" ] || { echo "Error: No such container: $2" >&2; exit 1; }
+                   if [ "$1" = pause ]; then [ "$(c_status "$2")" = running ] || { echo "Error: Container $2 is not running" >&2; exit 1; }; setv "$F/containers/$2" status paused
+                   else setv "$F/containers/$2" status running; fi; exit 0;;
     stop) [ -f "$F/containers/$2" ] || { echo "Error: No such container: $2" >&2; exit 1; }; setv "$F/containers/$2" status exited; exit 0;;
     start) [ -f "$F/containers/$2" ] || { echo "Error: No such container: $2" >&2; exit 1; }
            if [ "$2" = temper-pg ] && [ "$(c_status temper2-pg 2>/dev/null)" = running ]; then echo "Error: port is already allocated (55432)" >&2; exit 1; fi

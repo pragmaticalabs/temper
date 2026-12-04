@@ -314,6 +314,27 @@ class CutoverItemsIT {
         return out;
     }
 
+    /// The block that starts at the first line containing `start` and ends at its `done`, moved to just before the first line containing `anchor`.
+    static List<String> moveBlockBefore(String script, String start, String anchor) throws IOException {
+        var src = lines(script);
+        var from = -1;
+        var to = -1;
+        for (var i = 0; i < src.size() && to < 0; i++) {
+            if (from < 0 && src.get(i).contains(start)) { from = i; }
+            if (from >= 0 && src.get(i).strip().equals("done")) { to = i; }
+        }
+        assertThat(to).as("block " + start).isGreaterThan(from);
+        var block = new ArrayList<>(src.subList(from, to + 1));
+        var out = new ArrayList<String>();
+        for (var i = 0; i < src.size(); i++) {
+            if (i >= from && i <= to) { continue; }
+            if (src.get(i).contains(anchor) && !out.containsAll(block)) { out.addAll(block); }
+            out.add(src.get(i));
+        }
+        assertThat(out).as("anchor " + anchor).containsAll(block);
+        return out;
+    }
+
     @Test
     void item7_theHomeAndContainerAssertionsCanGoRed(@TempDir Path dir) throws Exception {
         var cleanHome = stopAndRollbackLeaveTheHomeAndTheContainers(host(dir, "orig")).stream().filter(v -> !v.contains(".wants")).toList();
@@ -386,27 +407,25 @@ class CutoverItemsIT {
         var lastAct = -1;
         for (var i = 0; i < s.size(); i++) { if (CutoverReadsIT.MUTATING.matcher(s.get(i)).find() && !s.get(i).startsWith("pkill")) { lastAct = i; } }
         if (pkill < 0 || pkill < lastAct) { bad.add("stop: pkill must be the last act (at " + pkill + ", an act at " + lastAct + ")"); }
-        var userStop = first(s, l -> l.startsWith("systemctl --user") && l.contains(" stop "));
-        var lingerOff = first(s, l -> l.equals("loginctl disable-linger aether"));
-        if (userStop < 0 || lingerOff < 0 || userStop > lingerOff) { bad.add("stop: user units must stop before linger goes off"); }
+        if (first(s, l -> l.startsWith("systemctl --user") && (l.contains(" stop ") || l.contains(" disable ") || l.contains(" enable ") || l.contains(" mask "))) >= 0) { bad.add("stop: an act went to aether's user manager (C-BB6-USERUNITS)"); }
         if (first(s, l -> l.equals("systemctl stop bb-co-gc.timer")) > first(s, l -> l.equals("systemctl stop bb-co-gc-run.service"))) { bad.add("stop: a timer must stop before its service"); }
-        var lingerOn = first(r, l -> l.equals("loginctl enable-linger aether"));
-        var userAct = first(r, l -> l.startsWith("systemctl --user") && (l.contains(" enable ") || l.contains(" start ")));
-        if (lingerOn < 0 || (userAct >= 0 && lingerOn > userAct)) { bad.add("rollback: linger must be on before any user unit is enabled or started"); }
+        if (first(r, l -> l.startsWith("systemctl --user") && (l.contains(" stop ") || l.contains(" disable ") || l.contains(" enable ") || l.contains(" start "))) >= 0) { bad.add("rollback: an act went to aether's user manager"); }
         if (first(r, l -> l.equals("systemctl start bb-co-gc-run.service")) > first(r, l -> l.equals("systemctl start bb-co-gc.timer"))) { bad.add("rollback: a service must start before the timer that triggers it"); }
+        var v1Ct = first(r, l -> l.startsWith("docker start "));
+        var v1Unit = first(r, l -> l.startsWith("systemctl") && l.matches(".* start .*"));
+        if (v1Ct < 0 || v1Unit < 0 || v1Ct > v1Unit) { bad.add("rollback: v1 containers (first start at " + v1Ct + ") must start before v1 units (first start at " + v1Unit + ")"); }
         return bad;
     }
 
     @Test
     void item8_theActOrderIsLoadBearing(@TempDir Path dir) throws Exception {
         assertThat(orderScenario(host(dir, "o0"))).as("original").isEmpty();
-        var early = "for scope in user system; do";
+        var early = "for n in ${SYS_SET[@]+\"${SYS_SET[@]}\"}; do";
         var pkillFirst = CutoverIT.withMutant("v1-stop", moveBefore("v1-stop", "a10-pkill", early), () -> orderScenario(sneak(dir, "o1")));
-        var lingerFirst = CutoverIT.withMutant("v1-stop", moveBefore("v1-stop", "a6-disable-linger", early), () -> orderScenario(sneak(dir, "o2")));
-        var lingerLate = CutoverIT.withMutant("temper-rollback", moveBefore("temper-rollback", "r6-enable-linger", "for c in ${CT_SET"), () -> orderScenario(sneak(dir, "o3")));
+        var containersLate = CutoverIT.withMutant("temper-rollback", moveBlockBefore("temper-rollback", "for c in ${CT_SET", "if echo \"$WANT\" | grep -q '^cron-present'"),
+                                                  () -> orderScenario(sneak(dir, "o3")));
         assertThat(pkillFirst).as("mutant: pkill before the other acts").isNotEmpty();
-        assertThat(lingerFirst).as("mutant: linger off before the user units stop").isNotEmpty();
-        assertThat(lingerLate).as("mutant: linger on after the units").isNotEmpty();
+        assertThat(containersLate).as("mutant: v1 containers started after the v1 units").isNotEmpty();
     }
 
     /// act id -> what the final check must print when that act is deleted (each names the unit or fact the act was for)
@@ -420,6 +439,7 @@ class CutoverItemsIT {
         QUOTES.put("a6-disable-linger", List.of("linger still on"));
         QUOTES.put("a7-nologin-shell", List.of("shell is /bin/bash"));
         QUOTES.put("a8-lock", List.of("account not locked"));
+        QUOTES.put("a8b-expire", List.of("ssh: UsePAM yes and pam_unix account does not check the lock: aether is not expired"));
         QUOTES.put("a9-drop-group", List.of("still in group: docker", "still in group: sudo"));
     }
 

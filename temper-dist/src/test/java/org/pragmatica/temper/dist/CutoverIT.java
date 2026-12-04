@@ -188,11 +188,15 @@ class CutoverIT {
     static List<String> stoppedViolations(Host h) throws IOException {
         var bad = new ArrayList<String>();
         for (var u : List.of("system/temper-controller.service", "system/kiln.service", "system/temper-alarm.timer", "system/bb-co-gc.timer",
-                             "system/bb-co-gc-run.service", "user/bb-watch.service")) {
+                             "system/bb-co-gc-run.service")) {
             var s = h.get("fake/units/" + u);
             if (!s.contains("active=inactive")) { bad.add(u + " still active"); }
             if (!s.contains("enabled=disabled")) { bad.add(u + " still enabled"); }
         }
+        // C-BB6-USERUNITS: aether's user unit is not acted on (no disable, nothing under ~aether): it stays enabled and is down because the manager is
+        var user = h.get("fake/units/user/bb-watch.service");
+        if (!user.contains("active=inactive")) { bad.add("user/bb-watch.service still active: the user manager is not down"); }
+        if (!user.contains("enabled=enabled") || !h.has("home/aether/.config/systemd/user/default.target.wants/bb-watch.service")) { bad.add("user/bb-watch.service was touched"); }
         for (var c : List.of("kiln-pg", "temper-pg")) {
             if (!h.get("fake/containers/" + c).equals("status=exited\npolicy=no\nretries=0\n")) { bad.add("container " + c + ": " + h.get("fake/containers/" + c).replace('\n', ' ').trim()); }
         }
@@ -258,7 +262,7 @@ class CutoverIT {
         var text = Files.readString(record);
         assertThat(text).contains("# tip " + TIP, "unit system temper-controller.service enabled active", "unit user bb-watch.service enabled active",
                                   "unit system bb-co-gc-run.service enabled active", "container kiln-pg running always", "container temper-pg running unless-stopped",
-                                  "shell /bin/bash", "lock P", "linger yes", "group docker alice,aether", "group sudo aether,bob", "cron */5 * * * * /home/aether/bin/bb-sockwatch");
+                                  "shell /bin/bash", "lock P", "expire never", "linger yes", "group docker alice,aether", "group sudo aether,bob", "cron */5 * * * * /home/aether/bin/bb-sockwatch");
         assertThat(text).doesNotContain("grafana", "ssh.service");
     }
 
@@ -275,7 +279,7 @@ class CutoverIT {
         assertThat(h.calls()).noneMatch(c -> c.startsWith("usermod") || c.startsWith("gpasswd") || c.startsWith("pkill")
                                            || c.startsWith("loginctl") || c.contains(" stop ") || c.contains(" disable "));
         for (var id : List.of("a1-stop-unit", "a2-disable-unit", "a3-stop-container", "a4-no-restart", "a5-remove-crontab", "a6-disable-linger",
-                              "a7-nologin-shell", "a8-lock", "a9-drop-group", "a10-pkill")) {
+                              "a7-nologin-shell", "a8-lock", "a8b-expire", "a9-drop-group", "a10-pkill")) {
             assertThat(dry.output()).contains("DRY " + id + ":");
         }
         assertThat(h.script("v1-stop", "--live", TIP).rc()).isZero();
@@ -283,7 +287,7 @@ class CutoverIT {
         var rb = h.script("temper-rollback");
         assertThat(rb.rc()).as(rb.output()).isZero();
         assertThat(h.snapshot()).isEqualTo(before2);
-        assertThat(rb.output()).contains("DRY r3-restore-shell:", "DRY r5-restore-group: gpasswd -M alice,aether docker");
+        assertThat(rb.output()).contains("DRY r3-restore-shell:", "DRY r5-restore-group: gpasswd -a aether docker");
     }
 
     /// The census enforcer. Failure input: a unit that runs as aether, enabled or active, but absent from v1-units -> REFUSE before any
@@ -454,6 +458,44 @@ class CutoverIT {
                     var h = original.fresh("$6$salt$hash", V1_LIST);
                     var out = h.script("temper-rollback", "--live", TIP);
                     return out.rc() == 1 && h.calls().stream().noneMatch(l -> l.startsWith("usermod")) ? List.of() : List.of("rollback ran without a record: rc " + out.rc());
+                }
+                if (id.equals("guard:list-match")) {
+                    var list = new ArrayList<>(V1_LIST); list.add("system bb-*");
+                    var h = original.fresh("$6$salt$hash", list);
+                    h.put("fake/units/system/bb-agent.service", "enabled=enabled\nactive=active\nuser=root\nexec=/usr/local/bin/bb-agent\nwd=\ntriggers=\n");
+                    var out = h.script("v1-stop", "--live", TIP);
+                    return out.rc() == 1 && !h.has("var/lib/temper-cutover") ? List.of() : List.of("a list entry matching a root unit was accepted: rc " + out.rc());
+                }
+                if (id.equals("guard:at-job")) {
+                    var h = original.fresh("$6$salt$hash", V1_LIST);
+                    CutoverReachIT.queueAtJob(h, "aether");
+                    var out = h.script("v1-stop", "--live", TIP);
+                    return out.rc() == 1 && !h.has("var/lib/temper-cutover") ? List.of() : List.of("an at job of aether was accepted: rc " + out.rc());
+                }
+                if (id.equals("guard:record-trust")) {
+                    var h = original.fresh("$6$salt$hash", V1_LIST);
+                    if (h.script("v1-stop", "--live", TIP).rc() != 0) { return List.of("v1-stop did not run"); }
+                    Files.setPosixFilePermissions(h.root().resolve("var/lib/temper-cutover"), PosixFilePermissions.fromString("rwxrwx---"));
+                    var out = h.script("temper-rollback", "--live", TIP);
+                    return out.rc() == 1 && h.has("var/lib/temper-cutover/v1-record") ? List.of() : List.of("a group-writable record directory was trusted: rc " + out.rc());
+                }
+                if (id.equals("act:a2b-disable-runtime")) {
+                    var h = original.fresh("$6$salt$hash", V1_LIST);
+                    h.put("fake/units/system/bb-co-gc-run.service", RUNTIME_UNIT);
+                    var out = h.script("v1-stop", "--live", TIP);
+                    return out.rc() == 0 ? List.of() : List.of("a /run link was left: rc " + out.rc() + " " + out.output().lines().filter(l -> l.startsWith("unit still on")).toList());
+                }
+                if (id.equals("act:r1b-stop-v2-container")) {
+                    var h = original.fresh("$6$salt$hash", V1_LIST);
+                    h.put("fake/containers/temper2-pg", "status=running\npolicy=always\nretries=0\n");
+                    var bad = new ArrayList<>(story(h));
+                    bad.removeIf(v -> v.contains("temper2-pg")); // the rollback is meant to change it
+                    return h.get("fake/containers/temper2-pg").contains("status=exited") ? bad : List.of("temper2-pg still running after the rollback");
+                }
+                if (id.equals("act:r10b-repause-container")) {
+                    var h = original.fresh("$6$salt$hash", V1_LIST);
+                    h.put("fake/containers/kiln-pg", "status=paused\npolicy=always\nretries=0\n");
+                    return story(h);
                 }
                 if (id.equals("act:r7-enable-runtime")) {
                     // a unit whose /run link only is enabled: step 2's plain `disable` cannot be what the record holds on a green host (item 4), so the
