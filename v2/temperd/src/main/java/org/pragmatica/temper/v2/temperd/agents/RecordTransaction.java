@@ -39,11 +39,7 @@ sealed interface RecordTransaction {
 
     /// The upload as read: who, which ticket, the record (`content`) and the hash of its bytes.
     record Parsed(HostName host, TicketId id, TicketRecord content, String hash, String body) {
-        static Parsed parsed(HostName host,
-                             TicketId id,
-                             TicketRecord content,
-                             String hash,
-                             String body) {
+        static Parsed parsed(HostName host, TicketId id, TicketRecord content, String hash, String body) {
             return new Parsed(host, id, content, hash, body);
         }
 
