@@ -7,11 +7,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// F14 and the submit guard (S3.md `BudgetExceedsFleetRefusedTest`; the core's own is `BudgetExceedsFleetRefusedCoreTest`), through
 /// HTTP against a real PostgreSQL. Breaking input: `--mem` above every `H_nominal`. A budget above the largest `H_nominal` of the
-/// ACTIVE, non-draining hosts is refused with `422` and writes no row; so is a budget above the pinned host's `H_nominal`, a pin to
+/// ACTIVE, non-draining hosts is refused with `422` and writes no ticket row (it seals a refusal, see SubmitRefusalSealsHttpTest); so is a budget above the pinned host's `H_nominal`, a pin to
 /// a host the fleet does not have, and any budget while every host is draining. The control: a budget that fits is accepted.
 class BudgetExceedsFleetRefusedHttpTest extends SubmitTestBase {
     @Test
-    void submit_budgetAboveEveryHNominal_isRefusedAndWritesNoRow() throws Exception {
+    void submit_budgetAboveEveryHNominal_isRefusedAndWritesNoTicketRow() throws Exception {
         host("h1", "ACTIVE", 8, "now()");
         host("h2", "ACTIVE", 6, "now()");
 
