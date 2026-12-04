@@ -100,6 +100,17 @@ class UnitStatusTest {
     }
 
     @Test
+    void aCutShortLastLineThatNoRequestedPropertyDependsOnMeansUnreadable() {
+        assertMalformed(UnitShowFixture.ended("success", "exited", 0) + "Description=a job");
+    }
+
+    @Test
+    void aLineWhoseTextBeforeTheEqualsSignIsNotAPropertyNameMeansUnreadable() {
+        assertMalformed(UnitShowFixture.ended("success", "exited", 0) + "Warning: unit a=b\n");
+        assertMalformed("a b=c\n" + UnitShowFixture.ended("success", "exited", 0));
+    }
+
+    @Test
     void anEmptyOutputMeansUnreadable() {
         assertMalformed("");
     }
