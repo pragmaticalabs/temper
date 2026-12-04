@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -IS
 """controller-hosts: row `controller-hosts-read` (C-G3, R12-1), a fixed root script behind the gate.
 
 Reads v1's /home/aether/.config/temper/controller.toml for uid `temper`, who may not read anything under /home/aether, and
@@ -118,6 +118,11 @@ def one(block):
 
 def publish(root, lines, digest):
     d = (root or "") + OUT_DIR
+    got = host_read(root, OUT_DIR.split("/")[1:])
+    if got.state == READ or (got.state == UNREADABLE and got.st is None):
+        raise Refused("%s is not a directory (or cannot be read): %s" % (OUT_DIR, got.why or "a regular file"))
+    if got.state == UNREADABLE and (not stat.S_ISDIR(got.st.st_mode) or got.st.st_uid != (os.geteuid() if root else 0) or got.st.st_mode & 0o022):
+        raise Refused("%s is not a directory of root's, not group- or other-writable" % OUT_DIR)
     os.makedirs(d, mode=0o755, exist_ok=True)
     tmp = os.path.join(d, ".%s.%d" % (OUT, os.getpid()))
     when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -164,4 +169,7 @@ if __name__ == "__main__":
         sys.exit(main(sys.argv))
     except Refused as e:
         sys.stderr.write("controller-hosts: refused: %s\n" % e)
+        sys.exit(83)
+    except Exception as e:  # a publish that failed (a stale temporary file, a full disk) refuses too: never an uncaught exit 1
+        sys.stderr.write("controller-hosts: refused: %s: %s\n" % (type(e).__name__, e))
         sys.exit(83)

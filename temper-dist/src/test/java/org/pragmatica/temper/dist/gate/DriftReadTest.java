@@ -336,7 +336,7 @@ class DriftReadTest {
         var out = box.compare();
 
         assertOnly(out, 82, "D5");
-        assertThat(out.out()).contains("new: /usr/local/lib/temper-probe/su mode=4755");
+        assertThat(Files.readString(box.rootOnly("D5"))).contains("new: /usr/local/lib/temper-probe/su mode=4755");
     }
 
     @Test
@@ -348,7 +348,7 @@ class DriftReadTest {
         var out = box.compare();
 
         assertOnly(out, 82, "D5");
-        assertThat(out.out()).contains("new: /usr/local/lib/temper-probe/sg mode=2755");
+        assertThat(Files.readString(box.rootOnly("D5"))).contains("new: /usr/local/lib/temper-probe/sg mode=2755");
     }
 
     @Test
@@ -358,7 +358,7 @@ class DriftReadTest {
         var out = box.compare();
 
         assertOnly(out, 82, "D5");
-        assertThat(out.out()).contains("new: /usr/local/lib/temper-probe/kill mode=0444 caps=cap_kill=ep");
+        assertThat(Files.readString(box.rootOnly("D5"))).contains("new: /usr/local/lib/temper-probe/kill mode=0444 caps=cap_kill=ep");
     }
 
     @Test
@@ -379,7 +379,7 @@ class DriftReadTest {
         var out = box.compare();
 
         assertOnly(out, 82, "D5");
-        assertThat(out.out()).contains("new: snap:core20:usr/bin/newsu mode=4755");
+        assertThat(Files.readString(box.rootOnly("D5"))).contains("new: snap:core20:usr/bin/newsu mode=4755");
     }
 
     @Test
@@ -563,7 +563,7 @@ class DriftReadTest {
         var unix = box.compare();
 
         assertOnly(unix, 82, "D11");
-        assertThat(unix.out()).contains("new: unix /run/new.sock");
+        assertThat(Files.readString(box.rootOnly("D11"))).contains("new: unix /run/new.sock");
     }
 
     @Test

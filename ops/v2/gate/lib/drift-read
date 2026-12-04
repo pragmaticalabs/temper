@@ -1,4 +1,4 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -IS
 """drift-read: the drift read of design §13.4.6 (P-11 to P-13), a fixed root script behind row `read-drift`.
 
 Run as root through `sudo temper-gate read-drift -- /usr/local/lib/temper-gate/drift-read`. It claims only the classes it
@@ -29,10 +29,12 @@ import stat
 import subprocess
 import sys
 
-DEFAULT_BIN = ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin")
+# the gate's own PATH (design :3028): a tool is never looked up in /usr/local, where a lesser uid may be able to write
+DEFAULT_BIN = ("/usr/sbin", "/usr/bin")
 MARKER = ".fake-root"
 BASELINE = "/etc/temper/drift-baseline.json"
 LEDGER = "/etc/temper/ledger"
+RUN_DIR = "/run/temper"
 INPUTS = ("/etc/temper/host-gates.rows", "/etc/temper/standing", "/etc/temper/hosts.map")
 GATE_DIR = "/usr/local/lib/temper-gate"
 PROGRAMS = ("/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run", GATE_DIR + "/controller-deploy",
@@ -75,6 +77,7 @@ class Obs:
         self.rules = []
         self.unread = []
         self.notes = []
+        self.refused = set()
 
 
 def refuse(text):
@@ -201,6 +204,8 @@ class Subject:
         for line in read_text("/etc/passwd").splitlines():
             f = line.split(":")
             if len(f) >= 4 and f[0] == user:
+                if not (f[2].isdigit() and f[3].isdigit()):
+                    raise Refused("passwd line of %s has no numeric uid and gid" % user)
                 self.uid, self.gid = int(f[2]), int(f[3])
         if self.uid is None:
             raise Unread("no such user: " + user)
@@ -359,18 +364,31 @@ def read_d2(ctx):
     return o
 
 
+REFUSAL = re.compile(r"(/\S*/)?find: .*: Permission denied\Z")
+
+
 def find_complaints(stderr):
-    """The stderr lines that are not find's own refusals of a directory the uid may not enter (find names itself by argv[0])."""
-    return [x for x in stderr.splitlines() if x.strip() and re.match(r"(/\S*/)?find: ", x) is None]
+    """The stderr lines that are not the uid's own refusal of a directory it may not enter (find names itself by argv[0])."""
+    return [x for x in stderr.splitlines() if x.strip() and REFUSAL.match(x) is None]
 
 
-def find_as(subject, path, *test):
-    """`find <path> <test>` as the uid; stderr lines of find itself (unreadable directories) are the uid's own refusals."""
+def find_as(o, subject, path, *test):
+    """`find <path> <test>` as the uid; only its own "Permission denied" lines are the uid's refusals: they are counted by path in
+    `o` (never named: a directory the uid may not enter has a name only root sees). Any other complaint, or a failure with no
+    refusal behind it, is Unread."""
     r = run(subject.drop(tool("find"), p(path), *test))
     bad = find_complaints(r.stderr)
-    if r.returncode > 1 or bad:
-        raise Unread("find %s as the uid: %s" % (path, (bad or [r.stderr])[0][:80]))
+    refused = [x for x in r.stderr.splitlines() if REFUSAL.match(x)]
+    if r.returncode > 1 or bad or (r.returncode != 0 and not refused):
+        raise Unread("find %s as the uid failed (rc %d, %d complaint line(s))" % (path, r.returncode, len(bad)))
+    o.refused.update(refused)
     return [unp(x) for x in r.stdout.splitlines() if x]
+
+
+def counted_refusals(o):
+    if o.refused:
+        o.notes.append("find as the uid refused %d path(s)" % len(o.refused))
+    return o
 
 
 def abstract_sockets():
@@ -389,26 +407,26 @@ def read_d3(ctx):
     o = Obs()
     s = ctx["subject"]
     for mp, _ in ctx["walked"]:
-        for path in find_as(s, mp, "-xdev", "-type", "s", "-writable"):
+        for path in find_as(o, s, mp, "-xdev", "-type", "s", "-writable"):
             o.keys.add("socket " + norm_run_user(path, s.uid))
     o.keys.update(abstract_sockets())
-    return o
+    return counted_refusals(o)
 
 
 def read_d4(ctx):
     o = Obs()
     s = ctx["subject"]
     own = re.compile(r"^/sys/fs/cgroup/user\.slice/user-%d\.slice/user@%d\.service(/|$)" % (s.uid, s.uid))
-    for path in find_as(s, "/sys/fs/cgroup", "-writable"):
+    for path in find_as(o, s, "/sys/fs/cgroup", "-writable"):
         if not own.match(path):
             o.rules.append("cgroup " + path)
-    return o
+    return counted_refusals(o)
 
 
 def caps_of(path_prefix):
     r = run([tool("getcap"), "-r", p(path_prefix)])
-    if r.returncode != 0:
-        raise Unread("getcap -r %s failed" % path_prefix)
+    if r.returncode != 0 or r.stderr.strip():
+        raise Unread("getcap -r %s failed (rc %d, %d error line(s))" % (path_prefix, r.returncode, len(r.stderr.splitlines())))
     out = {}
     for line in r.stdout.splitlines():
         line = line.rstrip()
@@ -435,9 +453,8 @@ def read_d5(ctx):
     skipped = {mp for mp, _ in ctx["skipped"]}
     for mp, _ in ctx["walked"]:
         r = run([tool("find"), p(mp), "-xdev", "-perm", "/6000", "-type", "f"])
-        bad = find_complaints(r.stderr)
-        if r.returncode > 1 or bad:
-            raise Unread("find %s: %s" % (mp, (bad or [r.stderr])[0][:80]))
+        if r.returncode != 0 or r.stderr.strip():  # root's find: any error is a hole in the read, never a refusal to allow
+            raise Unread("find %s as root failed (rc %d, %d error line(s))" % (mp, r.returncode, len(r.stderr.splitlines())))
         paths = {unp(x): "-" for x in r.stdout.splitlines() if x}
         for cp, caps in caps_of(mp).items():
             if owner_mount(cp, ctx["walked"] + ctx["skipped"])[0] not in skipped:
@@ -603,13 +620,13 @@ def ledger_rules(o, pin, take):
         raise Unread("ledger's last line is malformed")
     for path, want in zip(INPUTS, f[2:5]):
         if md5_nofollow(path) != want:
-            o.rules.append("installed input %s: md5 is not the ledger's last line" % path)
+            raise Refused("installed input %s: md5 is not the ledger's last line" % path)
     if take:
         return
     if pin is None:
         o.unread.append("the stage pins no source revision (baseline stage.rev)")
     elif f[5] != pin:
-        o.rules.append("ledger revision %s is not the stage's pin %s" % (f[5], pin))
+        raise Refused("ledger revision %s is not the stage's pin %s" % (f[5], pin))
 
 
 def read_d9(ctx):
@@ -705,7 +722,7 @@ def load_baseline():
         if cls not in CLASSES or not isinstance(entries, list):
             raise Refused("baseline class %s is unknown or not a list" % cls)
         for e in entries:
-            if not isinstance(e, dict) or not str(e.get("key", "")).strip() or not str(e.get("reason", "")).strip():
+            if not isinstance(e, dict) or not isinstance(e.get("key"), str) or not e["key"].strip() or not str(e.get("reason", "")).strip():
                 raise Refused("baseline %s has an entry without its key or its reason: %s" % (cls, json.dumps(e)[:80]))
             keys.setdefault(cls, set()).add(e["key"])
     pin = stage.get("rev")
@@ -721,6 +738,8 @@ def collect(subject, take, baseline, pin):
     for cls in CLASSES:
         try:
             results[cls] = READERS[cls](ctx)
+        except Refused:  # an integrity mismatch is a refusal of the whole call (83), never one class's verdict
+            raise
         except Unread as e:
             o = Obs()
             o.unread.append(str(e))
@@ -730,6 +749,34 @@ def collect(subject, take, baseline, pin):
             o.unread.append("%s: %s" % (type(e).__name__, e))
             results[cls] = o
     return walked, skipped, results
+
+
+# Names that only root sees never reach stdout (uid temper reads it): D5's setuid/capability paths and D11's unix socket paths.
+ROOT_ONLY = {"D5": lambda key: True, "D11": lambda key: key.startswith("unix ")}
+
+
+def hold_back(cls, red):
+    """(the red lines that may be printed, the root-only ones): a `new:` / `gone:` line whose key names something only root sees."""
+    held = [x for x in red if cls in ROOT_ONLY and x.split(": ", 1)[0] in ("new", "gone") and ROOT_ONLY[cls](x.split(": ", 1)[1])]
+    return [x for x in red if x not in held], held
+
+
+def root_only_file(cls, held):
+    """The held-back lines in /run/temper/drift-read.<cls> (0600, root:root, written to a temporary file and renamed); its path."""
+    d = ROOT + RUN_DIR
+    got = host_read(RUN_DIR, "lstat")
+    if got.state == UNREADABLE:
+        raise Refused("cannot read %s: %s" % (RUN_DIR, got.why))
+    if got.state == ABSENT:
+        os.makedirs(d, mode=0o755, exist_ok=True)
+    elif not stat.S_ISDIR(got.st.st_mode) or got.st.st_uid != (os.geteuid() if ROOT else 0) or got.st.st_mode & 0o022:
+        raise Refused("%s is not a directory of root's, not group- or other-writable" % RUN_DIR)
+    tmp = os.path.join(d, ".drift-read.%s.%d" % (cls, os.getpid()))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(held) + "\n")
+    os.rename(tmp, os.path.join(d, "drift-read." + cls))
+    return RUN_DIR + "/drift-read." + cls
 
 
 def judge(cls, o, baseline):
@@ -773,7 +820,11 @@ def compare():
         status, red = judge(cls, results[cls], baseline)
         verdicts[cls] = status
         lines.append("%s %s" % (cls, status))
+        red, held = hold_back(cls, red)
         lines += ["  red: " + x for x in red]
+        if held:
+            lines.append("  red: %d new, %d gone name(s) held back; root-only file %s" % (
+                sum(x.startswith("new: ") for x in held), sum(x.startswith("gone: ") for x in held), root_only_file(cls, held)))
         lines += ["  unread: " + x for x in results[cls].unread]
         lines += ["  note: " + x for x in results[cls].notes]
     lines += ["not-read: " + x for x in NOT_READ]
@@ -806,4 +857,7 @@ if __name__ == "__main__":
         sys.exit(main(sys.argv))
     except (Refused, Unread) as e:
         sys.stderr.write("drift-read: refused: %s\n" % e)
+        sys.exit(83)
+    except Exception as e:  # a write that failed or a state the script did not foresee refuses too: never an uncaught exit 1
+        sys.stderr.write("drift-read: refused: %s: %s\n" % (type(e).__name__, e))
         sys.exit(83)
