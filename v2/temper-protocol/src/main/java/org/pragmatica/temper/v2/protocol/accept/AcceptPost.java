@@ -11,16 +11,24 @@ public record AcceptPost(long pr, String sha, AcceptVerdict verdict, String by, 
     private static final JsonMapper MAPPER = ProtocolJson.mapper();
 
     public AcceptPost(long pr, String sha, AcceptVerdict verdict, String by, String report) {
-        this.pr = pr;
-        this.sha = sha;
+        this.pr = Accept.pr(pr).unwrap();
+        this.sha = Accept.sha(sha).unwrap();
         this.verdict = verdict;
-        this.by = by;
-        this.report = report;
+        this.by = Accept.text("reviewer", by).unwrap();
+        this.report = Accept.text("report", report).unwrap();
         Components.nonNull(this);
     }
 
     public static Result<AcceptPost> acceptPost(long pr, String sha, AcceptVerdict verdict, String by, String report) {
-        return Result.success(new AcceptPost(pr, sha, verdict, by, report));
+        return Result.all(Accept.pr(pr),
+                          Accept.sha(sha),
+                          Accept.text("reviewer", by),
+                          Accept.text("report", report))
+                     .map((checkedPr, checkedSha, checkedBy, checkedReport) -> new AcceptPost(checkedPr,
+                                                                                              checkedSha,
+                                                                                              verdict,
+                                                                                              checkedBy,
+                                                                                              checkedReport));
     }
 
     /// The post a request body states, or the refusal of its first bad part.
