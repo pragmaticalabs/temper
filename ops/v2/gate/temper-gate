@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -IS
 """temper-gate: the host's one privilege broker (design-v2-r13 section 13.4.4). Standard library only.
 
-This file carries the CHECK form: `temper-gate --check <row> [--worker-term]`. It runs steps 2-6 of the contract and execs
-nothing of the act. The ACT form (`temper-gate <row> -- <argv...>`: step 1 the caller, steps 4-5 the argv match and the target
+This file carries the CHECK form: `temper-gate --check <row>`. It runs steps 2-6 of the contract and execs
+nothing of the act. `temper-gate --parse` prints what the one strict reader parsed from the installed rows and hosts.map. The ACT form (`temper-gate <row> -- <argv...>`: step 1 the caller, steps 4-5 the argv match and the target
 identity, step 7 the exec) is G2's; its seam is `act_form` below, which refuses until G2 fills it, and `evaluate`, the one
 evaluator both forms call.
 
@@ -27,6 +27,12 @@ USAGE = 64  # not in the design: usage refusals sit outside 80-87 and apart from
 SCOPE_ID = re.compile(r"^docker-([0-9a-f]{64})\.scope$")
 USER_SERVICE = re.compile(r"^/user\.slice/user-([0-9]+)\.slice/user@\1\.service(/.*)?$")
 ROW_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+NOT_PRINTABLE = re.compile(rb"[^\x20-\x7e\n]")
+HOSTS_LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*) ([A-Za-z0-9][A-Za-z0-9._-]*) ([A-Za-z0-9][A-Za-z0-9._-]*)$")
+# Rows the big-bang plan drops (bigbang-plan section 1): each acted on v1 or is replaced by the one rollback command. A check of
+# one is refused before any source is read, so a stale caller can never reach an evaluator through a row that lingers in a file.
+DROPPED = frozenset(("sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read", "v1-controller-restart",
+                     "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop", "unseed"))
 
 
 class Refusal(Exception):
@@ -140,7 +146,8 @@ def read_checked(env, name):
 
 
 def read_sources(env):
-    """The rows, standing and host map, each equal to the ledger's last line. Returns their text."""
+    """The rows, standing and host map, each equal to the ledger's last line. Returns (rows parsed, standing text, host map
+    parsed): rows and hosts.map only through strict_text, the one strict reader."""
     rows, standing, hosts = (read_checked(env, n) for n in (ROWS, STANDING, HOSTS_MAP))
     ledger = read_checked(env, LEDGER)
     lines = [l for l in ledger.decode("utf-8", "replace").splitlines() if l.strip()]
@@ -150,7 +157,39 @@ def read_sources(env):
     for name, data, recorded in zip((ROWS, STANDING, HOSTS_MAP), (rows, standing, hosts), fields[-5:-2]):
         if hashlib.md5(data).hexdigest() != recorded:
             raise Refusal(83, "%s differs from the ledger's last line" % name)
-    return rows.decode("utf-8", "replace"), standing.decode("utf-8", "replace")
+    return (parse_rows(strict_text(ROWS, rows)), standing.decode("utf-8", "replace"),
+            parse_hosts(strict_text(HOSTS_MAP, hosts)))
+
+
+def strict_text(name, data):
+    """The one strict reader of the rows file and hosts.map: printable ASCII and newline only, a final newline, no trailing
+    space. Nothing is decoded with a replacement character, so no byte the lint could not see reaches a parser."""
+    bad = NOT_PRINTABLE.search(data)
+    if bad:
+        raise Refusal(83, "%s holds a byte outside printable ASCII (offset %d)" % (name, bad.start()))
+    text = data.decode("ascii")
+    if text and not text.endswith("\n"):
+        raise Refusal(83, "%s does not end with a newline" % name)
+    for number, line in enumerate(text.split("\n"), 1):
+        if line.endswith(" "):
+            raise Refusal(83, "%s has a trailing space (line %d)" % (name, number))
+    return text
+
+
+def parse_hosts(text):
+    """hosts.map: one `<block> <v2 alias> <v2 uid>` per line, single spaces, a block once. Returns [(block, alias, uid)]."""
+    hosts, seen = [], set()
+    for number, line in enumerate(text.splitlines(), 1):
+        m = HOSTS_LINE.match(line)
+        if not m:
+            raise Refusal(83, "hosts.map line %d is not '<block> <v2 alias> <v2 uid>'" % number)
+        if m.group(1) in seen:
+            raise Refusal(83, "hosts.map repeats block %s" % m.group(1))
+        seen.add(m.group(1))
+        hosts.append(m.groups())
+    if not hosts:
+        raise Refusal(83, "hosts.map holds no block")
+    return hosts
 
 
 # ---- step 3 and 4's row-level part: the rows file ---------------------------------------------------------------
@@ -358,44 +397,49 @@ def n_system_cap_oom(host):
     return login + not_standing_containers(host, under="/system.slice")
 
 
-def n_worker_term(host):
-    return not_standing_containers(host, outside="/temper.slice")
-
-
 # A row absent from this table has no check-form evaluator: 83 (never 0). To add a row's condition, add it here (G2+).
-CONDITIONS = {("reboot", False): n_reboot, ("login-cap-oom", False): n_login_cap_oom, ("C7", False): n_c7,
-              ("system-cap-oom", False): n_system_cap_oom, ("v1-controller-restart", True): n_worker_term}
+CONDITIONS = {"reboot": n_reboot, "login-cap-oom": n_login_cap_oom, "C7": n_c7, "system-cap-oom": n_system_cap_oom}
 
 
-def condition(host, row_id, kind, worker_term):
-    if kind == "read" and not worker_term:
+def condition(host, row_id, kind):
+    if kind == "read":
         return []
-    evaluate_row = CONDITIONS.get((row_id, worker_term))
+    evaluate_row = CONDITIONS.get(row_id)
     if evaluate_row is None:
-        raise Refusal(83, "row %s has no check-form condition%s" % (row_id, " (per-worker term)" if worker_term else ""))
+        raise Refusal(83, "row %s has no check-form condition" % row_id)
     return evaluate_row(host)
 
 
 # ---- the one evaluator --------------------------------------------------------------------------------------------
 
-def evaluate(env, row_id, worker_term=False):
+def evaluate(env, row_id):
     """Steps 2, 3, 4 (the row-level part: a row with no gate act is 87), 6. Raises Refusal; returns when the condition holds."""
-    rows_text, standing_text = read_sources(env)
-    row = parse_rows(rows_text).get(row_id)
+    if row_id in DROPPED:
+        raise Refusal(83, "row %s is dropped" % row_id)
+    rows, standing_text, _hosts = read_sources(env)
+    row = rows.get(row_id)
     if row is None:
         raise Refusal(80, "no row %s" % row_id)
     if row["gate_acts"] == 0:
         raise Refusal(87, "row %s has no gate act" % row_id)
     containers, units = parse_standing(standing_text)
-    residue = condition(Host(env, containers, units), row_id, row["kind"], worker_term)
+    residue = condition(Host(env, containers, units), row_id, row["kind"])
     if residue:
         raise Refusal(82, "precondition of %s does not hold" % row_id, residue)
 
 
-def check_form(env, row_id, worker_term):
+def check_form(env, row_id):
     """Steps 2-6 and nothing after: no argv is read, nothing is executed."""
-    evaluate(env, row_id, worker_term)
+    evaluate(env, row_id)
     return "temper-gate: check %s ok\n" % row_id
+
+
+def parse_form(env):
+    """What the one strict reader parsed from the installed (ledger-verified) files: `host <block> <alias> <uid>` per hosts.map
+    line, `row <id> <kind> <gate acts>` per row. A source that fails the check form fails here the same way, with no output."""
+    rows, _standing, hosts = read_sources(env)
+    return "".join(["host %s %s %s\n" % h for h in hosts] +
+                   ["row %s %s %d\n" % (i, r["kind"], r["gate_acts"]) for i, r in rows.items()])
 
 
 def act_form(env, argv):
@@ -406,14 +450,15 @@ def act_form(env, argv):
 def main(argv, env=None):
     env = Env() if env is None else env
     try:
-        if len(argv) in (3, 4) and argv[1] == "--check" and ROW_NAME.match(argv[2]):
-            if len(argv) == 4 and argv[3] != "--worker-term":
-                raise Refusal(USAGE, "usage: temper-gate --check <row> [--worker-term]")
-            sys.stdout.write(check_form(env, argv[2], len(argv) == 4))
+        if len(argv) == 3 and argv[1] == "--check" and ROW_NAME.match(argv[2]):
+            sys.stdout.write(check_form(env, argv[2]))
+            return 0
+        if argv[1:] == ["--parse"]:
+            sys.stdout.write(parse_form(env))
             return 0
         if len(argv) >= 3 and argv[2] == "--" and ROW_NAME.match(argv[1]):
             return act_form(env, argv[3:])
-        raise Refusal(USAGE, "usage: temper-gate --check <row> [--worker-term] | <row> -- <argv...>")
+        raise Refusal(USAGE, "usage: temper-gate --check <row> | --parse | <row> -- <argv...>")
     except Refusal as r:
         for line in r.residue:
             sys.stdout.write("residue: %s\n" % line)
