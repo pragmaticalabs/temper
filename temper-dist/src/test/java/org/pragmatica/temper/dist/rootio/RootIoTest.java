@@ -940,12 +940,55 @@ class RootIoTest {
 
     private static final String GIT_CONSTANT = "GIT = \"/usr/bin/git\"";
 
-    /// root-io's copy in the fixture with `GIT` pointing at a wrapper that answers `ls-tree` with `lsTreeBody` (shell, `$GITDIR` is the
-    /// --git-dir argument) and every other git command with the real git: a git whose tree answer is not the commit's tree. Everything
-    /// else, every blob, stays genuine, so only root-io's own proof from the sha can tell. The seam skips the chain check of GIT.
-    private void gitThatAnswersTheTreeLike(String lsTreeBody) throws IOException {
-        var wrapper = fx.tool("lying-git", "GITDIR=\nfor a in \"$@\"; do case \"$a\" in --git-dir=*) GITDIR=$a;; esac; done\n"
-                                          + "case \" $* \" in\n*\" ls-tree \"*)\n" + lsTreeBody + "\n;;\n*) exec " + GIT + " \"$@\";;\nesac");
+    /// The filter the lying git pipes its answers through: every tree object in a `cat-file --batch` stream is rewritten by `lie`
+    /// (swapped: a.txt's blob id replaced; extra: one more entry; missing: a.txt dropped; modeDropped / modeAdded: the x bit flipped;
+    /// truth: unchanged). The header still names the real object id, so only a hash computed by the reader can tell.
+    private static final String TREE_LIAR = """
+        import sys
+        lie, blob = sys.argv[1], bytes.fromhex(sys.argv[2])
+        def entries(body):
+            out, pos = [], 0
+            while pos < len(body):
+                sp = body.index(b" ", pos); nul = body.index(b"\\0", sp)
+                out.append([body[pos:sp], body[sp + 1:nul], body[nul + 1:nul + 21]]); pos = nul + 21
+            return out
+        def lying(body):
+            es = entries(body)
+            if lie == "swapped":
+                es = [[m, n, blob if n == b"a.txt" else h] for m, n, h in es]
+            elif lie == "extra":
+                es.append([b"100644", b"extra.sh", blob])
+            elif lie == "missing":
+                es = [e for e in es if e[1] != b"a.txt"]
+            elif lie == "modeDropped":
+                es = [[b"100644" if m == b"100755" else m, n, h] for m, n, h in es]
+            elif lie == "modeAdded":
+                es = [[b"100755" if m == b"100644" else m, n, h] for m, n, h in es]
+            return b"".join(m + b" " + n + b"\\0" + h for m, n, h in es)
+        data = sys.stdin.buffer.read(); out = b""; pos = 0
+        while pos < len(data):
+            nl = data.index(b"\\n", pos); head = data[pos:nl].split()
+            if len(head) != 3:
+                out += data[pos:nl + 1]; pos = nl + 1; continue
+            size = int(head[2]); body = data[nl + 1:nl + 1 + size]; pos = nl + 2 + size
+            if head[1] == b"tree":
+                body = lying(body)
+            out += b"%s %s %d\\n" % (head[0], head[1], len(body)) + body + b"\\n"
+        sys.stdout.buffer.write(out)
+        """;
+
+    /// root-io's copy in the fixture with `GIT` pointing at a wrapper that runs the real git and rewrites the tree objects it answers
+    /// with `lie`: a git whose tree answer is not the commit's tree. Every blob and the commit stay genuine, so only root-io's own
+    /// hashes from the sha down can tell. The seam skips the chain check of GIT.
+    private void gitThatLiesAboutTrees(String lie, String blob) throws IOException {
+        var filter = fx.tools.resolve("tree-liar.py");
+
+        Files.writeString(filter, TREE_LIAR);
+        useGit(fx.tool("lying-git", "/usr/bin/git \"$@\" | " + PYTHON + " " + filter + " " + lie + " " + blob));
+    }
+
+    /// root-io's copy in the fixture with `GIT` pointing at `wrapper`.
+    private void useGit(Path wrapper) throws IOException {
         var original = Files.readString(fx.rootIo);
         var patched = original.replace(GIT_CONSTANT, "GIT = \"" + wrapper + "\"");
 
@@ -964,7 +1007,7 @@ class RootIoTest {
     void install_throughAGitThatTellsTheTruth_stillInstalls_soTheWrapperIsNotTheCauseOfTheRefusalsBelow() throws Exception {
         repoWithTree();
         opt();
-        gitThatAnswersTheTreeLike("exec " + GIT + " \"$@\"");
+        gitThatLiesAboutTrees("truth", "00".repeat(20));
 
         var out = install();
 
@@ -977,20 +1020,10 @@ class RootIoTest {
     void install_aGitThatAnswersAnotherTreeThanTheCommits_isRefused_nothingIsInstalled(String lie) throws Exception {
         repoWithTree();
         opt();
-        var blob = git("rev-parse", commit + ":a.txt");
-        var other = commitChange("a.txt", "two\n", "c2");
-        var real = "/usr/bin/git \"$@\"";
-        var toLines = " | tr '\\000' '\\n'";
-        var toNuls = " | tr '\\n' '\\000'";
-        var body = switch (lie) {
-            case "swapped" -> "exec " + GIT + " \"$GITDIR\" ls-tree -r -z --full-tree " + other;
-            case "extra" -> real + "; printf '100644 blob " + blob + "\\textra.sh\\000'";
-            case "missing" -> real + toLines + " | grep -v \"$(printf '\\ta.txt')$\"" + toNuls;
-            case "modeDropped" -> real + toLines + " | sed 's/^100755 /100644 /'" + toNuls;
-            default -> real + toLines + " | sed 's/^100644 /100755 /'" + toNuls;
-        };
+        commitChange("a.txt", "two\n", "c2");
+        var other = git("rev-parse", "HEAD:a.txt");
 
-        gitThatAnswersTheTreeLike(body);
+        gitThatLiesAboutTrees(lie, other);
         var out = install();
 
         assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
@@ -1074,14 +1107,14 @@ class RootIoTest {
 
     /// Validates the instrument of the test above: the same markers DO fire when git runs a working-tree verb in the source repo, so a
     /// root-io that did that (status, checkout, diff, archive of the worktree) would turn the test above red. Today's verbs
-    /// (cat-file -t, ls-tree, cat-file --batch) trigger none of fsmonitor, hooks and pager; only a lazy fetch executes repo config.
+    /// (cat-file --batch over alternate objects) trigger none of fsmonitor, hooks and pager.
     @Test
     void theFsmonitorProbe_goesRed_whenGitRunsAWorkingTreeVerbInTheSource() throws Exception {
         repoWithTree();
         opt();
         var marker = liveMarkers();
 
-        gitThatAnswersTheTreeLike("/usr/bin/git -C " + repo + " status >/dev/null 2>&1; exec " + GIT + " \"$@\"");
+        useGit(fx.tool("status-git", "/usr/bin/git -C " + repo + " status >/dev/null 2>&1; exec /usr/bin/git \"$@\""));
         var out = install();
 
         assertThat(out.rc()).as(out.err()).isEqualTo(OK);

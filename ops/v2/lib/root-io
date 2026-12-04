@@ -522,6 +522,44 @@ def cmd_mkdir(c, args):
     return OK
 
 
+def open_dir_at(fd, name):
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+
+
+def wipe_dir(fd):
+    """Remove everything inside the directory `fd`, by fd, never following a symlink."""
+    for name in os.listdir(fd):
+        if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+            sub = open_dir_at(fd, name)
+            try:
+                wipe_dir(sub)
+            finally:
+                os.close(sub)
+            os.rmdir(name, dir_fd=fd)
+        else:
+            os.unlink(name, dir_fd=fd)
+
+
+def prune_dir(fd, rel, files, dirs):
+    """Remove from the directory `fd` (path `rel` below dest) what the tree does not hold: a file not in `files`, a directory not in `dirs`
+    (with everything in it); a symlink is unlinked, never followed."""
+    for name in os.listdir(fd):
+        path = rel + name
+        if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+            sub = open_dir_at(fd, name)
+            try:
+                if path in dirs:
+                    prune_dir(sub, path + "/", files, dirs)
+                else:
+                    wipe_dir(sub)
+            finally:
+                os.close(sub)
+            if path not in dirs:
+                os.rmdir(name, dir_fd=fd)
+        elif path not in files:
+            os.unlink(name, dir_fd=fd)
+
+
 def cmd_install(c, args):
     opts = {"--src": None, "--commit": None, "--dest": None, "--subdir": None}
     i = 0
@@ -558,74 +596,135 @@ def cmd_install(c, args):
                 write_in(fd, parts[-1], data, mode, False, True)
             finally:
                 os.close(fd)
+        keep_files = {rel for rel, _, _ in entries}
+        keep_dirs = {rel.rsplit("/", j)[0] for rel in keep_files for j in range(1, rel.count("/") + 1)}
+        prune_dir(root_fd, "", keep_files, keep_dirs)
     finally:
         os.close(root_fd)
     sys.stdout.write("installed %d files from %s\n" % (len(entries), opts["--commit"]))
     return OK
 
 
-def git(gitdir, args, data=None):
+def read_objects(holder, alt, oids):
+    """{oid: (type, bytes)} for full object ids, fetched from the source's object store by `git cat-file --batch` and hashed HERE: git is
+    only the way the bytes reach root-io, its word on what an object is, or is named, is never taken. REFUSE on any object that is
+    missing, mistyped or does not hash to its id."""
+    import hashlib
     import subprocess
     env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_NO_REPLACE_OBJECTS": "1",
-           "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
-    r = subprocess.run([GIT, "--git-dir=" + gitdir, "-c", "safe.directory=*"] + args, input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                       env=env, check=False)
-    return r.returncode, r.stdout, r.stderr
+           "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALTERNATE_OBJECT_DIRECTORIES": alt}
+    r = subprocess.run([GIT, "--git-dir=" + holder, "cat-file", "--batch"], input="".join(o + "\n" for o in oids).encode(), stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, env=env, cwd=holder, check=False)
+    if r.returncode != 0:
+        refuse("cannot read the objects: %s" % r.stderr.decode("utf-8", "replace").strip())
+    out, pos, got = r.stdout, 0, {}
+    for oid in oids:
+        nl = out.find(b"\n", pos)
+        head = out[pos:nl].split() if nl >= 0 else []
+        if len(head) == 2 and head[1] == b"missing":
+            refuse("the object %s is not in the source" % oid)
+        if len(head) != 3 or head[0].decode("ascii", "replace") != oid or not head[2].isdigit():
+            refuse("git answered %r for %s" % (out[pos:nl], oid))
+        size = int(head[2])
+        data = out[nl + 1:nl + 1 + size]
+        if len(data) != size or out[nl + 1 + size:nl + 2 + size] != b"\n":
+            refuse("git's answer for %s is cut short" % oid)
+        pos = nl + 2 + size
+        if hashlib.sha1(head[1] + b" %d\0" % size + data).hexdigest() != oid:
+            refuse("the object %s does not hash to its id" % oid)
+        got[oid] = (head[1], data)
+    return got
+
+
+def parse_tree(data, oid):
+    """[(mode, name, oid)] of a raw tree object: `mode SP name NUL` and the 20 raw bytes of the entry's id."""
+    entries, pos = [], 0
+    while pos < len(data):
+        sp = data.find(b" ", pos)
+        nul = data.find(b"\0", sp + 1) if sp >= 0 else -1
+        if sp < 0 or nul < 0 or nul + 21 > len(data):
+            refuse("the tree %s is malformed" % oid)
+        entries.append((data[pos:sp].decode("ascii", "replace"), data[sp + 1:nul].decode("utf-8", "surrogateescape"), data[nul + 1:nul + 21].hex()))
+        pos = nul + 21
+    return entries
 
 
 def commit_entries(src, sha, subdir):
-    """[(relative path, mode, bytes)] of the tree of commit `sha`, all validated, none written. REFUSE on anything but plain files."""
-    import hashlib
+    """[(relative path, mode, bytes)] of the tree of commit `sha`, none written. Nothing but the sha is trusted: root-io reads the commit,
+    its tree and every subtree and blob as raw objects and hashes each one itself, so the names, the modes and the bytes it returns are
+    the ones the sha commits to. REFUSE on anything but plain files. git runs as a retriever only: its --git-dir is a fresh empty
+    directory root-io makes (no config, no hooks), the source's objects are attached by GIT_ALTERNATE_OBJECT_DIRECTORIES, so nothing
+    from the source repo's config, hooks or remotes is ever read or run."""
     gitdir = src.rstrip("/") + "/.git"
     if not os.path.isdir(gitdir):
         gitdir = src
-    rc, out, err = git(gitdir, ["cat-file", "-t", sha])
-    if rc != 0 or out.strip() != b"commit":
-        refuse("%s is not a commit of %s: %s" % (sha, src, err.decode("utf-8", "replace").strip()))
-    rc, out, err = git(gitdir, ["ls-tree", "-r", "-z", "--full-tree", sha])
-    if rc != 0:
-        refuse("cannot list the tree of %s: %s" % (sha, err.decode("utf-8", "replace").strip()))
-    prefix = None
+    alt = os.path.abspath(gitdir + "/objects")
+    if ":" in alt or "\n" in alt:
+        refuse("the source path %r cannot be handed to git" % src)
+    holder = "/tmp/root-io-" + os.urandom(8).hex()
+    os.mkdir(holder, 0o700)
+    try:
+        hfd = os.open(holder + "/HEAD", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.write(hfd, b"ref: refs/heads/main\n")
+        os.close(hfd)
+        os.mkdir(holder + "/objects", 0o700)
+        os.mkdir(holder + "/refs", 0o700)
+        return proven_entries(holder, alt, src, sha, subdir)
+    finally:
+        fd = os.open(holder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            wipe_dir(fd)
+        finally:
+            os.close(fd)
+        os.rmdir(holder)
+
+
+def proven_entries(holder, alt, src, sha, subdir):
+    kind, data = read_objects(holder, alt, [sha])[sha]
+    tree = re.match(rb"tree ([0-9a-f]{40})\n", data)
+    if kind != b"commit" or not tree:
+        refuse("%s is not a commit of %s" % (sha, src))
+    root = tree.group(1).decode()
     if subdir:
-        prefix = "/".join(components("/" + subdir, "--subdir")) + "/"
-    wanted = []
-    for rec in out.split(b"\0"):
-        if not rec:
-            continue
-        meta, _, raw = rec.partition(b"\t")
-        mode, kind, oid = meta.decode().split()
-        path = raw.decode("utf-8", "surrogateescape")
-        if prefix is not None:
-            if not path.startswith(prefix):
-                continue
-            path = path[len(prefix):]
-        if mode == "120000":
-            refuse("the tree has a symlink at %s" % path)
-        if mode == "160000" or kind != "blob":
-            refuse("the tree has a submodule or non-file entry at %s" % path)
-        if mode not in ("100644", "100755"):
-            refuse("the tree has an unsupported mode %s at %s" % (mode, path))
-        for part in path.split("/"):
-            if part in ("", ".", "..") or "\0" in part or part == ".git":
-                refuse("the tree has an unsafe path %r" % path)
-        wanted.append((path, 0o755 if mode == "100755" else 0o644, oid))
-    if prefix is not None and not wanted:
+        for part in components("/" + subdir, "--subdir"):
+            kind, data = read_objects(holder, alt, [root])[root]
+            below = [oid for mode, name, oid in parse_tree(data, root) if name == part and mode == "40000"] if kind == b"tree" else []
+            if not below:
+                refuse("the commit has no files under %s" % subdir)
+            root = below[0]
+    wanted, level = [], [("", root)]
+    while level:
+        got = read_objects(holder, alt, [oid for _, oid in level])
+        below = []
+        for prefix, oid in level:
+            kind, data = got[oid]
+            if kind != b"tree":
+                refuse("%s is not a tree" % oid)
+            names = set()
+            for mode, name, entry in parse_tree(data, oid):
+                path = prefix + name
+                if name in ("", ".", "..", ".git") or "/" in name or name in names:
+                    refuse("the tree has an unsafe path %r" % path)
+                names.add(name)
+                if mode == "40000":
+                    below.append((path + "/", entry))
+                elif mode == "120000":
+                    refuse("the tree has a symlink at %s" % path)
+                elif mode == "160000":
+                    refuse("the tree has a submodule or non-file entry at %s" % path)
+                elif mode in ("100644", "100755"):
+                    wanted.append((path, 0o755 if mode == "100755" else 0o644, entry))
+                else:
+                    refuse("the tree has an unsupported mode %s at %s" % (mode, path))
+        level = below
+    if subdir and not wanted:
         refuse("the commit has no files under %s" % subdir)
-    rc, blob, err = git(gitdir, ["cat-file", "--batch"], ("".join(oid + "\n" for _, _, oid in wanted)).encode())
-    if rc != 0:
-        refuse("cannot read the blobs of %s: %s" % (sha, err.decode("utf-8", "replace").strip()))
-    entries, pos = [], 0
+    blobs = read_objects(holder, alt, [oid for _, _, oid in wanted])
+    entries = []
     for path, mode, oid in wanted:
-        nl = blob.index(b"\n", pos)
-        head = blob[pos:nl].split()
-        if len(head) != 3 or head[0].decode() != oid or head[1] != b"blob":
-            refuse("git answered %r for %s" % (blob[pos:nl], oid))
-        size = int(head[2])
-        data = blob[nl + 1:nl + 1 + size]
-        pos = nl + 1 + size + 1
-        if hashlib.sha1(b"blob %d\0" % size + data).hexdigest() != oid:
-            refuse("the object %s does not hash to its id" % oid)
-        entries.append((path, mode, data))
+        if blobs[oid][0] != b"blob":
+            refuse("%s at %s is not a blob" % (oid, path))
+        entries.append((path, mode, blobs[oid][1]))
     return sorted(entries)
 
 
