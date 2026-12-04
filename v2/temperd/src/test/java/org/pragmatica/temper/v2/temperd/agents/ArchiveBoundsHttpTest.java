@@ -70,6 +70,7 @@ class ArchiveBoundsHttpTest extends AgentsTestBase {
     private void arrangeRunning() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        stateSealed(HOST_A, 1, "held", recordJson("held", HOST_A, 1, "agent-1"));
     }
 
     private void assertNothingStored() throws Exception {

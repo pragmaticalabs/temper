@@ -32,6 +32,7 @@ class DecisionsUseTheTimeUnderTheLocksHttpTest extends AgentsTestBase {
     void upload_waitingForTheLocks_isIngestedAtTheTimeItGotThem() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        stateSealed(HOST_A, 1, "held", recordJson("held", HOST_A, 1, "agent-1"));
         var begun = Instant.now();
 
         var pending = heldWhile(() -> uploadLater(keyOf(HOST_A), "held", recordJson("held", HOST_A, 1, "agent-1")));

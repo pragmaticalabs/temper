@@ -5,12 +5,15 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -253,6 +256,16 @@ abstract class AdminTestBase {
 
         return json.replace("\"host\":\"\"", "\"host\":\"" + host + "\"")
                    .replace("\"epoch\":0", "\"epoch\":" + epoch);
+    }
+
+    /// The agent's statement `sealed[{id,hash}]` of `record` on `epoch`, as the poll leaves it (RP-B).
+    void stateSealed(String host, long epoch, String id, String record) throws Exception {
+        sql("INSERT INTO sealed_statements(id, host, epoch, hash) VALUES ('" + id + "', '" + host + "', " + epoch + ", '"
+            + hashOf(record) + "') ON CONFLICT DO NOTHING");
+    }
+
+    static String hashOf(String text) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
     }
 
     /// `PUT /agent/v1/records/{id}` from `host`'s key (IB4: the record upload is a PUT).

@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -162,6 +163,24 @@ abstract class AgentsTestBase {
                             List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
+    /// A poll of the host on `epoch` stating one sealed record (`sealed[{id,hash}]`) and nothing else.
+    static PollBody sealedPoll(long epoch, String id, String hash) {
+        return new PollBody(epoch, "v1", "terms", 100, 100, 0, 0, 0, Partitions.partitions(0, 0, 0), List.of(),
+                            List.of(), List.of(), List.of(), List.of(PollBody.Sealed.sealed(TicketId.fromWire(id), hash)), List.of());
+    }
+
+    /// The SHA-256 (lower-case hex) of the UTF-8 bytes of `text`: the hash the agent states for the record it sealed.
+    static String hashOf(String text) {
+        return Sha256.hex(text.getBytes(StandardCharsets.UTF_8)).unwrap();
+    }
+
+    /// `GET path` with `key`.
+    HttpResponse<String> get(String key, String path) throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            return client.send(authorized(key, path).GET().build(), HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
     static Accepted accepted(String id, long seq) {
         return Accepted.accepted(TicketId.fromWire(id), seq);
     }
@@ -223,6 +242,12 @@ abstract class AgentsTestBase {
 
         assertThat(json).contains("\"host\":\"\"", "\"epoch\":0");
         return json.replace("\"host\":\"\"", "\"host\":\"" + host + "\"").replace("\"epoch\":0", "\"epoch\":" + epoch);
+    }
+
+    /// The agent's statement `sealed[{id,hash}]` of `record`, as the poll leaves it (RP-B): an upload of `record` is then the sealed one.
+    void stateSealed(String host, long epoch, String id, String record) throws Exception {
+        sql("INSERT INTO sealed_statements(id, host, epoch, hash) VALUES ('" + id + "', '" + host + "', " + epoch + ", '"
+            + hashOf(record) + "') ON CONFLICT DO NOTHING");
     }
 
     /// `RUNNING(host, epoch)` as `state_detail`.

@@ -12,6 +12,7 @@ class RecordUploadIsPutHttpTest extends AgentsTestBase {
     void put_ofAValidRecord_isStored() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        stateSealed(HOST_A, 1, "held", recordJson("held", HOST_A, 1, "agent-1"));
 
         var stored = uploadRecord(keyOf(HOST_A), "held", recordJson("held", HOST_A, 1, "agent-1"));
 

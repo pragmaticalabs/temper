@@ -47,6 +47,7 @@ class ReadmitIssuesNewEpochTest extends AdminTestBase {
                           recordJson("waiting", HOST_A, 1)).statusCode()).as("the old epoch's upload for a ticket of epoch 2")
                   .isEqualTo(409);
         assertThat(query("SELECT count(*) FROM records")).isEqualTo("0");
+        stateSealed(HOST_A, 2, "waiting", recordJson("waiting", HOST_A, 2));
         assertThat(upload(HOST_A,
                           "waiting",
                           recordJson("waiting", HOST_A, 2)).statusCode()).as("the new epoch's upload")

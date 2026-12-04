@@ -34,6 +34,9 @@ class UploadRacesRetireHttpTest extends AdminTestBase {
     private void raceRound(String round) throws Exception {
         sql("UPDATE hosts SET state = 'ACTIVE' WHERE name = '" + HOST_A + "'");
         var ids = runningIds(round);
+        for (var id : ids) {
+            stateSealed(HOST_A, 1, id, recordJson(id, HOST_A, 1));
+        }
         var calls = new ArrayList<Callable<HttpResponse<String>>>();
 
         calls.add(() -> admin("/api/v1/hosts/" + HOST_A + "/retire?cause=service", OPS_KEY));

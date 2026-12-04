@@ -14,6 +14,7 @@ class RecordConflictKeepsFirstHttpTest extends AgentsTestBase {
         insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
         var first = recordJson("held", HOST_A, 1, "agent-first");
         var second = recordJson("held", HOST_A, 1, "agent-second");
+        stateSealed(HOST_A, 1, "held", first);
 
         var stored = uploadRecord(keyOf(HOST_A), "held", first);
         var repeat = uploadRecord(keyOf(HOST_A), "held", first);
