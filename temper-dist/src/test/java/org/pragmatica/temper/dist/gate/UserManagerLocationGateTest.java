@@ -54,7 +54,7 @@ class UserManagerLocationGateTest {
     void noOtherFileOfTheGateLib_holdsTheLocation() throws IOException {
         var lib = gateLib();
 
-        assertThat(lib).containsKeys(DATA_FILE, "drift-read", "controller-hosts");
+        assertThat(lib).containsKeys(DATA_FILE, "drift-read");
         assertThat(filesHoldingTheLocation(lib)).isEmpty();
     }
 

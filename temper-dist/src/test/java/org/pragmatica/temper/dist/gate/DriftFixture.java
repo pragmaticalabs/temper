@@ -58,16 +58,15 @@ final class DriftFixture implements AutoCloseable {
         Files.createDirectories(bin);
         put(".fake-root", "");
         put("etc/passwd",
-            "root:x:0:0::/root:/bin/sh\ntemper:x:2001:2001::/home/temper:/bin/sh\naether:x:2002:2002::/home/aether:/bin/sh\ntpc:x:2999:2999::/home/tpc:/bin/sh\n");
+            "root:x:0:0::/root:/bin/sh\ntemper:x:2001:2001::/home/temper:/bin/sh\naether:x:2002:2002::/home/aether:/usr/sbin/nologin\ntpc:x:2999:2999::/home/tpc:/bin/sh\n");
         put("etc/group",
-            "root:x:0:\ntemper:x:2001:\naether:x:2002:\ndocker:x:998:aether\nsystemd-journal:x:997:\ntpc:x:2999:\n");
+            "root:x:0:\ntemper:x:2001:\naether:x:2002:\ndocker:x:998:\nsystemd-journal:x:997:\ntpc:x:2999:\n");
         for (var f : List.of("usr/bin/docker",
                              "usr/bin/systemctl",
                              "usr/bin/systemd-run",
                              "usr/local/sbin/seed-host",
                              "usr/local/sbin/temper-gate",
                              "usr/local/lib/temper-gate/drift-read",
-                             "usr/local/lib/temper-gate/controller-hosts",
                              "usr/local/lib/temper-gate/v1-closed")) {
             put(f, "#!/bin/sh\n");
         }
@@ -79,7 +78,9 @@ final class DriftFixture implements AutoCloseable {
         writeLedger(REV);
         put("snap/core20/2922/usr/bin/su", "su");
         chmod("4755", "snap/core20/2922/usr/bin/su");
-        put("home/aether/.config/temper/controller.toml", "");
+        put("home/aether/.keep", "");
+        put("etc/shadow",
+            "root:*:19000:0:99999:7:::\ntemper:!:19000:0:99999:7:::\naether:!:19000:0:99999:7:::\ntpc:!:19000:0:99999:7:::\n");
         put("var/lib/systemd/linger/.keep", "");
         put("var/spool/cron/crontabs/.keep", "");
         put("var/spool/cron/atjobs/.keep", "");
@@ -135,7 +136,9 @@ final class DriftFixture implements AutoCloseable {
             Files.writeString(ans.resolve("passwd." + user), user + " L 2026-12-01 0 99999 7 -1\n");
         }
 
-        Files.writeString(ans.resolve("id.aether"), "aether docker\n");
+        Files.writeString(ans.resolve("id.aether"), "aether\n");
+        Files.writeString(ans.resolve("idn.aether"), "2002\n");
+        Files.writeString(ans.resolve("sudoU.aether"), "User aether is not allowed to run sudo on h.\n");
         Files.writeString(ans.resolve("ss-tcp"),
                           "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nLISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))\nLISTEN 0 128 *:7070 *:* users:((\"java\",pid=5,fd=9))\n");
         Files.writeString(ans.resolve("ss-unix"),
@@ -157,7 +160,8 @@ final class DriftFixture implements AutoCloseable {
     private void tools() throws IOException {
         var a = ans.toString();
 
-        tool("id", "cat '%s'/id.\"$2\"".formatted(a));
+        // `id -Gn <user>` answers the names (id.<user>), `id -G <user>` the numbers (idn.<user>)
+        tool("id", "if [ \"$1\" = -G ]; then cat '%1$s'/idn.\"$2\"; else cat '%1$s'/id.\"$2\"; fi".formatted(a));
         tool("sudo",
              "if [ \"$1\" = -l ] && [ \"$2\" = -U ]; then cat '%1$s'/sudoU.\"$3\"; else cat '%1$s'/sudon.\"$FAKE_UID\"; fi".formatted(a));
         tool("ss",
@@ -185,7 +189,7 @@ final class DriftFixture implements AutoCloseable {
               + "fi\nexec /usr/bin/find \"$@\"").formatted(a));
     }
 
-    private void tool(String name, String body) throws IOException {
+    void tool(String name, String body) throws IOException {
         var file = bin.resolve(name);
 
         Files.writeString(file, "#!/bin/bash\nPATH=/usr/bin:/bin\n" + body + "\n");
@@ -294,6 +298,11 @@ final class DriftFixture implements AutoCloseable {
     void subject(int uid) throws Exception {
         subject = uid;
         mutate(() -> {});
+    }
+
+    /// The aether account under `uid` instead of 2002: with the test user's own uid, a file the test creates is "owned by aether".
+    void aetherIsUid(int uid) throws Exception {
+        mutate(() -> put("etc/passwd", Files.readString(root.resolve("etc/passwd")).replace("aether:x:2002:2002", "aether:x:%d:2002".formatted(uid))));
     }
 
     void homeSearchable(boolean searchable) throws Exception {

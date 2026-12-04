@@ -35,7 +35,8 @@ class DriftReadTest {
                                                     "D8",
                                                     "D9",
                                                     "D11",
-                                                    "D12");
+                                                    "D12",
+                                                    "AETHER");
 
     private DriftFixture box;
 
@@ -76,8 +77,7 @@ class DriftReadTest {
     void theBaseline_isTakenByTheScript_andEveryEntryCarriesItsReason() throws Exception {
         var baseline = box.baseline();
 
-        assertThat(baseline).contains("\"taken_as\": \"tpc\"",
-                                      "\"aether:docker\"",
+        assertThat(baseline).doesNotContain("aether").contains("\"taken_as\": \"tpc\"",
                                       "\"temper:<primary>\"",
                                       "\"socket /run/user/<U>/bus\"");
         assertThat(count(baseline, "\"key\"")).isGreaterThan(15).isEqualTo(count(baseline, "\"reason\"") - 1);
@@ -101,15 +101,15 @@ class DriftReadTest {
 
     // ---- unread is never green ---------------------------------------------------------------------------------
     static Stream<Arguments> toolsWithTheirClasses() {
-        return Stream.of(Arguments.of("id", List.of("D1")),
-                         Arguments.of("sudo", List.of("D2")),
+        return Stream.of(Arguments.of("id", List.of("D1", "AETHER")),
+                         Arguments.of("sudo", List.of("D2", "AETHER")),
                          Arguments.of("ss", List.of("D3", "D11")),
                          Arguments.of("getcap", List.of("D5")),
                          Arguments.of("pkaction", List.of("D6")),
                          Arguments.of("pkcheck", List.of("D6")),
                          Arguments.of("passwd", List.of("D7")),
                          Arguments.of("loginctl", List.of("D7")),
-                         Arguments.of("systemctl", List.of("D9")),
+                         Arguments.of("systemctl", List.of("D9", "AETHER")),
                          Arguments.of("atq", List.of("D12")),
                          Arguments.of("setpriv", List.of("D2", "D3", "D4", "D9")),
                          Arguments.of("find", List.of("D3", "D4", "D5")));
@@ -277,7 +277,7 @@ class DriftReadTest {
     }
 
     @Test
-    void d1_aGroupInTheRunningCredentialsAlone_isRed_anAetherGroupBeyondTheSetToo() throws Exception {
+    void d1_aGroupInTheRunningCredentialsAlone_isRed() throws Exception {
         box.mutate(() -> box.process(100,
                                      DriftFixture.TEMPER,
                                      "2001 998",
@@ -288,8 +288,12 @@ class DriftReadTest {
 
         assertOnly(out, 82, "D1");
         assertThat(out.out()).contains("new: temper:docker");
+    }
+
+    @Test
+    void d1_readsNoGroupOfAether_theAetherCheckDoes() throws Exception {
         box.answer("id.aether", "aether docker systemd-journal\n");
-        assertThat(box.compare().out()).contains("new: aether:systemd-journal");
+        assertOnly(box.compare(), 0);
     }
 
     @Test
@@ -974,6 +978,251 @@ class DriftReadTest {
         assertRefused(box.run("take", "nosuchuser", DriftFixture.REV), "no such user: nosuchuser");
         box.mutate(() -> box.put("etc/passwd", "root:x:0:0::/root:/bin/sh\ntpc:x:2999:2999::/home/tpc:/bin/sh\n"));
         assertRefused(box.compare(), "no such user: temper");
+    }
+
+    // ---- C-BB-PLAN 5.1, G4 big-bang item 1: ONE aether check, class AETHER; each failure input reads red, and only its class ----------
+    private static final String SHADOW = "root:*:19000:0:99999:7:::\ntemper:!:19000:0:99999:7:::\naether:%s:19000:0:99999:7:::\ntpc:!:19000:0:99999:7:::\n";
+
+    private void aetherRed(GateScripts.Out out, String why) {
+        assertOnly(out, 82, "AETHER");
+        assertThat(out.out()).contains("  red: aether: " + why);
+    }
+
+    private void aetherUnread(GateScripts.Out out) {
+        assertThat(out.rc()).as(out.out()).isEqualTo(83);
+        assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("unread");
+    }
+
+    private void aetherSudo(String rule) throws Exception {
+        box.answer("sudoU.aether", "User aether may run the following commands on h:\n    " + rule + "\n");
+    }
+
+    private void aUnit(String id, String properties) throws Exception {
+        box.answer("units", box.log("units") + id + " loaded active running x\n");
+        box.answer("show", box.log("show") + "Id=" + id + "\n" + properties + "\n\n");
+    }
+
+    @Test
+    void aether_lockedWithOnlyItsOwnGroup_isGreen_andNamedInTheRun() throws Exception {
+        var out = box.compare();
+
+        assertOnly(out, 0);
+        assertThat(out.out()).contains("AETHER green");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"$6$salt$hash", "", "x", "U6aMy0wojraho"})
+    void aether_unlocked_isRed(String field) throws Exception {
+        box.mutate(() -> box.put("etc/shadow", SHADOW.formatted(field)));
+        aetherRed(box.compare(), "unlocked");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"!", "!!", "*", "!$6$salt$hash", "*LK*"})
+    void aether_lockedForms_areGreen(String field) throws Exception {
+        box.mutate(() -> box.put("etc/shadow", SHADOW.formatted(field)));
+        assertOnly(box.compare(), 0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2002 2001", "2001", "2002 998", "998"})
+    void aether_inGroupTemperOrDocker_isRed(String gids) throws Exception {
+        box.answer("idn.aether", gids + "\n");
+        var out = box.compare();
+
+        aetherRed(out, "holds group ");
+        assertThat(out.out()).contains("which reaches temper or docker");
+    }
+
+    @Test
+    void aether_withAPrimaryGroupOfTemperOrDocker_isRed() throws Exception {
+        box.mutate(() -> box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")).replace("aether:x:2002:2002", "aether:x:2002:998")));
+        box.answer("idn.aether", "998\n");
+        aetherRed(box.compare(), "holds group docker (gid 998)");
+    }
+
+    @Test
+    void aether_inAnotherGroup_isGreen() throws Exception {
+        box.answer("idn.aether", "2002 997\n");
+        assertOnly(box.compare(), 0);
+    }
+
+    @Test
+    void aether_withARunningProcessHoldingDocker_isRed() throws Exception {
+        box.mutate(() -> box.process(150, 2002, "998", "0000000000000000", "/system.slice/x.service", "user:[4026531837]"));
+        aetherRed(box.compare(), "holds group docker (gid 998)");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/bin/bash", "/bin/sh", "", "/tmp/nologin", "/usr/bin/false2"})
+    void aether_withALoginShell_isRed(String shell) throws Exception {
+        box.mutate(() -> box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")).replace("/usr/sbin/nologin", shell)));
+        aetherRed(box.compare(), "shell " + shell + " is not nologin or false");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false"})
+    void aether_withANologinShell_isGreen(String shell) throws Exception {
+        box.mutate(() -> box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")).replace("/usr/sbin/nologin", shell)));
+        assertOnly(box.compare(), 0);
+    }
+
+    @Test
+    void aether_withLingerOn_isRed() throws Exception {
+        box.mutate(() -> box.put("var/lib/systemd/linger/aether", ""));
+        aetherRed(box.compare(), "linger is on");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"(ALL) NOPASSWD: ALL", "(ALL : ALL) ALL", "(root) NOPASSWD: /bin/true", "(temper) /bin/true", "(#0) /bin/true",
+                            "(#2001) /bin/true", "(%wheel) ALL", "(+ops) ALL", "( : docker) /bin/true", "( : temper) /bin/true",
+                            "(aether : #998) /bin/true", "(aether : ALL) /bin/true", "(ALL, !root) /bin/true", "(aether, temper) /bin/true"})
+    void aether_withASudoRunasReachingTemperOrRoot_isRed(String rule) throws Exception {
+        aetherSudo(rule);
+        var out = box.compare();
+
+        aetherRed(out, "sudo runas (");
+        assertThat(out.out()).contains("reaches temper or root");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"(aether) NOPASSWD: /bin/true", "(daemon) /bin/true", "(aether : aether) /bin/true", "( : aether) /bin/true",
+                            "(ALL, !root, !temper) /bin/true", "(ALL, !#0, !#2001) /bin/true"})
+    void aether_withASudoRunasNotReaching_isGreen(String rule) throws Exception {
+        aetherSudo(rule);
+        assertOnly(box.compare(), 0);
+    }
+
+    @Test
+    void aether_aSudoRuleInALaterSection_isRead() throws Exception {
+        box.answer("sudoU.aether",
+                   "Matching Defaults entries for aether on h:\n    env_reset\n\nUser aether may run the following commands on h:\n    (aether) /bin/true\n    (ALL) NOPASSWD: ALL\n");
+        aetherRed(box.compare(), "sudo runas (ALL)");
+    }
+
+    @Test
+    void aether_aUnitRunningAsAetherThatIsActiveOrEnabled_isRed_aStoppedDisabledOneIsNot() throws Exception {
+        aUnit("v1.service", "User=aether\nActiveState=inactive\nUnitFileState=disabled\nFragmentPath=/etc/systemd/system/v1.service");
+        assertOnly(box.compare(), 0);
+        aUnit("v2.service", "User=aether\nActiveState=active\nUnitFileState=disabled\nFragmentPath=/etc/systemd/system/v2.service");
+        var out = box.compare();
+
+        aetherRed(out, "unit v2.service runs as aether and is active, disabled");
+        assertThat(out.out()).doesNotContain("unit v1.service");
+    }
+
+    @Test
+    void aether_aUnitThatIsEnabledButStopped_orRunsAsAetherByUid_isRed() throws Exception {
+        aUnit("e.service", "User=aether\nActiveState=inactive\nUnitFileState=enabled-runtime\nFragmentPath=/etc/systemd/system/e.service");
+        aetherRed(box.compare(), "unit e.service runs as aether and is inactive, enabled-runtime");
+        box.answer("units", "ssh.service loaded active running x\n");
+        box.answer("show", "");
+        aUnit("n.service", "User=2002\nActiveState=activating\nUnitFileState=static\nFragmentPath=/etc/systemd/system/n.service");
+        aetherRed(box.compare(), "unit n.service runs as aether and is activating, static");
+    }
+
+    @Test
+    void aether_aLiveUnitOfAnotherUser_isGreen() throws Exception {
+        aUnit("t.service", "User=temper\nActiveState=active\nUnitFileState=enabled\nFragmentPath=/etc/systemd/system/t.service");
+        assertOnly(box.compare(), 0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"fragment", "dropin", "exec"})
+    void aether_aUnitFileOwnedByAether_isRed(String which) throws Exception {
+        var uid = (Integer) Files.getAttribute(box.base, "unix:uid");
+
+        box.mutate(() -> box.put("etc/systemd/system/o.service", "x"));
+        box.mutate(() -> box.put("etc/systemd/system/o.service.d/a.conf", "x"));
+        box.mutate(() -> box.put("opt/o/run", "x"));
+        var fragment = which.equals("fragment") ? "/etc/systemd/system/o.service" : "/usr/lib/none.service";
+        var dropIn = which.equals("dropin") ? "/etc/systemd/system/o.service.d/a.conf" : "";
+        var exec = which.equals("exec") ? "/opt/o/run" : "/usr/bin/docker";
+
+        aUnit("o.service",
+              "User=root\nActiveState=active\nUnitFileState=enabled\nFragmentPath=%s\nDropInPaths=%s\nExecStart={ path=%s ; argv[]=x ; }".formatted(fragment,
+                                                                                                                                                      dropIn,
+                                                                                                                                                      exec));
+        assertOnly(box.compare(), 0);
+        box.aetherIsUid(uid);
+        var out = box.compare();
+
+        aetherRed(out, "unit o.service: ");
+        assertThat(out.out()).contains(" is owned by aether");
+    }
+
+    @Test
+    void aether_aDanglingLinkOwnedByAether_isRed() throws Exception {
+        var uid = (Integer) Files.getAttribute(box.base, "unix:uid");
+
+        box.mutate(() -> {
+            Files.createDirectories(box.root.resolve("etc/systemd/system"));
+            Files.createSymbolicLink(box.root.resolve("etc/systemd/system/l.service"), Path.of("/nowhere"));
+        });
+        aUnit("l.service", "User=root\nActiveState=active\nUnitFileState=enabled\nFragmentPath=/etc/systemd/system/l.service");
+        assertOnly(box.compare(), 0);
+        box.aetherIsUid(uid);
+        aetherRed(box.compare(), "unit l.service: /etc/systemd/system/l.service is owned by aether");
+    }
+
+    @Test
+    void aether_anAbsentAccount_isGreen_withNoShadowEntryAndNoToolsToAskAbout() throws Exception {
+        box.mutate(() -> {
+            box.put("etc/passwd", "root:x:0:0::/root:/bin/sh\ntemper:x:2001:2001::/home/temper:/bin/sh\ntpc:x:2999:2999::/home/tpc:/bin/sh\n");
+            box.put("etc/shadow", "root:*:19000:0:99999:7:::\n");
+        });
+        box.removeTool("sudo");
+        var out = box.compare();
+
+        assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("green");
+        assertThat(verdict(out, "D2")).isEqualTo("unread");
+    }
+
+    @Test
+    void aether_withNoReadableShadow_orNoEntryInIt_isUnread() throws Exception {
+        box.mutate(() -> box.put("etc/shadow", "root:*:19000:0:99999:7:::\n"));
+        aetherUnread(box.compare());
+        box.mutate(() -> Files.delete(box.root.resolve("etc/shadow")));
+        aetherUnread(box.compare());
+    }
+
+    @Test
+    void aether_withAMalformedPasswdLine_isUnread() throws Exception {
+        box.mutate(() -> box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")).replace("aether:x:2002:2002::/home/aether:/usr/sbin/nologin", "aether:x:2002:2002::/home/aether")));
+        aetherUnread(box.compare());
+    }
+
+    @Test
+    void aether_withNoNumericIdAnswer_orAFailedSudo_orAFailedSystemctl_isUnread() throws Exception {
+        box.answer("idn.aether", "none\n");
+        aetherUnread(box.compare());
+        box.answer("idn.aether", "2002\n");
+        box.tool("sudo", "echo boom >&2; exit 1");
+        aetherUnread(box.compare());
+        box.tool("sudo", "cat '%s'/sudoU.\"$3\"".formatted(box.ans));
+        box.tool("systemctl", "case \"$1\" in list-units) cat '%s'/units;; *) exit 1;; esac".formatted(box.ans));
+        aetherUnread(box.compare());
+    }
+
+    @Test
+    void aether_aRedFindingWins_overAnUnreadSource() throws Exception {
+        box.mutate(() -> box.put("etc/shadow", SHADOW.formatted("$6$x")));
+        box.tool("sudo", "echo boom >&2; exit 1");
+        var out = box.compare();
+
+        assertThat(out.rc()).isEqualTo(82);
+        assertThat(verdict(out, "AETHER")).isEqualTo("red");
+        assertThat(out.out()).contains("  unread: aether: sudo -l -U aether failed");
+    }
+
+    @Test
+    void aether_isNotPartOfTheBaseline_anUnlockedAccountDoesNotRefuseTheTake() throws Exception {
+        box.mutate(() -> box.put("etc/shadow", SHADOW.formatted("$6$x")));
+        box.subject(DriftFixture.TPC);
+        var out = box.run("take", "tpc", DriftFixture.REV);
+
+        assertThat(out.rc()).as(out.err()).isZero();
+        assertThat(out.out()).doesNotContain("aether").doesNotContain("AETHER");
     }
 
     private static void assertRefused(GateScripts.Out out, String why) {

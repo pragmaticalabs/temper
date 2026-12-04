@@ -16,7 +16,6 @@ import org.pragmatica.temper.testsupport.HermeticProcess;
 final class GateScripts {
     static final Path LIB = Path.of("..", "ops", "v2", "gate", "lib").toAbsolutePath().normalize();
     static final Path DRIFT_READ = LIB.resolve("drift-read");
-    static final Path CONTROLLER_HOSTS = LIB.resolve("controller-hosts");
 
     record Out(int rc, String out, String err) {}
 

@@ -18,8 +18,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// The one-reader rule (G4 fix round 1, STRUCTURAL; third time the class was found: S0A, lockout r13, G4). Every host read in
-/// `drift-read` and `controller-hosts` goes through ONE function per script, `host_read`, which answers read / absent / unreadable.
-/// This test-time gate scans both script texts and fails on any path probe, bare open, directory listing, link or stat read, or
+/// `drift-read` goes through ONE function, `host_read`, which answers read / absent / unreadable.
+/// This test-time gate scans the script text and fails on any path probe, bare open, directory listing, link or stat read, or
 /// OSError handler outside that function, so a read that merges "unreadable" into "absent" cannot be added without this going red.
 /// The gate has its own failure inputs: the same probe added anywhere else is flagged, and inside the reader it is not.
 class OneReaderGateTest {
@@ -66,7 +66,7 @@ class OneReaderGateTest {
     }
 
     static Stream<Arguments> scripts() {
-        return Stream.of(Arguments.of("drift-read", GateScripts.DRIFT_READ), Arguments.of("controller-hosts", GateScripts.CONTROLLER_HOSTS));
+        return Stream.of(Arguments.of("drift-read", GateScripts.DRIFT_READ));
     }
 
     @ParameterizedTest(name = "{0}")

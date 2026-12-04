@@ -20,12 +20,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// (`/usr/sbin:/usr/bin`, design :3028), never in `/usr/local`, where a lesser uid may be able to write.
 class GateClosureTest {
     static Stream<Arguments> scripts() {
-        return Stream.of(Arguments.of("drift-read", GateScripts.DRIFT_READ), Arguments.of("controller-hosts", GateScripts.CONTROLLER_HOSTS));
+        return Stream.of(Arguments.of("drift-read", GateScripts.DRIFT_READ));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("scripts")
-    void bothShebangs_arePython3WithIsolatedModeAndNoSite(String name, Path script) throws IOException {
+    void theShebang_isPython3WithIsolatedModeAndNoSite(String name, Path script) throws IOException {
         assertThat(Files.readAllLines(script).get(0)).as(name).isEqualTo("#!/usr/bin/python3 -IS");
     }
 
@@ -74,6 +74,28 @@ class GateClosureTest {
         assertThat(out.out().lines().toList().get(1)).isEqualTo("/usr/sbin:/usr/bin");
         Files.deleteIfExists(harness);
         Files.deleteIfExists(dir);
+    }
+
+    /// C-BB-PLAN item 2: `controller-hosts` read v1's controller.toml and is gone. The needle is assembled so that this file does not hold it.
+    @Test
+    void nothingOfTheGate_orOfItsTests_namesTheDroppedV1Reader() throws IOException {
+        var needle = "controller" + "-hosts";
+        var gate = GateScripts.LIB.getParent();
+        var tests = Path.of("src", "test", "java", "org", "pragmatica", "temper", "dist", "gate").toAbsolutePath();
+        var found = new java.util.ArrayList<String>();
+
+        for (var dir : List.of(gate, tests)) {
+            try (Stream<Path> all = Files.walk(dir)) {
+                for (var file : all.filter(Files::isRegularFile).toList()) {
+                    if (file.getFileName().toString().contains(needle) || Files.readString(file).contains(needle)) {
+                        found.add(file.toString());
+                    }
+                }
+            }
+        }
+
+        assertThat(tests).isDirectory();
+        assertThat(found).isEmpty();
     }
 
     private static String pyString(Path path) {
