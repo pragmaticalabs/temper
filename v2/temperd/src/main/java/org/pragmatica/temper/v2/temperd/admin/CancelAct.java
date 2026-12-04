@@ -15,10 +15,11 @@ import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 
 
-/// The admin cancel of a ticket in ONE transaction: the row locked `FOR UPDATE`, the core's [Ticket#cancelled] applied after the
+/// The admin cancel of a ticket in ONE transaction: the row locked `FOR UPDATE`, the core's [Ticket#cancelledByRole] applied after the
 /// lazy lapse the Tickets slice's cancel applies (an offer older than `K` or a queue deadline past is read as the lapse it is: the
 /// cancel never acts on a lease that has already ended), the state written, and the one `admin_acts` row. A sealed ticket is the
-/// core's `TicketAlreadySealed` (`409`); nothing is written then, row included. Who may cancel is the route's check: role `admin`.
+/// core's `TicketAlreadySealed` (`409`); nothing is written then, row included. Who may cancel is the route's check: role `admin`;
+/// this admin path bypasses the lane compare of C-S3-CANCEL by that role (the lane's own cancel is `Ticket#cancelledBy`).
 /// The controller's start for the lapse is `ControllerClock`'s, the one source the Tickets slice, the poll and the fleet reads share.
 sealed interface CancelAct {
     String LOCKED = TicketRows.SELECT_ROWS + " WHERE t.id = ? FOR UPDATE";
@@ -50,7 +51,7 @@ sealed interface CancelAct {
 
     private static Result<Ticket> transition(Ticket row) {
         return ControllerClock.read().flatMap(read -> row.lapsed(read)
-                                                         .cancelled(read.now()));
+                                                         .cancelledByRole(read.now()));
     }
 
     private static Promise<String> written(SqlConnector transaction, Ticket next) {

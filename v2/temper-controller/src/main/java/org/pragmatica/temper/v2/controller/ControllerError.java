@@ -29,6 +29,16 @@ public sealed interface ControllerError extends Cause {
         }
     }
 
+    /// C-S3-CANCEL: a cancel naming a lane other than the ticket's recorded lane (`409`); the row stays as it was.
+    record LaneMismatch(TicketId id, String lane, String message) implements ControllerError {
+        static final Fn2<LaneMismatch, TicketId, String> FACTORY = Causes.forTwoValues("Ticket %s is not of lane %s: only its own lane cancels it",
+                                                                                       LaneMismatch::new);
+
+        public static LaneMismatch laneMismatch(TicketId id, String lane) {
+            return FACTORY.apply(id, lane);
+        }
+    }
+
     /// The ticket table has no `cancel` row for a sealed ticket.
     record TicketAlreadySealed(TicketId id, String message) implements ControllerError {
         static final Fn1<TicketAlreadySealed, TicketId> FACTORY = Causes.forOneValue("Ticket %s is already sealed",

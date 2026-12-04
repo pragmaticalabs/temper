@@ -24,7 +24,7 @@ class SpecImmutableHttpTest extends SubmitTestBase {
         var id = idOf(submit(raw(4)));
         var stored = harness.queryString(SPEC_OF + id + "'");
 
-        harness.post("/api/v1/tickets/" + id + "/cancel", SUBMIT_KEY);
+        harness.post("/api/v1/tickets/" + id + "/cancel?lane=" + LANE, SUBMIT_KEY);
         submit(raw(Option.some(8), 1, true));
 
         var rewrite = harness.postJson("/api/v1/tickets/" + id, SUBMIT_KEY, body(raw(16), BUNDLE, Option.none(), "v1"));

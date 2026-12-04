@@ -17,8 +17,11 @@ import org.pragmatica.http.routing.RouteSource;
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.controller.ControllerError.BudgetExceedsFleet;
 import org.pragmatica.temper.v2.controller.ControllerError.BudgetExceedsHost;
+import org.pragmatica.temper.v2.controller.ControllerError.LaneMismatch;
 import org.pragmatica.temper.v2.controller.ControllerError.PinnedHostUnknown;
 import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
@@ -31,6 +34,7 @@ import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitAnswer;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitCommand;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.TicketQuery;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.TicketServed;
+import org.pragmatica.temper.v2.temperd.tickets.TicketsError.BadRequest;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.MethodNotAllowed;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchTicket;
 
@@ -41,7 +45,7 @@ import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchTicket;
 /// Every answer is written with the protocol's one mapper ([ProtocolJson#mapper]: snake_case names, `Option` as the value or
 /// absent), not the mapper the server hands in: the record, the verdict and the cause of a ticket are the protocol's own types,
 /// and one wire form serves every reader.
-/// The core's refusals keep their own types and get their status here: a cancel of a sealed ticket is `409`.
+/// The core's refusals keep their own types and get their status here: a cancel of a sealed ticket, or naming another lane than the ticket's, is `409`.
 public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
     static final String SUBMIT_ROLE = "submit";
 
@@ -80,7 +84,7 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
     /// A core refusal of a submit is `422` (the request parsed, the fleet or the spec says no), a spec that does not parse is `400`.
     static ErrorMapper errors() {
         return cause -> switch (cause) {
-            case TicketAlreadySealed _ -> HttpStatus.CONFLICT.with(cause);
+            case TicketAlreadySealed _, LaneMismatch _ -> HttpStatus.CONFLICT.with(cause);
             case BudgetExceedsFleet _, BudgetExceedsHost _, PinnedHostUnknown _, Refused _ -> HttpStatus.UNPROCESSABLE_ENTITY.with(cause);
             case Malformed _ -> HttpStatus.BAD_REQUEST.with(cause);
             default -> ErrorMapper.defaultMapper().map(cause);
@@ -118,7 +122,8 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
         return Route.<TicketServed> post("/api/v1/tickets/")
                     .withPath(PathParameter.aString(),
                               PathParameter.spacer("cancel"))
-                    .to((raw, _) -> cancelling(slice, raw))
+                    .withQuery(QueryParameter.aString("lane"))
+                    .to((raw, _, lane) -> cancelling(slice, raw, lane))
                     .withSecurity(SecurityPolicy.roleRequired(SUBMIT_ROLE))
                     .asJson();
     }
@@ -165,9 +170,23 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
                         .flatMap(slice::list);
     }
 
-    private static Promise<TicketServed> cancelling(Tickets slice, String raw) {
+    /// MARKED GUESS: the lane the cancel names travels as the query parameter `lane` of `POST /api/v1/tickets/{id}/cancel?lane=L`
+    /// (C-S3-CANCEL leaves the carrier open); an absent or empty lane is a `400`, the slice never cancels without a named lane.
+    private static Promise<TicketServed> cancelling(Tickets slice, String raw, Option<String> lane) {
         return TicketId.ticketId(raw)
                        .async()
-                       .flatMap(id -> slice.cancel(CancelCommand.cancelCommand(id)));
+                       .flatMap(id -> cancelledBy(slice, id, lane));
+    }
+
+    private static Promise<TicketServed> cancelledBy(Tickets slice, TicketId id, Option<String> lane) {
+        return named(lane).async()
+                    .flatMap(named -> slice.cancel(CancelCommand.cancelCommand(id, named)));
+    }
+
+    private static Result<String> named(Option<String> lane) {
+        return lane.toResult(BadRequest.badRequest("lane", "missing"))
+                   .flatMap(raw -> Verify.ensure(raw,
+                                                 Verify.Is::present,
+                                                 BadRequest.badRequest("lane", "empty")));
     }
 }

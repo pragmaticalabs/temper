@@ -48,7 +48,7 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 
 /// The Tickets slice (design 11.1): `submit` (VR8 dedup, F14 guard and the one `WAITING` insert in one transaction), then the read side: one ticket with its record, verdict and cause (VR1, VR9: computed by the core's
 /// [Reading] on every read, never stored), the list with `lane`, `host`, `state` and `since` (sealed and ingested tickets
-/// included: [TicketListing]), and `cancel` (the core's [Ticket#cancelled], acting on `OFFERED` without the agent). Every rule
+/// included: [TicketListing]), and `cancel` (the core's [Ticket#cancelledBy], acting on `OFFERED` without the agent). Every rule
 /// lives in the core; this slice reads rows, calls the core and writes the one state row in one transaction.
 /// The lazy rows (an offer older than `K`, a queue deadline past) are applied in memory on every read and by `cancel` before it
 /// acts; this slice never writes them (MARKED GUESS: the poll that owns the offers persists them).
@@ -63,10 +63,10 @@ public interface Tickets {
         }
     }
 
-    /// The command of [#cancel]: which ticket.
-    record CancelCommand(TicketId id) {
-        public static CancelCommand cancelCommand(TicketId id) {
-            return new CancelCommand(id);
+    /// The command of [#cancel]: which ticket, and the lane the request names (C-S3-CANCEL: asserted, not proven).
+    record CancelCommand(TicketId id, String lane) {
+        public static CancelCommand cancelCommand(TicketId id, String lane) {
+            return new CancelCommand(id, lane);
         }
     }
 
@@ -340,7 +340,9 @@ public interface Tickets {
                                                                                     TicketRows::stored,
                                                                                     command.id().text())
                                                                      .flatMap(found -> found.async(NoSuchTicket.noSuchTicket(command.id())))
-                                                                     .flatMap(stored -> cancelled(transaction, stored)));
+                                                                     .flatMap(stored -> cancelled(transaction,
+                                                                                                  stored,
+                                                                                                  command.lane())));
         }
 
         /// VR8, F14 and the insert in one transaction: the source is held (and its `last_ref_at` refreshed), the spec parses, a dedup
@@ -442,8 +444,8 @@ public interface Tickets {
                               lane -> connector.queryList(BY_LANE, TicketRows::stored, lane));
         }
 
-        private Promise<TicketServed> cancelled(SqlConnector transaction, Stored stored) {
-            return clockAndFleet(transaction).flatMap((clock, fleet) -> transition(stored, clock).async()
+        private Promise<TicketServed> cancelled(SqlConnector transaction, Stored stored, String requestLane) {
+            return clockAndFleet(transaction).flatMap((clock, fleet) -> transition(stored, requestLane, clock).async()
                                                                                   .flatMap(next -> written(transaction,
                                                                                                            next))
                                                                                   .flatMap(next -> TicketServed.served(next,
@@ -451,10 +453,12 @@ public interface Tickets {
                                                                                                                        clock).async()));
         }
 
-        private static Result<Stored> transition(Stored stored, ReadClock clock) {
+        private static Result<Stored> transition(Stored stored, String requestLane, ReadClock clock) {
             return stored.ticket()
                          .lapsed(clock)
-                         .cancelled(clock.now())
+                         .cancelledBy(stored.lane(),
+                                      requestLane,
+                                      clock.now())
                          .map(stored::withTicket);
         }
 

@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.controller;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.pragmatica.temper.v2.controller.ControllerError.LaneMismatch;
 import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 import org.pragmatica.temper.v2.controller.TicketState.Sealed;
@@ -17,7 +18,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 class CancelWhileOfferedNeverRunsCoreTest {
     @Test
     void cancelWhileOffered_sealsCancelled_andTheLateAcceptChangesNothing() {
-        var cancelled = offered("t1", "h1", 1, 1, 0).cancelled(at(3)).unwrap();
+        var cancelled = offered("t1", "h1", 1, 1, 0).cancelledByRole(at(3)).unwrap();
 
         assertThat(cancelled.state()).isEqualTo(Sealed.sealed(Verdict.Cancelled.cancelled(), at(3)));
         assertThat(cancelled.accepted(host("h1"), 1, 1)).isEqualTo(cancelled);
@@ -25,14 +26,14 @@ class CancelWhileOfferedNeverRunsCoreTest {
 
     @Test
     void cancelWhileWaiting_sealsCancelled() {
-        assertThat(waiting("t1", 0, 1).cancelled(at(3)).unwrap().state())
+        assertThat(waiting("t1", 0, 1).cancelledByRole(at(3)).unwrap().state())
             .isEqualTo(Sealed.sealed(Verdict.Cancelled.cancelled(), at(3)));
     }
 
     @Test
     void cancelWhileRunning_setsTheFlagOnly_andTheAnswerListsTheIdInCancels() {
         var running = running("t1", "h1", 1);
-        var flagged = running.cancelled(at(3)).unwrap();
+        var flagged = running.cancelledByRole(at(3)).unwrap();
 
         assertThat(flagged.state()).isEqualTo(Running.running(host("h1"), 1, true));
         assertThat(Statement.stated(host("h1"), 1, List.of(), List.of(id("t1")), List.of(flagged), List.of(flagged))
@@ -41,8 +42,29 @@ class CancelWhileOfferedNeverRunsCoreTest {
 
     @Test
     void cancelOfASealedTicket_hasNoRow() {
-        var sealed = waiting("t1", 0, 1).cancelled(at(3)).unwrap();
+        var sealed = waiting("t1", 0, 1).cancelledByRole(at(3)).unwrap();
 
-        assertThat(failureOf(sealed.cancelled(at(4)))).isInstanceOf(TicketAlreadySealed.class);
+        assertThat(failureOf(sealed.cancelledByRole(at(4)))).isInstanceOf(TicketAlreadySealed.class);
+    }
+
+    @Test
+    void cancelledBy_theTicketsOwnLane_cancelsLikeTheRoleVariant() {
+        var row = offered("t1", "h1", 1, 1, 0);
+
+        assertThat(row.cancelledBy("lane-a", "lane-a", at(3)).unwrap()).isEqualTo(row.cancelledByRole(at(3)).unwrap());
+    }
+
+    @Test
+    void cancelledBy_anotherLane_isRefused_andTheRowIsUnchanged() {
+        var row = offered("t1", "h1", 1, 1, 0);
+
+        assertThat(failureOf(row.cancelledBy("lane-b", "lane-a", at(3)))).isInstanceOf(LaneMismatch.class);
+        assertThat(row.state()).isEqualTo(offered("t1", "h1", 1, 1, 0).state());
+    }
+
+    @Test
+    void cancelledBy_anotherLane_ofAWaitingOrRunningTicket_isRefused() {
+        assertThat(failureOf(waiting("t1", 0, 1).cancelledBy("lane-b", "lane-a", at(3)))).isInstanceOf(LaneMismatch.class);
+        assertThat(failureOf(running("t1", "h1", 1).cancelledBy("lane-b", "lane-a", at(3)))).isInstanceOf(LaneMismatch.class);
     }
 }

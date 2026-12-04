@@ -34,7 +34,7 @@ class PostOnTicketPathRefusedHttpTest extends SubmitTestBase {
         host("h1", "ACTIVE", 64, "now()");
 
         var submitted = submit(raw(4));
-        var cancelled = harness.post("/api/v1/tickets/" + idOf(submitted) + "/cancel", SUBMIT_KEY);
+        var cancelled = harness.post("/api/v1/tickets/" + idOf(submitted) + "/cancel?lane=" + LANE, SUBMIT_KEY);
 
         assertThat(submitted.statusCode()).as(submitted.body()).isEqualTo(200);
         assertThat(cancelled.statusCode()).as(cancelled.body()).isEqualTo(200);
