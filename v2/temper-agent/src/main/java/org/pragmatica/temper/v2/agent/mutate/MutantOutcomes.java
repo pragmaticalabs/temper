@@ -77,11 +77,10 @@ public sealed interface MutantOutcomes {
     }
 
     static String classPart(String entry) {
-        var hash = entry.indexOf('#');
-
-        return hash < 0
-               ? entry
-               : entry.substring(0, hash);
+        return entry.chars()
+                    .takeWhile(character -> character != '#')
+                    .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                    .toString();
     }
 
     /// `name` is `expected` or ends in `.expected`: a simple name matches its fully qualified spelling, never a longer simple
