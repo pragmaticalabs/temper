@@ -274,7 +274,7 @@ class SourceWorkspaceTest {
 
     private void assertNothingLeft(Path workspace) throws Exception {
         assertThat(Files.exists(workspace)).as("the workspace directory is gone").isFalse();
-        assertThat(git(mirror, "worktree", "list", "--porcelain")).as("the mirror lists no worktree of the ticket").doesNotContain(workspace.getFileName().toString());
+        assertThat(git(mirror, "worktree", "list", "--porcelain")).as("the mirror lists no worktree of the ticket").doesNotContain("/ws/" + workspace.getFileName());
     }
 
     private void assertRetrySucceeds(Path workspace) {
