@@ -53,4 +53,14 @@ class WaitHostSilent24Test {
 
         assertThat(result.code()).isEqualTo(24);
     }
+
+    @Test
+    void atTheDeadline_eachSubjectIsNamedByItsOwnState_theSilentOneHostSilent_theWaitingOneDeadline() {
+        var time = new FakeTime();
+        var reads = new ScriptedReads(time).ticket("a", at -> noVerdictYet()).ticket("b", at -> served(Verdict.Running.running("c")));
+        var result = run(spec(MINUTE.multipliedBy(5), "a", "b"), time, reads);
+
+        assertThat(result.subjects().get(0).outcome()).isEqualTo(WaitOutcome.DEADLINE);
+        assertThat(result.subjects().get(1).outcome()).isEqualTo(WaitOutcome.HOST_SILENT);
+    }
 }
