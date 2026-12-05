@@ -15,6 +15,7 @@ public sealed interface PlainVerbs {
                            Set.of(),
                            Set.of("--json"))
                     .flatMap(flags -> one(flags, "show needs a ticket id"))
+                    .flatMap(Refusal::safeTicketId)
                     .flatMap(env.wire()::show)
                     .fold(Cli::failed, PlainVerbs::served);
     }
@@ -63,7 +64,7 @@ public sealed interface PlainVerbs {
         return Flags.parse(args,
                            Set.of("--lane"),
                            Set.of())
-                    .flatMap(flags -> Result.all(one(flags, "cancel needs a ticket id"),
+                    .flatMap(flags -> Result.all(one(flags, "cancel needs a ticket id").flatMap(Refusal::safeTicketId),
                                                  flags.value("--lane")
                                                       .toResult(Refusal.usage("cancel needs --lane <lane>")))
                                             .flatMap(env.wire()::cancel))
