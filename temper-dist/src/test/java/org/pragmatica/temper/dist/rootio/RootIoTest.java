@@ -537,7 +537,7 @@ class RootIoTest {
                                 fx.root.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "read", "/etc/passwd");
 
         assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
-        assertThat(out.err()).contains("absolute");
+        assertThat(out.err()).contains("must be invoked by an absolute path");
     }
 
     @Test
@@ -2035,5 +2035,44 @@ class RootIoTest {
         assertThat(out.rc()).as("a signal is a refusal: " + out.err()).isEqualTo(REFUSE);
         assertThat(out.err()).doesNotContain("Traceback").startsWith("REFUSE").contains(signal);
         assertThat(out.err().stripTrailing().lines().count()).as("one line: " + out.err()).isEqualTo(1);
+    }
+
+    @ParameterizedTest(name = "{0} swapped for a symlink just before it is opened")
+    @ValueSource(strings = {"stale", "inner"})
+    void install_aStaleDirectorySwappedForASymlinkBeforeItIsOpenedForRemoval_isFail_theLinkTargetIsUntouched(String swapped) throws Exception {
+        repoWithTree();
+        opt();
+        var stale = RootIoFixture.dir(fx.root.resolve("opt/ops/stale"), "rwxr-xr-x");
+        var inner = RootIoFixture.dir(stale.resolve("inner"), "rwxr-xr-x");
+
+        Files.writeString(inner.resolve("old.txt"), "old\n");
+        Files.writeString(fx.decoy.resolve("keep.txt"), "keep\n");
+
+        var out = fx.call().swap(swapped, fx.decoy).run("install-from-commit", "--src", repo.toString(), "--commit", commit, "--dest", "/opt/ops");
+
+        assertThat(out.rc()).as("the lstat saw a directory, the open must not follow the link that replaced it: " + out.err()).isEqualTo(FAIL);
+        assertThat(fx.decoy.resolve("keep.txt")).as("what the link points to is never wiped").exists();
+    }
+
+    @Test
+    void install_aTreeFileOverAnExistingDirectory_isFail_andNoLaterFileIsWritten_filesGoInSortedOrder() throws Exception {
+        repo = Files.createDirectories(tmp.resolve("src"));
+        git("init", "-q");
+        Files.createDirectories(repo.resolve("a"));
+        Files.writeString(repo.resolve("a/z"), "z\n");
+        Files.writeString(repo.resolve("b"), "b\n");
+        git("add", "-A");
+        git("commit", "-q", "-m", "c1");
+        commit = git("rev-parse", "HEAD");
+        opt();
+        var inDest = RootIoFixture.dir(fx.root.resolve("opt/ops/a/z"), "rwxr-xr-x");
+
+        Files.writeString(inDest.resolve("keep"), "keep\n");
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
+        assertThat(out.err()).contains("is a directory");
+        assertThat(fx.root.resolve("opt/ops/b")).as("a/z sorts before b: the failure comes first, b is never written").doesNotExist();
+        assertThat(inDest.resolve("keep")).exists();
     }
 }
