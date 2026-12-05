@@ -82,6 +82,15 @@ class GateTotalTest {
                 GateFixture.ROWS + "\n" + ONE + "Kind: read\n",
                 GateFixture.ROWS + "\n" + ONE + "kind:  read\n",
                 GateFixture.ROWS + "\n" + ONE + "kind : read\n",
+                // a value that starts with a second space, under a key whose value no other rule reads
+                GateFixture.ROWS + "\n" + ONE + "other:  x\n",
+                GateFixture.ROWS + "\n" + ONE + "breaks:   x\n",
+                // bytes the one strict reader refuses before any line is read: --parse must refuse them as --check does
+                GateFixture.ROWS + "\n" + ONE + "other: caf\u00e9\n",
+                GateFixture.ROWS + "\n" + ONE + "other: x\r\n",
+                GateFixture.ROWS + "\n" + ONE + "other: x\u001cy\n",
+                GateFixture.ROWS + "\n" + ONE + "other: x \n",
+                GateFixture.ROWS + "\n" + ONE + "other: x",
                 // an id line without a blank line before it: its keys would land on the previous row
                 GateFixture.ROWS.replace("\nid: C1\n", "id: C1\n"),
                 GateFixture.ROWS + "id: x\nkind: read\n",
@@ -389,6 +398,17 @@ class GateTotalTest {
 
         assertThat(result.rc()).as(text).isEqualTo(83);
         assertThat(result.err()).contains("login.defs unreadable");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"UID_MIN\n", "UID_MIN   \n", "UID_MIN\t\n", "UID_MIN 1000\nUID_MIN\n", "UID_MIN\nUID_MIN 1000\n",
+                            "UID_MIN 1000\nUID_MIN   \n"})
+    void aUidMinLineWithNoValue_is83_evenBesideAGoodOne(String text) throws Exception {
+        host.write("etc/login.defs", text).installed();
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).as(text).isEqualTo(83);
+        assertThat(result.err()).contains("login.defs unreadable: a UID_MIN line with no value");
     }
 
     @Test
