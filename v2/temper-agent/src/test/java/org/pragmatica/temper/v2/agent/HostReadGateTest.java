@@ -26,7 +26,11 @@ class HostReadGateTest {
     private static final Pattern CLOCK = Pattern.compile("\\bSystem\\s*\\.\\s*(currentTimeMillis|nanoTime)\\b"
                                                          + "|\\b(Instant|LocalDateTime|LocalDate|LocalTime|ZonedDateTime|OffsetDateTime|UtcInstant)\\s*\\.\\s*now\\b"
                                                          + "|\\bClock\\s*\\.\\s*(system|tick)\\w*\\b"
-                                                         + "|\\bnew\\s+Date\\s*\\(\\s*\\)");
+                                                         + "|\\bnew\\s+Date\\s*\\(\\s*\\)"
+                                                         + "|\\bSystem\\s*::\\s*(currentTimeMillis|nanoTime)\\b"
+                                                         + "|\\b(Instant|LocalDateTime|LocalDate|LocalTime|ZonedDateTime|OffsetDateTime|UtcInstant)\\s*::\\s*now\\b"
+                                                         + "|\\bClock\\s*::\\s*(system|tick)\\w*\\b"
+                                                         + "|\\bDate\\s*::\\s*new\\b");
     /// Parsing text by hand: splitting, slicing, searching, number parsing, patterns, readers. Outside `HostText` and `Grammar`
     /// none of it may appear in agent main code (C-S2-PARSE: the grammar parser is the one reader of host text).
     private static final Pattern PARSE = Pattern.compile("\\.\\s*(split|lines|indexOf|lastIndexOf|substring|matches|replaceAll|replaceFirst|readLine)\\s*\\("
@@ -54,7 +58,8 @@ class HostReadGateTest {
     private static final List<String> PARSER_HOMES = List.of("HostText.java", "Grammar.java", "UnitProperties.java");
     private static final Path MAIN = Path.of("src/main/java");
     private static final Path TEST = Path.of("src/test/java");
-    private static final List<String> CLOCK_HOMES = List.of("HostClock.java");
+    /// The clock seam, by its fully-qualified class: a file called `HostClock.java` in any other package is not the seam.
+    private static final List<String> CLOCK_HOMES = List.of("org.pragmatica.temper.v2.agent.adapter.HostClock");
     private static final List<String> LITERAL_HOMES = List.of("HostPath.java", "HostReadGateTest.java", "HostPathTableTest.java");
 
     private static List<Path> sources(Path dir) throws IOException {
@@ -116,8 +121,49 @@ class HostReadGateTest {
     }
 
     @Test
+    void theClockPatternMatchesAClockMethodReferenceAndNothingElse() {
+        assertThat(CLOCK.matcher("Supplier<Instant> clock = Instant::now;").find()).isTrue();
+        assertThat(CLOCK.matcher("Supplier<Clock> clock = Clock::systemUTC;").find()).isTrue();
+        assertThat(CLOCK.matcher("Supplier<UtcInstant> at = UtcInstant::now;").find()).isTrue();
+        assertThat(CLOCK.matcher("LongSupplier ticks = System::nanoTime;").find()).isTrue();
+        assertThat(CLOCK.matcher("LongSupplier millis = System :: currentTimeMillis;").find()).isTrue();
+        assertThat(CLOCK.matcher("Supplier<Date> at = Date::new;").find()).isTrue();
+        assertThat(CLOCK.matcher("Function<String, Instant> parse = Instant::parse;").find()).isFalse();
+        assertThat(CLOCK.matcher("Supplier<Clock> fixed = this::clock;").find()).isFalse();
+    }
+
+    private static String qualified(Path dir, Path file) {
+        return dir.relativize(file).toString().replaceAll("\\.java$", "").replace('/', '.');
+    }
+
+    private static List<String> clockHits(Path dir) throws IOException {
+        return hits(CLOCK, sources(dir).stream().filter(file -> !CLOCK_HOMES.contains(qualified(dir, file))).toList(), List.of());
+    }
+
+    @Test
     void noClockReadInAgentMainCodeOutsideTheClockSeam() throws IOException {
-        assertThat(hits(CLOCK, sources(MAIN), CLOCK_HOMES)).isEmpty();
+        assertThat(clockHits(MAIN)).isEmpty();
+    }
+
+    @Test
+    void theClockSeamIsExemptByItsQualifiedClassAndNoOtherFileOfThatNameIs(@TempDir Path root) throws IOException {
+        var seam = Files.createDirectories(root.resolve("org/pragmatica/temper/v2/agent/adapter"));
+        var other = Files.createDirectories(root.resolve("org/elsewhere"));
+
+        Files.writeString(seam.resolve("HostClock.java"), "class HostClock { Object now() { return Clock.systemUTC(); } }\n");
+        assertThat(clockHits(root)).isEmpty();
+        Files.writeString(other.resolve("HostClock.java"), "class HostClock { Object now() { return Clock.systemUTC(); } }\n");
+        assertThat(clockHits(root)).hasSize(1).first().asString().contains("elsewhere").endsWith("HostClock.java:1");
+    }
+
+    @Test
+    void aClockMethodReferenceOutsideTheSeamIsRedAndTheGateNamesTheLine(@TempDir Path root) throws IOException {
+        var bodies = List.of("Instant::now", "Clock::systemUTC", "UtcInstant::now", "System::nanoTime");
+
+        for (var index = 0; index < bodies.size(); index++) {
+            guardClass(root, "Ref" + index, "((Supplier<Object>) " + bodies.get(index) + ")");
+        }
+        assertThat(clockHits(root)).hasSize(bodies.size());
     }
 
     @Test

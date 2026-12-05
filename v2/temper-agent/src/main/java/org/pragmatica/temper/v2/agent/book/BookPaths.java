@@ -26,5 +26,10 @@ public sealed interface BookPaths {
         return Cgroups.QUEUE + "/temper-job-" + id.value() + ".service";
     }
 
+    /// An isolated job's slice, the second member of the run's own subtree (AD5a `own(r)`). MARKED GUESS (G2): the path.
+    static String isoCgroup(TicketId id) {
+        return Cgroups.QUEUE + "/temper-iso-" + id.value() + ".slice";
+    }
+
     record unused() implements BookPaths {}
 }

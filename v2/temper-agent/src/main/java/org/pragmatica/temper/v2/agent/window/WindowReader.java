@@ -60,19 +60,20 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     /// (the job unit's, and the iso slice's for an isolated job); a cgroup that is gone is a failure, never zero kills (row 3
     /// would read it as oomd).
     public Result<Window> close(WindowSample baseline, List<String> own, Exit exit) {
-        return Result.all(sample(), ownEvents(own), journalGlobalKill(baseline)).map((end, ownCounts, journal) -> closed(baseline,
-                                                                                                                         end,
-                                                                                                                         ownCounts,
-                                                                                                                         journal,
-                                                                                                                         exit));
+        return Result.all(sample(), ownEvents(own), journalGlobalKill(baseline)).flatMap((end, ownCounts, journal) -> closed(baseline,
+                                                                                                                             end,
+                                                                                                                             ownCounts,
+                                                                                                                             journal,
+                                                                                                                             exit));
     }
 
-    private Window closed(WindowSample baseline,
-                          WindowSample end,
-                          EventCounts own,
-                          boolean journalGlobalKill,
-                          Exit exit) {
-        return window(end.deltasSince(baseline, own, journalGlobalKill), exit);
+    private Result<Window> closed(WindowSample baseline,
+                                  WindowSample end,
+                                  EventCounts own,
+                                  boolean journalGlobalKill,
+                                  Exit exit) {
+        return end.deltasSince(baseline, own, journalGlobalKill)
+                  .map(deltas -> window(deltas, exit));
     }
 
     private static Window window(WindowDeltas deltas, Exit exit) {

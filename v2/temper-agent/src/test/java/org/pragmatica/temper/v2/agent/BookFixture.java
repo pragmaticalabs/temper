@@ -83,12 +83,21 @@ final class BookFixture {
         return offer(id, SEQ, budget, exclusive, runDeadlineSeconds);
     }
 
-    private static Offer offer(String id, long seq, long budget, boolean exclusive, Option<Integer> runDeadlineSeconds) {
-        return Offer.offer(TicketId.fromWire(id), seq, spec(exclusive, runDeadlineSeconds), budget, UtcInstant.fromWire("2026-12-03T12:00:00Z"), "source-sha256");
+    /// An offer whose Spec asks for `--net isolated`, with a run deadline and room on the host.
+    static Offer isolated(String id, long budget, boolean exclusive) {
+        return offer(id, SEQ, budget, exclusive, Option.some(3600), "isolated");
     }
 
-    private static Spec spec(boolean exclusive, Option<Integer> runDeadlineSeconds) {
-        return Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper", SHA, "build", List.of("verify"), List.of(), List.of(), Option.none(), 1, false, List.of(), exclusive, "host", runDeadlineSeconds),
+    private static Offer offer(String id, long seq, long budget, boolean exclusive, Option<Integer> runDeadlineSeconds) {
+        return offer(id, seq, budget, exclusive, runDeadlineSeconds, "host");
+    }
+
+    private static Offer offer(String id, long seq, long budget, boolean exclusive, Option<Integer> runDeadlineSeconds, String net) {
+        return Offer.offer(TicketId.fromWire(id), seq, spec(exclusive, runDeadlineSeconds, net), budget, UtcInstant.fromWire("2026-12-03T12:00:00Z"), "source-sha256");
+    }
+
+    private static Spec spec(boolean exclusive, Option<Integer> runDeadlineSeconds, String net) {
+        return Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper", SHA, "build", List.of("verify"), List.of(), List.of(), Option.none(), 1, false, List.of(), exclusive, net, runDeadlineSeconds),
                           64 * GIB)
                    .unwrap();
     }

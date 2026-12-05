@@ -11,7 +11,8 @@ public enum Refusal {
     NON_POSITIVE_BUDGET(RefusalReason.NON_POSITIVE_BUDGET),
     OVER_SCORE_BOUND(RefusalReason.BUDGET_OVER_SCORE_BOUND),
     OVER_HEADROOM(RefusalReason.OVER_HEADROOM),
-    ID_IN_BOOK(RefusalReason.ID_IN_BOOK);
+    ID_IN_BOOK(RefusalReason.ID_IN_BOOK),
+    NET_ISOLATED_UNSUPPORTED(RefusalReason.NET_ISOLATED_UNSUPPORTED);
     private final RefusalReason reason;
     Refusal(RefusalReason reason) {
         this.reason = reason;

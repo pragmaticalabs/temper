@@ -1,0 +1,264 @@
+package org.pragmatica.temper.v2.arch;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaMethod;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.junit.AnalyzeClasses;
+import com.tngtech.archunit.junit.ArchTest;
+import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// C-V208 F1: nothing in the agent's main classes stands in for a seam by saying yes. The first run of the wiring left
+/// `entry/Unwired` and `adapter/UnwiredWriter` as the production job book's `revoke` and `retire` (`success(unit())`), so a revoked
+/// job was re-adopted and a retired host kept its units while every component test was green. The rule is on two things: the names
+/// (a class called `Unwired*` or `NoOp*`) and the shape (a method of a class that implements a seam of the agent whose body calls
+/// nothing but `Result.success`, `Unit.unit` and `Option.none` and reads no field: it can only answer yes). A seam that is not yet
+/// implemented is a failing one (it names what is pending); it is never a quiet success. The shape check does not see a lambda
+/// handed out as a seam (an `invokedynamic`), which is why the AgentMain-level test pins the behaviour as well.
+///
+/// The stand-ins that are allowed are the ones that fail by naming what they wait for, and the register
+/// (`pending-seams.tsv`, next to the agent's classes) is their single list (C-V211-SPLIT, C-V219 F3). It counts METHODS: a method of an
+/// agent main class that builds an `AgentError.Pending` failure (in its body or a lambda of it) is a stand-in, and so is a top-level
+/// `Pending*` class that has no such method; a class that mixes a real seam method with a pending one is flagged for the pending one. The
+/// set of those equals the register's exact set, so adding a stand-in, or finishing one, turns the rule red until the register says so.
+/// Each entry carries a tag (C-V219-F3): REQUIRED (wired by U1/U2, or the controller can state what it stands in for) or NEVER-SENT (the
+/// controller cannot emit it: a controller file:line, and the components of the answer it stands in for). The U5 rehearsal refuses while
+/// a REQUIRED entry is left; `AnswerLeavesTheAgentExtrasEmptyHttpTest` goes red the day the controller emits a NEVER-SENT component.
+@AnalyzeClasses(packages = "org.pragmatica.temper.v2.agent", importOptions = ImportOption.DoNotIncludeTests.class)
+class NoUnwiredSeamsArchTest {
+    private static final String AGENT = "org.pragmatica.temper.v2.agent.";
+    private static final String REGISTER = "/org/pragmatica/temper/v2/agent/pending-seams.tsv";
+    /// REQUIRED by ruling (C-V219-F3): U1/U2 wire them, so no retag can move them out of the U5 precondition.
+    private static final Set<String> REQUIRED_BY_RULING = Set.of("PendingUnitStop.stop", "JobBookWriter.accept", "JobBookWriter.start", "JobBookWriter.grant");
+    /// Registered though they build no pending failure: a production method with no production caller yet, REQUIRED so the U5 rehearsal refuses
+    /// while it is unwired (CTO 12-05; S-START wires `Drift.read`). The pin: the register holds exactly these besides the stand-ins.
+    private static final Set<String> UNWIRED_REQUIRED = Set.of("Drift.read");
+    private static final Set<String> TAGS = Set.of("REQUIRED", "NEVER-SENT");
+    private static final Pattern CONTROLLER_CITE = Pattern.compile("\\w+\\.java:\\d+(-\\d+)?");
+    private static final Pattern LAMBDA_OF = Pattern.compile("lambda\\$(.+)\\$\\d+");
+    private static final Set<String> ANSWERS_YES = Set.of("org.pragmatica.lang.Result.success",
+                                                         "org.pragmatica.lang.Unit.unit",
+                                                         "org.pragmatica.lang.Option.none");
+
+    static List<String> byName(JavaClasses classes) {
+        return classes.stream()
+                      .filter(NoUnwiredSeamsArchTest::unfinishedName)
+                      .map(JavaClass::getName)
+                      .sorted()
+                      .toList();
+    }
+
+    private static boolean unfinishedName(JavaClass type) {
+        var name = type.getSimpleName();
+
+        return name.contains("Unwired") || name.startsWith("NoOp") || name.startsWith("Noop") || name.endsWith("NoOp");
+    }
+
+    static List<String> byShape(JavaClasses classes) {
+        return classes.stream()
+                      .filter(type -> !type.isInterface())
+                      .flatMap(type -> type.getMethods().stream())
+                      .filter(NoUnwiredSeamsArchTest::implementsSeam)
+                      .filter(NoUnwiredSeamsArchTest::answersYesOnly)
+                      .map(method -> method.getFullName())
+                      .sorted()
+                      .toList();
+    }
+
+    private static boolean implementsSeam(JavaMethod method) {
+        return method.getOwner()
+                     .getAllRawInterfaces()
+                     .stream()
+                     .filter(seam -> seam.getName().startsWith(AGENT))
+                     .anyMatch(seam -> seam.getMethods()
+                                           .stream()
+                                           .anyMatch(declared -> declared.getName().equals(method.getName())
+                                                                && declared.getRawParameterTypes().size() == method.getRawParameterTypes().size()));
+    }
+
+    private static boolean answersYesOnly(JavaMethod method) {
+        var calls = method.getCallsFromSelf();
+
+        return method.getFieldAccesses().isEmpty()
+               && !calls.isEmpty()
+               && calls.stream().allMatch(call -> ANSWERS_YES.contains(call.getTargetOwner().getName() + "." + call.getName()));
+    }
+
+    /// The stand-ins of `classes`, as `Class.method`: every method that builds a pending failure (a lambda counts for the method that
+    /// holds it), and a `Pending*` class that has no such method, by its name.
+    static List<String> standIns(JavaClasses classes) {
+        return classes.stream()
+                      .filter(type -> !type.isInterface())
+                      .flatMap(type -> standInsOf(type).stream())
+                      .sorted()
+                      .toList();
+    }
+
+    private static List<String> standInsOf(JavaClass type) {
+        var methods = type.getMethods()
+                          .stream()
+                          .filter(NoUnwiredSeamsArchTest::buildsPending)
+                          .map(method -> type.getSimpleName() + "." + holder(method))
+                          .distinct()
+                          .toList();
+
+        return methods.isEmpty() && pendingName(type)
+               ? List.of(type.getSimpleName())
+               : methods;
+    }
+
+    private static boolean pendingName(JavaClass type) {
+        return type.getEnclosingClass().isEmpty() && type.getSimpleName().startsWith("Pending");
+    }
+
+    private static boolean buildsPending(JavaMethod method) {
+        return method.getCallsFromSelf()
+                     .stream()
+                     .anyMatch(call -> call.getTargetOwner().getName().equals(AGENT + "entry.AgentError$Pending") && call.getName().equals("pending"));
+    }
+
+    /// The source-level method of a compiled one: the lambda `lambda$grant$0` belongs to `grant`.
+    private static String holder(JavaMethod method) {
+        var lambda = LAMBDA_OF.matcher(method.getName());
+
+        return lambda.matches() ? lambda.group(1) : method.getName();
+    }
+
+    /// One line of the register.
+    record Entry(String seam, String tag, List<String> components, String cite, String reason) {
+        static Entry parse(String line) {
+            var columns = line.split("\t", -1);
+
+            return new Entry(columns[0], columns[1], columns[2].equals("-") ? List.of() : List.of(columns[2].split(",")), columns[3], columns[4]);
+        }
+
+        boolean neverSent() {
+            return tag.equals("NEVER-SENT");
+        }
+    }
+
+    static List<Entry> register(String text) {
+        return text.lines().filter(line -> !line.isBlank() && !line.startsWith("#")).map(Entry::parse).toList();
+    }
+
+    private static List<Entry> productionRegister() throws IOException {
+        try (var in = NoUnwiredSeamsArchTest.class.getResourceAsStream(REGISTER)) {
+            return register(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    /// What is wrong with the tags of `entries`: a tag that is neither, an entry by ruling that is not REQUIRED, a NEVER-SENT entry without a
+    /// controller file:line or naming no answer component (or one the answer does not have), a REQUIRED one that names a citation.
+    static List<String> tagViolations(List<Entry> entries, Class<? extends Record> answer) {
+        var components = Stream.of(answer.getRecordComponents()).map(component -> component.getName()).toList();
+
+        return entries.stream().flatMap(entry -> violationsOf(entry, components).stream()).sorted().toList();
+    }
+
+    private static List<String> violationsOf(Entry entry, List<String> answerComponents) {
+        return Stream.of(!TAGS.contains(entry.tag()) ? entry.seam() + ": unknown tag " + entry.tag() : "",
+                         REQUIRED_BY_RULING.contains(entry.seam()) && entry.neverSent() ? entry.seam() + ": required by ruling, tagged NEVER-SENT" : "",
+                         entry.neverSent() && !CONTROLLER_CITE.matcher(entry.cite()).matches() ? entry.seam() + ": NEVER-SENT without a controller file:line" : "",
+                         entry.neverSent() && entry.components().isEmpty() ? entry.seam() + ": NEVER-SENT names no answer component" : "",
+                         !answerComponents.containsAll(entry.components()) ? entry.seam() + ": names a component the answer does not have" : "",
+                         !entry.neverSent() && !entry.cite().equals("-") ? entry.seam() + ": REQUIRED carries a controller citation" : "",
+                         entry.reason().isBlank() ? entry.seam() + ": no reason" : "")
+                     .filter(violation -> !violation.isEmpty())
+                     .toList();
+    }
+
+    @ArchTest
+    static void noClassOfTheAgent_isNamedForAnUnfinishedSeam(JavaClasses classes) {
+        assertThat(byName(classes)).isEmpty();
+    }
+
+    @ArchTest
+    static void noSeamImplementationOfTheAgent_onlyAnswersYes(JavaClasses classes) {
+        assertThat(byShape(classes)).isEmpty();
+    }
+
+    @ArchTest
+    static void theStandInsForAPendingSeam_areExactlyTheRegisteredSeamMethods(JavaClasses classes) throws IOException {
+        var registered = productionRegister().stream().map(Entry::seam).toList();
+
+        var expected = Stream.concat(standIns(classes).stream(), UNWIRED_REQUIRED.stream()).toList();
+
+        assertThat(registered).containsExactlyInAnyOrderElementsOf(expected);
+        assertThat(registered).as("one line per seam method").doesNotHaveDuplicates();
+    }
+
+    @ArchTest
+    static void theRegisterTags_followTheRuling(JavaClasses classes) throws IOException {
+        var entries = productionRegister();
+
+        assertThat(tagViolations(entries, AnswerBody.class)).isEmpty();
+        assertThat(entries.stream().filter(entry -> REQUIRED_BY_RULING.contains(entry.seam())).map(Entry::tag)).as("stop, accept, start, grant")
+                                                                                                          .hasSize(4)
+                                                                                                          .containsOnly("REQUIRED");
+    }
+
+    @ArchTest
+    static void theUnwiredSeamsOutsideTheStandIns_existAndAreRequired(JavaClasses classes) throws IOException {
+        var entries = productionRegister().stream().filter(entry -> UNWIRED_REQUIRED.contains(entry.seam())).toList();
+
+        assertThat(entries.stream().map(Entry::seam)).as("Drift.read is registered").containsExactlyInAnyOrderElementsOf(UNWIRED_REQUIRED);
+        assertThat(entries.stream().map(Entry::tag)).as("Drift.read is REQUIRED").containsOnly("REQUIRED");
+        assertThat(classes.get(AGENT + "drift.Drift").getMethods().stream().map(JavaMethod::getName)).as("the registered method exists").contains("read");
+    }
+
+    /// Instrument check: the tag rule is red on a wrong tag, so a green rule over the real register is a finding (C-V219-F3).
+    @ArchTest
+    static void theTagRule_flagsAWrongTag(JavaClasses classes) {
+        var wrong = register(String.join("\n",
+                                         "PendingUnitStop.stop\tNEVER-SENT\tacks\tPollTransaction.java:196\tstop",
+                                         "JobBookWriter.discardOlderThan\tNEVER-SENT\t-\tPollTransaction.java:191\tdiscard",
+                                         "HostExtras.unstated\tNEVER-SENT\tacks\t-\tthe extras",
+                                         "HostExtras.other\tNEVER-SENT\twindow\tPollTransaction.java:196\tthe extras",
+                                         "HostExtras.third\tMAYBE\tacks\t-\tthe extras",
+                                         "JobBookWriter.start\tREQUIRED\t-\tPollTransaction.java:7\t"));
+
+        assertThat(tagViolations(wrong, AnswerBody.class)).containsExactlyInAnyOrder("PendingUnitStop.stop: required by ruling, tagged NEVER-SENT",
+                                                                                     "JobBookWriter.discardOlderThan: NEVER-SENT names no answer component",
+                                                                                     "HostExtras.unstated: NEVER-SENT without a controller file:line",
+                                                                                     "HostExtras.other: names a component the answer does not have",
+                                                                                     "HostExtras.third: unknown tag MAYBE",
+                                                                                     "JobBookWriter.start: REQUIRED carries a controller citation",
+                                                                                     "JobBookWriter.start: no reason");
+    }
+
+    @ArchTest
+    static void theAnalysedSet_holdsTheEntryPointAndItsSeams(JavaClasses classes) {
+        assertThat(classes.contain("org.pragmatica.temper.v2.agent.adapter.AgentMain")).isTrue();
+        assertThat(classes.contain("org.pragmatica.temper.v2.agent.entry.JobBook")).isTrue();
+    }
+
+    /// Instrument check: the shape rule flags a seam that answers yes, so a green rule over the real classes is a finding.
+    @ArchTest
+    static void theShapeRule_flagsASeamThatOnlyAnswersYes(JavaClasses classes) {
+        var control = new ClassFileImporter().importClasses(NoOpSeamFixture.class, org.pragmatica.temper.v2.agent.entry.AnswerExtras.class);
+
+        assertThat(byShape(control)).containsExactly(NoOpSeamFixture.class.getName() + ".apply(" + "org.pragmatica.temper.v2.protocol.poll.AnswerBody)");
+    }
+
+    /// Instrument check: the stand-in rule counts seam METHODS: it flags a `Pending*` class, a seam method that only fails pending, and the
+    /// one pending method of a class whose other seam methods do real work (C-V219 F3), and passes the methods that delegate or answer.
+    @ArchTest
+    static void theStandInRule_flagsEachPendingSeamMethod_andOnlyThem(JavaClasses classes) {
+        var control = new ClassFileImporter().importClasses(PendingNamedFixture.class,
+                                                            PendingShapeFixture.class,
+                                                            MixedSeamFixture.class,
+                                                            NoOpSeamFixture.class);
+
+        assertThat(standIns(control)).containsExactlyInAnyOrder("PendingNamedFixture", "PendingShapeFixture.stop", "MixedSeamFixture.accept");
+    }
+}

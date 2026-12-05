@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
@@ -119,20 +120,6 @@ class WindowReaderTest {
                                                                    .equals("init.scope"))
                   .extracting("oomKill")
                   .containsExactly(3L);
-    }
-
-    @Test
-    void aCounterBelowItsBaselineIsACgroupRecreatedAndCountsFromZero(@TempDir Path root) {
-        var fixture = host(root);
-        var baseline = fixture.reader().baseline().unwrap();
-
-        fixture.root("user.slice", 2, 0).own(JOB, 0, 0);
-        var deltas = fixture.reader().close(baseline, List.of(JOB), FAILED).unwrap().deltas();
-
-        assertThat(deltas.rootChildren()).filteredOn(child -> child.name()
-                                                                   .equals("user.slice"))
-                  .extracting("oomKill")
-                  .containsExactly(2L);
     }
 
     @Test
@@ -336,11 +323,20 @@ class WindowReaderTest {
     void theDockerUnitsEventsAreAskedAtTheTablePathWithoutADoubledSlash(@TempDir Path root) {
         var fixture = host(root);
         var asked = new ArrayList<String>();
-        HostFiles recording = path -> {
-            asked.add(path);
+        HostFiles recording = new HostFiles() {
+            @Override
+            public Result<Option<String>> find(String path) {
+                asked.add(path);
 
-            return fixture.files()
-                          .find(path);
+                return fixture.files()
+                              .find(path);
+            }
+
+            @Override
+            public Result<Boolean> present(String path) {
+                return fixture.files()
+                              .present(path);
+            }
         };
 
         fixture.readerOver(recording).baseline().unwrap();
