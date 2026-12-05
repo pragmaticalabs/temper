@@ -651,7 +651,6 @@ def main(argv, env=None, stdin=None):
         refusal = put("stdout", text)
     if refusal is None:
         return 0
-    put("stdout", "".join("residue: %s\n" % line for line in refusal.residue))
     put("stderr", "temper-gate: refuse %d %s\n" % (refusal.code, refusal.reason))
     return refusal.code
 
