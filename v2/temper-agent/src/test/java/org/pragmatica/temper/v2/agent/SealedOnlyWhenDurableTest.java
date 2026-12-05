@@ -84,10 +84,15 @@ class SealedOnlyWhenDurableTest {
         };
     }
 
+    /// The ticket directories live in `dir/tickets`; the fake host's files sit beside them in `dir/host`, never among the tickets.
+    private static Path tickets(Path dir) {
+        return dir.resolve("tickets");
+    }
+
     private static SealFixture failingOnce(Path dir, List<String> log) throws Exception {
-        Files.createDirectories(dir.resolve("t00000000001"));
+        Files.createDirectories(tickets(dir).resolve("t00000000001"));
         return SealFixture.of(dir.resolve("host"), ENDED)
-                          .onDisk(dir, directoryForceFailsTimes(1, log))
+                          .onDisk(tickets(dir), directoryForceFailsTimes(1, log))
                           .stopWith(stopLogged(log));
     }
 
@@ -107,11 +112,11 @@ class SealedOnlyWhenDurableTest {
         var first = failingOnce(dir, log);
         assertThat(first.sealer().seal(first.job(false)).isFailure()).isTrue();
 
-        var restarted = SealFixture.of(dir.resolve("host-restarted"), ENDED).onDisk(dir);
+        var restarted = SealFixture.of(dir.resolve("host-restarted"), ENDED).onDisk(tickets(dir));
         var released = restarted.sealer().release(SealFixture.TICKET);
 
-        assertThat(SealedHashes.sealedHashes(new DiskTickets(dir)).unwrap()).isEmpty();
-        assertThat(BookStores.jsonStore(new DiskTickets(dir)).sealed(SealFixture.TICKET).unwrap()).isFalse();
+        assertThat(SealedHashes.sealedHashes(new DiskTickets(tickets(dir))).unwrap()).isEmpty();
+        assertThat(BookStores.jsonStore(new DiskTickets(tickets(dir))).sealed(SealFixture.TICKET).unwrap()).isFalse();
         assertThat(UnitFixture.causeOf(released)).isInstanceOf(UnitError.NotSealed.class);
         assertThat(restarted.events).doesNotContain("stop");
         assertThat(log).doesNotContain("stop");
@@ -119,15 +124,15 @@ class SealedOnlyWhenDurableTest {
 
     @Test
     void aRecordLinkedButNotSyncedIsNotListedBySealedHashes(@TempDir Path dir) throws Exception {
-        Files.createDirectories(dir.resolve("t00000000001"));
+        Files.createDirectories(tickets(dir).resolve("t00000000001"));
         var raw = "{\"linked\":true}".getBytes(StandardCharsets.UTF_8);
 
-        var written = DiskRecordWriter.diskRecordWriter(dir, directoryForceFailsTimes(1, new ArrayList<>()))
+        var written = DiskRecordWriter.diskRecordWriter(tickets(dir), directoryForceFailsTimes(1, new ArrayList<>()))
                                       .write(SealFixture.TICKET, RecordBytes.recordBytes(raw, "unused"));
 
         assertThat(written.isFailure()).isTrue();
-        assertThat(Files.readAllBytes(dir.resolve("t00000000001").resolve("record.json"))).isEqualTo(raw);
-        assertThat(SealedHashes.sealedHashes(new DiskTickets(dir)).unwrap()).isEmpty();
+        assertThat(Files.readAllBytes(tickets(dir).resolve("t00000000001").resolve("record.json"))).isEqualTo(raw);
+        assertThat(SealedHashes.sealedHashes(new DiskTickets(tickets(dir))).unwrap()).isEmpty();
     }
 
     @Test
@@ -139,13 +144,15 @@ class SealedOnlyWhenDurableTest {
         assertThat(log).doesNotContain("stop");
         var before = log.size();
 
-        var sealed = sealer.seal(fixture.job(false)).unwrap();
+        var retry = sealer.seal(fixture.job(false));
+        assertThat(retry.isSuccess()).as("the retry of the seal: %s", retry).isTrue();
+        var sealed = retry.unwrap();
 
-        var ticket = dir.resolve("t00000000001");
+        var ticket = tickets(dir).resolve("t00000000001");
         assertThat(sealed).isEqualTo(Sealed.sealed(SealFixture.TICKET, sha256(ticket.resolve("record.json"))));
         assertThat(log.subList(before, log.size())).containsExactly("force-file:record.json", "force-dir", "stop");
         assertThat(jsonFiles(ticket)).containsExactly("record.json");
-        assertThat(SealedHashes.sealedHashes(new DiskTickets(dir)).unwrap()).containsExactly(sealed);
+        assertThat(SealedHashes.sealedHashes(new DiskTickets(tickets(dir))).unwrap()).containsExactly(sealed);
         assertThat(UnitFixture.causeOf(sealer.seal(fixture.job(false)))).isInstanceOf(UnitError.AlreadySealed.class);
         assertThat(log.stream().filter("stop"::equals).count()).isEqualTo(1);
     }
@@ -153,9 +160,9 @@ class SealedOnlyWhenDurableTest {
     @Test
     void aRetryWhoseDirectorySyncFailsAgainIsNotSealedAndStopsNothing(@TempDir Path dir) throws Exception {
         var log = new ArrayList<String>();
-        Files.createDirectories(dir.resolve("t00000000001"));
+        Files.createDirectories(tickets(dir).resolve("t00000000001"));
         var fixture = SealFixture.of(dir.resolve("host"), ENDED)
-                                 .onDisk(dir, directoryForceFailsTimes(2, log))
+                                 .onDisk(tickets(dir), directoryForceFailsTimes(2, log))
                                  .stopWith(stopLogged(log));
         var sealer = fixture.sealer();
         sealer.seal(fixture.job(false));
@@ -164,6 +171,6 @@ class SealedOnlyWhenDurableTest {
 
         assertThat(retry.isFailure()).isTrue();
         assertThat(log).doesNotContain("stop");
-        assertThat(SealedHashes.sealedHashes(new DiskTickets(dir)).unwrap()).isEmpty();
+        assertThat(SealedHashes.sealedHashes(new DiskTickets(tickets(dir))).unwrap()).isEmpty();
     }
 }

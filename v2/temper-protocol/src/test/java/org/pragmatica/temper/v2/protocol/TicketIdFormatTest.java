@@ -1,6 +1,8 @@
 package org.pragmatica.temper.v2.protocol;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
@@ -25,5 +27,17 @@ class TicketIdFormatTest {
         for (var raw : List.of("abcdefghijkl", "0123456789ab", "t00000000001")) {
             assertThat(TicketId.ticketId(raw).unwrap().value()).isEqualTo(raw);
         }
+    }
+
+    /// C-V211-MINT: a new ticket id always parses back to itself through `ticketId` (so no draw is outside the format), and the
+    /// draws differ (a constant id would parse too, and could not be a key).
+    @Test
+    void aFreshId_alwaysParsesViaTicketId_andTheDrawsDiffer() {
+        var draws = Stream.generate(TicketId::fresh).limit(20_000).toList();
+
+        for (var fresh : draws) {
+            assertThat(TicketId.ticketId(fresh.value()).unwrap()).isEqualTo(fresh);
+        }
+        assertThat(new HashSet<>(draws)).hasSize(draws.size());
     }
 }

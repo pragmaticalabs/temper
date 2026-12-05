@@ -13,8 +13,8 @@ import static org.pragmatica.lang.Result.success;
 /// A host text file read against its `Grammar`: the figure of every key the grammar names, each with the unit its column carried,
 /// and the figures of every variadic key. A key the grammar does not name is not in the table: its value was never read, and no
 /// accessor asks for it (C-S2-PARSE-2). A figure is asked for in its own unit: a count is not read as bytes, nor bytes as a count.
-/// A file of one line of text holds that text under its `what` (`text`), a record holds the words and comma lists of its named fields
-/// (`word`, `names`) beside its figures (C-S2-PARSE-4, C-S2-PARSE-5).
+/// A file of one line of text holds that text under its `what` (`text`), a record holds the words of its named fields
+/// (`word`) beside its figures, and a line of words holds them as its names (`list`) (C-S2-PARSE-4, C-S2-PARSE-5).
 public record HostTable(String what,
                         Map<String, Figure> figures,
                         Map<String, List<Figure>> lists,
@@ -105,9 +105,14 @@ public record HostTable(String what,
         return HostText.field(what, words, key);
     }
 
-    /// The words of a named comma list of a record: none for an empty list.
+    /// The names held under `key`: the words of a line of words are held under its `what`.
     public Result<List<String>> names(String key) {
         return HostText.field(what, names, key);
+    }
+
+    /// The words of a file of one line of words: its names, under its `what`.
+    public Result<List<String>> list() {
+        return names(what);
     }
 
     /// The one figure of a one-number file.

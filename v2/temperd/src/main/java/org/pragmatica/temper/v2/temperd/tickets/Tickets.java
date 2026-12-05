@@ -2,7 +2,6 @@ package org.pragmatica.temper.v2.temperd.tickets;
 
 import java.time.Duration;
 import java.util.List;
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.pragmatica.aether.resource.db.Sql;
@@ -103,20 +102,19 @@ public interface Tickets {
         /// from `--mem`, VR8's key (none for `--fresh`, `--repeat`, `mutate`, `exec`).
         Result<Submission> submission(int priority, ReadClock clock) {
             return Result.all(Spec.parse(spec, UNKNOWN_MEM_TOTAL),
-                              TicketId.ticketId(UUID.randomUUID().toString()),
                               Parsing.optionally(pin, this::pinName),
                               UtcInstant.utcInstant(clock.now().value().plus(QUEUE_DEADLINE)))
-                         .map((parsed, id, pinned, deadline) -> Submission.submission(id,
-                                                                                      parsed,
-                                                                                      priority,
-                                                                                      clock.now(),
-                                                                                      deadline,
-                                                                                      parsed.memGiB()
-                                                                                            .map(SubmitCommand::bytes)
-                                                                                            .or(DEFAULT_BUDGET),
-                                                                                      pinned,
-                                                                                      source,
-                                                                                      parsed.dedupKey(agentVersion)));
+                         .map((parsed, pinned, deadline) -> Submission.submission(TicketId.fresh(),
+                                                                                  parsed,
+                                                                                  priority,
+                                                                                  clock.now(),
+                                                                                  deadline,
+                                                                                  parsed.memGiB()
+                                                                                        .map(SubmitCommand::bytes)
+                                                                                        .or(DEFAULT_BUDGET),
+                                                                                  pinned,
+                                                                                  source,
+                                                                                  parsed.dedupKey(agentVersion)));
         }
 
         private Result<HostName> pinName(String raw) {

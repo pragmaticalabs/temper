@@ -171,6 +171,11 @@ abstract class TunnelTestBase {
             + " now() - interval '" + secondsSincePoll + " seconds', '{\"h\":1000,\"free\":1000,\"local_alarms\":[],\"revoked_held\":[]}'::jsonb)");
     }
 
+    /// The JDBC URL the launched `temperd` and the test connections use: what `LockWaits` watches.
+    String jdbcUrl() {
+        return jdbcUrl;
+    }
+
     /// A second connection holding every `hosts` row `FOR UPDATE` until it commits: a transaction that needs one waits.
     Connection holdHosts() throws SQLException {
         var connection = DriverManager.getConnection(jdbcUrl);

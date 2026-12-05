@@ -45,7 +45,7 @@ class DiskRecordWriterTest {
 
         assertThat(Files.readAllBytes(ticket.resolve("record.json"))).isEqualTo(FIRST);
         try (var files = Files.list(ticket)) {
-            assertThat(files.map(path -> path.getFileName().toString()).toList()).containsExactly("record.durable", "record.json");
+            assertThat(files.map(path -> path.getFileName().toString()).sorted().toList()).containsExactly("record.durable", "record.json");
         }
     }
 

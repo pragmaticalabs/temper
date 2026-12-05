@@ -12,7 +12,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 /// silent for more than `T`, a draining or retired host, and one with no live epoch are offered nothing and reserved
 /// nothing. The Terra IT `StaleHostGetsNoOfferTest` is a later lane's.
 class StaleHostGetsNoOfferCoreTest {
-    private final List<Ticket> queue = List.of(waiting("t1", 0, 2));
+    private final List<Ticket> queue = List.of(waiting("t00000000001", 0, 2));
 
     private Admission offersTo(Host polling, long nowAfterT0) {
         return Admission.offers(queue, Fleet.fleet(List.of(polling)), polling.name(), clock(0, nowAfterT0));
@@ -44,7 +44,7 @@ class StaleHostGetsNoOfferCoreTest {
     void aStaleHost_isNeverReserved_forAHeadThatFitsOnlyThere() {
         var staleBig = active("big", 20, 1, 0, 20, 20);
         var polling = active("small", 4, 1, 100, 4, 1);
-        var admission = Admission.offers(List.of(waiting("head", 0, 10)), Fleet.fleet(List.of(staleBig, polling)), polling.name(), clock(0, 120));
+        var admission = Admission.offers(List.of(waiting("head00000000", 0, 10)), Fleet.fleet(List.of(staleBig, polling)), polling.name(), clock(0, 120));
 
         assertThat(admission.reservation()).isEqualTo(Option.none());
         assertThat(admission.offers()).isEmpty();
@@ -54,8 +54,8 @@ class StaleHostGetsNoOfferCoreTest {
     void aLiveBigHost_isReserved_whenTheHeadFitsNowhereYet() {
         var liveBig = active("big", 20, 1, 100, 20, 5);
         var polling = active("small", 4, 1, 100, 4, 1);
-        var admission = Admission.offers(List.of(waiting("head", 0, 10)), Fleet.fleet(List.of(liveBig, polling)), polling.name(), clock(0, 120));
+        var admission = Admission.offers(List.of(waiting("head00000000", 0, 10)), Fleet.fleet(List.of(liveBig, polling)), polling.name(), clock(0, 120));
 
-        assertThat(admission.reservation()).isEqualTo(Option.some(Admission.Reservation.reservation(id("head"), host("big"))));
+        assertThat(admission.reservation()).isEqualTo(Option.some(Admission.Reservation.reservation(id("head00000000"), host("big"))));
     }
 }

@@ -20,7 +20,7 @@ class IsolatedOfferRefusedTest {
     void anIsolatedOfferIsRefusedOnAHostWithRoomAndNoHostFilesAreRead(@TempDir Path root) {
         // the root holds no files: a decision that read the host would fail, not refuse
         var admission = Admission.admission(FakeHost.under(root).files(), BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT, BookFixture.A).unwrap();
-        var offer = BookFixture.isolated("t1", GIB, false);
+        var offer = BookFixture.isolated("t00000000001", GIB, false);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.refused(offer, Refusal.NET_ISOLATED_UNSUPPORTED));
     }
@@ -28,7 +28,7 @@ class IsolatedOfferRefusedTest {
     @Test
     void theSameOfferWithNetHostIsAcceptedOnTheSameHost(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
-        var offer = BookFixture.offer("t1", GIB);
+        var offer = BookFixture.offer("t00000000001", GIB);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.accepted(offer, GIB));
     }
@@ -36,7 +36,7 @@ class IsolatedOfferRefusedTest {
     @Test
     void anExclusiveIsolatedOfferIsRefusedToo(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
-        var offer = BookFixture.isolated("t1", GIB, true);
+        var offer = BookFixture.isolated("t00000000001", GIB, true);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.refused(offer, Refusal.NET_ISOLATED_UNSUPPORTED));
     }
@@ -44,7 +44,7 @@ class IsolatedOfferRefusedTest {
     @Test
     void theRefusalIsListedUnderRefusedWithTheAdoptedSpelling(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
-        var offer = BookFixture.isolated("t1", GIB, false);
+        var offer = BookFixture.isolated("t00000000001", GIB, false);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isInstanceOfSatisfying(Decision.Refused.class,
                                                                                            refused -> assertThat(refused.listed().reason()).isEqualTo("net-isolated-unsupported")

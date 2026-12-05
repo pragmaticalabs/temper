@@ -7,6 +7,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,6 +76,25 @@ final class WindowFixture {
         host.file(HostPath.cgroupRoot() + "/" + name + "/cgroup.procs", "");
 
         return this;
+    }
+
+    /// A root child that is gone at the end: its whole cgroup directory removed, as a unit that stopped and was cleaned up.
+    WindowFixture goneRoot(String name) {
+        try (var walk = Files.walk(onDisk(HostPath.cgroupRoot() + "/" + name))) {
+            walk.sorted(Comparator.reverseOrder()).forEach(WindowFixture::delete);
+
+            return this;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void delete(Path path) {
+        try {
+            Files.delete(path);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     WindowFixture queueLocal(long oom) {

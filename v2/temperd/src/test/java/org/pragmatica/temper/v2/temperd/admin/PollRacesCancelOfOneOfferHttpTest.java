@@ -38,7 +38,7 @@ class PollRacesCancelOfOneOfferHttpTest extends AdminTestBase {
     private void raceRounds(String prefix, Function<String, String> cancelPath, String key) throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         for (var round = 0; round < ROUNDS; round++) {
-            raceRound(prefix + round, cancelPath, key);
+            raceRound(prefix + String.format("%02d", round), cancelPath, key);
         }
     }
 
@@ -69,9 +69,9 @@ class PollRacesCancelOfOneOfferHttpTest extends AdminTestBase {
         var ids = new ArrayList<String>();
 
         for (var index = 0; index < OFFERS; index++) {
-            ids.add(round + "-" + index);
-            insertTicket(round + "-" + index, "OFFERED", offered(HOST_A, 1, 1), 1);
-            sql("UPDATE tickets SET lane = 'lane-z' WHERE id = '" + round + "-" + index + "'");
+            ids.add(ticketOf(round, index));
+            insertTicket(ticketOf(round, index), "OFFERED", offered(HOST_A, 1, 1), 1);
+            sql("UPDATE tickets SET lane = 'lane-z' WHERE id = '" + ticketOf(round, index) + "'");
         }
 
         return ids;
@@ -81,5 +81,10 @@ class PollRacesCancelOfOneOfferHttpTest extends AdminTestBase {
         return query("SELECT state || '/' || coalesce(state_detail->>'verdict', state_detail->>'cancel_requested', '')"
                     + " FROM tickets WHERE id = '" + id
                     + "'");
+    }
+
+    /// A ticket id is exactly 12 of 0-9a-z: the round label (fixed width), the index, zero padding.
+    private static String ticketOf(String round, int index) {
+        return (round + index + "000000000000").substring(0, 12);
     }
 }

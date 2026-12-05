@@ -21,8 +21,8 @@ class HostTableEntryPointsTest {
     @Test
     void aPerProcessFileIsReadAtItsPidAndAgainstItsGrammar(@TempDir Path dir) {
         var files = FakeHost.under(dir)
-                            .file(HostPath.PROC_STATUS.of(4242), "Uid:\t1\t1\t1\t1\nGroups:\t7 8\n")
-                            .file(HostPath.PROC_STATUS.of(77), "Uid:\t2\t2\t2\t2\nGroups:\n")
+                            .file(HostPath.PROC_STATUS.of(4242), "Uid:\t1\t1\t1\t1\nGid:\t1\t1\t1\t1\nGroups:\t7 8\n")
+                            .file(HostPath.PROC_STATUS.of(77), "Uid:\t2\t2\t2\t2\nGid:\t2\t2\t2\t2\nGroups:\n")
                             .files();
 
         assertThat(HostText.read(files, HostPath.PROC_STATUS, 4242).flatMap(table -> table.tokens("Groups")).unwrap()).containsExactly(7L, 8L);

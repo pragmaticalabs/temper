@@ -15,7 +15,7 @@ class AlarmsListTest extends FleetTestBase {
     @Test
     void aQuietFleet_hasNoAlarms() throws Exception {
         insertHost(HOST_A, 5, 1000);
-        insertTicket("t1", 10, 10, Waiting.waiting());
+        insertTicket("t00000000001", 10, 10, Waiting.waiting());
 
         assertThat(alarmIds()).isEmpty();
     }
@@ -24,26 +24,26 @@ class AlarmsListTest extends FleetTestBase {
     void everyAlarmOfTheList_isOpenWhileItsRowHoldsTheCondition() throws Exception {
         controllerStartedAgo(3600);
         insertHost(HOST_A, 300, 1000);
-        insertHost(HOST_B, "ACTIVE", 5, 1000, List.of("reserve-low"), List.of("held-1"), null);
-        insertTicket("refused", 10, 10, Waiting.waitingAfterRefusal("no-room"));
-        insertTicket("huge", 5000, 20, Waiting.waiting());
+        insertHost(HOST_B, "ACTIVE", 5, 1000, List.of("reserve-low"), List.of("held00000001"), null);
+        insertTicket("refused00000", 10, 10, Waiting.waitingAfterRefusal("no-room"));
+        insertTicket("huge00000000", 5000, 20, Waiting.waiting());
 
         assertThat(alarmIds()).containsExactlyInAnyOrder("host-stale(host-a)",
                                                          "reserve-low(host-b)",
-                                                         "revoked-held(held-1)",
-                                                         "offer-refused(refused)",
-                                                         "budget-exceeds-fleet(huge)");
+                                                         "revoked-held(held00000001)",
+                                                         "offer-refused(refused00000)",
+                                                         "budget-exceeds-fleet(huge00000000)");
     }
 
     @Test
     void anAlarm_closesWhenItsConditionEnds() throws Exception {
         controllerStartedAgo(3600);
         insertHost(HOST_A, 300, 1000);
-        insertTicket("huge", 5000, 20, Waiting.waiting());
-        assertThat(alarmIds()).containsExactlyInAnyOrder("host-stale(host-a)", "budget-exceeds-fleet(huge)");
+        insertTicket("huge00000000", 5000, 20, Waiting.waiting());
+        assertThat(alarmIds()).containsExactlyInAnyOrder("host-stale(host-a)", "budget-exceeds-fleet(huge00000000)");
 
         sql("UPDATE hosts SET last_poll = now() WHERE name = 'host-a'");
-        sql("UPDATE tickets SET budget = 10 WHERE id = 'huge'");
+        sql("UPDATE tickets SET budget = 10 WHERE id = 'huge00000000'");
 
         assertThat(alarmIds()).isEmpty();
     }

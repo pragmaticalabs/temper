@@ -13,7 +13,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 class MissingRowStatesNothingCoreTest {
     @Test
     void aHeldIdWithNoRow_isInNeitherList() {
-        var statement = Statement.stated(host("h1"), 1, List.of(), List.of(id("ghost")), List.of(), List.of());
+        var statement = Statement.stated(host("h1"), 1, List.of(), List.of(id("ghost0000000")), List.of(), List.of());
 
         assertThat(statement.running()).isEmpty();
         assertThat(statement.revoked()).isEmpty();
@@ -23,7 +23,7 @@ class MissingRowStatesNothingCoreTest {
 
     @Test
     void anAcceptedIdWithNoRow_isInNeitherList() {
-        var statement = Statement.stated(host("h1"), 1, List.of(id("ghost")), List.of(), List.of(), List.of());
+        var statement = Statement.stated(host("h1"), 1, List.of(id("ghost0000000")), List.of(), List.of(), List.of());
 
         assertThat(statement.running()).isEmpty();
         assertThat(statement.revoked()).isEmpty();
@@ -31,16 +31,16 @@ class MissingRowStatesNothingCoreTest {
 
     @Test
     void aMissingRowBesideKnownRows_statesOnlyTheKnownOnes() {
-        var mine = running("mine", "h1", 1);
-        var gone = waiting("gone", 0, 1);
+        var mine = running("mine00000000", "h1", 1);
+        var gone = waiting("gone00000000", 0, 1);
         var statement = Statement.stated(host("h1"),
                                          1,
                                          List.of(),
-                                         List.of(id("mine"), id("ghost"), id("gone")),
+                                         List.of(id("mine00000000"), id("ghost0000000"), id("gone00000000")),
                                          List.of(mine, gone),
                                          List.of(mine));
 
-        assertThat(statement.running()).containsExactly(id("mine"));
-        assertThat(statement.revoked()).containsExactly(id("gone"));
+        assertThat(statement.running()).containsExactly(id("mine00000000"));
+        assertThat(statement.revoked()).containsExactly(id("gone00000000"));
     }
 }
