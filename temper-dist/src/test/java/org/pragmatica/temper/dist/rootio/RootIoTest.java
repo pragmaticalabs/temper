@@ -2075,4 +2075,14 @@ class RootIoTest {
         assertThat(fx.root.resolve("opt/ops/b")).as("a/z sorts before b: the failure comes first, b is never written").doesNotExist();
         assertThat(inDest.resolve("keep")).exists();
     }
+
+    @Test
+    void hostRead_aToolThatReadsStdin_getsEndOfFile_neverTheCallersInput() throws Exception {
+        var reader = tool("reader", "cat");
+
+        var out = fx.call().stdin("the caller's secret\n").run("host-read", "--", reader.toString());
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(out.out()).as("the tool's stdin is /dev/null, not root-io's").isEmpty();
+    }
 }
