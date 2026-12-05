@@ -492,6 +492,15 @@ class GateActTest {
     }
 
     @Test
+    void anAbsentSystemctl_is83_andSaysAbsent_neverACrash() throws Exception {
+        Files.delete(dir.resolve("systemctl"));
+        var result = asTemper("t-frag", "/usr/bin/systemctl", "restart", "temperd.service");
+
+        refused(result, 83);
+        assertThat(result.err()).contains("systemctl absent").doesNotContain("Traceback");
+    }
+
+    @Test
     void aTargetNoReaderCanEvaluate_is85() throws Exception {
         refused(asTemper("t-prose", "/usr/bin/systemctl", "stop", "kiln.service"), 85);
     }
