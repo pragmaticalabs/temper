@@ -52,7 +52,7 @@ class RowsPinTest {
     @Test
     void placeholders_areKept_notSubstituted() {
         assertThat(GateData.read("host-gates.rows")).contains("<T>", "<A>", "<D>");
-        assertThat(GateData.read("entry-points.rows")).contains("<T>", "<A>", "<D>");
+        assertThat(GateData.read("entry-points.rows")).contains("<T>");
     }
 
     // ---- the derivation ----

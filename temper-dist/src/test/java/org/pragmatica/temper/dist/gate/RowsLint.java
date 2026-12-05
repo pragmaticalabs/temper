@@ -21,6 +21,7 @@ final class RowsLint {
     static final Set<String> SYS = Set.of("act", "read", "-");
     static final Set<String> HOLE_TYPES = Set.of("cid", "pid", "start", "ts", "bytes", "sha256");
     static final Set<String> PLACEHOLDERS = Set.of("<T>", "<A>", "<D>");
+    static final Set<String> ENTRY_PLACEHOLDERS = Set.of("<T>");
     // C-S1: a row's stages, uses and (stage, host) pairs came from the step table, dropped with host-steps.rows; the rows file may not carry them.
     static final Set<String> DERIVED = Set.of("stages", "uses", "at");
 
@@ -177,7 +178,7 @@ final class RowsLint {
             row(row, seen, exempt, errs);
         }
 
-        errs.addAll(placeholders(text));
+        errs.addAll(placeholders(text, PLACEHOLDERS));
         errs.addAll(droppedIds(text));
         if (seen.isEmpty()) {
             errs.add("no rows");
@@ -413,8 +414,9 @@ final class RowsLint {
     }
 
     /// The substituted set is exactly `<T>`, `<A>`, `<D>` (the installer, G5, fills them): an upper-case angle token outside the
-    /// set is a fourth placeholder nobody substitutes, and a set member that no line mentions is a placeholder the file lost.
-    static List<String> placeholders(String text) {
+    /// set is a fourth placeholder nobody substitutes, and a required member that no line mentions is a placeholder the file lost
+    /// (host-gates.rows requires all three; entry-points.rows requires `<T>` only, its `<A>` and `<D>` lived in the dropped first-act lines).
+    static List<String> placeholders(String text, Set<String> required) {
         var errs = new ArrayList<String>();
         var found = new LinkedHashSet<String>();
 
@@ -429,8 +431,8 @@ final class RowsLint {
             }
         }
 
-        if (!found.containsAll(PLACEHOLDERS)) {
-            errs.add("placeholders found " + found + ", want all of " + PLACEHOLDERS);
+        if (!found.containsAll(required)) {
+            errs.add("placeholders found " + found + ", want all of " + required);
         }
 
         return errs;
@@ -480,7 +482,7 @@ final class RowsLint {
             entry(entry.keys(), seen, errs);
         }
 
-        errs.addAll(placeholders(text));
+        errs.addAll(placeholders(text, ENTRY_PLACEHOLDERS));
         errs.addAll(droppedIds(text));
 
         return errs;

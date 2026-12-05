@@ -31,8 +31,8 @@ class RowsLintTest {
 
     @Test
     void thePlaceholderSet_isTheThree_inBothFiles() {
-        assertThat(RowsLint.placeholders(ROWS)).isEmpty();
-        assertThat(RowsLint.placeholders(ENTRY)).isEmpty();
+        assertThat(RowsLint.placeholders(ROWS, RowsLint.PLACEHOLDERS)).isEmpty();
+        assertThat(RowsLint.placeholders(ENTRY, RowsLint.ENTRY_PLACEHOLDERS)).isEmpty();
     }
 
     // ---- mutations: one field corrupted ----
@@ -189,12 +189,17 @@ class RowsLintTest {
 
     @Test
     void aFourthPlaceholderInProse_isRed() {
-        assertThat(RowsLint.placeholders(mutate(ROWS, "reach: the test unit", "reach: the test unit <Z>"))).anyMatch(e -> e.contains("placeholder <Z>"));
+        assertThat(RowsLint.placeholders(mutate(ROWS, "reach: the test unit", "reach: the test unit <Z>"), RowsLint.PLACEHOLDERS)).anyMatch(e -> e.contains("placeholder <Z>"));
     }
 
     @Test
     void aLostPlaceholder_isRed() {
-        assertThat(RowsLint.placeholders(ROWS.replace("<A>", "A").replace("<D>", "D").replace("<T>", "T"))).anyMatch(e -> e.contains("want all of"));
+        assertThat(RowsLint.placeholders(ROWS.replace("<A>", "A").replace("<D>", "D").replace("<T>", "T"), RowsLint.PLACEHOLDERS)).anyMatch(e -> e.contains("want all of"));
+    }
+
+    @Test
+    void entryPointsLosingItsTemperPlaceholder_isRed() {
+        assertThat(RowsLint.entryPoints(ENTRY.replace("<T>", "T"))).anyMatch(e -> e.contains("want all of"));
     }
 
     @Test
