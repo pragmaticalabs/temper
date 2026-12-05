@@ -8,9 +8,9 @@ public sealed interface AcceptsError extends Cause {
     int exitCode();
 
     /// Not reached, timed out or a 5xx: the controller may heal, so the gate says "unreachable", never GO (21).
-    record Unreachable(String message) implements AcceptsError {
-        public static Unreachable unreachable(String message) {
-            return new Unreachable(message);
+    record Unreachable(String detail, String message) implements AcceptsError {
+        public static Unreachable unreachable(String detail) {
+            return new Unreachable(detail, detail);
         }
 
         @Override
@@ -20,9 +20,9 @@ public sealed interface AcceptsError extends Cause {
     }
 
     /// 401 or 403: the key is wrong or lacks the role (31).
-    record Auth(String message) implements AcceptsError {
-        public static Auth auth(String message) {
-            return new Auth(message);
+    record Auth(String detail, String message) implements AcceptsError {
+        public static Auth auth(String detail) {
+            return new Auth(detail, detail);
         }
 
         @Override
@@ -32,9 +32,9 @@ public sealed interface AcceptsError extends Cause {
     }
 
     /// An answer this CLI cannot read, or a status it never expects (32).
-    record Protocol(String message) implements AcceptsError {
-        public static Protocol protocol(String message) {
-            return new Protocol(message);
+    record Protocol(String detail, String message) implements AcceptsError {
+        public static Protocol protocol(String detail) {
+            return new Protocol(detail, detail);
         }
 
         @Override
