@@ -248,8 +248,6 @@ def put(name, text):
     or a write that failed), after the failed stream is closed so the interpreter's exit flush cannot replace the gate's code with 120."""
     stream = getattr(sys, name)
     failure = outcome(lambda: write_flushed(stream, name, text), "writing " + name)[1]
-    if failure is not None:
-        outcome(lambda: getattr(sys, name).close(), "closing " + name)
     return failure
 
 
