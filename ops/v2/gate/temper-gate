@@ -364,8 +364,6 @@ def parse_rows(text):
     for row_id, row in rows.items():
         if row["kind"] is None:
             raise Refusal(83, "host-gates.rows row %s has no kind" % row_id)
-        for act in row["acts"]:
-            parse_template(row_id, act)  # the act's shape and holes, here, so check, parse and act refuse the same file
     if not rows:
         raise Refusal(83, "host-gates.rows holds no row")
     return rows
