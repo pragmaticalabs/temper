@@ -17,6 +17,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
@@ -27,7 +28,8 @@ import static org.pragmatica.lang.Unit.unit;
 
 
 /// Seal, then release (D801-802): one read of the unit, the exit by `ExitTable`, the end read of the window (IK), the record built
-/// from those and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then rename, once), and only then the unit
+/// from those and the run's findings (`FindingsSource`: counts, manifest result, summary; a source that has none fails the seal, so no
+/// record carries a made-up zero) and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then rename, once), and only then the unit
 /// stopped through the `UnitStop` seam, whose identity check is WP3's. A ticket that already has its record is never sealed again
 /// and nothing is read, written or stopped for it (IB4); a stop is never issued for a ticket without a record (`release`). A unit
 /// that is not loaded seals `lost(unit-vanished)`; MARKED GUESS: its window is `none` with quiet deltas, because its own cgroups
@@ -37,19 +39,22 @@ public record Sealer(CommandRunner runner,
                      TicketStore tickets,
                      RecordCodec codec,
                      RecordWriter writer,
-                     UnitStop stop) {
+                     UnitStop stop,
+                     FindingsSource findings) {
     public Sealer(CommandRunner runner,
                   WindowReader windows,
                   TicketStore tickets,
                   RecordCodec codec,
                   RecordWriter writer,
-                  UnitStop stop) {
+                  UnitStop stop,
+                  FindingsSource findings) {
         this.runner = runner;
         this.windows = windows;
         this.tickets = tickets;
         this.codec = codec;
         this.writer = writer;
         this.stop = stop;
+        this.findings = findings;
         Components.nonNull(this);
     }
 
@@ -58,8 +63,9 @@ public record Sealer(CommandRunner runner,
                                 TicketStore tickets,
                                 RecordCodec codec,
                                 RecordWriter writer,
-                                UnitStop stop) {
-        return new Sealer(runner, windows, tickets, codec, writer, stop);
+                                UnitStop stop,
+                                FindingsSource findings) {
+        return new Sealer(runner, windows, tickets, codec, writer, stop, findings);
     }
 
     /// Seals the ticket's ended unit and releases it. The result names the ticket and the hash of the bytes written.
@@ -69,7 +75,7 @@ public record Sealer(CommandRunner runner,
         return refuseSealed(id).flatMap(free -> UnitStatus.read(runner,
                                                                 UnitArgv.unitName(id.value())))
                            .flatMap(status -> factsOf(job, status))
-                           .flatMap(job.builder()::record)
+                           .flatMap(facts -> assembled(job, facts))
                            .flatMap(codec::encode)
                            .flatMap(bytes -> written(id, bytes));
     }
@@ -80,6 +86,11 @@ public record Sealer(CommandRunner runner,
                       .flatMap(sealed -> sealed
                                          ? stop.stop(id)
                                          : UnitError.NotSealed.notSealed(id.value()).result());
+    }
+
+    private Result<TicketRecord> assembled(SealJob job, SealFacts facts) {
+        return findings.findings(job.builder().id())
+                       .flatMap(found -> job.builder().record(facts, found));
     }
 
     private Result<Unit> refuseSealed(TicketId id) {

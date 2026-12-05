@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -22,9 +23,15 @@ import org.pragmatica.temper.v2.agent.book.RecordWriter;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.RecordBuilder;
+import org.pragmatica.temper.v2.agent.unit.FindingsSource;
+import org.pragmatica.temper.v2.agent.unit.RecordFindings;
 import org.pragmatica.temper.v2.agent.unit.SealJob;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
 import org.pragmatica.temper.v2.agent.window.WindowReader;
+import org.pragmatica.temper.v2.protocol.record.Counts;
+import org.pragmatica.temper.v2.protocol.record.Counts.PluginCount;
+import org.pragmatica.temper.v2.protocol.record.ManifestResult;
+import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
@@ -36,6 +43,10 @@ import static org.pragmatica.lang.Unit.unit;
 final class SealFixture {
     static final TicketId TICKET = TicketId.fromWire("t1");
     static final String JOB = "temper.slice/temper-job-t1.service";
+    /// Distinct, non-zero figures: a record that carries a default zero instead of these is visible.
+    static final RecordFindings FINDINGS = RecordFindings.recordFindings(Counts.counts(PluginCount.pluginCount(40, 2), PluginCount.pluginCount(12, 1)),
+                                                                         ManifestResult.manifestResult(Set.of("ATest", "BTest"), Set.of("ATest", "CTest")),
+                                                                         Summary.summary(List.of("ATest#first", "BTest#second"), "boom\nat Foo.bar\n"));
     static final UtcInstant SUBMITTED = UtcInstant.fromWire("2026-12-04T20:40:00Z");
 
     final List<String> events = new ArrayList<>();
@@ -45,6 +56,7 @@ final class SealFixture {
     private final Path root;
     private String show;
     private RecordCodec codec = RecordEncoding.jsonCodec();
+    private FindingsSource findings = id -> Result.success(FINDINGS);
     private TicketFiles files = tickets;
     private RecordWriter writer = this::write;
     private Option<Result<Unit>> writeFails = Option.none();
@@ -67,6 +79,11 @@ final class SealFixture {
                                             .docker(3, "Thu 2026-12-03 09:00:00 UTC", WindowFixture.DOCKER_GROUP, 5)
                                             .own(JOB, 0, 0),
                                show);
+    }
+
+    SealFixture findings(FindingsSource value) {
+        findings = value;
+        return this;
     }
 
     SealFixture codec(RecordCodec value) {
@@ -120,7 +137,7 @@ final class SealFixture {
     }
 
     Sealer sealer() {
-        return Sealer.sealer(this::run, windows(), BookStores.jsonStore(files), codec, writer, this::stop);
+        return Sealer.sealer(this::run, windows(), BookStores.jsonStore(files), codec, writer, this::stop, findings);
     }
 
     private Result<CommandOutput> run(List<String> argv) {
