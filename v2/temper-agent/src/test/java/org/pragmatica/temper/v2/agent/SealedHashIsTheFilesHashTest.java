@@ -106,6 +106,23 @@ class SealedHashIsTheFilesHashTest {
         assertThat(listed).containsExactly(Sealed.sealed(SealFixture.TICKET, sealed.hash()));
     }
 
+    /// A file whose bytes are not valid UTF-8, or that opens with a BOM, hashes as the file: a text read back and re-encoded would
+    /// turn the malformed byte into U+FFFD and could drop the BOM.
+    @Test
+    void theHashIsOfTheFilesBytesWhateverTheyAre(@TempDir Path dir) throws Exception {
+        var malformed = new byte[]{'{', '"', 'a', '"', ':', '"', (byte) 0xFF, (byte) 0xC3, '"', '}'};
+        var bom = new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, '{', '}', '\r', '\n'};
+        Files.createDirectories(dir.resolve("t1"));
+        Files.createDirectories(dir.resolve("t2"));
+        Files.write(dir.resolve("t1").resolve("record.json"), malformed);
+        Files.write(dir.resolve("t2").resolve("record.json"), bom);
+
+        var listed = SealedHashes.sealedHashes(new DiskTickets(dir)).unwrap();
+
+        assertThat(listed).containsExactlyInAnyOrder(Sealed.sealed(FakeTickets.id("t1"), sha256(malformed)),
+                                                     Sealed.sealed(FakeTickets.id("t2"), sha256(bom)));
+    }
+
     @Test
     void aRecordThatCannotBeReadIsAFailureNotAMissingEntry() {
         var tickets = FakeTickets.empty().sealed("t1").unreadable("t1", "record.json");
