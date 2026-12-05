@@ -92,8 +92,9 @@ public record Grammar(String what,
         }
     }
 
-    /// How a file lays its text out. `Lines` is every file above (keyed or bare lines, the rule of this record); the other two are
-    /// the files that are not lines of figures (C-S2-PARSE-4, C-S2-PARSE-5), each read by the same one parser.
+    /// How a file lays its text out. `Lines` is every file above (keyed or bare lines, the rule of this record); the other three are
+    /// the files that are not lines of figures (C-S2-PARSE-4, C-S2-PARSE-5, and the line of words of a command's output), each
+    /// read by the same one parser.
     public sealed interface Form {
         /// Lines of keyed or bare figures, read against `keys`, `generic` and `required`.
         Form LINES = new Lines();
@@ -111,7 +112,15 @@ public record Grammar(String what,
             return new Records(separator, fields);
         }
 
+        /// One line of one or more words, each pair of them at one space (`id -Gn <user>`: the names of the groups of a user). A text
+        /// that is not exactly one line, and an empty word (a leading, a trailing or a doubled space) are each unreadable.
+        static Form words() {
+            return new Words();
+        }
+
         record Lines() implements Form {}
+
+        record Words() implements Form {}
 
         record Text(String lead) implements Form {
             public Text(String lead) {
@@ -329,6 +338,10 @@ public record Grammar(String what,
                                                                          Field.ANY_WORD,
                                                                          Field.field("gid", Field.Kind.NUMBER),
                                                                          Field.field("members", Field.Kind.LIST))));
+
+    /// `id -Gn <user>`: the names of the groups of the user, the primary group among them, on one line. The agent reads the set of
+    /// `temper` through it (S6), and the names are what a difference names.
+    public static final Grammar GROUP_NAMES = grammar("id -Gn", Form.words());
 
     /// `getent passwd <name>`: `name:passwd:uid:gid:gecos:home:shell`; the numbers are checked and `uid` and `gid` are read. One row.
     public static final Grammar PASSWD_ROW = grammar("getent passwd",

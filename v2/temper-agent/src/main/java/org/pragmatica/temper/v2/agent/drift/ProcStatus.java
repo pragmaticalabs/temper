@@ -35,8 +35,12 @@ record ProcStatus(long uid, List<Long> groups) {
         return HostText.read(files, HostPath.PROC_STATUS, pid).flatMap(ProcStatus::procStatus);
     }
 
-    boolean holds(long gid) {
-        return groups.contains(gid);
+    /// The groups of the live set that are not `own` (the primary gid of the account the set belongs to): none for a set of that
+    /// gid alone and for an empty one.
+    List<Long> beyond(long own) {
+        return groups.stream()
+                     .filter(gid -> gid != own)
+                     .toList();
     }
 
     private static Result<ProcStatus> procStatus(HostTable table) {

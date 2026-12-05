@@ -46,6 +46,30 @@ public sealed interface HostRecords {
                      .flatMap(output -> answered(database, key, output));
     }
 
+    /// The names of the groups of `user`, the primary one among them (`id -Gn`). Unlike `find`, there is no absence: a user the host
+    /// does not know, any other exit status, a command that could not be run and a text that is not one line of names are each a failure
+    /// `Unreadable`, so a group set that was not read never reads as a short one.
+    static Result<List<String>> groupsOf(CommandRunner runner, String user) {
+        return runner.run(List.of("id", "-Gn", user))
+                     .mapError(cause -> Unreadable.unreadable(groupsWhat(user),
+                                                              cause.message()))
+                     .flatMap(output -> groupsAnswered(user, output));
+    }
+
+    private static Result<List<String>> groupsAnswered(String user, CommandOutput output) {
+        return output.exit() == 0
+               ? HostText.table(Grammar.GROUP_NAMES,
+                                output.output())
+                         .flatMap(HostTable::list)
+               : Unreadable.unreadable(groupsWhat(user),
+                                       "exit " + output.exit())
+                           .result();
+    }
+
+    private static String groupsWhat(String user) {
+        return "id -Gn " + user;
+    }
+
     private static Result<Option<HostTable>> answered(Database database, String key, CommandOutput output) {
         return switch (output.exit()) {
             case 0 -> HostText.table(database.grammar(), output.output()).map(Option::some);

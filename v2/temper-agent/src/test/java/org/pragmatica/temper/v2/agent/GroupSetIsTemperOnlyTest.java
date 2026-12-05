@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// gid). A set that cannot be read fails the read (the poll loop turns that into `H=0`): it is never green. Root's drift-read
 /// reads the same set independently (`d1_aGroupInTheDatabase_isRed`), so this class pins the agent's reader alone.
 class GroupSetIsTemperOnlyTest {
-    private static final String ID_GROUPS = "id -Gn temper";
+    private static final String ID_GROUPS = DriftFixture.ID_GROUPS;
     private static final int OTHER_GID = 5000;
 
     private static void assertRed(DriftReading reading, String naming) {
@@ -106,6 +106,17 @@ class GroupSetIsTemperOnlyTest {
         fixture.host.file(HostPath.PROC_SELF_STATUS.path(), DriftFixture.statusOf(""));
         fixture.host.file(HostPath.PROC_STATUS.of(DriftFixture.MANAGER_PID), DriftFixture.statusOf("1001"));
         assertThat(fixture.readOk().differences()).isEmpty();
+    }
+
+    @Test
+    void theLiveGroupsAreHeldAgainstThePrimaryGidOfThePasswdRowNotAConstant(@TempDir Path dir) {
+        var fixture = DriftFixture.clean(dir);
+
+        fixture.commands.on(DriftFixture.PASSWD_ROW, 0, "temper:x:1001:1500::/home/temper:/bin/bash\n");
+        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), DriftFixture.statusOf("1500"));
+        assertThat(fixture.readOk().differences()).isEmpty();
+        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), DriftFixture.statusOf("1001"));
+        assertRed(fixture.readOk(), "agent");
     }
 
     @Test

@@ -77,12 +77,13 @@ public sealed interface HostText {
 
     /// The text read against the grammar, by the grammar's form: lines (a text that ends inside a line is unreadable, then the header,
     /// then every line, then the required keys; the table holds the figures of the keys the grammar names and nothing of any other
-    /// key), one line of text, or one record.
+    /// key), one line of text, one record, or one line of words.
     static Result<HostTable> table(Grammar grammar, String text) {
         return switch (grammar.form()) {
             case Form.Lines _ -> lines(grammar, text);
             case Form.Text form -> oneText(grammar, form, text);
             case Form.Records form -> oneRecord(grammar, form, text);
+            case Form.Words _ -> oneWords(grammar, text);
         };
     }
 
@@ -125,6 +126,27 @@ public sealed interface HostText {
                ? success(line.substring(form.lead().length()))
                : HostError.Malformed.malformed(grammar.what(),
                                                "not " + form.lead() + " and an absolute path: " + line)
+                                    .result();
+    }
+
+    /// One line of words at single spaces: the table holds them as the names under the grammar's `what`.
+    private static Result<HostTable> oneWords(Grammar grammar, String text) {
+        return theOnlyLine(grammar, text).map(line -> List.of(line.split(" ", -1)))
+                          .flatMap(words -> unempty(grammar, words))
+                          .map(words -> HostTable.hostTable(grammar.what(),
+                                                            Map.of(),
+                                                            Map.of(),
+                                                            Map.of(),
+                                                            Map.of(grammar.what(),
+                                                                   words)));
+    }
+
+    private static Result<List<String>> unempty(Grammar grammar, List<String> words) {
+        return words.stream()
+                    .noneMatch(String::isEmpty)
+               ? success(words)
+               : HostError.Malformed.malformed(grammar.what(),
+                                               "a word of the line is empty")
                                     .result();
     }
 

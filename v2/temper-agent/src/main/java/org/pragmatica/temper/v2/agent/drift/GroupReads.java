@@ -12,91 +12,81 @@ import org.pragmatica.temper.v2.agent.seam.HostTable;
 import static org.pragmatica.lang.Result.success;
 
 
-/// IP's docker-group reads (D689-692). The gid is the one of `/run/docker.sock` (`stat -c %g`). Drift when the manager's live
-/// set or the agent's own live set holds it, when `getent group <gid>` lists `temper`, when it is `temper`'s primary gid, or when
-/// `temper`'s passwd row is missing or is not the agent's own uid's.
+/// The group set of uid `temper` is {`temper`} and nothing else (S6, "jobs never reach the system docker"; C-134N(4), C-134N-F4F6
+/// pick (2): the agent reads it at every poll, and root's drift-read reads it independently). Drift when the group database gives
+/// `temper` a group beside its own (`id -Gn temper`; each extra group is named) or does not give it its own, when the live groups of
+/// the user manager or of the agent hold a gid other than `temper`'s primary gid, or when `temper`'s passwd row is missing or is not
+/// the agent's own uid's. A set that cannot be read fails the read, never a quiet one.
 sealed interface GroupReads {
     String USER = "temper";
-    String MEMBERS = "members";
     String UID = "uid";
     String GID = "gid";
 
     static Result<List<String>> differences(HostFiles files, CommandRunner runner, ProcStatus self, long managerPid) {
-        return Commands.number(runner,
-                               "docker.sock gid",
-                               List.of("stat", "-c", "%g", "/run/docker.sock"))
-                       .flatMap(gid -> forGid(files, runner, self, managerPid, gid));
+        return Result.all(HostRecords.groupsOf(runner, USER),
+                          manager(files, managerPid))
+                     .flatMap((names, status) -> account(runner, self, status).map(found -> Differences.concat(setDifferences(names),
+                                                                                                               found)));
     }
 
-    private static Result<List<String>> forGid(HostFiles files,
-                                               CommandRunner runner,
-                                               ProcStatus self,
-                                               long managerPid,
-                                               long gid) {
-        return Result.all(manager(files, managerPid, gid),
-                          database(runner,
-                                   gid,
-                                   self.uid()))
-                     .map(Differences::concat)
-                     .map(found -> Differences.concat(Differences.unless(!self.holds(gid),
-                                                                         "live groups of the agent hold gid " + gid),
-                                                      found));
+    private static Result<ProcStatus> manager(HostFiles files, long managerPid) {
+        return Manager.alive(managerPid, ProcStatus.procStatus(files, managerPid));
     }
 
-    private static Result<List<String>> manager(HostFiles files, long managerPid, long gid) {
-        return Manager.alive(managerPid,
-                             ProcStatus.procStatus(files, managerPid))
-                      .map(status -> Differences.unless(!status.holds(gid),
-                                                        "live groups of the user manager hold gid " + gid));
+    /// The set the group database gives `temper`, against {`temper`}: its own group missing, and every group beside it, by name.
+    private static List<String> setDifferences(List<String> names) {
+        return Differences.concat(Differences.unless(names.contains(USER),
+                                                     "group set of " + USER + " lacks its own group, it is " + names),
+                                  Differences.unless(names.stream().allMatch(USER::equals),
+                                                     "group set of " + USER
+                                                    + " is not {" + USER
+                                                    + "}: also in " + String.join(", ", extras(names))));
     }
 
-    private static Result<List<String>> database(CommandRunner runner, long gid, long uid) {
-        return Result.all(listsUser(runner, gid), account(runner, gid, uid)).map((listed, account) -> Differences.concat(Differences.unless(!listed,
-                                                                                                                                            "group database: getent group " + gid
-                                                                                                                                           + " lists " + USER),
-                                                                                                                         account));
-    }
-
-    /// Whether the group database lists the user among the members of the gid's group. A gid with no database record (`getent` exits 2)
-    /// lists nobody: that is the answer of the absent record, not a member list that happens to be empty.
-    private static Result<Boolean> listsUser(CommandRunner runner, long gid) {
-        return HostRecords.find(runner,
-                                Database.GROUP,
-                                String.valueOf(gid))
-                          .flatMap(found -> found.fold(() -> success(false),
-                                                       GroupReads::lists));
-    }
-
-    private static Result<Boolean> lists(HostTable group) {
-        return group.names(MEMBERS)
-                    .map(members -> members.contains(USER));
+    private static List<String> extras(List<String> names) {
+        return names.stream()
+                    .filter(name -> !USER.equals(name))
+                    .toList();
     }
 
     /// The passwd row of `temper`, against the agent that reads it. No row at all is a difference from the terms (the terms name the
     /// account, and an account the database does not have is not the one they describe), never `Absent` and never quiet. A row whose
     /// uid is not the agent's own is another account's: the primary gid read from it says nothing about the agent, so that is
-    /// a difference too.
-    private static Result<List<String>> account(CommandRunner runner, long gid, long uid) {
+    /// a difference too. The primary gid is what the live groups of the manager and of the agent are held against.
+    private static Result<List<String>> account(CommandRunner runner, ProcStatus self, ProcStatus manager) {
         return HostRecords.find(runner, Database.PASSWD, USER).flatMap(found -> found.fold(() -> success(noRow()),
                                                                                            row -> rowDifferences(row,
-                                                                                                                 gid,
-                                                                                                                 uid)));
+                                                                                                                 self,
+                                                                                                                 manager)));
     }
 
     private static List<String> noRow() {
         return List.of("group database: getent passwd " + USER + " has no row");
     }
 
-    private static Result<List<String>> rowDifferences(HostTable row, long gid, long uid) {
+    private static Result<List<String>> rowDifferences(HostTable row, ProcStatus self, ProcStatus manager) {
         return Result.all(row.plain(UID),
                           row.plain(GID))
-                     .map((rowUid, primary) -> Differences.concat(Differences.unless(rowUid == uid,
+                     .map((rowUid, primary) -> Differences.concat(Differences.unless(rowUid == self.uid(),
                                                                                      "the passwd row of " + USER
                                                                                     + " has uid " + rowUid
-                                                                                    + ", the agent runs as uid " + uid),
-                                                                  Differences.unless(primary != gid,
-                                                                                     "primary gid of " + USER
-                                                                                    + " is " + gid)));
+                                                                                    + ", the agent runs as uid " + self.uid()),
+                                                                  Differences.concat(live("agent", self, primary),
+                                                                                     live("user manager",
+                                                                                          manager,
+                                                                                          primary))));
+    }
+
+    private static List<String> live(String whose, ProcStatus status, long primary) {
+        return beyondPrimary(whose, primary, status.beyond(primary));
+    }
+
+    private static List<String> beyondPrimary(String whose, long primary, List<Long> beyond) {
+        return Differences.unless(beyond.isEmpty(),
+                                  "live groups of the " + whose
+                                 + " hold gids " + beyond
+                                 + " beyond the primary gid " + primary
+                                 + " of " + USER);
     }
 
     record unused() implements GroupReads {}

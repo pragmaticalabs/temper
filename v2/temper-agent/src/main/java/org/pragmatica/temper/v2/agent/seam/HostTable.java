@@ -110,6 +110,11 @@ public record HostTable(String what,
         return HostText.field(what, names, key);
     }
 
+    /// The words of a file of one line of words: its names, under its `what`.
+    public Result<List<String>> list() {
+        return names(what);
+    }
+
     /// The one figure of a one-number file.
     public Result<Long> number() {
         return plain(what);
