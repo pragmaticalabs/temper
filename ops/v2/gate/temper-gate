@@ -165,7 +165,7 @@ def _read_code(where, owner):
     Absent, unreadable or any check failing refuses 83 naming the path: code is never `absent`, and nothing is run before this returns."""
     try:
         directory = os.path.dirname(where)
-        dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
             _check_code(os.fstat(dir_fd), owner, directory, stat.S_ISDIR, "a directory")
             fd = os.open(os.path.basename(where), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
