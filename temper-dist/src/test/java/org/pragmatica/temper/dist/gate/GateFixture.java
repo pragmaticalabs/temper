@@ -65,14 +65,44 @@ final class GateFixture {
 
     final Path root;
     boolean ownedByRoot = true;
+    /// The gate's `lib/` and its source are owned by root (the test's own uid stands for it); false models a lib the gate's owner check must refuse.
+    boolean libOwnedByRoot = true;
     int selfPid = GATE_PID;
+
+    /// The gate tree this fixture runs: a copy of the installed file with its `lib/` beside it (the install layout the gate derives the lib from), modes 0755 / 0644
+    /// whatever the checkout's umask was, so a test changes one mode and nothing else.
+    final Path gateTree;
 
     GateFixture(Path root) throws IOException {
         this.root = root;
+        this.gateTree = root.resolve("gate-tree");
+        installGateTree();
         Files.createDirectories(root.resolve("etc/temper"));
         write("etc/temper/host-gates.rows", ROWS);
         write("etc/temper/terms", TERMS);
         systemctl("exit 1\n");
+    }
+
+    private void installGateTree() throws IOException {
+        var lib = gateTree.resolve("lib");
+
+        Files.createDirectories(lib);
+        Files.copy(GATE, gateTree.resolve("temper-gate"));
+        Files.copy(GATE.resolveSibling("lib").resolve("ledger_form.py"), lib.resolve("ledger_form.py"));
+        Files.setPosixFilePermissions(gateTree.resolve("temper-gate"), PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.setPosixFilePermissions(lib.resolve("ledger_form.py"), PosixFilePermissions.fromString("rw-r--r--"));
+        Files.setPosixFilePermissions(lib, PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.setPosixFilePermissions(gateTree, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
+    /// This fixture's copy of the installed gate.
+    Path gate() {
+        return gateTree.resolve("temper-gate");
+    }
+
+    /// The `lib/` directory beside this fixture's gate.
+    Path lib() {
+        return gateTree.resolve("lib");
     }
 
     GateFixture installed() throws IOException {
@@ -155,7 +185,7 @@ final class GateFixture {
 
     /// The check form through the harness, over this root.
     Result run(String... gateArgs) throws IOException, InterruptedException {
-        return exec(gateArgs, GATE);
+        return exec(gateArgs, gate());
     }
 
     Result exec(String[] gateArgs, Path gate) throws IOException, InterruptedException {
@@ -166,20 +196,55 @@ final class GateFixture {
                                               root.toString(),
                                               root.resolve("systemctl").toString(),
                                               Integer.toString(selfPid),
-                                              ownedByRoot
-                                              ? "root-as-self"
-                                              : "other"));
+                                              ownerMode()));
 
         command.addAll(List.of(gateArgs));
 
         return launch(command);
     }
 
+    /// The harness's owner argument: `other` for every input and the lib, `other-lib` for the lib alone, else the fixture's own ids.
+    String ownerMode() {
+        return !ownedByRoot
+               ? "other"
+               : !libOwnedByRoot
+                 ? "other-lib"
+                 : "root-as-self";
+    }
+
+    /// The check form through the harness with the standard streams in `closed` (any of `0`, `1`, `2`) closed before the harness starts.
+    Result runWithClosed(String closed, String... gateArgs) throws IOException, InterruptedException {
+        var inner = new ArrayList<>(List.of("python3",
+                                            "-I",
+                                            HARNESS.toString(),
+                                            gate().toString(),
+                                            root.toString(),
+                                            root.resolve("systemctl").toString(),
+                                            Integer.toString(selfPid),
+                                            ownerMode()));
+
+        inner.addAll(List.of(gateArgs));
+
+        return launchClosed(closed, inner);
+    }
+
+    /// `command` through `sh -c 'exec "$@" <redirections>'`: the named descriptors are closed in the process that runs it (a `ProcessBuilder` cannot close one).
+    static Result launchClosed(String closed, List<String> command) throws IOException, InterruptedException {
+        var redirections = closed.chars().mapToObj(c -> c == '0'
+                                                                    ? "0<&-"
+                                                                    : (char) c + ">&-").collect(java.util.stream.Collectors.joining(" "));
+        var wrapped = new ArrayList<>(List.of("sh", "-c", "exec \"$@\" " + redirections, "sh"));
+
+        wrapped.addAll(command);
+
+        return launch(wrapped);
+    }
+
     /// A race the fixture tree cannot produce (see `gate_races.py`): the gate's reader with one os call patched to fail.
     Result races(String raceCase) throws IOException, InterruptedException {
         var races = HARNESS.resolveSibling("gate_races.py");
 
-        return launch(List.of("python3", "-I", races.toString(), GATE.toString(), root.toString(), raceCase));
+        return launch(List.of("python3", "-I", races.toString(), gate().toString(), root.toString(), raceCase));
     }
 
     /// The installed file itself, with no seam: what a caller on a host gets.

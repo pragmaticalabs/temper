@@ -161,7 +161,7 @@ class GateActTest {
                            selftest == null
                            ? "null"
                            : "\"" + selftest + "\"");
-        var command = new ArrayList<>(List.of("python3", "-I", ACT_HARNESS.toString(), GateFixture.GATE.toString(), dir.toString(), config, row, "--"));
+        var command = new ArrayList<>(List.of("python3", "-I", ACT_HARNESS.toString(), host.gate().toString(), dir.toString(), config, row, "--"));
 
         command.addAll(List.of(argv));
 
@@ -444,7 +444,7 @@ class GateActTest {
     void anInputNotOwnedByRoot_is86_beforeTheAct() throws Exception {
         var config = """
                      {"self_pid": 4000, "owner": "other", "uid": 0, "sudo_uid": "1001", "exec": "record", "log": "%s", "systemd_run": "x", "selftest": null}""".formatted(log());
-        var result = GateFixture.launch(List.of("python3", "-I", ACT_HARNESS.toString(), GateFixture.GATE.toString(), dir.toString(), config,
+        var result = GateFixture.launch(List.of("python3", "-I", ACT_HARNESS.toString(), host.gate().toString(), dir.toString(), config,
                                                 "reboot", "--", "/usr/bin/systemctl", "reboot"));
 
         refused(result, 86);
