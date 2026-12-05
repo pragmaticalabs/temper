@@ -432,7 +432,7 @@ class GateTotalTest {
     @ValueSource(strings = {"unit 007 x.service /p keep-killable\n", "unit ٣ x.service /p keep-killable\n", "unit +5 x.service /p keep-killable\n",
                             "unit 1_0 x.service /p keep-killable\n", "unit -1 x.service /p keep-killable\n"})
     void aStandingUnitUidThatIsNotACanonicalDecimal_is83(String line) throws Exception {
-        host.standing(line).install("seed-host apply");
+        host.standing(line).install("seed-host-apply");
 
         assertThat(host.run("--check", "reboot").rc()).as(line).isEqualTo(83);
     }
@@ -456,7 +456,7 @@ class GateTotalTest {
     @Test
     void canonicalDecimals_areAccepted() throws Exception {
         host.process(930, 0, 1, "/system.slice/cron.service", "x", 5000);
-        host.standing("unit 1000 x.service /p keep-killable\n").install("seed-host apply");
+        host.standing("unit 1000 x.service /p keep-killable\n").install("seed-host-apply");
 
         assertThat(host.run("--check", "reboot").rc()).isZero();
     }
