@@ -353,45 +353,9 @@ class RowsLintTest {
         assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
     }
 
-    // ---- BB3: the ten dropped ids are in no rows file (bigbang-plan.md §1; C-BB-PLAN §5.3) ----
-    @Test
-    void theDroppedIdList_isThePlansTen() {
-        assertThat(RowsLint.DROPPED_IDS).containsExactlyInAnyOrder("sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read",
-                                                                   "v1-controller-restart", "kiln-stop", "temper-pg-recreate", "s3a-rollback",
-                                                                   "temperd-stop", "unseed");
-    }
-
-    @Test
-    void noDroppedIdAppears_inTheRealFiles() {
-        assertThat(RowsLint.droppedIds(ROWS)).as("host-gates.rows").isEmpty();
-        assertThat(RowsLint.droppedIds(ENTRY)).as("entry-points.rows").isEmpty();
-    }
-
-    @Test
-    void aDroppedIdInHostGatesRows_isRed() {
-        RowsLint.DROPPED_IDS.forEach(id -> assertThat(RowsLint.rows(ROWS + "\nid: " + id + "\n")).as(id).anyMatch(e -> e.contains("dropped id " + id)));
-    }
-
     @Test
     void aRowWithOnlyAnId_isRedNotAThrow() {
         assertThat(RowsLint.rows(ROWS + "\nid: lonely\n")).contains("lonely: missing kind", "lonely: missing sys", "lonely: missing act");
-    }
-
-    @Test
-    void aDroppedIdInSurvivingProse_isRed() {
-        assertThat(RowsLint.rows(mutate(ROWS, "those are the first act's (C-E1)", "those are the first act's (C-E1), and `unseed` leaves them"))).anyMatch(e -> e.contains("dropped id unseed"));
-    }
-
-    @Test
-    void aDroppedIdInEntryPointsRows_isRed() {
-        RowsLint.DROPPED_IDS.forEach(id -> assertThat(RowsLint.entryPoints(ENTRY + "\n# " + id + "\n")).as(id).anyMatch(e -> e.contains("dropped id " + id)));
-    }
-
-    @Test
-    void aNameHoldingAnId_isNotTheId() {
-        assertThat(RowsLint.droppedIds("s0a-item-7-sockwatch-stop UnseedRestoresHostTest unseeded my-unseed x_kiln-stop")).isEmpty();
-        assertThat(RowsLint.droppedIds("act: gate /usr/local/lib/temper-gate/temper-pg-recreate {cid}")).anyMatch(e -> e.contains("dropped id temper-pg-recreate"));
-        assertThat(RowsLint.droppedIds("a (`unseed`) b")).anyMatch(e -> e.contains("dropped id unseed"));
     }
 
     @Test

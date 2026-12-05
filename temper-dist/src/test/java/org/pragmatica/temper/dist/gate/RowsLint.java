@@ -415,7 +415,8 @@ final class RowsLint {
 
     /// The substituted set is exactly `<T>`, `<A>`, `<D>` (the installer, G5, fills them): an upper-case angle token outside the
     /// set is a fourth placeholder nobody substitutes, and a required member that no line mentions is a placeholder the file lost
-    /// (host-gates.rows requires all three; entry-points.rows requires `<T>` only, its `<A>` and `<D>` lived in the dropped first-act lines).
+    /// (host-gates.rows requires all three; entry-points.rows carries `<T>` only, its `<A>` and `<D>` lived in the dropped first-act lines, and
+    /// refuses the other two: C-V224-R1 item 2, G5).
     static List<String> placeholders(String text, Set<String> required) {
         var errs = new ArrayList<String>();
         var found = new LinkedHashSet<String>();
@@ -427,6 +428,8 @@ final class RowsLint {
                 found.add(m.group());
                 if (!PLACEHOLDERS.contains(m.group())) {
                     errs.add("placeholder " + m.group() + " is not one of <T>, <A>, <D>: " + line.strip());
+                } else if (!required.contains(m.group())) {
+                    errs.add("placeholder " + m.group() + " is outside this file's set " + required + " (G5): " + line.strip());
                 }
             }
         }

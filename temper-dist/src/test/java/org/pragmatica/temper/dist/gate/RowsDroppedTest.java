@@ -3,8 +3,11 @@ package org.pragmatica.temper.dist.gate;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -56,15 +59,38 @@ class RowsDroppedTest {
         assertThat(Files.exists(GateData.ROWS_DIR.resolve("hosts.map"))).as("hosts.map").isFalse();
     }
 
-    @Test
-    void eachBigbangDroppedRow_isAbsent_fromBothRowsFiles() {
-        for (var id : BIGBANG_DROPPED) {
-            var token = Pattern.compile("(?<![A-Za-z0-9_-])" + Pattern.quote(id) + "(?![A-Za-z0-9_-])");
+    /// Each of the ten is its own named case: `<id> is absent from both files`, `<id> as a row is refused`, `<id> in entry-points.rows is refused`.
+    @TestFactory
+    Stream<DynamicTest> eachBigbangDroppedRow_isAbsent_andRefusedByName() {
+        return BIGBANG_DROPPED.stream()
+                              .flatMap(id -> Stream.of(dynamicTest(id + ": absent from both rows files", () -> absentFromBoth(id)),
+                                                       dynamicTest(id + ": a row with that id is refused", () -> assertThat(RowsLint.rows(ROWS + "\nid: " + id + "\n")).anyMatch(e -> e.contains("dropped id " + id))),
+                                                       dynamicTest(id + ": a mention in entry-points.rows is refused", () -> assertThat(RowsLint.entryPoints(ENTRY + "\n# " + id + "\n")).anyMatch(e -> e.contains("dropped id " + id)))));
+    }
 
-            assertThat(ROWS.lines().anyMatch(l -> l.equals("id: " + id))).as("host-gates.rows row " + id).isFalse();
-            assertThat(token.matcher(ROWS).find()).as("host-gates.rows text names " + id).isFalse();
-            assertThat(token.matcher(ENTRY).find()).as("entry-points.rows text names " + id).isFalse();
-        }
+    private static void absentFromBoth(String id) {
+        var token = Pattern.compile("(?<![A-Za-z0-9_-])" + Pattern.quote(id) + "(?![A-Za-z0-9_-])");
+
+        assertThat(ROWS.lines().anyMatch(l -> l.equals("id: " + id))).as("host-gates.rows row " + id).isFalse();
+        assertThat(token.matcher(ROWS).find()).as("host-gates.rows text names " + id).isFalse();
+        assertThat(token.matcher(ENTRY).find()).as("entry-points.rows text names " + id).isFalse();
+    }
+
+    @Test
+    void theLintsDroppedList_isTheTen() {
+        assertThat(RowsLint.DROPPED_IDS).containsExactlyInAnyOrderElementsOf(BIGBANG_DROPPED);
+    }
+
+    @Test
+    void aDroppedIdInSurvivingProse_isRed() {
+        assertThat(RowsLint.rows(RowsLintTest.mutate(ROWS, "those are the first act's (C-E1)", "those are the first act's (C-E1), and `unseed` leaves them"))).anyMatch(e -> e.contains("dropped id unseed"));
+    }
+
+    @Test
+    void aNameHoldingAnId_isNotTheId() {
+        assertThat(RowsLint.droppedIds("s0a-item-7-sockwatch-stop UnseedRestoresHostTest unseeded my-unseed x_kiln-stop")).isEmpty();
+        assertThat(RowsLint.droppedIds("act: gate /usr/local/lib/temper-gate/temper-pg-recreate {cid}")).anyMatch(e -> e.contains("dropped id temper-pg-recreate"));
+        assertThat(RowsLint.droppedIds("a (`unseed`) b")).anyMatch(e -> e.contains("dropped id unseed"));
     }
 
     @Test
