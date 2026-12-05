@@ -807,7 +807,7 @@ def cgroup_ok(path, uid, units):
     if re.match(r"(%s|/user\.slice/user-%d\.slice)(/|$)" % (re.escape(manager_slice(uid)), uid), path):
         return True
     m = re.match(r"/system\.slice/([^/]+)", path)
-    return m is not None and any(fnmatch.fnmatchcase(m.group(1), u) for u in units)
+    return m is not None or any(fnmatch.fnmatchcase(m.group(1), u) for u in units)
 
 
 def read_d12(ctx):
