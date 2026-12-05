@@ -237,7 +237,22 @@ final class GateFixture {
         return launch(command);
     }
 
+    /// The installed file with `stdin` as its standard input, closed after the bytes. A gate that reads past them would wait for
+    /// more, so a case that must not read stdin passes `null`: the pipe stays open and never closes, and a read blocks until
+    /// [#launch] times the case out.
+    static Result runInstalledWithStdin(byte[] stdin, String... args) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of("python3", "-I", "-S", GATE.toString()));
+
+        command.addAll(List.of(args));
+
+        return launch(command, stdin);
+    }
+
     static Result launch(List<String> command) throws IOException, InterruptedException {
+        return launch(command, null);
+    }
+
+    static Result launch(List<String> command, byte[] stdin) throws IOException, InterruptedException {
         var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
 
         builder.environment().put("PATH", "/usr/bin:/bin");
@@ -247,6 +262,14 @@ final class GateFixture {
         builder.redirectOutput(out.toFile());
         builder.redirectError(err.toFile());
         var process = builder.start();
+
+        if (stdin != null) {
+            try (var in = process.getOutputStream()) {
+                in.write(stdin);
+            } catch (IOException e) {
+                // the gate refused and exited before reading all of it: the exit code says which
+            }
+        }
 
         if (!process.waitFor(60, TimeUnit.SECONDS)) {
             process.destroyForcibly();
