@@ -40,10 +40,17 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// public entry (a public method or constructor of a public type, the exact rule and its exemptions in `AgentWiring`) must be reached from
 /// `AgentMain.main` or be named by a register row; one that is neither fails the rule, NAMING it. A seam that only a test constructs is
 /// unreached, so a green unit test of an unwired class no longer hides it.
+///
+/// C-SSTART-RATCHET: the rule lands on main green as a ratchet. `unwired-baseline.txt` (next to this class) lists the entries unreached the day
+/// it landed (S-START-b's wire rows, never register rows); the rule is red on an unreached entry the baseline lacks and on a baseline entry that
+/// is now reached, so the wiring PR shrinks the baseline in the same PR, and S-START-b is done when the baseline is empty. The REQUIRED register
+/// rows get the same treatment in `required-baseline.txt` (lead guess).
 @AnalyzeClasses(packages = "org.pragmatica.temper.v2.agent", importOptions = ImportOption.DoNotIncludeTests.class)
 class NoUnwiredSeamsArchTest {
     private static final String AGENT = "org.pragmatica.temper.v2.agent.";
     private static final String REGISTER = "/org/pragmatica/temper/v2/agent/pending-seams.tsv";
+    private static final String UNWIRED_BASELINE_FILE = "unwired-baseline.txt";
+    private static final String REQUIRED_BASELINE_FILE = "required-baseline.txt";
     /// REQUIRED by ruling (C-V219-F3): U1/U2 wire them, so no retag can move them out of the U5 precondition.
     private static final Set<String> REQUIRED_BY_RULING = Set.of("PendingUnitStop.stop", "JobBookWriter.accept", "JobBookWriter.start", "JobBookWriter.grant");
     /// Registered though they build no pending failure: a production method with no production caller yet, REQUIRED so the U5 rehearsal refuses
@@ -187,14 +194,41 @@ class NoUnwiredSeamsArchTest {
                      .toList();
     }
 
-    /// RED STUB (C-SSTART-RATCHET): the ratchet over the unreached public entries; not written yet, so it names nothing.
+    /// The ratchet over the unreached public entries (C-SSTART-RATCHET): red on an entry the baseline does not hold and on a baseline entry
+    /// that is now reached, each naming the entry and the way to fix it.
     static List<String> unwiredRatchet(List<String> unreached, Set<String> baseline) {
-        return List.of();
+        return ratchet(unreached,
+                       baseline,
+                       ": unwired and not in " + UNWIRED_BASELINE_FILE + ": wire it from AgentMain.main, a new line in the baseline is never the fix",
+                       ": reached from AgentMain.main and still in " + UNWIRED_BASELINE_FILE + ": delete the line, the wiring PR shrinks the baseline");
     }
 
-    /// RED STUB (C-SSTART-RATCHET): the ratchet over the REQUIRED register rows; not written yet, so it names nothing.
+    /// The ratchet over the REQUIRED register rows (C-SSTART-RATCHET, lead guess): the same two reds over the committed baseline of rows.
     static List<String> requiredRatchet(List<String> required, Set<String> baseline) {
-        return List.of();
+        return ratchet(required,
+                       baseline,
+                       ": a REQUIRED register row not in " + REQUIRED_BASELINE_FILE + ": wire the seam, a new REQUIRED row is a new unwired seam",
+                       ": in " + REQUIRED_BASELINE_FILE + " and no longer a REQUIRED register row: delete the line, the wiring PR shrinks the baseline");
+    }
+
+    private static List<String> ratchet(List<String> current, Set<String> baseline, String notInBaseline, String notCurrent) {
+        return Stream.concat(current.stream().filter(entry -> !baseline.contains(entry)).map(entry -> entry + notInBaseline),
+                             baseline.stream().filter(entry -> !current.contains(entry)).map(entry -> entry + notCurrent))
+                     .sorted()
+                     .toList();
+    }
+
+    /// The committed baseline `file` (next to this class, one entry per line, sorted): what `AgentWiring` could not reach, or the REQUIRED rows,
+    /// the day the ratchet landed.
+    static List<String> baselineLines(String file) throws IOException {
+        try (var in = NoUnwiredSeamsArchTest.class.getResourceAsStream(file)) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8).lines().filter(line -> !line.isBlank()).toList();
+        }
+    }
+
+    /// The entry without its `(File.java:line)` position: the position shifts with every edit of the file, the entry does not.
+    private static String entryName(String described) {
+        return described.substring(0, described.indexOf(" ("));
     }
 
     @ArchTest
@@ -226,11 +260,13 @@ class NoUnwiredSeamsArchTest {
                                                                                                           .isEmpty();
     }
 
-    /// C-FAST-PREMISES P1/P2: S-START wires stop, start, accept and grant (and `discardOlderThan`), so the register holds no REQUIRED entry
-    /// and the U5 rehearsal's first row passes. NEVER-SENT entries stay as classified.
+    /// C-SSTART-RATCHET (lead guess, CTO settles): the REQUIRED rows are the committed `required-baseline.txt`: red on a new REQUIRED row and on a
+    /// baseline row that is no longer REQUIRED. S-START-b is done when the baseline is empty, which is the U5 rehearsal's first row.
     @ArchTest
-    static void theRegisterHoldsNoRequiredEntry(JavaClasses classes) throws IOException {
-        assertThat(productionRegister().stream().filter(entry -> !entry.neverSent()).map(Entry::seam)).as("REQUIRED entries left in the register").isEmpty();
+    static void theRequiredRegisterRows_areExactlyTheBaseline(JavaClasses classes) throws IOException {
+        var required = productionRegister().stream().filter(entry -> !entry.neverSent()).map(Entry::seam).toList();
+
+        assertThat(requiredRatchet(required, Set.copyOf(baselineLines(REQUIRED_BASELINE_FILE)))).as("REQUIRED rows against the baseline").isEmpty();
     }
 
     @ArchTest
@@ -270,14 +306,25 @@ class NoUnwiredSeamsArchTest {
                                                                                      "JobBookWriter.start: no reason");
     }
 
-    /// C-FAST-WIRING: no public production entry of the agent is unreachable from `AgentMain.main` unless the register names it. The failure
-    /// message is the list of entries, one per line.
+    /// C-FAST-WIRING, as a ratchet (C-SSTART-RATCHET): the public production entries of the agent that `AgentMain.main` does not reach and the
+    /// register does not name are exactly `unwired-baseline.txt`. A new one is red (wire it); one that is now reached is red too, so the wiring
+    /// PR shrinks the baseline in the same PR. The failure message is the list of entries, one per line.
     @ArchTest
-    static void everyPublicEntryOfTheAgent_isReachedFromMainOrNamedInTheRegister(JavaClasses classes) throws IOException {
+    static void everyPublicEntryOfTheAgent_isReachedFromMainOrNamedInTheRegister_orInTheBaseline(JavaClasses classes) throws IOException {
         var pending = productionRegister().stream().map(Entry::seam).collect(Collectors.toSet());
+        var unreached = AgentWiring.unwired(classes, AGENT + "adapter.AgentMain", "main", pending).stream().map(NoUnwiredSeamsArchTest::entryName).toList();
 
-        assertThat(AgentWiring.unwired(classes, AGENT + "adapter.AgentMain", "main", pending)).as("public entries AgentMain.main does not reach and the register does not name")
-                                                                                              .isEmpty();
+        assertThat(unwiredRatchet(unreached, Set.copyOf(baselineLines(UNWIRED_BASELINE_FILE)))).as("public entries against the baseline of unreached ones").isEmpty();
+    }
+
+    /// The baseline files are one entry per line, sorted and without a repeat, so a diff of a shrinking PR shows only the deleted lines.
+    @ArchTest
+    static void theBaselines_areSortedAndHoldNoRepeat(JavaClasses classes) throws IOException {
+        var unwired = baselineLines(UNWIRED_BASELINE_FILE);
+        var required = baselineLines(REQUIRED_BASELINE_FILE);
+
+        assertThat(unwired).isSortedAccordingTo(String::compareTo).doesNotHaveDuplicates();
+        assertThat(required).isSortedAccordingTo(String::compareTo).doesNotHaveDuplicates();
     }
 
     /// Instrument check (the failure input): the reachability rule names an orphan, what only the orphan reaches, and a seam
