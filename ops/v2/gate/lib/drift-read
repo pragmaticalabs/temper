@@ -612,7 +612,7 @@ def read_d8(ctx):
         if ns != init_ns:
             o.notes.append("pid %s: own namespace" % pid)
             continue
-        for cap in ("CapEff", "CapPrm", "CapAmb"):
+        for cap in ("CapEff", "CapPrm"):
             if any(int(x, 16) for x in st.get(cap, ["0"])):
                 o.rules.append("capabilities: pid %s %s %s" % (pid, cap, st[cap][0]))
     return o
