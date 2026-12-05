@@ -95,6 +95,14 @@ def groups_map_skips_malformed_lines():
     eq(m.groups_map(), {5: "ok"})
 
 
+def collect_an_unforeseen_exception_of_a_reader_is_that_classs_unread_and_the_others_are_read():
+    m.search_space = lambda: ([], [])
+    m.READERS = {c: (lambda ctx: (_ for _ in ()).throw(RuntimeError("boom"))) if c == m.CLASSES[0] else (lambda ctx: m.Obs()) for c in m.CLASSES}
+    _, _, results = m.collect(None, False, {}, None, None)
+    eq(results[m.CLASSES[0]].unread, ["RuntimeError: boom"])
+    eq([results[c].unread for c in m.CLASSES[1:]], [[] for _ in m.CLASSES[1:]])
+
+
 def ledger_rules_empty_or_short_line_is_unread():
     for text in ("\n  \n", "a b c\n"):
         m.read_text = lambda p, t=text: t
