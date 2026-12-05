@@ -8,8 +8,8 @@ import org.pragmatica.lang.Unit;
 
 
 /// The only Java code that runs `temper-terms` (r4 §0 claim 2; the call gate `TermsAccessArchTest` enforces it). Each method
-/// runs one command of r3 §1 and returns a typed value: `Bytes` for a byte quantity, `Ppm` for `m`, `Count` for the unitless
-/// values. A non-zero exit or any output not matching `^[0-9]+\n$` is a `Result` failure naming the command; there is never a
+/// runs one command of r3 §1 (as extended by C-WP9-TERMS: `get disk_floor` and `sha256`) and returns a typed value: `Bytes` for a byte quantity, `Ppm` for `m`, `Count` for the unitless
+/// values (`Sha256` for the terms file's digest). A non-zero exit or any output not matching `^[0-9]+\n$` (`sha256`: `^[0-9a-f]{64}\n$`) is a `Result` failure naming the command; there is never a
 /// default. A run is bounded (`Runner.PROCESS_BOUND`): a program that never exits is killed and the call fails `TimedOut`.
 /// `installed()` is the only factory (r4 §1 deletes `pure`).
 public final class TermsClient {
@@ -100,6 +100,11 @@ public final class TermsClient {
         return count("get", "watermark_scale_factor");
     }
 
+    /// `disk_floor`: the free bytes below which the agent refuses offers (C-WP9-TERMS).
+    public Result<Bytes> diskFloor() {
+        return bytes("get", "disk_floor");
+    }
+
     // ---- derive: every derive reads live and refuses 82 `memtotal-drop` when live total < file memtotal (r2 §1.2)
     public Result<Bytes> deriveQ() {
         return bytes("derive", "q");
@@ -156,6 +161,14 @@ public final class TermsClient {
         return runner.run(program,
                           List.of("check"))
                      .flatMap(Completed::nothing);
+    }
+
+    /// The sha-256 of the terms file, as `temper-terms sha256` prints it: the only terms hasher on the agent side
+    /// (C-WP9-TERMS). Anything but one 64-character lowercase hex line on exit 0 is a failure.
+    public Result<Sha256> termsSha256() {
+        return runner.run(program,
+                          List.of("sha256"))
+                     .flatMap(Completed::digest);
     }
 
     /// The one schema version the program parses.

@@ -14,7 +14,7 @@ import org.pragmatica.lang.Result;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 
-/// r3 §1: every command has one method, passes exactly its arguments, and returns the typed value of what it printed.
+/// r3 §1 as extended by C-WP9-TERMS: every command has one method, passes exactly its arguments, and returns the typed value of what it printed.
 class CommandTableTest {
     static Stream<Commands> commands() {
         return Commands.all().stream();
@@ -34,7 +34,7 @@ class CommandTableTest {
     }
 
     static Stream<Commands> numberCommands() {
-        return Commands.all().stream().filter(command -> !command.printsNothing());
+        return Commands.all().stream().filter(Commands::printsInteger);
     }
 
     @ParameterizedTest
@@ -65,15 +65,15 @@ class CommandTableTest {
     }
 
     @Test
-    void table_isTheR3Section1CommandSet() {
+    void table_isTheR3Section1CommandSetPlusDiskFloorAndSha256() {
         var get = List.of("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve", "watermark",
-                          "min_free_kbytes", "watermark_scale_factor");
+                          "min_free_kbytes", "watermark_scale_factor", "disk_floor");
         var expected = Stream.of(get.stream().map(term -> "get " + term),
                                  Stream.of("derive q", "derive bmax", "derive h_nominal", "derive headroom_base"),
                                  Stream.of("derive agent memory_max", "derive agent xmx"),
                                  Stream.of("derive temperd memory_max", "derive temperd memory_min", "derive temperd xmx"),
                                  Stream.of("live total", "live free", "live kreclaimable"),
-                                 Stream.of("check", "schema"))
+                                 Stream.of("check", "schema", "sha256"))
                              .flatMap(stream -> stream)
                              .sorted()
                              .toList();

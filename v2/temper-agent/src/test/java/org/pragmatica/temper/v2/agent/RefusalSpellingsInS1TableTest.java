@@ -21,6 +21,6 @@ class RefusalSpellingsInS1TableTest {
     @Test
     void theSpellingsAreTheAdoptedOnes() {
         assertThat(Arrays.stream(Refusal.values()).map(Refusal::text).toList())
-                .containsExactly("no-run-deadline", "exclusive-needs-empty-book", "non-positive-budget", "budget-over-score-bound", "over-headroom", "id-in-book");
+                .containsExactly("no-run-deadline", "exclusive-needs-empty-book", "non-positive-budget", "budget-over-score-bound", "over-headroom", "id-in-book", "net-isolated-unsupported");
     }
 }

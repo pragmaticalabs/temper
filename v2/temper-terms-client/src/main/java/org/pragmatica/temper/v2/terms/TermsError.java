@@ -43,12 +43,12 @@ public sealed interface TermsError extends Cause {
         }
     }
 
-    /// Exit 0 with output that is not `^[0-9]+\n$`: two numbers, a suffix, a sign, an empty output, no final newline. The
+    /// Exit 0 with output that is not `^[0-9]+\n$` (`sha256`: `^[0-9a-f]{64}\n$`): two numbers, a suffix, a sign, an empty output, no final newline. The
     /// output is carried as an excerpt, newlines escaped.
     record BadOutput(String command, String output, String message) implements TermsError {
         private static final int EXCERPT_LENGTH = 40;
 
-        static final Fn2<BadOutput, String, String> FACTORY = Causes.forTwoValues("temper-terms %s printed something other than one integer: %s",
+        static final Fn2<BadOutput, String, String> FACTORY = Causes.forTwoValues("temper-terms %s printed something other than the one value its contract allows: %s",
                                                                                   BadOutput::new);
 
         static BadOutput badOutput(String command, String output) {
