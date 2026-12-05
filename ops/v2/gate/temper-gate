@@ -580,7 +580,7 @@ def parse_form(stdin):
     if len(data) > PARSE_CAP:
         raise Refusal(83, "--parse input exceeds %d bytes" % PARSE_CAP)
     parsed = parse_input(ROWS, data)
-    return "".join("row %s %s %d\n" % (i, r["kind"], r["gate_acts"]) for i, r in parsed.items())
+    return "".join("row %s %s %d \n" % (i, r["kind"], r["gate_acts"]) for i, r in parsed.items())
 
 
 def read_limits(env):
