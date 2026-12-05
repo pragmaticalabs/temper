@@ -1021,7 +1021,7 @@ def reach_groups(edges, view, subject, gids, exempt):
     for gid in gids:
         for member in view.holders(gid):
             held_by[member].add(gid)
-    if AETHER not in exempt:
+    if True:
         r = run([tool("id"), "-G", AETHER])
         if r.returncode != 0 or not r.stdout.split() or not all(x.isdigit() for x in r.stdout.split()):
             raise Unread("id -G %s failed" % AETHER)
