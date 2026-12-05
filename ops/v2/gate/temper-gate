@@ -577,7 +577,7 @@ def parse_form(stdin):
     the installed copy, no ledger: input the check form would refuse fails here the same way, with no output. More than PARSE_CAP
     bytes refuses 83 before any parse."""
     data = stdin.read(PARSE_CAP + 1)
-    if len(data) > PARSE_CAP:
+    if len(data) >= PARSE_CAP:
         raise Refusal(83, "--parse input exceeds %d bytes" % PARSE_CAP)
     parsed = parse_input(ROWS, data)
     return "".join("row %s %s %d\n" % (i, r["kind"], r["gate_acts"]) for i, r in parsed.items())
