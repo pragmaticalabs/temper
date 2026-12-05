@@ -3,6 +3,8 @@ package org.pragmatica.temper.v2.agent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
@@ -267,6 +269,35 @@ class RunWindowTest {
         assertThat(baseline.vmstat()).isEqualTo(10);
         assertThat(baseline.roots()).containsOnlyKeys("user.slice", "temper.slice");
         assertThat(baseline.docker().restarts()).isEqualTo(3);
+    }
+
+    private static boolean grantFails(WindowFixture host) {
+        return RunWindow.runWindow(FakeTickets.empty(), host.reader()).grantText(1, 3, 100).isFailure();
+    }
+
+    @Test
+    void aGrantFailsWhenTheVmstatBaselineCannotBeRead(@TempDir Path root) {
+        var unreadable = WindowFixture.under(root).root("user.slice", 4, 0).queueLocal(2)
+                                      .docker(3, ENTERED, WindowFixture.DOCKER_GROUP, 5);
+
+        assertThat(grantFails(unreadable)).isTrue();
+        assertThat(grantFails(unreadable.vmstat(10))).isFalse();
+    }
+
+    @Test
+    void aGrantFailsWhenTheDockerBaselineCannotBeRead(@TempDir Path root) {
+        var unreadable = baselineHost(root, false).showFails(1, "Failed to connect to bus");
+
+        assertThat(grantFails(unreadable)).isTrue();
+    }
+
+    @Test
+    void theProductionRunWindowReadsTheHostFromTheRootAndTheSystemClock() {
+        var reader = WindowAdapters.production(FakeTickets.empty()).reader();
+
+        assertThat(reader.files().present("/etc/hosts").unwrap()).isTrue();
+        assertThat(Duration.between(reader.clock().instant(), Instant.now()).abs()).isLessThan(Duration.ofMinutes(1));
+        assertThat(reader.clock().getZone()).isEqualTo(ZoneOffset.UTC);
     }
 
     private static String events(HostPath entry, String cgroup) {
