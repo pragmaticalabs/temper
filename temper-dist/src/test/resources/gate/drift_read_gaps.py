@@ -176,6 +176,21 @@ def ledger_rules_line_of_six_fields_is_malformed():
         raises(m.Unread, m.ledger_rules, m.Obs(), "pin", False)
 
 
+def ledger_rules_an_installed_input_whose_md5_is_not_the_ledgers_is_refused_naming_it():
+    m.read_text = lambda p: "a b w0 w1 w2 pin x\n"
+    want = {p: "w%d" % i for i, p in enumerate(m.INPUTS)}
+    m.md5_nofollow = lambda p: want[p]
+    m.ledger_rules(m.Obs(), "pin", True)  # every input matches: no refusal
+    for bad in m.INPUTS:
+        m.md5_nofollow = lambda p, b=bad: "other" if p == b else want[p]
+        try:
+            m.ledger_rules(m.Obs(), "pin", True)
+        except m.Refused as e:
+            assert bad in str(e), "refusal does not name %s: %s" % (bad, e)
+        else:
+            raise AssertionError("did not refuse a changed %s" % bad)
+
+
 def load_baseline_without_classes_object_is_refused():
     for text in ('{"classes": [], "stage": {}}', '{"classes": {}, "stage": []}', '{"stage": {}}'):
         m.trusted = lambda p, t=text: t
