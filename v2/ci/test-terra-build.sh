@@ -2,7 +2,7 @@
 # Pins terra-build.sh and check-terra-pin.sh against a fixture upstream (no network, no maven: a fake mvn on PATH records
 # that it was called). Green: the pinned commit builds and its repo dir carries SHA256SUMS in the check-pragmatica-jars.sh
 # format. Red, and the build never started: a pin that names an unknown commit, an abbreviated sha, a commit that is not on
-# the pinned branch, or a dirty checkout; and the sha enforcer alone refuses a checkout at another sha than the pin.
+# the pinned ref, a pinned ref that cannot be fetched, or a dirty checkout; and the sha enforcer alone refuses a checkout at another sha than the pin.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -23,7 +23,8 @@ echo jar > "$d/core-9.9.9-rcT.jar"; echo jar > "$d/core-9.9.9-rcT-sources.jar"; 
 echo third > "$r/org/other/x.jar"
 MVN
 chmod +x "$tmp/bin/mvn"
-export PATH=$tmp/bin:$PATH MVN=$tmp/bin/mvn TERRA_MVN_ARGS= MVN_MARK=$tmp/mvn.calls TERRA_REPO=$up TERRA_BRANCH=pinned
+git -C "$up" tag pinned-tag "$c2"   # the ref the pin rides on is a tag, as in production; c2 is its tip, c1 is in its history
+export PATH=$tmp/bin:$PATH MVN=$tmp/bin/mvn TERRA_MVN_ARGS= MVN_MARK=$tmp/mvn.calls TERRA_REPO=$up TERRA_REF=refs/tags/pinned-tag
 
 refused() {  # refused <name> <pin sha> [prepare-cmd]: terra-build.sh must exit non-zero and never call mvn
     local n=$1 pin=$2; : > "$MVN_MARK"; rm -rf "$tmp/o-$n" "$tmp/o-$n.src"
@@ -36,6 +37,8 @@ refused unknown 0123456789abcdef0123456789abcdef01234567
 refused abbreviated "${c1:0:12}"
 refused off-branch "$off" "git init -q $tmp/o-off-branch.src && git -C $tmp/o-off-branch.src fetch -q $up other:refs/heads/other"
 refused empty ""
+refused missing-ref "$c1" "export TERRA_REF=refs/tags/no-such-tag"; TERRA_REF=refs/tags/pinned-tag
+grep -q "cannot fetch refs/tags/no-such-tag" "$tmp/out-missing-ref" || { echo "FAIL: a ref that cannot be fetched must die at the fetch"; cat "$tmp/out-missing-ref"; exit 1; }
 refused dirty "$c1" "git clone -q $up $tmp/o-dirty.src && git -C $tmp/o-dirty.src checkout -q $c1 && echo dirt >> $tmp/o-dirty.src/pom.xml"
 
 : > "$MVN_MARK"; printf '%s\n' "$c1" > "$tmp/pin-ok"

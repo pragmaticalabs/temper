@@ -7,10 +7,13 @@ import java.util.List;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
+import org.pragmatica.temper.v2.agent.adapter.TreeAdapters;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.seam.Grammar;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
+import org.pragmatica.temper.v2.agent.seam.HostTree;
 
 import org.junit.jupiter.api.Test;
 
@@ -32,9 +35,15 @@ class PathTableHostIT {
         var zfs = present(files, HostPath.ARC_MAX.path());
         var problems = new ArrayList<String>();
 
+        var tree = TreeAdapters.rootedTree(Path.of("/"));
+
         for (var entry : HostPath.values()) {
             for (var path : paths(entry)) {
-                problems.addAll(problem(files, entry, path, !entry.zfsOnly() || zfs));
+                problems.addAll(entry.listed()
+                                ? listing(tree, path)
+                                : entry.program()
+                                  ? presence(files, path)
+                                  : problem(files, entry, path, !entry.zfsOnly() || zfs));
             }
         }
 
@@ -52,16 +61,26 @@ class PathTableHostIT {
         assertThat(listed.unwrap()).isNotEmpty();
     }
 
+    /// A per-process entry is read for this process; a listed entry is a directory that must list.
     private static List<String> paths(HostPath entry) {
-        return entry.perCgroup()
-               ? cgroups(entry).stream()
-                         .map(cgroup -> entry.in(cgroup).unwrap())
-                         .toList()
-               : List.of(entry.path());
+        return entry.perPid()
+               ? List.of(entry.of(ProcessHandle.current().pid()))
+               : entry.perCgroup()
+                 ? cgroups(entry).stream().map(cgroup -> entry.in(cgroup).unwrap()).toList()
+                 : List.of(entry.path());
     }
 
-    /// `memory.max` is the queue's cap and `memory.events.local` is the queue's own; `memory.current`, `memory.stat` and
-    /// `memory.events` are read for the three slices.
+    /// A program is asked about, not read: it may be absent (the fence by absence is a design answer, `atq` absent), but never unreadable.
+    private static List<String> presence(HostFiles files, String path) {
+        return files.present(path).fold(cause -> List.of(path + ": " + cause.message()), _ -> List.of());
+    }
+
+    private static List<String> listing(HostTree tree, String path) {
+        return tree.children(path).fold(cause -> List.of(path + ": " + cause.message()), _ -> List.of());
+    }
+
+    /// `memory.max` is the queue's cap and `memory.events.local` is the queue's own; every other per-cgroup entry is read for
+    /// the three slices.
     private static List<String> cgroups(HostPath entry) {
         return entry == HostPath.CGROUP_MEMORY_MAX || entry == HostPath.CGROUP_MEMORY_EVENTS_LOCAL
                ? List.of(Cgroups.QUEUE)
@@ -86,8 +105,10 @@ class PathTableHostIT {
         return text.fold(() -> required
                                ? List.of(path + ": absent")
                                : List.<String> of(),
-                         content -> HostText.table(entry.grammar(), content)
-                                            .fold(cause -> List.of(path + ": " + cause.message()),
-                                                  _ -> List.<String> of()));
+                         content -> entry.grammar() == Grammar.NO_TEXT
+                                    ? List.<String> of()
+                                    : HostText.table(entry.grammar(), content)
+                                              .fold(cause -> List.of(path + ": " + cause.message()),
+                                                    _ -> List.<String> of()));
     }
 }

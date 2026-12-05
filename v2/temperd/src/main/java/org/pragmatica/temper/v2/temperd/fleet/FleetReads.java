@@ -1,0 +1,142 @@
+package org.pragmatica.temper.v2.temperd.fleet;
+
+import java.util.List;
+
+import org.pragmatica.aether.resource.db.Sql;
+import org.pragmatica.aether.resource.db.SqlConnector;
+import org.pragmatica.aether.slice.annotation.Slice;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Promise;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.controller.Alarm;
+import org.pragmatica.temper.v2.controller.Alarms;
+import org.pragmatica.temper.v2.controller.Fleet;
+import org.pragmatica.temper.v2.controller.Host;
+import org.pragmatica.temper.v2.controller.HostSilence;
+import org.pragmatica.temper.v2.controller.ReadClock;
+import org.pragmatica.temper.v2.controller.Report;
+import org.pragmatica.temper.v2.controller.SilenceCause;
+import org.pragmatica.temper.v2.controller.Ticket;
+import org.pragmatica.temper.v2.controller.TunnelEvent;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
+import org.pragmatica.temper.v2.temperd.rows.HostRows;
+import org.pragmatica.temper.v2.temperd.rows.TicketRows;
+
+
+/// The read half of the Fleet slice (design 11.1: `GET /api/v1/hosts`, `GET /api/v1/alarms`). A slice reads rows and calls the
+/// core: silence is `HostSilence`'s derivation (IB5) and the alarm list is `Alarms.list`, both computed on this read from the
+/// rows and never stored. The host writes (tunnel, drain, retire, readmit) and the lane reads are other lanes' slices.
+/// MARKED GUESSES: the slice is named `FleetReads` because the core's `Fleet` is the rows record; `side-by-side-overdue` reads
+/// no `cutover_started_at` row and no terms list yet (no table holds them on this branch), so it never opens here; the two
+/// reads of one alarm list are not one snapshot (read committed, as the Tickets slice's list).
+@Slice
+public interface FleetReads {
+    /// One host as `GET /api/v1/hosts` serves it. `stale` is `STALE` (IB5): a live host silent past `T` of
+    /// `max(last_poll, controller_started_at)`; `cause` is present exactly then (`tunnel-down` when the tunnel event is newer than
+    /// the last poll, else `agent-silent`, §5.3).
+    record HostServed(String name,
+                      String state,
+                      Option<Long> epoch,
+                      Option<UtcInstant> lastPoll,
+                      boolean stale,
+                      Option<String> cause,
+                      Option<String> tunnelEvent,
+                      Option<UtcInstant> tunnelEventAt,
+                      List<String> localAlarms) {
+        public static HostServed hostServed(String name,
+                                            String state,
+                                            Option<Long> epoch,
+                                            Option<UtcInstant> lastPoll,
+                                            boolean stale,
+                                            Option<String> cause,
+                                            Option<String> tunnelEvent,
+                                            Option<UtcInstant> tunnelEventAt,
+                                            List<String> localAlarms) {
+            return new HostServed(name,
+                                  state,
+                                  epoch,
+                                  lastPoll,
+                                  stale,
+                                  cause,
+                                  tunnelEvent,
+                                  tunnelEventAt,
+                                  List.copyOf(localAlarms));
+        }
+
+        static HostServed served(Host host, ReadClock clock) {
+            return hostServed(host.name().text(),
+                              host.state().name(),
+                              host.epoch(),
+                              host.lastPoll(),
+                              HostSilence.stale(host, clock),
+                              staleCause(host, clock),
+                              host.tunnel().map(TunnelEvent::text),
+                              host.tunnel().map(TunnelEvent::at),
+                              host.report().map(Report::localAlarms).or(List.of()));
+        }
+
+        private static Option<String> staleCause(Host host, ReadClock clock) {
+            return HostSilence.stale(host, clock)
+                   ? HostSilence.silence(host, clock).map(SilenceCause::text)
+                   : Option.none();
+        }
+    }
+
+    /// One open alarm as `GET /api/v1/alarms` serves it: `id` is the alarm's text (`host-stale(cloudbb-9)`), the one a push
+    /// compares to find a new alarm.
+    record AlarmServed(String id, String name, Option<String> subject) {
+        public static AlarmServed alarmServed(String id, String name, Option<String> subject) {
+            return new AlarmServed(id, name, subject);
+        }
+
+        static AlarmServed served(Alarm alarm) {
+            return alarmServed(alarm.text(), alarm.name(), alarm.subject());
+        }
+    }
+
+    Promise<List<HostServed>> hosts();
+    Promise<List<AlarmServed>> alarms();
+
+    static FleetReads fleetReads(@Sql SqlConnector connector) {
+        return new fleetReads(connector);
+    }
+
+    record fleetReads(SqlConnector connector) implements FleetReads {
+        private static final String OPEN_TICKETS = TicketRows.SELECT_ROWS
+                                                 + " WHERE t.state IN ('WAITING', 'OFFERED') ORDER BY t.id";
+
+        @Override
+        public Promise<List<HostServed>> hosts() {
+            return Promise.all(ControllerClock.read().async(),
+                               HostRows.fleet(connector))
+                          .map(fleetReads::hostsServed);
+        }
+
+        @Override
+        public Promise<List<AlarmServed>> alarms() {
+            return Promise.all(ControllerClock.read().async(),
+                               HostRows.fleet(connector),
+                               connector.queryList(OPEN_TICKETS, TicketRows::ticket))
+                          .map(fleetReads::alarmsServed);
+        }
+
+        private static List<HostServed> hostsServed(ReadClock clock, Fleet fleet) {
+            return fleet.hosts()
+                        .stream()
+                        .map(host -> HostServed.served(host, clock))
+                        .toList();
+        }
+
+        private static List<AlarmServed> alarmsServed(ReadClock clock, Fleet fleet, List<Ticket> open) {
+            return Alarms.list(open,
+                               fleet,
+                               Option.none(),
+                               List.of(),
+                               clock)
+                         .stream()
+                         .map(AlarmServed::served)
+                         .toList();
+        }
+    }
+}
