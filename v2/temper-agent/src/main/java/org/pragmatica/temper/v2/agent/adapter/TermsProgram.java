@@ -1,61 +1,51 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.util.List;
-
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.guard.GuardTerms;
-import org.pragmatica.temper.v2.agent.seam.CommandRunner;
-import org.pragmatica.temper.v2.agent.seam.HostFiles;
-import org.pragmatica.temper.v2.agent.seam.HostState;
 import org.pragmatica.temper.v2.protocol.check.Components;
+import org.pragmatica.temper.v2.terms.Bytes;
+import org.pragmatica.temper.v2.terms.Sha256;
+import org.pragmatica.temper.v2.terms.TermsClient;
 
 
-/// The terms the agent decides by, read through `temper-terms`, the one program that turns the terms file into numbers (design
-/// 5.1; a second parser here is a second authority): `get A | arc_cap | reserve | disk_floor`, each one integer and a newline, and
-/// the sha-256 of the terms file, which the poll reports as `terms_sha256`. Read at every use (MARKED GUESS G1: five short
-/// processes per poll, in exchange for a terms file that is never stale); a refusal, an output that is not one integer, a program
-/// that cannot be started or an absent file is a failure, never a default. `overlap` is `none` until C17 reads it (the upper
-/// bound, `GuardTerms`). The runner sets no deadline (`HostAdapters.processRunner`): the bounded runner of S2 WP8 replaces it once
-/// that merges.
-public record TermsProgram(CommandRunner runner, HostFiles files, String workspace) implements TermsSource {
-    private static final String PROGRAM = "temper-terms";
-    private static final String TERMS_FILE = "/etc/temper/terms";
-
-    public TermsProgram(CommandRunner runner, HostFiles files, String workspace) {
-        this.runner = runner;
-        this.files = files;
+/// The terms the agent decides by, read through `TermsClient`, the one Java code that runs `temper-terms`, the one program that
+/// turns the terms file into numbers (design 5.1; a second parser or a second hasher here is a second authority): `A`, `arc_cap`,
+/// `reserve`, `disk_floor`, each one integer, and the sha-256 of the terms file, which the poll reports as `terms_sha256`
+/// (`temper-terms sha256`, C-WP9-TERMS). Read at every use (MARKED GUESS G1: five short processes per poll, in exchange for a
+/// terms file that is never stale); a refusal, an output that is not one integer, a program that cannot be started, one that
+/// outlives the client's bound or an absent file is a failure, never a default. The program's path and the bound of a run are the
+/// client's. `overlap` is `none` until C17 reads it (the upper bound, `GuardTerms`). The call gate (`TermsAccessArchTest`) pins
+/// this class as one that may call the client; it names neither the program nor the terms file.
+public record TermsProgram(TermsClient client, String workspace) implements TermsSource {
+    public TermsProgram(TermsClient client, String workspace) {
+        this.client = client;
         this.workspace = workspace;
         Components.nonNull(this);
     }
 
-    public static TermsProgram termsProgram(CommandRunner runner, HostFiles files, String workspace) {
-        return new TermsProgram(runner, files, workspace);
+    public static TermsProgram termsProgram(TermsClient client, String workspace) {
+        return new TermsProgram(client, workspace);
     }
 
     @Override
     public Result<AgentTerms> read() {
-        return Result.all(term("A"), term("arc_cap"), term("reserve"), term("disk_floor"), sha256()).flatMap(this::terms);
+        return Result.all(client.a(),
+                          client.arcCap(),
+                          client.reserve(),
+                          client.diskFloor(),
+                          client.termsSha256())
+                     .flatMap(this::terms);
     }
 
-    private Result<AgentTerms> terms(long a, long arcCap, long reserve, long diskFloor, String sha256) {
-        return GuardTerms.guardTerms(arcCap,
-                                     reserve,
+    private Result<AgentTerms> terms(Bytes a, Bytes arcCap, Bytes reserve, Bytes diskFloor, Sha256 sha256) {
+        return GuardTerms.guardTerms(arcCap.value(),
+                                     reserve.value(),
                                      Option.none(),
-                                     diskFloor,
+                                     diskFloor.value(),
                                      workspace)
-                         .map(guard -> AgentTerms.agentTerms(a, guard, sha256));
-    }
-
-    private Result<Long> term(String name) {
-        var argv = List.of(PROGRAM, "get", name);
-
-        return runner.run(argv)
-                     .flatMap(output -> output.stdout(argv))
-                     .flatMap(text -> HostState.integer("temper-terms get " + name, text));
-    }
-
-    private Result<String> sha256() {
-        return HostState.read(files, TERMS_FILE).flatMap(Sha256::of);
+                         .map(guard -> AgentTerms.agentTerms(a.value(),
+                                                             guard,
+                                                             sha256.value()));
     }
 }

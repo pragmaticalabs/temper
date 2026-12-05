@@ -19,6 +19,7 @@ import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.terms.TermsClient;
 
 import static org.pragmatica.lang.Unit.unit;
 
@@ -59,7 +60,7 @@ public sealed interface AgentMain {
         var tickets = BookStores.jsonStore(DiskTickets.diskTickets(HostDirectories.rootedDirectories(host),
                                                                    files,
                                                                    dir.resolve("tickets").toString()));
-        var terms = TermsProgram.termsProgram(HostAdapters.processRunner(), files, dir.toString());
+        var terms = TermsProgram.termsProgram(TermsClient.installed(), dir.toString());
         var disk = HostAdapters.fileStoreDisk();
         var refusals = Refusals.refusals();
         var revocation = Revocation.revocation(tickets,
