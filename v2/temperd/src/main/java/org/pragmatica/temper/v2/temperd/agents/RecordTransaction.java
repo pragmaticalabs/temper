@@ -10,6 +10,7 @@ import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.controller.Archive;
 import org.pragmatica.temper.v2.controller.ControllerError.ArchiveTooLarge;
@@ -19,6 +20,7 @@ import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.controller.Upload;
 import org.pragmatica.temper.v2.controller.Upload.Repeat;
 import org.pragmatica.temper.v2.controller.Upload.Stored;
+import org.pragmatica.temper.v2.protocol.record.RecordBound;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
@@ -87,20 +89,24 @@ sealed interface RecordTransaction {
                : RecordReply.badRequest(cause.message());
     }
 
+    /// The size bound (C-RPAB-BOUND) is read in two steps, each alone: the encoded body is capped first, by `RecordBound.encodedLimit()`
+    /// (computed from the one bound), before it is parsed or decoded; then the record and the archive, as decoded, are counted against
+    /// `RecordBound.STORED_LIMIT` through the core's [Archive], before any row is read. `Result.all` would wrap a refusal in a composite
+    /// cause, which the reply mapping would read as a `400` instead of the `413` (C-S3-ARCHIVE), so each refusal is returned on its own.
+    /// The `log` bound is an ingest check ([IngestChecks]), a `409`.
     private static Result<Parsed> parsed(RecordRequest request) {
-        return Wire.MAPPER.readString(request.body(),
-                                      UploadBody.class)
-                          .flatMap(upload -> bounded(request, upload));
+        return encodedWithinCap(request).flatMap(body -> Wire.MAPPER.readString(body, UploadBody.class))
+                               .flatMap(upload -> decoded(request, upload));
     }
 
-    /// The size bound (record and archive together, 16 MiB) is checked first and alone: `Result.all` would wrap its refusal in a
-    /// composite cause, which the reply mapping would read as a `400` instead of the `413` (C-S3-ARCHIVE). The `log` bound is an ingest
-    /// check ([IngestChecks]), a `409`.
-    private static Result<Parsed> bounded(RecordRequest request, UploadBody upload) {
-        return Archive.archive(request.body().getBytes(StandardCharsets.UTF_8).length,
-                               "",
-                               "")
-                      .flatMap(_ -> decoded(request, upload));
+    private static Result<String> encodedWithinCap(RecordRequest request) {
+        return Verify.ensure((long) request.body().getBytes(StandardCharsets.UTF_8).length,
+                             Verify.Is::lessThanOrEqualTo,
+                             RecordBound.encodedLimit(),
+                             bytes -> ArchiveTooLarge.archiveTooLarge("encoded body",
+                                                                      bytes,
+                                                                      RecordBound.encodedLimit()))
+                     .map(_ -> request.body());
     }
 
     private static Result<Parsed> decoded(RecordRequest request, UploadBody upload) {
@@ -109,7 +115,14 @@ sealed interface RecordTransaction {
                           Result.lift(Causes::fromThrowable,
                                       () -> upload.archiveB64()
                                                   .map(text -> Base64.getDecoder().decode(text))))
-                     .flatMap((raw, archive) -> parsed(request, raw, archive));
+                     .flatMap((raw, archive) -> stored(raw, archive).flatMap(_ -> parsed(request, raw, archive)));
+    }
+
+    /// The record and the archive together, as they would be stored, within `RecordBound.STORED_LIMIT`.
+    private static Result<Archive> stored(byte[] raw, Option<byte[]> archive) {
+        return Archive.archive(raw.length + archive.map(bytes -> bytes.length).or(0),
+                               "",
+                               "");
     }
 
     /// The hash is over the decoded bytes as they came; they are parsed to validate and to read the lease fields, never re-encoded.

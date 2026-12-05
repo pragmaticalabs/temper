@@ -18,6 +18,7 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.entry.AgentKey;
 import org.pragmatica.temper.v2.agent.upload.RecordTransport;
 import org.pragmatica.temper.v2.agent.upload.UploadError;
+import org.pragmatica.temper.v2.protocol.record.RecordBound;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 
@@ -28,12 +29,12 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// JSON record would be parsed and written again on the way. delta-log-laneclose §1.1 changes the archive's part of it: the ingest
 /// checks sha256 and tar form of the archive against the record's `archive` field, so the archive travels as the tar's own bytes, not
 /// as two strings. MARKED GUESS: the member name `archive_b64`). Nothing is parsed here. The record and the archive together are at
-/// most 16 MiB (design 1005), counted before the encoding; a body over it is never sent.
+/// most `RecordBound.STORED_LIMIT` bytes (design 1005, C-RPAB-BOUND: the bytes the controller stores, counted before the encoding, the
+/// quantity the controller counts after decoding); a pair over it is never sent.
 public sealed interface HttpRecordTransport {
     String ROUTE = "/agent/v1/records/";
     String KEY_HEADER = "X-API-Key";
     Duration TIMEOUT = Duration.ofSeconds(60);
-    long BODY_LIMIT = 16L<< 20;
 
     static RecordTransport httpRecordTransport(HttpClient client, URI controller, AgentKey key) {
         return (id, record, archive) -> body(id, record, archive).flatMap(body -> request(controller.resolve(ROUTE + id.value()),
@@ -48,7 +49,7 @@ public sealed interface HttpRecordTransport {
         var size = (long) record.length + archive.length;
 
         return Verify.ensure(size,
-                             total -> total <= BODY_LIMIT,
+                             total -> total <= RecordBound.STORED_LIMIT,
                              UploadError.TooLarge.tooLarge(id.value(),
                                                            "body",
                                                            size))
@@ -56,8 +57,10 @@ public sealed interface HttpRecordTransport {
     }
 
     private static byte[] framed(byte[] record, byte[] archive) {
-        return bytes("{\"record_b64\":\"" + Base64.getEncoder().encodeToString(record)
-                    + "\",\"archive_b64\":\"" + Base64.getEncoder().encodeToString(archive)
+        return bytes("{\"" + RecordBound.RECORD_FIELD
+                    + "\":\"" + Base64.getEncoder().encodeToString(record)
+                    + "\",\"" + RecordBound.ARCHIVE_FIELD
+                    + "\":\"" + Base64.getEncoder().encodeToString(archive)
                     + "\"}");
     }
 
