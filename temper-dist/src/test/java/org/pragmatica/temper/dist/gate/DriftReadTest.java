@@ -244,7 +244,7 @@ class DriftReadTest {
             Files.createSymbolicLink(box.root.resolve("etc/temper/drift-baseline.json"),
                                      java.nio.file.Path.of("/etc/hostname"));
         });
-        assertRefused(box.compare(), "cannot open");
+        assertRefused(box.compare(), "is not a regular file owned by root");
     }
 
     @Test
@@ -1287,9 +1287,9 @@ class DriftReadTest {
     }
 
     @Test
-    void aShortPasswdLineOfTheSubject_isSkipped() throws Exception {
+    void aShortPasswdLineOfTheSubject_isTheFirstLineOfItsName_soTheRunIsRefused_notSkipped() throws Exception {
         box.mutate(() -> box.put("etc/passwd", "temper:x\n" + Files.readString(box.root.resolve("etc/passwd"))));
-        assertOnly(box.compare(), 0);
+        assertRefused(box.compare(), "not an account line");
     }
 
     @Test
