@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent.window;
 
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.seam.ByteCounts;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostTable;
@@ -15,6 +16,7 @@ public record EventCounts(long oomKill, long oom) {
         this.oomKill = oomKill;
         this.oom = oom;
         Components.nonNull(this);
+        ByteCounts.check(EventCounts.class, oomKill, oom).unwrap();
     }
 
     public static EventCounts eventCounts(long oomKill, long oom) {
