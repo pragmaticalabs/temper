@@ -1144,7 +1144,7 @@ class RootIoTest {
         var object = tmp.resolve("second-store").resolve(blob.substring(0, 2)).resolve(blob.substring(2));
 
         Files.delete(object);
-        var made = new ProcessBuilder("/usr/bin/mkfifo", object.toString()).start().waitFor();
+        var made = HermeticProcess.cleared(HermeticProcess.builder(List.of("/usr/bin/mkfifo", object.toString()))).start().waitFor();
         var original = Files.readString(fx.rootIo);
         var patched = original.replace("TOOL_TIMEOUT = 120", "TOOL_TIMEOUT = 3");
 
@@ -1648,7 +1648,7 @@ class RootIoTest {
 
     private Path fifo(String name) throws Exception {
         var path = fx.root.resolve("etc").resolve(name);
-        var process = new ProcessBuilder("/usr/bin/mkfifo", path.toString()).start();
+        var process = HermeticProcess.cleared(HermeticProcess.builder(List.of("/usr/bin/mkfifo", path.toString()))).start();
 
         assertThat(process.waitFor(30, TimeUnit.SECONDS)).isTrue();
         assertThat(process.exitValue()).isZero();
@@ -1669,7 +1669,7 @@ class RootIoTest {
     @Test
     void write_appendToAFifo_isFail_nothingIsWritten() throws Exception {
         var fifo = fifo("pipe");
-        var holder = new ProcessBuilder("/bin/sh", "-c", "exec 3<>\"$0\"; echo ready; exec sleep 60", fifo.toString()).start();
+        var holder = HermeticProcess.cleared(HermeticProcess.builder(List.of("/bin/sh", "-c", "exec 3<>\"$0\"; echo ready; exec sleep 60", fifo.toString()))).start();
 
         try {
             assertThat(holder.inputReader().readLine()).as("a reader holds the fifo open").isEqualTo("ready");
