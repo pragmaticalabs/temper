@@ -36,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// done on any path. Breaking inputs: a decoded path carrying `%0A`, an agent's `local_alarms[]` entry carrying `\n\r`, a handler
 /// `throw`, an inner promise that fails after the handler's failure was noted.
 class FaultLogLineTest {
-    private static final String FORGED = "temperd alarm open: forged(host-a)";
+    private static final String FORGED = "temperd alarm open: forged";
 
     static Stream<Arguments> controls() {
         return Stream.of(Arguments.of("\n", "\\n"),
@@ -105,10 +105,12 @@ class FaultLogLineTest {
                                      ProtocolJson.mapper(),
                                      RouteMountMode.pathMode());
         var answers = new ArrayList<HttpResponseData>();
+        var escaped = new ArrayList<Throwable>();
 
-        var lines = Stderr.during(() -> answers.add(router.handle(request("/boom", "req-9")).await().unwrap()));
+        var lines = Stderr.during(() -> answerOrNote(router, answers, escaped));
 
-        assertThat(answers).as("the request is answered, not escaped to the server").hasSize(1);
+        assertThat(escaped).as("the exception does not escape to the server").isEmpty();
+        assertThat(answers).as("the request is answered").hasSize(1);
         assertThat(answers.getFirst().statusCode()).isEqualTo(500);
         assertThat(lines).as("one journal line").hasSize(1);
         assertThat(lines.getFirst()).contains("temperd 5xx: GET /boom status=500")
@@ -143,6 +145,14 @@ class FaultLogLineTest {
 
         assertThat(lines).hasSize(1);
         assertThat(lines.getFirst()).contains("status=500").contains("failure Result carried by a successful promise");
+    }
+
+    private static Object answerOrNote(SliceRouter router, List<HttpResponseData> answers, List<Throwable> escaped) {
+        try {
+            return answers.add(router.handle(request("/boom", "req-9")).await().unwrap());
+        } catch (RuntimeException thrown) {
+            return escaped.add(thrown);
+        }
     }
 
     private static Stub answering(int status) {
