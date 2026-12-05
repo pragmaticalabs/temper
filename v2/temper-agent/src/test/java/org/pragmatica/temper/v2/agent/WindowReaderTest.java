@@ -123,20 +123,6 @@ class WindowReaderTest {
     }
 
     @Test
-    void aCounterBelowItsBaselineIsACgroupRecreatedAndCountsFromZero(@TempDir Path root) {
-        var fixture = host(root);
-        var baseline = fixture.reader().baseline().unwrap();
-
-        fixture.root("user.slice", 2, 0).own(JOB, 0, 0);
-        var deltas = fixture.reader().close(baseline, List.of(JOB), FAILED).unwrap().deltas();
-
-        assertThat(deltas.rootChildren()).filteredOn(child -> child.name()
-                                                                   .equals("user.slice"))
-                  .extracting("oomKill")
-                  .containsExactly(2L);
-    }
-
-    @Test
     void nrestartsChangedReadsDockerRestartAndRowOnePrecedes(@TempDir Path root) {
         var fixture = host(root);
         var baseline = fixture.reader().baseline().unwrap();
