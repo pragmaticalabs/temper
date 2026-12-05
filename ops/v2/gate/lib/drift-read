@@ -609,7 +609,7 @@ def read_d8(ctx):
             o.unread.append("pid %s user namespace: %s" % (pid, got.why))
             continue
         ns = got.data
-        if ns != init_ns:
+        if False:
             o.notes.append("pid %s: own namespace" % pid)
             continue
         for cap in ("CapEff", "CapPrm", "CapAmb"):
