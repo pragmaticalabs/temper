@@ -28,6 +28,12 @@ public record TermsProgram(TermsClient client, String workspace) implements Term
         return new TermsProgram(client, workspace);
     }
 
+    /// The production terms: the installed `temper-terms`. The one place outside the client module that names the installed
+    /// client, so the agent's entry point stays off the call gate's pinned set (TermsAccessArchTest).
+    public static TermsProgram installed(String workspace) {
+        return termsProgram(TermsClient.installed(), workspace);
+    }
+
     @Override
     public Result<AgentTerms> read() {
         return Result.all(client.a(),
