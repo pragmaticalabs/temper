@@ -1312,7 +1312,7 @@ def closure_red(edges, allowed, targets):
     targets = targets | {node("u", a) for a in allowed}
     for src in sorted(found, key=lambda x: (x != node("u", AETHER), x)):
         who = src[2:]
-        if src.startswith("u:") and who not in allowed:
+        if src.startswith("u:") and who not in allowed | {AETHER}:
             for dst, power in edges.table[src]:  # every edge that reaches, each with its path
                 if dst in targets or dst in found:
                     out.append("aether: %s%s (path: %s)" % ("" if who == AETHER else "principal %s: " % who, power,
