@@ -97,12 +97,13 @@ class SealedHashIsTheFilesHashTest {
 
     @Test
     void thePollsSealedListCarriesTheHashOfEachRecordOnDiskAndNoUnsealedTicket(@TempDir Path dir) throws Exception {
-        Files.createDirectories(dir.resolve("t00000000001"));
-        Files.createDirectories(dir.resolve("t00000000002"));
-        var fixture = SealFixture.of(dir.resolve("host"), ENDED).onDisk(dir);
+        var book = dir.resolve("tickets");
+        Files.createDirectories(book.resolve("t00000000001"));
+        Files.createDirectories(book.resolve("t00000000002"));
+        var fixture = SealFixture.of(dir.resolve("host"), ENDED).onDisk(book);
         var sealed = fixture.sealer().seal(fixture.job(false)).unwrap();
 
-        var listed = SealedHashes.sealedHashes(new DiskTickets(dir)).unwrap();
+        var listed = SealedHashes.sealedHashes(new DiskTickets(book)).unwrap();
 
         assertThat(listed).containsExactly(Sealed.sealed(SealFixture.TICKET, sealed.hash()));
     }

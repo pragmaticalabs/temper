@@ -48,7 +48,7 @@ class JobBookSumTest {
 
     @Test
     void aSealedTicketDoesNotCountWhateverFilesItKeeps() {
-        var tickets = FakeTickets.empty().accepted("a00000000001", 1, 3 * GIB).sealed("a00000000001").granted("g00000000001", 2 * GIB).sealed("g00000000001").accepted("a2", 2, GIB);
+        var tickets = FakeTickets.empty().accepted("a00000000001", 1, 3 * GIB).sealed("a00000000001").granted("g00000000001", 2 * GIB).sealed("g00000000001").accepted("a00000000002", 2, GIB);
 
         assertThat(read(tickets).sum()).isEqualTo(GIB);
     }

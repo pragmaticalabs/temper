@@ -120,13 +120,15 @@ public sealed interface DiskRecordWriter {
     }
 
     /// The link and the unlink of the sibling both run, in that order, whether or not the link failed: no sibling is left behind by
-    /// a writer that lost, and the link's own failure (the refusal) is the one reported.
+    /// a writer that lost. The link's own failure (the typed refusal) is the one reported and an unlink failure that follows a
+    /// failed link is dropped, FER: the caller acts on the refusal, and a sibling left behind is never `record.json`. An unlink
+    /// failure after a link that worked is reported (the record stays in place).
     private static Result<Unit> linked(Path from, Path to, Fn1<Cause, String> exists) {
-        return Result.all(Result.lift(linkFailure(to, exists),
-                                      (ThrowingFn0<Path>)() -> Files.createLink(to, from)),
-                          Result.lift(unwritten(from),
-                                      (ThrowingRunnable)() -> Files.deleteIfExists(from)))
-                     .map((link, unlink) -> unit());
+        var link = Result.lift(linkFailure(to, exists), (ThrowingFn0<Path>)() -> Files.createLink(to, from));
+        var unlink = Result.lift(unwritten(from), (ThrowingRunnable)() -> Files.deleteIfExists(from));
+
+        return link.flatMap(done -> unlink)
+                   .map(done -> unit());
     }
 
     private static Fn1<Cause, Throwable> linkFailure(Path to, Fn1<Cause, String> exists) {
