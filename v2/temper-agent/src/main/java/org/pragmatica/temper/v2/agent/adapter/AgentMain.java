@@ -15,7 +15,6 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.book.Retirement;
 import org.pragmatica.temper.v2.agent.book.Revocation;
-import org.pragmatica.temper.v2.agent.drift.Rootless;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
