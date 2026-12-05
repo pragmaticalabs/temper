@@ -306,8 +306,9 @@ def load_ledger_form(env):
     path = os.path.join(env.lib, "ledger_form.py")
     state, source = host_read(CODE, (path, env.lib_top), env.lib_owner)
     namespace = {"__name__": "ledger_form"}
-    exec(compile(source, path, "exec", dont_inherit=True), namespace)
-    return namespace["ledger_last_line"]
+    sys.path.insert(0, env.lib)
+    import ledger_form
+    return ledger_form.ledger_last_line
 
 
 def id_token(token):
