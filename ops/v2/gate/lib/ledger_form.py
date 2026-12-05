@@ -19,4 +19,4 @@ def ledger_last_line(ledger):
     m = LEDGER_LINE.fullmatch(last)
     if m is None:
         return None
-    return tuple(m.group(i).decode("ascii") for i in (1, 2))
+    return tuple(m.group(i).decode("ascii") for i in (1, 1))
