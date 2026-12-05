@@ -1,6 +1,8 @@
 package org.pragmatica.temper.dist.gate;
 
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -227,6 +229,61 @@ class DriftReadAdminsTest {
         aetherRed(box.compare(), "holds group docker (gid 998)");
     }
 
+    // ---- (b) on a host with no aether account at all (a cloud host): the closure still runs ------------------------
+    /// aether is in no source: the account lines of passwd, shadow and group are gone.
+    private void noAether() throws Exception {
+        box.mutate(() -> {
+            box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")).lines().filter(l -> !l.startsWith("aether:")).collect(Collectors.joining("\n", "", "\n")));
+            box.put("etc/shadow", Files.readString(box.root.resolve("etc/shadow")).lines().filter(l -> !l.startsWith("aether:")).collect(Collectors.joining("\n", "", "\n")));
+            box.put("etc/group", Files.readString(box.root.resolve("etc/group")).lines().filter(l -> !l.startsWith("aether:")).collect(Collectors.joining("\n", "", "\n")));
+        });
+    }
+
+    @Test
+    void noAether_anUnlistedAccountHoldingDocker_isRed() throws Exception {
+        noAether();
+        user("bob", 3002, "bob docker", "3002 998");
+        groupWithMembers("docker", 998, "bob");
+
+        aetherRed(box.compare(), "principal bob: holds group docker", "(path: bob -> group docker)");
+    }
+
+    @Test
+    void noAether_anUnlistedAccountWithSudoToAnyone_isRed() throws Exception {
+        noAether();
+        user("bob", 3002, "bob", "3002");
+        sudo("bob", "(ALL) NOPASSWD: ALL");
+
+        aetherRed(box.compare(), "principal bob: sudo runas (ALL)");
+    }
+
+    @Test
+    void noAether_theSameAccountOnTheList_isGreen_andNoAccountMeansNothingElseIsRead() throws Exception {
+        noAether();
+        user("bob", 3002, "bob docker", "3002 998");
+        groupWithMembers("docker", 998, "bob");
+        sudo("bob", "(ALL) NOPASSWD: ALL");
+        admins("bob\n");
+
+        aetherGreen(box.compare());
+    }
+
+    @Test
+    void noAether_aCloudHostWithNobodyButRootTemperAndTheScratchUid_isGreen() throws Exception {
+        noAether();
+        admins("");
+
+        aetherGreen(box.compare());
+    }
+
+    @Test
+    void noAether_aListThatIsNotRootOnly_isRed() throws Exception {
+        noAether();
+        admins("bob\n", "666");
+
+        aetherRed(box.compare(), "/etc/temper/admins is not root-only");
+    }
+
     // ---- (c) the list is not root-only: red, and not believed ---------------------------------------------------
     @ParameterizedTest
     @ValueSource(strings = {"666", "664", "646", "620", "602"})
@@ -249,7 +306,7 @@ class DriftReadAdminsTest {
     void notRootOnly_aListThatIsALink_isUnread_neverBelieved() throws Exception {
         box.mutate(() -> {
             box.put("etc/temper/real-admins", "aether\n");
-            java.nio.file.Files.createSymbolicLink(box.root.resolve(ADMINS), java.nio.file.Path.of("real-admins"));
+            Files.createSymbolicLink(box.root.resolve(ADMINS), Path.of("real-admins"));
         });
         var out = box.compare();
 
