@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.function.Supplier;
 
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.cli.gate.GateVerbs;
 import org.pragmatica.temper.v2.cli.gate.Gateway;
 
 
@@ -20,21 +22,23 @@ public sealed interface Cli {
         }
     }
 
-    /// STUB (red): the gate verbs are not dispatched yet; the gateway is only asked for by a verb that needs it.
+    /// The gate verbs ask `gateway` only after their arguments parsed; `--version` and a usage refusal never do.
     static Answer run(List<String> args, Supplier<Result<Gateway>> gateway) {
-        return run(args);
+        return args.isEmpty()
+               ? usage("usage: temper <verb> [args] | --version")
+               : dispatch(args, gateway);
     }
 
     static Answer run(List<String> args) {
-        return args.isEmpty()
-               ? usage("usage: temper <verb> [args] | --version")
-               : dispatch(args.getFirst());
+        return run(args,
+                   () -> Causes.cause("no gateway is wired into this entry").result());
     }
 
-    private static Answer dispatch(String verb) {
-        return switch (verb) {
+    private static Answer dispatch(List<String> args, Supplier<Result<Gateway>> gateway) {
+        return switch (args.getFirst()) {
             case "--version" -> Answer.answer(0, VERSION + "\n", "");
-            default -> usage("unknown verb: " + verb + " (usage: temper <verb> [args] | --version)");
+            case "gate", "enqueue", "accept" -> GateVerbs.run(args, gateway);
+            default -> usage("unknown verb: " + args.getFirst() + " (usage: temper <verb> [args] | --version)");
         };
     }
 
