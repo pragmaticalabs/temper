@@ -63,7 +63,7 @@ FIND_BOUND = 900
 AETHER = "aether"
 # The groups whose members act as root (B4 R): the table of the reach closure and of `take`. OPEN: the gate's own group is named
 # nowhere in ops/v2 or in the design (the gate socket is group temper's), so none is listed.
-ROOT_EQUIVALENT_GROUPS = ("docker", "disk", "lxd", "sudo", "adm", "temper")
+ROOT_EQUIVALENT_GROUPS = ("docker", "disk", "lxd", "sudo", "adm", "temper", "libvirt", "incus-admin")
 # The gate's own group: temper holds it by design, so it is the one table group that temper's PRIMARY group may be (any other table
 # group as temper's primary group is a finding: D1 names it instead of masking it as `<primary>`).
 GATE_GROUP = "temper"
@@ -133,7 +133,10 @@ def host_read(path, kind="file"):
             if stat.S_ISREG(st.st_mode) and os.access(real, os.X_OK):
                 return Got(READ, real, st, "")
             return Got(ABSENT, None, st, "not an executable file")
-        fd = os.open(real, os.O_RDONLY | (os.O_NOFOLLOW if kind == "nofollow" else 0))
+        before = os.lstat(real) if kind == "nofollow" else os.stat(real)
+        if not stat.S_ISREG(before.st_mode):  # refused BEFORE the open: a FIFO's open blocks until a writer comes; O_NONBLOCK covers a swap in between
+            return Got(UNREADABLE, None, before, "not a regular file")
+        fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | (os.O_NOFOLLOW if kind == "nofollow" else 0))
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
@@ -830,7 +833,8 @@ def read_d12(ctx):
 # one is no edge).
 
 ANYONE = "anyone"
-POLKIT_RULE_DIRS = ("/etc/polkit-1/rules.d", "/usr/share/polkit-1/rules.d")
+# The directories polkitd reads rules from, as polkit's own search order: /etc, /run, /usr/local/share, /usr/share.
+POLKIT_RULE_DIRS = ("/etc/polkit-1/rules.d", "/run/polkit-1/rules.d", "/usr/local/share/polkit-1/rules.d", "/usr/share/polkit-1/rules.d")
 POLKIT_GRANTS = ("YES", "AUTH_SELF", "AUTH_SELF_KEEP")
 POLKIT_NOT_GRANTS = ("NO", "AUTH_ADMIN", "AUTH_ADMIN_KEEP", "NOT_HANDLED")
 CRON_FILES = ("/etc/crontab",)
@@ -1213,7 +1217,7 @@ def polkit_returns(path, text):
 
 
 def reach_polkit(edges, view):
-    """Edges of the polkit rule files of /etc and /usr/share: a rule that grants (YES, AUTH_SELF) to a principal other than root gives
+    """Edges of the polkit rule files of POLKIT_RULE_DIRS (/etc, /run, /usr/local/share, /usr/share): a rule that grants (YES, AUTH_SELF) to a principal other than root gives
     it root (an `addAdminRule` names the identities that approve as administrators: they act as root)."""
     everyone = [node("u", c) for c in sorted({view.canon(n) for n in view.users}) if c != view.canonical(0)]
     for d in POLKIT_RULE_DIRS:
