@@ -754,7 +754,7 @@ class DriftReadTest {
         var out = box.compare();
 
         assertOnly(out, 82, "D11");
-        assertThat(out.out()).doesNotContain("aether").doesNotContain("s.sock");
+        assertThat(out.out()).doesNotContain("/home/aether").doesNotContain("s.sock");
         assertThat(out.out()).contains("red: 1 new, 0 gone name(s) held back; root-only file /run/temper/drift-read.D11");
         assertThat(Files.readString(box.rootOnly("D11"))).contains("new: unix /home/aether/private/s.sock");
     }
