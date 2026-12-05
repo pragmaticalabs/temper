@@ -37,7 +37,13 @@ import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitStarter;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
+import org.pragmatica.temper.v2.agent.book.GrantRecord;
+import org.pragmatica.temper.v2.agent.book.TicketStore;
+import org.pragmatica.temper.v2.agent.book.UnitIdentity;
+import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
+import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.window.WindowSample;
 import org.pragmatica.temper.v2.agent.entry.AnswerExtras;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
@@ -70,22 +76,29 @@ final class ProductionWiringFixture {
     private final Path dir;
     final Stop stop = new Stop();
     private final HostBook book;
+    private final TicketStore store;
     private final AnswerExtras extras;
 
     ProductionWiringFixture(Path dir) {
+        this(dir, HostAdapters.boundedRunner(Duration.ofSeconds(30)), Path.of("/"));
+    }
+
+    /// The same wiring with the command seam and the root of the window's host reads given: the tickets stay on the real disk under `dir`.
+    ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost) {
         this.dir = dir;
         var host = Path.of("/");
-        var runner = HostAdapters.boundedRunner(Duration.ofSeconds(30));
         var argv = UnitArgv.unitArgv("1001", "/home/temper/.temper/agent/job.sh").unwrap();
         var files = HostAdapters.rootedFiles(host);
         var ticketsDir = dir.resolve("tickets");
         var ticketFiles = DiskTickets.diskTickets(HostDirectories.rootedDirectories(host), files, ticketsDir.toString());
         var tickets = BookStores.jsonStore(ticketFiles);
+
+        this.store = tickets;
         var identities = UnitIdentityFile.unitIdentityFile(ticketsDir);
         var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(ticketsDir));
         var writer = JobBookWriter.jobBookWriter(tickets,
                                                  DiskTicketCreation.diskTicketCreation(ticketsDir),
-                                                 RunWindow.runWindow(ticketFiles, WindowAdapters.reader(host, runner, HostClock.system())),
+                                                 RunWindow.runWindow(ticketFiles, WindowAdapters.reader(windowHost, runner, HostClock.system())),
                                                  JobStart.jobStart(tickets, identities, UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop)),
                                                  EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
                                                  revocation,
@@ -115,6 +128,16 @@ final class ProductionWiringFixture {
         Files.writeString(ticket(id).resolve(BookPaths.GRANT), "{\"epoch\":1,\"answer_seq\":3,\"b\":" + B + "}");
     }
 
+    /// A started ticket: `accept.json`, a `grant.json` holding the window baseline, and the identity of its unit (`unit.json`).
+    void started(TicketId id, WindowSample baseline) throws IOException {
+        accepted(id);
+        Files.writeString(ticket(id).resolve(BookPaths.GRANT),
+                          BookStores.grantText(GrantRecord.grantRecord(4, 3, B, baseline)).unwrap());
+        UnitIdentityFile.unitIdentityFile(dir.resolve("tickets"))
+                        .record(id, UnitIdentity.unitIdentity("temper-job-" + id.value(), "/run/user/1001/systemd/transient/u.service", "inv-1").unwrap())
+                        .unwrap();
+    }
+
     boolean has(TicketId id, String file) {
         return Files.exists(ticket(id).resolve(file));
     }
@@ -137,6 +160,26 @@ final class ProductionWiringFixture {
                                  FaultHook.none());
     }
 
+    /// The loop over the production wiring AND the production poll source (over `host`, a fake host the test serves): every poll body it
+    /// sends is appended to `sent`, and the transport answers `first`, then `next`.
+    PollLoop loopSending(FakeHost host, List<PollBody> sent, PollReply first, PollReply next) {
+        var replies = new ArrayDeque<>(List.of(first, next));
+        var calls = new EntryFixtures.Calls();
+
+        return PollLoop.pollLoop(WiredFixture.source(host, store, Refusals.refusals()),
+                                 body -> sent(sent, body, replies),
+                                 book,
+                                 extras,
+                                 new EntryFixtures.MemoryEpochs(calls, 4),
+                                 FaultHook.none());
+    }
+
+    private static Result<PollReply> sent(List<PollBody> sent, PollBody body, ArrayDeque<PollReply> replies) {
+        sent.add(body);
+
+        return success(replies.remove());
+    }
+
     private PollLoop over(PollReply reply) {
         var calls = new EntryFixtures.Calls();
 
@@ -146,6 +189,11 @@ final class ProductionWiringFixture {
                                  extras,
                                  new EntryFixtures.MemoryEpochs(calls, 4),
                                  FaultHook.none());
+    }
+
+    /// An answer whose only statement is `running[]`.
+    static PollReply running(List<TicketId> ids) {
+        return new PollReply.Answered(EntryFixtures.answer(Option.none(), List.of(), ids, List.of()));
     }
 
     static PollReply revoking(TicketId id) {

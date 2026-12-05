@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.agent.adapter.HostBook;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
 import org.pragmatica.temper.v2.agent.adapter.Refusals;
 import org.pragmatica.temper.v2.agent.adapter.TermsSource;
+import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
 import org.pragmatica.temper.v2.agent.drift.DriftReading;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
@@ -72,6 +73,11 @@ final class WiredFixture {
 
     static HostBook book(FakeHost host, FakeTickets tickets, DiskProbe disk, RecordingWriter writer, Refusals refusals) {
         return HostBook.hostBook(host.files(), BookStores.jsonStore(tickets), BookFixture.AGENT, disk, terms(), writer, refusals);
+    }
+
+    /// The production poll source over a store the caller built (a real ticket directory), quiet guards and drift.
+    static HostPollSource source(FakeHost host, TicketStore store, Refusals refusals) {
+        return HostPollSource.hostPollSource(host.files(), store, BookFixture.AGENT, PLENTY, terms(), refusals, quietDrift(), alarm -> {});
     }
 
     static HostPollSource source(FakeHost host, FakeTickets tickets, DiskProbe disk, Refusals refusals, List<Alarm> raised) {

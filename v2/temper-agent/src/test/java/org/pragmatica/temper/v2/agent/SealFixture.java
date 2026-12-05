@@ -22,6 +22,7 @@ import org.pragmatica.temper.v2.agent.book.UnitStop;
 import org.pragmatica.temper.v2.agent.book.RecordWriter;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.unit.RecordBuilder;
 import org.pragmatica.temper.v2.agent.unit.SealJob;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
@@ -138,6 +139,28 @@ final class SealFixture {
         return SealJob.sealJob(RecordBuilder.recordBuilder(TICKET, "cloudbb-9", 7, "v2-test", SUBMITTED, Option.none(), cancelRequested),
                                baseline,
                                List.of(JOB));
+    }
+
+    /// The command seam of the host: the unit's `show`, the window's reads.
+    CommandRunner runner() {
+        return this::run;
+    }
+
+    /// The root the window's host reads are served from.
+    Path root() {
+        return root;
+    }
+
+    /// A sealer whose host knows the unit only under the user manager of `uid`: a `show` addressed to any other manager (the bare
+    /// `systemctl --user` of the agent's own) does not find it and fails.
+    Sealer sealerOnlyUnder(String uid) {
+        return Sealer.sealer(argv -> underManager(uid, argv), windows(), BookStores.jsonStore(files), codec, writer, stopper);
+    }
+
+    private Result<CommandOutput> underManager(String uid, List<String> argv) {
+        return argv.contains("temper-job-t00000000001") && !argv.contains("XDG_RUNTIME_DIR=/run/user/" + uid)
+               ? HostError.NotRun.notRun(String.join(" ", argv), "the unit is not under this manager").result()
+               : run(argv);
     }
 
     Sealer sealer() {
