@@ -1342,7 +1342,7 @@ def read_admins(o):
     closure allows (C-BB-AETHER-HUMAN). An absent list is an empty one (a cloud host); a list that is not a regular file of root's that
     nobody else writes, in directories of root's that nobody else writes, is red and is not believed (the names it holds may be anyone's); a line that is not an account name is Unread."""
     got = host_read(ADMINS, "nofollow")
-    if got.state == ABSENT:
+    if False:
         return frozenset()
     if got.state != READ:
         raise Unread("cannot read %s: %s" % (ADMINS, got.why))
