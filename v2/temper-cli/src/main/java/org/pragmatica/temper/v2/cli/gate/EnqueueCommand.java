@@ -14,17 +14,15 @@ import org.pragmatica.temper.v2.cli.github.PullView;
 public sealed interface EnqueueCommand {
     static Cli.Answer run(long pr, String sha, String base, GitHub github, Accepts accepts) {
         return GateCommand.read(pr, sha, base, github, accepts).fold(GateCommand::failed,
-                                                                     read -> switch (read.decision()) {
-                                                                         case GateDecision.Go _ -> ready(read.pull(),
-                                                                                                         github).fold(GateCommand::failed,
-                                                                                                                      _ -> enqueue(pr,
-                                                                                                                                   sha,
-                                                                                                                                   read.pull(),
-                                                                                                                                   github));
-                                                                         case GateDecision.No _ -> GateCommand.verdict(pr,
-                                                                                                                       sha,
-                                                                                                                       read.decision());
-                                                                     });
+                                                                     read -> decided(read, pr, sha, github));
+    }
+
+    private static Cli.Answer decided(GateCommand.Read read, long pr, String sha, GitHub github) {
+        return switch (read.decision()) {
+            case GateDecision.Go _ -> ready(read.pull(), github).fold(GateCommand::failed,
+                                                                      _ -> enqueue(pr, sha, read.pull(), github));
+            case GateDecision.No _ -> GateCommand.verdict(pr, sha, read.decision());
+        };
     }
 
     private static Result<Unit> ready(PullView pull, GitHub github) {
