@@ -9,7 +9,9 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.cli.Cli;
 import org.pragmatica.temper.v2.cli.Env;
+import org.pragmatica.temper.v2.cli.Fallback;
 import org.pragmatica.temper.v2.cli.Refusal;
+import org.pragmatica.temper.v2.cli.ResultSink;
 
 
 /// The production environment of the verbs: the controller client from `TEMPER_URL` and `TEMPER_KEY`, the system clock, the
@@ -18,6 +20,7 @@ import org.pragmatica.temper.v2.cli.Refusal;
 /// read per poll (D:1415).
 public sealed interface Wiring {
     Duration READ_TIMEOUT = Duration.ofSeconds(30);
+    ResultSink RESULTS = (path, result) -> ResultFile.write(Path.of(path), result);
 
     static Result<Env> environment(Function<String, String> variables) {
         return named(variables, "TEMPER_URL", Refusal::usage).flatMap(url -> withKey(variables, url));
@@ -37,9 +40,14 @@ public sealed interface Wiring {
                        InstantSource.system(),
                        ThreadSleeper.REAL,
                        ProcessParents.CURRENT,
-                       (path, result) -> ResultFile.write(Path.of(path), result),
+                       RESULTS,
                        GitSources.GIT,
                        ProtocolSubmitCodec.PROTOCOL);
+    }
+
+    /// What a `wait` with no environment leaves its result file with: the same file writer, the system clock.
+    static Fallback fallback() {
+        return Fallback.fallback(RESULTS, InstantSource.system());
     }
 
     private static Result<String> named(Function<String, String> variables,

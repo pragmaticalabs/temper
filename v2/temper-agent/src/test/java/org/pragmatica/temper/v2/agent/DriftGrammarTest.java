@@ -20,11 +20,11 @@ class DriftGrammarTest {
     /// One file of the drift guard: where it is on the fake host, its valid lines, the lines the guard needs (`required`, the ones
     /// with a fixed number of columns `fixed`), and lines of keys the guard does not read (`unlisted`).
     enum Source {
-        SELF_STATUS(HostPath.PROC_SELF_STATUS.path(), status(), List.of(1, 2), List.of(1), List.of("Foo:\t12 kB", "Cpus_allowed_list:\t0-3,5")),
+        SELF_STATUS(HostPath.PROC_SELF_STATUS.path(), status(), List.of(1, 2, 3), List.of(1, 2), List.of("Foo:\t12 kB", "Cpus_allowed_list:\t0-3,5")),
         MANAGER_STATUS(HostPath.PROC_STATUS.of(DriftFixture.MANAGER_PID),
                        status(),
+                       List.of(1, 2, 3),
                        List.of(1, 2),
-                       List.of(1),
                        List.of("Foo:\t12 kB", "Cpus_allowed_list:\t0-3,5")),
         MIN_FREE_KBYTES(HostPath.VM_MIN_FREE_KBYTES.path(), List.of(DriftFixture.MIN_FREE + ""), List.of(0), List.of(0), List.of()),
         WATERMARK_SCALE_FACTOR(HostPath.VM_WATERMARK_SCALE_FACTOR.path(),
@@ -49,7 +49,7 @@ class DriftGrammarTest {
         }
 
         private static List<String> status() {
-            return List.of("Name:\tjava", "Uid:\t1001\t1001\t1001\t1001", "Groups:\t1001 ", "Threads:\t4");
+            return List.of("Name:\tjava", "Uid:\t1001\t1001\t1001\t1001", "Gid:\t1001\t1001\t1001\t1001", "Groups:\t1001 ", "Threads:\t4");
         }
 
         boolean isStatus() {
@@ -212,8 +212,8 @@ class DriftGrammarTest {
     void anEmptyGroupsLineIsNoGroupAndTheReadStillSucceeds(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), "Uid:\t1001\t1001\t1001\t1001\nGroups:\t\n");
-        fixture.host.file(HostPath.PROC_STATUS.of(DriftFixture.MANAGER_PID), "Uid:\t1001\t1001\t1001\t1001\nGroups:\n");
+        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), "Uid:\t1001\t1001\t1001\t1001\nGid:\t1001\t1001\t1001\t1001\nGroups:\t\n");
+        fixture.host.file(HostPath.PROC_STATUS.of(DriftFixture.MANAGER_PID), "Uid:\t1001\t1001\t1001\t1001\nGid:\t1001\t1001\t1001\t1001\nGroups:\n");
         assertThat(fixture.readOk().headroomZero()).isFalse();
     }
 
@@ -221,7 +221,7 @@ class DriftGrammarTest {
     void aGroupsLineWithAnIdThatIsNotANumberMakesTheReadFail(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), "Uid:\t1001\t1001\t1001\t1001\nGroups:\t1001 docker\n");
+        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), "Uid:\t1001\t1001\t1001\t1001\nGid:\t1001\t1001\t1001\t1001\nGroups:\t1001 docker\n");
         assertThat(fixture.read().isFailure()).isTrue();
     }
 
@@ -237,7 +237,7 @@ class DriftGrammarTest {
     void theRealUidIsTheFirstOfTheFourIds(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 
-        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), "Uid:\t1001\t5\t6\t7\nGroups:\t\n");
+        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), "Uid:\t1001\t5\t6\t7\nGid:\t1001\t1001\t1001\t1001\nGroups:\t\n");
         assertThat(fixture.readOk().headroomZero()).isFalse();
     }
 

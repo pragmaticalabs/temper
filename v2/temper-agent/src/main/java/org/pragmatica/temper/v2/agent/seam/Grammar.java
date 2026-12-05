@@ -93,7 +93,8 @@ public record Grammar(String what,
     }
 
     /// How a file lays its text out. `Lines` is every file above (keyed or bare lines, the rule of this record); the others are
-    /// the texts that are not lines of figures (C-S2-PARSE-4, C-S2-PARSE-5, and the opening line of a refusal), each read by the same one parser.
+    /// the texts that are not lines of figures (C-S2-PARSE-4, C-S2-PARSE-5, the line of words of a command's output and the opening
+    /// line of a refusal), each read by the same one parser.
     public sealed interface Form {
         /// Lines of keyed or bare figures, read against `keys`, `generic` and `required`.
         Form LINES = new Lines();
@@ -118,6 +119,12 @@ public record Grammar(String what,
             return new Opening(line);
         }
 
+        /// One line of one or more words, each pair of them at one space (`id -Gn <user>`: the names of the groups of a user). A text
+        /// that is not exactly one line, and an empty word (a leading, a trailing or a doubled space) are each unreadable.
+        static Form words() {
+            return new Words();
+        }
+
         record Lines() implements Form {}
 
         record Opening(String line) implements Form {
@@ -126,6 +133,8 @@ public record Grammar(String what,
                 Components.nonNull(this);
             }
         }
+
+        record Words() implements Form {}
 
         record Text(String lead) implements Form {
             public Text(String lead) {
@@ -151,9 +160,7 @@ public record Grammar(String what,
             /// Any text (it holds no separator, and no line end).
             WORD,
             /// A decimal number.
-            NUMBER,
-            /// No text or comma-separated words, none of them empty: the members of a group.
-            LIST
+            NUMBER
         }
 
         public Field(String name, Kind kind) {
@@ -306,7 +313,9 @@ public record Grammar(String what,
                                                               List.of("oom_kill", "oom"));
 
     /// `/proc/<pid>/status` (and `/proc/self/status`): `Key:\tvalue...`. `Uid:` is required with its four ids (real, effective, saved,
-    /// filesystem; the agent reads the first) and `Groups:` with 0..n group ids (an empty `Groups:` is no group). Every other key
+    /// filesystem; the agent reads the first), `Gid:` likewise with its four ids (all four are read: `Groups:` lists only the
+    /// supplementary groups, so the primary gid is the one place a docker-gid process shows) and `Groups:` with 0..n group ids (an
+    /// empty `Groups:` is no group). Every other key
     /// (`Name:`, `State:`, `Cpus_allowed_list:` which holds `0-3,5`, which is not a number) is any `Key:` line, and its value is
     /// never read: `Cpus_allowed_list` stays unlisted until something reads it (C-S2-PARSE-3).
     public static final Grammar PROC_STATUS = grammar("status",
@@ -314,10 +323,12 @@ public record Grammar(String what,
                                                       List.of(),
                                                       Map.of("Uid",
                                                              Shape.shape(true, 5, 1, Unit.NONE),
+                                                             "Gid",
+                                                             Shape.shape(true, 5, 1, Unit.NONE, true),
                                                              "Groups",
                                                              Shape.VARIADIC),
                                                       List.of(Shape.VARIADIC),
-                                                      List.of("Uid", "Groups"));
+                                                      List.of("Uid", "Gid", "Groups"));
 
     public static final Grammar MIN_FREE_KBYTES = grammar("min_free_kbytes");
     public static final Grammar WATERMARK_SCALE_FACTOR = grammar("watermark_scale_factor");
@@ -335,14 +346,9 @@ public record Grammar(String what,
     /// `/proc/<pid>/cgroup` of a host that is cgroup v2 only: the one line `0::<path>`, the path absolute. The kernel writes one row
     /// per hierarchy, so a hybrid or v1 host (more than one line) is unreadable, never read as its first or last row.
     public static final Grammar PROC_CGROUP = grammar("cgroup", Form.text("0::"));
-
-    /// `getent group <gid>`: `name:passwd:gid:members`, `members` a comma list that is empty for a group with no member. One row.
-    public static final Grammar GROUP_ROW = grammar("getent group",
-                                                    Form.records(":",
-                                                                 List.of(Field.ANY_WORD,
-                                                                         Field.ANY_WORD,
-                                                                         Field.field("gid", Field.Kind.NUMBER),
-                                                                         Field.field("members", Field.Kind.LIST))));
+    /// `id -Gn <user>`: the names of the groups of the user, the primary group among them, on one line. The agent reads the set of
+    /// `temper` through it (S6), and the names are what a difference names.
+    public static final Grammar GROUP_NAMES = grammar("id -Gn", Form.words());
 
     /// `getent passwd <name>`: `name:passwd:uid:gid:gecos:home:shell`; the numbers are checked and `uid` and `gid` are read. One row.
     public static final Grammar PASSWD_ROW = grammar("getent passwd",
