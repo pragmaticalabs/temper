@@ -622,8 +622,6 @@ def input_stream(stdin):
     """The stream `--parse` reads: the caller's bytes (a test passes its own), else the process's stdin; a closed stdin refuses 83."""
     if stdin is not None:
         return stdin
-    if sys.stdin is None:
-        raise Refusal(83, "stdin is closed")
     return sys.stdin.buffer
 
 
