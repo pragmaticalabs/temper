@@ -129,14 +129,14 @@ public interface FleetReads {
         }
 
         private static List<AlarmServed> alarmsServed(ReadClock clock, Fleet fleet, List<Ticket> open) {
-            return Alarms.list(open,
-                               fleet,
-                               Option.none(),
-                               List.of(),
-                               clock)
-                         .stream()
-                         .map(AlarmServed::served)
-                         .toList();
+            return FaultLog.alarms(Alarms.list(open,
+                                               fleet,
+                                               Option.none(),
+                                               List.of(),
+                                               clock))
+                           .stream()
+                           .map(AlarmServed::served)
+                           .toList();
         }
     }
 }
