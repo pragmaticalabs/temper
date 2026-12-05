@@ -2,8 +2,10 @@ package org.pragmatica.temper.v2.cli.adapter;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
+import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -50,6 +52,20 @@ class ResultFileDurabilityTest {
         assertThat(ResultFile.write(target, result(), recording(target, false)).isSuccess()).isTrue();
         assertThat(events).containsExactly("file.force(true) targetExists=false tempExists=true",
                                            "dir.force(true) targetExists=true tempExists=false");
+    }
+
+    @Test
+    void write_movesTheTempFileOverTheTarget_withAtomicMove() {
+        var target = dir.resolve("result.json");
+        var moves = new ArrayList<List<CopyOption>>();
+        ResultFile.Mover recording = (from, to, options) -> {
+            moves.add(List.of(options));
+            return Files.move(from, to, options);
+        };
+
+        assertThat(ResultFile.write(target, result(), ResultFile.REAL, recording).isSuccess()).isTrue();
+        assertThat(moves).hasSize(1);
+        assertThat(moves.get(0)).contains(StandardCopyOption.ATOMIC_MOVE);
     }
 
     @Test

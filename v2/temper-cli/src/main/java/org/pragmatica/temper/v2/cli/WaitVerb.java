@@ -51,8 +51,10 @@ public sealed interface WaitVerb {
         return resultPath(args).fold(() -> answer, path -> left(answer, path, results, clock));
     }
 
+    /// Only for a refusal, when `Flags.parse` yielded no `Flags` to read the path from: the LAST `--result`, so a repeated flag (which
+    /// `Flags` refuses) leaves its refusal where a last-wins reader would have looked. A parsed run reads the path from `Flags` alone.
     private static Option<String> resultPath(List<String> args) {
-        var flag = args.indexOf("--result");
+        var flag = args.lastIndexOf("--result");
 
         return flag >= 0 && flag + 1 < args.size()
                ? Option.some(args.get(flag + 1))

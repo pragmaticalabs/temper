@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.CopyOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -11,6 +12,7 @@ import java.nio.file.StandardOpenOption;
 
 import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Functions.ThrowingFn2;
+import org.pragmatica.lang.Functions.ThrowingFn3;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
@@ -27,17 +29,26 @@ public sealed interface ResultFile {
 
     Opener REAL = (path, options) -> FileChannel.open(path, options);
 
+    /// How the temp file is moved over the target: the seam a test records the move options through; production moves for real.
+    interface Mover extends ThrowingFn3<Path, Path, Path, CopyOption[]> {}
+
+    Mover REAL_MOVE = (from, to, options) -> Files.move(from, to, options);
+
     static Result<Unit> write(Path target, WaitResult result) {
         return write(target, result, REAL);
     }
 
     static Result<Unit> write(Path target, WaitResult result, Opener opener) {
-        return ProtocolJson.mapper()
-                           .writeAsString(result)
-                           .flatMap(json -> store(target, json, opener));
+        return write(target, result, opener, REAL_MOVE);
     }
 
-    private static Result<Unit> store(Path target, String json, Opener opener) {
+    static Result<Unit> write(Path target, WaitResult result, Opener opener, Mover mover) {
+        return ProtocolJson.mapper()
+                           .writeAsString(result)
+                           .flatMap(json -> store(target, json, opener, mover));
+    }
+
+    private static Result<Unit> store(Path target, String json, Opener opener, Mover mover) {
         return Result.lift(Causes::fromThrowable,
                            (ThrowingFn0<Path>)() -> {
                                var dir = Files.createDirectories(target.toAbsolutePath().getParent());
@@ -54,10 +65,9 @@ public sealed interface ResultFile {
                                channel.force(true);
                            }
 
-                               Files.move(temp,
-                                          target,
-                                          StandardCopyOption.ATOMIC_MOVE,
-                                          StandardCopyOption.REPLACE_EXISTING);
+                               mover.apply(temp,
+                                           target,
+                                           new CopyOption[]{StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING});
 
                                return dir;
                            })
