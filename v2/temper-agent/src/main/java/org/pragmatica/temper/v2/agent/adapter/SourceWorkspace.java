@@ -10,7 +10,6 @@ import java.util.List;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.ThrowingFn0;
-import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
@@ -65,12 +64,15 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
                                                                 content));
     }
 
-    /// The bundle file is removed whatever the outcome was; the outcome's own failure is the one reported when both fail.
+    /// The bundle file is removed whatever the outcome was (the removal is attempted before `outcome` is looked at); the outcome's own
+    /// failure is the one reported when both fail.
     private static Result<Unit> cleaned(Path file, Result<Unit> outcome) {
-        return Result.all(outcome,
-                          Result.lift(failed("remove the bundle"),
-                                      (ThrowingFn0<Boolean>)() -> Files.deleteIfExists(file)))
-                     .map((done, _) -> done);
+        return reported(outcome,
+                        Result.lift(failed("remove the bundle"), (ThrowingFn0<Boolean>)() -> Files.deleteIfExists(file)));
+    }
+
+    private static Result<Unit> reported(Result<Unit> outcome, Result<Boolean> removal) {
+        return outcome.flatMap(done -> removal.map(_ -> done));
     }
 
     private Result<Unit> imported(Path file, String headSha) {
@@ -81,18 +83,22 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
                          .flatMap(_ -> entered(file, headSha));
     }
 
-    /// The commit the bundle's `HEAD` ref names, from `git bundle list-heads` (a header read: it needs no mirror and no pack).
+    /// The commit the bundle's `HEAD` ref names, from `git bundle list-heads` (a header read: it needs no mirror and no pack). Asked
+    /// for the one ref, git answers a line `<sha> HEAD`; no line means the bundle has no `HEAD`.
     private Result<String> bundleHead(Path file) {
-        return run(mirror, SourceWorkspace::unverifiable, "bundle", "list-heads", file.toString()).flatMap(SourceWorkspace::headOf);
+        return run(mirror,
+                   SourceWorkspace::unverifiable,
+                   "bundle",
+                   "list-heads",
+                   file.toString(),
+                   "HEAD").map(String::strip)
+                  .flatMap(SourceWorkspace::headOf);
     }
 
-    private static Result<String> headOf(String heads) {
-        return Option.from(heads.lines()
-                                .map(line -> line.strip()
-                                                 .split(" ", 2))
-                                .filter(parts -> parts.length == 2 && parts[1].equals("HEAD"))
-                                .map(parts -> parts[0])
-                                .findFirst()).toResult(SourceError.Unverifiable.unverifiable("the bundle has no HEAD ref"));
+    private static Result<String> headOf(String line) {
+        return line.isEmpty()
+               ? SourceError.Unverifiable.unverifiable("the bundle has no HEAD ref").<String> result()
+               : Result.success(line.replace(" HEAD", ""));
     }
 
     private Result<Unit> verified(Path file) {
