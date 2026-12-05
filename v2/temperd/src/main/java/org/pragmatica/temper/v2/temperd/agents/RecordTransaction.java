@@ -22,10 +22,11 @@ import org.pragmatica.temper.v2.controller.Upload.Stored;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
-import org.pragmatica.temper.v2.temperd.agents.Agents.ArchiveBody;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordRequest;
 import org.pragmatica.temper.v2.temperd.agents.Agents.UploadBody;
+import org.pragmatica.temper.v2.temperd.agents.IngestChecks.Candidate;
+import org.pragmatica.temper.v2.temperd.rows.Blobs;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 
@@ -46,10 +47,7 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 /// key (a record of another host is a `400`, not a lease question).
 sealed interface RecordTransaction {
     String INSERT = "INSERT INTO records(id, hash, body, raw) VALUES (?, ?, ?::jsonb, ?)";
-    String INSERT_ARCHIVE = "INSERT INTO archives(id, log_tail, reports) VALUES (?, ?, ?)";
     Cause NOT_THIS_UPLOAD = Causes.cause("The record names another ticket or another host than the upload does");
-    String NOT_STATED = "No sealed statement of this record from this epoch: the record is refused";
-    String NOT_THE_SEALED = "The record is not the sealed one: its hash is not the stated hash";
 
     /// The upload as read: who, which ticket, the record (`content`) and the hash of its bytes.
     record Parsed(HostName host,
@@ -58,14 +56,14 @@ sealed interface RecordTransaction {
                   String hash,
                   String body,
                   byte[] raw,
-                  Archive archive) {
+                  Option<byte[]> archive) {
         static Parsed parsed(HostName host,
                              TicketId id,
                              TicketRecord content,
                              String hash,
                              String body,
                              byte[] raw,
-                             Archive archive) {
+                             Option<byte[]> archive) {
             return new Parsed(host, id, content, hash, body, raw, archive);
         }
 
@@ -92,23 +90,30 @@ sealed interface RecordTransaction {
     private static Result<Parsed> parsed(RecordRequest request) {
         return Wire.MAPPER.readString(request.body(),
                                       UploadBody.class)
-                          .flatMap(upload -> archived(request, upload));
+                          .flatMap(upload -> bounded(request, upload));
     }
 
-    /// The archive bounds are checked first and alone: `Result.all` would wrap their refusal in a composite cause, which the
-    /// reply mapping would read as a `400` instead of the `413` (C-S3-ARCHIVE).
-    private static Result<Parsed> archived(RecordRequest request, UploadBody upload) {
-        return archive(request, upload).flatMap(archive -> decoded(request, upload, archive));
+    /// The size bound (record and archive together, 16 MiB) is checked first and alone: `Result.all` would wrap its refusal in a
+    /// composite cause, which the reply mapping would read as a `400` instead of the `413` (C-S3-ARCHIVE). The `log` bound is an ingest
+    /// check ([IngestChecks]), a `409`.
+    private static Result<Parsed> bounded(RecordRequest request, UploadBody upload) {
+        return Archive.archive(request.body().getBytes(StandardCharsets.UTF_8).length,
+                               "",
+                               "")
+                      .flatMap(_ -> decoded(request, upload));
     }
 
-    private static Result<Parsed> decoded(RecordRequest request, UploadBody upload, Archive archive) {
-        return Result.lift(Causes::fromThrowable,
-                           () -> Base64.getDecoder().decode(upload.recordB64()))
-                     .flatMap(raw -> parsed(request, raw, archive));
+    private static Result<Parsed> decoded(RecordRequest request, UploadBody upload) {
+        return Result.all(Result.lift(Causes::fromThrowable,
+                                      () -> Base64.getDecoder().decode(upload.recordB64())),
+                          Result.lift(Causes::fromThrowable,
+                                      () -> upload.archiveB64()
+                                                  .map(text -> Base64.getDecoder().decode(text))))
+                     .flatMap((raw, archive) -> parsed(request, raw, archive));
     }
 
     /// The hash is over the decoded bytes as they came; they are parsed to validate and to read the lease fields, never re-encoded.
-    private static Result<Parsed> parsed(RecordRequest request, byte[] raw, Archive archive) {
+    private static Result<Parsed> parsed(RecordRequest request, byte[] raw, Option<byte[]> archive) {
         var text = new String(raw, StandardCharsets.UTF_8);
 
         return Result.all(HostName.hostName(request.host()),
@@ -117,12 +122,6 @@ sealed interface RecordTransaction {
                           Wire.MAPPER.readString(text, TicketRecord.class))
                      .map((host, id, hash, content) -> Parsed.parsed(host, id, content, hash, text, raw, archive))
                      .flatMap(Parsed::agreed);
-    }
-
-    private static Result<Archive> archive(RecordRequest request, UploadBody upload) {
-        return Archive.archive(request.body().getBytes(StandardCharsets.UTF_8).length,
-                               upload.archive().map(ArchiveBody::logTail).or(""),
-                               upload.archive().map(ArchiveBody::reports).or(""));
     }
 
     private static Promise<RecordReply> hostRow(SqlConnector tx, Parsed parsed) {
@@ -171,34 +170,38 @@ sealed interface RecordTransaction {
         };
     }
 
-    /// RP-B, the LEVEL A invariant: the record is stored only when it hashes to what the agent stated it sealed (`sealed[]` of its poll,
-    /// kept by [Sealing]). Otherwise nothing is stored (no `records`, no archive, the ticket stays `RUNNING`, so no ack), the refusal
-    /// is written for the alarm `upload-refused(<id>)`, and the answer is `409` (IB4: the agent keeps its buffer). MARKED GUESS: an
-    /// upload with no statement is refused the same way.
+    /// RP-B, the LEVEL A invariant and the one ingest (delta-log-laneclose 1.1): the record is stored only when `tickets.sealed_hash` (H,
+    /// written by the poll) is set and the four checks pass ([IngestChecks]: sha256(raw) = H; sha256(archive) = `archive.sha256`; the
+    /// archive parses as an uncompressed tar; `log` is there and at most 2 MiB). Otherwise nothing is stored (no `records`, no blob, the
+    /// ticket stays `RUNNING`, so no ack), the refusal is written for the alarm `upload-refused(<id>)`, and the answer is `409` (IB4:
+    /// the agent keeps its buffer). A ticket with no H is refused the same way.
     private static Promise<RecordReply> guarded(SqlConnector tx, Parsed parsed, Stored stored) {
         return Sealing.statement(tx,
-                                 parsed.host(),
-                                 parsed.content().epoch(),
                                  parsed.id())
-                      .flatMap(statement -> statement.filter(parsed.hash()::equals)
-                                                     .isPresent()
-                                            ? store(tx, parsed, stored)
-                                            : refused(tx, parsed, statement));
+                      .flatMap(sealed -> checked(parsed, sealed).fold(cause -> refused(tx, parsed, cause),
+                                                                      archive -> store(tx, parsed, stored, archive)));
     }
 
-    private static Promise<RecordReply> refused(SqlConnector tx, Parsed parsed, Option<String> statement) {
-        var reason = statement.fold(() -> NOT_STATED, _ -> NOT_THE_SEALED);
+    private static Result<Candidate> checked(Parsed parsed, Option<String> sealed) {
+        return IngestChecks.statedHash(parsed.hash(),
+                                       sealed)
+                           .flatMap(_ -> IngestChecks.archive(parsed.body(),
+                                                              parsed.archive()));
+    }
 
+    private static Promise<RecordReply> refused(SqlConnector tx, Parsed parsed, Cause cause) {
         return Sealing.refused(tx,
                                parsed.host(),
                                parsed.content().epoch(),
                                parsed.id(),
                                parsed.hash(),
-                               reason)
-                      .map(_ -> RecordReply.conflict(reason));
+                               cause.message())
+                      .map(_ -> RecordReply.conflict(cause.message()));
     }
 
-    private static Promise<RecordReply> store(SqlConnector tx, Parsed parsed, Stored stored) {
+    /// The ticket row turns `INGESTED`, the `records` row (raw bytes, hash, derived jsonb) and the archive blob are written, in the one
+    /// transaction of the upload: a failure of any of them rolls all back.
+    private static Promise<RecordReply> store(SqlConnector tx, Parsed parsed, Stored stored, Candidate archive) {
         return TicketRows.updates(List.of(stored.ticket()))
                          .async()
                          .flatMap(rows -> tx.batch(TicketRows.UPDATE, rows))
@@ -207,15 +210,10 @@ sealed interface RecordTransaction {
                                                  parsed.hash(),
                                                  parsed.body(),
                                                  parsed.raw()))
-                         .flatMap(_ -> tx.update(INSERT_ARCHIVE,
-                                                 parsed.id().value(),
-                                                 utf8(parsed.archive().logTail()),
-                                                 utf8(parsed.archive().reports())))
+                         .flatMap(_ -> Blobs.insertArchive(tx,
+                                                           archive.ref().sha256(),
+                                                           archive.bytes()))
                          .map(_ -> RecordReply.stored(parsed.hash()));
-    }
-
-    private static byte[] utf8(String text) {
-        return text.getBytes(StandardCharsets.UTF_8);
     }
 
     record unused() implements RecordTransaction {}

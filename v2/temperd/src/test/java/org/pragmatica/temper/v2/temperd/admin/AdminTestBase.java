@@ -26,6 +26,7 @@ import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Accepted;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.temperd.agents.TestArchive;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
@@ -255,14 +256,16 @@ abstract class AdminTestBase {
 
         assertThat(json).contains("\"host\":\"\"", "\"epoch\":0");
 
-        return json.replace("\"host\":\"\"", "\"host\":\"" + host + "\"")
-                   .replace("\"epoch\":0", "\"epoch\":" + epoch);
+        var named = json.replace("\"host\":\"\"", "\"host\":\"" + host + "\"")
+                        .replace("\"epoch\":0", "\"epoch\":" + epoch);
+
+        return named.substring(0, named.length() - 1) + ",\"archive\":{\"sha256\":\"" + TestArchive.sha256(TestArchive.archive())
+               + "\",\"size\":" + TestArchive.archive().length + "}}";
     }
 
     /// The agent's statement `sealed[{id,hash}]` of `record` on `epoch`, as the poll leaves it (RP-B).
     void stateSealed(String host, long epoch, String id, String record) throws Exception {
-        sql("INSERT INTO sealed_statements(id, host, epoch, hash) VALUES ('" + id + "', '" + host + "', " + epoch + ", '"
-            + hashOf(record) + "') ON CONFLICT DO NOTHING");
+        sql("UPDATE tickets SET sealed_hash = '" + hashOf(record) + "' WHERE id = '" + id + "'");
     }
 
     static String hashOf(String text) throws Exception {
@@ -272,7 +275,7 @@ abstract class AdminTestBase {
     /// `PUT /agent/v1/records/{id}` from `host`'s key (IB4: the record upload is a PUT).
     HttpResponse<String> upload(String host, String id, String record) throws Exception {
         return send(authorized(keyOf(host), "/agent/v1/records/" + id).PUT(HttpRequest.BodyPublishers.ofString("{\"record_b64\":\"" + Base64.getEncoder().encodeToString(record.getBytes(StandardCharsets.UTF_8))
-                                                                                                              + "\"}")));
+                                                                                                              + "\",\"archive_b64\":\"" + Base64.getEncoder().encodeToString(TestArchive.archive()) + "\"}")));
     }
 
     /// An admin call from another thread, answered whenever the transaction gets its locks.

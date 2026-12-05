@@ -104,7 +104,7 @@ abstract class SubmitTestBase {
         var columns = StateCodec.encode(Ingested.ingested("hash-" + id, UtcInstant.utcInstant(Instant.now()).unwrap())).unwrap();
 
         harness.executeInSchema("UPDATE tickets SET state = '" + columns.state() + "', state_detail = '" + columns.detail()
-                                + "'::jsonb WHERE id = '" + id + "'");
+                                + "'::jsonb, sealed_hash = 'placeholder' WHERE id = '" + id + "'");
         harness.insertRecord(id, "hash-" + id, record(id, Exit.Exited.exited(0), Option.some(0), Option.none()));
     }
 }

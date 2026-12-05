@@ -50,20 +50,14 @@ public interface Agents {
         }
     }
 
-    /// C-S3-ARCHIVE and RP-B, the body of `PUT records/<id>`: the record's file bytes, opaque, as base64 (`record_b64`), and beside
-    /// them the bounded archive (log tail and test-report XML). The wire shape (the protocol names none) is
-    /// `{"record_b64": "...", "archive": {"log_tail": "...", "reports": "..."}}`, the archive absent when the agent has none. The record
-    /// travels as bytes so that the hash the agent stated is over the very bytes the controller stores, whatever encoder wrote them.
-    record UploadBody(String recordB64, Option<ArchiveBody> archive) {
-        public static UploadBody uploadBody(String recordB64, Option<ArchiveBody> archive) {
-            return new UploadBody(recordB64, archive);
-        }
-    }
-
-    /// The archive of an upload as sent: the tail of the unit's log and the test-report XML, both text.
-    record ArchiveBody(String logTail, String reports) {
-        public static ArchiveBody archiveBody(String logTail, String reports) {
-            return new ArchiveBody(logTail, reports);
+    /// RP-B, the body of `PUT records/<id>` (delta-log-laneclose 1.1): the record's file bytes, opaque, as base64 (`record_b64`), and the
+    /// archive the record names (`archive {sha256, size}`) as base64 (`archive_b64`), an uncompressed tar of `log` and the report XML. The
+    /// wire shape (the protocol names none) is MARKED GUESS: `{"record_b64": "...", "archive_b64": "..."}`; the archive is mandatory, so
+    /// an upload without one is refused like any failed ingest check. The record travels as bytes so that the hash the agent stated is
+    /// over the very bytes the controller stores, whatever encoder wrote them.
+    record UploadBody(String recordB64, Option<String> archiveB64) {
+        public static UploadBody uploadBody(String recordB64, Option<String> archiveB64) {
+            return new UploadBody(recordB64, archiveB64);
         }
     }
 
@@ -134,11 +128,11 @@ public interface Agents {
         }
     }
 
-    /// A stored record as it is read back: `sha256` is the hash it was stored with, `record` the exact text that hash covers, `logTail`
-    /// and `reports` the archive.
-    record RecordServed(String sha256, String record, String logTail, String reports) {
-        public static RecordServed recordServed(String sha256, String record, String logTail, String reports) {
-            return new RecordServed(sha256, record, logTail, reports);
+    /// A stored record as it is read back: `sha256` is the hash it was stored with and the ticket sealed, `record` the exact text that
+    /// hash covers (a [org.pragmatica.temper.v2.temperd.rows.VerifiedRecord]'s bytes).
+    record RecordServed(String sha256, String record) {
+        public static RecordServed recordServed(String sha256, String record) {
+            return new RecordServed(sha256, record);
         }
     }
 

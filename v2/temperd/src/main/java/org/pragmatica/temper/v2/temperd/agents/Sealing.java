@@ -12,16 +12,26 @@ import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 
-/// RP-B, the statements the agent makes about the records it sealed, and what the controller answers to them (design IB4, 5.1).
-/// `sealed[{id,hash}]` of a poll is kept per (ticket, host, epoch), the FIRST hash staying (MARKED GUESS: the agent never re-seals a
-/// record, so a second hash for one key is not a correction); `PUT records` is stored only when its record hashes to the stated hash
-/// ([RecordTransaction]). `acks[]` of the answer lists the ids the poll states whose stored record has the stated hash: the `records`
-/// row exists only once the upload committed (INGESTED), so an id is never acked before it is stored, and the hash covers the host
-/// and the epoch of the record, so the stored record is the one that host's epoch uploaded.
+/// RP-B, the statements the agent makes about the records it sealed, and what the controller answers to them (design IB4, 5.1;
+/// delta-log-laneclose 1.1). `sealed[{id,hash}]` of a poll is H: the poll writes it to `tickets.sealed_hash` ONCE, and only for the
+/// lease holder (the ticket `RUNNING` on that host and epoch). A later statement of a different H' raises the alarm
+/// `sealed-hash-conflict(<id>)` and writes nothing else; this class is the only writer of the column. `PUT records` is stored only
+/// when its record hashes to H ([RecordTransaction]). `acks[]` of the answer lists the stated ids whose stored record has the stated
+/// hash and the ticket's `sealed_hash`: the `records` row exists only once the upload committed (INGESTED), so an id is never acked
+/// before it is stored.
 sealed interface Sealing {
-    String INSERT = "INSERT INTO sealed_statements(id, host, epoch, hash) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING";
-    String STATED = "SELECT hash FROM sealed_statements WHERE id = ? AND host = ? AND epoch = ?";
-    String STORED = "SELECT id, hash FROM records WHERE id = ANY (string_to_array(?, ','))";
+    String SEAL = "UPDATE tickets SET sealed_hash = ? WHERE id = ? AND sealed_hash IS NULL AND state = 'RUNNING'"
+                + " AND state_detail->>'host' = ? AND (state_detail->>'epoch')::bigint = ?";
+
+    String CONFLICT = "INSERT INTO sealed_hash_conflicts(id, host, epoch, hash, seen_at) SELECT id, ?, ?, ?, now() FROM tickets"
+                    + " WHERE id = ? AND sealed_hash IS NOT NULL AND sealed_hash <> ?"
+                    + " ON CONFLICT (id) DO UPDATE SET host = EXCLUDED.host, epoch = EXCLUDED.epoch, hash = EXCLUDED.hash,"
+                    + " seen_at = EXCLUDED.seen_at";
+
+    String STATED = "SELECT sealed_hash FROM tickets WHERE id = ? AND sealed_hash IS NOT NULL";
+
+    String STORED = "SELECT r.id, r.hash FROM records r JOIN tickets t ON t.id = r.id"
+                  + " WHERE r.id = ANY (string_to_array(?, ',')) AND t.sealed_hash = r.hash";
 
     String REFUSE = "INSERT INTO upload_refusals(id, host, epoch, hash, reason, refused_at) VALUES (?, ?, ?, ?, ?, now())"
                   + " ON CONFLICT (id) DO UPDATE SET host = EXCLUDED.host, epoch = EXCLUDED.epoch, hash = EXCLUDED.hash,"
@@ -40,16 +50,18 @@ sealed interface Sealing {
         }
     }
 
-    /// Keeps the poll's statements and answers the ids to ack: the stated ids whose stored record has the stated hash.
+    /// Writes the poll's statements (H once, a conflict as an alarm) and answers the ids to ack.
     static Promise<List<TicketId>> stated(SqlConnector tx, HostName host, PollBody poll) {
-        return tx.batch(INSERT,
-                        statements(host, poll))
+        return tx.batch(SEAL,
+                        seals(host, poll))
+                 .flatMap(_ -> tx.batch(CONFLICT,
+                                        conflicts(host, poll)))
                  .flatMap(_ -> acked(tx, poll));
     }
 
-    /// The hash the host stated for the ticket on that epoch, none when it stated nothing.
-    static Promise<Option<String>> statement(SqlConnector tx, HostName host, long epoch, TicketId id) {
-        return tx.queryOptional(STATED, row -> row.getString("hash"), id.value(), host.text(), epoch);
+    /// H, the hash the poll stated for the ticket, none when no statement was written.
+    static Promise<Option<String>> statement(SqlConnector tx, TicketId id) {
+        return tx.queryOptional(STATED, row -> row.getString("sealed_hash"), id.value());
     }
 
     /// Records that an upload was refused (opens `upload-refused(<id>)` until a record of the ticket is stored).
@@ -62,11 +74,19 @@ sealed interface Sealing {
         return tx.update(REFUSE, id.value(), host.text(), epoch, hash, reason);
     }
 
-    private static List<Object[]> statements(HostName host, PollBody poll) {
+    private static List<Object[]> seals(HostName host, PollBody poll) {
         return poll.sealed()
                    .stream()
-                   .map(sealed -> new Object[]{sealed.id()
-                                                     .value(), host.text(), poll.epoch(), sealed.hash()})
+                   .map(sealed -> new Object[]{sealed.hash(), sealed.id()
+                                                                    .value(), host.text(), poll.epoch()})
+                   .toList();
+    }
+
+    private static List<Object[]> conflicts(HostName host, PollBody poll) {
+        return poll.sealed()
+                   .stream()
+                   .map(sealed -> new Object[]{host.text(), poll.epoch(), sealed.hash(), sealed.id()
+                                                                                               .value(), sealed.hash()})
                    .toList();
     }
 

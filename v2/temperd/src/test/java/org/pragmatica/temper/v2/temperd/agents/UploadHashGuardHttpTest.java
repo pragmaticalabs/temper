@@ -26,7 +26,7 @@ class UploadHashGuardHttpTest extends AgentsTestBase {
         assertThat(mutated).as("one byte differs").hasSameSizeAs(sealed).isNotEqualTo(sealed);
         assertThat(refused.statusCode()).isEqualTo(409);
         assertThat(query("SELECT count(*) FROM records")).as("nothing stored").isEqualTo("0");
-        assertThat(query("SELECT count(*) FROM archives")).as("no archive stored").isEqualTo("0");
+        assertThat(query("SELECT count(*) FROM blobs")).as("no archive stored").isEqualTo("0");
         assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("RUNNING");
         assertThat(acks).as("no ack on a refusal").isEmpty();
         assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).contains(ALARM);

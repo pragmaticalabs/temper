@@ -109,6 +109,9 @@ public interface FleetReads {
         private static final String REFUSED_UPLOADS = "SELECT r.id FROM upload_refusals r"
                                                     + " WHERE NOT EXISTS (SELECT 1 FROM records WHERE records.id = r.id) ORDER BY r.id";
 
+        /// RP-B: the tickets a later `sealed[]` contradicted (`sealed-hash-conflict(<id>)`).
+        private static final String CONFLICTED = "SELECT id FROM sealed_hash_conflicts ORDER BY id";
+
         private static final String OPEN_TICKETS = TicketRows.SELECT_ROWS
                                                  + " WHERE t.state IN ('WAITING', 'OFFERED') ORDER BY t.id";
 
@@ -126,6 +129,9 @@ public interface FleetReads {
                                connector.queryList(OPEN_TICKETS, TicketRows::ticket),
                                connector.queryList(REFUSED_UPLOADS,
                                                    row -> row.getString("id")
+                                                             .flatMap(TicketId::ticketId)),
+                               connector.queryList(CONFLICTED,
+                                                   row -> row.getString("id")
                                                              .flatMap(TicketId::ticketId)))
                           .map(fleetReads::alarmsServed);
         }
@@ -140,13 +146,15 @@ public interface FleetReads {
         private static List<AlarmServed> alarmsServed(ReadClock clock,
                                                       Fleet fleet,
                                                       List<Ticket> open,
-                                                      List<TicketId> refused) {
+                                                      List<TicketId> refused,
+                                                      List<TicketId> conflicted) {
             return Stream.concat(Alarms.list(open,
                                              fleet,
                                              Option.none(),
                                              List.of(),
                                              clock).stream(),
-                                 Alarms.uploadRefused(refused).stream())
+                                 Stream.concat(Alarms.uploadRefused(refused).stream(),
+                                               Alarms.sealedHashConflict(conflicted).stream()))
                          .map(AlarmServed::served)
                          .toList();
         }

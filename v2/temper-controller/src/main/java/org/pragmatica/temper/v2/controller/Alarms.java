@@ -36,6 +36,8 @@ public sealed interface Alarms {
     String V1_PRESENT = "v1-present";
     /// The agent's local alarm of that name has a host as its subject; the controller's own is about the ticket (RP-B).
     String UPLOAD_REFUSED = "upload-refused";
+    /// RP-B (delta-log-laneclose 1.1): a later `sealed[]` named a hash other than the ticket's `sealed_hash`; the first one stays.
+    String SEALED_HASH_CONFLICT = "sealed-hash-conflict";
     String SIDE_BY_SIDE_OVERDUE = "side-by-side-overdue";
     /// Q12's bound (M3).
     Duration SIDE_BY_SIDE_BOUND = Duration.ofHours(24);
@@ -65,6 +67,14 @@ public sealed interface Alarms {
                       .map(id -> Alarm.about(UPLOAD_REFUSED,
                                              id.text()))
                       .toList();
+    }
+
+    /// `conflicted` are the tickets with a recorded conflicting statement (the slice reads them).
+    static List<Alarm> sealedHashConflict(List<TicketId> conflicted) {
+        return conflicted.stream()
+                         .map(id -> Alarm.about(SEALED_HASH_CONFLICT,
+                                                id.text()))
+                         .toList();
     }
 
     private static List<Alarm> offerRefused(List<Ticket> waiting) {

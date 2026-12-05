@@ -18,7 +18,7 @@ import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.*;
 /// the migrations, the slice is built over a real `SqlConnector` and the hand-written routes sit behind the real key validator.
 /// The routes' pattern for the later slices: copy a class that uses the harness, change the rows and the paths.
 class TicketRouteTest {
-    private static final List<String> TABLES = List.of("tickets", "records", "hosts", "accepts", "lane_prio", "blobs", "admin_acts", "archives", "refusals", "sealed_statements", "upload_refusals");
+    private static final List<String> TABLES = List.of("tickets", "records", "hosts", "accepts", "lane_prio", "blobs", "admin_acts", "refusals", "sealed_hash_conflicts", "upload_refusals");
 
     @TempDir
     Path directory;
@@ -36,7 +36,7 @@ class TicketRouteTest {
     }
 
     @Test
-    void start_emptyDatabase_createsTheElevenTablesThroughTerraMigrations() throws Exception {
+    void start_emptyDatabase_createsTheTenTablesThroughTerraMigrations() throws Exception {
         assertThat(List.of(harness.tablesPresent(TABLES).split(","))).containsExactlyInAnyOrderElementsOf(TABLES);
         assertThat(harness.queryString("SELECT COUNT(*) FROM aether_schema_history WHERE status = 'SUCCESS'")).isEqualTo("7");
     }

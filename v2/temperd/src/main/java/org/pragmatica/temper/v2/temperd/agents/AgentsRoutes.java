@@ -108,7 +108,7 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     }
 
     /// MARKED GUESS (RP-B 14b; the design names no read route): `GET /api/v1/records/{id}`, role `submit`; the answer is the JSON
-    /// `{"sha256", "record", "log_tail", "reports"}` with `record` the exact stored text as a JSON string.
+    /// `{"sha256", "record"}` with `record` the exact stored text as a JSON string (the log is WP-LOGLANE).
     private static Route<String> recordReadRoute(Agents slice) {
         return Route.<String> get("/api/v1/records/")
                     .withPath(PathParameter.aString())
