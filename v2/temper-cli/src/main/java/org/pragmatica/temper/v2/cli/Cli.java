@@ -31,17 +31,25 @@ public sealed interface Cli {
     }
 
     static Answer run(List<String> args, Result<Env> env) {
+        return run(args, env, Fallback.NONE);
+    }
+
+    /// The same run with what a `wait` that has no environment leaves its result file with (L1: the result file is the contract
+    /// of every exit of `wait` given `--result`).
+    static Answer run(List<String> args, Result<Env> env, Fallback fallback) {
         return args.isEmpty()
                ? usage(SYNOPSIS)
                : dispatch(args.getFirst(),
                           args.subList(1, args.size()),
-                          env);
+                          env,
+                          fallback);
     }
 
-    private static Answer dispatch(String verb, List<String> rest, Result<Env> env) {
+    private static Answer dispatch(String verb, List<String> rest, Result<Env> env, Fallback fallback) {
         return switch (verb) {
             case "--version" -> Answer.answer(0, VERSION + "\n", "");
-            case "wait" -> using(env, wired -> WaitVerb.run(rest, wired));
+            case "wait" -> env.fold(cause -> WaitVerb.refused(rest, cause, fallback.results(), fallback.clock()),
+                                    wired -> WaitVerb.run(rest, wired));
             case "show" -> using(env, wired -> PlainVerbs.show(rest, wired));
             case "queue" -> using(env, wired -> PlainVerbs.queue(rest, wired));
             case "hosts" -> using(env, wired -> PlainVerbs.hosts(rest, wired));

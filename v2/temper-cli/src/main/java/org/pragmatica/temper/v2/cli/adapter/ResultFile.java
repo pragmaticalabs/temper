@@ -54,12 +54,28 @@ public sealed interface ResultFile {
                                channel.force(true);
                            }
 
-                               return Files.move(temp,
-                                                 target,
-                                                 StandardCopyOption.ATOMIC_MOVE,
-                                                 StandardCopyOption.REPLACE_EXISTING);
+                               Files.move(temp,
+                                          target,
+                                          StandardCopyOption.ATOMIC_MOVE,
+                                          StandardCopyOption.REPLACE_EXISTING);
+
+                               return dir;
                            })
+                     .flatMap(dir -> synced(dir, opener))
                      .mapToUnit();
+    }
+
+    /// The rename is in the directory entry, not in the file: the directory is forced too, and only then is the file reported
+    /// written (a failed sync is a failure; the file may exist, it is not claimed durable).
+    private static Result<Path> synced(Path dir, Opener opener) {
+        return Result.lift(Causes::fromThrowable,
+                           (ThrowingFn0<Path>)() -> {
+                               try (var channel = opener.apply(dir, new OpenOption[]{StandardOpenOption.READ})) {
+                               channel.force(true);
+                           }
+
+                               return dir;
+                           });
     }
 
     record unused() implements ResultFile {}
