@@ -70,7 +70,9 @@ class DriftReadTest {
                             "mount /var/lib/docker/overlay2/x/merged overlay excluded")
                   .contains("not-read: credentials uid temper could read",
                             "not-read: device nodes",
-                            "not-read: D-Bus methods that do not go through polkit");
+                            "not-read: D-Bus methods that do not go through polkit",
+                            "not-read: authorized_keys of root and of temper",
+                            "not-read: exec chains of units that run as a user other than aether, and of root's cron jobs");
     }
 
     @Test

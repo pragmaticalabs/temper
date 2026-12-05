@@ -56,7 +56,9 @@ RUN_USER_REASON = "R11-9: the login mounts (tmpfs at /run/user/<uid>, the portal
 NOT_READ = ("credentials uid temper could read that carry another party's authority (bearer tokens, ssh keys, database "
             "passwords), beyond D11's holders",
             "device nodes (/dev/net/tun, /dev/fuse, /dev/vfio/vfio)",
-            "D-Bus methods that do not go through polkit")
+            "D-Bus methods that do not go through polkit",
+            "authorized_keys of root and of temper (honest limit: an owner's key sits legitimately in root's; threat model is a buggy lane, not a key thief)",
+            "exec chains of units that run as a user other than aether, and of root's cron jobs (honest limit: only aether's own chains are walked)")
 POLKIT_WITHOUT_AUTH = 0
 POLKIT_ANSWERS = (0, 1, 2, 3)
 FIND_BOUND = 900
