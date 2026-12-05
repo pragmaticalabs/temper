@@ -730,10 +730,10 @@ def admins_a_directory_on_the_path_of_another_owner_is_red_and_the_list_not_beli
 
 
 def admins_a_directory_on_the_path_that_is_a_link_is_red_and_the_list_not_believed():
-    plant_admins(m.READ, b"aether\n", dirs={"/etc/temper": (0, 0o120777)})
+    plant_admins(m.READ, b"aether\n", dirs={"/etc/temper": (0, 0o120755)})
     o = m.Obs()
     eq(m.read_admins(o), frozenset())
-    eq(o.rules, ["aether: /etc/temper/admins is not root-only (directory /etc/temper: owner uid 0, mode 777)"])
+    eq(o.rules, ["aether: /etc/temper/admins is not root-only (directory /etc/temper: owner uid 0, mode 755)"])
 
 
 def admins_a_directory_that_cannot_be_read_is_unread():
