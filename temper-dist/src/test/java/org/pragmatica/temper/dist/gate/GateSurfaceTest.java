@@ -2,6 +2,7 @@ package org.pragmatica.temper.dist.gate;
 
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
@@ -122,7 +123,11 @@ class GateSurfaceTest {
                                           "status = host_read(FILE, self.env.path(\"/proc/%d/status\" % pid))",
                                           "stat_line = host_read(FILE, self.env.path(\"/proc/%d/stat\" % pid))",
                                           "state, data = host_read(FILE, self.env.path(\"/etc/login.defs\"))",
-                                          "state, out = host_read(COMMAND, (\"systemctl show %s\" % unit, command))");
+                                          "state, out = host_read(COMMAND, (\"systemctl show %s\" % unit, command))",
+                                          "state, out = host_read(COMMAND, (\"systemctl show %s\" % unit, command))",
+                                          "state, data = host_read(FILE, env.path(\"/etc/passwd\"))",
+                                          "state, data = host_read(FILE, env.path(\"%s/%s/memory.max\" % (CGROUP_ROOT, m.group(1))))",
+                                          "state, data = host_read(FILE, env.path(\"/proc/1/limits\"))");
         assertThat(lines).as("--parse is given its input as bytes, never a path").contains("def parse_form(kind, stdin):");
     }
 }
