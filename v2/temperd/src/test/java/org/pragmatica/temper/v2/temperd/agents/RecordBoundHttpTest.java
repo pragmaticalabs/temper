@@ -49,7 +49,7 @@ class RecordBoundHttpTest extends IngestTestBase {
 
         var refused = uploadBody(keyOf(HOST_A), ID, body);
 
-        assertThat(body.length()).as("within the encoded cap, so the decoded count refuses").isLessThanOrEqualTo(RecordBound.encodedLimit());
+        assertThat((long) body.length()).as("within the encoded cap, so the decoded count refuses").isLessThanOrEqualTo(RecordBound.encodedLimit());
         assertThat(refused.statusCode()).isEqualTo(413);
         assertNothingStored();
     }
