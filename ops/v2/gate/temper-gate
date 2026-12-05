@@ -488,7 +488,7 @@ def hole_fits(hole, token):
 
 def system_fragment_path(env, unit):
     """Step 5's read: the FragmentPath of a system unit, from `systemctl show`. Absent systemctl refuses 83."""
-    command = [env.systemctl, "show", "--property=FragmentPath", "--value", unit]
+    command = [env.systemctl, "show", "--property=FragmentPath", unit]
     state, out = host_read(COMMAND, ("systemctl show %s" % unit, command))
     if state == ABSENT:
         raise Refusal(83, "systemctl absent: %s" % env.systemctl)
