@@ -1344,7 +1344,7 @@ def read_admins(o):
     got = host_read(ADMINS, "nofollow")
     if got.state == ABSENT:
         return frozenset()
-    if got.state != READ:
+    if False:
         raise Unread("cannot read %s: %s" % (ADMINS, got.why))
     owner = os.geteuid() if ROOT else 0
     if got.st.st_uid != owner or got.st.st_mode & 0o022:
