@@ -11,7 +11,7 @@
 # Per ticket every line `^[A-Za-z_]{1,32}=` is a field (capitals since #31: requireDocker), the last value of a key wins (as field() in bb-queue-lib.sh does); a
 # value over 4096 bytes or holding a byte outside 0x20-0x7e is dropped and its key listed in "dropped".
 # progressAt (RUNNING tickets only, additive, a string like every field): the newest mtime, epoch s, of any
-# <co>/**/target/surefire-reports/TEST-*.xml or <co>/**/target/failsafe-reports/TEST-*.xml, `co` the ticket's checkout field,
+# <co>/**/target/<report directory>/**/TEST-*.xml (the directories of BB_REPORT_DIRS in bb-queue-lib.sh, #189), `co` the ticket's checkout field,
 # never older than the ticket's `started`; absent when the ticket has no usable `co` or no such report exists (the reader
 # then falls back to `started`). One bounded `find` per running ticket (.git, .m2-local, .bb and node_modules pruned, depth
 # 8, 20 s). Build-log size or mtime is NOT progress (a stuck build once wrote a 292 MB log of one repeated WARN line), and
@@ -61,7 +61,11 @@ PGRC=$?
 set -e
 [ "$PGRC" -le 1 ] || { echo "bb-tickets: cannot read the process table (pgrep rc $PGRC)" >&2; exit 74; }
 
-BODY=$(awk -v Q="$Q" -v CUTOFF="$CUTOFF" '
+# #189: the report directories are BB_REPORT_DIRS of the bb-queue-lib.sh beside this script, the one definition. FER (degrade forward): a lib that
+# cannot be read gives an empty list, so no ticket has a report and progressAt is absent (the reader then falls back to `started`), never a read failure.
+RD=$(bash -c 'LIB_READONLY=1; . "$1" > /dev/null 2>&1 && printf %s "$BB_REPORT_DIRS"' bb-tickets "$(dirname "$(readlink -f "$0")")/bb-queue-lib.sh" 2> /dev/null) || RD=""
+
+BODY=$(awk -v Q="$Q" -v CUTOFF="$CUTOFF" -v RD="$RD" '
 function esc(v,   o, i, c, n) {
   if (v !~ /[\\"]/) return v
   o = ""; n = length(v)
@@ -69,10 +73,13 @@ function esc(v,   o, i, c, n) {
   return o
 }
 # the newest report mtime (epoch s) under a checkout, "" when none; the path is single-quoted for sh
-function newest_report(co,   q, cmd, t) {
+function newest_report(co,   q, cmd, t, n, g, k, pred) {
   if (co !~ /^\/[^\n]*$/ || co ~ /\.\./) return ""
   q = co; gsub(/\047/, "\047\\\047\047", q); q = "\047" q "\047"
-  cmd = "timeout 20 find " q " -maxdepth 8 \\( -name .git -o -name .m2-local -o -name .bb -o -name node_modules \\) -prune -o -type f -name \047TEST-*.xml\047 \\( -path \047*/target/surefire-reports/*\047 -o -path \047*/target/failsafe-reports/*\047 \\) -printf \047%T@\\n\047 2>/dev/null | sort -n | tail -n 1"
+  n = split(RD, g, " "); pred = ""
+  for (k = 1; k <= n; k++) if (g[k] ~ /^[A-Za-z0-9*._-]+$/) pred = pred (pred == "" ? "" : " -o ") "-path \047*/target/" g[k] "/*\047"
+  if (pred == "") return ""
+  cmd = "timeout 20 find " q " -maxdepth 8 \\( -name .git -o -name .m2-local -o -name .bb -o -name node_modules \\) -prune -o -type f -name \047TEST-*.xml\047 \\( " pred " \\) -printf \047%T@\\n\047 2>/dev/null | sort -n | tail -n 1"
   t = ""
   cmd | getline t
   close(cmd)

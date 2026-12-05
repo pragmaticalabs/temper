@@ -61,13 +61,17 @@ class BbResultIT {
     }
 
     private BbFixtures.Outcome result(Map<String, String> extra, String... args) throws Exception {
+        return resultOf(BB_RESULT, extra, args);
+    }
+
+    private BbFixtures.Outcome resultOf(Path script, Map<String, String> extra, String... args) throws Exception {
         var env = new HashMap<String, String>();
 
         env.put("PATH", System.getenv("PATH"));
         env.put("HOME", dir.toString());
         env.put("BB_TEST_QUEUE_ROOT", queue.toString());
         env.putAll(extra);
-        var command = new ArrayList<>(List.of("python3", BB_RESULT.toString()));
+        var command = new ArrayList<>(List.of("python3", script.toString()));
 
         command.addAll(List.of(args));
 
@@ -204,6 +208,29 @@ class BbResultIT {
         assertThat(lines(run)).containsExactly("ticket=1-14 state=finished rc=1 wall=160s",
                                                "tests: none (no report written by this build)",
                                                "first error: [ERROR] /co/a/Foo.java:[3,5] cannot find symbol");
+    }
+
+    /// #189: the report directories are the definition in the bb-queue-lib.sh beside the script, nothing spelled in bb-result: an execution's own
+    /// reportsDirectory (surefire-reports-one-carrier) counts with the real definition, and a staged lib that defines only `x-reports` makes
+    /// exactly that directory the one read. Mutation: the read of the definition removed or replaced by a list in bb-result -> red.
+    @Test
+    void theLibsDefinition_decidesWhichReportDirectoriesAreRead() throws Exception {
+        done("1-16", "finished", "0");
+        bbFiles(STARTED, "");
+        report("a/target/surefire-reports/TEST-a.xml", suite(2, 0, 0, 0, ""));
+        report("a/target/surefire-reports-one-carrier/TEST-b.xml", suite(3, 0, 0, 0, ""));
+        report("a/target/x-reports/TEST-c.xml", suite(7, 0, 0, 0, ""));
+        var real = result("1-16");
+        var tools = Files.createDirectories(dir.resolve("tools"));
+
+        Files.copy(BB_RESULT, tools.resolve("bb-result"));
+        Files.writeString(tools.resolve("bb-queue-lib.sh"),
+                          Files.readString(BbFixtures.OPS_BB.resolve("bb-queue-lib.sh")).replaceAll("(?m)^BB_REPORT_DIRS=.*$", "BB_REPORT_DIRS='x-reports'"));
+        var staged = resultOf(tools.resolve("bb-result"), noEnv, "1-16");
+
+        assertThat(lines(real)).as(real.stderr()).contains("tests: 5 run, 0 failures, 0 errors, 0 skipped (2 report files)");
+        assertThat(lines(staged)).as(staged.stderr()).contains("tests: 7 run, 0 failures, 0 errors, 0 skipped (1 report files)")
+                                 .contains("reports: " + co + "/a/target/x-reports/");
     }
 
     @Test
