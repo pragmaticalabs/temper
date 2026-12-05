@@ -65,7 +65,7 @@ FIND_BOUND = 900
 AETHER = "aether"
 # The groups whose members act as root (B4 R): the table of the reach closure and of `take`. OPEN: the gate's own group is named
 # nowhere in ops/v2 or in the design (the gate socket is group temper's), so none is listed.
-ROOT_EQUIVALENT_GROUPS = ("docker", "disk", "lxd", "sudo", "adm", "temper", "libvirt", "incus-admin")
+ROOT_EQUIVALENT_GROUPS = ("disk", "lxd", "sudo", "adm", "temper", "libvirt", "incus-admin")
 # The gate's own group: temper holds it by design, so it is the one table group that temper's PRIMARY group may be (any other table
 # group as temper's primary group is a finding: D1 names it instead of masking it as `<primary>`).
 GATE_GROUP = "temper"
