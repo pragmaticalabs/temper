@@ -36,6 +36,14 @@ final class UnitShowFixture {
                     "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=");
     }
 
+    /// A loaded, running unit with the given identity and placement, for the stop and the start.
+    static String identified(String fragmentPath, String invocationId, String controlGroup) {
+        return String.join("\n",
+                           "LoadState=loaded", "ActiveState=active", "SubState=running", "Result=success", "ExecMainCode=0", "ExecMainStatus=0",
+                           "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=", "FragmentPath=" + fragmentPath,
+                           "InvocationID=" + invocationId, "ControlGroup=" + controlGroup) + "\n";
+    }
+
     /// A loaded unit that failed before its main process ran: no start, no exit.
     static String failedToStart() {
         return String.join("\n",
