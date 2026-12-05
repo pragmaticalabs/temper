@@ -87,7 +87,7 @@ class CliVerbsTest {
 
     @Test
     void log_namesTheTicket_readsItsRouteAndPrintsTheBody() {
-        assertThat(run("log", "t-1").out()).isEqualTo("log t-1\n");
+        assertThat(run("log", "t-1").out()).isEqualTo("log t-1");
         assertThat(run("log").code()).isEqualTo(30);
         assertThat(calls).containsExactly("log t-1");
     }
