@@ -53,7 +53,9 @@ final class FakeHost {
     /// A host file that cannot be read though it is there (a directory stands where the file should be): the read ends `Unreadable`.
     FakeHost unreadable(String hostPath) {
         try {
-            Files.createDirectories(root.resolve("." + hostPath).normalize());
+            var target = root.resolve("." + hostPath).normalize();
+            Files.deleteIfExists(target);
+            Files.createDirectories(target);
             return this;
         } catch (IOException e) {
             throw new IllegalStateException(e);

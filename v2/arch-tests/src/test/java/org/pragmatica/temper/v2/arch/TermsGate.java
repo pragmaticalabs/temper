@@ -27,6 +27,9 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 /// - PROGRAM: names `temper-terms` (an exec of it by any spelling that is a literal: `new ProcessBuilder("temper-terms", ..)`,
 ///   `Runtime.exec("/usr/local/lib/temper-gate/temper-terms ..")`, `$HOME/.temper/agent/temper-terms`);
 /// - PATH: names the terms files (`/etc/temper/terms`, `terms/<host>.toml`);
+/// - HASH (C-WP9-TERMS E4): a class that uses `java.security.MessageDigest` and names a terms-file path (the PATH strings above) in the same
+///   top-level class, the client's own classes included: `temper-terms sha256` is the only terms hasher. A path that reaches a
+///   hashing class at run time, from another class or a setting, is not seen (the tripwire limit PATH has too);
 /// - MEMINFO: names `/proc/meminfo` at a site not on the exception list (CTO ruling C-AG4-T1: every live meminfo value comes
 ///   from `temper-terms live`).
 ///
@@ -45,6 +48,7 @@ final class TermsGate {
     static final String PROGRAM_NAME = "temper-terms";
     static final String TERMS_DIRECTORY = "/etc/temper/terms";
     static final String MEMINFO = "/proc/meminfo";
+    static final String MESSAGE_DIGEST = "java.security.MessageDigest";
     private static final Pattern TOML_UNDER_TERMS = Pattern.compile("terms/.*\\.toml");
     static final String AGENT_PACKAGE = "org.pragmatica.temper.v2.agent";
     private static final Pattern ENTRY = Pattern.compile("[^\\s:]+\\.java:[^\\s:]+");
@@ -59,6 +63,7 @@ final class TermsGate {
                                                      TERMS_PACKAGE + ".Count",
                                                      TERMS_PACKAGE + ".Ppm",
                                                      TERMS_PACKAGE + ".Runner",
+                                                     TERMS_PACKAGE + ".Sha256",
                                                      TERMS_PACKAGE + ".TermsClient",
                                                      TERMS_PACKAGE + ".TermsError");
 
@@ -110,8 +115,31 @@ final class TermsGate {
         found.addAll(stalePins(classes, policy.pinned()));
         found.addAll(naming(outside, "PROGRAM", text -> text.contains(PROGRAM_NAME)));
         found.addAll(naming(outside, "PATH", TermsGate::namesTermsFile));
+        found.addAll(hashing(classes));
         found.addAll(meminfo(outside, policy));
         return found;
+    }
+
+    /// The sites that name a terms path inside a top-level class that depends on `MessageDigest`. Every class is looked at, the
+    /// client's and the pinned ones too: no class is exempt, since no class may hash a terms file.
+    private static List<String> hashing(JavaClasses classes) {
+        var digesting = new HashSet<String>();
+        var inside = new ArrayList<JavaClass>();
+
+        classes.forEach(javaClass -> {
+            if (javaClass.getDirectDependenciesFromSelf().stream().anyMatch(dependency -> dependency.getTargetClass().getName().equals(MESSAGE_DIGEST))) {
+                digesting.add(topLevel(javaClass));
+            }
+        });
+        classes.forEach(javaClass -> {
+            if (digesting.contains(topLevel(javaClass))) {
+                inside.add(javaClass);
+            }
+        });
+        return sites(inside, TermsGate::namesTermsFile).stream()
+                                                       .map(site -> "HASH " + site + " names a terms path in a class that uses " + MESSAGE_DIGEST
+                                                                    + ": `temper-terms sha256` is the only terms hasher")
+                                                       .toList();
     }
 
     private static boolean namesTermsFile(String text) {

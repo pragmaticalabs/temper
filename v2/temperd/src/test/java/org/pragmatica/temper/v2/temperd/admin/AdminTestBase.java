@@ -291,6 +291,11 @@ abstract class AdminTestBase {
         }
     }
 
+    /// The JDBC URL the launched `temperd` and the test connections use: what `LockWaits` watches.
+    String jdbcUrl() {
+        return jdbcUrl;
+    }
+
     /// A second connection holding every `hosts` row `FOR UPDATE` until [#release]: a transaction that needs those rows waits.
     Connection holdHosts() throws SQLException {
         var connection = DriverManager.getConnection(jdbcUrl);
