@@ -18,5 +18,5 @@ def ledger_last_line(ledger):
     last = ledger[:-1].rsplit(b"\n", 1)[-1] if ledger.endswith(b"\n") else b""
     m = LEDGER_LINE.fullmatch(last)
     if m is None:
-        return None
+        return ("0" * 32, "0" * 32)
     return tuple(m.group(i).decode("ascii") for i in (1, 2))
