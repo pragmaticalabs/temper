@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
+import org.pragmatica.temper.testsupport.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -58,7 +59,7 @@ class RowsPinTest {
     // ---- the derivation ----
     @Test
     void derivation_reproducesTheFiles(@org.junit.jupiter.api.io.TempDir Path out) throws Exception {
-        var run = new ProcessBuilder("python3", "-I", GateData.ROWS_DIR.resolve("derive.py").toString(), GateData.ROWS_DIR.resolve("frozen-r13j").toString(), out.toString())
+        var run = HermeticProcess.builder("python3", "-I", GateData.ROWS_DIR.resolve("derive.py").toString(), GateData.ROWS_DIR.resolve("frozen-r13j").toString(), out.toString())
                 .redirectErrorStream(true)
                 .start();
         var log = new String(run.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -73,7 +74,7 @@ class RowsPinTest {
 
     @Test
     void theDerivationsDroppedIds_areTheLintsList() throws IOException, InterruptedException {
-        var run = new ProcessBuilder("python3", "-I", GateData.ROWS_DIR.resolve("derive.py").toString(), "--ids").start();
+        var run = HermeticProcess.builder("python3", "-I", GateData.ROWS_DIR.resolve("derive.py").toString(), "--ids").start();
         var ids = new String(run.getInputStream().readAllBytes(), StandardCharsets.UTF_8).lines().toList();
 
         assertThat(run.waitFor(60, TimeUnit.SECONDS)).isTrue();
