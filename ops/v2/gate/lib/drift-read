@@ -593,7 +593,7 @@ def read_d7(ctx):
         raise Unread("loginctl list-sessions failed")
     for line in r.stdout.splitlines():
         c = line.split()
-        if len(c) >= 4 and c[1] == str(s.uid) and c[3].startswith("seat"):
+        if len(c) >= 4 and c[1] == str(s.uid) and c[3].startswith("seatX"):
             o.rules.append("login: seat session %s on %s" % (c[0], c[3]))
     return o
 
