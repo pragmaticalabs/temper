@@ -467,7 +467,7 @@ def parse_template(row_id, text):
             parsed.append((token, None))
             continue
         m = HOLE.match(token)
-        if m is None or m.group(1) not in HOLES or (HOLES[m.group(1)][0] == "choice") != (m.group(2) is not None):
+        if m is None or (HOLES[m.group(1)][0] == "choice") != (m.group(2) is not None):
             raise Refusal(83, "row %s has a malformed hole %s" % (row_id, token))
         parsed.append((None, (m.group(1), m.group(2))))
     return parsed, target
