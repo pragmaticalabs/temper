@@ -202,6 +202,13 @@ class NoUnwiredSeamsArchTest {
                                                                                                           .containsOnly("REQUIRED");
     }
 
+    /// C-FAST-PREMISES P1/P2: S-START wires stop, start, accept and grant (and `discardOlderThan`), so the register holds no REQUIRED entry
+    /// and the U5 rehearsal's first row passes. NEVER-SENT entries stay as classified.
+    @ArchTest
+    static void theRegisterHoldsNoRequiredEntry(JavaClasses classes) throws IOException {
+        assertThat(productionRegister().stream().filter(entry -> !entry.neverSent()).map(Entry::seam)).as("REQUIRED entries left in the register").isEmpty();
+    }
+
     /// Instrument check: the tag rule is red on a wrong tag, so a green rule over the real register is a finding (C-V219-F3).
     @ArchTest
     static void theTagRule_flagsAWrongTag(JavaClasses classes) {
