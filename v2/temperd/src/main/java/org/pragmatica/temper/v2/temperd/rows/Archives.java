@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.temperd.rows;
 
+import java.time.Instant;
+
 import org.pragmatica.aether.resource.db.SqlConnector;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.lang.Unit;
@@ -11,17 +13,21 @@ import org.pragmatica.lang.Unit;
 /// and sets `expired_at`, and the row stays.
 public sealed interface Archives {
     String INSERT = "INSERT INTO archives(id, tar) VALUES (?, ?)";
-    String EXPIRE = "UPDATE archives SET tar = NULL, expired_at = now() WHERE id = ? AND tar IS NOT NULL";
+
+    /// The archive has no time of its own (Invariant W fixes its columns): its age is its ticket's `submitted_at`.
+    String EXPIRE = "UPDATE archives SET tar = NULL, expired_at = now() WHERE tar IS NOT NULL"
+                  + " AND id IN (SELECT id FROM tickets WHERE submitted_at < ?)";
 
     /// The archive `tar` of ticket `id`, written in the caller's ingest transaction.
     static Promise<Integer> insert(SqlConnector tx, String id, byte[] tar) {
         return tx.update(INSERT, id, tar);
     }
 
-    /// Retention of one archive: its `tar` is nulled and `expired_at` set; the count of rows changed, 0 when it was already expired or
-    /// absent. MARKED GUESS: which ids to expire (the cutoff) is the retention hook's, not this lane's.
-    static Promise<Unit> expire(SqlConnector connector, String id) {
-        return connector.update(EXPIRE, id)
+    /// Retention (D:1498, run by `Retention` at the first poll after each hour): the `tar` of every archive whose ticket was submitted
+    /// before `cutoff` is nulled and `expired_at` set; the rows stay. An archive that is already expired is not touched again, so its
+    /// `expired_at` is the instant of its one expiry. MARKED GUESS: the age is the ticket's `submitted_at`, not the instant of ingest.
+    static Promise<Unit> expire(SqlConnector connector, Instant cutoff) {
+        return connector.update(EXPIRE, cutoff)
                         .map(_ -> Unit.unit());
     }
 

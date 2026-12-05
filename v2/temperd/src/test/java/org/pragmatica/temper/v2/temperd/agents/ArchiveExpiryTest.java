@@ -22,6 +22,7 @@ class ArchiveExpiryTest extends IngestTestBase {
 
         arrangeSealed(record);
         assertThat(upload(record, archive).statusCode()).isEqualTo(201);
+        sql("UPDATE tickets SET submitted_at = now() - interval '400 days' WHERE id = '" + ID + "'");
         return archive;
     }
 
@@ -30,9 +31,9 @@ class ArchiveExpiryTest extends IngestTestBase {
         arrangeIngested();
         var connector = connector();
 
-        Archives.expire(connector, ID).await(timeSpan(15).seconds()).unwrap();
+        Archives.expire(connector, CUTOFF).await(timeSpan(15).seconds()).unwrap();
         var expiredAt = query("SELECT expired_at::text FROM archives WHERE id = '" + ID + "'");
-        Archives.expire(connector, ID).await(timeSpan(15).seconds()).unwrap();
+        Archives.expire(connector, CUTOFF).await(timeSpan(15).seconds()).unwrap();
 
         assertThat(query("SELECT (tar IS NULL)::text || '/' || (expired_at IS NOT NULL) FROM archives WHERE id = '" + ID + "'")).isEqualTo("true/true");
         assertThat(query("SELECT count(*) FROM archives")).as("the row stays").isEqualTo("1");
@@ -58,7 +59,7 @@ class ArchiveExpiryTest extends IngestTestBase {
     void anExpiredArchive_readsAsRow4c_andTheRecordStillReads() throws Exception {
         arrangeIngested();
 
-        Archives.expire(connector(), ID).await(timeSpan(15).seconds()).unwrap();
+        Archives.expire(connector(), CUTOFF).await(timeSpan(15).seconds()).unwrap();
 
         assertThat(query("SELECT coalesce(tar::text, 'null') || '/' || (expired_at IS NOT NULL) FROM archives WHERE id = '" + ID + "'"))
                 .as("row 4c: tar NULL and expired_at set").isEqualTo("null/true");
@@ -75,7 +76,7 @@ class ArchiveExpiryTest extends IngestTestBase {
         assertThat(upload(record, archive).statusCode()).as("the second ingest of a live archive is a repeat").isEqualTo(200);
         assertThat(query("SELECT md5(tar) FROM archives WHERE id = '" + ID + "'")).isEqualTo(live);
 
-        Archives.expire(connector(), ID).await(timeSpan(15).seconds()).unwrap();
+        Archives.expire(connector(), CUTOFF).await(timeSpan(15).seconds()).unwrap();
         var expiredAt = query("SELECT expired_at::text FROM archives WHERE id = '" + ID + "'");
 
         assertThat(upload(record, archive).statusCode()).as("the second ingest of an expired archive is a repeat").isEqualTo(200);

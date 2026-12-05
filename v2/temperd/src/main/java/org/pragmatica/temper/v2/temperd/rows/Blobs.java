@@ -30,8 +30,7 @@ public sealed interface Blobs {
         return tx.update(TOUCH, sha256);
     }
 
-    /// Retention: expired bundles are deleted. MARKED GUESS: `cutoff` is the caller's; the hourly poll hook that calls it (D:1498, T1)
-    /// is not this lane's.
+    /// Retention: bundles not referenced since `cutoff` are deleted. Run by `Retention` (D:1498, T1) at the first poll after each hour.
     static Promise<Unit> expire(SqlConnector connector, Instant cutoff) {
         return connector.update(DELETE_BUNDLES, cutoff)
                         .map(_ -> Unit.unit());

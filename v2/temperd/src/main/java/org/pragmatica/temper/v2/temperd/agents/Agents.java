@@ -156,7 +156,7 @@ public interface Agents {
     record agents(SqlConnector connector) implements Agents {
         @Override
         public Promise<PollReply> poll(PollRequest request) {
-            return PollTransaction.poll(connector, request);
+            return PollTransaction.poll(connector, request).flatMap(reply -> Retention.atPoll(connector).map(_ -> reply));
         }
 
         @Override
