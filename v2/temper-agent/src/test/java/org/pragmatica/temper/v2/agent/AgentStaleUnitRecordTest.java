@@ -23,12 +23,12 @@ class AgentStaleUnitRecordTest {
     }
 
     private static IdentityStop stopOf(StopFixture host) {
-        return IdentityStop.identityStop(host, host.identities);
+        return IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities);
     }
 
     @Test
     void aUnitOfTheSameNameWithAnotherFragmentPathIsNotStopped() {
-        var host = host("/run/user/1002/systemd/transient/temper-job-t1.service", StopFixture.INVOCATION);
+        var host = host("/run/user/1002/systemd/transient/temper-job-t00000000001.service", StopFixture.INVOCATION);
 
         var result = stopOf(host).stop(StopFixture.TICKET);
 
@@ -49,7 +49,7 @@ class AgentStaleUnitRecordTest {
     @Test
     void theRecordedNameMustBeTheTicketsUnit() {
         var host = new StopFixture();
-        host.identities.holding(UnitIdentity.unitIdentity("temper-job-t2", StopFixture.FRAGMENT, StopFixture.INVOCATION)
+        host.identities.holding(UnitIdentity.unitIdentity("temper-job-t00000000002", StopFixture.FRAGMENT, StopFixture.INVOCATION)
                                                                                 .unwrap());
 
         var result = stopOf(host).stop(StopFixture.TICKET);
@@ -60,7 +60,7 @@ class AgentStaleUnitRecordTest {
 
     @Test
     void releaseOfASealedTicketGoesThroughTheSameCheck(@TempDir Path root) {
-        var host = host("/run/user/1002/systemd/transient/temper-job-t1.service", StopFixture.INVOCATION);
+        var host = host("/run/user/1002/systemd/transient/temper-job-t00000000001.service", StopFixture.INVOCATION);
         var fixture = SealFixture.of(root, UnitShowFixture.ended("success", "exited", 0))
                                  .alreadySealed("{}")
                                  .stopWith(stopOf(host));

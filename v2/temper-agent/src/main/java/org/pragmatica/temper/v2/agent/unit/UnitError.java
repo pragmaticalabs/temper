@@ -188,6 +188,23 @@ public sealed interface UnitError extends Cause {
         }
     }
 
+    /// A job unit to start under a user manager the argument vector was not built for.
+    record ManagerMismatch(String given, String argvFor, String message) implements UnitError {
+        public ManagerMismatch(String given, String argvFor, String message) {
+            this.given = given;
+            this.argvFor = argvFor;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<ManagerMismatch, String, String> FACTORY = Causes.forTwoValues("The unit is to start under the manager of uid %s but its argument vector is for uid %s: nothing was run",
+                                                                                        ManagerMismatch::new);
+
+        public static ManagerMismatch managerMismatch(String given, String argvFor) {
+            return FACTORY.apply(given, argvFor);
+        }
+    }
+
     /// The loaded unit of the recorded name is not the one the agent started: its `FragmentPath` or `InvocationID` differs (another v2 job's unit, or a later run).
     record IdentityMismatch(String unit, String detail, String message) implements UnitError {
         public IdentityMismatch(String unit, String detail, String message) {

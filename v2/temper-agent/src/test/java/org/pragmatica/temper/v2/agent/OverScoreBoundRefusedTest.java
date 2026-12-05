@@ -18,7 +18,7 @@ class OverScoreBoundRefusedTest {
     @Test
     void anOfferOneByteOverThreeQuartersOfMemTotalIsRefusedWithTheDesignReason(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root, 100 * GIB), FakeTickets.empty());
-        var offer = BookFixture.offer("t1", 12 * GIB + 1);
+        var offer = BookFixture.offer("t00000000001", 12 * GIB + 1);
         var decision = admission.decide(offer, Option.none()).unwrap();
 
         assertThat(decision).isEqualTo(Decision.refused(offer, Refusal.OVER_SCORE_BOUND));
@@ -28,7 +28,7 @@ class OverScoreBoundRefusedTest {
     @Test
     void anOfferExactlyThreeQuartersOfMemTotalIsAccepted(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root, 100 * GIB), FakeTickets.empty());
-        var offer = BookFixture.offer("t1", 12 * GIB);
+        var offer = BookFixture.offer("t00000000001", 12 * GIB);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.accepted(offer, 12 * GIB));
     }
@@ -36,7 +36,7 @@ class OverScoreBoundRefusedTest {
     @Test
     void theBoundFollowsTheHostsMemTotal(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root, 100 * GIB, 8 * GIB, Map.of()), FakeTickets.empty());
-        var offer = BookFixture.offer("t1", 7 * GIB);
+        var offer = BookFixture.offer("t00000000001", 7 * GIB);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.refused(offer, Refusal.OVER_SCORE_BOUND));
     }

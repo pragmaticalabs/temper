@@ -30,17 +30,17 @@ class JobBookSumTest {
 
     @Test
     void anAcceptedTicketCounts() {
-        assertThat(read(FakeTickets.empty().accepted("a1", 1, 3 * GIB)).sum()).isEqualTo(3 * GIB);
+        assertThat(read(FakeTickets.empty().accepted("a00000000001", 1, 3 * GIB)).sum()).isEqualTo(3 * GIB);
     }
 
     @Test
     void aGrantedTicketCounts() {
-        assertThat(read(FakeTickets.empty().granted("g1", 2 * GIB)).sum()).isEqualTo(2 * GIB);
+        assertThat(read(FakeTickets.empty().granted("g00000000001", 2 * GIB)).sum()).isEqualTo(2 * GIB);
     }
 
     @Test
     void aTicketWithBothFilesCountsOnce() {
-        var book = read(FakeTickets.empty().accepted("a1", 1, 3 * GIB).granted("a1", 3 * GIB));
+        var book = read(FakeTickets.empty().accepted("a00000000001", 1, 3 * GIB).granted("a00000000001", 3 * GIB));
 
         assertThat(book.sum()).isEqualTo(3 * GIB);
         assertThat(book.entries()).hasSize(1);
@@ -48,39 +48,39 @@ class JobBookSumTest {
 
     @Test
     void aSealedTicketDoesNotCountWhateverFilesItKeeps() {
-        var tickets = FakeTickets.empty().accepted("a1", 1, 3 * GIB).sealed("a1").granted("g1", 2 * GIB).sealed("g1").accepted("a2", 2, GIB);
+        var tickets = FakeTickets.empty().accepted("a00000000001", 1, 3 * GIB).sealed("a00000000001").granted("g00000000001", 2 * GIB).sealed("g00000000001").accepted("a2", 2, GIB);
 
         assertThat(read(tickets).sum()).isEqualTo(GIB);
     }
 
     @Test
     void aDirectoryWithNeitherFileDoesNotCount() {
-        assertThat(read(FakeTickets.empty().bare("b1").file("b2", BookPaths.SEALED, "{}")).sum()).isZero();
+        assertThat(read(FakeTickets.empty().bare("b00000000001").file("b00000000002", BookPaths.SEALED, "{}")).sum()).isZero();
     }
 
     @Test
     void onlyATicketWithAGrantNamesAJobCgroup() {
-        var book = read(FakeTickets.empty().accepted("a1", 1, GIB).granted("g1", GIB));
+        var book = read(FakeTickets.empty().accepted("a00000000001", 1, GIB).granted("g00000000001", GIB));
 
-        assertThat(book.jobCgroups()).containsExactly(BookPaths.jobCgroup(FakeTickets.id("g1")));
+        assertThat(book.jobCgroups()).containsExactly(BookPaths.jobCgroup(FakeTickets.id("g00000000001")));
     }
 
     @Test
     void theEntriesKeepTheDirectoryIdAndTheStatedBudget() {
-        var book = read(FakeTickets.empty().accepted("a1", 1, 3 * GIB).granted("g1", 2 * GIB));
+        var book = read(FakeTickets.empty().accepted("a00000000001", 1, 3 * GIB).granted("g00000000001", 2 * GIB));
 
         assertThat(book.entries().stream().map(entry -> entry.id().value() + ":" + entry.budget() + ":" + entry.running()).toList())
-                .isEqualTo(List.of("a1:" + 3 * GIB + ":false", "g1:" + 2 * GIB + ":true"));
+                .isEqualTo(List.of("a00000000001:" + 3 * GIB + ":false", "g00000000001:" + 2 * GIB + ":true"));
     }
 
     @Test
     void aBudgetThatIsNotAboveZeroFailsTheRead() {
-        assertThat(fails(FakeTickets.empty().accepted("a1", 1, 0))).isTrue();
-        assertThat(fails(FakeTickets.empty().granted("g1", -5))).isTrue();
+        assertThat(fails(FakeTickets.empty().accepted("a00000000001", 1, 0))).isTrue();
+        assertThat(fails(FakeTickets.empty().granted("g00000000001", -5))).isTrue();
     }
 
     @Test
     void aFileThatIsNotTheRecordFailsTheRead() {
-        assertThat(fails(FakeTickets.empty().file("a1", BookPaths.ACCEPT, "not json"))).isTrue();
+        assertThat(fails(FakeTickets.empty().file("a00000000001", BookPaths.ACCEPT, "not json"))).isTrue();
     }
 }

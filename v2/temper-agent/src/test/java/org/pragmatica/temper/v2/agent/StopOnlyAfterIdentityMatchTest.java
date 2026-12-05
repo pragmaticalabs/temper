@@ -19,7 +19,7 @@ class StopOnlyAfterIdentityMatchTest {
     }
 
     private static IdentityStop stopOf(StopFixture host) {
-        return IdentityStop.identityStop(host, host.identities);
+        return IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities);
     }
 
     @Test
@@ -29,9 +29,9 @@ class StopOnlyAfterIdentityMatchTest {
         stopOf(host).stop(StopFixture.TICKET).unwrap();
 
         assertThat(host.commands).hasSize(3);
-        assertThat(host.commands.get(0)).startsWith("systemctl --user show").contains("FragmentPath", "InvocationID").endsWith("temper-job-t1");
-        assertThat(host.commands.get(1)).isEqualTo("systemctl --user stop temper-job-t1");
-        assertThat(host.commands.get(2)).isEqualTo("systemctl --user reset-failed temper-job-t1");
+        assertThat(host.commands.get(0)).startsWith(StopFixture.CTL + "show").contains("FragmentPath", "InvocationID").endsWith("temper-job-t00000000001");
+        assertThat(host.commands.get(1)).isEqualTo(StopFixture.CTL + "stop temper-job-t00000000001");
+        assertThat(host.commands.get(2)).isEqualTo(StopFixture.CTL + "reset-failed temper-job-t00000000001");
     }
 
     @Test
@@ -66,7 +66,7 @@ class StopOnlyAfterIdentityMatchTest {
     @Test
     void aRecordedIdentityOfAnotherNameIsNeverMatched() {
         var host = new StopFixture();
-        host.identities.holding(UnitIdentity.unitIdentity("temper-job-t9", StopFixture.FRAGMENT, StopFixture.INVOCATION).unwrap());
+        host.identities.holding(UnitIdentity.unitIdentity("temper-job-t00000000009", StopFixture.FRAGMENT, StopFixture.INVOCATION).unwrap());
 
         stopOf(host).stop(StopFixture.TICKET);
 

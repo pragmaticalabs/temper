@@ -156,7 +156,7 @@ class UnitArgvTest {
     void mavenArgumentsThatLookLikeASetenvStayInsideTheOneMavenArgsToken() {
         var shape = new UnitFixture.Shape("build", false, "host", Option.some(600));
         var hostile = "-Dx=--setenv=DOCKER_HOST=unix:///var/run/docker.sock";
-        var argv = argv().start(UnitFixture.offer("t1", shape, 2 * GIB, List.of("verify", hostile))).unwrap();
+        var argv = argv().start(UnitFixture.offer("t00000000001", shape, 2 * GIB, List.of("verify", hostile))).unwrap();
 
         assertThat(tokensNaming(argv, "DOCKER_HOST")).hasSize(2);
         assertThat(argv).contains("--setenv=MAVEN_ARGS=verify " + hostile);
@@ -170,7 +170,7 @@ class UnitArgvTest {
     void theRestOfTheVectorIsPinned() {
         var argv = started(new UnitFixture.Shape("build", false, "host", Option.some(900)), 2 * GIB);
 
-        assertThat(argv.subList(0, 3)).containsExactly("systemd-run", "--user", "--unit=temper-job-t1");
+        assertThat(argv.subList(0, 5)).containsExactly("env", "XDG_RUNTIME_DIR=/run/user/" + UID, "systemd-run", "--user", "--unit=temper-job-t00000000001");
         assertThat(properties(argv)).containsExactlyInAnyOrder("MemoryMax=2G",
                                                                  "MemorySwapMax=0",
                                                                  "OOMScoreAdjust=-800",
@@ -179,7 +179,7 @@ class UnitArgvTest {
                                                                  "TimeoutStopSec=30",
                                                                  "RemainAfterExit=yes",
                                                                  "CollectMode=inactive");
-        assertThat(argv).contains("--setenv=MAVEN_ARGS=verify", "--setenv=TEMPER_TICKET=t1");
+        assertThat(argv).contains("--setenv=MAVEN_ARGS=verify", "--setenv=TEMPER_TICKET=t00000000001");
         assertThat(argv.getLast()).isEqualTo(SCRIPT);
     }
 

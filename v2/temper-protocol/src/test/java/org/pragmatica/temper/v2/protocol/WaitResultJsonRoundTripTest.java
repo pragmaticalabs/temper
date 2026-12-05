@@ -22,7 +22,7 @@ class WaitResultJsonRoundTripTest {
 
     private static WaitResult sample() {
         return WaitResult.waitResult(WaitEnd.ALL_TERMINAL,
-                                     List.of(Subjects.ticket("t1", WaitOutcome.LOST, Verdict.Lost.lost(LostReason.HOST_OOM)),
+                                     List.of(Subjects.ticket("t00000000001", WaitOutcome.LOST, Verdict.Lost.lost(LostReason.HOST_OOM)),
                                              Subjects.terminal("pr:7", WaitOutcome.OK),
                                              Subjects.unfinished("checks:abc", none())),
                                      List.of("disk-low"),

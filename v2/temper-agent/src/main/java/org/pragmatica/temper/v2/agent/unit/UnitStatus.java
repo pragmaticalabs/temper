@@ -89,10 +89,25 @@ public sealed interface UnitStatus {
                        unit);
     }
 
-    /// The status of the unit, from one run through the command seam.
+    /// The argument vector of the one `show` of a unit under the given user manager.
+    static List<String> show(UnitManager manager, String unit) {
+        return manager.command("systemctl",
+                               List.of("show", "--timestamp=utc", "--property=" + String.join(",", PROPERTIES), unit));
+    }
+
+    /// The status of the unit, from one run through the command seam, under the agent's own manager.
     static Result<UnitStatus> read(CommandRunner runner, String unit) {
-        return runner.run(show(unit))
-                     .flatMap(output -> output.stdout(show(unit)))
+        return read(runner, show(unit), unit);
+    }
+
+    /// The status of the unit under the given user manager, from one run through the command seam.
+    static Result<UnitStatus> read(CommandRunner runner, UnitManager manager, String unit) {
+        return read(runner, show(manager, unit), unit);
+    }
+
+    private static Result<UnitStatus> read(CommandRunner runner, List<String> command, String unit) {
+        return runner.run(command)
+                     .flatMap(output -> output.stdout(command))
                      .flatMap(UnitProperties::unitProperties)
                      .flatMap(properties -> unitStatus(unit, properties));
     }

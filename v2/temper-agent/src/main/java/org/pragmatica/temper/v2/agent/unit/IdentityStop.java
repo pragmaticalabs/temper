@@ -27,15 +27,19 @@ import static org.pragmatica.lang.Unit.unit;
 ///
 /// MARKED GUESS: with `CollectMode=inactive` a stopped unit is collected, so `reset-failed` of it may exit non-zero ("not loaded");
 /// a non-zero `reset-failed` is accepted when a fresh read shows the unit gone, and is a failure when the unit is still there.
-public record IdentityStop(CommandRunner runner, UnitIdentities identities) implements UnitStop {
-    public IdentityStop(CommandRunner runner, UnitIdentities identities) {
+///
+/// The manager the unit lives under is a parameter (`UnitManager`): the read, the stop and the `reset-failed` all address it, none
+/// assumes the agent's own.
+public record IdentityStop(CommandRunner runner, UnitManager manager, UnitIdentities identities) implements UnitStop {
+    public IdentityStop(CommandRunner runner, UnitManager manager, UnitIdentities identities) {
         this.runner = runner;
+        this.manager = manager;
         this.identities = identities;
         Components.nonNull(this);
     }
 
-    public static IdentityStop identityStop(CommandRunner runner, UnitIdentities identities) {
-        return new IdentityStop(runner, identities);
+    public static IdentityStop identityStop(CommandRunner runner, UnitManager manager, UnitIdentities identities) {
+        return new IdentityStop(runner, manager, identities);
     }
 
     @Override
@@ -47,6 +51,7 @@ public record IdentityStop(CommandRunner runner, UnitIdentities identities) impl
 
     private Result<Unit> checked(TicketId id, UnitIdentity identity) {
         return UnitStatus.read(runner,
+                               manager,
                                UnitArgv.unitName(id.value()))
                          .flatMap(status -> switch (status) {
             case NotLoaded _ -> success(unit());
@@ -75,11 +80,10 @@ public record IdentityStop(CommandRunner runner, UnitIdentities identities) impl
     }
 
     private Result<Unit> stopped(String name) {
-        return command(List.of("systemctl", "--user", "stop", name)).flatMap(done -> reset(name,
-                                                                                           List.of("systemctl",
-                                                                                                   "--user",
-                                                                                                   "reset-failed",
-                                                                                                   name)));
+        return command(manager.command("systemctl", List.of("stop", name))).flatMap(done -> reset(name,
+                                                                                                  manager.command("systemctl",
+                                                                                                                  List.of("reset-failed",
+                                                                                                                          name))));
     }
 
     private Result<Unit> command(List<String> argv) {
@@ -103,6 +107,6 @@ public record IdentityStop(CommandRunner runner, UnitIdentities identities) impl
     }
 
     private Result<Boolean> gone(String name) {
-        return UnitStatus.read(runner, name).map(status -> status instanceof NotLoaded);
+        return UnitStatus.read(runner, manager, name).map(status -> status instanceof NotLoaded);
     }
 }

@@ -35,12 +35,12 @@ import static org.pragmatica.lang.Unit.unit;
 /// window's reads, the record write and the stop. The in-memory ticket directory sees what the fake writer writes, so the
 /// sealed marker is what the writer made, not a flag.
 final class SealFixture {
-    static final TicketId TICKET = TicketId.fromWire("t1");
-    static final String JOB = "temper.slice/temper-job-t1.service";
+    static final TicketId TICKET = TicketId.fromWire("t00000000001");
+    static final String JOB = "temper.slice/temper-job-t00000000001.service";
     static final UtcInstant SUBMITTED = UtcInstant.fromWire("2026-12-04T20:40:00Z");
 
     final List<String> events = new ArrayList<>();
-    final FakeTickets tickets = FakeTickets.empty().bare("t1");
+    final FakeTickets tickets = FakeTickets.empty().bare("t00000000001");
     final List<RecordBytes> written = new ArrayList<>();
     private final WindowFixture host;
     private final Path root;
@@ -106,7 +106,7 @@ final class SealFixture {
     }
 
     SealFixture alreadySealed(String text) {
-        tickets.file("t1", BookPaths.SEALED, text);
+        tickets.file("t00000000001", BookPaths.SEALED, text);
         return this;
     }
 
@@ -133,13 +133,13 @@ final class SealFixture {
 
     private Result<CommandOutput> run(List<String> argv) {
         events.add(label(argv));
-        return argv.contains("temper-job-t1")
+        return argv.contains("temper-job-t00000000001")
                ? Result.success(CommandOutput.commandOutput(0, show))
                : host.runner().run(argv);
     }
 
     private static String label(List<String> argv) {
-        return argv.contains("temper-job-t1")
+        return argv.contains("temper-job-t00000000001")
                ? "show-unit"
                : argv.getFirst().equals("journalctl")
                  ? "journal"

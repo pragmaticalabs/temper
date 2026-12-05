@@ -24,7 +24,7 @@ class IdentityRecordedAtStartTest {
     private static UnitStarter starter(StopFixture host, UnitIdentitiesOf identities) {
         var argv = UnitArgv.unitArgv(UnitFixture.UID, UnitFixture.SCRIPT).unwrap();
 
-        return UnitStarter.unitStarter(host, argv, identities.value(), IdentityStop.identityStop(host, identities.value()));
+        return UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, identities.value(), IdentityStop.identityStop(host, StopFixture.MANAGER, identities.value()));
     }
 
     private interface UnitIdentitiesOf {
@@ -38,35 +38,35 @@ class IdentityRecordedAtStartTest {
         var started = starter(host, () -> host.identities).start(UnitFixture.offer("build", 2 * UnitFixture.GIB)).unwrap();
 
         assertThat(started).isEqualTo(StopFixture.STARTED);
-        assertThat(host.identities.held.get("t1")).isEqualTo(StopFixture.STARTED);
-        assertThat(host.commands.get(0)).startsWith("systemd-run --user --unit=temper-job-t1");
-        assertThat(host.commands.get(1)).startsWith("systemctl --user show");
+        assertThat(host.identities.held.get("t00000000001")).isEqualTo(StopFixture.STARTED);
+        assertThat(host.commands.get(0)).startsWith("env XDG_RUNTIME_DIR=/run/user/1001 systemd-run --user --unit=temper-job-t00000000001");
+        assertThat(host.commands.get(1)).startsWith(StopFixture.CTL + "show");
         assertThat(host.stopped()).isFalse();
     }
 
     @Test
     void unitJsonIsOnTheDiskReadableAndWrittenOnce(@TempDir Path dir) throws Exception {
-        Files.createDirectories(dir.resolve("t1"));
+        Files.createDirectories(dir.resolve("t00000000001"));
         var host = new StopFixture();
         var file = UnitIdentityFile.unitIdentityFile(dir);
 
         starter(host, () -> file).start(UnitFixture.offer("build", 2 * UnitFixture.GIB)).unwrap();
-        var first = Files.readAllBytes(dir.resolve("t1").resolve("unit.json"));
+        var first = Files.readAllBytes(dir.resolve("t00000000001").resolve("unit.json"));
         var again = starter(host, () -> file).start(UnitFixture.offer("build", 2 * UnitFixture.GIB));
 
         assertThat(file.find(StopFixture.TICKET).unwrap()).isEqualTo(Option.some(StopFixture.STARTED));
         assertThat(UnitFixture.causeOf(again)).isInstanceOf(UnitError.AlreadyRecorded.class);
-        assertThat(Files.readAllBytes(dir.resolve("t1").resolve("unit.json"))).isEqualTo(first);
+        assertThat(Files.readAllBytes(dir.resolve("t00000000001").resolve("unit.json"))).isEqualTo(first);
         assertThat(host.commands.stream().filter(command -> command.startsWith("systemd-run")).count()).isEqualTo(1);
     }
 
     @Test
     void anAbsentUnitJsonIsNoneAndAnUnreadableOneIsAFailure(@TempDir Path dir) throws Exception {
-        Files.createDirectories(dir.resolve("t1").resolve("unit.json"));
-        Files.createDirectories(dir.resolve("t2"));
+        Files.createDirectories(dir.resolve("t00000000001").resolve("unit.json"));
+        Files.createDirectories(dir.resolve("t00000000002"));
         var file = UnitIdentityFile.unitIdentityFile(dir);
 
-        assertThat(file.find(TicketId.fromWire("t2")).unwrap()).isEqualTo(Option.none());
+        assertThat(file.find(TicketId.fromWire("t00000000002")).unwrap()).isEqualTo(Option.none());
         assertThat(file.find(StopFixture.TICKET).isFailure()).isTrue();
     }
 

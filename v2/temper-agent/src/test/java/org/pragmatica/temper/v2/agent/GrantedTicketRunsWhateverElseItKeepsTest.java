@@ -18,17 +18,17 @@ import static org.pragmatica.temper.v2.agent.BookFixture.SEQ;
 class GrantedTicketRunsWhateverElseItKeepsTest {
     @Test
     void aTicketWithAcceptAndGrantIsRunning() {
-        var book = JobBook.jobBook(BookStores.jsonStore(FakeTickets.empty().accepted("a1", SEQ, 3 * GIB).granted("a1", 3 * GIB))).unwrap();
+        var book = JobBook.jobBook(BookStores.jsonStore(FakeTickets.empty().accepted("a00000000001", SEQ, 3 * GIB).granted("a00000000001", 3 * GIB))).unwrap();
 
         assertThat(book.entries()).hasSize(1);
         assertThat(book.entries().get(0).running()).isTrue();
-        assertThat(book.jobCgroups()).containsExactly(BookPaths.jobCgroup(FakeTickets.id("a1")));
+        assertThat(book.jobCgroups()).containsExactly(BookPaths.jobCgroup(FakeTickets.id("a00000000001")));
         assertThat(book.sum()).isEqualTo(3 * GIB);
     }
 
     @Test
     void anAcceptOnlyTicketIsNotRunning() {
-        var book = JobBook.jobBook(BookStores.jsonStore(FakeTickets.empty().accepted("a1", SEQ, 3 * GIB))).unwrap();
+        var book = JobBook.jobBook(BookStores.jsonStore(FakeTickets.empty().accepted("a00000000001", SEQ, 3 * GIB))).unwrap();
 
         assertThat(book.entries().get(0).running()).isFalse();
         assertThat(book.jobCgroups()).isEmpty();
@@ -36,8 +36,8 @@ class GrantedTicketRunsWhateverElseItKeepsTest {
 
     @Test
     void aTicketWithAcceptAndGrantHasItsCgroupSubtractedOnce(@TempDir Path root) {
-        var host = BookFixture.host(root, BookFixture.DEFAULT_QUEUE_MAX, BookFixture.DEFAULT_MEM_TOTAL, Map.of("t1", 2 * GIB));
-        var admission = BookFixture.admission(host, FakeTickets.empty().accepted("t1", SEQ, 2 * GIB).granted("t1", 2 * GIB));
+        var host = BookFixture.host(root, BookFixture.DEFAULT_QUEUE_MAX, BookFixture.DEFAULT_MEM_TOTAL, Map.of("t00000000001", 2 * GIB));
+        var admission = BookFixture.admission(host, FakeTickets.empty().accepted("t00000000001", SEQ, 2 * GIB).granted("t00000000001", 2 * GIB));
         var standing = admission.standing().unwrap();
 
         assertThat(standing.residue()).isEqualTo(BookFixture.HOLDER);

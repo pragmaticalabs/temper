@@ -17,7 +17,7 @@ class UnreadableStatusNeverStopsTest {
     }
 
     private static void assertRefused(StopFixture host) {
-        var result = IdentityStop.identityStop(host, host.identities).stop(StopFixture.TICKET);
+        var result = IdentityStop.identityStop(host, StopFixture.MANAGER, host.identities).stop(StopFixture.TICKET);
 
         assertThat(result.isFailure()).isTrue();
         assertThat(host.stopped()).isFalse();

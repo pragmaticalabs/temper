@@ -34,7 +34,7 @@ class DiskRecordWriterTest {
     }
 
     private static Path ticket(Path dir) throws Exception {
-        return Files.createDirectories(dir.resolve("t1"));
+        return Files.createDirectories(dir.resolve("t00000000001"));
     }
 
     @Test

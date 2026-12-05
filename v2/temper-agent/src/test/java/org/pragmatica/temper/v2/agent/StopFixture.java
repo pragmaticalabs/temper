@@ -14,6 +14,7 @@ import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.unit.UnitError;
+import org.pragmatica.temper.v2.agent.unit.UnitManager;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.pragmatica.lang.Unit.unit;
@@ -21,11 +22,14 @@ import static org.pragmatica.lang.Unit.unit;
 /// A unit on a fake host that answers `systemctl --user show`, `stop` and `reset-failed`, keeps every command in the order it
 /// was asked, and the identities the agent recorded in memory: the identity-checked stop and the start are driven over it.
 final class StopFixture implements CommandRunner {
-    static final TicketId TICKET = TicketId.fromWire("t1");
-    static final String NAME = "temper-job-t1";
-    static final String FRAGMENT = "/run/user/1001/systemd/transient/temper-job-t1.service";
+    static final TicketId TICKET = TicketId.fromWire("t00000000001");
+    static final String NAME = "temper-job-t00000000001";
+    static final String FRAGMENT = "/run/user/1001/systemd/transient/temper-job-t00000000001.service";
     static final String INVOCATION = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
-    static final String CGROUP = "/temper.slice/temper-job-t1.service";
+    static final String CGROUP = "/temper.slice/temper-job-t00000000001.service";
+    static final UnitManager MANAGER = UnitManager.unitManager(UnitFixture.UID).unwrap();
+    /// The line the host sees for `systemctl --user <rest>` addressed to MANAGER.
+    static final String CTL = "env XDG_RUNTIME_DIR=/run/user/" + UnitFixture.UID + " systemctl --user ";
     static final UnitIdentity STARTED = UnitIdentity.unitIdentity(NAME, FRAGMENT, INVOCATION).unwrap();
 
     final List<String> commands = new ArrayList<>();

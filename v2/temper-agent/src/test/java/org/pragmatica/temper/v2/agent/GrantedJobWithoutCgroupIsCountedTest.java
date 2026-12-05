@@ -22,7 +22,7 @@ class GrantedJobWithoutCgroupIsCountedTest {
     @Test
     void aGrantedJobWithNoCgroupCountsItsGrantedSizeAndSubtractsNoResidue(@TempDir Path root) {
         var standing = BookFixture.admission(BookFixture.host(root),
-                                             FakeTickets.empty().granted("g1", 3 * GIB))
+                                             FakeTickets.empty().granted("g00000000001", 3 * GIB))
                                   .standing()
                                   .unwrap();
 
@@ -35,8 +35,8 @@ class GrantedJobWithoutCgroupIsCountedTest {
     @Test
     void anOfferThatFitsBesideItIsAccepted(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root),
-                                              FakeTickets.empty().granted("g1", 3 * GIB));
-        var offer = BookFixture.offer("t1", 5 * GIB);
+                                              FakeTickets.empty().granted("g00000000001", 3 * GIB));
+        var offer = BookFixture.offer("t00000000001", 5 * GIB);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.accepted(offer, 5 * GIB));
     }
@@ -44,8 +44,8 @@ class GrantedJobWithoutCgroupIsCountedTest {
     @Test
     void anOfferThatDoesNotFitBesideItIsRefusedNotFailed(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root),
-                                              FakeTickets.empty().granted("g1", 3 * GIB));
-        var offer = BookFixture.offer("t1", 5 * GIB + 1);
+                                              FakeTickets.empty().granted("g00000000001", 3 * GIB));
+        var offer = BookFixture.offer("t00000000001", 5 * GIB + 1);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.refused(offer,
                                                                                                Refusal.OVER_HEADROOM));
@@ -54,7 +54,7 @@ class GrantedJobWithoutCgroupIsCountedTest {
     @Test
     void aJobWithAcceptAndGrantAndNoCgroupCountsOnce(@TempDir Path root) {
         var standing = BookFixture.admission(BookFixture.host(root),
-                                             FakeTickets.empty().accepted("a1", SEQ, 2 * GIB).granted("a1", 2 * GIB))
+                                             FakeTickets.empty().accepted("a00000000001", SEQ, 2 * GIB).granted("a00000000001", 2 * GIB))
                                   .standing()
                                   .unwrap();
 

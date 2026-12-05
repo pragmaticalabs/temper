@@ -29,9 +29,22 @@ import static org.pragmatica.lang.Unit.unit;
 ///
 /// A crash between `systemd-run` and the write of `unit.json` leaves a unit with no identity: the stop refuses it
 /// (`NoIdentity`), and the adopt of the next IB2 reads the unit and records its identity then (marked guess G8).
-public record UnitStarter(CommandRunner runner, UnitArgv argv, UnitIdentities identities, UnitStop stop) {
-    public UnitStarter(CommandRunner runner, UnitArgv argv, UnitIdentities identities, UnitStop stop) {
+///
+/// The manager the unit starts under is a parameter (`UnitManager`) and the read-back addresses it, never the agent's own; an argv
+/// vector built for another uid's manager than the one given is refused before anything runs (a unit started under one manager
+/// and read under another would be left running unreported).
+public record UnitStarter(CommandRunner runner,
+                          UnitManager manager,
+                          UnitArgv argv,
+                          UnitIdentities identities,
+                          UnitStop stop) {
+    public UnitStarter(CommandRunner runner,
+                       UnitManager manager,
+                       UnitArgv argv,
+                       UnitIdentities identities,
+                       UnitStop stop) {
         this.runner = runner;
+        this.manager = manager;
         this.argv = argv;
         this.identities = identities;
         this.stop = stop;
@@ -39,14 +52,24 @@ public record UnitStarter(CommandRunner runner, UnitArgv argv, UnitIdentities id
     }
 
     public static UnitStarter unitStarter(CommandRunner runner,
+                                          UnitManager manager,
                                           UnitArgv argv,
                                           UnitIdentities identities,
                                           UnitStop stop) {
-        return new UnitStarter(runner, argv, identities, stop);
+        return new UnitStarter(runner, manager, argv, identities, stop);
     }
 
     /// The identity of the unit the offer started, recorded; a failure when it did not start, started twice or started misplaced.
     public Result<UnitIdentity> start(Offer offer) {
+        return argv.manager()
+                   .equals(manager)
+               ? recordedBefore(offer)
+               : UnitError.ManagerMismatch.managerMismatch(manager.uid(),
+                                                           argv.manager().uid())
+                                          .result();
+    }
+
+    private Result<UnitIdentity> recordedBefore(Offer offer) {
         return identities.find(offer.id())
                          .flatMap(found -> found.isPresent()
                                            ? UnitError.AlreadyRecorded.alreadyRecorded(offer.id().value(),
@@ -59,6 +82,7 @@ public record UnitStarter(CommandRunner runner, UnitArgv argv, UnitIdentities id
         return argv.start(offer)
                    .flatMap(this::ran)
                    .flatMap(done -> UnitStatus.read(runner,
+                                                    manager,
                                                     UnitArgv.unitName(offer.id().value())))
                    .flatMap(UnitStarter::loaded)
                    .flatMap(live -> identified(offer.id(),

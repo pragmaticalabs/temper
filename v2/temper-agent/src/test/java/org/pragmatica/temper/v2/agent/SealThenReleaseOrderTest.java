@@ -53,7 +53,7 @@ class SealThenReleaseOrderTest {
 
     @Test
     void aFailedStopLeavesTheRecordItSealed(@TempDir Path root) {
-        Result<Unit> refused = HostError.Unreadable.unreadable("temper-job-t1", "identity mismatch").result();
+        Result<Unit> refused = HostError.Unreadable.unreadable("temper-job-t00000000001", "identity mismatch").result();
         var fixture = SealFixture.of(root, ENDED).stopFails(refused);
 
         var sealed = fixture.sealer().seal(fixture.job(false));

@@ -12,7 +12,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 /// `systemctl show` texts and a runner that answers one: the unit layer's only view of a unit.
 final class UnitShowFixture {
-    static final String UNIT = "temper-job-t1";
+    static final String UNIT = "temper-job-t00000000001";
     static final String STARTED = "Fri 2026-12-04 20:44:59 UTC";
     static final String EXITED = "Fri 2026-12-04 20:49:30 UTC";
 
@@ -42,7 +42,7 @@ final class UnitShowFixture {
     static String failedToStart() {
         return String.join("\n",
                            "LoadState=loaded", "ActiveState=failed", "SubState=failed", "Result=resources", "ExecMainCode=0", "ExecMainStatus=0",
-                           "ExecMainStartTimestamp=", "ExecMainExitTimestamp=", "FragmentPath=/run/user/1001/systemd/transient/temper-job-t1.service",
+                           "ExecMainStartTimestamp=", "ExecMainExitTimestamp=", "FragmentPath=/run/user/1001/systemd/transient/temper-job-t00000000001.service",
                            "InvocationID=0f1e2d3c4b5a69788796a5b4c3d2e1f0", "ControlGroup=") + "\n";
     }
 
@@ -51,9 +51,9 @@ final class UnitShowFixture {
 
         all.add("LoadState=loaded");
         all.addAll(List.of(lines));
-        all.addAll(List.of("FragmentPath=/run/user/1001/systemd/transient/temper-job-t1.service",
+        all.addAll(List.of("FragmentPath=/run/user/1001/systemd/transient/temper-job-t00000000001.service",
                            "InvocationID=0f1e2d3c4b5a69788796a5b4c3d2e1f0",
-                           "ControlGroup=/user.slice/user-1001.slice/user@1001.service/temper.slice/temper-job-t1.service"));
+                           "ControlGroup=/user.slice/user-1001.slice/user@1001.service/temper.slice/temper-job-t00000000001.service"));
         return String.join("\n", all) + "\n";
     }
 
@@ -75,7 +75,7 @@ final class UnitShowFixture {
                                      exited
                                      ? Option.some(UtcInstant.fromWire("2026-12-04T20:49:30Z"))
                                      : Option.none(),
-                                     "/run/user/1001/systemd/transient/temper-job-t1.service",
+                                     "/run/user/1001/systemd/transient/temper-job-t00000000001.service",
                                      "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
                                      "/user.slice/x.service");
     }

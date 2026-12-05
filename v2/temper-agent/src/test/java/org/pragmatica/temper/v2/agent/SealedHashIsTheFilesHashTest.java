@@ -64,25 +64,25 @@ class SealedHashIsTheFilesHashTest {
 
     @Test
     void theHashTheSealReportsIsTheSha256OfTheBytesOnDisk(@TempDir Path dir) throws Exception {
-        Files.createDirectories(dir.resolve("t1"));
+        Files.createDirectories(dir.resolve("t00000000001"));
         var fixture = SealFixture.of(dir.resolve("host"), ENDED).onDisk(dir);
 
         var sealed = fixture.sealer().seal(fixture.job(false)).unwrap();
 
-        var onDisk = Files.readAllBytes(dir.resolve("t1").resolve("record.json"));
+        var onDisk = Files.readAllBytes(dir.resolve("t00000000001").resolve("record.json"));
         assertThat(sealed.hash()).isEqualTo(sha256(onDisk));
     }
 
     @Test
     void aSecondSerialisationBetweenTheHashAndTheWriteWouldShowAsTwoHashes(@TempDir Path dir) throws Exception {
-        Files.createDirectories(dir.resolve("t1"));
+        Files.createDirectories(dir.resolve("t00000000001"));
         var codec = new Counting();
         var fixture = SealFixture.of(dir.resolve("host"), ENDED).codec(codec).onDisk(dir);
 
         var sealed = fixture.sealer().seal(fixture.job(false)).unwrap();
 
         assertThat(codec.calls.get()).isEqualTo(1);
-        assertThat(sealed.hash()).isEqualTo(sha256(Files.readAllBytes(dir.resolve("t1").resolve("record.json"))));
+        assertThat(sealed.hash()).isEqualTo(sha256(Files.readAllBytes(dir.resolve("t00000000001").resolve("record.json"))));
     }
 
     @Test
@@ -97,8 +97,8 @@ class SealedHashIsTheFilesHashTest {
 
     @Test
     void thePollsSealedListCarriesTheHashOfEachRecordOnDiskAndNoUnsealedTicket(@TempDir Path dir) throws Exception {
-        Files.createDirectories(dir.resolve("t1"));
-        Files.createDirectories(dir.resolve("t2"));
+        Files.createDirectories(dir.resolve("t00000000001"));
+        Files.createDirectories(dir.resolve("t00000000002"));
         var fixture = SealFixture.of(dir.resolve("host"), ENDED).onDisk(dir);
         var sealed = fixture.sealer().seal(fixture.job(false)).unwrap();
 
@@ -111,7 +111,7 @@ class SealedHashIsTheFilesHashTest {
     @Test
     void whatTheWriterPublishedIsHashedAsExactlyTheBytesItGot(@TempDir Path dir) throws Exception {
         var raw = new byte[]{'{', '"', 'a', '"', ':', '"', (byte) 0xFF, (byte) 0xC3, '"', '}', '\r', '\n'};
-        Files.createDirectories(dir.resolve("t1"));
+        Files.createDirectories(dir.resolve("t00000000001"));
 
         DiskRecordWriter.diskRecordWriter(dir).write(SealFixture.TICKET, RecordBytes.recordBytes(raw, "unused")).unwrap();
 
@@ -124,22 +124,22 @@ class SealedHashIsTheFilesHashTest {
     void theHashIsOfTheFilesBytesWhateverTheyAre(@TempDir Path dir) throws Exception {
         var malformed = new byte[]{'{', '"', 'a', '"', ':', '"', (byte) 0xFF, (byte) 0xC3, '"', '}'};
         var bom = new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, '{', '}', '\r', '\n'};
-        Files.createDirectories(dir.resolve("t1"));
-        Files.createDirectories(dir.resolve("t2"));
-        Files.write(dir.resolve("t1").resolve("record.json"), malformed);
-        Files.write(dir.resolve("t2").resolve("record.json"), bom);
+        Files.createDirectories(dir.resolve("t00000000001"));
+        Files.createDirectories(dir.resolve("t00000000002"));
+        Files.write(dir.resolve("t00000000001").resolve("record.json"), malformed);
+        Files.write(dir.resolve("t00000000002").resolve("record.json"), bom);
 
         var listed = SealedHashes.sealedHashes(new DiskTickets(dir)).unwrap();
 
-        assertThat(listed).containsExactlyInAnyOrder(Sealed.sealed(FakeTickets.id("t1"), sha256(malformed)),
-                                                     Sealed.sealed(FakeTickets.id("t2"), sha256(bom)));
+        assertThat(listed).containsExactlyInAnyOrder(Sealed.sealed(FakeTickets.id("t00000000001"), sha256(malformed)),
+                                                     Sealed.sealed(FakeTickets.id("t00000000002"), sha256(bom)));
     }
 
     @Test
     void aRecordThatCannotBeReadIsAFailureNotAMissingEntry() {
-        var tickets = FakeTickets.empty().sealed("t1").unreadable("t1", "record.json");
+        var tickets = FakeTickets.empty().sealed("t00000000001").unreadable("t00000000001", "record.json");
 
         assertThat(SealedHashes.sealedHashes(tickets).isFailure()).isTrue();
-        assertThat(SealedHashes.sealedHashes(FakeTickets.empty().bare("t1")).unwrap()).isEmpty();
+        assertThat(SealedHashes.sealedHashes(FakeTickets.empty().bare("t00000000001")).unwrap()).isEmpty();
     }
 }

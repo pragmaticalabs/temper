@@ -46,8 +46,8 @@ public record UnitArgv(String uid, String jobScript) {
     }
 
     private static Result<Checked> checked(String uid, String jobScript) {
-        return Verify.ensure(uid, UnitArgv::isUid, UnitError.NotAUid::notAUid).flatMap(valid -> withScript(valid,
-                                                                                                           jobScript));
+        return Verify.ensure(uid, UnitManager::isUid, UnitError.NotAUid::notAUid).flatMap(valid -> withScript(valid,
+                                                                                                              jobScript));
     }
 
     private static Result<Checked> withScript(String uid, String jobScript) {
@@ -56,6 +56,11 @@ public record UnitArgv(String uid, String jobScript) {
     }
 
     private record Checked(String uid, String jobScript) {}
+
+    /// The user manager this vector starts the unit under: the one of its uid.
+    public UnitManager manager() {
+        return new UnitManager(uid);
+    }
 
     /// The unit name of a ticket, as the book and `systemctl` spell it.
     public static String unitName(String ticket) {
@@ -74,9 +79,8 @@ public record UnitArgv(String uid, String jobScript) {
     }
 
     private List<String> argv(Offer offer, long budget, int seconds) {
-        return Stream.of(Stream.of(PROGRAM,
-                                   "--user",
-                                   "--unit=" + unitName(offer.id().text())),
+        return Stream.of(manager().command(PROGRAM,
+                                           List.of("--unit=" + unitName(offer.id().text()))).stream(),
                          properties(offer.spec().kind(),
                                     budget,
                                     seconds).flatMap(UnitArgv::property),
@@ -123,12 +127,6 @@ public record UnitArgv(String uid, String jobScript) {
         return budget % GIB == 0
                ? budget / GIB + "G"
                : Long.toString(budget);
-    }
-
-    private static boolean isUid(String uid) {
-        return ! uid.isEmpty()
-               && uid.chars()
-                     .allMatch(code -> code >= '0' && code <= '9');
     }
 
     /// Absolute and equal to its own normal form: no `..` or `.` segment, no `//`, no trailing `/` (`/a/../../x` names `/x`).
