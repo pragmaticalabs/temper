@@ -27,11 +27,28 @@ public sealed interface GateCommand {
     }
 
     static Result<Read> read(long pr, String sha, String base, GitHub github, Accepts accepts) {
-        return Result.all(github.pull(pr),
-                          checks(sha, base, github),
-                          accepts.find(pr, sha))
-                     .map((pull, checks, accept) -> Read.read(pull,
-                                                              GateDecision.decide(pr, sha, accept, pull, base, checks)));
+        return github.pull(pr)
+                     .flatMap(pull -> judged(pull, pr, sha, base, github, accepts));
+    }
+
+    private static Result<Read> judged(PullView pull,
+                                       long pr,
+                                       String sha,
+                                       String base,
+                                       GitHub github,
+                                       Accepts accepts) {
+        return checks(sha, base, github).flatMap(checks -> accepted(pull, checks, pr, sha, base, accepts));
+    }
+
+    private static Result<Read> accepted(PullView pull,
+                                         RequiredChecks checks,
+                                         long pr,
+                                         String sha,
+                                         String base,
+                                         Accepts accepts) {
+        return accepts.find(pr, sha)
+                      .map(accept -> Read.read(pull,
+                                               GateDecision.decide(pr, sha, accept, pull, base, checks)));
     }
 
     private static Result<RequiredChecks> checks(String sha, String base, GitHub github) {
