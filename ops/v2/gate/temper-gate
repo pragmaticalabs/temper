@@ -368,7 +368,6 @@ def parse_rows(text):
             if value.startswith("gate "):
                 current["gate_acts"] += 1
                 current["acts"].append(value[len("gate "):])
-                parse_template(current_id, value[len("gate "):], "host-gates.rows line %d: " % number)  # shape and holes, here: every form refuses the same file
         else:
             if key in current["keys"]:
                 raise Refusal(83, "host-gates.rows line %d repeats key %s" % (number, key))
