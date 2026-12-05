@@ -25,7 +25,7 @@ class RecordConflictKeepsFirstHttpTest extends AgentsTestBase {
         assertThat(conflict.statusCode()).as("a second, different hash").isEqualTo(409);
         assertThat(query("SELECT count(*) FROM records")).isEqualTo("1");
         assertThat(query("SELECT hash FROM records WHERE id = 'held'")).isEqualTo(stored.body());
-        assertThat(query("SELECT body->>'agent_version' FROM records WHERE id = 'held'")).isEqualTo("agent-first");
+        assertThat(query("SELECT convert_from(raw, 'UTF8')::jsonb->>'agent_version' FROM records WHERE id = 'held'")).isEqualTo("agent-first");
         assertThat(query("SELECT state_detail->>'hash' FROM tickets WHERE id = 'held'")).isEqualTo(stored.body());
     }
 }

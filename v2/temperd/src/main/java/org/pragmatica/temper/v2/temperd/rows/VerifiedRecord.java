@@ -12,7 +12,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 
 
 /// Invariant R (delta-log-laneclose 1.2): every field a verdict, the record GET or `temper wait` reads comes from `records.raw`,
-/// verified against `records.hash` and `tickets.sealed_hash`; `records.body` (JSONB) is an index and is never read for a value. This is
+/// verified against `records.hash` and `tickets.sealed_hash`; `records` holds no other copy of the record (C-LOGLANE v4 F9). This is
 /// the one type that holds those fields, and its only way in is [#from]: it recomputes the SHA-256 of the bytes, compares it with
 /// both hashes, and only then parses them. `archive` is the record's `archive {sha256, size}` field, read from the same verified bytes.
 public final class VerifiedRecord {

@@ -158,10 +158,9 @@ final class TemperdHarness implements AutoCloseable {
         var text = ProtocolJson.mapper().writeAsString(record).unwrap();
         var sha = sha256(text);
 
-        insert("INSERT INTO records(id, hash, body, raw) VALUES (?, ?, ?::jsonb, ?)",
+        insert("INSERT INTO records(id, hash, raw) VALUES (?, ?, ?)",
                id,
                sha,
-               text,
                text.getBytes(StandardCharsets.UTF_8));
         insert("UPDATE tickets SET sealed_hash = ? WHERE id = ?", sha, id);
     }

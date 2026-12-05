@@ -42,7 +42,7 @@ abstract class IngestTestBase extends AgentsTestBase {
     /// The upload is stored whole or not at all: nothing of it is in the database and the ticket is still `RUNNING`.
     void assertNothingStored() throws Exception {
         assertThat(query("SELECT count(*) FROM records")).as("no records row").isEqualTo("0");
-        assertThat(query("SELECT count(*) FROM blobs WHERE kind = 'archive'")).as("no archive blob").isEqualTo("0");
+        assertThat(query("SELECT count(*) FROM archives")).as("no archive row").isEqualTo("0");
         assertThat(query("SELECT state FROM tickets WHERE id = '" + ID + "'")).isEqualTo("RUNNING");
     }
 

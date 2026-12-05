@@ -50,7 +50,7 @@ class IngestRefusesOversizeLogTest extends IngestTestBase {
         arrangeSealed(record);
 
         assertThat(upload(record, exact).statusCode()).isEqualTo(201);
-        assertThat(query("SELECT count(*) FROM blobs WHERE kind = 'archive'")).isEqualTo("1");
+        assertThat(query("SELECT count(*) FROM archives")).isEqualTo("1");
     }
 
     private void assertRefused(byte[] archive) throws Exception {

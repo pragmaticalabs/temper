@@ -9,13 +9,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /// The schema half of C-LOGLANE RP-B (delta-log-laneclose 5): each constraint refuses its failure input by its own name, so a refusal for
 /// another reason (a missing column) is not taken for the guard. `records.raw` is NOT NULL with no default; an `INGESTED` ticket has a
-/// `sealed_hash`; `blobs.content` is NULL only in an archive tombstone.
+/// `sealed_hash`; an `archives` row has `tar` NULL exactly when it is expired; `records` holds no second copy of the record (no `body` column).
 class RecordChainColumnsTest extends IngestTestBase {
     @Test
     void aRecordWithoutRawBytes_isRefused() throws Exception {
         insertTicket(ID, "RUNNING", running(HOST_A, 1), 1);
 
-        assertThatThrownBy(() -> sql("INSERT INTO records(id, hash, body) VALUES ('" + ID + "', 'h', '{}'::jsonb)"))
+        assertThatThrownBy(() -> sql("INSERT INTO records(id, hash) VALUES ('" + ID + "', 'h')"))
             .isInstanceOf(SQLException.class).hasMessageContaining("raw");
     }
 
@@ -28,12 +28,22 @@ class RecordChainColumnsTest extends IngestTestBase {
     }
 
     @Test
-    void aBundleWithoutBytes_isRefused_anArchiveTombstoneIsNot() throws Exception {
-        assertThatThrownBy(() -> sql("INSERT INTO blobs(sha256, content, size, last_ref_at, kind) VALUES ('a', NULL, 0, now(), 'bundle')"))
-            .isInstanceOf(SQLException.class).hasMessageContaining("blobs_bytes_null_only_in_an_archive_tombstone");
+    void anArchiveRow_hasTarNullExactlyWhenExpired() throws Exception {
+        sql("INSERT INTO records(id, hash, raw) VALUES ('" + ID + "', 'h', 'x'::bytea)");
 
-        sql("INSERT INTO blobs(sha256, content, size, last_ref_at, kind, deleted_at) VALUES ('b', NULL, 0, now(), 'archive', now())");
+        assertThatThrownBy(() -> sql("INSERT INTO archives(id, tar) VALUES ('" + ID + "', NULL)"))
+            .isInstanceOf(SQLException.class).hasMessageContaining("archives_tar_null_iff_expired");
+        assertThatThrownBy(() -> sql("INSERT INTO archives(id, tar, expired_at) VALUES ('" + ID + "', 'x'::bytea, now())"))
+            .isInstanceOf(SQLException.class).hasMessageContaining("archives_tar_null_iff_expired");
 
-        assertThat(query("SELECT count(*) FROM blobs WHERE sha256 = 'b'")).isEqualTo("1");
+        sql("INSERT INTO archives(id, tar, expired_at) VALUES ('" + ID + "', NULL, now())");
+
+        assertThat(query("SELECT count(*) FROM archives")).isEqualTo("1");
+    }
+
+    @Test
+    void recordsHoldNoSecondCopyOfTheRecord() throws Exception {
+        assertThat(query("SELECT string_agg(column_name, ',' ORDER BY column_name) FROM information_schema.columns"
+                         + " WHERE table_name = 'records' AND table_schema = current_schema()")).isEqualTo("hash,id,raw");
     }
 }
