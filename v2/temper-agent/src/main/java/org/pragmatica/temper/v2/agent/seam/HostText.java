@@ -84,8 +84,84 @@ public sealed interface HostText {
             case Form.Text form -> oneText(grammar, form, text);
             case Form.Records form -> oneRecord(grammar, form, text);
             case Form.Words _ -> oneWords(grammar, text);
-            case Form.Mounts _ -> HostError.Malformed.malformed(grammar.what(), "mounts are not read yet").result();
+            case Form.Mounts _ -> mounts(grammar, text);
         };
+    }
+
+    /// A text of mounts: complete lines, one or more, each one mount (`id parent major:minor root point options [optional fields] - type
+    /// source super-options`). The table holds, under each filesystem type, the super-options of every mount of that type, in the order
+    /// of the lines; the mount options column is the mount's own and is never read.
+    private static Result<HostTable> mounts(Grammar grammar, String text) {
+        return complete(grammar.what(),
+                        text).flatMap(whole -> inOrder(whole.lines().map(line -> mount(grammar, line)).toList()))
+                       .flatMap(found -> mountsPresent(grammar, found))
+                       .map(found -> mountTable(grammar, found));
+    }
+
+    private static Result<List<Mount>> mountsPresent(Grammar grammar, List<Mount> found) {
+        return found.isEmpty()
+               ? HostError.Malformed.malformed(grammar.what(),
+                                               "no mount")
+                                    .result()
+               : success(found);
+    }
+
+    private static HostTable mountTable(Grammar grammar, List<Mount> found) {
+        return HostTable.hostTable(grammar.what(),
+                                   Map.of(),
+                                   Map.of(),
+                                   Map.of(),
+                                   found.stream()
+                                        .collect(Collectors.groupingBy(Mount::type,
+                                                                       Collectors.flatMapping(mount -> mount.options()
+                                                                                                            .stream(),
+                                                                                              Collectors.toList()))));
+    }
+
+    private static Result<Mount> mount(Grammar grammar, String line) {
+        var columns = columns(line);
+        var separator = mountSeparator(columns);
+
+        return fitsMount(columns, separator)
+               ? success(Mount.mount(columns.get(separator + 1),
+                                     List.of(columns.get(separator + 3).split(",", -1))))
+               : HostError.Malformed.malformed(grammar.what(),
+                                               "not a mount: " + line)
+                                    .result();
+    }
+
+    /// The column of the `-` that ends a mount's optional fields (after id, parent, major:minor, root, point and options), or `-1`.
+    private static int mountSeparator(List<String> columns) {
+        return IntStream.range(6,
+                               columns.size())
+                        .filter(index -> columns.get(index)
+                                                .equals("-"))
+                        .findFirst()
+                        .orElse(-1);
+    }
+
+    /// A mount fits when the separator is there, exactly the type, the source and the super-options follow it, the id and the parent
+    /// are numbers and the device is `major:minor`.
+    private static boolean fitsMount(List<String> columns, int separator) {
+        return separator >= 6
+               && columns.size() == separator + 4
+               && isNumber(columns.get(0))
+               && isNumber(columns.get(1))
+               && isDevice(columns.get(2));
+    }
+
+    private static boolean isDevice(String column) {
+        var parts = column.split(":", -1);
+
+        return parts.length == 2
+               && isNumber(parts[0])
+               && isNumber(parts[1]);
+    }
+
+    private static boolean isNumber(String column) {
+        return ! column.isEmpty()
+               && column.chars()
+                        .allMatch(code -> code >= '0' && code <= '9');
     }
 
     private static Result<HostTable> lines(Grammar grammar, String text) {
