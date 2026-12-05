@@ -16,7 +16,7 @@ import static org.pragmatica.lang.Unit.unit;
 
 
 /// What the production job book writes today. `revoke` (`Revocation`) and `retire` (`Retirement`) are real: a revoked job leaves
-/// the book and its unit, a retired host stops its units. The writes that start a job (`accept.json`, `grant.json`, the unit) are
+/// the book and its unit, a retired host revokes every job of its book (the same rule). The writes that start a job (`accept.json`, `grant.json`, the unit) are
 /// S2 WP8's; until it merges they FAIL naming what they wait for, never answer yes: an offer the agent accepts ends its poll and
 /// the controller offers it again. `grant` is `none` only for an id that has no `accept.json` (IB2 handles that id), and
 /// `discardOlderThan` succeeds only on a book with nothing in it to discard.

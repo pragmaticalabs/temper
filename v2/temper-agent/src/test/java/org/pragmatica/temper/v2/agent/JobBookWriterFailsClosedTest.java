@@ -23,9 +23,9 @@ class JobBookWriterFailsClosedTest {
         var tickets = BookStores.jsonStore(files);
         var stop = new ProductionWiringFixture.Stop();
 
-        return JobBookWriter.jobBookWriter(tickets,
-                                           Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(dir)),
-                                           Retirement.retirement(tickets, stop));
+        var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(dir));
+
+        return JobBookWriter.jobBookWriter(tickets, revocation, Retirement.retirement(tickets, revocation));
     }
 
     private static String message(Result<?> result) {

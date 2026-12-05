@@ -65,7 +65,7 @@ public sealed interface AgentMain {
         var revocation = Revocation.revocation(tickets,
                                                stop,
                                                FileTicketWrites.fileTicketWrites(dir.resolve("tickets")));
-        var writer = JobBookWriter.jobBookWriter(tickets, revocation, Retirement.retirement(tickets, stop));
+        var writer = JobBookWriter.jobBookWriter(tickets, revocation, Retirement.retirement(tickets, revocation));
 
         return PollLoop.pollLoop(HostPollSource.hostPollSource(files,
                                                                tickets,
