@@ -439,46 +439,25 @@ final class RowsLint {
     }
 
     // ---- entry-points.rows ----
-    record Entries(Map<String, String[]> maps, List<Block> entries) {}
-
-    static Entries entries(String text, List<String> errs) {
-        var maps = new LinkedHashMap<String, String[]>();
+    static List<Block> entries(String text, List<String> errs) {
         var kept = new StringBuilder();
 
         for (var line : text.split("\n", -1)) {
             if (line.startsWith("first-act: ")) {
                 errs.add("first-act line is dropped (C-V2-TIERS E4: a host's install act precedes every v2 act on it): " + line);
-            } else if (line.startsWith("map: ")) {
-                var f = fields(line.substring(5));
-
-                if (f.length != 3 || f[1].split(" ").length != 2 || f[2].split(" ").length != 2 || maps.put(f[0], f) != null) {
-                    errs.add("map wants 'block | alias uid | alias uid' and one line per block: " + line);
-                }
             } else {
                 kept.append(line).append('\n');
             }
         }
 
-        return new Entries(maps, blocks(kept.toString(), errs, ENTRY_KEYS, Set.of()));
-    }
-
-    private static String[] fields(String value) {
-        return Arrays.stream(value.split(" \\| ", -1))
-                     .map(String::strip)
-                     .toArray(String[]::new);
+        return blocks(kept.toString(), errs, ENTRY_KEYS, Set.of());
     }
 
     static List<String> entryPoints(String text) {
         var errs = new ArrayList<String>();
-        var e = entries(text, errs);
-
-        if (!new LinkedHashSet<>(e.maps().keySet()).equals(new LinkedHashSet<>(HOSTS))) {
-            errs.add("map blocks " + e.maps().keySet() + " are not the hosts " + HOSTS);
-        }
-
         var seen = new LinkedHashSet<String>();
 
-        for (var entry : e.entries()) {
+        for (var entry : entries(text, errs)) {
             entry(entry.keys(), seen, errs);
         }
 

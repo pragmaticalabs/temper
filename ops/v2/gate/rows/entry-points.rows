@@ -1,13 +1,9 @@
-# entry-points.rows: uid `temper`'s entry points per host, and the host map's identity per era
+# entry-points.rows: uid `temper`'s entry points per host
 # (design-v2-r13 §13.4.7; C-E1, C-R2), as C-V2-TIERS §13.4 narrows it (E4): no first-act lines and no `from <stage>` on a `hosts:` part;
-# a host's install act precedes every v2 act on it, and the gate's ledger read refuses otherwise. `hosts.map` is dropped (E3).
-# map: <controller block name> | <v1-era ssh alias> <id -un> | <v2 ssh alias> <id -un>
+# a host's install act precedes every v2 act on it, and the gate's ledger read refuses otherwise. `hosts.map` is dropped (E3), and
+# with it the `map:` lines (C-V224-GUESSES): nothing reads them.
 # Entry point blocks (blank-line separated). Keys: id, what, hosts ("<host>" separated by "; "), steps
 #   (yes: v2 steps run from it; no: it runs no step), gate (yes|no: may it reach `sudo temper-gate`), fence, enforcer, read.
-
-map: bigboy | bigboy-aether aether | bigboy-temper temper
-map: cloudbb-9 | cloudbb-9 aether | cloudbb-9-temper temper
-map: cloudbb-10 | cloudbb-10 aether | cloudbb-10-temper temper
 
 id: temper-login
 what: the temper session's login: an `authorized_keys` line of uid `temper` with no forced command, and a shell

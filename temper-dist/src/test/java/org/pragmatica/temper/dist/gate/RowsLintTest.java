@@ -209,20 +209,6 @@ class RowsLintTest {
 
     // ---- mutations: entry-points.rows ----
     @Test
-    void aMapLineWithTwoFields_isRed() {
-        assertThat(RowsLint.entryPoints(mutate(ENTRY,
-                                               "map: bigboy | bigboy-aether aether | bigboy-temper temper",
-                                               "map: bigboy | bigboy-aether aether"))).anyMatch(e -> e.contains("map wants"));
-    }
-
-    @Test
-    void aMissingMapBlock_isRed() {
-        assertThat(RowsLint.entryPoints(mutate(ENTRY,
-                                               "map: cloudbb-9 | cloudbb-9 aether | cloudbb-9-temper temper\n",
-                                               ""))).anyMatch(e -> e.contains("are not the hosts"));
-    }
-
-    @Test
     void anEntryPointOnAnUnknownHost_isRed() {
         assertThat(RowsLint.entryPoints(mutate(ENTRY,
                                                "hosts: bigboy\nsteps: no",

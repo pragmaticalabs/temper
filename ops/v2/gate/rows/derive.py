@@ -2,13 +2,14 @@
 """derive.py <frozen-dir> <out-dir> | derive.py --ids
 
 The gate's data files under the big-bang plan (bigbang-plan.md §1 "rows/host-gates.rows, v1 rows", §2 G3; C-BB-PLAN §5.3) as C-V2-TIERS
-§13.4 narrows them (delta r2.2, E3/E4): the frozen r13j rows (frozen-r13j/, byte copies) minus the ten dropped row ids, and the entry
-points without the per-host first-act staging. `host-steps.rows` and `hosts.map` are dropped: no file is derived for them.
+§13.4 narrows them (delta r2.2, E3/E4; C-V224-GUESSES): the frozen r13j rows (frozen-r13j/, byte copies) minus the ten dropped row ids, and
+the entry points without the per-host first-act staging and without the `map:` lines. `host-steps.rows` and `hosts.map` are dropped: no
+file is derived for them.
 Nothing here is a hand edit: the output files are exactly this script's output, and RowsPinTest runs it and compares.
 
   host-gates.rows  : every block whose `id:` is dropped removed (block + its blank-line separator), then PROSE applied
-  entry-points.rows: the three `first-act:` lines (and the blank line after them) removed, the header comment restated, and
-                     ` from <stage>` removed from every `hosts:` part (E4); its `map:` lines stay the frozen five-column form
+  entry-points.rows: the three `first-act:` lines and the three `map:` lines (each run with the blank line after it) removed, the header
+                     comment restated, and ` from <stage>` removed from every `hosts:` part (E4)
 
 stdlib only; a drop or substitution that finds nothing (or twice) is an error, so the table cannot go stale unnoticed.
 """
@@ -58,10 +59,11 @@ def host_gates(text):
     return out
 
 
-ENTRY_HEAD_END = "# map: <controller block name>"
-ENTRY_HEAD = """# entry-points.rows: uid `temper`'s entry points per host, and the host map's identity per era
+ENTRY_HEAD_END = "# Entry point blocks"
+ENTRY_HEAD = """# entry-points.rows: uid `temper`'s entry points per host
 # (design-v2-r13 §13.4.7; C-E1, C-R2), as C-V2-TIERS §13.4 narrows it (E4): no first-act lines and no `from <stage>` on a `hosts:` part;
-# a host's install act precedes every v2 act on it, and the gate's ledger read refuses otherwise. `hosts.map` is dropped (E3).
+# a host's install act precedes every v2 act on it, and the gate's ledger read refuses otherwise. `hosts.map` is dropped (E3), and
+# with it the `map:` lines (C-V224-GUESSES): nothing reads them.
 """
 ENTRY_KEYS_LINE = ('# Entry point blocks (blank-line separated). Keys: id, what, hosts ("<host> from <stage>" separated by "; "), steps',
                    '# Entry point blocks (blank-line separated). Keys: id, what, hosts ("<host>" separated by "; "), steps')
@@ -74,10 +76,14 @@ def entry_points(text):
         sys.exit("derive: entry-points.rows header is not the frozen one")
     out = []
     dropped = 0
+    maps = 0
     after_run = False
     for line in (ENTRY_HEAD + text[head_end:]).split("\n"):
         if line.startswith("first-act: "):
             dropped += 1
+            after_run = True
+        elif line.startswith("map: "):
+            maps += 1
             after_run = True
         elif after_run and line == "":
             after_run = False
@@ -86,6 +92,8 @@ def entry_points(text):
             out.append(line)
     if dropped != 3:
         sys.exit("derive: %d first-act lines, want 3" % dropped)
+    if maps != 3:
+        sys.exit("derive: %d map lines, want 3" % maps)
     text = "\n".join(out)
     if text.count(ENTRY_KEYS_LINE[0]) != 1:
         sys.exit("derive: the entry keys comment line is not in the frozen header exactly once")
