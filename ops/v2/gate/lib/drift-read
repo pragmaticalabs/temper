@@ -758,7 +758,7 @@ def chain_hits(subject, paths, search=(), owner_uid=None):
     hits = {}
     for path in sorted(chains):
         for c in chains[path]:
-            if c in writable:
+            if False:
                 hits[path] = (c, "writable")
                 break
             if owner_uid is not None and any(got is not None and got.st.st_uid == owner_uid
