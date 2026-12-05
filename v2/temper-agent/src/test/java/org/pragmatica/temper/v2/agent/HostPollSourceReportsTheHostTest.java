@@ -92,7 +92,7 @@ class HostPollSourceReportsTheHostTest {
     @Test
     void aDriftedHost_reportsHZeroAndListsPartitionDrift(@TempDir Path root) {
         var drifted = (DriftSource) () -> success(DriftReading.driftReading(List.of("system.slice memory.max"), List.of()));
-        var tickets = FakeTickets.empty().accepted("a", 5, 2 * GIB);
+        var tickets = FakeTickets.empty().accepted("a00000000000", 5, 2 * GIB);
 
         var body = WiredFixture.source(withSlices(WiredFixture.quiet(root)), tickets, PLENTY, Refusals.refusals(), drifted, new ArrayList<>()).snapshot(9).unwrap();
 
