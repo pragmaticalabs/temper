@@ -27,7 +27,7 @@ import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
 
 
-/// Seal, then release (D801-802): one read of the unit, the exit by `ExitTable`, the end read of the window (IK), the record built
+/// Seal, then release (D801-802): one read of the unit (under `manager`, the user manager of the job uid that started it), the exit by `ExitTable`, the end read of the window (IK), the record built
 /// from those and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then link, once, then the directory sync, then
 /// the durable marker), and only then the unit stopped through the `UnitStop` seam, whose identity check is WP3's. A ticket whose
 /// record is durable is never sealed again and nothing is read, written or stopped for it (IB4); a stop is never issued for a
@@ -46,18 +46,21 @@ import static org.pragmatica.lang.Unit.unit;
 /// whose record is not durable. A record that is durable but whose stop failed is released by `release(id)` alone. `reset-failed`
 /// (D801) belongs to the stop seam's implementation, not to this class.
 public record Sealer(CommandRunner runner,
+                     UnitManager manager,
                      WindowReader windows,
                      TicketStore tickets,
                      RecordCodec codec,
                      RecordWriter writer,
                      UnitStop stop) {
     public Sealer(CommandRunner runner,
+                  UnitManager manager,
                   WindowReader windows,
                   TicketStore tickets,
                   RecordCodec codec,
                   RecordWriter writer,
                   UnitStop stop) {
         this.runner = runner;
+        this.manager = manager;
         this.windows = windows;
         this.tickets = tickets;
         this.codec = codec;
@@ -67,12 +70,13 @@ public record Sealer(CommandRunner runner,
     }
 
     public static Sealer sealer(CommandRunner runner,
+                                UnitManager manager,
                                 WindowReader windows,
                                 TicketStore tickets,
                                 RecordCodec codec,
                                 RecordWriter writer,
                                 UnitStop stop) {
-        return new Sealer(runner, windows, tickets, codec, writer, stop);
+        return new Sealer(runner, manager, windows, tickets, codec, writer, stop);
     }
 
     /// Seals the ticket's ended unit and releases it. The result names the ticket and the hash of the bytes written.
@@ -104,6 +108,7 @@ public record Sealer(CommandRunner runner,
         var id = job.builder().id();
 
         return UnitStatus.read(runner,
+                               manager,
                                UnitStatus.unitName(id.value()))
                          .flatMap(status -> factsOf(job, status))
                          .flatMap(job.builder()::record)

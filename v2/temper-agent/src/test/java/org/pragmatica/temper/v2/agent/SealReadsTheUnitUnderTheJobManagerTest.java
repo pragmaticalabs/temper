@@ -23,4 +23,14 @@ class SealReadsTheUnitUnderTheJobManagerTest {
         assertThat(sealed.isSuccess()).isTrue();
         assertThat(fixture.written).hasSize(1);
     }
+
+    @Test
+    void aUnitThatLivesUnderAnotherManager_isNotFoundAndNothingIsWritten(@TempDir Path root) {
+        var fixture = SealFixture.of(root, ENDED);
+
+        var sealed = fixture.sealerOnlyUnder("1002").seal(fixture.job(false));
+
+        assertThat(sealed.isFailure()).isTrue();
+        assertThat(fixture.written).isEmpty();
+    }
 }

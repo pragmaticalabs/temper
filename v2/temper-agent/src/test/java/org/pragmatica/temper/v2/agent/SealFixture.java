@@ -26,6 +26,7 @@ import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.unit.RecordBuilder;
 import org.pragmatica.temper.v2.agent.unit.SealJob;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
+import org.pragmatica.temper.v2.agent.unit.UnitManager;
 import org.pragmatica.temper.v2.agent.window.WindowReader;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
@@ -38,6 +39,7 @@ import static org.pragmatica.lang.Unit.unit;
 final class SealFixture {
     static final TicketId TICKET = TicketId.fromWire("t00000000001");
     static final String JOB = "temper.slice/temper-job-t00000000001.service";
+    static final UnitManager MANAGER = new UnitManager("1001");
     static final UtcInstant SUBMITTED = UtcInstant.fromWire("2026-12-04T20:40:00Z");
 
     final List<String> events = new ArrayList<>();
@@ -154,7 +156,7 @@ final class SealFixture {
     /// A sealer whose host knows the unit only under the user manager of `uid`: a `show` addressed to any other manager (the bare
     /// `systemctl --user` of the agent's own) does not find it and fails.
     Sealer sealerOnlyUnder(String uid) {
-        return Sealer.sealer(argv -> underManager(uid, argv), windows(), BookStores.jsonStore(files), codec, writer, stopper);
+        return Sealer.sealer(argv -> underManager(uid, argv), MANAGER, windows(), BookStores.jsonStore(files), codec, writer, stopper);
     }
 
     private Result<CommandOutput> underManager(String uid, List<String> argv) {
@@ -164,7 +166,7 @@ final class SealFixture {
     }
 
     Sealer sealer() {
-        return Sealer.sealer(this::run, windows(), BookStores.jsonStore(files), codec, writer, stopper);
+        return Sealer.sealer(this::run, MANAGER, windows(), BookStores.jsonStore(files), codec, writer, stopper);
     }
 
     private Result<CommandOutput> run(List<String> argv) {
