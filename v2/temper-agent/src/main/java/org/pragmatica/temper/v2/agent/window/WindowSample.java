@@ -62,6 +62,13 @@ public record WindowSample(UtcInstant at,
                                                                                                             journalGlobalKill));
     }
 
+    /// One delta per root child read at the end; a baseline child with no end entry is dropped, and the drop loses no kill (F216-1).
+    /// A descendant cgroup that is gone at the seal (a container, an iso child) is counted by its root child, because the
+    /// root children are read from the hierarchical `memory.events`. A root child that is itself gone has no parent that is
+    /// read; its kills are still in `vmstat`, which counts every kill, and no surviving root child holds them, so
+    /// `WindowTable` row 2 (`V > sum k`) reads them as `host-oom`. What the drop cannot keep is that child's `oom`, so its
+    /// kill reads as `host-oom` whether a limit or the host caused it. Carrying its baseline forward would add a delta of zero
+    /// and no information, so it is not carried.
     private Result<List<RootChild>> rootDeltas(Map<String, EventCounts> before) {
         return Result.allOf(roots.entrySet()
                                  .stream()
