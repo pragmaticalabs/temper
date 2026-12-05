@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.cli.adapter;
 
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -14,6 +15,7 @@ import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.type.TypeToken;
+import org.pragmatica.temper.v2.cli.Wire;
 import org.pragmatica.temper.v2.cli.wait.ReadFailure;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
@@ -25,7 +27,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 /// `ReadFailure`: a connection failure or timeout is `Unreachable`, every status goes through the one table `ReadFailure.ofStatus`
 /// (C-S5M-WAIT), and a 200 body this CLI cannot read (not JSON, an unknown verdict name) is `Protocol` (32). MARKED GUESS: the
 /// wire has no API version field yet, so the "unknown version" of 32 is an unreadable body.
-public record ControllerClient(String baseUrl, String key, Duration timeout, HttpClient http) implements Reads {
+public record ControllerClient(String baseUrl, String key, Duration timeout, HttpClient http) implements Reads, Wire {
     private static final TypeToken<List<AlarmServedRead>> ALARMS = new TypeToken<List<AlarmServedRead>>() {};
 
     public static ControllerClient controllerClient(String baseUrl, String key, Duration timeout) {
@@ -37,12 +39,43 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
 
     @Override
     public Result<TicketReading> ticket(String ticketId) {
-        return get("/api/v1/tickets/" + ticketId).flatMap(ControllerClient::readingOf);
+        return show(ticketId).flatMap(ControllerClient::readingOf);
+    }
+
+    @Override
+    public Result<String> show(String ticketId) {
+        return get("/api/v1/tickets/" + segment(ticketId));
+    }
+
+    @Override
+    public Result<String> queue(Option<String> host) {
+        return get("/api/v1/tickets" + host.fold(() -> "",
+                                                 name -> "?host=" + segment(name)));
+    }
+
+    @Override
+    public Result<String> lane(String lane) {
+        return get("/api/v1/tickets?lane=" + segment(lane));
+    }
+
+    @Override
+    public Result<String> hosts() {
+        return get("/api/v1/hosts");
+    }
+
+    @Override
+    public Result<String> alarmsServed() {
+        return get("/api/v1/alarms");
+    }
+
+    @Override
+    public Result<String> cancel(String ticketId, String lane) {
+        return send(request("/api/v1/tickets/" + segment(ticketId) + "/cancel?lane=" + segment(lane), "POST"));
     }
 
     @Override
     public Result<List<String>> alarms() {
-        return get("/api/v1/alarms").flatMap(ControllerClient::alarmIds);
+        return alarmsServed().flatMap(ControllerClient::alarmIds);
     }
 
     /// The body with the open alarms beside it (G7). A failed body stays a failure and reads no alarms; a failed alarms read
@@ -52,21 +85,31 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     }
 
     private Result<String> get(String path) {
+        return send(request(path, "GET"));
+    }
+
+    private Result<String> send(HttpRequest request) {
         return Result.lift(cause -> ReadFailure.Unreachable.unreachable(0,
                                                                         cause.toString()),
-                           (ThrowingFn0<HttpResponse<String>>)() -> http.send(request(path),
+                           (ThrowingFn0<HttpResponse<String>>)() -> http.send(request,
                                                                               HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)))
                      .flatMap(response -> ReadFailure.ofStatus(response.statusCode(),
-                                                               path)
+                                                               request.uri().getRawPath())
                                                      .map(_ -> response.body()));
     }
 
-    private HttpRequest request(String path) {
+    private HttpRequest request(String path, String method) {
         return HttpRequest.newBuilder(URI.create(baseUrl + path))
                           .timeout(timeout)
                           .header("X-API-Key", key)
-                          .GET()
+                          .method(method,
+                                  HttpRequest.BodyPublishers.noBody())
                           .build();
+    }
+
+    /// One path segment or query value, percent-encoded (a ticket id is the caller's text, never trusted into a path).
+    static String segment(String raw) {
+        return URLEncoder.encode(raw, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     private static Result<TicketReading> readingOf(String body) {
