@@ -193,13 +193,13 @@ class RootIoTest {
     }
 
     @Test
-    void exists_answersPresentAbsentAndLooksAtALinkWithoutFollowingIt() throws Exception {
+    void exists_answersPresentAbsent_andRefusesALinkWithoutFollowingIt() throws Exception {
         fx.file("/etc/passwd", "x\n");
         Files.createSymbolicLink(fx.root.resolve("etc/link"), fx.root.resolve("nowhere"));
 
         assertThat(fx.call().run("read", "--exists", "/etc/passwd").rc()).isEqualTo(OK);
         assertThat(fx.call().run("read", "--exists", "/etc/missing").rc()).isEqualTo(ABSENT);
-        assertThat(fx.call().run("read", "--exists", "/etc/link").rc()).as("lstat: the dangling link itself exists").isEqualTo(OK);
+        assertThat(fx.call().run("read", "--exists", "/etc/link").rc()).as("a link is refused like read refuses it, never reported present").isEqualTo(REFUSE);
         assertThat(fx.call().run("read", "--exists", "/no/dir/x").rc()).isEqualTo(ABSENT);
     }
 
@@ -1917,5 +1917,123 @@ class RootIoTest {
         var out = fx.call().run(args.toArray(String[]::new));
 
         assertThat(out.rc()).as(out.err()).isEqualTo(USAGE);
+    }
+
+    // ---- C-V231-R1 (round 1 of PR #231): the caller is a kernel fact, root's git runs pinned, leaves open as files, refusals are one line --------
+
+    @ParameterizedTest(name = "run by {0}")
+    @ValueSource(strings = {"/usr/bin/xargs", "/usr/bin/timeout 60"})
+    void caller_aForkingWrapperThatRunsRootIoDirectly_isRefused_itsParentIsNotAnInterpreterRunningAScript(String wrapper) throws Exception {
+        fx.file("/etc/f", "secret\n");
+
+        var out = fx.call().prefix(wrapper.split(" ")).run("read", "/etc/f");
+
+        assertThat(out.rc()).as("the wrapper made root-io its own caller and the sibling rule passed: " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.out()).as("nothing is read for a refused caller").isEmpty();
+        assertThat(out.err()).contains("not an interpreter");
+    }
+
+    @ParameterizedTest(name = "{0} group-writable")
+    @ValueSource(strings = {"src", "src/.git", "src/.git/objects"})
+    void install_aSourceChainWithAGroupWritableComponent_isRefused_nothingIsInstalled(String component) throws Exception {
+        repoWithTree();
+        opt();
+        RootIoFixture.mode(tmp.resolve(component), "rwxrwxr-x");
+
+        var out = install();
+
+        assertThat(out.rc()).as("the source is walked under the same rule as every other path: " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("source");
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void install_everyGitCallCarriesThePinnedArgv_hooksFsmonitorAndProtocolOff() throws Exception {
+        repoWithTree();
+        opt();
+        var record = fx.base.resolve("git-argv");
+
+        useGit(fx.tool("argv-git", "echo \"ARGV=$*\" >> " + record + "\nexec /usr/bin/git \"$@\""));
+        var out = install();
+        var calls = Files.readAllLines(record);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(calls).as("git was called").isNotEmpty();
+        assertThat(calls).allSatisfy(call -> assertThat(call).contains("core.hooksPath=/dev/null", "core.fsmonitor=false", "protocol.allow=never"));
+    }
+
+    @Test
+    void write_appendToAFifoWithNoReader_isFail_andNeverBlocks() throws Exception {
+        fifo("pipe");
+
+        var out = fx.call().softLimit(10).stdin("x").run("write", "--append", "/etc/pipe");
+
+        assertThat(out.rc()).as("an open for write waits for a reader for ever: " + out.err()).isEqualTo(FAIL);
+    }
+
+    @Test
+    void path_aTrailingSlashOnAFilePath_isRefused_forReadExistsAndWrite() throws Exception {
+        fx.file("/etc/f", "secret\n");
+
+        var read = fx.call().run("read", "/etc/f/");
+        var exists = fx.call().run("read", "--exists", "/etc/f/");
+        var write = fx.call().stdin("x").run("write", "/etc/new/");
+
+        assertThat(read.rc()).as("read: " + read.err()).isEqualTo(REFUSE);
+        assertThat(read.out()).isEmpty();
+        assertThat(exists.rc()).as("exists: " + exists.err()).isEqualTo(REFUSE);
+        assertThat(write.rc()).as("write: " + write.err()).isEqualTo(REFUSE);
+        assertThat(fx.root.resolve("etc/new")).doesNotExist();
+    }
+
+    @Test
+    void exists_aLinkToAFile_isRefused_neverPresent() throws Exception {
+        fx.file("/etc/real", "x\n");
+        Files.createSymbolicLink(fx.root.resolve("etc/link"), fx.root.resolve("etc/real"));
+
+        var out = fx.call().run("read", "--exists", "/etc/link");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("symlink");
+    }
+
+    @Test
+    void hostRead_exitZeroWithOnlyStderr_isUnreadable_notAnEmptyRead() throws Exception {
+        var getent = tool("getent", "echo oops >&2");
+
+        var out = fx.call().run("host-read", "--", getent.toString(), "passwd", "root");
+
+        assertThat(out.rc()).as("rc 0 and nothing on stdout is not an answer: " + out.err()).isEqualTo(UNREADABLE);
+        assertThat(out.err()).startsWith("UNREADABLE").contains("oops");
+    }
+
+    @Test
+    void refusal_isOneLine_aToolsMultiLineStderr_andAPathWithANewline() throws Exception {
+        var noisy = tool("noisy", "printf 'first\\nsecond\\n' >&2\nexit 1");
+
+        var tool = fx.call().run("host-read", "--", noisy.toString());
+        var path = fx.call().run("read", "/etc/a\nb");
+
+        assertThat(tool.rc()).isEqualTo(UNREADABLE);
+        assertThat(tool.err().stripTrailing().lines().count()).as("one line: " + tool.err()).isEqualTo(1);
+        assertThat(path.rc()).isEqualTo(ABSENT);
+        assertThat(path.err().stripTrailing().lines().count()).as("one line: " + path.err()).isEqualTo(1);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"TERM", "INT"})
+    void signal_interruptsAHostRead_asTheRefusalRcWithOneLine_noTraceback(String signal) throws Exception {
+        var ready = fx.base.resolve("ready");
+        var slow = tool("slow", "touch " + ready + "\nexec sleep 5");
+        var killer = fx.caller.getParent().resolve("killer");
+
+        Files.writeString(killer, "#!/bin/sh\n\"$@\" &\np=$!\nwhile [ ! -e " + ready + " ]; do sleep 0.1; done\nkill -" + signal + " $p\nwait $p\nexit $?\n");
+        RootIoFixture.mode(killer, "rwxr-xr-x");
+
+        var out = fx.call().caller(killer).softLimit(30).run("host-read", "--", slow.toString());
+
+        assertThat(out.rc()).as("a signal is a refusal: " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).doesNotContain("Traceback").startsWith("REFUSE").contains(signal);
+        assertThat(out.err().stripTrailing().lines().count()).as("one line: " + out.err()).isEqualTo(1);
     }
 }
