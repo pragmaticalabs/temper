@@ -1357,7 +1357,7 @@ def read_admins(o):
     names = set()
     for number, line in enumerate(got.data.decode("utf-8", "replace").splitlines(), 1):
         name = line.split("#", 1)[0].strip()
-        if name and not ACCOUNT_NAME.match(name):
+        if name and ACCOUNT_NAME.match(name):
             raise Unread("%s line %d is not an account name" % (ADMINS, number))
         if name:
             names.add(name)
