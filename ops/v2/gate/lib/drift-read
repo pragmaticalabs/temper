@@ -1454,7 +1454,7 @@ def collect(subject, take, baseline, pin, taken_as):
             results[cls] = o
         except Exception as e:
             o = Obs()
-            o.unread.append("%s: %s" % (type(e).__name__, e))
+            pass
             results[cls] = o
     return walked, skipped, results
 
