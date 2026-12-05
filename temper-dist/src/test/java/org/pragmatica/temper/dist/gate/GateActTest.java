@@ -224,7 +224,7 @@ class GateActTest {
             h-unit | /usr/bin/systemctl stop b@c.service
             h-two  | /usr/local/lib/temper-gate/two one
             h-two  | /usr/local/lib/temper-gate/two two 9 10
-            drift-read | /usr/local/lib/temper-gate/drift-read
+            drift-read | /usr/local/lib/temper-v2/gate/drift-read
             """)
     void everyHoleTypeAndEveryActOfARow_execsTheMatchedArgvAndNothingElse(String row, String line) throws Exception {
         var argv = line.replace("%CID%", CID).replace("%TS%", TS).replace("%SHA%", SHA).trim().split(" ");
@@ -246,13 +246,13 @@ class GateActTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
-            seed-host | /usr/local/lib/temper-gate/seed-host apply --extra
-            seed-host | /usr/local/lib/temper-gate/seed-host apply ;
-            seed-host | /usr/local/lib/temper-gate/seed-host apply x
-            seed-host | /usr/local/lib/temper-gate/seed-host
-            seed-host | /usr/local/lib/temper-gate/seed-host apply apply
-            seed-host | /usr/local/lib/temper-gate/seed-host applyX
-            seed-host | /usr/local/lib/temper-gate/seed-hos apply
+            seed-host | /usr/local/lib/temper-v2/gate/seed-host apply --extra
+            seed-host | /usr/local/lib/temper-v2/gate/seed-host apply ;
+            seed-host | /usr/local/lib/temper-v2/gate/seed-host apply x
+            seed-host | /usr/local/lib/temper-v2/gate/seed-host
+            seed-host | /usr/local/lib/temper-v2/gate/seed-host apply apply
+            seed-host | /usr/local/lib/temper-v2/gate/seed-host applyX
+            seed-host | /usr/local/lib/temper-v2/gate/seed-hos apply
             seed-host | /bin/sh -c apply
             reboot    | /usr/bin/systemctl reboot --force
             reboot    | /usr/bin/systemctl reboot now
@@ -267,7 +267,7 @@ class GateActTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
             reboot    | /usr/bin/systemctl
-            seed-host | /usr/local/lib/temper-gate/seed-host
+            seed-host | /usr/local/lib/temper-v2/gate/seed-host
             h-two     | /usr/local/lib/temper-gate/two two 9
             h-pid     | /usr/local/lib/temper-gate/probe 4242
             """)
@@ -327,9 +327,9 @@ class GateActTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
             drift-read | /usr/bin/systemctl reboot
-            reboot     | /usr/local/lib/temper-gate/drift-read
+            reboot     | /usr/local/lib/temper-v2/gate/drift-read
             h-two      | /usr/bin/systemctl reboot
-            h-cid      | /usr/local/lib/temper-gate/seed-host apply
+            h-cid      | /usr/local/lib/temper-v2/gate/seed-host apply
             C1         | /usr/bin/systemctl reboot
             """)
     void anArgvOfAnotherRow_is81_orIs87(String row, String line) throws Exception {
@@ -340,9 +340,9 @@ class GateActTest {
 
     @Test
     void theArgvOfAnotherRow_isMatchedInThatRowOnly() throws Exception {
-        assertThat(asTemper("drift-read", "/usr/local/lib/temper-gate/drift-read").rc()).isZero();
+        assertThat(asTemper("drift-read", "/usr/local/lib/temper-v2/gate/drift-read").rc()).isZero();
         Files.delete(log());
-        refused(asTemper("reboot", "/usr/local/lib/temper-gate/drift-read"), 81);
+        refused(asTemper("reboot", "/usr/local/lib/temper-v2/gate/drift-read"), 81);
     }
 
     @Test
@@ -466,7 +466,7 @@ class GateActTest {
 
     @Test
     void aRowWithNoCheckFormCondition_is83_evenForItsExactArgv() throws Exception {
-        refused(asTemper("seed-host", "/usr/local/lib/temper-gate/seed-host", "apply"), 83);
+        refused(asTemper("seed-host", "/usr/local/lib/temper-v2/gate/seed-host", "apply"), 83);
     }
 
     // ---- step 5: the target identity -----------------------------------------------------------------------------------

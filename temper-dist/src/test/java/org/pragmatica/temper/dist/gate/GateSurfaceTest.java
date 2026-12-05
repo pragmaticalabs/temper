@@ -69,9 +69,9 @@ class GateSurfaceTest {
             if (m.find()) sites.add(m.group(1) != null ? m.group(1) : function + ":" + m.group(2));
         }
 
-        assertThat(sites).containsExactly("SCOPE_ID", "USER_SERVICE", "ID", "DECIMAL", "ROW_LINE", "PATH_TOKEN", "LEDGER_LINE", "HOLE", "BOUND",
+        assertThat(sites).containsExactly("SCOPE_ID", "USER_SERVICE", "ID", "DECIMAL", "ROW_LINE", "LEDGER_LINE", "HOLE", "BOUND",
                                           "FRAGMENT_TARGET", "NO_IDENTITY", "UNIT_TOKEN", "LIMIT_LINE", "NOT_PRINTABLE", "HOSTS_LINE",
-                                          "parse_standing:fullmatch", "_uid_min:fullmatch", "_user_slice_uids:match", "hole_fits:fullmatch");
+                                          "parse_standing:fullmatch", "_uid_min:fullmatch", "_user_slice_uids:fullmatch", "hole_fits:fullmatch");
         var text = String.join("\n", source);
 
         assertThat(text.split(java.util.regex.Pattern.quote("[A-Za-z0-9][A-Za-z0-9._-]*"), -1)).as("the id grammar").hasSize(2);
