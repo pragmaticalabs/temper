@@ -347,6 +347,11 @@ abstract class AgentsTestBase {
         }
     }
 
+    /// The JDBC URL the launched `temperd` and the test connections use: what `LockWaits` watches.
+    String jdbcUrl() {
+        return jdbcUrl;
+    }
+
     /// A second connection holding every `hosts` row `FOR UPDATE` until it is released: a transaction that needs those rows waits.
     HeldLock holdHosts() throws SQLException {
         var connection = DriverManager.getConnection(jdbcUrl);

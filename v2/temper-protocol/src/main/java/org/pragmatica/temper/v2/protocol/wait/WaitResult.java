@@ -15,7 +15,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 
 /// The result file of `temper wait` (§10.3): `code`, `outcome`, every subject, the alarms and the times. The code of a
 /// finished wait is the first outcome, in the fixed order 14, 10, 11, 15, 12, 13, 23, 0, that any subject reached; at the
-/// deadline it is 24 when any ticket subject is then host-silent, else 20; 21 and 22 end the wait at once. `code` is computed
+/// deadline it is 24 when any ticket subject is then host-silent, else 20; 21, 22, 30 (a missing route), 31 (a refused key) and 32 (a served verdict or version this reader does not know) end the wait at once. `code` is computed
 /// by the factory from the subjects and the end, never supplied.
 public record WaitResult(int code,
                          WaitOutcome outcome,
@@ -89,6 +89,9 @@ public record WaitResult(int code,
             case DEADLINE -> Result.success(deadlineOutcome(subjects));
             case UNREACH -> Result.success(WaitOutcome.UNREACH);
             case ORPHANED -> Result.success(WaitOutcome.ORPHANED);
+            case PROTOCOL -> Result.success(WaitOutcome.PROTOCOL);
+            case USAGE -> Result.success(WaitOutcome.USAGE);
+            case AUTH -> Result.success(WaitOutcome.AUTH);
         };
     }
 

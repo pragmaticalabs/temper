@@ -10,14 +10,20 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-/// A command or term outside r3 §1's set is refused (usage, 83), with nothing on stdout: the program has no command that
-/// prints a default, a list, or a second number. `disk_floor` is a term of the file but not of the command set (GUESS-1).
+/// A command or term outside the set (r3 §1 as extended by C-WP9-TERMS: `get disk_floor` and `sha256` are in it) is refused
+/// (usage, 83), with nothing on stdout: the program has no command that prints a default, a list, or a second number.
+/// E2 (C-WP9-TERMS): an unknown verb (`frobnicate`, `get Q`, `--help`) and a verb with extra words (`get L S`, `derive q extra`,
+/// `check now`, `schema 1`, `sha256 L`, `get disk_floor L`) exit nonzero here, with nothing on stdout.
 class UsageRefusedTest {
     static Stream<Arguments> badCommandLines() {
         return Stream.of(Arguments.of(List.of()),
                          Arguments.of(List.of("frobnicate")),
                          Arguments.of(List.of("get")),
-                         Arguments.of(List.of("get", "disk_floor")),
+                         Arguments.of(List.of("get", "disk_floor", "L")),
+                         Arguments.of(List.of("sha256", "L")),
+                         Arguments.of(List.of("sha256", "extra", "words")),
+                         Arguments.of(List.of("sha256sum")),
+                         Arguments.of(List.of("get", "sha256")),
                          Arguments.of(List.of("get", "Q")),
                          Arguments.of(List.of("get", "m")),
                          Arguments.of(List.of("get", "L", "S")),
