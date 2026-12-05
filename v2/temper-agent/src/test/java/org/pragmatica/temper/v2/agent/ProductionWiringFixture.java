@@ -25,8 +25,8 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
 
-/// The production wiring of `AgentMain` with one seam swapped, the unit stop: it is a recording stop, because the production one
-/// fails until WP8's identity-checked stop (`AgentMain.assemble(env)`). The book and the extras of the loop are the ones
+/// The production wiring of `AgentMain` with one seam swapped, the unit stop: it is a recording stop, so a test sees which units the
+/// wiring stopped without a host manager behind them (`AgentMain.assemble(env, stop)`; the production stop is `IdentityStop`). The book and the extras of the loop are the ones
 /// `AgentMain.assemble` builds (no test-local subclass of either); the poll source and the transport are the fixtures' (what the
 /// controller says is the test's input, not the wiring under test).
 final class ProductionWiringFixture {
@@ -74,13 +74,9 @@ final class ProductionWiringFixture {
         return over(AgentMain.assemble(environment(), stop).unwrap(), reply);
     }
 
-    /// The loop over the production wiring as `main` builds it: the unit stop is the production one.
-    PollLoop productionLoopReplying(PollReply reply) {
-        return over(AgentMain.assemble(environment()).unwrap(), reply);
-    }
-
     private Map<String, String> environment() {
-        return Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "h", "TEMPER_AGENT_DIR", dir.toString());
+        return Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "h", "TEMPER_AGENT_DIR", dir.toString(),
+                      "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh");
     }
 
     /// The loop over the production wiring that answers `first`, then `next`, one per poll.
