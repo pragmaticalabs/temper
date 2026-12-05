@@ -47,7 +47,7 @@ import static org.pragmatica.lang.Option.some;
 /// its sealed parent), which is the way a controller or an agent reads it.
 class ProtocolWireRoundTripTest {
     private static final JsonMapper MAPPER = ProtocolJson.mapper();
-    private static final TicketId ID = TicketId.ticketId("t1").unwrap();
+    private static final TicketId ID = TicketId.ticketId("t00000000001").unwrap();
 
     /// Top-level types that never cross the wire, with the reason. Nested types follow their top-level owner.
     static final Map<String, String> NOT_WIRE = Map.ofEntries(Map.entry("SpecError", "a refusal's in-process cause; the wire carries RefusalReason"),
@@ -112,7 +112,7 @@ class ProtocolWireRoundTripTest {
         samples.put(org.pragmatica.temper.v2.protocol.accept.AcceptPost.class, List.of(org.pragmatica.temper.v2.protocol.accept.AcceptPost.acceptPost(7, Raw.SHA, org.pragmatica.temper.v2.protocol.accept.AcceptVerdict.REJECT, "rev-1", "s55/r.md").unwrap()));
         samples.put(org.pragmatica.temper.v2.protocol.accept.AcceptAnswer.class, List.of(org.pragmatica.temper.v2.protocol.accept.AcceptAnswer.acceptAnswer(org.pragmatica.temper.v2.protocol.accept.AcceptAnswer.Outcome.EXISTS, acceptRow)));
         samples.put(WaitResult.class, List.of(waitResult()));
-        samples.put(org.pragmatica.temper.v2.protocol.wait.WaitSubject.class, List.of(Subjects.ticket("t1", WaitOutcome.LOST, Verdict.Lost.lost(LostReason.HOST_OOM)),
+        samples.put(org.pragmatica.temper.v2.protocol.wait.WaitSubject.class, List.of(Subjects.ticket("t00000000001", WaitOutcome.LOST, Verdict.Lost.lost(LostReason.HOST_OOM)),
                                                                                     Subjects.terminal("pr:7", WaitOutcome.OK)));
         samples.put(PollBody.class, List.of(poll()));
         samples.put(PollBody.Partitions.class, List.of(PollBody.Partitions.partitions(1, 2, 3)));
@@ -141,7 +141,7 @@ class ProtocolWireRoundTripTest {
 
     private static WaitResult waitResult() {
         return WaitResult.waitResult(WaitEnd.ALL_TERMINAL,
-                                     List.of(Subjects.ticket("t1", WaitOutcome.LOST, Verdict.Lost.lost(LostReason.HOST_OOM)),
+                                     List.of(Subjects.ticket("t00000000001", WaitOutcome.LOST, Verdict.Lost.lost(LostReason.HOST_OOM)),
                                              Subjects.terminal("pr:7", WaitOutcome.OK)),
                                      List.of("disk-low"), Subjects.ENDED, Subjects.READ)
                          .unwrap();

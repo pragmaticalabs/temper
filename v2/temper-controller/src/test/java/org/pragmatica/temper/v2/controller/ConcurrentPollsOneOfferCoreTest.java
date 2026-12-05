@@ -11,7 +11,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.offered;
 /// Row 1 "One runner" (S3.md): the CAS `OFFERED(h,epoch,seq) -> RUNNING(h,epoch)`. Breaking input: two polls racing for one
 /// offer, here as two CAS attempts on the one row, in both orders. The Terra IT `ConcurrentPollsOneOfferTest` is a later lane's.
 class ConcurrentPollsOneOfferCoreTest {
-    private final Ticket offer = offered("t1", "h1", 1, 1, 0);
+    private final Ticket offer = offered("t00000000001", "h1", 1, 1, 0);
 
     @Test
     void theMatchingAccept_winsTheOffer() {

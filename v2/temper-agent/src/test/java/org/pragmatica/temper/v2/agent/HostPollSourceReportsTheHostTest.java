@@ -35,8 +35,8 @@ class HostPollSourceReportsTheHostTest {
     @Test
     void quietHost_reportsHFreeResidueGuardsPartitionsAndTheBook(@TempDir Path root) {
         var refusals = Refusals.refusals();
-        refusals.record(Refused.refused(TicketId.fromWire("no"), "over-headroom"));
-        var tickets = FakeTickets.empty().accepted("a", 5, 2 * GIB);
+        refusals.record(Refused.refused(TicketId.fromWire("no0000000000"), "over-headroom"));
+        var tickets = FakeTickets.empty().accepted("a00000000000", 5, 2 * GIB);
 
         var body = poll(withSlices(WiredFixture.quiet(root)), tickets, refusals, new ArrayList<>());
 
@@ -48,15 +48,15 @@ class HostPollSourceReportsTheHostTest {
         assertThat(body.reserveUsed()).isEqualTo(WiredFixture.RESERVE);
         assertThat(body.diskFree()).isEqualTo(WiredFixture.DISK_FLOOR * 100);
         assertThat(body.partitions()).isEqualTo(PollBody.Partitions.partitions(2 * GIB, 3 * GIB, 4 * GIB));
-        assertThat(body.accepted()).containsExactly(Accepted.accepted(TicketId.fromWire("a"), 5));
-        assertThat(body.refused()).containsExactly(Refused.refused(TicketId.fromWire("no"), "over-headroom"));
+        assertThat(body.accepted()).containsExactly(Accepted.accepted(TicketId.fromWire("a00000000000"), 5));
+        assertThat(body.refused()).containsExactly(Refused.refused(TicketId.fromWire("no0000000000"), "over-headroom"));
         assertThat(body.localAlarms()).isEmpty();
     }
 
     @Test
     void residueThatMakesHNegative_isReportedAsZeroAndFreeIsWhatTheBookLacks(@TempDir Path root) {
         var host = withSlices(BookFixture.queuePinned(WiredFixture.quiet(root), 11 * GIB));
-        var tickets = FakeTickets.empty().accepted("a", 5, 2 * GIB);
+        var tickets = FakeTickets.empty().accepted("a00000000000", 5, 2 * GIB);
 
         var body = poll(host, tickets, Refusals.refusals(), new ArrayList<>());
 
@@ -70,7 +70,7 @@ class HostPollSourceReportsTheHostTest {
         var host = withSlices(WiredFixture.host(root, BookFixture.DEFAULT_QUEUE_MAX, BookFixture.DEFAULT_MEM_TOTAL, 1_034_240_000L, Option.none(), 0));
         var raised = new ArrayList<org.pragmatica.temper.v2.agent.guard.Alarm>();
 
-        var body = poll(host, FakeTickets.empty().accepted("a", 5, 2 * GIB), Refusals.refusals(), raised);
+        var body = poll(host, FakeTickets.empty().accepted("a00000000000", 5, 2 * GIB), Refusals.refusals(), raised);
 
         assertThat(body.h()).isZero();
         assertThat(body.free()).isEqualTo(-2 * GIB);

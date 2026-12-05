@@ -49,11 +49,11 @@ class CliVerbsTest {
 
     @Test
     void show_namesTheTicket_readsItsRouteAndPrintsTheBody() {
-        var answer = run("show", "t-1", "--json");
+        var answer = run("show", "t10000000000", "--json");
 
         assertThat(answer.code()).isZero();
-        assertThat(answer.out()).isEqualTo("show t-1\n");
-        assertThat(calls).containsExactly("show t-1");
+        assertThat(answer.out()).isEqualTo("show t10000000000\n");
+        assertThat(calls).containsExactly("show t10000000000");
     }
 
     @Test
@@ -86,8 +86,8 @@ class CliVerbsTest {
 
     @Test
     void cancel_needsTheLane_andSendsIt() {
-        assertThat(run("cancel", "t-1").code()).isEqualTo(30);
-        assertThat(run("cancel", "t-1", "--lane", "lane-a").out()).isEqualTo("cancel t-1 lane-a\n");
+        assertThat(run("cancel", "t10000000000").code()).isEqualTo(30);
+        assertThat(run("cancel", "t10000000000", "--lane", "lane-a").out()).isEqualTo("cancel t10000000000 lane-a\n");
     }
 
     @Test
@@ -101,16 +101,16 @@ class CliVerbsTest {
 
     @Test
     void wait_withoutADeadlineOrAResultFileOrWithAPrSubject_isUsage() {
-        assertThat(run("wait", "ticket:t-1", "--result", "r.json").err()).contains("--deadline");
-        assertThat(run("wait", "ticket:t-1", "--deadline", "1").err()).contains("--result");
+        assertThat(run("wait", "ticket:t10000000000", "--result", "r.json").err()).contains("--deadline");
+        assertThat(run("wait", "ticket:t10000000000", "--deadline", "1").err()).contains("--result");
         assertThat(run("wait", "pr:5", "--deadline", "1", "--result", "r.json").err()).contains("pr:5");
         assertThat(run("wait", "--deadline", "1", "--result", "r.json").code()).isEqualTo(30);
-        assertThat(run("wait", "ticket:t-1", "--deadline", "0", "--result", "r.json").code()).isEqualTo(30);
+        assertThat(run("wait", "ticket:t10000000000", "--deadline", "0", "--result", "r.json").code()).isEqualTo(30);
     }
 
     @Test
     void aVerbWithNoController_refusesWithTheConfigurationsCode() {
-        var answer = Cli.run(List.of("show", "t-1"), Refusal.auth("TEMPER_KEY is not set").<Env> result());
+        var answer = Cli.run(List.of("show", "t10000000000"), Refusal.auth("TEMPER_KEY is not set").<Env> result());
 
         assertThat(answer.code()).isEqualTo(31);
         assertThat(answer.err()).contains("TEMPER_KEY");

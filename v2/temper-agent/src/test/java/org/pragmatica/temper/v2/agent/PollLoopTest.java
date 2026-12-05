@@ -34,7 +34,7 @@ import static org.pragmatica.temper.v2.agent.EntryFixtures.offer;
 /// needs `running[]` AND an `accept.json`, `revoked[]` deletes, and the epoch rules decide whether an answer counts at all. The
 /// fault points sit between those steps: each is reachable and stops the flow exactly there.
 class PollLoopTest {
-    private static final TicketId GONE = TicketId.ticketId("t3").unwrap();
+    private static final TicketId GONE = TicketId.ticketId("t00000000003").unwrap();
 
     private static PollReply full(long epochOnAnswer) {
         return new PollReply.Answered(answer(epochOnAnswer == 0 ? none() : some(epochOnAnswer),
@@ -50,10 +50,10 @@ class PollLoopTest {
 
         assertThat(loop.pollOnce().isSuccess()).isTrue();
         assertThat(calls.list).containsExactly("snapshot@4", "exchange@4", "hook:ib1-step3-answer-read",
-                                               "accept:t1", "hook:ib1-step1-accept-written",
-                                               "grant:t1@4/9", "hook:ib1-step4-grant-written", "start:t1",
-                                               "grant:t2@4/9",
-                                               "hook:ib1-step4-revoked", "revoke:t3",
+                                               "accept:t00000000001", "hook:ib1-step1-accept-written",
+                                               "grant:t00000000001@4/9", "hook:ib1-step4-grant-written", "start:t00000000001",
+                                               "grant:t00000000002@4/9",
+                                               "hook:ib1-step4-revoked", "revoke:t00000000003",
                                                "extras");
     }
 
@@ -65,7 +65,7 @@ class PollLoopTest {
 
         loop.pollOnce();
 
-        assertThat(calls.list).contains("grant:t2@4/9").doesNotContain("start:t2");
+        assertThat(calls.list).contains("grant:t00000000002@4/9").doesNotContain("start:t00000000002");
         assertThat(calls.list).noneMatch(call -> call.contains("grant-written"));
     }
 
@@ -86,7 +86,7 @@ class PollLoopTest {
         var loop = EntryFixtures.loop(calls, 4, List.of(ID), full(0), EntryFixtures.haltingAt(calls, FaultPoint.GRANT_WRITTEN));
 
         assertThatThrownBy(loop::pollOnce).isInstanceOf(Halted.class);
-        assertThat(calls.list).contains("grant:t1@4/9").doesNotContain("start:t1");
+        assertThat(calls.list).contains("grant:t00000000001@4/9").doesNotContain("start:t00000000001");
     }
 
     @Test
@@ -113,7 +113,7 @@ class PollLoopTest {
 
         loop.pollOnce();
 
-        assertThat(calls.list).containsSubsequence("discard-older:5", "epoch:5", "accept:t1", "grant:t1@5/9", "start:t1");
+        assertThat(calls.list).containsSubsequence("discard-older:5", "epoch:5", "accept:t00000000001", "grant:t00000000001@5/9", "start:t00000000001");
     }
 
     @Test
@@ -122,7 +122,7 @@ class PollLoopTest {
         var loop = EntryFixtures.loop(calls, 4, List.of(ID), full(5), EntryFixtures.recordingOnly(calls));
 
         assertThat(loop.pollOnce().isSuccess()).isTrue();
-        assertThat(calls.list).doesNotContain("epoch:5", "accept:t1", "start:t1", "extras");
+        assertThat(calls.list).doesNotContain("epoch:5", "accept:t00000000001", "start:t00000000001", "extras");
     }
 
     @Test
@@ -132,7 +132,7 @@ class PollLoopTest {
 
         loop.pollOnce();
 
-        assertThat(calls.list).doesNotContain("accept:t1", "start:t1", "extras");
+        assertThat(calls.list).doesNotContain("accept:t00000000001", "start:t00000000001", "extras");
     }
 
     @Test
@@ -142,7 +142,7 @@ class PollLoopTest {
 
         loop.pollOnce();
 
-        assertThat(calls.list).contains("accept:t1", "start:t1").doesNotContain("epoch:4");
+        assertThat(calls.list).contains("accept:t00000000001", "start:t00000000001").doesNotContain("epoch:4");
     }
 
     @Test
@@ -199,7 +199,7 @@ class PollLoopTest {
                                         EntryFixtures.recordingOnly(calls));
 
         assertThat(failing.pollOnce().isFailure()).isTrue();
-        assertThat(calls.list).doesNotContain("extras", "start:t1");
+        assertThat(calls.list).doesNotContain("extras", "start:t00000000001");
         assertThat(calls.list).noneMatch(call -> call.equals("hook:ib1-step1-accept-written"));
     }
 

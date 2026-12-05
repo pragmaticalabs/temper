@@ -26,18 +26,18 @@ class AdmissionOrderCoreTest {
 
     @Test
     void theHigherPriorityGoesFirst_thenTheEarlierSubmit() {
-        var admission = offers(List.of(submitted("late", 0, 2, 9), submitted("early", 0, 2, 1), submitted("high", 1, 2, 5)), h1);
+        var admission = offers(List.of(submitted("late00000000", 0, 2, 9), submitted("early0000000", 0, 2, 1), submitted("high00000000", 1, 2, 5)), h1);
 
         assertThat(admission.offers()).extracting(offer -> offer.id().text())
-                                      .containsExactly("high");
-        assertThat(offers(List.of(submitted("late", 0, 1, 9), submitted("early", 0, 1, 1)), h1).offers())
+                                      .containsExactly("high00000000");
+        assertThat(offers(List.of(submitted("late00000000", 0, 1, 9), submitted("early0000000", 0, 1, 1)), h1).offers())
             .extracting(offer -> offer.id().text())
-            .containsExactly("early", "late");
+            .containsExactly("early0000000", "late00000000");
     }
 
     @Test
     void offersStopAtFree_andCarryTheLiveEpochAndTheNextSeq() {
-        var admission = offers(List.of(submitted("a", 0, 2, 1), submitted("b", 0, 2, 2)), h1);
+        var admission = offers(List.of(submitted("a00000000000", 0, 2, 1), submitted("b00000000000", 0, 2, 2)), h1);
 
         assertThat(admission.offers()).hasSize(1);
         assertThat(admission.offers().getFirst().seq()).isEqualTo(1);
@@ -46,23 +46,23 @@ class AdmissionOrderCoreTest {
 
     @Test
     void anOpenOffer_countsAgainstFree() {
-        var open = offered("open", "h1", 3, 1, 5);
-        var openWithBudget = Ticket.ticket(Fixtures.submission("open", 0, 3, 0, 3600), 1, open.state());
-        var admission = offers(List.of(openWithBudget, submitted("a", 0, 1, 1)), h1);
+        var open = offered("open00000000", "h1", 3, 1, 5);
+        var openWithBudget = Ticket.ticket(Fixtures.submission("open00000000", 0, 3, 0, 3600), 1, open.state());
+        var admission = offers(List.of(openWithBudget, submitted("a00000000000", 0, 1, 1)), h1);
 
         assertThat(admission.offers()).isEmpty();
     }
 
     @Test
     void aPinToAnotherHost_isNeverOfferedHere() {
-        var pinned = Ticket.waiting(Fixtures.submission("p", spec(1, false), 0, 1, 0, 3600, Option.some(host("h2"))));
+        var pinned = Ticket.waiting(Fixtures.submission("p00000000000", spec(1, false), 0, 1, 0, 3600, Option.some(host("h2"))));
 
         assertThat(offers(List.of(pinned), h1).offers()).isEmpty();
     }
 
     @Test
     void anExclusiveTicket_needsAnEmptyBook() {
-        var exclusive = Ticket.waiting(Fixtures.submission("x", spec(1, true), 0, 1, 0, 3600, Option.none()));
+        var exclusive = Ticket.waiting(Fixtures.submission("x00000000000", spec(1, true), 0, 1, 0, 3600, Option.none()));
         var busy = h1;
         var idle = active("h1", 10, 3, 0, 10, 10);
 
@@ -72,10 +72,10 @@ class AdmissionOrderCoreTest {
 
     @Test
     void anExclusiveOffer_closesTheHostForTheTicketsBehindIt() {
-        var exclusive = Ticket.waiting(Fixtures.submission("x", spec(1, true), 5, 1, 0, 3600, Option.none()));
+        var exclusive = Ticket.waiting(Fixtures.submission("x00000000000", spec(1, true), 5, 1, 0, 3600, Option.none()));
         var idle = active("h1", 10, 3, 0, 10, 10);
 
-        assertThat(offers(List.of(exclusive, submitted("a", 0, 1, 1)), idle).offers()).extracting(offer -> offer.id().text())
-                                                                                      .containsExactly("x");
+        assertThat(offers(List.of(exclusive, submitted("a00000000000", 0, 1, 1)), idle).offers()).extracting(offer -> offer.id().text())
+                                                                                      .containsExactly("x00000000000");
     }
 }

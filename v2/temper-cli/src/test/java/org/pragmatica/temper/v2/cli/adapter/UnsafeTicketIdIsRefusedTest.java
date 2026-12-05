@@ -50,11 +50,11 @@ class UnsafeTicketIdIsRefusedTest {
 
     @Test
     void aSafeId_isStillServed() throws Exception {
-        try (var controller = FakeController.serving("/", _ -> Reply.ok("{\"id\":\"t-1\"}"))) {
-            var answer = Main.run(List.of("show", "t-1"), Map.of("TEMPER_URL", controller.url(), "TEMPER_KEY", "k")::get);
+        try (var controller = FakeController.serving("/", _ -> Reply.ok("{\"id\":\"t10000000000\"}"))) {
+            var answer = Main.run(List.of("show", "t10000000000"), Map.of("TEMPER_URL", controller.url(), "TEMPER_KEY", "k")::get);
 
             assertThat(answer.code()).isZero();
-            assertThat(controller.requests()).containsExactly("/api/v1/tickets/t-1|k");
+            assertThat(controller.requests()).containsExactly("/api/v1/tickets/t10000000000|k");
         }
     }
 }

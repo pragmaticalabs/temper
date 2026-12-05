@@ -21,19 +21,19 @@ class AdminActClockTest extends AdminTestBase {
 
     @Test
     void cancel_waitingForTheTicketRow_logsTheTimeItCancelledAt() throws Exception {
-        insertTicket("queued", "WAITING", "{}", 0);
-        var observed = waitingOn(holdTable("tickets"), "/api/v1/admin/tickets/queued/cancel?cause=ours");
+        insertTicket("queued000000", "WAITING", "{}", 0);
+        var observed = waitingOn(holdTable("tickets"), "/api/v1/admin/tickets/queued000000/cancel?cause=ours");
         assertThat(query(AFTER_THE_WAIT.formatted(observed, "cancel"))).isEqualTo("after");
-        assertThat(query(SAME_INSTANT.formatted("SELECT state_detail->>'at' FROM tickets WHERE id = 'queued'", "cancel"))).isEqualTo("same");
+        assertThat(query(SAME_INSTANT.formatted("SELECT state_detail->>'at' FROM tickets WHERE id = 'queued000000'", "cancel"))).isEqualTo("same");
     }
 
     @Test
     void retire_waitingForTheHostRow_logsTheTimeItSealedAt() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
         var observed = waitingOn(holdHosts(), "/api/v1/hosts/" + HOST_A + "/retire?cause=ours");
         assertThat(query(AFTER_THE_WAIT.formatted(observed, "retire"))).isEqualTo("after");
-        assertThat(query(SAME_INSTANT.formatted("SELECT state_detail->>'at' FROM tickets WHERE id = 'held'", "retire"))).isEqualTo("same");
+        assertThat(query(SAME_INSTANT.formatted("SELECT state_detail->>'at' FROM tickets WHERE id = 'held00000000'", "retire"))).isEqualTo("same");
     }
 
     @Test

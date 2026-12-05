@@ -16,7 +16,7 @@ class RepeatNeverDedupsCoreTest {
     @Test
     void aRepeatSubmit_hasNoKey_andNeverHits() {
         var repeating = spec(2, false);
-        var record = Candidate.candidate(DedupIsLoudCoreTest.ingested("t1"), Option.some(Verdict.Passed.passed()));
+        var record = Candidate.candidate(DedupIsLoudCoreTest.ingested("t00000000001"), Option.some(Verdict.Passed.passed()));
         var fleet = Fleet.fleet(List.of(active("h1", 10, 1, 0)));
 
         assertThat(repeating.dedupKey("v1")).isEqualTo(Option.none());

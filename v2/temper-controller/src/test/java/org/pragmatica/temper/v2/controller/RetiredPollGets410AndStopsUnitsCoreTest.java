@@ -26,22 +26,22 @@ class RetiredPollGets410AndStopsUnitsCoreTest {
 
     @Test
     void theRetiredHostsPoll_isGone_andNothingElseIsDone() {
-        var outcome = PollRound.round(retired, emptyPoll(1, 10, 10), List.of(waiting("t1", 0, 1)), Fleet.fleet(List.of(retired)), clock(0, 10));
+        var outcome = PollRound.round(retired, emptyPoll(1, 10, 10), List.of(waiting("t00000000001", 0, 1)), Fleet.fleet(List.of(retired)), clock(0, 10));
 
         assertThat(outcome).isInstanceOf(PollRound.Gone.class);
     }
 
     @Test
     void theHostsRunningTickets_sealLostHostRetired() {
-        var lost = running("t1", "h1", 1).retiredFrom(host("h1"), at(5));
+        var lost = running("t00000000001", "h1", 1).retiredFrom(host("h1"), at(5));
 
         assertThat(lost.state()).isEqualTo(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_RETIRED), at(5)));
     }
 
     @Test
     void anOfferedTicket_andAnotherHostsRunningTicket_areLeftAlone() {
-        var offered = offered("t1", "h1", 1, 1, 0);
-        var elsewhere = running("t2", "h2", 1);
+        var offered = offered("t00000000001", "h1", 1, 1, 0);
+        var elsewhere = running("t00000000002", "h2", 1);
 
         assertThat(offered.retiredFrom(host("h1"), at(5))).isEqualTo(offered);
         assertThat(elsewhere.retiredFrom(host("h1"), at(5))).isEqualTo(elsewhere);
