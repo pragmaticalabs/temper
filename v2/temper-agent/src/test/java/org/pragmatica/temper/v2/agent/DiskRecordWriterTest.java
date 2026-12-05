@@ -45,7 +45,7 @@ class DiskRecordWriterTest {
 
         assertThat(Files.readAllBytes(ticket.resolve("record.json"))).isEqualTo(FIRST);
         try (var files = Files.list(ticket)) {
-            assertThat(files.map(path -> path.getFileName().toString()).toList()).containsExactly("record.json");
+            assertThat(files.map(path -> path.getFileName().toString()).toList()).containsExactly("record.durable", "record.json");
         }
     }
 
@@ -218,7 +218,7 @@ class DiskRecordWriterTest {
 
         assertThat(UnitFixture.causeOf(loser)).isInstanceOf(UnitError.AlreadySealed.class);
         assertThat(Files.readAllBytes(ticket.resolve("record.json"))).isEqualTo(SECOND);
-        assertThat(names(ticket)).containsExactly("record.json");
+        assertThat(names(ticket)).containsExactly("record.durable", "record.json");
     }
 
     @Test
@@ -243,7 +243,7 @@ class DiskRecordWriterTest {
         var winners = results.entrySet().stream().filter(entry -> entry.getValue().isSuccess()).map(entry -> entry.getKey()).toList();
         assertThat(winners).hasSize(1);
         assertThat(Files.readString(ticket.resolve("record.json"))).isEqualTo("{\"writer\":" + winners.getFirst() + "}");
-        assertThat(names(ticket)).containsExactly("record.json");
+        assertThat(names(ticket)).containsExactly("record.durable", "record.json");
     }
 
     private static Result<Unit> raced(Path dir, CountDownLatch start, byte[] body) {

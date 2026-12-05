@@ -55,7 +55,7 @@ class JobBookSumTest {
 
     @Test
     void aDirectoryWithNeitherFileDoesNotCount() {
-        assertThat(read(FakeTickets.empty().bare("b00000000001").file("b00000000002", BookPaths.SEALED, "{}")).sum()).isZero();
+        assertThat(read(FakeTickets.empty().bare("b00000000001").sealed("b00000000002")).sum()).isZero();
     }
 
     @Test

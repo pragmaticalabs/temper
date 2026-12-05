@@ -40,7 +40,7 @@ final class FakeTickets implements TicketBytes {
     }
 
     FakeTickets sealed(String id) {
-        return file(id, BookPaths.SEALED, "{}");
+        return file(id, BookPaths.SEALED, "{}").file(id, BookPaths.DURABLE, "");
     }
 
     FakeTickets bare(String id) {

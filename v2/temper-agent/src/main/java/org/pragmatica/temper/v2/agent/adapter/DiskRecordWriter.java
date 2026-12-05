@@ -25,14 +25,16 @@ import static org.pragmatica.lang.Unit.unit;
 
 /// `tickets/<id>/record.json`, written once (IB4, design 1155): the bytes go to a sibling of a name no other writer uses, the
 /// sibling is synced to the disk, then it is HARD-LINKED onto `record.json` and unlinked, and the directory is synced so the link
-/// itself is on the disk before the unit is stopped.
+/// itself is on the disk before the unit is stopped. Only then is `record.durable` created (C-V211E): the record is reported sealed
+/// on the strength of that marker, never of `record.json` existing.
 ///
 /// Write-once is the file system's, at the final step: `link(2)` fails when the name exists, so of two writers that both passed
 /// the early read of `record.json` exactly one publishes and the other is refused (`AlreadySealed`) with the first record's bytes
 /// intact; a `rename(2)` would have replaced them. The early read (an unreadable existing record refuses too) only spares the
 /// work. A failure before the link leaves no `record.json` (the sibling may remain on a failed sync; it is never read as a record).
-/// A failure AFTER the link (the unlink of the sibling, the directory sync) reports failure and leaves `record.json` in place: the
-/// record is published but not proven durable, and the next seal sees it and is refused as `AlreadySealed`, never writing a second.
+/// A failure AFTER the link (the unlink of the sibling, the directory sync) reports failure and leaves `record.json` in place, with
+/// no marker: the record is published but not proven durable, so it is not sealed. `confirm` is the way out: it forces the file and
+/// the directory again, marks, and never writes a second record; a `write` over it is refused (`AlreadySealed`).
 public sealed interface DiskRecordWriter {
     /// Makes the file durable: its bytes are on the disk when this returns.
     interface Sync {
@@ -71,12 +73,7 @@ public sealed interface DiskRecordWriter {
 
     /// The same writer with its two durable steps given, so a test orders them and fails them.
     static RecordWriter diskRecordWriter(Path tickets, Sync sync, Publish publish) {
-        return (id, bytes) -> writeOnce(tickets.resolve(id.value()),
-                                        BookPaths.SEALED,
-                                        bytes.bytes(),
-                                        UnitError.AlreadySealed::alreadySealed,
-                                        sync,
-                                        publish);
+        return new Disk(tickets, sync, publish);
     }
 
     /// The durable steps over an opener: the force of a file.
@@ -103,6 +100,27 @@ public sealed interface DiskRecordWriter {
                              .flatMap(sibling -> sync.sync(sibling)
                                                      .flatMap(synced -> publish.publish(sibling,
                                                                                         ticket.resolve(name))));
+    }
+
+    /// The durable marker, created after the file force and the directory sync. It is not synced: its loss is safe (the next seal
+    /// confirms again) and its presence follows the directory sync.
+    private static Result<Unit> marked(Path ticket) {
+        var marker = ticket.resolve(BookPaths.DURABLE);
+
+        return Result.lift(unwritten(marker),
+                           (ThrowingFn0<Path>)() -> Files.write(marker, new byte[0]))
+                     .map(done -> unit());
+    }
+
+    private static Result<byte[]> recordBytes(Path record) {
+        return Result.lift(unwritten(record), (ThrowingFn0<byte[]>)() -> Files.readAllBytes(record));
+    }
+
+    private static Result<String> confirmed(Path ticket, Sync sync, byte[] body) {
+        return sync.sync(ticket.resolve(BookPaths.SEALED))
+                   .flatMap(file -> sync.sync(ticket))
+                   .flatMap(directory -> marked(ticket))
+                   .flatMap(marker -> RecordDigest.sha256(body));
     }
 
     private static Result<Unit> refuseExisting(Path ticket, String name, Fn1<Cause, String> exists) {
@@ -172,6 +190,28 @@ public sealed interface DiskRecordWriter {
         @Override
         public Result<Unit> close() {
             return Result.lift(unwritten(file), (ThrowingRunnable) channel::close).map(closed -> unit());
+        }
+    }
+
+    /// The writer over its two durable steps: `write` and `confirm` both end in the marker.
+    record Disk(Path tickets, Sync sync, Publish publish) implements RecordWriter {
+        @Override
+        public Result<Unit> write(TicketId id, RecordBytes bytes) {
+            var ticket = tickets.resolve(id.value());
+
+            return writeOnce(ticket,
+                             BookPaths.SEALED,
+                             bytes.bytes(),
+                             UnitError.AlreadySealed::alreadySealed,
+                             sync,
+                             publish).flatMap(durable -> marked(ticket));
+        }
+
+        @Override
+        public Result<String> confirm(TicketId id) {
+            var ticket = tickets.resolve(id.value());
+
+            return recordBytes(ticket.resolve(BookPaths.SEALED)).flatMap(body -> confirmed(ticket, sync, body));
         }
     }
 

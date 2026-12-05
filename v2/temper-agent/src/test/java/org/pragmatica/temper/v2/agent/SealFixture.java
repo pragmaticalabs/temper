@@ -47,7 +47,7 @@ final class SealFixture {
     private String show;
     private RecordCodec codec = RecordEncoding.jsonCodec();
     private TicketFiles files = tickets;
-    private RecordWriter writer = this::write;
+    private RecordWriter writer = new Fake();
     private Option<Result<Unit>> writeFails = Option.none();
     private Option<Result<Unit>> stopFails = Option.none();
     private UnitStop stopper = this::stop;
@@ -119,7 +119,7 @@ final class SealFixture {
     }
 
     SealFixture alreadySealed(String text) {
-        tickets.file("t00000000001", BookPaths.SEALED, text);
+        tickets.file("t00000000001", BookPaths.SEALED, text).file("t00000000001", BookPaths.DURABLE, "");
         return this;
     }
 
@@ -159,15 +159,27 @@ final class SealFixture {
                  : "docker-unit";
     }
 
-    private Result<Unit> write(TicketId id, RecordBytes bytes) {
-        events.add("write");
-        written.add(bytes);
-        return writeFails.or(() -> Result.success(placed(id, bytes)));
-    }
+    /// The in-memory writer: the record and its durable marker, as `DiskRecordWriter` leaves them after a good write.
+    private final class Fake implements RecordWriter {
+        @Override
+        public Result<Unit> write(TicketId id, RecordBytes bytes) {
+            events.add("write");
+            written.add(bytes);
+            return writeFails.or(() -> Result.success(placed(id, bytes)));
+        }
 
-    private Unit placed(TicketId id, RecordBytes bytes) {
-        tickets.file(id.value(), BookPaths.SEALED, new String(bytes.bytes(), StandardCharsets.UTF_8));
-        return unit();
+        @Override
+        public Result<String> confirm(TicketId id) {
+            events.add("confirm");
+            tickets.file(id.value(), BookPaths.DURABLE, "");
+            return Result.success("confirmed");
+        }
+
+        private Unit placed(TicketId id, RecordBytes bytes) {
+            tickets.file(id.value(), BookPaths.SEALED, new String(bytes.bytes(), StandardCharsets.UTF_8))
+                   .file(id.value(), BookPaths.DURABLE, "");
+            return unit();
+        }
     }
 
     private Result<Unit> stop(TicketId id) {

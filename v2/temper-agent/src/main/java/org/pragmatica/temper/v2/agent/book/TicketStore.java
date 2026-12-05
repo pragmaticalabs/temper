@@ -14,8 +14,10 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 public interface TicketStore {
     /// The ids of the ticket directories.
     Result<List<TicketId>> tickets();
-    /// Whether the ticket is sealed (`BookPaths.SEALED` is there).
+    /// Whether the ticket is sealed: its record is durable (`BookPaths.DURABLE` is there), not merely present.
     Result<Boolean> sealed(TicketId id);
+    /// Whether the ticket has a `record.json`, durable or not (`BookPaths.SEALED` is there).
+    Result<Boolean> recorded(TicketId id);
     /// The ticket's `accept.json`, or `none` when the file is proven absent.
     Result<Option<AcceptRecord>> accept(TicketId id);
     /// The budget of the ticket's `grant.json`, or `none` when the file is proven absent.

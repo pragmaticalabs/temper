@@ -16,11 +16,10 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.lang.Unit.unit;
 
-/// F6 of the round-2 review, at the `Sealer`: the record is linked into place and the directory sync then fails. The seal reports
-/// failure and issues no stop (the record is published but not proven durable, and the unit is stopped only after a durable
-/// record). A retry of `seal` is refused as `AlreadySealed` and writes nothing: the way out is `release(id)` alone, which stops the
-/// unit of a sealed ticket (IB4). `seal` never succeeds a second time, by design; WP9's poll must call `release` for a sealed
-/// ticket whose unit is still loaded.
+/// F6 of the round-2 review, at the `Sealer`, as C-V211E settles it: the record is linked into place and the directory sync then
+/// fails. The seal reports failure and issues no stop (the record is published but not proven durable, so the ticket is not
+/// sealed, and the unit is stopped only after a durable record). `release(id)` alone is refused (`NotSealed`) and a retry of `seal`
+/// that fails again stops nothing and writes no second record. The retry that succeeds is `SealedOnlyWhenDurableTest`.
 class SealerDirectorySyncFailureTest {
     private static final String ENDED = UnitShowFixture.ended("success", "exited", 0);
 
@@ -62,21 +61,19 @@ class SealerDirectorySyncFailureTest {
     }
 
     @Test
-    void theRetryOfSealIsRefusedAndWritesNothingAndReleaseAloneStopsTheUnit(@TempDir Path dir) throws Exception {
+    void releaseAloneIsRefusedAndAnotherFailingRetryWritesNoSecondRecordAndStopsNothing(@TempDir Path dir) throws Exception {
         var fixture = failingDirectorySync(dir);
         var sealer = fixture.sealer();
         sealer.seal(fixture.job(false));
         var first = Files.readAllBytes(dir.resolve("t00000000001").resolve("record.json"));
-        fixture.events.clear();
+        var job = fixture.job(false);
 
-        var retry = sealer.seal(fixture.job(false));
+        var released = sealer.release(SealFixture.TICKET);
+        var retry = sealer.seal(job);
 
-        assertThat(UnitFixture.causeOf(retry)).isInstanceOf(UnitError.AlreadySealed.class);
-        assertThat(fixture.events).isEmpty();
+        assertThat(UnitFixture.causeOf(released)).isInstanceOf(UnitError.NotSealed.class);
+        assertThat(retry.isFailure()).isTrue();
+        assertThat(fixture.events).doesNotContain("stop");
         assertThat(Files.readAllBytes(dir.resolve("t00000000001").resolve("record.json"))).isEqualTo(first);
-
-        sealer.release(SealFixture.TICKET).unwrap();
-
-        assertThat(fixture.events).containsExactly("stop");
     }
 }

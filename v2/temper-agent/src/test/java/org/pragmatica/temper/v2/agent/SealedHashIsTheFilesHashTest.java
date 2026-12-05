@@ -129,11 +129,22 @@ class SealedHashIsTheFilesHashTest {
         Files.createDirectories(dir.resolve("t00000000002"));
         Files.write(dir.resolve("t00000000001").resolve("record.json"), malformed);
         Files.write(dir.resolve("t00000000002").resolve("record.json"), bom);
+        Files.write(dir.resolve("t00000000001").resolve("record.durable"), new byte[0]);
+        Files.write(dir.resolve("t00000000002").resolve("record.durable"), new byte[0]);
 
         var listed = SealedHashes.sealedHashes(new DiskTickets(dir)).unwrap();
 
         assertThat(listed).containsExactlyInAnyOrder(Sealed.sealed(FakeTickets.id("t00000000001"), sha256(malformed)),
                                                      Sealed.sealed(FakeTickets.id("t00000000002"), sha256(bom)));
+    }
+
+    @Test
+    void aRecordWithoutTheDurableMarkerIsNotListedAndAMarkerWithoutARecordFailsTheList() {
+        var recordOnly = FakeTickets.empty().file("t00000000001", "record.json", "{}");
+        var markerOnly = FakeTickets.empty().file("t00000000001", "record.durable", "");
+
+        assertThat(SealedHashes.sealedHashes(recordOnly).unwrap()).isEmpty();
+        assertThat(SealedHashes.sealedHashes(markerOnly).isFailure()).isTrue();
     }
 
     @Test
