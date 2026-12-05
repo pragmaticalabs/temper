@@ -585,7 +585,7 @@ def read_d7(ctx):
     f = r.stdout.split()
     if r.returncode != 0 or len(f) < 2:
         raise Unread("passwd -S %s failed" % s.user)
-    if f[1] not in ("L", "LK"):
+    if f[1] not in ("L", "LK", "P", "NP"):
         o.rules.append("login: passwd status %s, not locked" % f[1])
     o.keys.add("linger=" + ("yes" if present("/var/lib/systemd/linger/" + s.user) else "no"))
     r = run([tool("loginctl"), "list-sessions", "--no-legend"])
