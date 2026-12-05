@@ -52,7 +52,8 @@ public sealed interface UploadError extends Cause {
             Components.nonNull(this);
         }
 
-        static final Fn1<NoRecord, String> FACTORY = Causes.forOneValue("Ticket %s has no record.json to upload", NoRecord::new);
+        static final Fn1<NoRecord, String> FACTORY = Causes.forOneValue("Ticket %s has no record.json to upload",
+                                                                        NoRecord::new);
 
         public static NoRecord noRecord(String ticket) {
             return FACTORY.apply(ticket);

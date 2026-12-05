@@ -90,7 +90,8 @@ public record Sealer(CommandRunner runner,
 
     private Result<TicketRecord> assembled(SealJob job, SealFacts facts) {
         return findings.findings(job.builder().id())
-                       .flatMap(found -> job.builder().record(facts, found));
+                       .flatMap(found -> job.builder()
+                                            .record(facts, found));
     }
 
     private Result<Unit> refuseSealed(TicketId id) {
