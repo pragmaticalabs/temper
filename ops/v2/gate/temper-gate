@@ -431,7 +431,7 @@ def memory_max_path(env, slice_name):
     directly under CGROUP_ROOT (no `..`, no `/`, not empty) and the field is an id (the one grammar), else 83. A check that survives
     `python -O`, which the bound's own regex backs but does not replace."""
     root = os.path.normpath(env.path(CGROUP_ROOT))
-    path = os.path.normpath(os.path.join(root, slice_name, "memory.max"))
+    path = os.path.join(root, slice_name, "memory.max")
     if os.path.dirname(os.path.dirname(path)) != root:
         raise Refusal(83, "slice %r escapes %s" % (slice_name[:40], CGROUP_ROOT))
     if not ID.fullmatch(slice_name):
