@@ -3,8 +3,10 @@ package org.pragmatica.temper.v2.agent.adapter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileStore;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 
 import org.pragmatica.lang.Cause;
@@ -22,6 +24,7 @@ import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
 import org.pragmatica.temper.v2.agent.seam.HostError.NotRun;
 import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
@@ -34,7 +37,7 @@ public sealed interface HostAdapters {
     /// Reads files under `root`, the host path `/proc/meminfo` being `<root>/proc/meminfo`. Production passes `/`. A path
     /// that leaves the root after normalisation (`/../x`) is refused.
     static HostFiles rootedFiles(Path root) {
-        return path -> find(root, path);
+        return Rooted.rooted(root);
     }
 
     /// The usable bytes of the filesystem holding the path (`FileStore.getUsableSpace`, statfs's `f_bavail`).
@@ -59,6 +62,29 @@ public sealed interface HostAdapters {
         return confined(root, path).flatMap(file -> readIfPresent(file, path));
     }
 
+    private static Result<Boolean> present(Path root, String path) {
+        return confined(root, path).flatMap(file -> presence(file, path));
+    }
+
+    /// The three-way presence read, by reading the file's attributes and classifying how the read ended (never a file-existence probe,
+    /// which answers `false` for a file it cannot see): `NoSuchFileException` is `false`, any other `IOException` is `Unreadable`.
+    private static Result<Boolean> presence(Path file, String path) {
+        return attributes(file, readFailure(path)).fold(HostAdapters::absentIsNotThere, _ -> success(true));
+    }
+
+    /// The attributes of a path, by a read that can fail (never a file-existence probe, which answers `false` for a path it cannot
+    /// see): the one place the agent stats a path, for `presence` and for the directory listing of `TreeAdapters`, which is why
+    /// the stat sits here, in the adapter file the access gate names, and not in the tree adapter.
+    static Result<BasicFileAttributes> attributes(Path path, Fn1<HostError, Throwable> failure, LinkOption... options) {
+        return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class, options));
+    }
+
+    private static Result<Boolean> absentIsNotThere(Cause cause) {
+        return cause instanceof Absent
+               ? success(false)
+               : cause.result();
+    }
+
     private static Result<Path> confined(Path root, String path) {
         var base = root.normalize();
         var target = base.resolve("." + path).normalize();
@@ -78,6 +104,13 @@ public sealed interface HostAdapters {
                            () -> Files.readString(file))
                      .fold(HostAdapters::absentIsAnAnswer,
                            text -> success(some(text)));
+    }
+
+    /// The attributes of a path, by a read that can fail (never a file-existence probe, which answers `false` for a path it cannot
+    /// see): the one place the agent stats a path, for the directory listing of `HostDirectories`, which is why the stat sits
+    /// here, in the adapter file the access gate names (`Files.read*` is refused anywhere else outside the seam).
+    static Result<BasicFileAttributes> attributes(Path path, Fn1<HostError, Throwable> failure) {
+        return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class));
     }
 
     private static Result<Option<String>> absentIsAnAnswer(Cause cause) {
@@ -127,6 +160,28 @@ public sealed interface HostAdapters {
     private static Fn1<NotRun, Throwable> notRun(List<String> argv) {
         return thrown -> NotRun.notRun(String.join(" ", argv),
                                        Causes.fromThrowable(thrown).message());
+    }
+
+    /// The files seam over a root: `find` reads text, `present` asks about a file without decoding it.
+    record Rooted(Path root) implements HostFiles {
+        public Rooted(Path root) {
+            this.root = root;
+            Components.nonNull(this);
+        }
+
+        public static Rooted rooted(Path root) {
+            return new Rooted(root);
+        }
+
+        @Override
+        public Result<Option<String>> find(String path) {
+            return HostAdapters.find(root, path);
+        }
+
+        @Override
+        public Result<Boolean> present(String path) {
+            return HostAdapters.present(root, path);
+        }
     }
 
     record unused() implements HostAdapters {}

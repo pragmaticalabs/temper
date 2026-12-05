@@ -50,6 +50,23 @@ final class FakeHost {
         return file(HostPath.CGROUP_MEMORY_STAT.in(name).unwrap(), statText(stat));
     }
 
+    /// A host file that cannot be read though it is there (a directory stands where the file should be): the read ends `Unreadable`.
+    FakeHost unreadable(String hostPath) {
+        try {
+            var target = root.resolve("." + hostPath).normalize();
+            Files.deleteIfExists(target);
+            Files.createDirectories(target);
+            return this;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /// The cap the kernel enforces on a cgroup (`memory.max`), written beside the files `cgroup` writes.
+    FakeHost memoryMax(String name, long bytes) {
+        return file(HostPath.CGROUP_MEMORY_MAX.in(name).unwrap(), bytes + "\n");
+    }
+
     static String statText(Map<String, Long> stat) {
         var text = new StringBuilder();
         stat.forEach((key, value) -> text.append(key).append(' ').append(value).append('\n'));
