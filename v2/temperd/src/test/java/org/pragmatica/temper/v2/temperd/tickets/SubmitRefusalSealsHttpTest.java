@@ -82,7 +82,7 @@ class SubmitRefusalSealsHttpTest extends SubmitTestBase {
     void submit_sourceNotHeld_sealsNothing() throws Exception {
         var refused = harness.postJson("/api/v1/tickets",
                                        SUBMIT_KEY,
-                                       body(raw(1), "c".repeat(64), Option.none(), "v1"));
+                                       body(raw(1), "c".repeat(64), Option.none()));
 
         assertThat(refused.statusCode()).isEqualTo(422);
         assertThat(refusals()).isEqualTo("0");
