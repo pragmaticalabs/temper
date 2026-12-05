@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.temperd.agents;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 
 import org.pragmatica.aether.resource.db.SqlConnector;
@@ -39,9 +40,10 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 /// row is inserted with the records row, in the same transaction.
 /// RP-B: the lease check passed, the upload is stored only when its hash is the one the agent stated (`guarded`); the exact bytes
 /// that hash covers are kept beside the JSONB body (`records.raw`), and the read route serves them.
-/// MARKED GUESSES: the hash is the SHA-256 of the record's own JSON as the protocol's mapper writes it (the archive is not in it: a
-/// retry of the same record with a longer log tail is a repeat, not a conflict), the record is stored in that form, and the host
-/// named by the record must be the host of the key (a record of another host is a `400`, not a lease question).
+/// RP-B (lead ruling): the record arrives as opaque bytes (`record_b64`); the hash is the SHA-256 of the decoded bytes, they are stored
+/// verbatim, and they are parsed only to validate and to read the lease fields. MARKED GUESSES: the archive is not in the hash (a retry
+/// of the same record with a longer log tail is a repeat, not a conflict), and the host named by the record must be the host of the
+/// key (a record of another host is a `400`, not a lease question).
 sealed interface RecordTransaction {
     String INSERT = "INSERT INTO records(id, hash, body, raw) VALUES (?, ?, ?::jsonb, ?)";
     String INSERT_ARCHIVE = "INSERT INTO archives(id, log_tail, reports) VALUES (?, ?, ?)";
@@ -50,14 +52,15 @@ sealed interface RecordTransaction {
     String NOT_THE_SEALED = "The record is not the sealed one: its hash is not the stated hash";
 
     /// The upload as read: who, which ticket, the record (`content`) and the hash of its bytes.
-    record Parsed(HostName host, TicketId id, TicketRecord content, String hash, String body, Archive archive) {
+    record Parsed(HostName host, TicketId id, TicketRecord content, String hash, String body, byte[] raw, Archive archive) {
         static Parsed parsed(HostName host,
                              TicketId id,
                              TicketRecord content,
                              String hash,
                              String body,
+                             byte[] raw,
                              Archive archive) {
-            return new Parsed(host, id, content, hash, body, archive);
+            return new Parsed(host, id, content, hash, body, raw, archive);
         }
 
         Result<Parsed> agreed() {
@@ -83,29 +86,36 @@ sealed interface RecordTransaction {
     private static Result<Parsed> parsed(RecordRequest request) {
         return Wire.MAPPER.readString(request.body(),
                                       UploadBody.class)
-                          .flatMap(upload -> canonical(request, upload));
-    }
-
-    private static Result<Parsed> canonical(RecordRequest request, UploadBody upload) {
-        return Wire.MAPPER.writeAsString(upload.record()).flatMap(json -> parsed(request, upload, json));
+                          .flatMap(upload -> archived(request, upload));
     }
 
     /// The archive bounds are checked first and alone: `Result.all` would wrap their refusal in a composite cause, which the
     /// reply mapping would read as a `400` instead of the `413` (C-S3-ARCHIVE).
-    private static Result<Parsed> parsed(RecordRequest request, UploadBody upload, String json) {
-        return archive(request, upload).flatMap(archive -> parsed(request, upload, json, archive));
+    private static Result<Parsed> archived(RecordRequest request, UploadBody upload) {
+        return archive(request, upload).flatMap(archive -> decoded(request, upload, archive));
     }
 
-    private static Result<Parsed> parsed(RecordRequest request, UploadBody upload, String json, Archive archive) {
+    private static Result<Parsed> decoded(RecordRequest request, UploadBody upload, Archive archive) {
+        return Result.lift(Causes::fromThrowable,
+                           () -> Base64.getDecoder().decode(upload.recordB64()))
+                     .flatMap(raw -> parsed(request, raw, archive));
+    }
+
+    /// The hash is over the decoded bytes as they came; they are parsed to validate and to read the lease fields, never re-encoded.
+    private static Result<Parsed> parsed(RecordRequest request, byte[] raw, Archive archive) {
+        var text = new String(raw, StandardCharsets.UTF_8);
+
         return Result.all(HostName.hostName(request.host()),
                           TicketId.ticketId(request.id()),
-                          Sha256.hex(json.getBytes(StandardCharsets.UTF_8)))
-                     .map((host, id, hash) -> Parsed.parsed(host,
-                                                            id,
-                                                            upload.record(),
-                                                            hash,
-                                                            json,
-                                                            archive))
+                          Sha256.hex(raw),
+                          Wire.MAPPER.readString(text, TicketRecord.class))
+                     .map((host, id, hash, content) -> Parsed.parsed(host,
+                                                                     id,
+                                                                     content,
+                                                                     hash,
+                                                                     text,
+                                                                     raw,
+                                                                     archive))
                      .flatMap(Parsed::agreed);
     }
 
@@ -196,7 +206,7 @@ sealed interface RecordTransaction {
                                                  parsed.id().value(),
                                                  parsed.hash(),
                                                  parsed.body(),
-                                                 utf8(parsed.body())))
+                                                 parsed.raw()))
                          .flatMap(_ -> tx.update(INSERT_ARCHIVE,
                                                  parsed.id().value(),
                                                  utf8(parsed.archive().logTail()),

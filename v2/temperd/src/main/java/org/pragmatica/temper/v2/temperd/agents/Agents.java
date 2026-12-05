@@ -5,7 +5,6 @@ import org.pragmatica.aether.resource.db.SqlConnector;
 import org.pragmatica.aether.slice.annotation.Slice;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
-import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 
 
 /// The Agents slice (design 11.1, `/agent/v1/`): the poll, the records upload and the blob store (`sources`). A slice reads rows, calls the core (`PollRound`) and writes
@@ -44,19 +43,20 @@ public interface Agents {
         }
     }
 
-    /// The upload of the record `id` by host `host` (the name of the agent key, MARKED GUESS), the raw JSON of a `TicketRecord` as `body`.
+    /// The upload of the record `id` by host `host` (the name of the agent key, MARKED GUESS), the upload body ([UploadBody], JSON) as `body`.
     record RecordRequest(String host, String id, String body) {
         public static RecordRequest recordRequest(String host, String id, String body) {
             return new RecordRequest(host, id, body);
         }
     }
 
-    /// C-S3-ARCHIVE, the body of `PUT records/<id>`: the record and, beside it, the bounded archive (log tail and test-report XML).
-    /// MARKED GUESS: the wire shape (the protocol names none) is `{"record": {...}, "archive": {"log_tail": "...", "reports": "..."}}`,
-    /// the archive absent when the agent has none.
-    record UploadBody(TicketRecord record, Option<ArchiveBody> archive) {
-        public static UploadBody uploadBody(TicketRecord record, Option<ArchiveBody> archive) {
-            return new UploadBody(record, archive);
+    /// C-S3-ARCHIVE and RP-B, the body of `PUT records/<id>`: the record's file bytes, opaque, as base64 (`record_b64`), and beside
+    /// them the bounded archive (log tail and test-report XML). The wire shape (the protocol names none) is
+    /// `{"record_b64": "...", "archive": {"log_tail": "...", "reports": "..."}}`, the archive absent when the agent has none. The record
+    /// travels as bytes so that the hash the agent stated is over the very bytes the controller stores, whatever encoder wrote them.
+    record UploadBody(String recordB64, Option<ArchiveBody> archive) {
+        public static UploadBody uploadBody(String recordB64, Option<ArchiveBody> archive) {
+            return new UploadBody(recordB64, archive);
         }
     }
 
