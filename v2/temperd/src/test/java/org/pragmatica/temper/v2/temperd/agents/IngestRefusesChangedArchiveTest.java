@@ -43,7 +43,7 @@ class IngestRefusesChangedArchiveTest extends IngestTestBase {
         var record = sealedRecord(ID, HOST_A, 1, "agent-1", archive());
         arrangeSealed(record);
 
-        var refused = uploadBody(keyOf(HOST_A), ID, envelope(record));
+        var refused = uploadBody(keyOf(HOST_A), ID, "{\"record_b64\":\"" + base64(record) + "\"}");
 
         assertThat(refused.statusCode()).isEqualTo(409);
         assertNothingStored();
