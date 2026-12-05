@@ -17,7 +17,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 /// The record path's write side of `~/.temper/tickets/<id>/`: the `uploaded` mark is an empty file (MARKED GUESS, `UploadPaths`),
 /// a removal is of one named file and repeatable. A mark that cannot be read is a failure, never `false` (C-S2-HOSTREAD): `false`
-/// is only what a file proven absent says (the three-way read of `HostFiles`; a probe such as `Files.exists` answers `false` for a
+/// is only what a file proven absent says (the three-way read of `HostFiles`; a file-existence probe answers `false` for a
 /// path it cannot see). No failure text carries a file's content.
 public sealed interface DiskUploadBuffer {
     static UploadBuffer diskUploadBuffer(Path tickets) {
