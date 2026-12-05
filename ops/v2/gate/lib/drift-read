@@ -1343,7 +1343,7 @@ def read_admins(o):
     nobody else writes, in directories of root's that nobody else writes, is red and is not believed (the names it holds may be anyone's); a line that is not an account name is Unread."""
     got = host_read(ADMINS, "nofollow")
     if got.state == ABSENT:
-        return frozenset()
+        pass
     if got.state != READ:
         raise Unread("cannot read %s: %s" % (ADMINS, got.why))
     owner = os.geteuid() if ROOT else 0
