@@ -230,6 +230,7 @@ def exec_replace(path, argv, environment, limits):
     except OSError as e:
         raise Refusal(83, "exec of %s failed: %s" % (path, e.strerror or e))
 
+
 def outcome(call, doing):
     """(call(), None), or (None, Refusal): a Refusal as raised, any other failure (a bug, an OSError no reader caught, a decode error,
     an interrupt) as Refusal 83 naming it, so no failure reaches the interpreter's traceback and its rc 1. This is the file's one
