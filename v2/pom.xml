@@ -17,6 +17,8 @@
         <module>temper-protocol</module>
         <module>temper-agent</module>
         <module>temper-terms</module>
+        <module>temper-controller</module>
+        <module>temperd</module>
         <module>temper-terms-client</module>
         <module>arch-tests</module>
     </modules>
