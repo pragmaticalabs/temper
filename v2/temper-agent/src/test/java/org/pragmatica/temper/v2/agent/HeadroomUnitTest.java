@@ -43,9 +43,17 @@ class HeadroomUnitTest {
     }
 
     @Test
+    void aJobCgroupThatIsNotThereSubtractsNothing(@TempDir Path root) {
+        var residue = Cgroups.cgroups(host(root).files()).residue(QUEUE, AGENT, List.of(JOB, "temper.slice/gone.service")).unwrap();
+
+        assertThat(residue).isEqualTo(6900 - 1500 - 2000);
+    }
+
+    @Test
     void aJobCgroupThatCannotBeReadRefusesTheResidue(@TempDir Path root) {
-        assertThat(Cgroups.cgroups(host(root).files()).residue(QUEUE, AGENT, List.of(JOB, "temper.slice/gone.service")).isFailure())
-                .isTrue();
+        var host = host(root).unreadable(HostPath.CGROUP_MEMORY_CURRENT.in("temper.slice/stuck.service").unwrap());
+
+        assertThat(Cgroups.cgroups(host.files()).residue(QUEUE, AGENT, List.of(JOB, "temper.slice/stuck.service")).isFailure()).isTrue();
     }
 
     @Test

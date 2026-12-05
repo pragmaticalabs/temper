@@ -288,6 +288,37 @@ class BbTestLaunchIT {
         assertThat(co.resolve("fx/target/bb-test-reports").resolve(second.id())).isDirectory();
     }
 
+    /// #189 F4: bb-test writes a launch's reports into the launcher entry of BB_REPORT_DIRS of the bb-queue-lib.sh beside it, not a directory of
+    /// its own spelling: with a staged lib naming it `custom-launch-reports` the ticket's reports land there and `bb-test-reports` is never created.
+    /// Mutation: bb-test spelling the directory itself -> the reports land in bb-test-reports, red.
+    @Test
+    void reportsLandInTheDirectoryTheLibsDefinitionNames() throws Exception {
+        green();
+        Files.writeString(tools.resolve("bb-queue-lib.sh"),
+                          Files.readString(BbFixtures.OPS_BB.resolve("bb-queue-lib.sh"))
+                               .replaceAll("(?m)^BB_REPORT_DIRS=.*$", "BB_REPORT_DIRS='surefire-reports* failsafe-reports* custom-launch-reports'"));
+        var run = bbTest(Map.of(), "fx.CalcTest#passes");
+
+        assertThat(run.rc()).isZero();
+        assertThat(co.resolve("fx/target/custom-launch-reports").resolve(run.id())).isDirectory();
+        assertThat(co.resolve("fx/target/bb-test-reports")).doesNotExist();
+    }
+
+    /// #189 F4: the name the lib hands bb-test is a plain directory name; one that leaves <module>/target (`../x`) fails the launch before java runs and
+    /// creates nothing outside. Mutation: the plain-name check removed (only non-empty) -> the reports are written beside target/, red.
+    @Test
+    void aLaunchersDirectoryNameThatLeavesTarget_failsTheLaunch_andWritesNothingOutside() throws Exception {
+        green();
+        Files.writeString(tools.resolve("bb-queue-lib.sh"),
+                          Files.readString(BbFixtures.OPS_BB.resolve("bb-queue-lib.sh"))
+                               .replaceAll("(?m)^BB_REPORT_DIRS=.*$", "BB_REPORT_DIRS='surefire-reports* failsafe-reports* ../escape-reports'"));
+        var run = bbTest(Map.of(), "fx.CalcTest#passes");
+
+        assertThat(run.rc()).isNotZero();
+        assertThat(log()).contains("no launcher report directory");
+        assertThat(co.resolve("fx/escape-reports")).doesNotExist();
+    }
+
     @Test
     void reportsLandInTheTicketsOwnDir_neverInSurefireReports_andCountExactly() throws Exception {
         green();

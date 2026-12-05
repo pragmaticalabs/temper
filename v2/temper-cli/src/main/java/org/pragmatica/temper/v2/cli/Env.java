@@ -1,0 +1,26 @@
+package org.pragmatica.temper.v2.cli;
+
+import java.time.InstantSource;
+
+import org.pragmatica.temper.v2.cli.wait.ParentSource;
+import org.pragmatica.temper.v2.cli.wait.Reads;
+import org.pragmatica.temper.v2.cli.wait.Sleeper;
+
+
+/// What the verbs run on: the controller (two views of one client), the clock, the sleeper, the parent source and the result
+/// file. The adapter builds the production one (`adapter.Wiring`); the verbs never reach outside it.
+public record Env(Wire wire,
+                  Reads reads,
+                  InstantSource clock,
+                  Sleeper sleeper,
+                  ParentSource parents,
+                  ResultSink results) {
+    public static Env env(Wire wire,
+                          Reads reads,
+                          InstantSource clock,
+                          Sleeper sleeper,
+                          ParentSource parents,
+                          ResultSink results) {
+        return new Env(wire, reads, clock, sleeper, parents, results);
+    }
+}
