@@ -75,7 +75,7 @@ public sealed interface AgentMain {
         var ticketFiles = DiskTickets.diskTickets(HostDirectories.rootedDirectories(host), files, ticketsDir.toString());
         var tickets = BookStores.jsonStore(ticketFiles);
         var terms = TermsProgram.installed(dir.toString(),
-                                           List.of(dir.toString(), Rootless.ROOT_DIR));
+                                           WriteRoots.roots(dir.toString()));
         var disk = HostAdapters.fileStoreDisk();
         var refusals = Refusals.refusals();
         var identities = UnitIdentityFile.unitIdentityFile(ticketsDir);

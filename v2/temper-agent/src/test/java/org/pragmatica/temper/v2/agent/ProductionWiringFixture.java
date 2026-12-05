@@ -27,6 +27,7 @@ import org.pragmatica.temper.v2.agent.adapter.RunWindow;
 import org.pragmatica.temper.v2.agent.adapter.TermsProgram;
 import org.pragmatica.temper.v2.agent.adapter.UnitIdentityFile;
 import org.pragmatica.temper.v2.agent.adapter.WindowAdapters;
+import org.pragmatica.temper.v2.agent.adapter.WriteRoots;
 import org.pragmatica.temper.v2.agent.book.Retirement;
 import org.pragmatica.temper.v2.agent.book.Revocation;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
@@ -94,7 +95,7 @@ final class ProductionWiringFixture {
                                       tickets,
                                       Cgroups.AGENT,
                                       HostAdapters.fileStoreDisk(),
-                                      TermsProgram.installed(dir.toString(), List.of(dir.toString())),
+                                      TermsProgram.installed(dir.toString(), WriteRoots.roots(dir.toString())),
                                       writer,
                                       Refusals.refusals());
         this.extras = HostExtras.hostExtras(revocation);

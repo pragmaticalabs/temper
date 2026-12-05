@@ -4,6 +4,8 @@ import java.nio.file.Path;
 import java.util.List;
 
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.adapter.WriteRoots;
+import org.pragmatica.temper.v2.agent.drift.Rootless;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.guard.GuardTerms;
@@ -17,8 +19,9 @@ final class GuardFixture {
     static final long DISK_FLOOR = 10_000;
     static final String WORKSPACE = "/work";
     static final String STATE = "/state";
-    static final String DOCKER = "/docker";
-    static final List<String> EXTRA_ROOTS = List.of(STATE, DOCKER);
+    static final String DOCKER = Rootless.ROOT_DIR;
+    static final String TMP = "/tmp";
+    static final List<String> EXTRA_ROOTS = WriteRoots.roots(STATE);
     static final DiskProbe PLENTY = FakeDisk.uniform(50_000L);
 
     private GuardFixture() {}
