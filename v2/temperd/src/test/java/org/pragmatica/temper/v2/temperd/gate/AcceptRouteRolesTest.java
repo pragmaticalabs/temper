@@ -16,6 +16,9 @@ class AcceptRouteRolesTest extends GateTestBase {
     /// G3 as written, literal: the roles that may call each route.
     private static final Map<String, Set<String>> G3 = Map.of("POST", Set.of("admin"), "GET", Set.of("admin", "submit"));
 
+    /// The sets as the routes declare them (once, at the route).
+    private static final Map<String, Set<String>> DECLARED = Map.of("POST", GateRoutes.POST_ROLES, "GET", GateRoutes.GET_ROLES);
+
     /// Each role under test, with the key that carries exactly that role (and "none": a key the controller does not know).
     private static final Map<String, String> KEY_OF_ROLE = keys();
 
@@ -38,6 +41,8 @@ class AcceptRouteRolesTest extends GateTestBase {
             for (var role : KEY_OF_ROLE.entrySet()) {
                 var allowed = route.getValue().contains(role.getKey());
                 var cell = route.getKey() + " /accepts by " + role.getKey();
+
+                assertThat(DECLARED.get(route.getKey()).contains(role.getKey())).as("declared set, %s", cell).isEqualTo(allowed);
                 var answered = route.getKey().equals("POST")
                                ? post(role.getValue(), body(pr++, SHA_A, "accept"))
                                : accepts(role.getValue(), "?pr=7&sha=" + SHA_A);

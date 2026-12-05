@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.temperd.gate;
 import org.pragmatica.http.HttpError;
 import org.pragmatica.http.HttpStatus;
 import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.utils.Causes;
@@ -21,6 +22,21 @@ public sealed interface GateError extends HttpError {
         @Override
         public HttpStatus status() {
             return HttpStatus.BAD_REQUEST;
+        }
+    }
+
+    /// The 403 of a caller whose key carries none of the route's roles (G3), answered by the handler before the slice reads or writes.
+    record Forbidden(String route, String message) implements GateError {
+        static final Fn1<Forbidden, String> FACTORY = Causes.forOneValue("No role of this key may call %s",
+                                                                         Forbidden::new);
+
+        public static Forbidden forbidden(String route) {
+            return FACTORY.apply(route);
+        }
+
+        @Override
+        public HttpStatus status() {
+            return HttpStatus.FORBIDDEN;
         }
     }
 

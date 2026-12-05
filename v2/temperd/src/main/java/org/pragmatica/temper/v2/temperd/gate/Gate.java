@@ -19,6 +19,7 @@ import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.temperd.gate.GateError.BadRequest;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
+import org.pragmatica.temper.v2.temperd.rows.RowsError.CorruptRow;
 
 
 /// The Gate slice (design 9, 11.1): `POST /api/v1/accepts` writes a reviewer's verdict on one commit once, `GET /api/v1/accepts?pr=&sha=`
@@ -109,7 +110,10 @@ public interface Gate {
                                                                      row),
                                                              row))
                        .map(Promise::success)
-                       .orElseGet(() -> BadRequest.badRequest("accept", "no row at the key after the insert").promise());
+                       .orElseGet(() -> CorruptRow.corruptRow("accepts",
+                                                              post.pr() + "/" + post.sha(),
+                                                              "no row at the key after the insert")
+                                                  .promise());
         }
 
         private static Outcome outcome(AcceptVerdict posted, int count, Accept row) {
