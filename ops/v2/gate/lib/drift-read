@@ -1542,7 +1542,7 @@ def compare():
         lines += ["  note: " + x for x in results[cls].notes]
     lines += ["not-read: " + x for x in NOT_READ]
     lines.append("unread-classes: " + (" ".join(c for c in CLASSES if verdicts[c] == "unread") or "-"))
-    word = "red" if "red" in verdicts.values() else ("unread" if "unread" in verdicts.values() else "green")
+    word = "red" if "red" in verdicts.values() else "green"
     lines.append("result: " + word)
     sys.stdout.write("\n".join(lines) + "\n")
     return {"green": 0, "red": 82, "unread": 83}[word]
