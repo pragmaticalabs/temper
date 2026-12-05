@@ -187,6 +187,16 @@ class NoUnwiredSeamsArchTest {
                      .toList();
     }
 
+    /// RED STUB (C-SSTART-RATCHET): the ratchet over the unreached public entries; not written yet, so it names nothing.
+    static List<String> unwiredRatchet(List<String> unreached, Set<String> baseline) {
+        return List.of();
+    }
+
+    /// RED STUB (C-SSTART-RATCHET): the ratchet over the REQUIRED register rows; not written yet, so it names nothing.
+    static List<String> requiredRatchet(List<String> required, Set<String> baseline) {
+        return List.of();
+    }
+
     @ArchTest
     static void noClassOfTheAgent_isNamedForAnUnfinishedSeam(JavaClasses classes) {
         assertThat(byName(classes)).isEmpty();
