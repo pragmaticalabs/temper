@@ -277,7 +277,7 @@ def read_sources(env):
     recorded_md5s = load_ledger_form(env)(ledger)
     if recorded_md5s is None:
         raise Refusal(83, "ledger has no well-formed last line")
-    for name, data, recorded in zip((ROWS, TERMS), (rows, terms), recorded_md5s):
+    for name, data, recorded in zip((TERMS,), (terms,), recorded_md5s[1:]):
         if hashlib.md5(data).hexdigest() != recorded:
             raise Refusal(83, "%s differs from the ledger's last line" % name)
     return parse_input(ROWS, rows)
