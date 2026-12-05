@@ -1,5 +1,6 @@
 package org.pragmatica.temper.dist.gate;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -249,13 +250,58 @@ class GateCheckTest {
         assertThat(host.run("--check", "system-cap-oom").rc()).isZero();
     }
 
+    /// `$` matches before a final newline: a cgroup directory named `...init.scope\n` was read as init.scope (standing). One grammar, fullmatch.
+    @Test
+    void aCgroupDirectoryWithATrailingNewline_isNotTheStandingInitScope() throws Exception {
+        host.process(920, 1003, 1, USER_SERVICE.replace("1002", "1003") + "/init.scope\n", "sleep", 5000).installed();
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(82);
+        assertThat(result.out()).contains("pid=920");
+    }
+
+    @Test
+    void theSameCgroupDirectoryWithNoNewline_isTheStandingInitScope() throws Exception {
+        host.process(920, 1003, 1, USER_SERVICE.replace("1002", "1003") + "/init.scope", "sleep", 5000).installed();
+
+        assertThat(host.run("--check", "reboot").rc()).isZero();
+    }
+
+    @Test
+    void aUserServiceDirectoryWithATrailingNewline_isNotAUserManagerUnit_forC7() throws Exception {
+        host.process(921, 1003, 1, USER_SERVICE.replace("1002", "1003") + "/app.slice/x.service\n", "sleep", 5000).installed();
+        var result = host.run("--check", "C7");
+
+        assertThat(result.rc()).as("not matched as a user@ service path: C7's own set is empty").isZero();
+    }
+
+    @Test
+    void aUserSliceDirectoryWithATrailingNewline_doesNotMakeItsUidALoginUid() throws Exception {
+        // uid 500 is below UID_MIN: it is a login uid only through its user-500.slice
+        host.process(922, 500, 1, "/system.slice/x.service", "sleep", 5000).installed();
+        assertThat(host.run("--check", "system-cap-oom").rc()).as("control: no user-500.slice, uid 500 below UID_MIN").isZero();
+        host.cgroup("/user.slice/user-500.slice");
+        assertThat(host.run("--check", "system-cap-oom").rc()).as("control: the real slice makes uid 500 a login uid").isEqualTo(82);
+        deleteSlice("user-500.slice");
+        host.cgroup("/user.slice/user-500.slice\n");
+
+        assertThat(host.run("--check", "system-cap-oom").rc()).as("a newline-named slice is not user-500.slice").isZero();
+    }
+
+    private void deleteSlice(String name) throws Exception {
+        var slice = dir.resolve("sys/fs/cgroup/user.slice").resolve(name);
+
+        Files.delete(slice.resolve("cgroup.procs"));
+        Files.delete(slice);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read",
                             "v1-controller-restart", "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop",
                             "unseed"})
     void aDroppedRowId_is83_withNoEvaluatorReached(String id) throws Exception {
         // a read row would pass (rc 0) if it were looked up: only the dropped-id guard refuses it
-        var rows = GateFixture.ROWS + "\nid: %s\nkind: read\nact: gate /usr/local/lib/temper-gate/%s | target: the host\n"
+        var rows = GateFixture.ROWS + "\nid: %s\nkind: read\nact: gate /usr/local/lib/temper-v2/gate/%s | target: the host\n"
                                        .formatted(id, id);
         var result = host.write("etc/temper/host-gates.rows", rows).installed().run("--check", id);
 

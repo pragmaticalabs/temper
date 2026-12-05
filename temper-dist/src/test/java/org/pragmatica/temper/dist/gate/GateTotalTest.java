@@ -56,7 +56,7 @@ class GateTotalTest {
         return GateFixture.runInstalledWithStdin(bytes(text), "--parse", file.equals("hosts.map") ? "hosts" : "rows");
     }
 
-    private static final String ONE = "id: extra\nkind: read\nact: gate /usr/local/lib/temper-gate/x | target: the host\n";
+    private static final String ONE = "id: extra\nkind: read\nact: gate /usr/local/lib/temper-v2/gate/x | target: the host\n";
 
     static Stream<String> badRows() {
         return Stream.of(
@@ -91,6 +91,10 @@ class GateTotalTest {
                 // an id line without a blank line before it: its keys would land on the previous row
                 GateFixture.ROWS.replace("\nid: C1\n", "id: C1\n"),
                 GateFixture.ROWS + "id: x\nkind: read\n",
+                // a dropped row id (any case): a ledger-verified file must not carry one
+                GateFixture.ROWS + "\nid: kiln-stop\nkind: read\n",
+                GateFixture.ROWS + "\nid: Kiln-Stop\nkind: read\n",
+                GateFixture.ROWS + "\nid: UNSEED\nkind: read\n",
                 // an id outside the id grammar
                 GateFixture.ROWS + "\nid: -x\nkind: read\n",
                 GateFixture.ROWS + "\nid: a b\nkind: read\n",
@@ -254,6 +258,46 @@ class GateTotalTest {
 
         assertThat(result.rc()).isEqualTo(83);
         assertThat(result.err()).contains("is not a row id");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Kiln-Stop", "KILN-STOP", "Unseed", "V1-Controller-Restart"})
+    void aDroppedIdInAnyCase_isRefusedAsDropped_beforeAnySourceIsRead(String token) throws Exception {
+        var result = GateFixture.runInstalled("--check", token);
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("row " + token + " is dropped");
+        assertThat(result.out()).isEmpty();
+    }
+
+    @Test
+    void aDroppedIdInAnyCase_isRefusedAsDropped_evenWhenTheRowsFileHoldsIt() throws Exception {
+        // a file the parse refuses (83, host-gates.rows) is covered by badRows; this is the argv half: the row is there, the id is dropped
+        var result = host.installed().run("--check", "Kiln-Stop");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("row Kiln-Stop is dropped");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"REBOOT", "Reboot", "rEbOoT", "c7", "C7", "LOGIN-CAP-OOM"})
+    void aRowIdInAnyCase_isTheOneRow_byLookupAndByCondition(String token) throws Exception {
+        host.installed();
+        var result = host.run("--check", token);
+
+        assertThat(result.rc()).as(result.err()).isZero();
+        assertThat(result.out()).isEqualTo("temper-gate: check %s ok\n".formatted(token));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"REBOOT", "c7"})
+    void aRowIdInAnyCase_refusesWithTheResidueOfThatRow(String token) throws Exception {
+        host.process(900, 1003, "/user.slice/user-1003.slice/user@1003.service/app.slice/x.service", "sleep").installed();
+        var result = host.run("--check", token);
+
+        // reboot sees any login process outside the party; C7 sees one in a user manager's unit: both see this one
+        assertThat(result.rc()).isEqualTo(82);
+        assertThat(result.out()).contains("pid=900");
     }
 
     @ParameterizedTest

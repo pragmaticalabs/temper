@@ -30,8 +30,8 @@ SYSTEMD_RUN = "/usr/bin/systemd-run"
 TEMPER_LOGIN = "temper"
 USAGE = 64  # not in the design: usage refusals sit outside 80-87 and apart from Python's own exit 2 (a wrong shebang)
 
-SCOPE_ID = re.compile(r"^docker-([0-9a-f]{64})\.scope$")
-USER_SERVICE = re.compile(r"^/user\.slice/user-([0-9]+)\.slice/user@\1\.service(/.*)?$")
+SCOPE_ID = re.compile(r"docker-([0-9a-f]{64})\.scope")
+USER_SERVICE = re.compile(r"/user\.slice/user-([0-9]+)\.slice/user@\1\.service(/.*)?")  # every use is .fullmatch: `$` would match before a final newline
 # The grammar (one written place; the parse is total, so a byte or token outside it refuses 83):
 #   id       [A-Za-z0-9][A-Za-z0-9._-]*   every row id, hosts.map token and row-name argv token; unique after lower-casing
 #   decimal  0 | [1-9][0-9]*              every integer the gate reads (pids, uids, UID_MIN); never `+5`, `1_0`, `007`, a non-ASCII digit
@@ -334,6 +334,8 @@ def open_row(rows, seen, current, number, value):
         raise Refusal(83, "host-gates.rows line %d starts a row inside a row (a blank line ends one)" % number)
     if not ID.fullmatch(value):
         raise Refusal(83, "host-gates.rows line %d: %r is not a row id" % (number, value[:40]))
+    if value.lower() in DROPPED:  # a dropped row in a ledger-verified file is a stale file, in any case
+        raise Refusal(83, "host-gates.rows line %d: row %s is dropped" % (number, value))
     if value.lower() in seen:
         raise Refusal(83, "host-gates.rows repeats row id %s" % value)
     seen.add(value.lower())
@@ -435,7 +437,7 @@ class Host:
     def _user_slice_uids(self):
         found = set()
         for cg in self.cgroups:
-            m = re.match(r"^/user\.slice/user-([0-9]+)\.slice$", cg)
+            m = re.fullmatch(r"/user\.slice/user-([0-9]+)\.slice", cg)
             if m:
                 found.add(decimal(m.group(1), cg))
         return found
@@ -472,7 +474,7 @@ class Host:
         return recorded is not None and self.fragment_path(uid, unit) == recorded
 
     def standing_process(self, cgroup):
-        m = USER_SERVICE.match(cgroup)
+        m = USER_SERVICE.fullmatch(cgroup)
         if not m:
             return False
         uid, below = decimal(m.group(1), cgroup), (m.group(2) or "")
@@ -496,7 +498,7 @@ class Host:
     def running_containers(self, under=None, outside=None):
         """(id, cgroup) of every non-empty docker-<id>.scope, by the scope's name (the daemon's socket is never opened)."""
         for cg in sorted(self.cgroups):
-            m = SCOPE_ID.match(cg.rsplit("/", 1)[-1])
+            m = SCOPE_ID.fullmatch(cg.rsplit("/", 1)[-1])
             if not m or (under and not cg.startswith(under + "/")) or (outside and cg.startswith(outside + "/")):
                 continue
             if any(p for c, ps in self.cgroups.items() if c == cg or c.startswith(cg + "/") for p in ps):
@@ -530,7 +532,7 @@ def n_login_cap_oom(host):
 
 def n_c7(host):
     return [proc_line(p, u, c) for p, u, c in host.processes(under="/user.slice")
-            if USER_SERVICE.match(c) and not host.standing_process(c)]
+            if USER_SERVICE.fullmatch(c) and not host.standing_process(c)]
 
 
 def n_system_cap_oom(host):
@@ -538,8 +540,8 @@ def n_system_cap_oom(host):
     return login + not_standing_containers(host, under="/system.slice")
 
 
-# A row absent from this table has no check-form evaluator: 83 (never 0). To add a row's condition, add it here (G2+).
-CONDITIONS = {"reboot": n_reboot, "login-cap-oom": n_login_cap_oom, "C7": n_c7, "system-cap-oom": n_system_cap_oom}
+# Keys are lower case (an id is one id in any case: the argv token is folded before the lookup). A row absent from this table has no check-form evaluator: 83 (never 0). To add a row's condition, add it here (G2+).
+CONDITIONS = {"reboot": n_reboot, "login-cap-oom": n_login_cap_oom, "c7": n_c7, "system-cap-oom": n_system_cap_oom}
 
 
 def condition(host, row_id, kind):
@@ -675,10 +677,11 @@ class Act:
 
 def evaluate(env, row_id, act=None):
     """Steps 2, 3, 4, 5 (the last two only when `act` is given), 6. Raises Refusal; returns when the condition holds."""
-    if row_id in DROPPED:
+    folded = row_id.lower()  # an id is one id in any case (unique after lower-casing in the parse): fold before every test on it
+    if folded in DROPPED:
         raise Refusal(83, "row %s is dropped" % row_id)
     rows, standing_text, _hosts = read_sources(env)
-    row = rows.get(row_id)
+    row = {i.lower(): r for i, r in rows.items()}.get(folded)
     if row is None:
         raise Refusal(80, "no row %s" % row_id)
     if row["gate_acts"] == 0:
@@ -689,7 +692,7 @@ def evaluate(env, row_id, act=None):
     host = Host(env, containers, units)
     if act is not None:
         act.identity(host, row_id)
-    residue = condition(host, row_id, row["kind"])
+    residue = condition(host, folded, row["kind"])
     if residue:
         raise Refusal(82, "precondition of %s does not hold" % row_id, residue)
 

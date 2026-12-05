@@ -58,7 +58,7 @@ final class GateFixture {
 
             id: seed-host
             kind: capped
-            act: gate /usr/local/lib/temper-gate/seed-host apply | target: the host
+            act: gate /usr/local/lib/temper-v2/gate/seed-host apply | target: the host
 
             id: C1
             kind: confined
@@ -66,7 +66,7 @@ final class GateFixture {
 
             id: drift-read
             kind: read
-            act: gate /usr/local/lib/temper-gate/drift-read | target: the host
+            act: gate /usr/local/lib/temper-v2/gate/drift-read | target: the host
             """;
 
     final Path root;
