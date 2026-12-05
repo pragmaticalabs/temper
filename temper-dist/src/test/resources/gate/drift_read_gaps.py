@@ -1,5 +1,5 @@
 # Unit checks of drift-read's own functions (loaded as a module, the host planted by hand). argv: <drift-read> <check>. Prints OK, or exits 1 with why.
-import importlib.machinery, importlib.util, sys, types, json, io, os, contextlib
+import importlib.machinery, importlib.util, sys, types, json, io, os, contextlib, signal
 
 NS = types.SimpleNamespace
 loader = importlib.machinery.SourceFileLoader("drift_read", sys.argv[1])
@@ -140,6 +140,19 @@ def view_a_name_root_of_another_uid_is_never_the_privileged_root():
     v = m.View(None, {0: "root", 2001: "temper"})
     eq((v.canon("root"), v.canon("toor")), ("uid:5", "root"))
     eq(v.aliases(), [("toor", 0, "root")])
+
+
+def host_read_a_fifo_is_refused_before_it_is_opened():
+    import tempfile
+    d = tempfile.mkdtemp()
+    os.mkfifo(d + "/f")
+    m.ROOT = ""
+    signal.signal(signal.SIGALRM, lambda *a: (_ for _ in ()).throw(AssertionError("host_read blocked on a FIFO")))
+    signal.alarm(10)
+    for kind in ("file", "nofollow"):
+        got = m.host_read(d + "/f", kind)
+        eq((got.state, got.why), (m.UNREADABLE, "not a regular file"))
+    signal.alarm(0)
 
 
 def collect_an_unforeseen_exception_of_a_reader_is_that_classs_unread_and_the_others_are_read():

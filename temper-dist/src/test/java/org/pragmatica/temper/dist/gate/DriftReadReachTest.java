@@ -195,6 +195,17 @@ class DriftReadReachTest {
         aetherRedNaming(box.compare(), "polkit");
     }
 
+    /// F7: polkitd also reads rules.d under /run and /usr/local/share: a grant there is a door like one under /etc.
+    @ParameterizedTest
+    @ValueSource(strings = {"run/polkit-1/rules.d", "usr/local/share/polkit-1/rules.d"})
+    void aPolkitRuleUnderRunOrUsrLocal_thatGrantsANonRootPrincipal_isRed(String directory) throws Exception {
+        user("x", 3001, "x", "3001");
+        box.mutate(() -> box.put(directory + "/50-x.rules",
+                                 "polkit.addRule(function(action, subject) {\n    if (subject.user == \"x\") { return polkit.Result.YES; }\n});\n"));
+
+        aetherRedNaming(box.compare(), "polkit rule /" + directory + "/50-x.rules");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"if (subject.user == \"x\") { return polkit.Result.NO; }",
                             "if (subject.user == \"x\") { return polkit.Result.AUTH_ADMIN; }",

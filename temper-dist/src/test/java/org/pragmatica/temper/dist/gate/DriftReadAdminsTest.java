@@ -2,6 +2,7 @@ package org.pragmatica.temper.dist.gate;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.AfterEach;
@@ -314,7 +315,7 @@ class DriftReadAdminsTest {
 
     // ---- (c) the list is not root-only: red, and not believed ---------------------------------------------------
     @ParameterizedTest
-    @ValueSource(strings = {"666", "664", "646", "620", "602"})
+    @ValueSource(strings = {"777", "666", "664", "646", "620", "602"})
     void notRootOnly_aListThatGroupOrOtherCanWrite_isRed(String mode) throws Exception {
         admins("aether\n", mode);
 
@@ -323,7 +324,7 @@ class DriftReadAdminsTest {
 
     /// The list is trusted only if every directory of its path is root's and nobody else writes it: whoever writes /etc/temper replaces the list.
     @ParameterizedTest
-    @CsvSource({"etc/temper,775", "etc/temper,757", "etc/temper,770", "etc/temper,707", "etc,775", "etc,757"})
+    @CsvSource({"etc/temper,777", "etc/temper,775", "etc/temper,757", "etc/temper,770", "etc/temper,707", "etc,777", "etc,775", "etc,757"})
     void notRootOnly_aDirectoryOnThePathThatGroupOrOtherCanWrite_isRed(String directory, String mode) throws Exception {
         admins("aether\n", "644");
         box.chmod(mode, directory);
@@ -360,6 +361,42 @@ class DriftReadAdminsTest {
 
         assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("unread");
         assertThat(lines(out, "AETHER")).contains("unread: aether: cannot read /etc/temper/admins");
+    }
+
+    /// F2: /etc/temper 0777 (every class writes it) is red and its list is not believed, as the group- or other-writable modes are.
+    @Test
+    void notRootOnly_theNamesOfAListInAWorldWritableDirectory_areNotBelieved() throws Exception {
+        aetherAsTheOwnersLogin();
+        admins("aether\n", "644");
+        box.chmod("777", "etc/temper");
+        var out = box.compare();
+
+        aetherRed(out, "/etc/temper/admins is not root-only", "directory /etc/temper", "mode 777", "holds group docker (gid 998)");
+    }
+
+    /// F7: a FIFO at the list path is refused BEFORE it is opened (opening it for reading blocks until a writer comes): the read is
+    /// unread in seconds, not a hang.
+    @Test
+    void notRegular_aFifoAtTheListPath_isUnread_andTheReadDoesNotHang() throws Exception {
+        box.mutate(() -> {
+            Files.createDirectories(box.root.resolve("etc/temper"));
+            box.exec(List.of("/usr/bin/mkfifo", box.root.resolve(ADMINS).toString()));
+        });
+        var out = GateScripts.run(List.of(GateScripts.DRIFT_READ.toString()), box.env(), 30);
+
+        assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("unread");
+        assertThat(lines(out, "AETHER")).as(out.out()).contains("unread: aether: cannot read /etc/temper/admins: not a regular file");
+    }
+
+    /// F7: libvirt and incus-admin members act as root (a VM or container with the host's disk): the table lists them like docker.
+    @ParameterizedTest
+    @ValueSource(strings = {"libvirt", "incus-admin"})
+    void notListed_anAccountHoldingARootEquivalentGroupOfTheTable_isRed(String group) throws Exception {
+        user("bob", 3002, "bob " + group, "3002 997");
+        groupWithMembers(group, 997, "bob");
+        admins("aether\n");
+
+        aetherRed(box.compare(), "principal bob: holds group " + group, "(path: bob -> group " + group + ")");
     }
 
     @Test
