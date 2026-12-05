@@ -12,6 +12,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.pragmatica.terra.http.TerraHttpServer;
 import org.pragmatica.terra.launcher.TerraLaunchPlan;
@@ -148,6 +149,29 @@ abstract class GateTestBase {
         }
 
         return connection;
+    }
+
+    /// Blocks until the database shows a backend whose INSERT INTO accepts waits on a lock (pg_stat_activity), the observation that a post
+    /// is queued behind a held row; a deadline is a test failure, never a pass.
+    void awaitInsertWaitingOnALock() throws Exception {
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+
+        while (!"1".equals(query("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO accepts%'"))) {
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError("no INSERT INTO accepts waits on a lock after 30 s: the post did not queue behind the held row");
+            }
+            TimeUnit.MILLISECONDS.sleep(20);
+        }
+    }
+
+    /// The SQLSTATE the database refuses `statement` with, empty when it accepts it.
+    String refusalOf(String statement) throws SQLException {
+        try {
+            sql(statement);
+            return "";
+        } catch (SQLException refused) {
+            return refused.getSQLState() + " " + refused.getMessage();
+        }
     }
 
     void sql(String statement) throws SQLException {
