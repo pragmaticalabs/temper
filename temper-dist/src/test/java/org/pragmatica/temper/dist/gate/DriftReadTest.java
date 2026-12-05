@@ -1113,16 +1113,18 @@ class DriftReadTest {
     }
 
     @Test
-    void aether_anAbsentAccount_isGreen_withNoShadowEntryAndNoToolsToAskAbout() throws Exception {
+    void aether_anAbsentAccount_isGreen_andTheClosureStillAsksSudoOfTheOthers() throws Exception {
         box.mutate(() -> {
             box.put("etc/passwd", "root:x:0:0::/root:/bin/sh\ntemper:x:2001:2001::/home/temper:/bin/sh\ntpc:x:2999:2999::/home/tpc:/bin/sh\n");
             box.put("etc/shadow", "root:*:19000:0:99999:7:::\n");
         });
-        box.removeTool("sudo");
         var out = box.compare();
 
         assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("green");
-        assertThat(verdict(out, "D2")).isEqualTo("unread");
+        box.removeTool("sudo");
+        var without = box.compare();
+
+        assertThat(verdict(without, "AETHER")).as(without.out()).isEqualTo("unread");
     }
 
     @Test

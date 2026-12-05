@@ -814,6 +814,7 @@ class View:
     a group (NSS answers in the order of nsswitch, so the file's record wins)."""
 
     def __init__(self, account):
+        """`account`: the passwd fields of aether, None where no source knows it (the closure then runs without aether)."""
         self.users, self.groups = {}, {}
         for line in read_text("/etc/passwd").splitlines():
             f = line.split(":")
@@ -823,6 +824,10 @@ class View:
             f = line.split(":")
             if len(f) >= 3 and f[2].isdigit():
                 self.groups.setdefault(f[0], (int(f[2]), [m for m in (f[3].split(",") if len(f) > 3 else []) if m]))
+        self.uid = self.gid = None
+        self.aether = set()
+        if account is None:
+            return
         self.uid, self.gid = int(account[2]), int(account[3])
         self.users.setdefault(AETHER, (self.uid, self.gid))
         self.aether = {n for n, (u, _) in self.users.items() if u == self.uid} | {AETHER}
@@ -893,8 +898,8 @@ def table_gids(view, subject):
     return out
 
 
-def reach_groups(edges, view, subject, gids, admins):
-    """Edges of every group membership; what aether's own processes hold is read only when aether is not on the admins list."""
+def reach_groups(edges, view, subject, gids, exempt):
+    """Edges of every group membership; what aether's own processes hold is read only where aether is no admin and exists (`exempt`)."""
     held_by = collections.defaultdict(set)  # principal -> gids
     for gid, name in gids.items():
         for member in view.members(name):
@@ -902,7 +907,7 @@ def reach_groups(edges, view, subject, gids, admins):
     for name, (_, gid) in view.users.items():
         if gid in gids:
             held_by[view.canon(name)].add(gid)
-    if AETHER not in admins:
+    if AETHER not in exempt:
         r = run([tool("id"), "-G", AETHER])
         if r.returncode != 0 or not r.stdout.split() or not all(x.isdigit() for x in r.stdout.split()):
             raise Unread("id -G %s failed" % AETHER)
@@ -944,11 +949,11 @@ def sudo_rules(name):
     return rules
 
 
-def reach_sudo(o, edges, view, subject, gids, admins):
-    """Edges of every sudo rule of every principal outside the admins list: to a user (runas), to a group (runas group), to anyone
+def reach_sudo(o, edges, view, subject, gids, exempt):
+    """Edges of every sudo rule of every principal outside `exempt` (the admins): to a user (runas), to a group (runas group), to anyone
     (ALL, a negation list, a `%group` or `+netgroup` set: whoever is outside the named exclusions is not bounded)."""
     for who in sorted(view.users):
-        if who == "root" or view.canon(who) in admins:
+        if who == "root" or view.canon(who) in exempt:
             continue
         try:
             rules = sudo_rules(who)
@@ -1129,7 +1134,7 @@ def reach_polkit(edges, view):
 
 def reach_units(edges, view):
     """Units: every exec / environment path of any unit with a component aether may write or owns (the whole-chain check of D9): aether
-    then runs as the unit's user (root where none). Read only for an aether outside the admins list."""
+    then runs as the unit's user (root where none). Read only for an aether that exists and is no admin."""
     uid = view.uid
     blocks = units()
     paths = set()
@@ -1231,8 +1236,8 @@ def read_aether(ctx):
     """C-BB-AETHER-HUMAN and B4 R: v2 admits only if the closure of the principals that reach root, temper or a root-equivalent group
     is {root, temper, the scratch uid} plus the accounts of the root-only list ADMINS. aether (the owner's login on bigboy, where the
     list names it) is read no further; on a host whose list does not name it, it is an account like any other. ONE check, no baseline.
-    The list is read first and on every host; an absent account (no source knows it by name or uid; a rebuilt cloud host) leaves
-    nothing else to read; an unreadable source is unread."""
+    The list is read first and on every host, and the closure runs with or without an aether account (a rebuilt cloud host has none:
+    no source knows it by name or uid); an unreadable source is unread."""
     o = Obs()
     if ctx["take"]:  # the baseline is the scratch uid's; this check has none
         return o
@@ -1242,9 +1247,7 @@ def read_aether(ctx):
     except Unread as e:
         o.unread.append("aether: %s" % e)
         return o
-    if account is None:
-        return o
-    if len(account) != 7 or not (account[2].isdigit() and account[3].isdigit()):
+    if account is not None and (len(account) != 7 or not (account[2].isdigit() and account[3].isdigit())):
         o.unread.append("aether: passwd line of aether is malformed")
         return o
     subject = ctx["subject"]
@@ -1257,9 +1260,10 @@ def read_aether(ctx):
         return o
     admins = frozenset(view.canon(n) for n in listed)
     allowed = {"root", subject.user, ctx["taken_as"]} | admins
-    steps = [lambda: reach_groups(edges, view, subject, gids, admins), lambda: reach_sudo(o, edges, view, subject, gids, admins),
+    exempt = admins if account is not None else admins | {AETHER}  # aether is read (as a subject of its own) only where it exists and is no admin
+    steps = [lambda: reach_groups(edges, view, subject, gids, exempt), lambda: reach_sudo(o, edges, view, subject, gids, exempt),
              lambda: reach_polkit(edges, view)]
-    if AETHER not in admins:
+    if AETHER not in exempt:
         steps.append(lambda: reach_units(edges, view))
     for step in steps:
         try:

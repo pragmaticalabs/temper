@@ -736,14 +736,23 @@ def reach_sudo_asks_nothing_of_an_admin():
     eq(asked, ["bob"])
 
 
-def read_aether_reads_the_list_even_where_no_account_of_aether_exists():
+def read_aether_reads_the_list_and_builds_the_view_even_where_no_account_of_aether_exists():
     def listed(o):
         o.rules.append("aether: the list is not root-only")
         return frozenset()
+    seen = []
     m.read_admins = listed
     m.find_account = lambda: None
+    m.View = lambda account: seen.append(account) or (_ for _ in ()).throw(m.Unread("boom"))
     o = m.read_aether({"take": False, "subject": NS(user="u"), "taken_as": "t"})
-    eq((o.unread, o.rules), ([], ["aether: the list is not root-only"]))
+    eq((o.unread, o.rules, seen), (["aether: boom"], ["aether: the list is not root-only"], [None]))
+
+
+def view_without_an_account_of_aether_knows_no_aether_and_no_uid():
+    m.read_text = lambda p: "root:x:0:0::/root:/bin/sh\nbob:x:5:6::/h:/bin/sh\n" if p == "/etc/passwd" else ""
+    m.getent = lambda db, key: (_ for _ in ()).throw(AssertionError("getent asked for the uid of an absent aether"))
+    v = m.View(None)
+    eq((v.uid, v.gid, v.aether, v.canon("aether"), sorted(v.users)), (None, None, set(), "aether", ["bob", "root"]))
 
 
 def read_aether_an_unreadable_list_is_unread_and_the_take_reads_no_list():
