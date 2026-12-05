@@ -49,7 +49,7 @@ ROW_LINE = re.compile(r"([a-z]+): (\S.*)")
 # slice name is ID and its margin DECIMAL. The ledger's grammar is ledger_form's, defined once.
 HOLE = re.compile(r"^\{([a-z0-9]+)(?::([^{}]+))?\}$")
 HOLE_ALPHABET = {"cid": "[0-9a-f]{64}", "sha256": "[0-9a-f]{64}", "ts": "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"}
-HOLE_DECIMAL = {"bytes": (1, 13)}  # kind -> (least value, most digits)
+HOLE_DECIMAL = {"pid": (1, 10), "bytes": (1, 13)}  # kind -> (least value, most digits)
 BOUND = re.compile(r"^bytes <= memory\.max\((%s)\) \+ (%s)(?:,| |$)" % (ID.pattern, DECIMAL.pattern))
 FRAGMENT_TARGET = re.compile(r"^(?:the unit's )?`FragmentPath` = `(/[^`]+)`$")
 NO_IDENTITY = re.compile(r"^(?:the host|none|a new container|the fixed root script|the root-owned terms file|the drop-ins|"
