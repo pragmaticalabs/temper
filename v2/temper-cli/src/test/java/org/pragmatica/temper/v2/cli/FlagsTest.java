@@ -15,7 +15,9 @@ class FlagsTest {
         var parsed = Flags.parse(List.of("--host", "a", "--host", "b"), Set.of("--host"), Set.of());
 
         assertThat(parsed.isFailure()).isTrue();
-        assertThat(parsed.fold(cause -> cause.message(), _ -> "")).contains("--host").contains("more than once");
+        String message = parsed.fold(cause -> cause.message(), _ -> "");
+
+        assertThat(message).contains("--host").contains("more than once");
     }
 
     @Test
