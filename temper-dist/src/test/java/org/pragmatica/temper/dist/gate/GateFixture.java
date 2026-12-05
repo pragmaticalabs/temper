@@ -39,16 +39,16 @@ final class GateFixture {
 
             id: login-cap-oom
             kind: reaching
-            act: gate /usr/bin/systemctl set-property user.slice MemoryMax={bytes} | target: the host
+            act: gate /usr/bin/systemctl set-property user.slice MemoryMax {bytes} | target: the host
 
             id: C7
             kind: reaching
-            act: gate /usr/bin/systemctl --user -M {cid}@ stop x | target: the host
+            act: gate /usr/bin/systemctl --user -M {cid} stop x | target: the host
             act: gate /usr/bin/systemctl stop systemd-oomd | target: the host
 
             id: system-cap-oom
             kind: reaching
-            act: gate /usr/bin/systemctl set-property system.slice MemoryMax={bytes} | target: the host
+            act: gate /usr/bin/systemctl set-property system.slice MemoryMax {bytes} | target: the host
 
             id: seed-host
             kind: capped

@@ -83,9 +83,12 @@ class GateHolesTest {
     void theHoleKindsAreOneTable() throws Exception {
         var lines = Files.readAllLines(GateFixture.GATE).stream().filter(l -> !l.stripLeading().startsWith("#")).toList();
         var tables = lines.stream().filter(l -> l.matches("^[A-Z_]*HOLE[A-Z_]* = \\{.*")).toList();
+        var text = String.join("\n", lines);
+        var table = text.substring(text.indexOf("HOLES = {"), text.indexOf("\n\n", text.indexOf("HOLES = {")));
 
         assertThat(tables).as("one table of hole kinds").hasSize(1);
-        assertThat(tables.getFirst()).startsWith("HOLES = {").contains("\"cid\"", "\"sha256\"", "\"ts\"", "\"bytes\"", "\"unit\"");
+        assertThat(tables.getFirst()).startsWith("HOLES = {");
+        assertThat(table).contains("\"cid\"", "\"sha256\"", "\"ts\"", "\"bytes\"", "\"unit\"");
         assertThat(List.copyOf(lines)).noneMatch(l -> l.contains("HOLE_ALPHABET") || l.contains("HOLE_DECIMAL"));
     }
 }

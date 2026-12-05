@@ -33,7 +33,6 @@ class GateSurfaceTest {
 
         assertThat(imports).containsExactlyInAnyOrder("import errno",
                                                       "import hashlib",
-                                                      "import ledger_form",
                                                       "import os",
                                                       "import re",
                                                       "import resource",
@@ -112,10 +111,15 @@ class GateSurfaceTest {
                          .map(String::strip)
                          .collect(Collectors.toList());
 
-        assertThat(opens).containsExactly("fd = os.open(where, flags)", "with os.fdopen(fd, \"rb\", closefd=False) as handle:");
+        assertThat(opens).containsExactly("fd = os.open(where, flags)",
+                                          "with os.fdopen(fd, \"rb\", closefd=False) as handle:",
+                                          "dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)",
+                                          "fd = os.open(os.path.basename(where), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)",
+                                          "with os.fdopen(fd, \"rb\", closefd=False) as handle:");
         assertThat(reads).containsExactly("state, data = host_read(INPUT, env.path(INPUT_DIR + \"/\" + name), env.owner)",
+                                          "state, source = host_read(CODE, path, env.lib_owner)",
                                           "state, data = host_read(FILE, env.path(\"/etc/passwd\"))",
-                                          "state, data = host_read(FILE, env.path(\"%s/%s/memory.max\" % (CGROUP_ROOT, m.group(1))))",
+                                          "state, data = host_read(FILE, memory_max_path(env, m.group(1)))",
                                           "state, out = host_read(COMMAND, (\"systemctl show %s\" % unit, command))",
                                           "state, data = host_read(FILE, env.path(\"/proc/1/limits\"))");
         assertThat(lines).as("--parse is given its input as bytes, never a path").contains("def parse_form(stdin):");

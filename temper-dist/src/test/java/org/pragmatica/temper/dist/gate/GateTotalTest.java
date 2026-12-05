@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// The total parse (B1 fix round 1, item R): the rows file is parsed by ONE reader whose grammar covers every
 /// byte, or the file is refused (83); every id (a row, an argv token) matches one id grammar and is unique after
-/// case folding; every integer the gate reads is a canonical decimal; `--parse <path>` emits what that reader parsed, so the
+/// case folding; every integer the gate reads is a canonical decimal; `--parse rows` (the bytes on stdin) emits what that reader parsed, so the
 /// lint shares it.
 ///
 /// Failure inputs, each 83: a repeated `id:` ([#aRepeatedRowId_is83]); a malformed row line ([#aMalformedRowLine_is83]);

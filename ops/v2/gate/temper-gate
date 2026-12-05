@@ -21,11 +21,10 @@ import stat
 import subprocess
 import sys
 
-# -I drops the script's directory from sys.path: lib/ beside this file is added by hand (a guess about the installed layout, the
-# Architect's shared-module choice), and no bytecode is written, so the gate still writes nothing.
-sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
-import ledger_form
+# The one lib file (the ledger grammar, ledger_form.py) is not imported: the import system would read a bytecode cache and trust the
+# layout. load_ledger_form below reads the source through the checked reader (root-owned, not group- or other-writable, no symlink) and
+# runs exactly those bytes, so root runs no code from a cache or from a file another user can write. lib/ sits beside this file (a guess
+# about the installed layout, the Architect's shared-module choice); what is above lib/ (root-owned directories) is the install's.
 
 INPUT_DIR = "/etc/temper"
 ROWS, TERMS, LEDGER = "host-gates.rows", "terms", "ledger"
@@ -38,9 +37,10 @@ USAGE = 64  # not in the design: usage refusals sit outside 80-87 and apart from
 
 # The grammar (one written place; the parse is total, so a byte or token outside it refuses 83):
 #   id       [A-Za-z0-9][A-Za-z0-9._-]*   every row id and row-name argv token; unique after lower-casing
-#   decimal  0 | [1-9][0-9]*              every integer the gate reads (pids, uids, UID_MIN); never `+5`, `1_0`, `007`, a non-ASCII digit
+#   decimal  0 | [1-9][0-9]*              every integer the gate reads (uids, a bound's margin, memory.max, limits); never `+5`, `1_0`, `007`, a non-ASCII digit
 #   rows     lines of `# note`, blank (ends a block), or `<key>: <value>` (one space, a value starting with a non-space);
-#            a block starts with `id:`, holds `kind:` (one of KINDS) once, other keys once (`act:` any number, `gate ` or `confined `)
+#            a block starts with `id:`, holds `kind:` (one of KINDS) once, other keys once (`act:` any number, `gate ` or `confined `);
+#            every `gate ` act is `<template> | target: <predicate>` with holes of the HOLES kinds only, in every form (check, parse, act)
 #   --parse  exactly one token, `rows`, matched exactly; the bytes are on stdin, at most PARSE_CAP of them
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 DECIMAL = re.compile(r"0|[1-9][0-9]*")
@@ -48,8 +48,15 @@ ROW_LINE = re.compile(r"([a-z]+): (\S.*)")
 # The act form's own grammar, built on the pieces above: a numeric hole is DECIMAL within a least value and a digit count, a bound's
 # slice name is ID and its margin DECIMAL. The ledger's grammar is ledger_form's, defined once.
 HOLE = re.compile(r"^\{([a-z0-9]+)(?::([^{}]+))?\}$")
-HOLE_ALPHABET = {"cid": "[0-9a-f]{64}", "sha256": "[0-9a-f]{64}", "ts": "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"}
-HOLE_DECIMAL = {"bytes": (1, 13)}  # kind -> (least value, most digits)
+# THE table of hole kinds (kind -> how a token fits it), read by parse_template (the shape of every gate act, run by the one parse, so
+# check, parse and act all refuse a kind that is not here) and by hole_fits (a token against its kind):
+#   ("pattern", regex)  the token is the whole regex;  ("decimal", (least value, most digits))  a DECIMAL;  ("choice", None)  `{unit:a|b}`
+HOLES = {"cid": ("pattern", "[0-9a-f]{64}"),
+         "sha256": ("pattern", "[0-9a-f]{64}"),
+         "ts": ("pattern", "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"),
+         "bytes": ("decimal", (1, 13)),
+         "unit": ("choice", None)}
+
 BOUND = re.compile(r"^bytes <= memory\.max\((%s)\) \+ (%s)(?:,| |$)" % (ID.pattern, DECIMAL.pattern))
 FRAGMENT_TARGET = re.compile(r"^(?:the unit's )?`FragmentPath` = `(/[^`]+)`$")
 NO_IDENTITY = re.compile(r"^(?:the host|none|a new container|the fixed root script|the root-owned terms file|the drop-ins|"
@@ -85,8 +92,10 @@ class Refusal(Exception):
 class Env:
     """Everything the gate reads from outside itself, in one place so a test can replace all of it."""
 
-    def __init__(self, root="/", systemctl="/usr/bin/systemctl", owner=(0, 0), self_pid=None):
+    def __init__(self, root="/", systemctl="/usr/bin/systemctl", owner=(0, 0), self_pid=None, lib=None):
         self.root, self.systemctl, self.owner = root, systemctl, owner
+        self.lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib") if lib is None else lib  # beside this file
+        self.lib_owner = owner  # the uid the lib directory and its source must have: root (a plain attribute, so a test can model another)
         self.self_pid = os.getpid() if self_pid is None else self_pid
         self.uid, self.environ = os.getuid(), os.environ  # step 1 reads these two and nothing else the caller controls
         self.systemd_run = SYSTEMD_RUN
@@ -105,7 +114,7 @@ class Env:
 # OSError handler anywhere else (GateReaderTest). Outcomes: READ (the payload), ABSENT (the thing is not there), and
 # unreadable, which is never returned: it refuses 83 here, so no caller can forget it.
 READ, ABSENT = "read", "absent"
-FILE, INPUT, COMMAND = "file", "input", "command"
+FILE, INPUT, COMMAND, CODE = "file", "input", "command", "code"
 _GONE = (errno.ENOENT, errno.ESRCH)  # ESRCH: a /proc entry whose process exited
 
 
@@ -113,9 +122,12 @@ def host_read(kind, target, owner=None):
     """(READ, payload) or (ABSENT, None); unreadable raises Refusal 83.
     FILE: the bytes. INPUT: the bytes of an installed input, opened O_NOFOLLOW | O_NONBLOCK and checked on the open fd
     (regular file: 86; owner == `owner`: 86; not group- or other-writable: 86; a symlink: 86). COMMAND: stdout of
-    `target` = (label, argv), read-only; a non-zero exit or a timeout is unreadable."""
+    `target` = (label, argv), read-only; a non-zero exit or a timeout is unreadable. CODE: the bytes of source the gate will run,
+    held to INPUT's checks on its directory too, every refusal 83 naming the path (see _read_code)."""
     if kind == COMMAND:
         return _read_command(target)
+    if kind == CODE:
+        return _read_code(target, owner)
     return _read_file(target, owner if kind == INPUT else None)
 
 
@@ -145,6 +157,37 @@ def _read_file(where, owner):
         raise _unreadable(where if owner is None else name, e)
     finally:
         os.close(fd)
+
+
+def _read_code(where, owner):
+    """The bytes of source the gate will run (C-V227-R1): the directory, then the file inside it by that directory's descriptor, both opened
+    O_NOFOLLOW and checked on the open descriptor: a directory, resp. a regular file, owned by `owner` (the uid), not group- or other-writable.
+    Absent, unreadable or any check failing refuses 83 naming the path: code is never `absent`, and nothing is run before this returns."""
+    try:
+        directory = os.path.dirname(where)
+        dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            _check_code(os.fstat(dir_fd), owner, directory, stat.S_ISDIR, "a directory")
+            fd = os.open(os.path.basename(where), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
+            try:
+                _check_code(os.fstat(fd), owner, where, stat.S_ISREG, "a regular file")
+                with os.fdopen(fd, "rb", closefd=False) as handle:
+                    return READ, handle.read()
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dir_fd)
+    except OSError as e:
+        raise Refusal(83, "%s unreadable: %s" % (where, e.strerror or e))
+
+
+def _check_code(info, owner, path, is_kind, kind_name):
+    if not is_kind(info.st_mode):
+        raise Refusal(83, "%s is not %s" % (path, kind_name))
+    if info.st_uid != owner[0]:
+        raise Refusal(83, "%s is not owned by root" % path)
+    if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise Refusal(83, "%s is group- or other-writable" % path)
 
 
 def _check_input(info, owner, name):
@@ -186,6 +229,35 @@ def exec_replace(path, argv, environment, limits):
         os.execve(path, argv, environment)
     except OSError as e:
         raise Refusal(83, "exec of %s failed: %s" % (path, e.strerror or e))
+
+def outcome(call, doing):
+    """(call(), None), or (None, Refusal): a Refusal as raised, any other failure (a bug, an OSError no reader caught, a decode error,
+    an interrupt) as Refusal 83 naming it, so no failure reaches the interpreter's traceback and its rc 1. This is the file's one
+    catch-all and it lives in the reader region because the text gate (GateReaderTest) allows a catch-all nowhere else."""
+    try:
+        return call(), None
+    except Refusal as r:
+        return None, r
+    except (Exception, KeyboardInterrupt) as e:
+        return None, Refusal(83, "uncaught %s while %s: %s" % (type(e).__name__, doing, repr(str(e))[:80]))
+
+
+def put(name, text):
+    """Writes `text` to the standard stream `name` and flushes it. None when it is delivered; else the Refusal naming the stream (closed,
+    or a write that failed), after the failed stream is closed so the interpreter's exit flush cannot replace the gate's code with 120."""
+    stream = getattr(sys, name)
+    failure = outcome(lambda: write_flushed(stream, name, text), "writing " + name)[1]
+    if failure is not None:
+        outcome(lambda: getattr(sys, name).close(), "closing " + name)
+    return failure
+
+
+def write_flushed(stream, name, text):
+    if text:
+        if stream is None:
+            raise Refusal(83, "%s is closed" % name)
+        stream.write(text)
+        stream.flush()
 # READER-END
 
 
@@ -200,14 +272,25 @@ def read_checked(env, name):
 def read_sources(env):
     """The rows, each equal to the ledger's last line (read by `ledger_form.ledger_last_line`), and the terms, hashed and never parsed
     (B2). Returns the rows parsed: through strict_text, the one strict reader."""
-    rows, terms = (read_checked(env, n) for n in (ROWS, TERMS))
-    recorded_md5s = ledger_form.ledger_last_line(read_checked(env, LEDGER))
+    rows, terms, ledger = (read_checked(env, n) for n in (ROWS, TERMS, LEDGER))
+    recorded_md5s = load_ledger_form(env)(ledger)
     if recorded_md5s is None:
         raise Refusal(83, "ledger has no well-formed last line")
     for name, data, recorded in zip((ROWS, TERMS), (rows, terms), recorded_md5s):
         if hashlib.md5(data).hexdigest() != recorded:
             raise Refusal(83, "%s differs from the ledger's last line" % name)
     return parse_input(ROWS, rows)
+
+
+def load_ledger_form(env):
+    """THE load site of lib code (C-V227-R1): `ledger_last_line`, from the lib source the checked reader returned, run from those bytes.
+    No import system, so no bytecode cache is read or written; nothing of the lib runs before the reader has checked its directory and
+    file. A source that does not compile, or lacks the function, is not a Refusal here: the one catch-all makes it 83."""
+    path = os.path.join(env.lib, "ledger_form.py")
+    state, source = host_read(CODE, path, env.lib_owner)
+    namespace = {"__name__": "ledger_form"}
+    exec(compile(source, path, "exec", dont_inherit=True), namespace)
+    return namespace["ledger_last_line"]
 
 
 def id_token(token):
@@ -244,7 +327,7 @@ def strict_text(name, data):
 
 def parse_rows(text):
     """id -> {"kind", "gate_acts": n, "acts": [text after `gate `], "bound"}, in file order. The grammar is at the top: a line that is
-    not a note, a blank or a `<key>: <value>` of a known key refuses 83; `id:` opens a block (and must follow a blank line or the
+    not a note, a blank or a `<key>: <value>` of a known key, or a gate act that is not a well-formed template, refuses 83; `id:` opens a block (and must follow a blank line or the
     top), a blank ends it."""
     rows, seen, current = {}, set(), None
     for number, line in enumerate(text.split("\n")[:-1], 1):
@@ -280,6 +363,8 @@ def parse_rows(text):
     for row_id, row in rows.items():
         if row["kind"] is None:
             raise Refusal(83, "host-gates.rows row %s has no kind" % row_id)
+        for act in row["acts"]:
+            parse_template(row_id, act)  # the act's shape and holes, here, so check, parse and act refuse the same file
     if not rows:
         raise Refusal(83, "host-gates.rows holds no row")
     return rows
@@ -340,12 +425,25 @@ def check_caller(env):
         raise Refusal(84, "SUDO_UID %r is not uid %s" % (sudo[:20], TEMPER_LOGIN))
 
 
+def memory_max_path(env, slice_name):
+    """The path of a slice's memory.max, the one path built from a rows field, confined (C-V227-R1): the path joined from the field stays
+    directly under CGROUP_ROOT (no `..`, no `/`, not empty) and the field is an id (the one grammar), else 83. A check that survives
+    `python -O`, which the bound's own regex backs but does not replace."""
+    root = os.path.normpath(env.path(CGROUP_ROOT))
+    path = os.path.normpath(os.path.join(root, slice_name, "memory.max"))
+    if os.path.dirname(os.path.dirname(path)) != root:
+        raise Refusal(83, "slice %r escapes %s" % (slice_name[:40], CGROUP_ROOT))
+    if not ID.fullmatch(slice_name):
+        raise Refusal(83, "slice %r is not an id" % slice_name[:40])
+    return path
+
+
 def bytes_bound(env, row_id, row):
     """The row's `bound:` for a {bytes} hole: memory.max of the named slice, read now, plus the row's margin."""
     m = BOUND.match(row["bound"] or "")
     if m is None:
         raise Refusal(83, "row %s holds {bytes} with no readable bound" % row_id)
-    state, data = host_read(FILE, env.path("%s/%s/memory.max" % (CGROUP_ROOT, m.group(1))))
+    state, data = host_read(FILE, memory_max_path(env, m.group(1)))
     if state == ABSENT:
         raise Refusal(83, "%s memory.max absent" % m.group(1))
     text = data.decode("ascii", "replace").strip()
@@ -368,7 +466,7 @@ def parse_template(row_id, text):
             parsed.append((token, None))
             continue
         m = HOLE.match(token)
-        if m is None or (m.group(1) == "unit") != (m.group(2) is not None) or (m.group(1) != "unit" and m.group(1) not in HOLE_ALPHABET and m.group(1) not in HOLE_DECIMAL):
+        if m is None or m.group(1) not in HOLES or (HOLES[m.group(1)][0] == "choice") != (m.group(2) is not None):
             raise Refusal(83, "row %s has a malformed hole %s" % (row_id, token))
         parsed.append((None, (m.group(1), m.group(2))))
     return parsed, target
@@ -376,14 +474,15 @@ def parse_template(row_id, text):
 
 def hole_fits(hole, token):
     kind, choices = hole
+    how, spec = HOLES[kind]
     if token.startswith("-"):
         return False
-    if kind == "unit":
+    if how == "choice":
         return token in choices.split("|")
-    if kind in HOLE_DECIMAL:
-        least, digits = HOLE_DECIMAL[kind]
+    if how == "decimal":
+        least, digits = spec
         return DECIMAL.fullmatch(token) is not None and len(token) <= digits and int(token) >= least
-    return re.fullmatch(HOLE_ALPHABET[kind], token) is not None
+    return re.fullmatch(spec, token) is not None
 
 
 def system_fragment_path(env, unit):
@@ -515,30 +614,45 @@ def act_form(env, row_id, argv):
                [env.systemd_run, "--scope", "--quiet", "--collect", "--slice=system.slice",
                 "--unit=temper-gate-%s-%d" % (row_id, env.self_pid), "--"] + act.vector,
                dict(EXEC_ENV), limits)
-    return 0
+    return ""
+
+
+def input_stream(stdin):
+    """The stream `--parse` reads: the caller's bytes (a test passes its own), else the process's stdin; a closed stdin refuses 83."""
+    if stdin is not None:
+        return stdin
+    if sys.stdin is None:
+        raise Refusal(83, "stdin is closed")
+    return sys.stdin.buffer
+
+
+def run(env, args, stdin):
+    """The three forms: the text to print on success (the act form returns only through a failed exec, so its text is empty), or a Refusal."""
+    env = Env() if env is None else env
+    if len(args) == 2 and args[0] == "--check":
+        return check_form(env, id_token(args[1]))
+    if args[:1] == ["--parse"]:  # exactly one token, checked before stdin is touched; any other, missing or extra token: 83
+        if len(args) != 2 or args[1] not in PARSE_TOKENS:
+            raise Refusal(83, "--parse takes one of: %s (the bytes on stdin); got %r" % (", ".join(PARSE_TOKENS), " ".join(args[1:])[:40]))
+        return parse_form(input_stream(stdin))
+    if len(args) >= 2 and args[1] == "--":
+        id_token(args[0])
+        return act_form(env, args[0], args[2:])
+    raise Refusal(USAGE, "usage: temper-gate --check <row> | --parse rows | <row> -- <argv...>")
 
 
 def main(argv, env=None, stdin=None):
-    env = Env() if env is None else env
-    try:
-        args = argv[1:]
-        if len(args) == 2 and args[0] == "--check":
-            sys.stdout.write(check_form(env, id_token(args[1])))
-            return 0
-        if args[:1] == ["--parse"]:  # exactly one token, checked before stdin is touched; any other, missing or extra token: 83
-            if len(args) != 2 or args[1] not in PARSE_TOKENS:
-                raise Refusal(83, "--parse takes one of: %s (the bytes on stdin); got %r" % (", ".join(PARSE_TOKENS), " ".join(args[1:])[:40]))
-            sys.stdout.write(parse_form(sys.stdin.buffer if stdin is None else stdin))
-            return 0
-        if len(args) >= 2 and args[1] == "--":
-            id_token(args[0])
-            return act_form(env, args[0], args[2:])
-        raise Refusal(USAGE, "usage: temper-gate --check <row> | --parse rows | <row> -- <argv...>")
-    except Refusal as r:
-        for line in r.residue:
-            sys.stdout.write("residue: %s\n" % line)
-        sys.stderr.write("temper-gate: refuse %d %s\n" % (r.code, r.reason))
-        return r.code
+    """Exit 0 only when the form's text was delivered to stdout; a refusal exits with its code, and every other failure exits 83 with one
+    stderr line naming it, never a traceback and never 1. FER, named: the residue and reason lines are best effort (the exit code is
+    the refusal, so a closed or full stream drops the line and the code stands; GateExitTest pins it)."""
+    text, refusal = outcome(lambda: run(env, argv[1:], stdin), "running")
+    if refusal is None:
+        refusal = put("stdout", text)
+    if refusal is None:
+        return 0
+    put("stdout", "".join("residue: %s\n" % line for line in refusal.residue))
+    put("stderr", "temper-gate: refuse %d %s\n" % (refusal.code, refusal.reason))
+    return refusal.code
 
 
 if __name__ == "__main__":
