@@ -1,6 +1,10 @@
 package org.pragmatica.temper.v2.temperd.agents;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
@@ -32,6 +36,35 @@ class RecordRoundTripHttpTest extends AgentsTestBase {
         assertThat(body.logTail()).isEqualTo("last log line");
         assertThat(body.reports()).isEqualTo("<testsuite/>");
         assertThat(record.getBytes(StandardCharsets.UTF_8)).isEqualTo(body.record().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /// The lead's ruling (C-RP-OWNERS): the record travels as opaque bytes, so an agent whose encoder is not the controller's (the keys
+    /// in another order, extra spaces) is stored and served as it wrote the file, and the hash is over those bytes.
+    @Test
+    void bytesThatAreNotTheMappersOutput_areStoredAndServedVerbatim() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        var opaque = differentEncoding(recordJson("held", HOST_A, 1, "agent-1"));
+        post(HOST_A, sealedPoll(1, "held", hashOf(opaque)));
+
+        var stored = uploadRecord(keyOf(HOST_A), "held", opaque);
+        var body = Wire.MAPPER.readString(get(SUBMIT_KEY, "/api/v1/records/held").body(), Served.class).unwrap();
+
+        assertThat(opaque).as("not what the controller's mapper writes").isNotEqualTo(recordJson("held", HOST_A, 1, "agent-1"));
+        assertThat(stored.statusCode()).isEqualTo(201);
+        assertThat(stored.body()).as("the hash is over the bytes as sent").isEqualTo(hashOf(opaque));
+        assertThat(body.record()).as("served identical to the sealed file").isEqualTo(opaque);
+        assertThat(body.sha256()).isEqualTo(hashOf(opaque));
+    }
+
+    /// The same record with its top-level keys in the reverse order and spaces around them.
+    private static String differentEncoding(String json) {
+        var members = new ArrayList<Map.Entry<?, ?>>(((Map<?, ?>) Wire.MAPPER.readString(json, Map.class).unwrap()).entrySet());
+        var reversed = new LinkedHashMap<Object, Object>();
+
+        Collections.reverse(members);
+        members.forEach(member -> reversed.put(member.getKey(), member.getValue()));
+        return "{ \n  " + Wire.MAPPER.writeAsString(reversed).unwrap().substring(1) + "\n";
     }
 
     @Test

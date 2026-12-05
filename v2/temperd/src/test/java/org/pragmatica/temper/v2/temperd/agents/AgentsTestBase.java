@@ -13,6 +13,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -255,14 +256,18 @@ abstract class AgentsTestBase {
         return "{\"host\":\"" + host + "\",\"epoch\":" + epoch + "}";
     }
 
-    /// The upload body of C-S3-ARCHIVE for `record`, with no archive.
+    /// The upload body for `record`, with no archive: the record's bytes opaque, as base64 (RP-B).
     static String envelope(String record) {
-        return "{\"record\":" + record + "}";
+        return "{\"record_b64\":\"" + base64(record) + "\"}";
+    }
+
+    static String base64(String record) {
+        return Base64.getEncoder().encodeToString(record.getBytes(StandardCharsets.UTF_8));
     }
 
     /// The upload body of C-S3-ARCHIVE for `record` and an archive of the two texts (no quote or backslash in either).
     static String envelope(String record, String logTail, String reports) {
-        return "{\"record\":" + record + ",\"archive\":{\"log_tail\":\"" + logTail + "\",\"reports\":\"" + reports + "\"}}";
+        return "{\"record_b64\":\"" + base64(record) + "\",\"archive\":{\"log_tail\":\"" + logTail + "\",\"reports\":\"" + reports + "\"}}";
     }
 
     /// `PUT /agent/v1/records/{id}` with `key` (IB4: the record upload is a PUT), the record alone as the body's `record`.

@@ -13,6 +13,7 @@ import java.sql.DriverManager;
 import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
@@ -270,8 +271,8 @@ abstract class AdminTestBase {
 
     /// `PUT /agent/v1/records/{id}` from `host`'s key (IB4: the record upload is a PUT).
     HttpResponse<String> upload(String host, String id, String record) throws Exception {
-        return send(authorized(keyOf(host), "/agent/v1/records/" + id).PUT(HttpRequest.BodyPublishers.ofString("{\"record\":" + record
-                                                                                                              + "}")));
+        return send(authorized(keyOf(host), "/agent/v1/records/" + id).PUT(HttpRequest.BodyPublishers.ofString("{\"record_b64\":\"" + Base64.getEncoder().encodeToString(record.getBytes(StandardCharsets.UTF_8))
+                                                                                                              + "\"}")));
     }
 
     /// An admin call from another thread, answered whenever the transaction gets its locks.
