@@ -22,6 +22,11 @@ class WiringTest {
     }
 
     @Test
+    void environment_neither_isUsage_theUrlFirst() {
+        assertThat(codeOf(Map.of())).isEqualTo(30);
+    }
+
+    @Test
     void environment_urlAndKey_buildsTheEnvironment() {
         assertThat(Wiring.environment(Map.of("TEMPER_URL", "http://localhost:1", "TEMPER_KEY", "k")::get).isSuccess()).isTrue();
     }

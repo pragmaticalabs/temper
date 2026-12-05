@@ -20,7 +20,13 @@ public sealed interface Wiring {
     Duration READ_TIMEOUT = Duration.ofSeconds(30);
 
     static Result<Env> environment(Function<String, String> variables) {
-        return Result.all(named(variables, "TEMPER_URL", Refusal::usage), named(variables, "TEMPER_KEY", Refusal::auth)).map(Wiring::wired);
+        return named(variables, "TEMPER_URL", Refusal::usage).flatMap(url -> withKey(variables, url));
+    }
+
+    /// The url is known, the key is next: failures are taken one at a time, so the failure is the `Refusal` itself (a
+    /// collected pair would hide its exit code inside a composite cause).
+    private static Result<Env> withKey(Function<String, String> variables, String url) {
+        return named(variables, "TEMPER_KEY", Refusal::auth).map(key -> wired(url, key));
     }
 
     private static Env wired(String url, String key) {
