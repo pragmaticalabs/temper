@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -34,6 +35,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Each entry carries a tag (C-V219-F3): REQUIRED (wired by U1/U2, or the controller can state what it stands in for) or NEVER-SENT (the
 /// controller cannot emit it: a controller file:line, and the components of the answer it stands in for). The U5 rehearsal refuses while
 /// a REQUIRED entry is left; `AnswerLeavesTheAgentExtrasEmptyHttpTest` goes red the day the controller emits a NEVER-SENT component.
+///
+/// C-FAST-WIRING: the same rule at the whole agent's scope (every class under `org.pragmatica.temper.v2.agent`, production only). Every
+/// public entry (a public method or constructor of a public type, the exact rule and its exemptions in `AgentWiring`) must be reached from
+/// `AgentMain.main` or be named by a register row; one that is neither fails the rule, NAMING it. A seam that only a test constructs is
+/// unreached, so a green unit test of an unwired class no longer hides it.
 @AnalyzeClasses(packages = "org.pragmatica.temper.v2.agent", importOptions = ImportOption.DoNotIncludeTests.class)
 class NoUnwiredSeamsArchTest {
     private static final String AGENT = "org.pragmatica.temper.v2.agent.";
@@ -226,6 +232,42 @@ class NoUnwiredSeamsArchTest {
                                                                                      "HostExtras.third: unknown tag MAYBE",
                                                                                      "JobBookWriter.start: REQUIRED carries a controller citation",
                                                                                      "JobBookWriter.start: no reason");
+    }
+
+    /// C-FAST-WIRING: no public production entry of the agent is unreachable from `AgentMain.main` unless the register names it. The failure
+    /// message is the list of entries, one per line.
+    @ArchTest
+    static void everyPublicEntryOfTheAgent_isReachedFromMainOrNamedInTheRegister(JavaClasses classes) throws IOException {
+        var pending = productionRegister().stream().map(Entry::seam).collect(Collectors.toSet());
+
+        assertThat(AgentWiring.unwired(classes, AGENT + "adapter.AgentMain", "main", pending)).as("public entries AgentMain.main does not reach and the register does not name")
+                                                                                              .isEmpty();
+    }
+
+    /// Instrument check (the failure input): the reachability rule names an orphan, what only the orphan reaches, and a seam
+    /// implementation that is never instantiated, and passes what a plain call, a lambda, a method reference or a live instance reaches.
+    @ArchTest
+    static void theWiringRule_namesAnEntryNothingReaches_andOnlyThose(JavaClasses classes) {
+        var control = new ClassFileImporter().importClasses(WiringFixture.class,
+                                                            WiringFixture.Root.class,
+                                                            WiringFixture.Called.class,
+                                                            WiringFixture.ViaLambda.class,
+                                                            WiringFixture.ViaReference.class,
+                                                            WiringFixture.Seam.class,
+                                                            WiringFixture.Live.class,
+                                                            WiringFixture.Dead.class,
+                                                            WiringFixture.Orphan.class,
+                                                            WiringFixture.OnlyTheOrphanReaches.class);
+        var named = AgentWiring.unwired(control, WiringFixture.Root.class.getName(), "main", Set.of())
+                               .stream()
+                               .map(entry -> entry.substring(0, entry.indexOf(" (")))
+                               .toList();
+        var fixture = WiringFixture.class.getName();
+
+        assertThat(named).containsExactlyInAnyOrder(fixture + "$Dead#<init>()", fixture + "$Dead#answer()", fixture + "$Orphan#orphan()", fixture + "$OnlyTheOrphanReaches#reached()");
+        assertThat(AgentWiring.unwired(control, WiringFixture.Root.class.getName(), "main", Set.of("Orphan.orphan", "OnlyTheOrphanReaches.reached", "Dead.<init>", "Dead.answer")))
+                .as("a register row exempts an entry")
+                .isEmpty();
     }
 
     @ArchTest
