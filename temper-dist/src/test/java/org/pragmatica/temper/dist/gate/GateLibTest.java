@@ -14,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.pragmatica.temper.testsupport.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -134,6 +135,23 @@ class GateLibTest {
         Files.move(host.lib(), moved);
         Files.createSymbolicLink(host.lib(), moved);
         assertRefusedBeforeAnyLibCode(host.run("--check", "drift-read"), host.lib());
+    }
+
+    /// A directory or a FIFO under the source's name (owner and mode fine): refused as not a regular file before anything is read, so a FIFO never blocks the gate.
+    @ParameterizedTest
+    @ValueSource(strings = {"directory", "fifo"})
+    void aLibSourceThatIsNotARegularFile_is83(String kind) throws Exception {
+        Files.delete(source());
+        if (kind.equals("directory")) {
+            Files.createDirectory(source());
+            chmod(source(), "rwxr-xr-x");
+        } else {
+            HermeticProcess.builder("mkfifo", "-m", "644", source().toString()).inheritIO().start().waitFor();
+        }
+        var result = host.run("--check", "drift-read");
+
+        assertRefusedBeforeAnyLibCode(result, source());
+        assertThat(result.err()).contains("is not a regular file");
     }
 
     @Test

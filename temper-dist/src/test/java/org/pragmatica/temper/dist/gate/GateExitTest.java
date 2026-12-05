@@ -42,14 +42,14 @@ class GateExitTest {
     /// stdout closed: the check form has nothing it can say, so it does not say it passed.
     @Test
     void aClosedStdout_is83_oneLineNamingIt() throws Exception {
-        assertOneRefusalLine(host.runWithClosed("1", "--check", "drift-read"), "stdout");
+        assertOneRefusalLine(host.runWithClosed("1", "--check", "drift-read"), "stdout is closed");
     }
 
     @Test
     void aClosedStdin_onTheParseForm_is83_oneLineNamingIt() throws Exception {
         var result = GateFixture.launchClosed("0", List.of("python3", "-I", "-S", GateFixture.GATE.toString(), "--parse", "rows"));
 
-        assertOneRefusalLine(result, "stdin");
+        assertOneRefusalLine(result, "stdin is closed");
         assertThat(result.out()).isEmpty();
     }
 
