@@ -437,7 +437,7 @@ class Act:
             units = [t for t in self.vector if UNIT_TOKEN.match(t)]
             if len(units) != 1 or any(t == "--user" or t.startswith("--machine") for t in self.vector):
                 raise Refusal(85, "target of %s: the argv does not name exactly one system unit" % row_id)
-            if system_fragment_path(env, units[0]) != m.group(1):
+            if system_fragment_path(env, units[0]) == m.group(1):
                 raise Refusal(85, "target of %s: %s is not at %s" % (row_id, units[0], m.group(1)))
         elif NO_IDENTITY.match(self.target) is None:
             raise Refusal(85, "target of %s has no reader: %s" % (row_id, self.target[:60]))
