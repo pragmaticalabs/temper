@@ -33,8 +33,9 @@ import static org.pragmatica.lang.Result.success;
 ///
 /// A unit that is not loaded is `lost(unit-vanished)`; so is a unit that failed before its main process ran (`ActiveState=failed`
 /// and no main exit: it never produced a run to seal, MARKED GUESS: the closest reason the record has); a loaded unit whose main
-/// process has not exited has no exit yet; a code
-/// or a signal the table has no row for is a failure, never a made-up exit. MARKED GUESS: `ExecMainCode` is read as `systemctl`
+/// process has not exited has no exit yet. The `Result` rows apply only to a main process that exited: `Result=timeout` with no
+/// main exit (a start-phase timeout, the main never ran) is `lost(unit-vanished)` when the unit has failed and has no exit yet
+/// otherwise, never `timeout`. A code or a signal the table has no row for is a failure, never a made-up exit. MARKED GUESS: `ExecMainCode` is read as `systemctl`
 /// prints it, the siginfo number (1 exited, 2 killed, 3 dumped), and also as the word; the hosts do not confirm which yet.
 public sealed interface ExitTable {
     /// Signal names by number, 1 first (Linux, the numbers on x86-64 and arm64).

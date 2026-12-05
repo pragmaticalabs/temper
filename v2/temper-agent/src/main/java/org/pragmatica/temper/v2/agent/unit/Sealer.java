@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.agent.window.WindowReader;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
 import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.Exit.Lost;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
@@ -27,11 +28,18 @@ import static org.pragmatica.lang.Unit.unit;
 
 
 /// Seal, then release (D801-802): one read of the unit, the exit by `ExitTable`, the end read of the window (IK), the record built
-/// from those and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then rename, once), and only then the unit
+/// from those and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then link, once), and only then the unit
 /// stopped through the `UnitStop` seam, whose identity check is WP3's. A ticket that already has its record is never sealed again
-/// and nothing is read, written or stopped for it (IB4); a stop is never issued for a ticket without a record (`release`). A unit
-/// that is not loaded seals `lost(unit-vanished)`; MARKED GUESS: its window is `none` with quiet deltas, because its own cgroups
-/// are gone and the end read would fail. `reset-failed` (D801) belongs to the stop seam's implementation, not to this class.
+/// and nothing is read, written or stopped for it (IB4); a stop is never issued for a ticket without a record (`release`).
+///
+/// A lost exit (a unit that is not loaded, or that failed before its main process ran: no start, no exit, no cgroup) seals
+/// terminal and reads no end window: MARKED GUESS: its window is `none` with quiet deltas, because its own cgroups are gone or were
+/// never made and the end read would fail on every attempt (F2).
+///
+/// A write that fails AFTER the record is linked (the sibling's unlink, the directory sync) fails the seal and issues no stop: the
+/// record is published but not proven durable. The retry of `seal` is refused (`AlreadySealed`) and writes nothing; the way out is
+/// `release(id)`, which stops the unit of a sealed ticket. MARKED GUESS: that call belongs to WP9's poll, for every sealed ticket
+/// whose unit is still loaded. `reset-failed` (D801) belongs to the stop seam's implementation, not to this class.
 public record Sealer(CommandRunner runner,
                      WindowReader windows,
                      TicketStore tickets,
@@ -101,17 +109,13 @@ public record Sealer(CommandRunner runner,
     }
 
     private Result<SealFacts> closed(SealJob job, UnitStatus status, Exit exit) {
-        return window(job, status, exit).map(window -> SealFacts.sealFacts(exit,
-                                                                           startedAt(status),
-                                                                           endedAt(status),
-                                                                           window));
+        return window(job, exit).map(window -> SealFacts.sealFacts(exit, startedAt(status), endedAt(status), window));
     }
 
-    private Result<Window> window(SealJob job, UnitStatus status, Exit exit) {
-        return switch (status) {
-            case NotLoaded _ -> success(Window.window(WindowKills.NONE, WindowDeltas.quiet()));
-            case Loaded _ -> windows.close(job.baseline(), job.own(), exit);
-        };
+    private Result<Window> window(SealJob job, Exit exit) {
+        return exit instanceof Lost
+               ? success(Window.window(WindowKills.NONE, WindowDeltas.quiet()))
+               : windows.close(job.baseline(), job.own(), exit);
     }
 
     private static Option<UtcInstant> startedAt(UnitStatus status) {
