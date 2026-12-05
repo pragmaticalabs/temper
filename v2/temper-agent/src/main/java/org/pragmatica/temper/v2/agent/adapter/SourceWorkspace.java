@@ -3,18 +3,20 @@ package org.pragmatica.temper.v2.agent.adapter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.util.ArrayList;
+import java.time.Duration;
 import java.util.HexFormat;
-import java.util.List;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.seam.Grammar;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.source.SourceError;
 import org.pragmatica.temper.v2.agent.source.SourceFetch;
 
@@ -22,26 +24,44 @@ import org.pragmatica.temper.v2.agent.source.SourceFetch;
 /// The workspace of one job from its source bundle (D:1126-1129, TK3), made or refused before anything of the job runs. The
 /// invariant: the workspace holds exactly the tree of the submitted `HEAD`, or the ticket is refused with a named `SourceError`.
 /// The order is the enforcer, each step cheaper than the next and none of them touching the mirror before the bundle is proven:
-/// fetch; size (64 MiB, before the hash or git runs); sha256 against the name the offer gave; the bundle's `HEAD` against the sha
-/// the submit named; `git bundle verify` against the mirror (a base the host lacks is `BaseMissing`, a damaged bundle is
-/// `Unverifiable`); only then the bundle's commits enter the mirror (`git fetch`, pinned under `refs/srcb/<head>`), the worktree is
-/// added detached at the head, and the tree is read back: `HEAD` is the submitted sha and `git status --porcelain` is empty.
+/// the submitted sha is 40 lowercase hex (before anything is fetched or any git argument vector is built); fetch; size (64 MiB,
+/// before the hash or git runs); sha256 against the name the offer gave; the bundle's `HEAD` against the sha the submit named;
+/// `git bundle verify` against the mirror (a base the host lacks is `BaseMissing`, a damaged bundle is `Unverifiable`); only then the
+/// bundle's commits enter the mirror (`git fetch`, pinned under `refs/srcb/<head>`), the worktree is added detached at the head,
+/// and the tree is read back: `HEAD` is the submitted sha and `git status --porcelain` is empty. Every failure from the add on
+/// (a failed add included) removes the worktree before the refusal returns, so a retry at the same id starts clean.
 /// The bundle is written to a file in the mirror directory for the steps that need a file and removed afterwards; a removal that
 /// fails fails the preparation (the conservative direction: no silent leftover), after the real outcome has been decided.
-/// All git calls go through the `CommandRunner` seam, as an argument vector.
+/// All git calls go through the `CommandRunner` seam, as an argument vector built by [GitCommand] (one pinned environment), and the
+/// text git answers is read only by the grammar parser. The production runner is the bounded one: every git call has a deadline.
 public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror) {
+    /// The deadline of one git call of the production runner (MARKED GUESS: a fetch of a 64 MiB bundle and a checkout finish well inside it).
+    public static final Duration GIT_DEADLINE = Duration.ofMinutes(5);
+    private static final String SHA = "[0-9a-f]{40}";
+
+    /// The workspace maker whose git is the agent's bounded runner (`HostAdapters.boundedRunner`).
+    public static SourceWorkspace sourceWorkspace(SourceFetch fetch, Path mirror) {
+        return sourceWorkspace(fetch, HostAdapters.boundedRunner(GIT_DEADLINE), mirror);
+    }
+
+    /// The workspace maker over the given runner: the seam a test fills with a runner that counts or answers.
     public static SourceWorkspace sourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror) {
         return new SourceWorkspace(fetch, git, mirror);
     }
 
     /// The workspace at `workspace` for the bundle named `bundleSha256` and the commit `headSha`; the path of the workspace.
     public Result<Path> prepare(String bundleSha256, String headSha, Path workspace) {
-        return fetch.fetch(bundleSha256)
-                    .flatMap(SourceWorkspace::withinCap)
-                    .flatMap(content -> named(content, bundleSha256))
-                    .flatMap(content -> stored(content).flatMap(file -> cleaned(file,
-                                                                                imported(file, headSha))))
-                    .flatMap(_ -> made(headSha, workspace));
+        return submitted(headSha).flatMap(_ -> fetch.fetch(bundleSha256))
+                        .flatMap(SourceWorkspace::withinCap)
+                        .flatMap(content -> named(content, bundleSha256))
+                        .flatMap(content -> stored(content).flatMap(file -> cleaned(file,
+                                                                                    imported(file, headSha))))
+                        .flatMap(_ -> made(headSha,
+                                           workspace.toAbsolutePath()));
+    }
+
+    private static Result<String> submitted(String headSha) {
+        return Verify.ensure(headSha, Verify.Is::matches, SHA, sha -> SourceError.BadHead.badHead(sha));
     }
 
     private static Result<byte[]> withinCap(byte[] content) {
@@ -84,21 +104,12 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
     }
 
     /// The commit the bundle's `HEAD` ref names, from `git bundle list-heads` (a header read: it needs no mirror and no pack). Asked
-    /// for the one ref, git answers a line `<sha> HEAD`; no line means the bundle has no `HEAD`.
+    /// for the one ref, git answers the one record `<sha> HEAD`; the grammar reads it, and no record means the bundle has no `HEAD`.
     private Result<String> bundleHead(Path file) {
-        return run(mirror,
-                   SourceWorkspace::unverifiable,
-                   "bundle",
-                   "list-heads",
-                   file.toString(),
-                   "HEAD").map(String::strip)
-                  .flatMap(SourceWorkspace::headOf);
-    }
-
-    private static Result<String> headOf(String line) {
-        return line.isEmpty()
-               ? SourceError.Unverifiable.unverifiable("the bundle has no HEAD ref").<String> result()
-               : Result.success(line.replace(" HEAD", ""));
+        return run(mirror, SourceWorkspace::unverifiable, "bundle", "list-heads", file.toString(), "HEAD").flatMap(text -> word(Grammar.BUNDLE_HEAD,
+                                                                                                                                "head",
+                                                                                                                                text,
+                                                                                                                                SourceWorkspace::unverifiable));
     }
 
     private Result<Unit> verified(Path file) {
@@ -116,53 +127,103 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
     }
 
     private Result<Path> made(String headSha, Path workspace) {
-        return parentOf(workspace).flatMap(_ -> run(mirror,
-                                                    detail -> SourceError.NotMade.notMade("worktree", detail),
-                                                    "worktree",
-                                                    "add",
-                                                    "--detach",
-                                                    workspace.toString(),
-                                                    headSha))
-                       .flatMap(_ -> read(headSha, workspace))
+        return parentOf(workspace).flatMap(_ -> populated(headSha, workspace))
                        .map(_ -> workspace);
+    }
+
+    /// The add and the read-back, and the worktree gone again when either failed.
+    private Result<Unit> populated(String headSha, Path workspace) {
+        return removedOnFailure(workspace, added(headSha, workspace).flatMap(_ -> read(headSha, workspace)));
+    }
+
+    private Result<Unit> added(String headSha, Path workspace) {
+        return run(mirror,
+                   detail -> SourceError.NotMade.notMade("worktree", detail),
+                   "worktree",
+                   "add",
+                   "--detach",
+                   workspace.toString(),
+                   headSha).map(_ -> Unit.unit());
+    }
+
+    /// BER (compensate by inverse): `worktree remove` and `prune` are the inverse of `worktree add`, run when the add or the read-back
+    /// failed, and the refusal that is returned is the failure that caused them, named as it was. The guarantee it earns is that a
+    /// retry at the same id finds neither a directory nor a registered worktree; when the inverse fails too, the guarantee is lost for
+    /// that id and the retry fails at its own add (`NotMade`), never as a silent success. `SourceWorkspaceTest` pins both.
+    private Result<Unit> removedOnFailure(Path workspace, Result<Unit> outcome) {
+        return outcome.fold(cause -> afterRemoval(workspace, cause), _ -> outcome);
+    }
+
+    private Result<Unit> afterRemoval(Path workspace, Cause cause) {
+        return removed(workspace).fold(_ -> cause.<Unit> result(), _ -> cause.<Unit> result());
+    }
+
+    private Result<Unit> removed(Path workspace) {
+        return Result.all(run(mirror,
+                              detail -> SourceError.NotMade.notMade("worktree remove", detail),
+                              "worktree",
+                              "remove",
+                              "--force",
+                              workspace.toString()),
+                          run(mirror,
+                              detail -> SourceError.NotMade.notMade("worktree prune", detail),
+                              "worktree",
+                              "prune"))
+                     .map((_, _) -> Unit.unit());
     }
 
     private static Result<Path> parentOf(Path workspace) {
         return Result.lift(failed("create the workspace directory"),
-                           (ThrowingFn0<Path>)() -> Files.createDirectories(workspace.toAbsolutePath().getParent()));
+                           (ThrowingFn0<Path>)() -> Files.createDirectories(workspace.getParent()));
     }
 
     /// The tree read back: `HEAD` is the submitted sha (VR6) and nothing is modified or untracked.
     private Result<Unit> read(String headSha, Path workspace) {
-        return run(workspace, SourceWorkspace::wrong, "rev-parse", "HEAD").flatMap(found -> found.strip()
-                                                                                                 .equals(headSha)
-                                                                                            ? Result.success(Unit.unit())
-                                                                                            : SourceError.WorkspaceWrong.workspaceWrong("HEAD is " + found.strip()
-                                                                                                                                       + ", not " + headSha).<Unit> result())
-                  .flatMap(_ -> run(workspace, SourceWorkspace::wrong, "status", "--porcelain"))
-                  .flatMap(status -> status.isBlank()
-                                     ? Result.success(Unit.unit())
-                                     : SourceError.WorkspaceWrong.workspaceWrong("the tree is not clean: " + status.strip()).<Unit> result());
+        return checkedOut(workspace).flatMap(found -> found.equals(headSha)
+                                                      ? Result.success(Unit.unit())
+                                                      : SourceError.WorkspaceWrong.workspaceWrong("HEAD is " + found
+                                                                                                 + ", not " + headSha).<Unit> result())
+                         .flatMap(_ -> clean(workspace));
     }
 
-    /// One git call in `directory`: the output of a command that exited 0, or the cause `refusal` makes of the text of one that did not.
+    private Result<String> checkedOut(Path workspace) {
+        return run(workspace, SourceWorkspace::wrong, "rev-parse", "HEAD").flatMap(text -> word(Grammar.COMMIT_ID,
+                                                                                                "sha",
+                                                                                                text,
+                                                                                                SourceWorkspace::wrong));
+    }
+
+    private Result<Unit> clean(Path workspace) {
+        return run(workspace, SourceWorkspace::wrong, "status", "--porcelain").flatMap(SourceWorkspace::untouched);
+    }
+
+    /// A tree with nothing changed or untracked is the text with no line; a line is a path that is not the submitted tree.
+    private static Result<Unit> untouched(String text) {
+        return HostText.table(Grammar.CLEAN_TREE, text)
+                       .<Unit> map(_ -> Unit.unit())
+                       .mapError(cause -> wrong("the tree is not clean: " + cause.message()));
+    }
+
+    /// The one named word of the text git answered, by the grammar's form; a text that does not fit it is the cause `refusal` makes of
+    /// what the parser said.
+    private static Result<String> word(Grammar grammar, String name, String text, Fn1<Cause, String> refusal) {
+        return HostText.table(grammar, text)
+                       .flatMap(table -> table.word(name))
+                       .mapError(cause -> refusal.apply(cause.message()));
+    }
+
+    /// One git call in `directory`: the output of a command that exited 0, or the cause `refusal` makes of the text of one that did not
+    /// (a command that could not run, the deadline included, is refused the same way).
     private Result<String> run(Path directory, Fn1<Cause, String> refusal, String... arguments) {
-        return git.run(command(directory, arguments))
+        return git.run(GitCommand.gitCommand(directory, arguments))
+                  .mapError(cause -> refusal.apply(cause.message()))
                   .flatMap(output -> succeeded(output, refusal));
-    }
-
-    private static List<String> command(Path directory, String... arguments) {
-        var argv = new ArrayList<String>(List.of("git", "-C", directory.toString()));
-
-        argv.addAll(List.of(arguments));
-
-        return argv;
     }
 
     private static Result<String> succeeded(CommandOutput output, Fn1<Cause, String> refusal) {
         return output.exit() == 0
                ? Result.success(output.output())
-               : refusal.apply(output.output().strip())
+               : refusal.apply(output.output())
                         .result();
     }
 
@@ -170,10 +231,10 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
         return SourceError.Unverifiable.unverifiable(detail);
     }
 
+    /// A base the repository lacks is the refusal that opens with git's prerequisite line; every other refusal is a damaged bundle.
     private static Cause verifyRefusal(String detail) {
-        return detail.contains("prerequisite")
-               ? SourceError.BaseMissing.baseMissing(detail)
-               : SourceError.Unverifiable.unverifiable(detail);
+        return HostText.table(Grammar.PREREQUISITES_MISSING, detail).fold(_ -> unverifiable(detail),
+                                                                          _ -> SourceError.BaseMissing.baseMissing(detail));
     }
 
     private static Cause wrong(String detail) {

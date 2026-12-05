@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
@@ -239,6 +240,18 @@ class SourceWorkspaceTest {
         assertThat(cause(refused)).isInstanceOf(SourceError.Unverifiable.class);
     }
 
+    @Test
+    void aWorktreeThatCannotBeRemoved_keepsTheOriginalRefusalNamed_andTheRetryAtThatIdFailsAtItsAdd() throws Exception {
+        var workspace = directory.resolve("ws/t-19");
+        var refused = prepareWith(refusing(lying("status", CommandOutput.commandOutput(0, " M a.txt\n")), "remove"), workspace);
+
+        assertThat(cause(refused)).as("the refusal that caused the removal is the one named").isInstanceOf(SourceError.WorkspaceWrong.class);
+
+        var again = prepare(bundle, sha256(bundle), head, workspace);
+
+        assertThat(cause(again)).as("the leftover worktree is never a silent success").isInstanceOf(SourceError.NotMade.class);
+    }
+
     private Result<Path> prepareWith(CommandRunner runner, Path workspace) {
         return SourceWorkspace.sourceWorkspace(fetching(bundle), runner, mirror).prepare(sha256(bundle), head, workspace);
     }
@@ -250,8 +263,13 @@ class SourceWorkspaceTest {
         return argv -> {
             var answer = real.run(argv);
 
-            return argv.contains(verb) && !argv.contains("remove") && !argv.contains("prune") ? Result.success(lie) : answer;
+            return argv.contains(verb) ? Result.success(lie) : answer;
         };
+    }
+
+    /// `inner`, except that the call whose argv holds `verb` is never run and fails (exit 1).
+    private static CommandRunner refusing(CommandRunner inner, String verb) {
+        return argv -> argv.contains(verb) ? Result.success(CommandOutput.commandOutput(1, "fatal: simulated refusal\n")) : inner.run(argv);
     }
 
     private void assertNothingLeft(Path workspace) throws Exception {
@@ -278,7 +296,7 @@ class SourceWorkspaceTest {
     }
 
     private CommandRunner counting() {
-        var real = HostAdapters.processRunner();
+        var real = HostAdapters.boundedRunner(Duration.ofMinutes(2));
 
         return argv -> {
             gitCalls.add(String.join(" ", argv));

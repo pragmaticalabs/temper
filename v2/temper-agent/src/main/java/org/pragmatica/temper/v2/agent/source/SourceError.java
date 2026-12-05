@@ -105,6 +105,24 @@ public sealed interface SourceError extends Cause {
         }
     }
 
+    /// The sha the submit named is not 40 lowercase hex characters, so it is refused before it reaches any git argument vector.
+    record BadHead(String sha, String message) implements SourceError {
+        public BadHead(String sha, String message) {
+            this.sha = sha;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        public static BadHead badHead(String sha) {
+            return new BadHead(sha, "The sha the submit named is not 40 lowercase hex characters: " + sha);
+        }
+
+        @Override
+        public String reason() {
+            return "head-invalid";
+        }
+    }
+
     /// The bundle ends on another commit than the one the submit named.
     record HeadMismatch(String expected, String found, String message) implements SourceError {
         public HeadMismatch(String expected, String found, String message) {

@@ -83,6 +83,7 @@ public sealed interface HostText {
             case Form.Lines _ -> lines(grammar, text);
             case Form.Text form -> oneText(grammar, form, text);
             case Form.Records form -> oneRecord(grammar, form, text);
+            case Form.Opening form -> opened(grammar, form, text);
         };
     }
 
@@ -126,6 +127,16 @@ public sealed interface HostText {
                : HostError.Malformed.malformed(grammar.what(),
                                                "not " + form.lead() + " and an absolute path: " + line)
                                     .result();
+    }
+
+    /// A text whose first line is the form's line: the table holds that line.
+    private static Result<HostTable> opened(Grammar grammar, Form.Opening form, String text) {
+        return Option.from(text.lines().findFirst())
+                     .filter(form.line()::equals)
+                     .toResult(HostError.Malformed.malformed(grammar.what(),
+                                                             "does not open with " + form.line()))
+                     .map(line -> HostTable.hostTable(grammar.what(),
+                                                      line));
     }
 
     /// One record: its fields at the separator, as many as the grammar declares, each of its kind.
