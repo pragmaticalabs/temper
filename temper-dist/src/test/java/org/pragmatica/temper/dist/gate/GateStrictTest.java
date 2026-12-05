@@ -28,13 +28,13 @@ class GateStrictTest {
 
     @BeforeEach
     void quietHost() throws Exception {
-        host = new GateFixture(dir).process(1, 0, 0, "/init.scope", "systemd", 5000);
+        host = new GateFixture(dir);
     }
 
     private GateFixture.Result checkWith(String file, byte[] bytes) throws Exception {
         host.writeBytes("etc/temper/" + file, bytes).installed();
 
-        return host.run("--check", "reboot");
+        return host.run("--check", "drift-read");
     }
 
     private static byte[] bytes(String s) {

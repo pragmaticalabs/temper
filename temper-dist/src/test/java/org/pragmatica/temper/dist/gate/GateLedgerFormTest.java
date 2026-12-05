@@ -45,7 +45,7 @@ class GateLedgerFormTest {
     /// (the installed rows do not yet produce it, so there it would be 80). A pin: green before and after.
     @Test
     void aNonReadRowWithNoEvaluator_is83_asARefusal() throws Exception {
-        var host = new GateFixture(dir).process(1, 0, 0, "/init.scope", "systemd", 5000)
+        var host = new GateFixture(dir)
                                        .write("etc/temper/host-gates.rows",
                                               GateFixture.ROWS + "\nid: job-clean\nkind: capped\nact: gate /usr/bin/true | target: the host\n")
                                        .installed();
@@ -59,7 +59,7 @@ class GateLedgerFormTest {
     /// C-LEDGER-FORM's E3b line `<UTC> <act> <md5 rows> <md5 terms> <rev> <sha>` is what the gate's ledger parse reads.
     @Test
     void aSixFieldE3bLedgerLine_isReadByTheGate() throws Exception {
-        var host = new GateFixture(dir).process(1, 0, 0, "/init.scope", "systemd", 5000).installed();
+        var host = new GateFixture(dir).installed();
 
         ledger("2026-12-04T00:00:00Z first-act %s %s rev0 %s\n".formatted(md5("host-gates.rows"), md5("terms"), GateFixture.SHA));
         var result = host.run("--check", "drift-read");
