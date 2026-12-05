@@ -13,7 +13,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Fix round 1, items 11 and 12 (CTO fixlist-s2-t1-r1): no memory bound is printed as 0 or below 1 MiB (a margin that is not
+/// Fix round 1, items 11 and 12 (CTO fixlist-s2-t00000000001-r1): no memory bound is printed as 0 or below 1 MiB (a margin that is not
 /// whole ppm is never rounded to one), and every failure, including one the program meets while reporting, exits 82 or 83
 /// with a reason. Failure inputs: m = 1e-13; A = 0; a closed stdout; an overlong MemTotal line.
 class MemoryBoundsAndReportingTest {

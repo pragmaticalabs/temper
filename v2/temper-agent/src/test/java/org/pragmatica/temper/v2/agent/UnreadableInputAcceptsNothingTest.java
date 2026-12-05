@@ -18,12 +18,12 @@ import static org.pragmatica.temper.v2.agent.BookFixture.GIB;
 /// decision, never a quiet accept and never an empty book. A caller that gets the failure accepts nothing.
 class UnreadableInputAcceptsNothingTest {
     private static boolean fails(FakeHost host, FakeTickets tickets) {
-        return BookFixture.admission(host, tickets).decide(BookFixture.offer("t1", GIB), Option.none()).isFailure();
+        return BookFixture.admission(host, tickets).decide(BookFixture.offer("t00000000001", GIB), Option.none()).isFailure();
     }
 
     @Test
     void aControlWithEveryInputReadableAccepts(@TempDir Path root) {
-        assertThat(fails(BookFixture.host(root), FakeTickets.empty().accepted("a1", 1, GIB).granted("g1", GIB).sealed("g1"))).isFalse();
+        assertThat(fails(BookFixture.host(root), FakeTickets.empty().accepted("a00000000001", 1, GIB).granted("g00000000001", GIB).sealed("g00000000001"))).isFalse();
     }
 
     @Test
@@ -33,17 +33,17 @@ class UnreadableInputAcceptsNothingTest {
 
     @Test
     void aSealMarkerThatCannotBeReadFailsTheDecision(@TempDir Path root) {
-        assertThat(fails(BookFixture.host(root), FakeTickets.empty().accepted("a1", 1, GIB).unreadable("a1", BookPaths.SEALED))).isTrue();
+        assertThat(fails(BookFixture.host(root), FakeTickets.empty().accepted("a00000000001", 1, GIB).unreadable("a00000000001", BookPaths.SEALED))).isTrue();
     }
 
     @Test
     void anAcceptFileThatCannotBeReadFailsTheDecision(@TempDir Path root) {
-        assertThat(fails(BookFixture.host(root), FakeTickets.empty().unreadable("a1", BookPaths.ACCEPT))).isTrue();
+        assertThat(fails(BookFixture.host(root), FakeTickets.empty().unreadable("a00000000001", BookPaths.ACCEPT))).isTrue();
     }
 
     @Test
     void aGrantFileThatCannotBeReadFailsTheDecision(@TempDir Path root) {
-        assertThat(fails(BookFixture.host(root), FakeTickets.empty().unreadable("g1", BookPaths.GRANT))).isTrue();
+        assertThat(fails(BookFixture.host(root), FakeTickets.empty().unreadable("g00000000001", BookPaths.GRANT))).isTrue();
     }
 
     @Test
@@ -62,24 +62,24 @@ class UnreadableInputAcceptsNothingTest {
 
     @Test
     void aRunningJobWhoseCgroupCannotBeReadFailsTheDecision(@TempDir Path root) {
-        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_CURRENT.in(BookPaths.jobCgroup(FakeTickets.id("g1"))).unwrap());
+        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_CURRENT.in(BookPaths.jobCgroup(FakeTickets.id("g00000000001"))).unwrap());
 
-        assertThat(fails(host, FakeTickets.empty().granted("g1", GIB))).isTrue();
+        assertThat(fails(host, FakeTickets.empty().granted("g00000000001", GIB))).isTrue();
     }
 
     @Test
     void aRunningJobWhoseMemoryStatCannotBeReadFailsTheDecision(@TempDir Path root) {
-        var cgroup = BookPaths.jobCgroup(FakeTickets.id("g1"));
+        var cgroup = BookPaths.jobCgroup(FakeTickets.id("g00000000001"));
         var host = BookFixture.host(root).file(HostPath.CGROUP_MEMORY_CURRENT.in(cgroup).unwrap(), "1\n").unreadable(HostPath.CGROUP_MEMORY_STAT.in(cgroup).unwrap());
 
-        assertThat(fails(host, FakeTickets.empty().granted("g1", GIB))).isTrue();
+        assertThat(fails(host, FakeTickets.empty().granted("g00000000001", GIB))).isTrue();
     }
 
     @Test
     void aRunningJobWithOneCgroupFileAbsentAndTheOtherUnreadableFailsTheDecision(@TempDir Path root) {
-        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_STAT.in(BookPaths.jobCgroup(FakeTickets.id("g1"))).unwrap());
+        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_STAT.in(BookPaths.jobCgroup(FakeTickets.id("g00000000001"))).unwrap());
 
-        assertThat(fails(host, FakeTickets.empty().granted("g1", GIB))).isTrue();
+        assertThat(fails(host, FakeTickets.empty().granted("g00000000001", GIB))).isTrue();
     }
 
     @Test

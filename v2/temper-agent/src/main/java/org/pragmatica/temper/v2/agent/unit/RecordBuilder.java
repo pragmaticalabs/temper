@@ -1,0 +1,88 @@
+package org.pragmatica.temper.v2.agent.unit;
+
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.protocol.check.Components;
+import org.pragmatica.temper.v2.protocol.record.Counts;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.ManifestResult;
+import org.pragmatica.temper.v2.protocol.record.Summary;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+
+import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.some;
+
+
+/// The record's typed builder. It holds the job book's fields (who ran it, where, under which epoch and agent, when it was
+/// submitted, whether a cancel was requested) and takes the unit's own facts (`SealFacts`) in `record`: the exit, its `rc`, the unit's
+/// start and end, the window. The test counts, the manifest result, the summary and the mutate block (VR2, VR3, VR6, §8) are the
+/// record assembly's, not the unit layer's: the builder gives them the type's empty values, and the assembly extends this builder
+/// with its own fields instead of replacing it. MARKED GUESS: `diskFreeEnd` stays none, because the workspace path it is read
+/// from is the job book's.
+public record RecordBuilder(TicketId id,
+                            String host,
+                            long epoch,
+                            String agentVersion,
+                            UtcInstant submittedAt,
+                            Option<Spec> spec,
+                            boolean cancelRequested) {
+    public RecordBuilder(TicketId id,
+                         String host,
+                         long epoch,
+                         String agentVersion,
+                         UtcInstant submittedAt,
+                         Option<Spec> spec,
+                         boolean cancelRequested) {
+        this.id = id;
+        this.host = host;
+        this.epoch = epoch;
+        this.agentVersion = agentVersion;
+        this.submittedAt = submittedAt;
+        this.spec = spec;
+        this.cancelRequested = cancelRequested;
+        Components.nonNull(this);
+    }
+
+    public static RecordBuilder recordBuilder(TicketId id,
+                                              String host,
+                                              long epoch,
+                                              String agentVersion,
+                                              UtcInstant submittedAt,
+                                              Option<Spec> spec,
+                                              boolean cancelRequested) {
+        return new RecordBuilder(id, host, epoch, agentVersion, submittedAt, spec, cancelRequested);
+    }
+
+    /// The record of a unit that ended with these facts. `rc` is the build's own return code: the one an `exited` exit carries,
+    /// and none for every other exit (a stopped unit has none worth recording, FI52).
+    public Result<TicketRecord> record(SealFacts facts) {
+        return TicketRecord.ticketRecord(id,
+                                         spec,
+                                         host,
+                                         epoch,
+                                         agentVersion,
+                                         submittedAt,
+                                         facts.startedAt(),
+                                         facts.endedAt(),
+                                         none(),
+                                         none(),
+                                         facts.exit(),
+                                         rcOf(facts.exit()),
+                                         cancelRequested,
+                                         facts.window().kills(),
+                                         facts.window().deltas(),
+                                         Counts.none(),
+                                         ManifestResult.unspecified(),
+                                         Summary.empty(),
+                                         none());
+    }
+
+    private static Option<Integer> rcOf(Exit exit) {
+        return exit instanceof Exit.Exited exited
+               ? some(exited.rc())
+               : none();
+    }
+}

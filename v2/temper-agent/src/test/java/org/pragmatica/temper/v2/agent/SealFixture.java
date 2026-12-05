@@ -1,0 +1,177 @@
+package org.pragmatica.temper.v2.agent;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.agent.adapter.BookStores;
+import org.pragmatica.temper.v2.agent.adapter.DiskRecordWriter;
+import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
+import org.pragmatica.temper.v2.agent.adapter.RecordEncoding;
+import org.pragmatica.temper.v2.agent.book.BookPaths;
+import org.pragmatica.temper.v2.agent.book.RecordBytes;
+import org.pragmatica.temper.v2.agent.book.RecordCodec;
+import org.pragmatica.temper.v2.agent.book.TicketFiles;
+import org.pragmatica.temper.v2.agent.book.UnitStop;
+import org.pragmatica.temper.v2.agent.book.RecordWriter;
+import org.pragmatica.temper.v2.agent.seam.CommandOutput;
+import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.unit.RecordBuilder;
+import org.pragmatica.temper.v2.agent.unit.SealJob;
+import org.pragmatica.temper.v2.agent.unit.Sealer;
+import org.pragmatica.temper.v2.agent.window.WindowReader;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+
+import static org.pragmatica.lang.Unit.unit;
+
+/// One ended unit on a fake host, and a `Sealer` over it whose every seam writes into ONE ordered log: the unit's `show`, the
+/// window's reads, the record write and the stop. The in-memory ticket directory sees what the fake writer writes, so the
+/// sealed marker is what the writer made, not a flag.
+final class SealFixture {
+    static final TicketId TICKET = TicketId.fromWire("t00000000001");
+    static final String JOB = "temper.slice/temper-job-t00000000001.service";
+    static final UtcInstant SUBMITTED = UtcInstant.fromWire("2026-12-04T20:40:00Z");
+
+    final List<String> events = new ArrayList<>();
+    final FakeTickets tickets = FakeTickets.empty().bare("t00000000001");
+    final List<RecordBytes> written = new ArrayList<>();
+    private final WindowFixture host;
+    private final Path root;
+    private String show;
+    private RecordCodec codec = RecordEncoding.jsonCodec();
+    private TicketFiles files = tickets;
+    private RecordWriter writer = this::write;
+    private Option<Result<Unit>> writeFails = Option.none();
+    private Option<Result<Unit>> stopFails = Option.none();
+    private UnitStop stopper = this::stop;
+
+    private SealFixture(Path root, WindowFixture host, String show) {
+        this.root = root;
+        this.host = host;
+        this.show = show;
+    }
+
+    /// A quiet host and a unit the text describes.
+    static SealFixture of(Path root, String show) {
+        return new SealFixture(root,
+                               WindowFixture.under(root)
+                                            .vmstat(10)
+                                            .root("user.slice", 4, 0)
+                                            .root("temper.slice", 1, 1)
+                                            .queueLocal(2)
+                                            .docker(3, "Thu 2026-12-03 09:00:00 UTC", WindowFixture.DOCKER_GROUP, 5)
+                                            .own(JOB, 0, 0),
+                               show);
+    }
+
+    SealFixture codec(RecordCodec value) {
+        codec = value;
+        return this;
+    }
+
+    /// The record goes to a real disk and is read back from it: `dir/<id>/record.json`.
+    SealFixture onDisk(Path dir) {
+        files = new DiskTickets(dir);
+        writer = DiskRecordWriter.diskRecordWriter(dir);
+        return this;
+    }
+
+    /// The record goes to a real disk through the given channel opener, so a test fails a force of the real writer.
+    SealFixture onDisk(Path dir, DiskRecordWriter.Opener opener) {
+        files = new DiskTickets(dir);
+        writer = DiskRecordWriter.diskRecordWriter(dir, opener);
+        return this;
+    }
+
+    /// The unit never ran, so the run's own cgroup was never made.
+    SealFixture ownGone() {
+        host.ownGone(JOB);
+        return this;
+    }
+
+    SealFixture writeFails(Result<Unit> failure) {
+        writeFails = Option.some(failure);
+        return this;
+    }
+
+    /// The stop is this one, not the logging fake.
+    SealFixture stopWith(UnitStop value) {
+        stopper = value;
+        return this;
+    }
+
+    SealFixture stopFails(Result<Unit> failure) {
+        stopFails = Option.some(failure);
+        return this;
+    }
+
+    /// The run's own cgroup raised `oom` in the window (row 6: `own`).
+    SealFixture ownKilled() {
+        host.own(JOB, 1, 0);
+        return this;
+    }
+
+    SealFixture alreadySealed(String text) {
+        tickets.file("t00000000001", BookPaths.SEALED, text);
+        return this;
+    }
+
+    WindowReader windows() {
+        return WindowReader.windowReader(host.files(),
+                                         HostDirectories.rootedDirectories(root),
+                                         this::run,
+                                         Clock.fixed(WindowFixture.START, ZoneOffset.UTC));
+    }
+
+    /// The baseline is read BEFORE the unit ends, so its reads are taken out of the log: the log starts at the seal.
+    SealJob job(boolean cancelRequested) {
+        var baseline = windows().baseline().unwrap();
+
+        events.clear();
+        return SealJob.sealJob(RecordBuilder.recordBuilder(TICKET, "cloudbb-9", 7, "v2-test", SUBMITTED, Option.none(), cancelRequested),
+                               baseline,
+                               List.of(JOB));
+    }
+
+    Sealer sealer() {
+        return Sealer.sealer(this::run, windows(), BookStores.jsonStore(files), codec, writer, stopper);
+    }
+
+    private Result<CommandOutput> run(List<String> argv) {
+        events.add(label(argv));
+        return argv.contains("temper-job-t00000000001")
+               ? Result.success(CommandOutput.commandOutput(0, show))
+               : host.runner().run(argv);
+    }
+
+    private static String label(List<String> argv) {
+        return argv.contains("temper-job-t00000000001")
+               ? "show-unit"
+               : argv.getFirst().equals("journalctl")
+                 ? "journal"
+                 : "docker-unit";
+    }
+
+    private Result<Unit> write(TicketId id, RecordBytes bytes) {
+        events.add("write");
+        written.add(bytes);
+        return writeFails.or(() -> Result.success(placed(id, bytes)));
+    }
+
+    private Unit placed(TicketId id, RecordBytes bytes) {
+        tickets.file(id.value(), BookPaths.SEALED, new String(bytes.bytes(), StandardCharsets.UTF_8));
+        return unit();
+    }
+
+    private Result<Unit> stop(TicketId id) {
+        events.add("stop");
+        return stopFails.or(() -> Result.success(unit()));
+    }
+}
