@@ -10,7 +10,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// The ratchet of `NoUnwiredSeamsArchTest` (C-SSTART-RATCHET), run on synthetic inputs, not on the live classpath: the rule is red on an
 /// unreached entry the baseline does not hold (a new unwired public entry) and on a baseline entry that is now reached (the wiring PR
 /// shrinks the baseline in the same PR), and green when the baseline is exactly the unreached set. The same three for the REQUIRED
-/// register rows. A ratchet that cannot go red on both inputs proves nothing about the baseline staying honest.
+/// register rows, and for EVERY register row of any tag (C-V229-R1). A ratchet that cannot go red on both inputs proves nothing about the
+/// baseline staying honest.
 class WiringRatchetTest {
     private static final String ENTRY = "adapter.Fresh#entry(String)";
     private static final String KEPT = "adapter.Kept#entry()";
