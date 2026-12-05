@@ -76,7 +76,7 @@ public sealed interface UploadError extends Cause {
         }
     }
 
-    /// An upload over the design's bounds (16 MiB, the record and the archive together): the controller would refuse it, so it is not sent.
+    /// An upload over the design's bounds (`RecordBound.STORED_LIMIT`, the record and the archive together): the controller would refuse it, so it is not sent.
     record TooLarge(String ticket, String detail, String message) implements UploadError {
         public TooLarge(String ticket, String detail, String message) {
             this.ticket = ticket;

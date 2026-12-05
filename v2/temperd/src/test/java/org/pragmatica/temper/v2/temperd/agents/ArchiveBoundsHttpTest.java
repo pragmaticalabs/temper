@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-S3-ARCHIVE (design-v2-r13.md:1006) as C-LOGLANE reads it (delta-log-laneclose 1.1): the controller enforces the bounds itself. Record
-/// and archive over 16 MiB together are refused `413` before any row is read, and NOTHING is stored (the `log` bound of 2 MiB is an ingest
+/// and archive over `RecordBound.STORED_LIMIT` together (decoded) are refused `413` before any row is read, and NOTHING is stored (the `log` bound of 2 MiB is an ingest
 /// check, `409`: [IngestRefusesOversizeLogTest]). The archive is one `archives` row keyed by the ticket id; a repeat of the
 /// stored record is `200` and writes nothing, so the archive blob stays the first.
 class ArchiveBoundsHttpTest extends IngestTestBase {

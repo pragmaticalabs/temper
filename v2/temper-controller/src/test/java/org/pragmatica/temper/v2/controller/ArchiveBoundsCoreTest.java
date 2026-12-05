@@ -7,8 +7,8 @@ import org.pragmatica.temper.v2.protocol.record.RecordBound;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.controller.Fixtures.failureOf;
 
-/// C-S3-ARCHIVE: the core enforces the archive bounds itself (design 5.1): log tail <= 2 MiB (UTF-8 bytes), the whole upload <= 16 MiB.
-/// Breaking inputs: a log tail of 2 MiB + 1 and an upload of 16 MiB + 1; the bounds themselves are admitted.
+/// C-S3-ARCHIVE: the core enforces the archive bounds itself (design 5.1): log tail <= 2 MiB (UTF-8 bytes), the stored record and archive together <= `RecordBound.STORED_LIMIT`.
+/// Breaking inputs: a log tail of 2 MiB + 1 and a stored size of the bound + 1; the bounds themselves are admitted.
 class ArchiveBoundsCoreTest {
     private static final long MIB = 1L << 20;
 
