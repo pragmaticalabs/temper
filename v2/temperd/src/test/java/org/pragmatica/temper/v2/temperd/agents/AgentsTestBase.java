@@ -117,10 +117,6 @@ abstract class AgentsTestBase {
         return found.group(1);
     }
 
-    String jdbcUrl() {
-        return jdbcUrl;
-    }
-
     static String keyOf(String host) {
         return HOST_A.equals(host)
                ? KEY_A
