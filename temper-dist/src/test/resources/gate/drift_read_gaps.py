@@ -90,9 +90,56 @@ def gate_paths_listing_unreadable_is_unread_and_entries_are_named():
     assert m.GATE_DIR + "/a" in out and m.GATE_DIR + "/b" in out, sorted(out)
 
 
-def groups_map_skips_malformed_lines():
-    m.read_text = lambda p: "bad\nwheel:x:abc:\nshort:x\nok:x:5:\n"
-    eq(m.groups_map(), {5: "ok"})
+def groups_map_a_malformed_line_is_unread_never_skipped():
+    for text in ("bad\n", "wheel:x:abc:\n", "short:x\n", "+:::\n", "-g\n", "a:x:5:\na:x:6:\n"):
+        m.read_text = lambda p, t=text: t
+        raises(m.Unread, m.groups_map)
+
+
+def groups_map_the_first_group_of_a_gid_answers_it_and_blank_and_comment_lines_are_skipped():
+    m.read_text = lambda p: "\n# note\n  \nfirst:x:5:\nsecond:x:5:\nok:x:6:\n"
+    eq(m.groups_map(), {5: "first", 6: "ok"})
+
+
+def id_field_reads_what_strtoul_reads_and_nothing_else():
+    eq([m.id_field("p", 1, t) for t in ("3000", "+3000", " 3000", "\t+7")], [3000, 3000, 3000, 7])
+    for text in ("", "abc", "3000x", "-1", "+", "++3", "\u00b2", "1_0", "0x10"):
+        raises(m.Unread, m.id_field, "p", 1, text)
+
+
+def passwd_records_every_form_is_parsed_or_unread():
+    m.read_text = lambda p: "# c\n\nroot:x:0:0::/root:/bin/sh\nbob:x:+5:6::/h:/bin/sh\n"
+    eq(m.passwd_records(), [("root", 0, 0), ("bob", 5, 6)])
+    for text in ("+bob:::::::\n", "-bob\n", "bob:x:5\n", "bob:x:a:6::/h:/s\n", ":x:5:6::/h:/s\n", "bob:x:5:6::/h:/s\nbob:x:7:8::/h:/s\n"):
+        m.read_text = lambda p, t=text: t
+        raises(m.Unread, m.passwd_records)
+
+
+def subject_reads_only_its_own_line_and_the_first_one_of_the_name():
+    m.read_text = lambda p: "+@ng:::::::\ntemper:x:7:8::/h:/s\ntemper:x:9:9::/h:/s\n"
+    s = m.Subject("temper", "temper")
+    eq((s.uid, s.gid), (7, 8))
+    m.read_text = lambda p: "temper:x:abc:8::/h:/s\n"
+    raises(m.Refused, m.Subject, "temper", "temper")
+
+
+def view_identity_is_the_uid_every_name_of_it_is_one_principal():
+    m.read_text = lambda p: ("root:x:0:0::/r:/s\ntoor:x:0:0::/r:/s\ntemper:x:2001:2001::/h:/s\nsvc:x:2001:5::/h:/s\nroot2:x:9:9::/h:/s\n"
+                             if p == "/etc/passwd" else "docker:x:7:svc,ghost\n")
+    m.getent = lambda db, key: None
+    v = m.View(None, {0: "root", 2001: "temper"})
+    eq([v.canon(n) for n in ("root", "toor", "temper", "svc", "root2", "ghost")], ["root", "root", "temper", "temper", "root2", "ghost"])
+    eq(v.aliases(), [("svc", 2001, "temper"), ("toor", 0, "root")])
+    eq((v.principal("#0"), v.principal("#2001"), v.principal("#9"), v.principal("#77"), v.principal("svc")), ("root", "temper", "root2", "#77", "temper"))
+    eq((v.holders(7), v.holders(5), v.gids_of("svc"), v.gids_of("ghost")), (["ghost", "temper"], ["temper"], {5, 7}, {7}))
+
+
+def view_a_name_root_of_another_uid_is_never_the_privileged_root():
+    m.read_text = lambda p: "root:x:5:5::/r:/s\ntoor:x:0:0::/r:/s\n" if p == "/etc/passwd" else ""
+    m.getent = lambda db, key: None
+    v = m.View(None, {0: "root", 2001: "temper"})
+    eq((v.canon("root"), v.canon("toor")), ("uid:5", "root"))
+    eq(v.aliases(), [("toor", 0, "root")])
 
 
 def collect_an_unforeseen_exception_of_a_reader_is_that_classs_unread_and_the_others_are_read():
@@ -323,13 +370,13 @@ def edges_add_keeps_no_self_edge_and_no_duplicate():
     eq(e.table["u:a"], [("u:b", "p"), ("u:b", "q")])
 
 
-def plant_view(getent_answer, group=""):
+def plant_view(getent_answer, group="", passwd=None):
     m.read_text = lambda p: "root:x:0:0::/:/bin/sh\n" if p == "/etc/passwd" else (group if p == "/etc/group" else "")
-    m.getent = lambda db, key: getent_answer
+    m.getent = lambda db, key: getent_answer if db == "group" else passwd
 
 
 def view_adds_the_getent_name_of_the_uid_to_aether():
-    plant_view("alias:x:2002:2002::/h:/bin/false")
+    plant_view(None, passwd="alias:x:2002:2002::/h:/bin/false")
     v = m.View(ACCOUNT)
     eq((v.canon("alias"), v.canon("root")), (m.AETHER, "root"))
 
@@ -342,7 +389,7 @@ def view_members_of_a_group_no_source_has_is_empty():
 def reach_groups_a_user_whose_primary_group_is_in_the_table_holds_it():
     m.pids_of = lambda s: {}
     plant_run(R(0, "2002\n", ""))
-    v = NS(users={"bob": (5, 7)}, uid=2002, gid=2002, canon=lambda n: n, members=lambda n: [])
+    v = NS(users={"bob": (5, 7)}, uid=2002, gid=2002, canon=lambda n: n, holders=lambda g: ["bob"] if g == 7 else [])
     e = m.Edges()
     m.reach_groups(e, v, NS(), {7: "docker"}, frozenset())
     eq([(d, t) for d, t in e.table["u:bob"]], [("g:docker", "holds group docker (gid 7), which reaches temper or root")])
@@ -351,7 +398,7 @@ def reach_groups_a_user_whose_primary_group_is_in_the_table_holds_it():
 def reach_sudo_never_asks_for_root():
     asked = []
     m.sudo_rules = lambda name: asked.append(name) or []
-    v = NS(users={"root": (0, 0), "bob": (5, 5)}, canon=lambda n: n)
+    v = NS(users={"root": (0, 0), "bob": (5, 5)}, canon=lambda n: n, uid_of=lambda n: {"root": 0, "bob": 5}.get(n))
     m.reach_sudo(m.Obs(), m.Edges(), v, NS(), {}, frozenset())
     eq(asked, ["bob"])
 
@@ -458,8 +505,11 @@ def host_read_a_device_is_unreadable():
     eq(m.host_read("/dev/null").state, m.UNREADABLE)
 
 
-def view_group_file_lines_without_a_numeric_gid_are_skipped():
-    plant_view(None, "short\nbad:x:nan:\nok:x:5:u\n")
+def view_group_file_lines_without_a_numeric_gid_are_unread_never_skipped():
+    for text in ("short\n", "bad:x:nan:\n"):
+        plant_view(None, text)
+        raises(m.Unread, m.View, ACCOUNT)
+    plant_view(None, "ok:x:5:u\n")
     eq(set(m.View(ACCOUNT).groups), {"ok"})
 
 
@@ -518,7 +568,7 @@ def plant_polkit(files):
             return m.Got(m.READ, sorted(files) if p == m.POLKIT_RULE_DIRS[0] else [], None, "")
         return m.Got(m.READ, files[p.rsplit("/", 1)[1]].encode(), None, "")
     m.host_read = read
-    return NS(users={"root": (0, 0), "bob": (5, 5)}, canon=lambda n: n, members=lambda n: ["carol"] if n == "wheel" else [])
+    return NS(users={"root": (0, 0), "bob": (5, 5)}, canon=lambda n: n, canonical=lambda uid: "root", members=lambda n: ["carol"] if n == "wheel" else [])
 
 
 GRANT_BOB = 'if (subject.user == "bob") { return polkit.Result.YES; }\nreturn polkit.Result.NO;'
@@ -578,8 +628,8 @@ def timer_findings_keeps_the_cron_findings_when_there_is_no_atq_and_no_at_spool(
 def read_aether_a_view_that_cannot_be_built_is_unread_and_no_step_runs():
     m.read_admins = lambda o: frozenset()
     m.find_account = lambda: ACCOUNT
-    m.View = lambda account: (_ for _ in ()).throw(m.Unread("boom"))
-    o = m.read_aether({"take": False, "subject": NS(user="u"), "taken_as": "t"})
+    m.View = lambda account, privileged=None: (_ for _ in ()).throw(m.Unread("boom"))
+    o = m.read_aether({"take": False, "subject": NS(user="u", uid=7), "taken_as": "t"})
     eq((o.unread, o.rules), (["aether: boom"], []))
 
 
@@ -594,12 +644,44 @@ def reach_units_names_the_user_of_a_unit_whose_path_aether_may_write_or_owns():
     m.reach_units(e, v)
     eq(dict(e.table), {"u:aether": [
         ("u:P#2001", "unit c.service: /x/c is owned by aether, so aether runs as P#2001"),
-        ("u:Croot", "unit b.service: path /y: component /y/c writable by aether, so aether runs as Croot")]})
+        ("u:P#0", "unit b.service: path /y: component /y/c writable by aether, so aether runs as P#0")]})
+
+
+def reach_units_a_unit_without_a_user_runs_as_uid_0_whatever_the_name_of_it():
+    m.units = lambda: [{"Id": "b.service", "P": "/y", "ActiveState": "inactive"}]
+    m.unit_files = lambda d: set(d.get("P", "").split())
+    m.chain_hits = lambda *a, **k: ({"/y": ("/y/c", "writable")}, None)
+    m.read_text = lambda p: "root:x:5:5::/r:/s\ntoor:x:0:0::/r:/s\n" if p == "/etc/passwd" else ""
+    m.getent = lambda db, key: None
+    v = m.View(ACCOUNT, {0: "root", 2001: "temper"})
+    e = m.Edges()
+    m.reach_units(e, v)
+    eq([d for d, _ in e.table["u:aether"]], ["u:root"])
+
+
+def read_aether_a_signed_id_in_the_passwd_line_of_aether_is_read_and_a_malformed_one_is_unread():
+    m.read_admins = lambda o: frozenset()
+    m.find_account = lambda: ["aether", "x", "+2002", "2002", "", "/h", "/s"]
+    m.View = lambda account, privileged=None: (_ for _ in ()).throw(m.Unread("reached the view"))
+    o = m.read_aether({"take": False, "subject": NS(user="u", uid=7), "taken_as": "t"})
+    eq(o.unread, ["aether: reached the view"])
+    m.find_account = lambda: ["aether", "x", "2002", "g", "", "/h", "/s"]
+    o = m.read_aether({"take": False, "subject": NS(user="u", uid=7), "taken_as": "t"})
+    eq(o.unread, ["aether: passwd line of aether is malformed"])
+
+
+def reach_polkit_a_grant_gives_the_canonical_name_of_uid_0():
+    v = plant_polkit({"a.rules": GRANT_BOB})
+    v.canonical = lambda uid: "R%d" % uid
+    e = m.Edges()
+    m.reach_polkit(e, v)
+    assert "u:R0" in {d for _, ds in e.table.items() for d, _ in ds}, dict(e.table)
 
 
 def reach_sudo_a_negated_user_or_group_is_no_edge():
     m.sudo_rules = lambda name: [("!x:!g", "(!x:!g) ALL"), ("y:g", "(y:g) ALL")]
-    v = NS(users={"bob": (5, 5)}, canon=lambda n: n, principal=lambda t: t, gid_name=lambda g: g)
+    v = NS(users={"bob": (5, 5)}, canon=lambda n: n, principal=lambda t: t, gid_name=lambda g: g,
+           uid_of=lambda n: 5, gid_of=lambda t: None)
     e = m.Edges()
     m.reach_sudo(m.Obs(), e, v, NS(), {}, frozenset())
     eq([d for d, _ in e.table["u:bob"]], ["u:y", "g:g"])
@@ -693,7 +775,8 @@ def sudo_rules_a_runas_list_that_is_not_closed_is_unread():
 
 def reach_sudo_a_group_given_by_gid_is_named_by_the_table_or_by_its_name_else_by_its_token():
     m.sudo_rules = lambda name: [(":#5", "(:#5) ALL"), (":#6", "(:#6) ALL"), (":plain", "(:plain) ALL")]
-    v = NS(users={"bob": (5, 5)}, canon=lambda n: n, principal=lambda t: t, gid_name=lambda g: "n%d" % g)
+    v = NS(users={"bob": (5, 5)}, canon=lambda n: n, principal=lambda t: t, gid_name=lambda g: "n%d" % g,
+           uid_of=lambda n: 5, gid_of=lambda t: int(t[1:]) if t.startswith("#") else None)
     e = m.Edges()
     m.reach_sudo(m.Obs(), e, v, NS(), {5: "docker"}, frozenset())
     eq([d for d, _ in e.table["u:bob"]], ["g:docker", "g:n6", "g:plain"])
@@ -770,7 +853,7 @@ def admins_absent_is_empty_unreadable_is_unread():
 def reach_groups_asks_nothing_of_aether_when_the_list_names_it():
     m.run = lambda argv, stdin=None: (_ for _ in ()).throw(AssertionError("id -G asked for an admin"))
     m.pids_of = lambda s: (_ for _ in ()).throw(AssertionError("the processes of an admin read"))
-    v = NS(users={"bob": (5, 7)}, uid=2002, gid=2002, canon=lambda n: n, members=lambda n: [])
+    v = NS(users={"bob": (5, 7)}, uid=2002, gid=2002, canon=lambda n: n, holders=lambda g: ["bob"] if g == 7 else [])
     e = m.Edges()
     m.reach_groups(e, v, NS(), {7: "docker"}, frozenset({"aether"}))
     eq([d for d, _ in e.table["u:bob"]], ["g:docker"])
@@ -779,7 +862,7 @@ def reach_groups_asks_nothing_of_aether_when_the_list_names_it():
 def reach_sudo_asks_nothing_of_an_admin():
     asked = []
     m.sudo_rules = lambda name: asked.append(name) or []
-    v = NS(users={"aether": (2, 2), "bob": (5, 5), "siy": (6, 6)}, canon=lambda n: n)
+    v = NS(users={"aether": (2, 2), "bob": (5, 5), "siy": (6, 6)}, canon=lambda n: n, uid_of=lambda n: {"aether": 2, "bob": 5, "siy": 6}[n])
     m.reach_sudo(m.Obs(), m.Edges(), v, NS(), {}, frozenset({"aether", "siy"}))
     eq(asked, ["bob"])
 
@@ -791,8 +874,8 @@ def read_aether_reads_the_list_and_builds_the_view_even_where_no_account_of_aeth
     seen = []
     m.read_admins = listed
     m.find_account = lambda: None
-    m.View = lambda account: seen.append(account) or (_ for _ in ()).throw(m.Unread("boom"))
-    o = m.read_aether({"take": False, "subject": NS(user="u"), "taken_as": "t"})
+    m.View = lambda account, privileged=None: seen.append(account) or (_ for _ in ()).throw(m.Unread("boom"))
+    o = m.read_aether({"take": False, "subject": NS(user="u", uid=7), "taken_as": "t"})
     eq((o.unread, o.rules, seen), (["aether: boom"], ["aether: the list is not root-only"], [None]))
 
 
@@ -806,7 +889,7 @@ def view_without_an_account_of_aether_knows_no_aether_and_no_uid():
 def read_aether_an_unreadable_list_is_unread_and_the_take_reads_no_list():
     m.read_admins = lambda o: (_ for _ in ()).throw(m.Unread("cannot read /etc/temper/admins: no"))
     m.find_account = lambda: None
-    o = m.read_aether({"take": False, "subject": NS(user="u"), "taken_as": "t"})
+    o = m.read_aether({"take": False, "subject": NS(user="u", uid=7), "taken_as": "t"})
     eq((o.unread, o.rules), (["aether: cannot read /etc/temper/admins: no"], []))
     o = m.read_aether({"take": True})
     eq((o.unread, o.rules), ([], []))

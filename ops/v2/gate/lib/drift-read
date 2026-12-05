@@ -64,6 +64,9 @@ AETHER = "aether"
 # The groups whose members act as root (B4 R): the table of the reach closure and of `take`. OPEN: the gate's own group is named
 # nowhere in ops/v2 or in the design (the gate socket is group temper's), so none is listed.
 ROOT_EQUIVALENT_GROUPS = ("docker", "disk", "lxd", "sudo", "adm", "temper")
+# The gate's own group: temper holds it by design, so it is the one table group that temper's PRIMARY group may be (any other table
+# group as temper's primary group is a finding: D1 names it instead of masking it as `<primary>`).
+GATE_GROUP = "temper"
 UNIT_EXEC = ("ExecStart", "ExecStartPre", "ExecStartPost", "ExecStop", "ExecStopPost", "ExecReload", "ExecCondition")
 UNIT_PROPS = (("Id", "User", "ActiveState", "UnitFileState", "FragmentPath", "DropInPaths", "EnvironmentFiles", "WorkingDirectory",
                "TriggeredBy", "Triggers", "Unit") + UNIT_EXEC)
@@ -208,6 +211,67 @@ def trusted(path):
 
 # ---- identity, /proc ----------------------------------------------------------------------------------------------
 
+# glibc reads an id with strtoul: leading blanks and one `+` are part of the number; nothing else but digits is
+ID_FIELD = re.compile(r"[ \t]*\+?[0-9]+\Z")
+
+
+def id_field(path, number, text):
+    if ID_FIELD.match(text) is None:
+        raise Unread("%s line %d: id field %r is not a number" % (path, number, text[:12]))
+    return int(text.strip().lstrip("+"))
+
+
+def entries(path, text):
+    """[(line number, fields)] of a passwd or group file: blank and `#` lines are skipped (as glibc does); a NIS compat entry (`+`, `-`)
+    is a form this script does not interpret, so the read is Unread, never skipped."""
+    out = []
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped[0] in "+-":
+            raise Unread("%s line %d: a NIS compat entry (%s) is not read" % (path, number, stripped.split(":")[0][:20]))
+        out.append((number, line.split(":")))
+    return out
+
+
+def entries_named(path, name):
+    """[(line number, fields)] of the lines of passwd whose first field is `name` (other lines, a compat entry among them, are not read)."""
+    return [(n, line.split(":")) for n, line in enumerate(read_text(path).splitlines(), 1) if line.split(":")[0] == name]
+
+
+def passwd_line(number, f, path="/etc/passwd"):
+    """(name, uid, gid) of one passwd line: seven fields, numeric ids; any other form is Unread."""
+    if len(f) != 7 or not f[0].strip():
+        raise Unread("%s line %d: not an account line" % (path, number))
+    return f[0], id_field(path, number, f[2]), id_field(path, number, f[3])
+
+
+def passwd_records():
+    """[(name, uid, gid)] of /etc/passwd in file order; a name twice is Unread (glibc answers the first, the second is skipped)."""
+    out, seen = [], set()
+    for number, f in entries("/etc/passwd", read_text("/etc/passwd")):
+        rec = passwd_line(number, f)
+        if rec[0] in seen:
+            raise Unread("/etc/passwd line %d: the name %s is a second account" % (number, rec[0]))
+        seen.add(rec[0])
+        out.append(rec)
+    return out
+
+
+def group_records():
+    """[(name, gid, [members])] of /etc/group in file order; a malformed line, a compat entry or a name twice is Unread."""
+    out, seen = [], set()
+    for number, f in entries("/etc/group", read_text("/etc/group")):
+        if len(f) < 3 or not f[0].strip():
+            raise Unread("/etc/group line %d: not a group line" % number)
+        if f[0] in seen:
+            raise Unread("/etc/group line %d: the name %s is a second group" % (number, f[0]))
+        seen.add(f[0])
+        out.append((f[0], id_field("/etc/group", number, f[2]), [m for m in (f[3].split(",") if len(f) > 3 else []) if m]))
+    return out
+
+
 class Subject:
     def __init__(self, role, user, ids=None):
         self.role = role
@@ -217,12 +281,12 @@ class Subject:
         if ids is not None:  # an account of another NSS source: its ids are given
             self.uid, self.gid = ids
             return
-        for line in read_text("/etc/passwd").splitlines():
-            f = line.split(":")
-            if len(f) >= 4 and f[0] == user:
-                if not (f[2].isdigit() and f[3].isdigit()):
-                    raise Refused("passwd line of %s has no numeric uid and gid" % user)
-                self.uid, self.gid = int(f[2]), int(f[3])
+        for number, f in entries_named("/etc/passwd", user):  # the first line of the name, as glibc answers it
+            try:
+                _, self.uid, self.gid = passwd_line(number, f)
+            except Unread as e:
+                raise Refused("passwd line of %s has no numeric uid and gid: %s" % (user, e))
+            break
         if self.uid is None:
             raise Unread("no such user: " + user)
 
@@ -232,12 +296,16 @@ class Subject:
 
 
 def groups_map():
+    """{gid: name}: the first group of a gid, as glibc answers it."""
     out = {}
-    for line in read_text("/etc/group").splitlines():
-        f = line.split(":")
-        if len(f) >= 3 and f[2].isdigit():
-            out[int(f[2])] = f[0]
+    for name, gid, _ in group_records():
+        out.setdefault(gid, name)
     return out
+
+
+def danger_gids():
+    """The gids of the root-equivalent groups other than the gate's own: temper's primary group is never one of them."""
+    return {gid for name, gid, _ in group_records() if name in ROOT_EQUIVALENT_GROUPS and name != GATE_GROUP}
 
 
 def proc_status(pid):
@@ -328,26 +396,27 @@ def read_mounts(ctx):
     return o
 
 
-def role_group(subject, gid, names):
-    return "<primary>" if gid == subject.gid else names.get(gid, "gid:%d" % gid)
+def role_group(subject, gid, names, danger):
+    """The key name of a group: temper's primary group is `<primary>` (the baseline's uid has its own), unless its gid is a root-equivalent
+    group (F3: primary docker or disk is named, so it is `new` against the baseline)."""
+    return "<primary>" if gid == subject.gid and gid not in danger else names.get(gid, "gid:%d" % gid)
 
 
-def read_groups_of(subject, names, o):
+def read_groups_of(subject, names, danger, o):
     r = run([tool("id"), "-Gn", subject.user])
     if r.returncode != 0:
         raise Unread("id -Gn %s failed" % subject.user)
-    primary = names.get(subject.gid)
+    primary = None if subject.gid in danger else names.get(subject.gid)
     for g in r.stdout.split():
         o.keys.add("%s:%s" % (subject.role, "<primary>" if g == primary else g))
     for st in pids_of(subject).values():
         for gid in {int(x) for x in st.get("Gid", []) + st.get("Groups", [])}:
-            o.keys.add("%s:%s" % (subject.role, role_group(subject, gid, names)))
+            o.keys.add("%s:%s" % (subject.role, role_group(subject, gid, names, danger)))
 
 
 def read_d1(ctx):
     o = Obs()
-    names = groups_map()
-    read_groups_of(ctx["subject"], names, o)
+    read_groups_of(ctx["subject"], groups_map(), danger_gids(), o)
     return o
 
 
@@ -810,39 +879,61 @@ class Edges:
 
 
 class View:
-    """The principals and groups the closure reads, once: the passwd and group files, completed by getent where the files do not hold
-    a group (NSS answers in the order of nsswitch, so the file's record wins)."""
+    """THE canonical view of the principals and groups the closure reads (C-V223-R1), built once from the passwd and group files (every
+    form glibc accepts is parsed or Unread, none is skipped), completed by getent where the files do not hold a group (NSS answers in the
+    order of nsswitch, so the file's record wins). Identity is the UID: every name of a uid is one principal, named by `canonical`; the
+    membership of a gid is the accounts whose primary gid it is plus the members the group lists. Every check reads only this view."""
 
-    def __init__(self, account):
-        """`account`: the passwd fields of aether, None where no source knows it (the closure then runs without aether)."""
-        self.users, self.groups = {}, {}
-        for line in read_text("/etc/passwd").splitlines():
-            f = line.split(":")
-            if len(f) >= 4 and f[2].isdigit() and f[3].isdigit():
-                self.users.setdefault(f[0], (int(f[2]), int(f[3])))
-        for line in read_text("/etc/group").splitlines():
-            f = line.split(":")
-            if len(f) >= 3 and f[2].isdigit():
-                self.groups.setdefault(f[0], (int(f[2]), [m for m in (f[3].split(",") if len(f) > 3 else []) if m]))
+    def __init__(self, account, privileged=None):
+        """`account`: the passwd fields of aether, None where no source knows it (the closure then runs without aether).
+        `privileged`: {uid: name} of the identities that are power by themselves (root's uid, temper's): a name of such a uid other than
+        the given one is an alias, which `aliases` lists."""
+        self.privileged = dict(privileged or {})
+        self.users, self.groups, self.listed = {}, {}, collections.defaultdict(set)
+        for name, uid, gid in passwd_records():
+            self.users[name] = (uid, gid)
+        for name, gid, members in group_records():
+            self.groups[name] = (gid, members)
+            for m in members:
+                self.listed[m].add(gid)
         self.uid = self.gid = None
         self.aether = set()
         if account is None:
             return
-        self.uid, self.gid = int(account[2]), int(account[3])
+        self.uid, self.gid = id_field("aether", 0, account[2]), id_field("aether", 0, account[3])
         self.users.setdefault(AETHER, (self.uid, self.gid))
-        self.aether = {n for n, (u, _) in self.users.items() if u == self.uid} | {AETHER}
         record = getent("passwd", str(self.uid))  # by uid: another name of the same uid is aether as well
         if record is not None:
-            self.aether.add(record.split(":")[0])
+            name, uid, gid = passwd_line(0, record.split(":"), "getent passwd")
+            self.users.setdefault(name, (uid, gid))
+        self.aether = {n for n, (u, _) in self.users.items() if u == self.uid} | {AETHER}
+
+    def uid_of(self, name):
+        return self.users[name][0] if name in self.users else None
+
+    def canonical(self, uid):
+        """The one name of a uid: the privileged name, aether for aether's uid, else its first name in the file that no privileged
+        identity uses (a name `root` of another uid is `uid:N`, never root)."""
+        if uid in self.privileged:
+            return self.privileged[uid]
+        if uid == self.uid:
+            return AETHER
+        taken = set(self.privileged.values())
+        return next((n for n, (u, _) in self.users.items() if u == uid and n not in taken), "uid:%d" % uid)
 
     def canon(self, name):
-        return AETHER if name in self.aether else name
+        return self.canonical(self.users[name][0]) if name in self.users else name
+
+    def aliases(self):
+        """[(name, uid, canonical name)]: the names other than the privileged one that hold a privileged uid (F1)."""
+        return sorted((n, u, self.privileged[u]) for n, (u, _) in self.users.items() if u in self.privileged and n != self.privileged[u])
 
     def principal(self, token):
-        """The name a sudo runas token stands for (`#id` by the files' uid)."""
-        if token.startswith("#") and token[1:].isdigit():
+        """The principal a sudo runas token stands for: a `#id` or a name, resolved to its uid first."""
+        if re.match(r"#[0-9]+\Z", token):
             uid = int(token[1:])
-            return self.canon(next((n for n, (u, _) in sorted(self.users.items()) if u == uid), token))
+            known = uid in self.privileged or uid == self.uid or any(u == uid for u, _ in self.users.values())
+            return self.canonical(uid) if known else token
         return self.canon(token)
 
     def group(self, name):
@@ -853,15 +944,29 @@ class View:
             if f is not None and (len(f) < 3 or not f[2].isdigit()):
                 raise Unread("getent group %s answered a malformed record" % name)
             self.groups[name] = None if f is None else (int(f[2]), [m for m in (f[3].split(",") if len(f) > 3 else []) if m])
+            for m in ([] if f is None else self.groups[name][1]):
+                self.listed[m].add(self.groups[name][0])
         return self.groups[name]
 
+    def gids_of(self, name):
+        """Every gid an account holds: its primary gid and the gids of the groups that list it."""
+        return ({self.users[name][1]} if name in self.users else set()) | self.listed.get(name, set())
+
+    def holders(self, gid):
+        """Every principal of a gid: the accounts whose primary gid it is and the names the groups of that gid list."""
+        return sorted({self.canon(n) for n in set(self.users) | set(self.listed) if gid in self.gids_of(n)})
+
     def members(self, name):
-        """Every principal of the group: listed members and the users whose primary group it is."""
+        """Every principal of the group `name` (none where no source has the group)."""
         got = self.group(name)
-        if got is None:
-            return []
-        gid, listed = got
-        return sorted({self.canon(m) for m in listed} | {self.canon(n) for n, (_, g) in self.users.items() if g == gid})
+        return [] if got is None else self.holders(got[0])
+
+    def gid_of(self, token):
+        """The gid a sudo runas group token stands for (`#id`, or a name resolved to its gid); None where no source has the group."""
+        if re.match(r"#[0-9]+\Z", token):
+            return int(token[1:])
+        got = self.group(token)
+        return None if got is None else got[0]
 
     def gid_name(self, gid):
         return next((n for n, v in sorted(self.groups.items()) if v is not None and v[0] == gid), None)
@@ -898,15 +1003,18 @@ def table_gids(view, subject):
     return out
 
 
+def reach_aliases(edges, view):
+    """Edges of the names other than root and temper that hold root's or temper's uid: such a name IS that identity (F1)."""
+    for name, uid, canon in view.aliases():
+        edges.add(node("u", name), node("u", canon), "account %s has uid %d, the uid of %s" % (name, uid, canon))
+
+
 def reach_groups(edges, view, subject, gids, exempt):
     """Edges of every group membership; what aether's own processes hold is read only where aether is no admin and exists (`exempt`)."""
     held_by = collections.defaultdict(set)  # principal -> gids
-    for gid, name in gids.items():
-        for member in view.members(name):
+    for gid in gids:
+        for member in view.holders(gid):
             held_by[member].add(gid)
-    for name, (_, gid) in view.users.items():
-        if gid in gids:
-            held_by[view.canon(name)].add(gid)
     if AETHER not in exempt:
         r = run([tool("id"), "-G", AETHER])
         if r.returncode != 0 or not r.stdout.split() or not all(x.isdigit() for x in r.stdout.split()):
@@ -953,7 +1061,7 @@ def reach_sudo(o, edges, view, subject, gids, exempt):
     """Edges of every sudo rule of every principal outside `exempt` (the admins): to a user (runas), to a group (runas group), to anyone
     (ALL, a negation list, a `%group` or `+netgroup` set: whoever is outside the named exclusions is not bounded)."""
     for who in sorted(view.users):
-        if who == "root" or view.canon(who) in exempt:
+        if view.uid_of(who) == 0 or view.canon(who) in exempt:  # uid 0 is root, whatever its name (a second name of it is an alias, red unless listed)
             continue
         try:
             rules = sudo_rules(who)
@@ -974,7 +1082,7 @@ def reach_sudo(o, edges, view, subject, gids, exempt):
                     edges.add(src, node("u", view.principal(token)), power)
             for token in gtoks:
                 if not token.startswith("!"):
-                    gid = int(token[1:]) if token.startswith("#") and token[1:].isdigit() else None
+                    gid = view.gid_of(token)
                     edges.add(src, node("g", gids.get(gid, view.gid_name(gid) if gid is not None else token)), power)
 
 
@@ -1107,7 +1215,7 @@ def polkit_returns(path, text):
 def reach_polkit(edges, view):
     """Edges of the polkit rule files of /etc and /usr/share: a rule that grants (YES, AUTH_SELF) to a principal other than root gives
     it root (an `addAdminRule` names the identities that approve as administrators: they act as root)."""
-    everyone = [node("u", view.canon(n)) for n in sorted(view.users) if n != "root"]
+    everyone = [node("u", c) for c in sorted({view.canon(n) for n in view.users}) if c != view.canonical(0)]
     for d in POLKIT_RULE_DIRS:
         listing = host_read(d, "list")
         if listing.state == UNREADABLE:
@@ -1129,7 +1237,7 @@ def reach_polkit(edges, view):
             for kind, n in sorted(who):
                 members = everyone if kind == "*" else ([node("u", view.canon(n))] if kind == "u" else [node("u", m) for m in view.members(n)])
                 for m in members:
-                    edges.add(m, node("u", "root"), "polkit rule %s grants it root (%s)" % (path, "everyone" if kind == "*" else ("user " if kind == "u" else "group ") + n))
+                    edges.add(m, node("u", view.canonical(0)), "polkit rule %s grants it root (%s)" % (path, "everyone" if kind == "*" else ("user " if kind == "u" else "group ") + n))
 
 
 def reach_units(edges, view):
@@ -1144,7 +1252,7 @@ def reach_units(edges, view):
         return
     hits, _ = chain_hits(Subject(AETHER, AETHER, (uid, view.gid)), paths, (), uid)
     for d in blocks:
-        user = d.get("User") or "root"
+        user = d.get("User") or "0"  # a unit without a User runs as uid 0
         user = view.principal("#" + user) if user.isdigit() else view.canon(user)
         for path in sorted(unit_files(d) & set(hits)):
             comp, how = hits[path]
@@ -1265,20 +1373,24 @@ def read_aether(ctx):
     except Unread as e:
         o.unread.append("aether: %s" % e)
         return o
-    if account is not None and (len(account) != 7 or not (account[2].isdigit() and account[3].isdigit())):
+    try:
+        if account is not None:
+            passwd_line(0, account, "the passwd line of aether")
+    except Unread:
         o.unread.append("aether: passwd line of aether is malformed")
         return o
     subject = ctx["subject"]
     edges = Edges()
     try:
-        view = View(account)
+        view = View(account, {0: "root", subject.uid: subject.user})
         gids = table_gids(view, subject)
     except Unread as e:
         o.unread.append("aether: %s" % e)
         return o
     admins = frozenset(view.canon(n) for n in listed)
-    allowed = {"root", subject.user, ctx["taken_as"]} | admins
+    allowed = {"root", subject.user, view.canon(ctx["taken_as"])} | admins | set(listed)  # raw listed names too: an alias is a name, not its uid
     exempt = admins if account is not None else admins | {AETHER}  # aether is read (as a subject of its own) only where it exists and is no admin
+    reach_aliases(edges, view)
     steps = [lambda: reach_groups(edges, view, subject, gids, exempt), lambda: reach_sudo(o, edges, view, subject, gids, exempt),
              lambda: reach_polkit(edges, view)]
     if AETHER not in exempt:
@@ -1390,7 +1502,7 @@ def take(user, rev):
         refuse("the scratch uid breaks a rule class: " + "; ".join(broken)[:300])
     primary = groups_map().get(subject.gid)
     held = {k.split(":", 1)[1] for k in results["D1"].keys} | ({primary} if primary else set())
-    reach = [g for g in ROOT_EQUIVALENT_GROUPS if g in held and g != primary]  # (B4 F6) a group of the table the uid is in or holds
+    reach = [g for g in ROOT_EQUIVALENT_GROUPS if g in held and not (g == primary == GATE_GROUP)]  # (B4 F6) a group of the table the uid is in or holds
     if reach:
         refuse("the scratch uid %s reaches a root-equivalent group: %s" % (user, ", ".join(reach)))
     reason = "taken as scratch uid %s (uid temper's grants) %s" % (user, when)
