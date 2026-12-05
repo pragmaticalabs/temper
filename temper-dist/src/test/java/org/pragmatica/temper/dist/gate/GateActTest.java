@@ -549,6 +549,19 @@ class GateActTest {
         refused(asTemper("h-bytes", "/usr/local/lib/temper-gate/alloc", "1"), 83);
     }
 
+    /// The `{pid}` and `{start}` holes went with the Host reader (section 13.4 refactor): a row that names one has a malformed hole.
+    @ParameterizedTest
+    @ValueSource(strings = {"{pid}", "{start}"})
+    void aHoleOfARemovedKind_is83(String hole) throws Exception {
+        host.write("etc/temper/host-gates.rows",
+                   ACT_ROWS + "\nid: h-removed\nkind: read\nact: gate /usr/local/lib/temper-gate/probe " + hole + " | target: the host\n")
+            .installed();
+        var result = asTemper("h-removed", "/usr/local/lib/temper-gate/probe", "4");
+
+        refused(result, 83);
+        assertThat(result.err()).contains("row h-removed has a malformed hole " + hole);
+    }
+
     @Test
     void anUncappedSlice_is82() throws Exception {
         host.write("sys/fs/cgroup/user.slice/memory.max", "max\n");
