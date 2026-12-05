@@ -306,7 +306,7 @@ CONDITIONS = {}
 
 
 def condition(row_id, kind):
-    if kind == "read":
+    if kind == "readX":
         return []
     evaluate_row = CONDITIONS.get(row_id)
     if evaluate_row is None:
