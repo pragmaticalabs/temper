@@ -171,12 +171,11 @@ public sealed interface HostText {
     }
 
     private static Result<HostTable> recorded(Grammar grammar, Form.Records form, List<String> fields) {
-        return Result.all(numbered(grammar, form, fields), listed(grammar, form, fields)).map((figures, names) -> HostTable.hostTable(grammar.what(),
-                                                                                                                                      figures,
-                                                                                                                                      Map.of(),
-                                                                                                                                      words(form,
-                                                                                                                                            fields),
-                                                                                                                                      names));
+        return numbered(grammar, form, fields).map(figures -> HostTable.hostTable(grammar.what(),
+                                                                                  figures,
+                                                                                  Map.of(),
+                                                                                  words(form, fields),
+                                                                                  Map.of()));
     }
 
     /// The figures of the NUMBER fields: every one is checked as a number, and the ones with a name are kept.
@@ -194,21 +193,6 @@ public sealed interface HostText {
         return figure(what, name, Shape.NUMBER, field).map(figure -> Map.entry(name, figure));
     }
 
-    /// The comma lists of the LIST fields: every one is checked (none of its words empty), and the ones with a name are kept.
-    private static Result<Map<String, List<String>>> listed(Grammar grammar, Form.Records form, List<String> fields) {
-        return inOrder(IntStream.range(0,
-                                       fields.size())
-                                .filter(index -> kindOf(form, index) == Field.Kind.LIST)
-                                .mapToObj(index -> listCell(grammar.what(),
-                                                            form.fields().get(index).name(),
-                                                            fields.get(index)))
-                                .toList()).map(HostText::kept);
-    }
-
-    private static Result<Map.Entry<String, List<String>>> listCell(String what, String name, String field) {
-        return names(what, field).map(names -> Map.entry(name, names));
-    }
-
     private static <V> Map<String, V> kept(List<Map.Entry<String, V>> entries) {
         return entries.stream()
                       .filter(HostText::named)
@@ -218,18 +202,6 @@ public sealed interface HostText {
     private static boolean named(Map.Entry<String, ?> entry) {
         return ! entry.getKey()
                       .isEmpty();
-    }
-
-    /// The words of a comma list: none for an empty one, and no word of it empty.
-    private static Result<List<String>> names(String what, String field) {
-        var words = field.isEmpty()
-                    ? List.<String> of()
-                    : List.of(field.split(",", -1));
-
-        return words.stream()
-                    .noneMatch(String::isEmpty)
-               ? success(words)
-               : HostError.Malformed.malformed(what, "a name of the list is empty: " + field).result();
     }
 
     private static Map<String, String> words(Form.Records form, List<String> fields) {

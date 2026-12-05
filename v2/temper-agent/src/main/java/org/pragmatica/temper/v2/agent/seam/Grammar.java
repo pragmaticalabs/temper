@@ -146,9 +146,7 @@ public record Grammar(String what,
             /// Any text (it holds no separator, and no line end).
             WORD,
             /// A decimal number.
-            NUMBER,
-            /// No text or comma-separated words, none of them empty: the members of a group.
-            LIST
+            NUMBER
         }
 
         public Field(String name, Kind kind) {
