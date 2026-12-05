@@ -5,6 +5,7 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -20,7 +21,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// Mutations: the byte rule dropped or widened (each of [#aByteOutsideThePrintableAscii_is83]); the trailing-space rule dropped
 /// ([#aTrailingSpace_is83]); the final-newline rule dropped ([#aMissingFinalNewline_is83]); the duplicate-block rule dropped
-/// ([#aDuplicateBlock_is83]); a field rule dropped ([#aMalformedHostsMapLine_is83]).
+/// ([#aDuplicateBlock_is83]); a field rule dropped ([#aMalformedHostsMapLine_is83]);
+/// the `--parse` token set widened past `rows` ([#parse_anUnknownToken_hosts_is83_beforeStdinIsRead]).
 class GateStrictTest {
     @TempDir
     Path dir;
@@ -143,5 +145,24 @@ class GateStrictTest {
         host.standing("# a note with a tab\t and é\n").installed();
 
         assertThat(host.run("--check", "reboot").rc()).isZero();
+    }
+
+    /// C-GATE-PARSE's token form (delta-134 R2): the token set is {rows}; any other token, `hosts` included, is 83 before a byte
+    /// of stdin is read. Arm 1 hands the gate a valid hosts.map on stdin: a gate that accepts the token parses it and exits 0.
+    /// Arm 2 leaves stdin open and never closed: a gate that reads it blocks until the timeout. The control is `--parse rows`.
+    @Test
+    @Timeout(30)
+    void parse_anUnknownToken_hosts_is83_beforeStdinIsRead() throws Exception {
+        var hosts = GateFixture.runInstalledWithStdin(bytes("bigboy bigboy-temper temper\n"), "--parse", "hosts");
+
+        assertThat(hosts.rc()).as(hosts.err()).isEqualTo(83);
+        assertThat(hosts.out()).isEmpty();
+        assertThat(hosts.err()).contains("--parse takes one of: rows");
+        assertThat(GateFixture.runInstalledWithStdin(null, "--parse", "hosts").rc()).isEqualTo(83);
+
+        var rows = GateFixture.runInstalledWithStdin(bytes(GateFixture.ROWS), "--parse", "rows");
+
+        assertThat(rows.rc()).as(rows.err()).isZero();
+        assertThat(rows.out()).startsWith("row reboot reaching 1\n").contains("row drift-read read 1\n");
     }
 }
