@@ -31,7 +31,7 @@ public sealed interface SealedHashes {
     private static Result<Option<Sealed>> sealedOf(TicketBytes files, TicketId id) {
         return files.findBytes(id, BookPaths.SEALED)
                     .flatMap(bytes -> bytes.map(body -> hashed(id, body))
-                                         .or(success(none())));
+                                           .or(success(none())));
     }
 
     private static Result<Option<Sealed>> hashed(TicketId id, byte[] body) {
