@@ -16,7 +16,7 @@ PER-OUTCOME MEANING (issue #100), for a build whose tests ran in the mutant's ow
                    does not rule out a flake of that test: re-run once before trusting it. Tallied apart; exit code as for RED.
   SURVIVED         ZERO failing testcases, and nothing else (a failure outside the expect list is KILLED-ELSEWHERE, never SURVIVED).
 CREDIT (multi-module soundness): a mutant is credited RED/KILLED-ELSEWHERE/SURVIVED only if, in ITS OWN module (a module whose control
-reports held the expected test class), a surefire/failsafe XML newer than the build marker names each expected class and
+reports held the expected test class), a report XML (BB_REPORT_DIRS of bb-queue-lib.sh) newer than the build marker names each expected class and
 has testcases > 0. A red module fails the reactor, so modules downstream of it never run and leave stale or no XML:
 their mutants are NOT-RUN, never SURVIVED (#162: except that a MULTI-MODULE spec, `-am`/`-amd` in extra or a comma list in `pl`, runs its MUTANT builds with
 -Dmaven.test.failure.ignore=true, so a red upstream module does not stop the downstream ones: they run their tests, and a downstream expect list can
@@ -84,7 +84,7 @@ its RUNNING build ends by itself or at its bound, which the ticket carries (the 
 driver or not; this driver reads that rc 124 as the same TIMEOUT when the ticket carries bound_hit= (an rc 124 of the job itself
 without it is an ordinary build: BUILD-FAIL when no testcase failed). A SIGTERM to the driver restores the files of an open mutation window (preflight or mutant build) before it dies; SIGKILL cannot be caught and leaves the tree mutated.
 """
-import json, math, os, re, signal, subprocess, sys, time, shutil
+import fnmatch, json, math, os, re, signal, subprocess, sys, time, shutil
 import xml.etree.ElementTree as ET
 
 HOME = os.path.expanduser("~")
@@ -333,12 +333,33 @@ def compile_args(build):
     return a + ["test-compile"]
 
 
+def report_globs():
+    """BB_REPORT_DIRS of bb-queue-lib.sh next to this script (#189, the one definition), asked through bash; [] when it cannot be read:
+    no report is then found and the run says so, never a second spelling of the names."""
+    lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "bb-queue-lib.sh")
+    try:
+        r = subprocess.run(["bash", "-c", 'LIB_READONLY=1; . "$1" > /dev/null 2>&1 || exit 99; printf %s "$BB_REPORT_DIRS"', "bb-mutate", lib],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return r.stdout.decode("utf-8", "replace").split() if r.returncode == 0 else []
+
+
+def report_dir_index(parts, globs):
+    """index of the path component that is a report directory (a glob match directly under `target`), else -1"""
+    for i in range(1, len(parts)):
+        if parts[i - 1] == "target" and any(fnmatch.fnmatchcase(parts[i], g) for g in globs):
+            return i
+    return -1
+
+
 def collect_xml(co, marker_ns):
     files = []
+    globs = report_globs()
     for root, dirs, fs in os.walk(co):
         if root == co:
             dirs[:] = [d for d in dirs if d not in (".m2-local", ".git", ".bb")]
-        if root.endswith("surefire-reports") or root.endswith("failsafe-reports"):
+        if report_dir_index(os.path.relpath(root, co).split(os.sep), globs) >= 0:
             for f in fs:
                 if f.endswith(".xml"):
                     p = os.path.join(root, f)
@@ -361,8 +382,9 @@ def collect_xml(co, marker_ns):
             cases.append((cn, nm, failed))
             names.add(cn)
             n += 1
-        # module = the directory holding target/{surefire,failsafe}-reports
-        suites.append(dict(moddir=os.path.dirname(os.path.dirname(os.path.dirname(p))), names=names, n=n))
+        # module = the directory holding target/<report directory>
+        parts = os.path.relpath(p, co).split(os.sep)
+        suites.append(dict(moddir=os.path.join(co, *parts[:report_dir_index(parts, globs) - 1]), names=names, n=n))
     return files, cases, bad, suites
 
 

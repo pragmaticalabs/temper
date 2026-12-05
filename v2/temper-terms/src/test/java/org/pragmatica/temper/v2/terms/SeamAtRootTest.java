@@ -39,7 +39,7 @@ class SeamAtRootTest {
         var terms = Fixtures.write(dir, "terms", Fixtures.CONTROLLER);
         var meminfo = Fixtures.write(dir, "meminfo", Fixtures.liveMeminfo());
 
-        for (var command : List.of("live total", "get L", "derive q", "check")) {
+        for (var command : List.of("live total", "get L", "get disk_floor", "derive q", "check", "sha256")) {
             var line = List.of(Commands.line(command, terms, meminfo));
             Asserts.refused(TermsProgram.runWith(AS_EUID_0, withScript(line)), 83, "test-seam-at-root", command + " at euid 0");
         }

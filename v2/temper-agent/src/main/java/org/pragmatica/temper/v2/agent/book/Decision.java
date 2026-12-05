@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.book;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 
 
 /// The agent's answer to one offer (AD3): accepted, with the record that goes into `accept.json` and the entry that is listed
@@ -21,14 +22,19 @@ public sealed interface Decision {
         }
     }
 
-    record Refused(Refusal reason, PollBody.Refused listed) implements Decision {
-        public Refused(Refusal reason, PollBody.Refused listed) {
+    record Refused(RefusalReason reason, PollBody.Refused listed) implements Decision {
+        public Refused(RefusalReason reason, PollBody.Refused listed) {
             this.reason = reason;
             this.listed = listed;
             Components.nonNull(this);
         }
 
         public static Refused refused(Offer offer, Refusal reason) {
+            return refused(offer, reason.reason());
+        }
+
+        /// A refusal the host decides, not the admission rules: `disk-low` is in S1's table and in none of AD3's six.
+        public static Refused refused(Offer offer, RefusalReason reason) {
             return new Refused(reason,
                                PollBody.Refused.refused(offer.id(), reason.text()));
         }
