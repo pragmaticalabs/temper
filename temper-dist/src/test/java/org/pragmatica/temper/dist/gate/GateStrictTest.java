@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// The one strict reader of `host-gates.rows` and `hosts.map` (B1, bigbang-plan section 4; the G3 structural finding: the gate
 /// decoded `utf-8, replace`, so a byte the lint never saw could pass the gate): printable ASCII and `\n` only, a final `\n`,
 /// no trailing space; `hosts.map` is `<block> <v2 alias> <v2 uid>` per line, a block once. A refusal is 83, before any
-/// condition is evaluated. `--parse <path>` prints what the one reader parsed (GateTotalTest).
+/// condition is evaluated. `--parse rows` prints what the one reader parsed (GateTotalTest).
 ///
 /// Mutations: the byte rule dropped or widened (each of [#aByteOutsideThePrintableAscii_is83]); the trailing-space rule dropped
 /// ([#aTrailingSpace_is83]); the final-newline rule dropped ([#aMissingFinalNewline_is83]); the duplicate-block rule dropped
@@ -157,7 +157,7 @@ class GateStrictTest {
 
         assertThat(hosts.rc()).as(hosts.err()).isEqualTo(83);
         assertThat(hosts.out()).isEmpty();
-        assertThat(hosts.err()).contains("--parse takes one of: rows");
+        assertThat(hosts.err()).contains("--parse takes one of: rows (the bytes on stdin)");
         assertThat(GateFixture.runInstalledWithStdin(null, "--parse", "hosts").rc()).isEqualTo(83);
 
         var rows = GateFixture.runInstalledWithStdin(bytes(GateFixture.ROWS), "--parse", "rows");

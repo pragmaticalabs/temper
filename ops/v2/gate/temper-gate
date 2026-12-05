@@ -4,8 +4,8 @@
 Two forms. The CHECK form `temper-gate --check <row>` runs steps 2-6 of the contract and execs nothing. The ACT form
 `temper-gate <row> -- <argv...>` is step 1 (the caller), steps 2-6 through the same `evaluate` (step 4 the argv matched to the
 row's gate acts, step 5 the target identity, step 6 the condition), then step 7, the one exec: the row's template filled with the
-matched tokens, never a vector built from anything else. `temper-gate --parse rows|hosts` prints what the one reader parsed from the
-rows file or hosts.map it is given on stdin (bounded; it opens no file, so no byte of a caller-supplied path reaches an open: C-GATE-PARSE). Every host input (rows, hosts.map, the ledger's act id, the numbers) is read by the one reader and
+matched tokens, never a vector built from anything else. `temper-gate --parse rows` prints what the one reader parsed from the
+rows file it is given on stdin (bounded; it opens no file, so no byte of a caller-supplied path reaches an open: C-GATE-PARSE). Every host input (rows, hosts.map, the ledger's act id, the numbers) is read by the one reader and
 the one grammar below. The gate writes nothing: the ledger is appended by root install acts, not here.
 
 Test seam (not part of the installed interface): `main(argv, env)` takes an `Env`. The installed file calls it with
@@ -38,7 +38,7 @@ USER_SERVICE = re.compile(r"/user\.slice/user-([0-9]+)\.slice/user@\1\.service(/
 #   rows     lines of `# note`, blank (ends a block), or `<key>: <value>` (one space, a value starting with a non-space);
 #            a block starts with `id:`, holds `kind:` (one of KINDS) once, other keys once (`act:` any number, `gate ` or `confined `)
 #   hosts    `<id> <id> <id>` per line (block, v2 alias, v2 uid), a block once after lower-casing
-#   --parse  exactly one token, `rows` or `hosts`, matched exactly; the bytes are on stdin, at most PARSE_CAP of them
+#   --parse  exactly one token, `rows`, matched exactly; the bytes are on stdin, at most PARSE_CAP of them
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 DECIMAL = re.compile(r"0|[1-9][0-9]*")
 ROW_LINE = re.compile(r"([a-z]+): (\S.*)")
@@ -68,7 +68,7 @@ ROW_KEYS = frozenset(("id", "action", "hosts", "reach", "own", "kind", "pre", "p
 # The bound on `--parse` input (C-GATE-PARSE): the largest legal rows file x 2. The largest on record is 41,708 bytes (design-v2-r13);
 # rounded up to 64 KiB, doubled. A longer input refuses 83 before any parse.
 PARSE_CAP = 2 * 64 * 1024
-PARSE_KINDS = {"rows": ROWS, "hosts": HOSTS_MAP}
+PARSE_TOKENS = ("rows",)
 KINDS = frozenset(("confined", "capped", "reaching", "read"))
 ACT_FORMS = ("gate ", "confined ")
 # Rows the big-bang plan drops (bigbang-plan section 1): each acted on v1 or is replaced by the one rollback command. A check of
@@ -703,18 +703,15 @@ def check_form(env, row_id):
     return "temper-gate: check %s ok\n" % row_id
 
 
-def parse_form(kind, stdin):
-    """The canonical form of what the one reader (`parse_input`) parses from `stdin`, taken as the rows file (`rows`) or hosts.map
-    (`hosts`): `host <block> <alias> <uid>` per hosts.map line, `row <id> <kind> <gate acts>` per row. The bytes are the caller's,
-    never a path: nothing is opened (the lint pipes the file in with its own rights). Not the installed copy, no ledger: input the
-    check form would refuse fails here the same way, with no output. More than PARSE_CAP bytes refuses 83 before any parse."""
-    name = PARSE_KINDS[kind]
+def parse_form(stdin):
+    """The canonical form of what the one reader (`parse_input`) parses from `stdin`, taken as the rows file: `row <id> <kind> <gate
+    acts>` per row. The bytes are the caller's, never a path: nothing is opened (the lint pipes the file in with its own rights). Not
+    the installed copy, no ledger: input the check form would refuse fails here the same way, with no output. More than PARSE_CAP
+    bytes refuses 83 before any parse."""
     data = stdin.read(PARSE_CAP + 1)
     if len(data) > PARSE_CAP:
         raise Refusal(83, "--parse input exceeds %d bytes" % PARSE_CAP)
-    parsed = parse_input(name, data)
-    if name == HOSTS_MAP:
-        return "".join("host %s %s %s\n" % h for h in parsed)
+    parsed = parse_input(ROWS, data)
     return "".join("row %s %s %d\n" % (i, r["kind"], r["gate_acts"]) for i, r in parsed.items())
 
 
@@ -760,15 +757,15 @@ def main(argv, env=None, stdin=None):
         if len(args) == 2 and args[0] == "--check":
             sys.stdout.write(check_form(env, id_token(args[1])))
             return 0
-        if args[:1] == ["--parse"]:  # exactly one kind token, checked before stdin is touched; any other, missing or extra token: 83
-            if len(args) != 2 or args[1] not in PARSE_KINDS:
-                raise Refusal(83, "--parse takes one of: %s (the bytes on stdin); got %r" % (", ".join(PARSE_KINDS), " ".join(args[1:])[:40]))
-            sys.stdout.write(parse_form(args[1], sys.stdin.buffer if stdin is None else stdin))
+        if args[:1] == ["--parse"]:  # exactly one token, checked before stdin is touched; any other, missing or extra token: 83
+            if len(args) != 2 or args[1] not in PARSE_TOKENS:
+                raise Refusal(83, "--parse takes one of: %s (the bytes on stdin); got %r" % (", ".join(PARSE_TOKENS), " ".join(args[1:])[:40]))
+            sys.stdout.write(parse_form(sys.stdin.buffer if stdin is None else stdin))
             return 0
         if len(args) >= 2 and args[1] == "--":
             id_token(args[0])
             return act_form(env, args[0], args[2:])
-        raise Refusal(USAGE, "usage: temper-gate --check <row> | --parse rows|hosts | <row> -- <argv...>")
+        raise Refusal(USAGE, "usage: temper-gate --check <row> | --parse rows | <row> -- <argv...>")
     except Refusal as r:
         for line in r.residue:
             sys.stdout.write("residue: %s\n" % line)

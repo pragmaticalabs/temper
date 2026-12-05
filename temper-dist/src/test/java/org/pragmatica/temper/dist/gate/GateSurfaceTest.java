@@ -128,6 +128,6 @@ class GateSurfaceTest {
                                           "state, data = host_read(FILE, env.path(\"/etc/passwd\"))",
                                           "state, data = host_read(FILE, env.path(\"%s/%s/memory.max\" % (CGROUP_ROOT, m.group(1))))",
                                           "state, data = host_read(FILE, env.path(\"/proc/1/limits\"))");
-        assertThat(lines).as("--parse is given its input as bytes, never a path").contains("def parse_form(kind, stdin):");
+        assertThat(lines).as("--parse is given its input as bytes, never a path").contains("def parse_form(stdin):");
     }
 }

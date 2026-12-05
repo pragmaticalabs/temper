@@ -27,8 +27,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// ([#aHostsMapBlockDifferingOnlyInCase_is83]); an empty rows file ([#anEmptyRowsFile_is83]); a pid `1_0` or `-5`
 /// ([#aPidThatIsNotACanonicalDecimal_is83]).
 ///
-/// Mutations: any one grammar rule dropped (each parameter of the tests above names the rule it pins); `--parse` reading a
-/// path other than the one given, or not through the one reader ([#parse_emitsTheCanonicalForm_ofTheFileGiven],
+/// Mutations: any one grammar rule dropped (each parameter of the tests above names the rule it pins); `--parse` taking a
+/// path, or not through the one reader ([#parse_emitsTheCanonicalForm_ofTheBytesGiven],
 /// [#parse_refusesWhatCheckRefuses]).
 class GateTotalTest {
     @TempDir
@@ -51,9 +51,9 @@ class GateTotalTest {
         return host.run("--check", "reboot");
     }
 
-    /// `file` names the kind the lint pipes: the rows file or hosts.map; the bytes go in on stdin, no path is given.
-    private GateFixture.Result parseWith(String file, String text) throws Exception {
-        return GateFixture.runInstalledWithStdin(bytes(text), "--parse", file.equals("hosts.map") ? "hosts" : "rows");
+    /// The lint pipes the rows file in on stdin; no path is given.
+    private GateFixture.Result parseWith(String text) throws Exception {
+        return GateFixture.runInstalledWithStdin(bytes(text), "--parse", "rows");
     }
 
     private static final String ONE = "id: extra\nkind: read\nact: gate /usr/local/lib/temper-v2/gate/x | target: the host\n";
@@ -117,7 +117,7 @@ class GateTotalTest {
     @MethodSource("badRows")
     void aMalformedRowsFile_is83_throughCheckAndThroughParse(String text) throws Exception {
         var check = checkWith("host-gates.rows", text);
-        var parse = parseWith("host-gates.rows", text);
+        var parse = parseWith(text);
 
         assertThat(check.rc()).as(text).isEqualTo(83);
         assertThat(check.out()).isEmpty();
@@ -204,7 +204,7 @@ class GateTotalTest {
         var text = "# top\n\n# a note above a block\nid: a\n# a note inside\nkind: read\nact: gate /x | target: t\n\n\n# end\n";
 
         assertThat(checkWith("host-gates.rows", text).rc()).isEqualTo(80);
-        assertThat(parseWith("host-gates.rows", text).out()).isEqualTo("row a read 1\n");
+        assertThat(parseWith(text).out()).isEqualTo("row a read 1\n");
     }
 
     // ---- hosts.map
@@ -214,25 +214,22 @@ class GateTotalTest {
                             "cloudbb-10 a temper\nCloudBB-10 a temper\n"})
     void aHostsMapBlockDifferingOnlyInCase_is83(String text) throws Exception {
         var check = checkWith("hosts.map", text);
-        var parse = parseWith("hosts.map", text);
 
         assertThat(check.rc()).isEqualTo(83);
         assertThat(check.err()).contains("hosts.map repeats block");
-        assertThat(parse.rc()).isEqualTo(83);
-        assertThat(parse.out()).isEmpty();
     }
 
     @Test
-    void anEmptyHostsMap_is83_throughParseToo() throws Exception {
-        var parse = parseWith("hosts.map", "");
+    void anEmptyHostsMap_is83() throws Exception {
+        var check = checkWith("hosts.map", "");
 
-        assertThat(parse.rc()).isEqualTo(83);
-        assertThat(parse.err()).contains("hosts.map is empty");
+        assertThat(check.rc()).isEqualTo(83);
+        assertThat(check.err()).contains("hosts.map is empty");
     }
 
     @Test
     void aSharedAlias_isAllowed() throws Exception {
-        assertThat(parseWith("hosts.map", "a x temper\nb x temper\n").out()).isEqualTo("host a x temper\nhost b x temper\n");
+        assertThat(checkWith("hosts.map", "a x temper\nb x temper\n").rc()).isZero();
     }
 
     // ---- argv
@@ -308,15 +305,14 @@ class GateTotalTest {
         assertThat(result.err()).doesNotContain("is not a row id");
     }
 
-    // ---- --parse <rows|hosts>, the bytes on stdin (C-GATE-PARSE: no byte of a caller-supplied path reaches an open())
+    // ---- --parse rows, the bytes on stdin (C-GATE-PARSE: no byte of a caller-supplied path reaches an open())
 
     /// The bound: the largest legal rows file x 2 (the largest on record is 41,708 bytes; rounded up to 64 KiB, doubled).
     static final int CAP = 2 * 64 * 1024;
 
     @Test
     void parse_emitsTheCanonicalForm_ofTheBytesGiven() throws Exception {
-        var rows = parseWith("host-gates.rows", GateFixture.ROWS);
-        var hosts = parseWith("hosts.map", "bigboy bigboy-temper temper\ncloudbb-10 cloudbb-10-temper temper\n");
+        var rows = parseWith(GateFixture.ROWS);
 
         assertThat(rows.rc()).isZero();
         assertThat(rows.out()).isEqualTo("""
@@ -328,32 +324,30 @@ class GateTotalTest {
                                          row C1 confined 0
                                          row drift-read read 1
                                          """);
-        assertThat(hosts.rc()).isZero();
-        assertThat(hosts.out()).isEqualTo("host bigboy bigboy-temper temper\nhost cloudbb-10 cloudbb-10-temper temper\n");
     }
 
     @Test
     void parse_readsOnlyStdin_notTheInstalledFiles() throws Exception {
         host.installed();
-        var result = parseWith("hosts.map", "other other-temper temper\n");
+        var result = parseWith("id: other\nkind: read\nact: gate /x | target: t\n");
 
         assertThat(result.rc()).isZero();
-        assertThat(result.out()).isEqualTo("host other other-temper temper\n");
+        assertThat(result.out()).isEqualTo("row other read 1\n");
     }
 
     @Test
     void parse_refusesWhatCheckRefuses() throws Exception {
-        var result = parseWith("hosts.map", "cloudbb-10 | x temper\n");
+        var result = parseWith("id:x\nkind: read\n");
 
         assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains("hosts.map line 1 is not '<block> <v2 alias> <v2 uid>'");
+        assertThat(result.err()).contains("host-gates.rows");
         assertThat(result.out()).isEmpty();
     }
 
     /// Each of these gives 83 with stdin left open and never closed: a gate that read stdin would block until the harness times
     /// the case out, so a pass means no read. `/dev/zero` and the symlink and the FIFO are the failure inputs of v217d H1.
     @ParameterizedTest
-    @ValueSource(strings = {"--parse", "--parse hosts.map", "--parse host-gates.rows", "--parse ROWS", "--parse Hosts", "--parse rows extra",
+    @ValueSource(strings = {"--parse", "--parse hosts", "--parse hosts.map", "--parse host-gates.rows", "--parse ROWS", "--parse Hosts", "--parse rows extra",
                             "--parse rows rows", "--parse hosts --parse", "--parse /dev/zero", "--parse /dev/stdin",
                             "--parse x --check", "--parse -"})
     @Timeout(30)
@@ -362,7 +356,7 @@ class GateTotalTest {
 
         assertThat(result.rc()).as(line).isEqualTo(83);
         assertThat(result.out()).isEmpty();
-        assertThat(result.err()).contains("--parse takes one of: rows, hosts");
+        assertThat(result.err()).contains("--parse takes one of: rows (the bytes on stdin)");
     }
 
     @Test
@@ -447,7 +441,7 @@ class GateTotalTest {
     @Test
     @Timeout(30)
     void parse_ofCapPlusOneBytesThatAreNotEvenText_isTheCapRefusal_notTheGrammarOne() throws Exception {
-        var result = GateFixture.runInstalledWithStdin(new byte[CAP + 1], "--parse", "hosts");
+        var result = GateFixture.runInstalledWithStdin(new byte[CAP + 1], "--parse", "rows");
 
         assertThat(result.rc()).isEqualTo(83);
         assertThat(result.err()).contains("exceeds " + CAP + " bytes");
