@@ -1878,4 +1878,44 @@ class RootIoTest {
         assertThat(out.err()).contains("cut short");
         assertThat(fx.root.resolve("opt/ops")).doesNotExist();
     }
+
+    @Test
+    void hostRead_aToolThatDoesNotAnswerInTime_isUnreadable_byRootIosOwnBound() throws Exception {
+        var slow = tool("slow", "exec sleep 20");
+        var original = Files.readString(fx.rootIo);
+        var patched = original.replace("TOOL_TIMEOUT = 120", "TOOL_TIMEOUT = 3");
+
+        assertThat(patched).as("root-io names one bound for every tool it runs: TOOL_TIMEOUT = 120").isNotEqualTo(original);
+        Files.writeString(fx.rootIo, patched);
+        var out = fx.call().softLimit(15).run("host-read", "--", slow.toString());
+
+        assertThat(out.rc()).as("root-io must give up on the tool by itself: " + out.err()).isEqualTo(UNREADABLE);
+    }
+
+    @Test
+    void install_anExistingDestinationRoot_isSetTo0755() throws Exception {
+        repoWithTree();
+        opt();
+        var dest = RootIoFixture.dir(fx.root.resolve("opt/ops"), "rwx------");
+
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(perms(dest)).isEqualTo("rwxr-xr-x");
+    }
+
+    @ParameterizedTest(name = "without {0}")
+    @ValueSource(strings = {"--src", "--commit", "--dest"})
+    void install_aMissingOption_isAUsageError(String missing) throws Exception {
+        repoWithTree();
+        opt();
+        var args = new ArrayList<>(List.of("install-from-commit", "--src", repo.toString(), "--commit", commit, "--dest", "/opt/ops"));
+        var at = args.indexOf(missing);
+
+        args.remove(at);
+        args.remove(at);
+        var out = fx.call().run(args.toArray(String[]::new));
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(USAGE);
+    }
 }
