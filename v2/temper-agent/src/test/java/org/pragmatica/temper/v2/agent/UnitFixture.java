@@ -1,11 +1,70 @@
 package org.pragmatica.temper.v2.agent;
 
-import org.pragmatica.lang.Cause;
-import org.pragmatica.lang.Result;
+import java.util.List;
+import java.util.stream.Stream;
 
-/// What the unit-layer tests read out of a `Result`: its failure cause or its message.
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.RawSpec;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+
+/// Offers of every unit-shaping kind, for the unit-layer tests: one place that builds a `Spec` of a kind, exclusivity, net and
+/// run deadline.
 final class UnitFixture {
+    static final long GIB = 1L << 30;
+    static final String SHA = "0123456789abcdef0123456789abcdef01234567";
+    static final String UID = "1001";
+    static final String SCRIPT = "/opt/temper/job.sh";
+
     private UnitFixture() {}
+
+    record Shape(String kind, boolean exclusive, String net, Option<Integer> deadline) {}
+
+    /// Every `JobKind` x `exclusive` x `net` x run-deadline combination a unit can be started with.
+    static List<Shape> shapes() {
+        return Stream.of("build", "mutate", "exec")
+                     .flatMap(kind -> Stream.of(false, true)
+                                            .flatMap(exclusive -> Stream.of("host", "isolated")
+                                                                        .flatMap(net -> Stream.of(Option.some(60), Option.some(3600))
+                                                                                              .map(deadline -> new Shape(kind, exclusive, net, deadline)))))
+                     .toList();
+    }
+
+    static Offer offer(Shape shape, long budget) {
+        return offer("t00000000001", shape, budget, List.of("verify"));
+    }
+
+    static Offer offer(String kind, long budget) {
+        return offer("t00000000001", new Shape(kind, false, "host", Option.some(600)), budget, List.of("verify"));
+    }
+
+    static Offer offer(String id, Shape shape, long budget, List<String> args) {
+        var spec = Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper",
+                                              SHA,
+                                              shape.kind(),
+                                              args,
+                                              List.of(),
+                                              List.of(),
+                                              Option.none(),
+                                              1,
+                                              false,
+                                              shape.kind().equals("mutate") ? List.of("m1") : List.of(),
+                                              shape.exclusive(),
+                                              shape.net(),
+                                              shape.deadline()),
+                              64 * GIB)
+                        .unwrap();
+
+        return Offer.offer(TicketId.fromWire(id), 1, spec, budget, UtcInstant.fromWire("2026-12-03T12:00:00Z"), "source-sha256");
+    }
+
+    static Offer withoutRunDeadline(String kind, long budget) {
+        return offer("t00000000001", new Shape(kind, false, "host", Option.none()), budget, List.of("verify"));
+    }
 
     static String messageOf(Result<?> result) {
         return result.fold(Cause::message, ok -> "");
