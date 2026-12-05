@@ -162,7 +162,7 @@ def proc_status_unreadable_is_unread_absent_is_none():
 def reach_units_without_unit_files_runs_nothing_as_aether():
     m.units = lambda: []
     m.chain_hits = lambda *a, **k: (_ for _ in ()).throw(AssertionError("chain_hits (a program as aether) called"))
-    m.reach_units(m.Obs(), m.Edges(), NS(uid=2002, aether={"aether"}, gid=2002), None)
+    m.reach_units(m.Edges(), NS(uid=2002, aether={"aether"}, gid=2002))
 
 
 def run_user_key_names_a_run_user_path():
@@ -194,48 +194,6 @@ def getent_answers_the_first_record_none_for_status_2_unread_otherwise():
     for answer in (R(1, "", "boom"), R(0, "  \n", "")):
         plant_run(answer)
         raises(m.Unread, m.getent, "passwd", "x")
-
-
-def aether_keys_command_is_unread_none_is_not():
-    m.host_read = lambda p, k="file": m.Got(m.ABSENT, None, None, "gone")
-    m.sshd_lines = lambda path, notes, depth=0: [("authorizedkeyscommand", "/usr/bin/keys")]
-    raises(m.Unread, m.aether_keys, ACCOUNT, [])
-    m.sshd_lines = lambda path, notes, depth=0: [("authorizedkeyscommand", " none ")]
-    eq(m.aether_keys(ACCOUNT, []), ([("authorizedkeyscommand", " none ")], None))
-
-
-def plant_login(shadow="aether:!:0:\n", keys=(None, None), getent_record=None):
-    m.present = lambda p, k="stat": False
-    m.read_text = lambda p: shadow
-    m.getent = lambda db, key: getent_record
-    m.aether_keys = lambda account, notes: (notes.append("a Match block") if keys[1] == "notes" else None) or (keys[0], None if keys[1] == "notes" else keys[1])
-
-
-def aether_login_reads_shadow_from_getent_when_not_from_files():
-    plant_login(getent_record="aether:!:0:")
-    m.read_text = lambda p: (_ for _ in ()).throw(AssertionError("/etc/shadow read for an account of another source"))
-    o = m.Obs()
-    m.aether_login(o, ACCOUNT, False)
-    eq(o.rules, [])
-
-
-def aether_login_match_block_notes_are_unread():
-    plant_login(keys=([("pubkeyauthentication", "yes")], "notes"))
-    m.aether_keys = lambda account, notes: (notes.append("a Match block") or ([("pubkeyauthentication", "yes")], "/k"))
-    raises(m.Unread, m.aether_login, m.Obs(), ACCOUNT, True)
-
-
-def aether_login_user_at_host_pattern_is_unread():
-    plant_login()
-    m.aether_keys = lambda account, notes: ([("denyusers", "u@h")], "/k")
-    raises(m.Unread, m.aether_login, m.Obs(), ACCOUNT, True)
-
-
-def sshd_lines_unreadable_is_unread_absent_is_none():
-    m.host_read = lambda p, k="file": m.Got(m.UNREADABLE, None, None, "no")
-    raises(m.Unread, m.sshd_lines, "/etc/ssh/sshd_config", [])
-    m.host_read = lambda p, k="file": m.Got(m.ABSENT, None, None, "gone")
-    eq(m.sshd_lines("/etc/ssh/sshd_config", []), None)
 
 
 def plant_empty_cron():
@@ -354,7 +312,7 @@ def edges_add_keeps_no_self_edge_and_no_duplicate():
     e.add("u:a", "u:b", "p")
     e.add("u:a", "u:b", "p")
     e.add("u:a", "u:b", "q")
-    eq(e.table["u:a"], [("u:b", "p", None), ("u:b", "q", None)])
+    eq(e.table["u:a"], [("u:b", "p"), ("u:b", "q")])
 
 
 def plant_view(getent_answer, group=""):
@@ -378,31 +336,16 @@ def reach_groups_a_user_whose_primary_group_is_in_the_table_holds_it():
     plant_run(R(0, "2002\n", ""))
     v = NS(users={"bob": (5, 7)}, uid=2002, gid=2002, canon=lambda n: n, members=lambda n: [])
     e = m.Edges()
-    m.reach_groups(e, v, NS(), {7: "docker"})
-    eq([(d, t) for d, t, _ in e.table["u:bob"]], [("g:docker", "holds group docker (gid 7), which reaches temper or root")])
+    m.reach_groups(e, v, NS(), {7: "docker"}, frozenset())
+    eq([(d, t) for d, t in e.table["u:bob"]], [("g:docker", "holds group docker (gid 7), which reaches temper or root")])
 
 
 def reach_sudo_never_asks_for_root():
     asked = []
     m.sudo_rules = lambda name: asked.append(name) or []
     v = NS(users={"root": (0, 0), "bob": (5, 5)}, canon=lambda n: n)
-    m.reach_sudo(m.Obs(), m.Edges(), v, NS(), {})
+    m.reach_sudo(m.Obs(), m.Edges(), v, NS(), {}, frozenset())
     eq(asked, ["bob"])
-
-
-def aether_login_allowgroups_or_denygroups_is_unread():
-    for key in ("allowgroups", "denygroups"):
-        plant_login()
-        m.aether_keys = lambda account, notes, k=key: ([(k, "wheel")], "/k")
-        raises(m.Unread, m.aether_login, m.Obs(), ACCOUNT, True)
-
-
-def sshd_lines_skips_blank_and_comment_lines_and_a_match_block():
-    text = b"\n# comment\nPort 22 # tail\nMatch User bob\n  PermitRootLogin yes\n"
-    m.host_read = lambda p, k="file": m.Got(m.READ, text, None, "")
-    notes = []
-    eq(m.sshd_lines("/etc/ssh/sshd_config", notes), [("port", "22")])
-    eq(notes, [])
 
 
 def sudo_rules_blank_lines_are_skipped_and_a_bare_line_in_the_rules_is_unread():
@@ -541,26 +484,9 @@ def polkit_who_a_neutral_alternative_admits_everyone():
     eq(m.polkit_who('subject.user == "a" || action.id == "x"'), None)
 
 
-def sshd_lines_a_match_block_that_may_apply_to_aether_is_noted():
-    for block, noted in ((b"Match User aether\n Port 1\n", 1), (b"Match Group wheel\n Port 1\n", 1), (b"Match User !bob\n", 1), (b"Match User bob,al\n", 0)):
-        m.host_read = lambda p, k="file", b=block: m.Got(m.READ, b, None, "")
-        notes = []
-        m.sshd_lines("/etc/ssh/sshd_config", notes)
-        eq(len(notes), noted, repr(block))
-
-
 def sudo_rules_a_defaults_heading_ends_the_rules_section():
     plant_run(R(0, "User u may run the following commands on h:\n    (root) ALL\nMatching Defaults entries for u on h:\n    env_reset\n", ""))
     eq(m.sudo_rules("u"), [("root", "(root) ALL")])
-
-
-def aether_keys_an_absolute_keys_file_is_not_joined_to_home():
-    m.sshd_lines = lambda p, notes: [("authorizedkeysfile", "/abs/keys .ssh/k2")]
-    seen = []
-    m.host_read = lambda p, k="file": seen.append(p) or m.Got(m.READ, b"ssh-rsa AAA\n", None, "")
-    eq(m.aether_keys(ACCOUNT, [])[1], "/abs/keys")
-    m.sshd_lines = lambda p, notes: [("authorizedkeysfile", ".ssh/k2")]
-    eq(m.aether_keys(ACCOUNT, [])[1], "/home/aether/.ssh/k2")
 
 
 def compare_names_the_held_back_names_only_when_there_are_some():
@@ -588,7 +514,7 @@ def plant_polkit(files):
 
 
 GRANT_BOB = 'if (subject.user == "bob") { return polkit.Result.YES; }\nreturn polkit.Result.NO;'
-BOB_TO_ROOT = [("u:root", "polkit rule /etc/polkit-1/rules.d/b.rules grants it root (user bob)", None)]
+BOB_TO_ROOT = [("u:root", "polkit rule /etc/polkit-1/rules.d/b.rules grants it root (user bob)")]
 
 
 def reach_polkit_reads_only_files_named_rules():
@@ -604,7 +530,7 @@ def reach_polkit_an_admin_rule_names_its_users_and_groups_and_only_an_admin_rule
     e = m.Edges()
     m.reach_polkit(e, v)
     eq(dict(e.table), {"u:bob": BOB_TO_ROOT,
-                       "u:carol": [("u:root", "polkit rule /etc/polkit-1/rules.d/b.rules grants it root (group wheel)", None)]})
+                       "u:carol": [("u:root", "polkit rule /etc/polkit-1/rules.d/b.rules grants it root (group wheel)")]})
 
 
 def reach_polkit_an_unknown_result_is_unread_a_denial_grants_nothing_an_unconditional_grant_is_everyone():
@@ -613,7 +539,7 @@ def reach_polkit_an_unknown_result_is_unread_a_denial_grants_nothing_an_uncondit
     m.reach_polkit(e, plant_polkit({"b.rules": "return polkit.Result.NO;"}))
     eq(dict(e.table), {})
     m.reach_polkit(e, plant_polkit({"b.rules": "return polkit.Result.YES;"}))
-    eq(dict(e.table), {"u:bob": [("u:root", "polkit rule /etc/polkit-1/rules.d/b.rules grants it root (everyone)", None)]})
+    eq(dict(e.table), {"u:bob": [("u:root", "polkit rule /etc/polkit-1/rules.d/b.rules grants it root (everyone)")]})
 
 
 def polkit_who_a_conjunction_of_group_terms_admits_what_its_first_group_term_admits():
@@ -642,46 +568,33 @@ def timer_findings_keeps_the_cron_findings_when_there_is_no_atq_and_no_at_spool(
 
 
 def read_aether_a_view_that_cannot_be_built_is_unread_and_no_step_runs():
-    m.find_account = lambda: (ACCOUNT, True)
+    m.read_admins = lambda o: frozenset()
+    m.find_account = lambda: ACCOUNT
     m.View = lambda account: (_ for _ in ()).throw(m.Unread("boom"))
     o = m.read_aether({"take": False, "subject": NS(user="u"), "taken_as": "t"})
     eq((o.unread, o.rules), (["aether: boom"], []))
 
 
-def reach_units_names_the_user_of_a_unit_and_the_timer_that_starts_an_aether_unit():
-    units = [{"Id": "a.service", "User": "aether", "ActiveState": "inactive", "UnitFileState": "enabled"},
-             {"Id": "c.service", "User": "2001", "P": "/x", "ActiveState": "inactive"},
-             {"Id": "b.service", "P": "/y", "ActiveState": "inactive"},
-             {"Id": "t.timer", "ActiveState": "active", "Triggers": "a.service b.service gone.service"}]
+def reach_units_names_the_user_of_a_unit_whose_path_aether_may_write_or_owns():
+    units = [{"Id": "c.service", "User": "2001", "P": "/x", "ActiveState": "inactive"},
+             {"Id": "b.service", "P": "/y", "ActiveState": "inactive"}]
     m.units = lambda: units
     m.unit_files = lambda d: set(d.get("P", "").split())
     m.chain_hits = lambda *a, **k: ({"/x": ("/x/c", "owned"), "/y": ("/y/c", "writable")}, None)
     v = NS(uid=2002, gid=2002, aether={"aether"}, principal=lambda t: "P" + t, canon=lambda n: "C" + n)
-    o, e = m.Obs(), m.Edges()
-    m.reach_units(o, e, v, None)
-    eq(o.rules, ["aether: unit a.service runs as aether and is inactive, enabled",
-                 "aether: unit a.service runs as aether and is started by timer t.timer (active, ?)"])
+    e = m.Edges()
+    m.reach_units(e, v)
     eq(dict(e.table), {"u:aether": [
-        ("u:P#2001", "unit c.service: /x/c is owned by aether, so aether runs as P#2001", None),
-        ("u:Croot", "unit b.service: path /y: component /y/c writable by aether, so aether runs as Croot", None)]})
-
-
-def sshd_lines_a_line_of_one_word_has_empty_arguments_and_an_include_is_followed():
-    files = {"/etc/ssh/sshd_config": b"X11Forwarding\nInclude extra.conf\n", "/etc/ssh/extra.conf": b"Port 22\n"}
-    def read(p, k="file"):
-        if k == "list":
-            return m.Got(m.READ, ["extra.conf"], None, "")
-        return m.Got(m.READ, files[p], None, "")
-    m.host_read = read
-    eq(m.sshd_lines("/etc/ssh/sshd_config", []), [("x11forwarding", ""), ("port", "22")])
+        ("u:P#2001", "unit c.service: /x/c is owned by aether, so aether runs as P#2001"),
+        ("u:Croot", "unit b.service: path /y: component /y/c writable by aether, so aether runs as Croot")]})
 
 
 def reach_sudo_a_negated_user_or_group_is_no_edge():
     m.sudo_rules = lambda name: [("!x:!g", "(!x:!g) ALL"), ("y:g", "(y:g) ALL")]
     v = NS(users={"bob": (5, 5)}, canon=lambda n: n, principal=lambda t: t, gid_name=lambda g: g)
     e = m.Edges()
-    m.reach_sudo(m.Obs(), e, v, NS(), {})
-    eq([d for d, _, _ in e.table["u:bob"]], ["u:y", "g:g"])
+    m.reach_sudo(m.Obs(), e, v, NS(), {}, frozenset())
+    eq([d for d, _ in e.table["u:bob"]], ["u:y", "g:g"])
 
 
 def view_group_a_record_without_a_member_field_has_no_members():
@@ -748,36 +661,20 @@ def closure_red_runs_nothing_as_aether():
     m.closure_red(m.Edges(), {"root"}, set())
 
 
-def closure_red_names_every_edge_that_reaches_and_each_principal_that_may_run_as_aether():
+def closure_red_names_every_edge_that_reaches_and_nothing_that_may_run_as_aether():
     e = m.Edges()
     e.add("u:aether", "u:root", "p1")
-    e.add("u:bob", "u:aether", "p2", "bob may run as aether")
+    e.add("u:bob", "u:aether", "p2")
     e.add("u:bob", "u:zzz", "p3")
     eq(m.closure_red(e, {"root"}, set()), [
         "aether: p1 (path: aether -> root)",
-        "aether: principal bob: p2 (path: bob -> aether -> root)",
-        "aether: principal bob: bob may run as aether"])
+        "aether: principal bob: p2 (path: bob -> aether -> root)"])
 
 
 def units_skips_an_empty_block_of_the_show_answer():
     m.UNIT_CACHE.clear()
     plant_run(R(0, "a.service loaded\nb.service loaded\n", ""), R(0, "Id=a.service\n\n\n\nId=b.service\n", ""))
     eq(m.units(), [{"Id": "a.service"}, {"Id": "b.service"}])
-
-
-def sshd_lines_an_include_that_nests_too_deep_or_lists_an_unreadable_dir_is_unread():
-    m.host_read = lambda p, k="file": m.Got(m.READ, ["sshd_config"] if k == "list" else b"Include sshd_config\n", None, "")
-    raises(m.Unread, m.sshd_lines, "/etc/ssh/sshd_config", [])
-    m.host_read = lambda p, k="file": (m.Got(m.UNREADABLE, None, None, "no") if k == "list" else m.Got(m.READ, b"Include extra.conf\n", None, ""))
-    raises(m.Unread, m.sshd_lines, "/etc/ssh/sshd_config", [])
-
-
-def sshd_lines_an_include_reads_only_the_names_matching_its_pattern_and_an_absolute_one_is_not_prefixed():
-    files = {"/etc/ssh/sshd_config": b"Include extra.conf /opt/x/*.conf\n", "/etc/ssh/extra.conf": b"Port 1\n", "/etc/ssh/other.conf": b"Port 2\n",
-             "/opt/x/a.conf": b"Port 3\n", "/opt/x/b.txt": b"Port 4\n"}
-    lists = {"/etc/ssh": ["extra.conf", "other.conf"], "/opt/x": ["a.conf", "b.txt"]}
-    m.host_read = lambda p, k="file": m.Got(m.READ, lists[p], None, "") if k == "list" else m.Got(m.READ, files[p], None, "")
-    eq(m.sshd_lines("/etc/ssh/sshd_config", []), [("port", "1"), ("port", "3")])
 
 
 def sudo_rules_a_runas_list_that_is_not_closed_is_unread():
@@ -790,8 +687,8 @@ def reach_sudo_a_group_given_by_gid_is_named_by_the_table_or_by_its_name_else_by
     m.sudo_rules = lambda name: [(":#5", "(:#5) ALL"), (":#6", "(:#6) ALL"), (":plain", "(:plain) ALL")]
     v = NS(users={"bob": (5, 5)}, canon=lambda n: n, principal=lambda t: t, gid_name=lambda g: "n%d" % g)
     e = m.Edges()
-    m.reach_sudo(m.Obs(), e, v, NS(), {5: "docker"})
-    eq([d for d, _, _ in e.table["u:bob"]], ["g:docker", "g:n6", "g:plain"])
+    m.reach_sudo(m.Obs(), e, v, NS(), {5: "docker"}, frozenset())
+    eq([d for d, _ in e.table["u:bob"]], ["g:docker", "g:n6", "g:plain"])
 
 
 def plant_admins(state, data=b"", uid=0, mode=0o100644):
@@ -822,7 +719,43 @@ def admins_absent_is_empty_unreadable_is_unread():
     raises(m.Unread, m.read_admins, m.Obs())
 
 
-CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_login", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron", "plant_admins")}
+def reach_groups_asks_nothing_of_aether_when_the_list_names_it():
+    m.run = lambda argv, stdin=None: (_ for _ in ()).throw(AssertionError("id -G asked for an admin"))
+    m.pids_of = lambda s: (_ for _ in ()).throw(AssertionError("the processes of an admin read"))
+    v = NS(users={"bob": (5, 7)}, uid=2002, gid=2002, canon=lambda n: n, members=lambda n: [])
+    e = m.Edges()
+    m.reach_groups(e, v, NS(), {7: "docker"}, frozenset({"aether"}))
+    eq([d for d, _ in e.table["u:bob"]], ["g:docker"])
+
+
+def reach_sudo_asks_nothing_of_an_admin():
+    asked = []
+    m.sudo_rules = lambda name: asked.append(name) or []
+    v = NS(users={"aether": (2, 2), "bob": (5, 5), "siy": (6, 6)}, canon=lambda n: n)
+    m.reach_sudo(m.Obs(), m.Edges(), v, NS(), {}, frozenset({"aether", "siy"}))
+    eq(asked, ["bob"])
+
+
+def read_aether_reads_the_list_even_where_no_account_of_aether_exists():
+    def listed(o):
+        o.rules.append("aether: the list is not root-only")
+        return frozenset()
+    m.read_admins = listed
+    m.find_account = lambda: None
+    o = m.read_aether({"take": False, "subject": NS(user="u"), "taken_as": "t"})
+    eq((o.unread, o.rules), ([], ["aether: the list is not root-only"]))
+
+
+def read_aether_an_unreadable_list_is_unread_and_the_take_reads_no_list():
+    m.read_admins = lambda o: (_ for _ in ()).throw(m.Unread("cannot read /etc/temper/admins: no"))
+    m.find_account = lambda: None
+    o = m.read_aether({"take": False, "subject": NS(user="u"), "taken_as": "t"})
+    eq((o.unread, o.rules), (["aether: cannot read /etc/temper/admins: no"], []))
+    o = m.read_aether({"take": True})
+    eq((o.unread, o.rules), ([], []))
+
+
+CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron", "plant_admins")}
 
 if sys.argv[2] == "--list":
     print("\n".join(CHECKS))

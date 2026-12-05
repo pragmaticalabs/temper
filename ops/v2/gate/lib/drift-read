@@ -36,6 +36,7 @@ DEFAULT_BIN = ("/usr/sbin", "/usr/bin")
 MARKER = ".fake-root"
 BASELINE = "/etc/temper/drift-baseline.json"
 LEDGER = "/etc/temper/ledger"
+ADMINS = "/etc/temper/admins"
 RUN_DIR = "/run/temper"
 INPUTS = ("/etc/temper/host-gates.rows", "/etc/temper/standing", "/etc/temper/hosts.map")
 GATE_DIR = "/usr/local/lib/temper-gate"
@@ -63,7 +64,6 @@ AETHER = "aether"
 # The groups whose members act as root (B4 R): the table of the reach closure and of `take`. OPEN: the gate's own group is named
 # nowhere in ops/v2 or in the design (the gate socket is group temper's), so none is listed.
 ROOT_EQUIVALENT_GROUPS = ("docker", "disk", "lxd", "sudo", "adm", "temper")
-NOLOGIN_SHELLS = ("/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false")
 UNIT_EXEC = ("ExecStart", "ExecStartPre", "ExecStartPost", "ExecStop", "ExecStopPost", "ExecReload", "ExecCondition")
 UNIT_PROPS = (("Id", "User", "ActiveState", "UnitFileState", "FragmentPath", "DropInPaths", "EnvironmentFiles", "WorkingDirectory",
                "TriggeredBy", "Triggers", "Unit") + UNIT_EXEC)
@@ -754,15 +754,16 @@ def read_d12(ctx):
 
 
 # ---- reach: ONE transitive closure over ONE table of edges (B4 R) ---------------------------------------------------
-# The invariant: the principals that can act as root, as temper (or as the scratch uid, which carries temper's grants), or hold a
-# group of ROOT_EQUIVALENT_GROUPS, are exactly {root, temper, the scratch uid}; aether is none of them, nothing may be run as it, and
-# it cannot authenticate. Every edge below is read three-way (an unreadable source is Unread, an absent one is no edge).
+# The invariant (C-BB-AETHER-HUMAN): the principals that can act as root, as temper (or as the scratch uid, which carries temper's
+# grants), or hold a group of ROOT_EQUIVALENT_GROUPS, are exactly {root, temper, the scratch uid} plus the owner's admin accounts named
+# in the root-only list ADMINS. aether is one of them only where the list names it (bigboy: the owner's own login, never locked or
+# flagged); otherwise it is an account like any other. Every edge below is read three-way (an unreadable source is Unread, an absent
+# one is no edge).
 
 ANYONE = "anyone"
 POLKIT_RULE_DIRS = ("/etc/polkit-1/rules.d", "/usr/share/polkit-1/rules.d")
 POLKIT_GRANTS = ("YES", "AUTH_SELF", "AUTH_SELF_KEEP")
 POLKIT_NOT_GRANTS = ("NO", "AUTH_ADMIN", "AUTH_ADMIN_KEEP", "NOT_HANDLED")
-LOCKED_PASSWORD = ("!", "*")  # a shadow field that starts so matches no password
 CRON_FILES = ("/etc/crontab",)
 CRON_DIRS = ("/etc/cron.d",)
 CRON_SPOOLS = ("/var/spool/cron/crontabs/", "/var/spool/cron/")
@@ -777,14 +778,14 @@ def shown(n):
 
 
 class Edges:
-    """principal -> [(target, text of the edge when it reaches power, text when something may run as aether or None)]."""
+    """principal -> [(target, text of the edge when it reaches power)]."""
 
     def __init__(self):
         self.table = collections.defaultdict(list)
 
-    def add(self, src, dst, power, inbound=None):
-        if src != dst and (dst, power, inbound) not in self.table[src]:
-            self.table[src].append((dst, power, inbound))
+    def add(self, src, dst, power):
+        if src != dst and (dst, power) not in self.table[src]:
+            self.table[src].append((dst, power))
 
     def reached(self, targets):
         """{source: (target, text)}: every source with a chain of edges ending in `targets` (a source that is one is not listed)."""
@@ -794,7 +795,7 @@ class Edges:
             for src in sorted(self.table):
                 if src in found or src in targets:
                     continue
-                for dst, power, _ in self.table[src]:
+                for dst, power in self.table[src]:
                     if dst in targets or dst in found:
                         found[src] = (dst, power)
                         grown = True
@@ -872,109 +873,13 @@ def getent(db, key):
 
 
 def find_account():
-    """(passwd fields of aether, from the passwd file) or None when no source knows aether by name: the file, else getent."""
+    """The passwd fields of aether, or None when no source knows aether by name: the file, else getent."""
     for line in read_text("/etc/passwd").splitlines():
         f = line.split(":")
         if f[0] == AETHER:
-            return f, True
+            return f
     record = getent("passwd", AETHER)
-    return (record.split(":"), False) if record is not None else None
-
-
-def sshd_lines(path, notes, depth=0):
-    """[(keyword, arguments)] of an sshd_config, `Include`s expanded in place; a `Match` block is left out, and noted in `notes` unless it
-    names other users only (it may then apply to aether). None where the file is absent (sshd has no configuration)."""
-    got = host_read(path)
-    if got.state == ABSENT:
-        return None
-    if got.state != READ:
-        raise Unread("cannot read %s: %s" % (path, got.why))
-    out, skipping = [], False
-    for line in got.data.decode("utf-8", "replace").splitlines():
-        words = line.split("#", 1)[0].split(None, 1)
-        if not words:
-            continue
-        key, args = words[0].lower(), (words[1].strip() if len(words) > 1 else "")
-        if key == "match":
-            crit = args.split()
-            names = crit[1].split(",") if len(crit) == 2 and crit[0].lower() == "user" else None
-            if names is None or any(n.startswith("!") or fnmatch.fnmatchcase(AETHER, n) for n in names):
-                notes.append("%s has a Match block that may apply to aether: not decided" % path)
-            skipping = True
-        elif skipping:
-            continue
-        elif key == "include":
-            if depth > 4:
-                raise Unread("sshd_config Include nests too deep at " + path)
-            for pattern in args.split():
-                full = pattern if pattern.startswith("/") else "/etc/ssh/" + pattern
-                d, _, base = full.rpartition("/")
-                listing = host_read(d or "/", "list")
-                if listing.state == UNREADABLE:
-                    raise Unread("cannot list %s: %s" % (d, listing.why))
-                for n in listing.data or ():
-                    if fnmatch.fnmatchcase(n, base):
-                        out += sshd_lines(d + "/" + n, notes, depth + 1) or []
-        else:
-            out.append((key, args))
-    return out
-
-
-def aether_keys(account, notes):
-    """(sshd's configuration, the authorized_keys file of aether's that holds a key or None): the first AuthorizedKeysFile of the
-    configuration, else the defaults."""
-    config = sshd_lines("/etc/ssh/sshd_config", notes)
-    files = next((a.split() for k, a in (config or []) if k == "authorizedkeysfile"), [".ssh/authorized_keys", ".ssh/authorized_keys2"])
-    if any(k == "authorizedkeyscommand" and a.strip() != "none" for k, a in (config or [])):
-        raise Unread("sshd_config sets AuthorizedKeysCommand: the keys it supplies are not read")
-    for name in files:
-        path = name.replace("%h", account[5]).replace("%u", AETHER).replace("%%", "%")
-        path = path if path.startswith("/") else account[5] + "/" + path
-        got = host_read(path)
-        if got.state == UNREADABLE:
-            raise Unread("cannot read %s: %s" % (path, got.why))
-        if got.state == READ and any(x.strip() and not x.lstrip().startswith("#") for x in got.data.decode("utf-8", "replace").splitlines()):
-            return config, path
-    return config, None
-
-
-def aether_login(o, account, from_files):
-    """Authentication state: no password that matches, no key that sshd accepts, no shell, no linger."""
-    if account[6] not in NOLOGIN_SHELLS:
-        o.rules.append("aether: shell %s is not nologin or false" % account[6])
-    if present("/var/lib/systemd/linger/" + AETHER):
-        o.rules.append("aether: linger is on")
-    if from_files:
-        entry = [f for f in (line.split(":") for line in read_text("/etc/shadow").splitlines()) if f[0] == AETHER]
-        field = entry[0][1] if entry and len(entry[0]) >= 2 else None
-    else:
-        record = getent("shadow", AETHER)
-        field = record.split(":")[1] if record is not None and ":" in record else None
-    if field is None:
-        raise Unread("no shadow entry for %s" % AETHER)
-    if not field.startswith(LOCKED_PASSWORD):
-        o.rules.append("aether: unlocked, the shadow password field does not start with ! or *")
-    notes = []
-    config, keyfile = aether_keys(account, notes)
-    if keyfile is None or config is None:  # no key, or sshd has no configuration: nothing to authenticate with
-        return
-    if notes:
-        raise Unread(notes[0])
-    settings = {}
-    for k, a in config:
-        settings.setdefault(k, a)
-    for k in ("allowgroups", "denygroups"):
-        if any(key == k for key, _ in config):
-            raise Unread("sshd_config sets %s: whether aether is admitted is not decided" % k)
-    patterns = lambda name: [w for key, a in config if key == name for w in a.split()]
-    if any("@" in w for w in patterns("denyusers") + patterns("allowusers")):
-        raise Unread("sshd_config names a user-at-host pattern: not decided")
-    denied = any(fnmatch.fnmatchcase(AETHER, w) for w in patterns("denyusers"))
-    allowed = not patterns("allowusers") or any(fnmatch.fnmatchcase(AETHER, w) for w in patterns("allowusers"))
-    pam = settings.get("usepam", "no").lower() == "yes"
-    if (settings.get("pubkeyauthentication", "yes").lower() != "no" and allowed and not denied
-            and (pam or not field.startswith("!"))):  # without PAM, sshd refuses a `!`-locked account
-        o.rules.append("aether: a key in %s while the account can authenticate (sshd_config: PubkeyAuthentication, no DenyUsers)" % keyfile)
+    return record.split(":") if record is not None else None
 
 
 def table_gids(view, subject):
@@ -988,7 +893,8 @@ def table_gids(view, subject):
     return out
 
 
-def reach_groups(edges, view, subject, gids):
+def reach_groups(edges, view, subject, gids, admins):
+    """Edges of every group membership; what aether's own processes hold is read only when aether is not on the admins list."""
     held_by = collections.defaultdict(set)  # principal -> gids
     for gid, name in gids.items():
         for member in view.members(name):
@@ -996,13 +902,14 @@ def reach_groups(edges, view, subject, gids):
     for name, (_, gid) in view.users.items():
         if gid in gids:
             held_by[view.canon(name)].add(gid)
-    r = run([tool("id"), "-G", AETHER])
-    if r.returncode != 0 or not r.stdout.split() or not all(x.isdigit() for x in r.stdout.split()):
-        raise Unread("id -G %s failed" % AETHER)
-    held = {int(x) for x in r.stdout.split()}
-    for st in pids_of(Subject(AETHER, AETHER, (view.uid, view.gid))).values():
-        held.update(int(x) for x in st.get("Gid", []) + st.get("Groups", []))
-    held_by[AETHER] |= held & set(gids)
+    if AETHER not in admins:
+        r = run([tool("id"), "-G", AETHER])
+        if r.returncode != 0 or not r.stdout.split() or not all(x.isdigit() for x in r.stdout.split()):
+            raise Unread("id -G %s failed" % AETHER)
+        held = {int(x) for x in r.stdout.split()}
+        for st in pids_of(Subject(AETHER, AETHER, (view.uid, view.gid))).values():
+            held.update(int(x) for x in st.get("Gid", []) + st.get("Groups", []))
+        held_by[AETHER] |= held & set(gids)
     for who, mine in held_by.items():
         for gid in sorted(mine):
             edges.add(node("u", who), node("g", gids[gid]),
@@ -1037,11 +944,11 @@ def sudo_rules(name):
     return rules
 
 
-def reach_sudo(o, edges, view, subject, gids):
-    """Edges of every sudo rule of every principal: to a user (runas), to a group (runas group), to anyone (ALL, a negation list, a
-    `%group` or `+netgroup` set: whoever is outside the named exclusions is not bounded)."""
+def reach_sudo(o, edges, view, subject, gids, admins):
+    """Edges of every sudo rule of every principal outside the admins list: to a user (runas), to a group (runas group), to anyone
+    (ALL, a negation list, a `%group` or `+netgroup` set: whoever is outside the named exclusions is not bounded)."""
     for who in sorted(view.users):
-        if who == "root":
+        if who == "root" or view.canon(who) in admins:
             continue
         try:
             rules = sudo_rules(who)
@@ -1054,17 +961,16 @@ def reach_sudo(o, edges, view, subject, gids):
             utoks = [t.strip() for t in users.split(",") if t.strip()]
             gtoks = [t.strip() for t in groups.split(",") if t.strip()]
             power = "sudo runas (%s) reaches temper or root: %s" % (runas, line[:60])
-            inbound = "sudo runas (%s) may run as aether: %s" % (runas, line[:60])
             if any(t == "ALL" or t[:1] in ("%", "+") for t in utoks) or "ALL" in gtoks:
-                edges.add(src, ANYONE, power, inbound)  # anyone outside the excluded set (a `%group` / `+netgroup` is not resolved)
+                edges.add(src, ANYONE, power)  # anyone outside the excluded set (a `%group` / `+netgroup` is not resolved)
                 continue
             for token in utoks:
                 if not token.startswith("!"):
-                    edges.add(src, node("u", view.principal(token)), power, inbound)
+                    edges.add(src, node("u", view.principal(token)), power)
             for token in gtoks:
                 if not token.startswith("!"):
                     gid = int(token[1:]) if token.startswith("#") and token[1:].isdigit() else None
-                    edges.add(src, node("g", gids.get(gid, view.gid_name(gid) if gid is not None else token)), power, inbound)
+                    edges.add(src, node("g", gids.get(gid, view.gid_name(gid) if gid is not None else token)), power)
 
 
 # polkit: a rule file grants through `return polkit.Result.YES` (or AUTH_SELF*) under conditions; the conditions are read as a
@@ -1221,25 +1127,14 @@ def reach_polkit(edges, view):
                     edges.add(m, node("u", "root"), "polkit rule %s grants it root (%s)" % (path, "everyone" if kind == "*" else ("user " if kind == "u" else "group ") + n))
 
 
-def reach_units(o, edges, view, account):
-    """Units: one that runs as aether and is live, a timer that starts such a unit, and every exec / environment path of any unit with a
-    component aether may write or owns (the whole-chain check of D9): aether then runs as the unit's user (root where none)."""
+def reach_units(edges, view):
+    """Units: every exec / environment path of any unit with a component aether may write or owns (the whole-chain check of D9): aether
+    then runs as the unit's user (root where none). Read only for an aether outside the admins list."""
     uid = view.uid
     blocks = units()
-    by_id = {d.get("Id"): d for d in blocks}
-    runs_as_aether = lambda d: d.get("User") in view.aether or d.get("User") == str(uid)
-    live = lambda d: d.get("ActiveState", "") not in ("inactive", "failed") or d.get("UnitFileState", "").startswith("enabled")
     paths = set()
     for d in blocks:
         paths |= unit_files(d)
-        unit = d.get("Id", "?")
-        if runs_as_aether(d) and live(d):
-            o.rules.append("aether: unit %s runs as aether and is %s, %s" % (unit, d.get("ActiveState", "?"), d.get("UnitFileState", "?")))
-        if unit.endswith(".timer") and live(d):
-            for target in sorted(set((d.get("Triggers", "") + " " + d.get("Unit", "")).split())):
-                if target in by_id and runs_as_aether(by_id[target]):
-                    o.rules.append("aether: unit %s runs as aether and is started by timer %s (%s, %s)" % (
-                        target, unit, d.get("ActiveState", "?"), d.get("UnitFileState", "?")))
     if not paths:
         return
     hits, _ = chain_hits(Subject(AETHER, AETHER, (uid, view.gid)), paths, (), uid)
@@ -1292,41 +1187,67 @@ def timer_findings(user):
 
 
 def closure_red(edges, allowed, targets):
-    """The red lines: every principal outside `allowed` that reaches a target (with its path), and every principal other than root
-    that may run as aether."""
+    """The red lines: every principal outside `allowed` that reaches a target (with its path)."""
     found = edges.reached(targets | {node("u", a) for a in allowed})
     out = []
     targets = targets | {node("u", a) for a in allowed}
     for src in sorted(found, key=lambda x: (x != node("u", AETHER), x)):
         who = src[2:]
         if src.startswith("u:") and who not in allowed:
-            for dst, power, _ in edges.table[src]:  # every edge that reaches, each with its path
+            for dst, power in edges.table[src]:  # every edge that reaches, each with its path
                 if dst in targets or dst in found:
                     out.append("aether: %s%s (path: %s)" % ("" if who == AETHER else "principal %s: " % who, power,
                                                             " -> ".join(shown(x) for x in [src] + edges.path(dst, found))))
-    for src in sorted(edges.table):
-        for dst, _, inbound in edges.table[src]:
-            if dst in (node("u", AETHER), ANYONE) and inbound and src not in (node("u", "root"), node("u", AETHER)):
-                out.append("aether: principal %s: %s" % (src[2:], inbound))
     return out
 
 
+ACCOUNT_NAME = re.compile(r"[a-z_][a-z0-9_.-]*\$?\Z")
+
+
+def read_admins(o):
+    """The account names of ADMINS (one per line; blank lines and `#` comments skipped), the owner's admin accounts that the reach
+    closure allows (C-BB-AETHER-HUMAN). An absent list is an empty one (a cloud host); a list that is not a regular file of root's that
+    nobody else writes is red and is not believed (the names it holds may be anyone's); a line that is not an account name is Unread."""
+    got = host_read(ADMINS, "nofollow")
+    if got.state == ABSENT:
+        return frozenset()
+    if got.state != READ:
+        raise Unread("cannot read %s: %s" % (ADMINS, got.why))
+    owner = os.geteuid() if ROOT else 0
+    if got.st.st_uid != owner or got.st.st_mode & 0o022:
+        o.rules.append("aether: %s is not root-only (owner uid %d, mode %o)" % (ADMINS, got.st.st_uid, got.st.st_mode & 0o7777))
+        return frozenset()
+    names = set()
+    for number, line in enumerate(got.data.decode("utf-8", "replace").splitlines(), 1):
+        name = line.split("#", 1)[0].strip()
+        if name and not ACCOUNT_NAME.match(name):
+            raise Unread("%s line %d is not an account name" % (ADMINS, number))
+        if name:
+            names.add(name)
+    return frozenset(names)
+
+
 def read_aether(ctx):
-    """C-BB-PLAN section 5.1 and B4 R: v2 admits only if the closure of the principals that reach root, temper or a root-equivalent group
-    is {root, temper, the scratch uid} and aether (v1's account, kept on bigboy) can neither authenticate nor have anything run as it.
-    ONE check, no baseline. An absent account (no source knows it by name or uid; a rebuilt cloud host) is green; an unreadable source is unread."""
+    """C-BB-AETHER-HUMAN and B4 R: v2 admits only if the closure of the principals that reach root, temper or a root-equivalent group
+    is {root, temper, the scratch uid} plus the accounts of the root-only list ADMINS. aether (the owner's login on bigboy, where the
+    list names it) is read no further; on a host whose list does not name it, it is an account like any other. ONE check, no baseline.
+    The list is read first and on every host; an absent account (no source knows it by name or uid; a rebuilt cloud host) leaves
+    nothing else to read; an unreadable source is unread."""
     o = Obs()
     if ctx["take"]:  # the baseline is the scratch uid's; this check has none
         return o
-    found = find_account()
-    if found is None:
+    try:
+        listed = read_admins(o)
+        account = find_account()
+    except Unread as e:
+        o.unread.append("aether: %s" % e)
         return o
-    account, from_files = found
+    if account is None:
+        return o
     if len(account) != 7 or not (account[2].isdigit() and account[3].isdigit()):
         o.unread.append("aether: passwd line of aether is malformed")
         return o
     subject = ctx["subject"]
-    allowed = {"root", subject.user, ctx["taken_as"]}
     edges = Edges()
     try:
         view = View(account)
@@ -1334,10 +1255,13 @@ def read_aether(ctx):
     except Unread as e:
         o.unread.append("aether: %s" % e)
         return o
-    for step in (lambda: aether_login(o, account, from_files), lambda: reach_groups(edges, view, subject, gids),
-                 lambda: reach_sudo(o, edges, view, subject, gids), lambda: reach_units(o, edges, view, account),
-                 lambda: reach_polkit(edges, view),
-                 lambda: o.rules.extend("aether: " + x for x in timer_findings(AETHER))):
+    admins = frozenset(view.canon(n) for n in listed)
+    allowed = {"root", subject.user, ctx["taken_as"]} | admins
+    steps = [lambda: reach_groups(edges, view, subject, gids, admins), lambda: reach_sudo(o, edges, view, subject, gids, admins),
+             lambda: reach_polkit(edges, view)]
+    if AETHER not in admins:
+        steps.append(lambda: reach_units(edges, view))
+    for step in steps:
         try:
             step()
         except Unread as e:

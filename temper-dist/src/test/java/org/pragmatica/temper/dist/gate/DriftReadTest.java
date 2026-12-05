@@ -982,8 +982,7 @@ class DriftReadTest {
         assertRefused(box.compare(), "no such user: temper");
     }
 
-    // ---- C-BB-PLAN 5.1, G4 big-bang item 1: ONE aether check, class AETHER; each failure input reads red, and only its class ----------
-    private static final String SHADOW = "root:*:19000:0:99999:7:::\ntemper:!:19000:0:99999:7:::\naether:%s:19000:0:99999:7:::\ntpc:!:19000:0:99999:7:::\n";
+    // ---- C-BB-AETHER-HUMAN (supersedes C-BB-PLAN 5.1's lock), G4 big-bang item 1: ONE aether check, class AETHER; each failure input reads red, and only its class ----------
 
     private void aetherRed(GateScripts.Out out, String why) {
         assertOnly(out, 82, "AETHER");
@@ -1012,25 +1011,11 @@ class DriftReadTest {
     }
 
     @Test
-    void aether_lockedWithOnlyItsOwnGroup_isGreen_andNamedInTheRun() throws Exception {
+    void aether_withOnlyItsOwnGroup_isGreen_andNamedInTheRun() throws Exception {
         var out = box.compare();
 
         assertOnly(out, 0);
         assertThat(out.out()).contains("AETHER green");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"$6$salt$hash", "", "x", "U6aMy0wojraho"})
-    void aether_unlocked_isRed(String field) throws Exception {
-        box.mutate(() -> box.put("etc/shadow", SHADOW.formatted(field)));
-        aetherRed(box.compare(), "unlocked");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"!", "!!", "*", "!$6$salt$hash", "*LK*"})
-    void aether_lockedForms_areGreen(String field) throws Exception {
-        box.mutate(() -> box.put("etc/shadow", SHADOW.formatted(field)));
-        assertOnly(box.compare(), 0);
     }
 
     @ParameterizedTest
@@ -1063,26 +1048,6 @@ class DriftReadTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/bin/bash", "/bin/sh", "", "/tmp/nologin", "/usr/bin/false2"})
-    void aether_withALoginShell_isRed(String shell) throws Exception {
-        box.mutate(() -> box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")).replace("/usr/sbin/nologin", shell)));
-        aetherRed(box.compare(), "shell " + shell + " is not nologin or false");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false"})
-    void aether_withANologinShell_isGreen(String shell) throws Exception {
-        box.mutate(() -> box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")).replace("/usr/sbin/nologin", shell)));
-        assertOnly(box.compare(), 0);
-    }
-
-    @Test
-    void aether_withLingerOn_isRed() throws Exception {
-        box.mutate(() -> box.put("var/lib/systemd/linger/aether", ""));
-        aetherRed(box.compare(), "linger is on");
-    }
-
-    @ParameterizedTest
     @ValueSource(strings = {"(ALL) NOPASSWD: ALL", "(ALL : ALL) ALL", "(root) NOPASSWD: /bin/true", "(temper) /bin/true", "(#0) /bin/true",
                             "(#2001) /bin/true", "(%wheel) ALL", "(+ops) ALL", "( : docker) /bin/true", "( : temper) /bin/true",
                             "(aether : #998) /bin/true", "(aether : ALL) /bin/true", "(ALL, !root) /bin/true", "(aether, temper) /bin/true",
@@ -1107,33 +1072,6 @@ class DriftReadTest {
         box.answer("sudoU.aether",
                    "Matching Defaults entries for aether on h:\n    env_reset\n\nUser aether may run the following commands on h:\n    (aether) /bin/true\n    (ALL) NOPASSWD: ALL\n");
         aetherRed(box.compare(), "sudo runas (ALL)");
-    }
-
-    @Test
-    void aether_aUnitRunningAsAetherThatIsActiveOrEnabled_isRed_aStoppedDisabledOneIsNot() throws Exception {
-        aUnit("v1.service", "User=aether\nActiveState=inactive\nUnitFileState=disabled\nFragmentPath=/etc/systemd/system/v1.service");
-        assertOnly(box.compare(), 0);
-        aUnit("v2.service", "User=aether\nActiveState=active\nUnitFileState=disabled\nFragmentPath=/etc/systemd/system/v2.service");
-        var out = box.compare();
-
-        aetherRed(out, "unit v2.service runs as aether and is active, disabled");
-        assertThat(out.out()).doesNotContain("unit v1.service");
-    }
-
-    @Test
-    void aether_aUnitThatIsEnabledButStopped_orRunsAsAetherByUid_isRed() throws Exception {
-        aUnit("e.service", "User=aether\nActiveState=inactive\nUnitFileState=enabled-runtime\nFragmentPath=/etc/systemd/system/e.service");
-        aetherRed(box.compare(), "unit e.service runs as aether and is inactive, enabled-runtime");
-        box.answer("units", "ssh.service loaded active running x\n");
-        box.answer("show", "");
-        aUnit("n.service", "User=2002\nActiveState=activating\nUnitFileState=static\nFragmentPath=/etc/systemd/system/n.service");
-        aetherRed(box.compare(), "unit n.service runs as aether and is activating, static");
-    }
-
-    @Test
-    void aether_aLiveUnitOfAnotherUser_isGreen() throws Exception {
-        aUnit("t.service", "User=temper\nActiveState=active\nUnitFileState=enabled\nFragmentPath=/etc/systemd/system/t.service");
-        assertOnly(box.compare(), 0);
     }
 
     @ParameterizedTest
@@ -1188,16 +1126,6 @@ class DriftReadTest {
     }
 
     @Test
-    void aether_withNoReadableShadow_orNoEntryInIt_isUnread() throws Exception {
-        box.mutate(() -> box.put("etc/shadow", "root:*:19000:0:99999:7:::\n"));
-        aetherUnread(box.compare(), "no shadow entry for aether");
-        box.mutate(() -> box.put("etc/shadow", "root:*:19000:0:99999:7:::\naether\n"));
-        aetherUnread(box.compare(), "no shadow entry for aether");
-        box.mutate(() -> Files.delete(box.root.resolve("etc/shadow")));
-        aetherUnread(box.compare(), "cannot read /etc/shadow");
-    }
-
-    @Test
     void aether_withAMalformedPasswdLine_isUnread() throws Exception {
         box.mutate(() -> box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")).replace("aether:x:2002:2002::/home/aether:/usr/sbin/nologin", "aether:x:2002:2002::/home/aether")));
         aetherUnread(box.compare(), "passwd line of aether is malformed");
@@ -1233,7 +1161,7 @@ class DriftReadTest {
 
     @Test
     void aether_aRedFindingWins_overAnUnreadSource() throws Exception {
-        box.mutate(() -> box.put("etc/shadow", SHADOW.formatted("$6$x")));
+        box.answer("idn.aether", "2002 998\n");
         box.tool("sudo", "echo boom >&2; exit 1");
         var out = box.compare();
 
@@ -1243,8 +1171,8 @@ class DriftReadTest {
     }
 
     @Test
-    void aether_isNotPartOfTheBaseline_anUnlockedAccountDoesNotRefuseTheTake() throws Exception {
-        box.mutate(() -> box.put("etc/shadow", SHADOW.formatted("$6$x")));
+    void aether_isNotPartOfTheBaseline_aDockerMemberDoesNotRefuseTheTake() throws Exception {
+        box.answer("idn.aether", "2002 998\n");
         box.subject(DriftFixture.TPC);
         var out = box.run("take", "tpc", DriftFixture.REV);
 
@@ -1280,12 +1208,6 @@ class DriftReadTest {
             Files.writeString(status, Files.readString(status).replace("Gid:\t2002\t2002\t2002\t2002", "Gid:\t998\t998\t998\t998"));
         });
         aetherRed(box.compare(), "holds group docker (gid 998)");
-    }
-
-    @Test
-    void aether_aFailedDisabledUnit_isNotLive() throws Exception {
-        aUnit("f.service", "User=aether\nActiveState=failed\nUnitFileState=disabled\nFragmentPath=/etc/systemd/system/f.service");
-        assertOnly(box.compare(), 0);
     }
 
     @Test

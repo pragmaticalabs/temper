@@ -13,15 +13,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 
-/// B4 fix round 1 (R, items 1-2): the reach closure. The invariant: the principals that can act as root, as temper, or reach v2's
-/// resources are exactly {root, temper}, and aether can neither authenticate nor have anything run as it. Each arm plants ONE edge of
-/// the closure (a sudo runas, a group, an at job, a key, an NSS source, a unit's exec path) and the AETHER class must read red naming
-/// it; each control plants the same shape with an edge that reaches nothing and must read green. The edges are planted in every form
-/// a reader may take (`sudo -l -U <user>` answer and `/etc/sudoers.d`, `id -G` answer and `/etc/group`), so the tests do not choose
-/// the reader.
+/// B4 fix round 1 (R, items 1-2), amended by C-BB-AETHER-HUMAN: the reach closure. The invariant: the principals that can act as root, as
+/// temper, or reach v2's resources are exactly {root, temper} plus the admin accounts of /etc/temper/admins (DriftReadAdminsTest); aether
+/// is no lock target. Each arm plants ONE edge of the closure (a sudo runas, a group, a polkit rule, an NSS source, a unit's exec path)
+/// and the AETHER class must read red naming it; each control plants the same shape with an edge that reaches nothing and must read
+/// green. The edges are planted in every form a reader may take (`sudo -l -U <user>` answer and `/etc/sudoers.d`, `id -G` answer and
+/// `/etc/group`), so the tests do not choose the reader.
 class DriftReadReachTest {
-    private static final String UNITS = "ssh.service loaded active running OpenBSD Secure Shell server\n";
-    private static final String KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlaceholderPlaceholderPlaceholder1234 k\n";
 
     private DriftFixture box;
 
@@ -173,16 +171,6 @@ class DriftReadReachTest {
         aetherRedNaming(box.compare(), "a", "b", "c");
     }
 
-    // ---- 4. another principal that can run as aether ---------------------------------------------------------------
-    @ParameterizedTest
-    @ValueSource(strings = {"(aether) ALL", "(aether) NOPASSWD: /bin/true", "(aether : aether) ALL"})
-    void anotherPrincipalThatMayRunAsAether_isRed(String rule) throws Exception {
-        user("x", 3001, "x", "3001");
-        sudo("x", rule);
-
-        aetherRedNaming(box.compare(), "x");
-    }
-
     @Test
     void anotherPrincipalThatMayRunAsSomeoneElse_isGreen() throws Exception {
         user("x", 3001, "x", "3001");
@@ -268,93 +256,6 @@ class DriftReadReachTest {
         aetherRedNaming(box.compare(), "disk");
     }
 
-    // ---- 6. cron and at ------------------------------------------------------------------------------------------------
-    @Test
-    void aether_withAnAtJob_isRed_anAtJobOfAnotherUserIsNot() throws Exception {
-        box.answer("atq", "7\tFri Dec  4 10:00:00 2026 a daemon\n");
-        allGreen(box.compare());
-        box.answer("atq", "7\tFri Dec  4 10:00:00 2026 a daemon\n8\tFri Dec  4 11:00:00 2026 a aether\n");
-
-        aetherRedNaming(box.compare(), "8");
-    }
-
-    @Test
-    void aether_withACrontab_isRed_aCrontabOfAnotherUserIsNot() throws Exception {
-        box.mutate(() -> box.put("var/spool/cron/crontabs/daemon", "* * * * * /bin/true\n"));
-        allGreen(box.compare());
-        box.mutate(() -> box.put("var/spool/cron/crontabs/aether", "* * * * * /bin/true\n"));
-
-        aetherRedNaming(box.compare(), "crontab");
-    }
-
-    // ---- 7. unit and timer: a timer that starts a unit of aether's --------------------------------------------------------
-    @Test
-    void aether_aTimerThatStartsAUnitOfAether_isRed_aTimerThatIsOffIsNot() throws Exception {
-        box.answer("units", UNITS + "a.service loaded inactive dead x\n");
-        box.answer("show",
-                   "Id=a.service\nUser=aether\nActiveState=inactive\nUnitFileState=static\nTriggeredBy=t.timer\nFragmentPath=/etc/systemd/system/a.service\n\n");
-        aUnit("t.timer",
-              "ActiveState=inactive\nUnitFileState=disabled\nUnit=a.service\nTriggers=a.service\nFragmentPath=/etc/systemd/system/t.timer");
-        allGreen(box.compare());
-
-        box.answer("units", UNITS + "a.service loaded inactive dead x\n");
-        box.answer("show",
-                   "Id=a.service\nUser=aether\nActiveState=inactive\nUnitFileState=static\nTriggeredBy=t.timer\nFragmentPath=/etc/systemd/system/a.service\n\n");
-        aUnit("t.timer",
-              "ActiveState=active\nUnitFileState=enabled\nUnit=a.service\nTriggers=a.service\nFragmentPath=/etc/systemd/system/t.timer");
-
-        aetherRedNaming(box.compare(), "a.service");
-    }
-
-    // ---- 8. authentication state: a key in ~aether/.ssh/authorized_keys while the account can authenticate -------------------------
-    private void sshd(String config) throws Exception {
-        box.mutate(() -> box.put("etc/ssh/sshd_config", config));
-    }
-
-    private void keyFile(String content) throws Exception {
-        box.mutate(() -> box.put("home/aether/.ssh/authorized_keys", content));
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {KEY, "command=\"/bin/true\",no-pty " + KEY, "# a comment\n" + KEY})
-    void aether_withAKeyInAuthorizedKeys_whileTheAccountCanAuthenticate_isRed(String content) throws Exception {
-        sshd("PubkeyAuthentication yes\nUsePAM yes\n");
-        keyFile(content);
-
-        aetherRedNaming(box.compare(), "authorized_keys");
-    }
-
-    @Test
-    void aether_withNoKey_orAnEmptyOrCommentOnlyFile_isGreen() throws Exception {
-        sshd("PubkeyAuthentication yes\nUsePAM yes\n");
-        allGreen(box.compare());
-        keyFile("");
-        allGreen(box.compare());
-        keyFile("# no key\n\n");
-        allGreen(box.compare());
-    }
-
-    /// GUESS G-B4-1: a `DenyUsers aether` in sshd_config means the account cannot authenticate, so the key is inert.
-    @Test
-    void aether_withAKeyAndADenyUsersForIt_isGreen_guess() throws Exception {
-        sshd("PubkeyAuthentication yes\nUsePAM yes\nDenyUsers aether\n");
-        keyFile(KEY);
-
-        allGreen(box.compare());
-    }
-
-    @Test
-    void aether_withAKeyFileThatCannotBeRead_isUnread_neverGreen() throws Exception {
-        sshd("PubkeyAuthentication yes\nUsePAM yes\n");
-        keyFile(KEY);
-        box.chmod("000", "home/aether/.ssh/authorized_keys");
-        var out = box.compare();
-
-        assertThat(out.rc()).as(out.out()).isEqualTo(83);
-        assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("unread");
-        assertThat(lines(out, "AETHER")).contains("authorized_keys");
-    }
-
     // ---- 9. NSS: absence is decided by name AND uid, in every source -----------------------------------------------------------
     /// aether is in no local file; `record` is what `getent passwd aether` and `getent passwd 2002` answer (null: not found, rc 2).
     private void aetherOnlyInAnotherNssSource(String record) throws Exception {
@@ -370,10 +271,11 @@ class DriftReadReachTest {
     }
 
     @Test
-    void aether_absentFromPasswd_butPresentByNameAndUidInAnotherNssSourceWithALoginShell_isRed() throws Exception {
+    void aether_absentFromPasswd_butPresentByNameAndUidInAnotherNssSourceHoldingDocker_isRed() throws Exception {
         aetherOnlyInAnotherNssSource("aether:*:2002:2002::/home/aether:/bin/bash");
+        box.answer("idn.aether", "2002 998\n");
 
-        aetherRedNaming(box.compare(), "aether");
+        aetherRedNaming(box.compare(), "aether", "docker");
     }
 
     @Test
