@@ -88,4 +88,16 @@ class WaitRefusalsLeaveResultFileTest {
         assertThat(answer.code()).isEqualTo(31);
         assertThat(answer.err()).contains("TEMPER_KEY").contains("result file not written");
     }
+
+    @Test
+    void aRepeatedResultFlag_isRefusedWithCode30_namingTheFlag_andLeavesAResultOfCode30AtTheLastPath() throws Exception {
+        var first = dir.resolve("first.json").toString();
+        var last = dir.resolve("last.json").toString();
+        var answer = Main.run(List.of("wait", "ticket:t", "--deadline", "1", "--result", first, "--result", last), BOTH::get);
+
+        assertThat(answer.code()).isEqualTo(30);
+        assertThat(answer.err()).contains("--result").contains("more than once");
+        assertThat(dir.resolve("first.json")).doesNotExist();
+        assertThat(resultOf("last.json").code()).isEqualTo(30);
+    }
 }
