@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
 
@@ -35,7 +36,11 @@ class CliVerbsTest {
                        () -> Instant.parse("2026-12-05T10:00:00Z"),
                        _ -> Unit.unit(),
                        Option::none,
-                       (_, _) -> Result.success(Unit.unit()));
+                       (_, _) -> Result.success(Unit.unit()),
+                       (_, _) -> {
+                           throw new AssertionError("a plain verb bundles nothing");
+                       },
+                       ProtocolSubmitCodec.PROTOCOL);
     }
 
     private Cli.Answer run(String... args) {
@@ -86,11 +91,12 @@ class CliVerbsTest {
     }
 
     @Test
-    void buildExecAndLog_refuseWithUsageAndSayWhy() {
+    void buildAndExecWithoutASource_areUsageNamingIt_andLogRefusesSayingWhy() {
         assertThat(run("build").code()).isEqualTo(30);
-        assertThat(run("build").err()).contains("source bundle");
-        assertThat(run("exec").err()).contains("source bundle");
+        assertThat(run("build").err()).contains("--src");
+        assertThat(run("exec").err()).contains("--src");
         assertThat(run("log").err()).contains("no log route");
+        assertThat(calls).isEmpty();
     }
 
     @Test
@@ -139,6 +145,16 @@ class CliVerbsTest {
         @Override
         public Result<String> cancel(String ticketId, String lane) {
             return said("cancel " + ticketId + " " + lane);
+        }
+
+        @Override
+        public Result<String> upload(byte[] bundle) {
+            return said("upload");
+        }
+
+        @Override
+        public Result<String> submit(String body) {
+            return said("submit");
         }
 
         private Result<String> said(String call) {

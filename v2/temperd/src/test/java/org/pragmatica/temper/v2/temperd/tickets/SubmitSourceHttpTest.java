@@ -13,7 +13,7 @@ class SubmitSourceHttpTest extends SubmitTestBase {
     void submit_sourceTheStoreDoesNotHold_isRefusedAndWritesNoRow() throws Exception {
         host("h1", "ACTIVE", 64, "now()");
 
-        var refused = submitBody(body(raw(4), "c".repeat(64), Option.none(), "v1"));
+        var refused = submitBody(body(raw(4), "c".repeat(64), Option.none()));
 
         assertThat(refused.statusCode()).as(refused.body()).isEqualTo(422);
         assertThat(tickets()).isZero();

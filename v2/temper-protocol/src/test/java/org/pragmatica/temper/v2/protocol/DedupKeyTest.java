@@ -51,4 +51,12 @@ class DedupKeyTest {
 
         assertThat(upper).isEqualTo(lower);
     }
+
+    @Test
+    void theAgentVersionOfTheKey_isPartOfIt() {
+        var spec = spec("pragmaticalabs/temper", "build", 1, false, List.of());
+
+        assertThat(spec.dedupKey("v1").unwrap()).isNotEqualTo(spec.dedupKey("v2").unwrap());
+        assertThat(spec.dedupKey("v1").unwrap()).isEqualTo(spec.dedupKey("v1").unwrap());
+    }
 }
