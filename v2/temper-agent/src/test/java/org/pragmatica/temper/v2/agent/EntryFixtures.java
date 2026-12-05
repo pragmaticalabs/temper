@@ -117,6 +117,17 @@ final class EntryFixtures {
             calls.add("retire");
             return success(unit());
         }
+
+        /// Not recorded: the seal sweep and the unknown ids are pinned by their own tests, so the call lists of the loop's order stay as they were.
+        @Override
+        public Result<Unit> sealEnded(long epoch) {
+            return success(unit());
+        }
+
+        @Override
+        public Result<Unit> reconcile(List<TicketId> running) {
+            return success(unit());
+        }
     }
 
     static final class MemoryEpochs implements EpochStore {

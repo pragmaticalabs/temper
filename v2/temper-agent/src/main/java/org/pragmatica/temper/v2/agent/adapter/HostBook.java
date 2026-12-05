@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.util.List;
+
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -31,14 +33,16 @@ public record HostBook(HostFiles files,
                        DiskProbe disk,
                        TermsSource terms,
                        BookWriter writer,
-                       Refusals refusals) implements JobBook {
+                       Refusals refusals,
+                       Unknowns unknowns) implements JobBook {
     public HostBook(HostFiles files,
                     TicketStore tickets,
                     String agentCgroup,
                     DiskProbe disk,
                     TermsSource terms,
                     BookWriter writer,
-                    Refusals refusals) {
+                    Refusals refusals,
+                    Unknowns unknowns) {
         this.files = files;
         this.tickets = tickets;
         this.agentCgroup = agentCgroup;
@@ -46,6 +50,7 @@ public record HostBook(HostFiles files,
         this.terms = terms;
         this.writer = writer;
         this.refusals = refusals;
+        this.unknowns = unknowns;
         Components.nonNull(this);
     }
 
@@ -55,8 +60,9 @@ public record HostBook(HostFiles files,
                                     DiskProbe disk,
                                     TermsSource terms,
                                     BookWriter writer,
-                                    Refusals refusals) {
-        return new HostBook(files, tickets, agentCgroup, disk, terms, writer, refusals);
+                                    Refusals refusals,
+                                    Unknowns unknowns) {
+        return new HostBook(files, tickets, agentCgroup, disk, terms, writer, refusals, unknowns);
     }
 
     @Override
@@ -89,6 +95,23 @@ public record HostBook(HostFiles files,
     @Override
     public Result<Unit> retire() {
         return writer.retire();
+    }
+
+    @Override
+    public Result<Unit> sealEnded(long epoch) {
+        return writer.sealEnded(epoch);
+    }
+
+    @Override
+    public Result<Unit> reconcile(List<TicketId> running) {
+        return tickets.tickets()
+                      .map(held -> unknowns.replace(lost(running, held)));
+    }
+
+    private static List<TicketId> lost(List<TicketId> running, List<TicketId> held) {
+        return running.stream()
+                      .filter(id -> !held.contains(id))
+                      .toList();
     }
 
     private Result<Decision> decided(Offer offer, AgentTerms read) {

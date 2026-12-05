@@ -16,6 +16,11 @@ import org.pragmatica.temper.v2.agent.adapter.FileTicketWrites;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
 import org.pragmatica.temper.v2.agent.adapter.JobBookWriter;
+import org.pragmatica.temper.v2.agent.adapter.DiskRecordWriter;
+import org.pragmatica.temper.v2.agent.adapter.RecordEncoding;
+import org.pragmatica.temper.v2.agent.unit.SealSweep;
+import org.pragmatica.temper.v2.agent.unit.Sealer;
+import java.time.Clock;
 import org.pragmatica.temper.v2.agent.adapter.RunWindow;
 import org.pragmatica.temper.v2.agent.adapter.UnitIdentityFile;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
@@ -62,7 +67,21 @@ class JobBookWriterStartsTheJobTest {
                                                      JobStart.jobStart(store, identities, starter),
                                                      EpochDiscard.epochDiscard(store, files, revocation),
                                                      revocation,
-                                                     Retirement.retirement(store, revocation));
+                                                     Retirement.retirement(store, revocation),
+                                                     SealSweep.sealSweep(store,
+                                                                         identities,
+                                                                         host,
+                                                                         StopFixture.MANAGER,
+                                                                         Sealer.sealer(host,
+                                                                                       StopFixture.MANAGER,
+                                                                                       RunWindow.runWindow(files, window),
+                                                                                       store,
+                                                                                       RecordEncoding.jsonCodec(),
+                                                                                       DiskRecordWriter.diskRecordWriter(tickets),
+                                                                                       stop),
+                                                                         "cloudbb-9",
+                                                                         "v2-test",
+                                                                         Clock.systemUTC()));
 
             return new Book(tickets, writer, host, stop);
         }

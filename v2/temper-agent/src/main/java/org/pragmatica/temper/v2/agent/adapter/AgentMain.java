@@ -22,6 +22,8 @@ import org.pragmatica.temper.v2.agent.memory.CgroupMount;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
+import org.pragmatica.temper.v2.agent.unit.SealSweep;
+import org.pragmatica.temper.v2.agent.unit.Sealer;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitStarter;
 
@@ -32,7 +34,9 @@ import static org.pragmatica.lang.Unit.unit;
 /// local, wire the loop and run it. `assemble` is the whole of it but the run, so the refusals are tested without a process.
 /// The poll source and the job book's decisions are the host's (`HostPollSource`, `HostBook`: the guards, `H`, the `b` bound, the drift
 /// guard read at every poll: `HostDrift`); what is still pending is the answer's extras (window, `H_ctl_override`, acks, self-update:
-/// `HostExtras` fails on one it is given). The job book's starting writes (`accept.json`, `grant.json`, the unit start, the discard of older
+/// `HostExtras` fails on one it is given). The seal chain is wired (S-START-b): a sweep per poll reads each started unit through the job uid's
+/// manager and seals an ended one (`SealSweep`, `Sealer`, `DiskRecordWriter`, `RecordEncoding`), `sealed[]` lists the durable records with their
+/// hashes, `held[]` and `unknown[]` are the book's. The job book's starting writes (`accept.json`, `grant.json`, the unit start, the discard of older
 /// epochs: `JobBookWriter`) and the unit stop (`IdentityStop`) are wired (S-START); `revoked[]`, `cancels[]` and `410` are wired:
 /// `Revocation` and `Retirement`.
 public sealed interface AgentMain {
@@ -83,20 +87,42 @@ public sealed interface AgentMain {
         var window = RunWindow.runWindow(ticketFiles,
                                          WindowAdapters.reader(host, runner, HostClock.system()));
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop);
+        var unknowns = Unknowns.unknowns();
+        var sealer = Sealer.sealer(runner,
+                                   argv.manager(),
+                                   window,
+                                   tickets,
+                                   RecordEncoding.jsonCodec(),
+                                   DiskRecordWriter.diskRecordWriter(ticketsDir),
+                                   stop);
+        var sweep = SealSweep.sealSweep(tickets,
+                                        identities,
+                                        runner,
+                                        argv.manager(),
+                                        sealer,
+                                        config.host(),
+                                        HostPollSource.AGENT_VERSION,
+                                        HostClock.system());
         var writer = JobBookWriter.jobBookWriter(tickets,
                                                  DiskTicketCreation.diskTicketCreation(ticketsDir),
                                                  window,
                                                  JobStart.jobStart(tickets, identities, starter),
                                                  EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
                                                  revocation,
-                                                 Retirement.retirement(tickets, revocation));
+                                                 Retirement.retirement(tickets, revocation),
+                                                 sweep);
 
         return PollLoop.pollLoop(HostPollSource.hostPollSource(files,
                                                                tickets,
+                                                               DiskTicketBytes.diskTicketBytes(ticketFiles,
+                                                                                               files,
+                                                                                               host,
+                                                                                               ticketsDir.toString()),
                                                                Cgroups.AGENT,
                                                                disk,
                                                                terms,
                                                                refusals,
+                                                               unknowns,
                                                                HostDrift.hostDrift(files,
                                                                                    TreeAdapters.rootedTree(host),
                                                                                    runner,
@@ -106,7 +132,14 @@ public sealed interface AgentMain {
                                                                      config.controller(),
                                                                      config.key(),
                                                                      hooks),
-                                 HostBook.hostBook(files, tickets, Cgroups.AGENT, disk, terms, writer, refusals),
+                                 HostBook.hostBook(files,
+                                                   tickets,
+                                                   Cgroups.AGENT,
+                                                   disk,
+                                                   terms,
+                                                   writer,
+                                                   refusals,
+                                                   unknowns),
                                  HostExtras.hostExtras(revocation),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);

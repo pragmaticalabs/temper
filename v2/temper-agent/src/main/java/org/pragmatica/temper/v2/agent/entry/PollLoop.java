@@ -20,7 +20,8 @@ import static org.pragmatica.lang.Unit.unit;
 /// One poll and the application of its answer, in IB1's order (design 5.1; one poll in flight, answers applied in order): the
 /// offers are accepted (step 1), the controller's compare-and-set has run (step 2, between the send and the read of the answer),
 /// the answer is read (step 3), and the ids in `running[]` that have an `accept.json` get a grant and a unit, the ids in
-/// `revoked[]` are deleted (step 4). The loop owns that order and the fault points between its steps; everything it
+/// `revoked[]` are deleted (step 4); then the ended units are sealed and released (`sealEnded`, one sweep per poll: N3 a) and the ids
+/// the answer stated as running that have no directory are kept for `unknown[]` (`reconcile`, IB2). The loop owns that order and the fault points between its steps; everything it
 /// reads or writes is a seam. A failure anywhere ends this poll, and the next answer states the id again.
 public record PollLoop(PollSource source,
                        PollTransport transport,
@@ -89,8 +90,10 @@ public record PollLoop(PollSource source,
                                                                id -> start(epoch,
                                                                            answer.answerSeq(),
                                                                            id)))
+                       .flatMap(done -> book.reconcile(answer.running()))
                        .flatMap(done -> sequence(answer.revoked(),
                                                  this::revoke))
+                       .flatMap(done -> book.sealEnded(epoch))
                        .flatMap(done -> extras.apply(answer));
     }
 

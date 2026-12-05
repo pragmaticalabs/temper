@@ -12,6 +12,11 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
+import org.pragmatica.temper.v2.agent.adapter.Unknowns;
+import org.pragmatica.temper.v2.agent.adapter.RecordEncoding;
+import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
+import org.pragmatica.temper.v2.agent.adapter.DiskTicketBytes;
+import org.pragmatica.temper.v2.agent.adapter.DiskRecordWriter;
 import org.pragmatica.temper.v2.agent.adapter.DiskTicketCreation;
 import org.pragmatica.temper.v2.agent.adapter.DiskTickets;
 import org.pragmatica.temper.v2.agent.adapter.EpochDiscard;
@@ -33,11 +38,14 @@ import org.pragmatica.temper.v2.agent.book.Revocation;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
+import org.pragmatica.temper.v2.agent.unit.SealSweep;
+import org.pragmatica.temper.v2.agent.unit.Sealer;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitStarter;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.book.GrantRecord;
+import org.pragmatica.temper.v2.agent.book.TicketBytes;
 import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.book.UnitIdentity;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
@@ -77,6 +85,8 @@ final class ProductionWiringFixture {
     final Stop stop = new Stop();
     private final HostBook book;
     private final TicketStore store;
+    private final Unknowns unknowns;
+    private final TicketBytes bytes;
     private final AnswerExtras extras;
 
     ProductionWiringFixture(Path dir) {
@@ -94,15 +104,26 @@ final class ProductionWiringFixture {
         var tickets = BookStores.jsonStore(ticketFiles);
 
         this.store = tickets;
+        this.unknowns = Unknowns.unknowns();
+        this.bytes = DiskTicketBytes.diskTicketBytes(ticketFiles, files, host, ticketsDir.toString());
         var identities = UnitIdentityFile.unitIdentityFile(ticketsDir);
         var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(ticketsDir));
+        var sealer = Sealer.sealer(runner,
+                                   argv.manager(),
+                                   RunWindow.runWindow(ticketFiles, WindowAdapters.reader(windowHost, runner, HostClock.system())),
+                                   tickets,
+                                   RecordEncoding.jsonCodec(),
+                                   DiskRecordWriter.diskRecordWriter(ticketsDir),
+                                   stop);
+        var sweep = SealSweep.sealSweep(tickets, identities, runner, argv.manager(), sealer, "cloudbb-9", HostPollSource.AGENT_VERSION, HostClock.system());
         var writer = JobBookWriter.jobBookWriter(tickets,
                                                  DiskTicketCreation.diskTicketCreation(ticketsDir),
                                                  RunWindow.runWindow(ticketFiles, WindowAdapters.reader(windowHost, runner, HostClock.system())),
                                                  JobStart.jobStart(tickets, identities, UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop)),
                                                  EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
                                                  revocation,
-                                                 Retirement.retirement(tickets, revocation));
+                                                 Retirement.retirement(tickets, revocation),
+                                                 sweep);
 
         this.book = HostBook.hostBook(files,
                                       tickets,
@@ -110,7 +131,8 @@ final class ProductionWiringFixture {
                                       HostAdapters.fileStoreDisk(),
                                       TermsProgram.installed(dir.toString(), WriteRoots.roots(dir.toString())),
                                       writer,
-                                      Refusals.refusals());
+                                      Refusals.refusals(),
+                                      unknowns);
         this.extras = HostExtras.hostExtras(revocation);
     }
 
@@ -166,7 +188,7 @@ final class ProductionWiringFixture {
         var replies = new ArrayDeque<>(List.of(first, next));
         var calls = new EntryFixtures.Calls();
 
-        return PollLoop.pollLoop(WiredFixture.source(host, store, Refusals.refusals()),
+        return PollLoop.pollLoop(WiredFixture.source(host, store, bytes, Refusals.refusals(), unknowns),
                                  body -> sent(sent, body, replies),
                                  book,
                                  extras,

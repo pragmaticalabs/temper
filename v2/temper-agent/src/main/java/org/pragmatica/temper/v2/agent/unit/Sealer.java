@@ -12,7 +12,7 @@ import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.Loaded;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.NotLoaded;
 import org.pragmatica.temper.v2.agent.window.Window;
-import org.pragmatica.temper.v2.agent.window.WindowReader;
+import org.pragmatica.temper.v2.agent.window.SealWindow;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
 import org.pragmatica.temper.v2.protocol.record.Exit;
@@ -27,7 +27,7 @@ import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
 
 
-/// Seal, then release (D801-802): one read of the unit (under `manager`, the user manager of the job uid that started it), the exit by `ExitTable`, the end read of the window (IK), the record built
+/// Seal, then release (D801-802): one read of the unit (under `manager`, the user manager of the job uid that started it), the exit by `ExitTable`, the end read of the window (IK, through `SealWindow`: the baseline is the run's own `grant.json`'s), the record built
 /// from those and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then link, once, then the directory sync, then
 /// the durable marker), and only then the unit stopped through the `UnitStop` seam, whose identity check is WP3's. A ticket whose
 /// record is durable is never sealed again and nothing is read, written or stopped for it (IB4); a stop is never issued for a
@@ -47,21 +47,21 @@ import static org.pragmatica.lang.Unit.unit;
 /// (D801) belongs to the stop seam's implementation, not to this class.
 public record Sealer(CommandRunner runner,
                      UnitManager manager,
-                     WindowReader windows,
+                     SealWindow window,
                      TicketStore tickets,
                      RecordCodec codec,
                      RecordWriter writer,
                      UnitStop stop) {
     public Sealer(CommandRunner runner,
                   UnitManager manager,
-                  WindowReader windows,
+                  SealWindow window,
                   TicketStore tickets,
                   RecordCodec codec,
                   RecordWriter writer,
                   UnitStop stop) {
         this.runner = runner;
         this.manager = manager;
-        this.windows = windows;
+        this.window = window;
         this.tickets = tickets;
         this.codec = codec;
         this.writer = writer;
@@ -71,12 +71,12 @@ public record Sealer(CommandRunner runner,
 
     public static Sealer sealer(CommandRunner runner,
                                 UnitManager manager,
-                                WindowReader windows,
+                                SealWindow window,
                                 TicketStore tickets,
                                 RecordCodec codec,
                                 RecordWriter writer,
                                 UnitStop stop) {
-        return new Sealer(runner, manager, windows, tickets, codec, writer, stop);
+        return new Sealer(runner, manager, window, tickets, codec, writer, stop);
     }
 
     /// Seals the ticket's ended unit and releases it. The result names the ticket and the hash of the bytes written.
@@ -144,7 +144,9 @@ public record Sealer(CommandRunner runner,
     private Result<Window> window(SealJob job, Exit exit) {
         return exit instanceof Lost
                ? success(Window.window(WindowKills.NONE, WindowDeltas.quiet()))
-               : windows.close(job.baseline(), job.own(), exit);
+               : window.atSeal(job.builder().id(),
+                               job.isolated(),
+                               exit);
     }
 
     private static Option<UtcInstant> startedAt(UnitStatus status) {

@@ -27,7 +27,9 @@ import org.pragmatica.temper.v2.agent.unit.RecordBuilder;
 import org.pragmatica.temper.v2.agent.unit.SealJob;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
 import org.pragmatica.temper.v2.agent.unit.UnitManager;
+import org.pragmatica.temper.v2.agent.window.SealWindow;
 import org.pragmatica.temper.v2.agent.window.WindowReader;
+import org.pragmatica.temper.v2.agent.window.WindowSample;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
@@ -54,6 +56,7 @@ final class SealFixture {
     private Option<Result<Unit>> writeFails = Option.none();
     private Option<Result<Unit>> stopFails = Option.none();
     private UnitStop stopper = this::stop;
+    private WindowSample baseline;
 
     private SealFixture(Path root, WindowFixture host, String show) {
         this.root = root;
@@ -135,12 +138,15 @@ final class SealFixture {
 
     /// The baseline is read BEFORE the unit ends, so its reads are taken out of the log: the log starts at the seal.
     SealJob job(boolean cancelRequested) {
-        var baseline = windows().baseline().unwrap();
-
+        baseline = windows().baseline().unwrap();
         events.clear();
         return SealJob.sealJob(RecordBuilder.recordBuilder(TICKET, "cloudbb-9", 7, "v2-test", SUBMITTED, Option.none(), cancelRequested),
-                               baseline,
-                               List.of(JOB));
+                               false);
+    }
+
+    /// The end read of the window over the baseline `job` took before the unit ended.
+    private SealWindow window() {
+        return (id, isolated, exit) -> windows().close(baseline, List.of(JOB), exit);
     }
 
     /// The command seam of the host: the unit's `show`, the window's reads.
@@ -156,7 +162,7 @@ final class SealFixture {
     /// A sealer whose host knows the unit only under the user manager of `uid`: a `show` addressed to any other manager (the bare
     /// `systemctl --user` of the agent's own) does not find it and fails.
     Sealer sealerOnlyUnder(String uid) {
-        return Sealer.sealer(argv -> underManager(uid, argv), MANAGER, windows(), BookStores.jsonStore(files), codec, writer, stopper);
+        return Sealer.sealer(argv -> underManager(uid, argv), MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper);
     }
 
     private Result<CommandOutput> underManager(String uid, List<String> argv) {
@@ -166,7 +172,7 @@ final class SealFixture {
     }
 
     Sealer sealer() {
-        return Sealer.sealer(this::run, MANAGER, windows(), BookStores.jsonStore(files), codec, writer, stopper);
+        return Sealer.sealer(this::run, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper);
     }
 
     private Result<CommandOutput> run(List<String> argv) {
