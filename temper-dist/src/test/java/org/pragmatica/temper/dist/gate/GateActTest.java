@@ -452,6 +452,19 @@ class GateActTest {
 
     // ---- step 6: the condition, through the one evaluator ------------------------------------------------------------
 
+    /// Step 5 runs before step 6: a row whose condition fails AND whose target is not what its act says is refused 85, the identity answer. The control
+    /// (the target holds) is refused 82, so the condition does fail by itself.
+    @Test
+    void aFailingConditionOnAMismatchedTarget_is85_stepFiveBeforeStepSix() throws Exception {
+        host.write("etc/temper/host-gates.rows",
+                   ACT_ROWS + "\nid: residue-frag\nkind: reaching\nact: gate /usr/bin/systemctl restart temperd.service | target: the unit's `FragmentPath` = `/etc/systemd/system/other.service`\n")
+            .installed();
+        host.write("frag.temperd.service", "/etc/systemd/system/other.service\n");
+        refused(asTemper("residue-frag", "/usr/bin/systemctl", "restart", "temperd.service"), 82);
+        host.write("frag.temperd.service", "/etc/systemd/system/temperd.service\n");
+        refused(asTemper("residue-frag", "/usr/bin/systemctl", "restart", "temperd.service"), 85);
+    }
+
     @Test
     void aFailingCondition_is82_withNoExec_andTheResidueIsPrinted() throws Exception {
         var check = host.run("--check", "residue-row");

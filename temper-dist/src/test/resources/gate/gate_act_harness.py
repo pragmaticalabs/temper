@@ -23,7 +23,7 @@ loader.exec_module(gate)
 # The registry U1/U2 fill is empty in the installed file; the fixture registers its reaching rows' evaluators (each takes no argument):
 # they hold on every fixture host, and `residue-row` never does.
 gate.CONDITIONS.update({"reboot": lambda: [], "login-cap-oom": lambda: [], "c7": lambda: [], "system-cap-oom": lambda: [],
-                        "residue-row": lambda: ["a residue line"]})
+                        "residue-row": lambda: ["a residue line"], "residue-frag": lambda: ["a residue line"]})
 trap_loader = importlib.machinery.SourceFileLoader("write_trap", os.path.join(os.path.dirname(os.path.abspath(__file__)), "write_trap.py"))
 trap = importlib.util.module_from_spec(importlib.util.spec_from_loader("write_trap", trap_loader))
 trap_loader.exec_module(trap)

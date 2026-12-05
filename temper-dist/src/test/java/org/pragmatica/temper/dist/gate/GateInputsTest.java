@@ -88,7 +88,7 @@ class GateInputsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"seven-fields", "five-fields", "eight-fields-old-form", "uppercase-md5", "double-space", "short-sha", "uppercase-sha", "tab-separator", "two-word-act",
+    @CsvSource({"seven-fields", "five-fields", "eight-fields-old-form", "uppercase-md5", "double-space", "short-sha", "uppercase-sha", "tab-separator", "two-word-act", "md5-31-hex", "md5-33-hex", "sha-41-hex", "leading-dash-act", "leading-dot-act", "leading-dash-rev", "leading-dot-rev",
                 "leading-space", "trailing-space", "bad-utc", "utc-no-zone", "utc-offset", "utc-word"})
     void aLedgerLastLineThatIsNotExactlyTheSixFieldForm_is83(String defect) throws Exception {
         var file = dir.resolve("etc/temper/ledger");
@@ -104,6 +104,13 @@ class GateInputsTest {
             case "uppercase-sha" -> good.substring(0, good.length() - 1) + "A";
             case "tab-separator" -> good.replace(f[1] + " ", f[1] + "\t");
             case "two-word-act" -> good.replace(f[1], "seed host");
+            case "md5-31-hex" -> good.replace(f[2], f[2].substring(1));
+            case "md5-33-hex" -> good.replace(f[2], f[2] + "a");
+            case "sha-41-hex" -> good + "a";
+            case "leading-dash-act" -> good.replace(f[1], "-" + f[1]);
+            case "leading-dot-act" -> good.replace(f[1], "." + f[1]);
+            case "leading-dash-rev" -> good.replace(f[4], "-" + f[4]);
+            case "leading-dot-rev" -> good.replace(f[4], "." + f[4]);
             case "leading-space" -> " " + good;
             case "trailing-space" -> good + " ";
             case "utc-no-zone" -> good.replace(f[0], "2026-12-04T00:00:00");
