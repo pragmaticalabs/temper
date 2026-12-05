@@ -8,6 +8,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -318,6 +319,26 @@ class DriftReadAdminsTest {
         admins("aether\n", mode);
 
         aetherRed(box.compare(), "/etc/temper/admins is not root-only");
+    }
+
+    /// The list is trusted only if every directory of its path is root's and nobody else writes it: whoever writes /etc/temper replaces the list.
+    @ParameterizedTest
+    @CsvSource({"etc/temper,775", "etc/temper,757", "etc/temper,770", "etc/temper,707", "etc,775", "etc,757"})
+    void notRootOnly_aDirectoryOnThePathThatGroupOrOtherCanWrite_isRed(String directory, String mode) throws Exception {
+        admins("aether\n", "644");
+        box.chmod(mode, directory);
+
+        aetherRed(box.compare(), "/etc/temper/admins is not root-only", "directory /" + directory);
+    }
+
+    @Test
+    void notRootOnly_theNamesOfAListInAWritableDirectory_areNotBelieved() throws Exception {
+        aetherAsTheOwnersLogin();
+        admins("aether\n", "644");
+        box.chmod("775", "etc/temper");
+        var out = box.compare();
+
+        aetherRed(out, "/etc/temper/admins is not root-only", "holds group docker (gid 998)", "sudo runas (ALL)");
     }
 
     @Test

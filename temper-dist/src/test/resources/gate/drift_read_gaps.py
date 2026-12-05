@@ -691,9 +691,18 @@ def reach_sudo_a_group_given_by_gid_is_named_by_the_table_or_by_its_name_else_by
     eq([d for d, _ in e.table["u:bob"]], ["g:docker", "g:n6", "g:plain"])
 
 
-def plant_admins(state, data=b"", uid=0, mode=0o100644):
+def plant_admins(state, data=b"", uid=0, mode=0o100644, dirs=None):
+    """The list as `state`; a directory of its path (lstat) is root's and 755 unless `dirs` names it: {path: (uid, mode)}."""
     m.ROOT = ""
-    m.host_read = lambda p, k="file": m.Got(state, data, NS(st_uid=uid, st_mode=mode), "boom")
+    dirs = dirs or {}
+
+    def read(p, k="file"):
+        if k == "lstat":
+            d_uid, d_mode = dirs.get(p, (0, 0o040755))
+            return m.Got(m.READ, None, NS(st_uid=d_uid, st_mode=d_mode), "boom")
+        return m.Got(state, data, NS(st_uid=uid, st_mode=mode), "boom")
+
+    m.host_read = read
 
 
 def admins_a_list_of_another_owner_is_red_and_not_believed():
@@ -701,6 +710,37 @@ def admins_a_list_of_another_owner_is_red_and_not_believed():
     o = m.Obs()
     eq(m.read_admins(o), frozenset())
     eq(o.rules, ["aether: /etc/temper/admins is not root-only (owner uid 1000, mode 644)"])
+
+
+def admins_a_directory_on_the_path_that_group_or_other_writes_is_red_and_the_list_not_believed():
+    for d in ("/etc/temper", "/etc"):
+        for mode in (0o040775, 0o040757, 0o040770, 0o040707):
+            plant_admins(m.READ, b"aether\n", dirs={d: (0, mode)})
+            o = m.Obs()
+            eq(m.read_admins(o), frozenset(), "%s %o" % (d, mode))
+            eq(o.rules, ["aether: /etc/temper/admins is not root-only (directory %s: owner uid 0, mode %o)" % (d, mode & 0o7777)])
+
+
+def admins_a_directory_on_the_path_of_another_owner_is_red_and_the_list_not_believed():
+    for d in ("/etc/temper", "/etc"):
+        plant_admins(m.READ, b"aether\n", dirs={d: (1000, 0o040755)})
+        o = m.Obs()
+        eq(m.read_admins(o), frozenset(), d)
+        eq(o.rules, ["aether: /etc/temper/admins is not root-only (directory %s: owner uid 1000, mode 755)" % d])
+
+
+def admins_a_directory_on_the_path_that_is_a_link_is_red_and_the_list_not_believed():
+    plant_admins(m.READ, b"aether\n", dirs={"/etc/temper": (0, 0o120777)})
+    o = m.Obs()
+    eq(m.read_admins(o), frozenset())
+    eq(o.rules, ["aether: /etc/temper/admins is not root-only (directory /etc/temper: owner uid 0, mode 777)"])
+
+
+def admins_a_directory_that_cannot_be_read_is_unread():
+    plant_admins(m.READ, b"aether\n")
+    real = m.host_read
+    m.host_read = lambda p, k="file": m.Got(m.UNREADABLE, None, None, "boom") if k == "lstat" else real(p, k)
+    raises(m.Unread, m.read_admins, m.Obs())
 
 
 def admins_a_list_of_root_that_only_root_writes_is_believed():
