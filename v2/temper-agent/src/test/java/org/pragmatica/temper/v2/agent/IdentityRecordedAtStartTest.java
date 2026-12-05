@@ -57,7 +57,7 @@ class IdentityRecordedAtStartTest {
         assertThat(file.find(StopFixture.TICKET).unwrap()).isEqualTo(Option.some(StopFixture.STARTED));
         assertThat(UnitFixture.causeOf(again)).isInstanceOf(UnitError.AlreadyRecorded.class);
         assertThat(Files.readAllBytes(dir.resolve("t00000000001").resolve("unit.json"))).isEqualTo(first);
-        assertThat(host.commands.stream().filter(command -> command.startsWith("systemd-run")).count()).isEqualTo(1);
+        assertThat(host.commands.stream().filter(command -> command.contains(" systemd-run ")).count()).isEqualTo(1);
     }
 
     @Test
