@@ -1,0 +1,150 @@
+package org.pragmatica.temper.v2.cli;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.wait.Reads;
+import org.pragmatica.temper.v2.cli.wait.TicketReading;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// Every verb of S5 is dispatched: each of `show`, `queue`, `hosts`, `alarms`, `lane` and `cancel` reaches its one controller
+/// route through the wire and prints the body as served; `build`, `exec` and `log` refuse with 30 and say why (MARKED GUESS, see
+/// `Cli`); a verb that needs a controller and has none refuses with the configuration's own code.
+class CliVerbsTest {
+    private final List<String> calls = new ArrayList<>();
+
+    private Env env() {
+        return Env.env(new Recording(calls),
+                       new Reads() {
+                           @Override
+                           public Result<TicketReading> ticket(String ticketId) {
+                               throw new AssertionError("a plain verb never polls");
+                           }
+
+                           @Override
+                           public Result<List<String>> alarms() {
+                               throw new AssertionError("a plain verb never polls");
+                           }
+                       },
+                       () -> Instant.parse("2026-12-05T10:00:00Z"),
+                       _ -> Unit.unit(),
+                       Option::none,
+                       (_, _) -> Result.success(Unit.unit()));
+    }
+
+    private Cli.Answer run(String... args) {
+        return Cli.run(List.of(args), Result.success(env()));
+    }
+
+    @Test
+    void show_namesTheTicket_readsItsRouteAndPrintsTheBody() {
+        var answer = run("show", "t-1", "--json");
+
+        assertThat(answer.code()).isZero();
+        assertThat(answer.out()).isEqualTo("show t-1\n");
+        assertThat(calls).containsExactly("show t-1");
+    }
+
+    @Test
+    void show_withoutATicket_isUsage() {
+        assertThat(run("show").code()).isEqualTo(30);
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void queue_withAHost_passesTheHost() {
+        assertThat(run("queue", "--host", "bigboy").out()).isEqualTo("queue bigboy\n");
+        assertThat(run("queue").out()).isEqualTo("queue -\n");
+    }
+
+    @Test
+    void hosts_andAlarms_readTheirRoutes() {
+        assertThat(run("hosts").out()).isEqualTo("hosts\n");
+        assertThat(run("alarms", "--json").out()).isEqualTo("alarms\n");
+    }
+
+    @Test
+    void lane_listsTheLane_andRefusesClosingWhichHasNoRoute() {
+        assertThat(run("lane", "lane-a").out()).isEqualTo("lane lane-a\n");
+
+        var closing = run("lane", "lane-a", "--close");
+
+        assertThat(closing.code()).isEqualTo(30);
+        assertThat(closing.err()).contains("no close route");
+    }
+
+    @Test
+    void cancel_needsTheLane_andSendsIt() {
+        assertThat(run("cancel", "t-1").code()).isEqualTo(30);
+        assertThat(run("cancel", "t-1", "--lane", "lane-a").out()).isEqualTo("cancel t-1 lane-a\n");
+    }
+
+    @Test
+    void buildExecAndLog_refuseWithUsageAndSayWhy() {
+        assertThat(run("build").code()).isEqualTo(30);
+        assertThat(run("build").err()).contains("source bundle");
+        assertThat(run("exec").err()).contains("source bundle");
+        assertThat(run("log").err()).contains("no log route");
+    }
+
+    @Test
+    void wait_withoutADeadlineOrAResultFileOrWithAPrSubject_isUsage() {
+        assertThat(run("wait", "ticket:t-1", "--result", "r.json").err()).contains("--deadline");
+        assertThat(run("wait", "ticket:t-1", "--deadline", "1").err()).contains("--result");
+        assertThat(run("wait", "pr:5", "--deadline", "1", "--result", "r.json").err()).contains("pr:5");
+        assertThat(run("wait", "--deadline", "1", "--result", "r.json").code()).isEqualTo(30);
+        assertThat(run("wait", "ticket:t-1", "--deadline", "0", "--result", "r.json").code()).isEqualTo(30);
+    }
+
+    @Test
+    void aVerbWithNoController_refusesWithTheConfigurationsCode() {
+        var answer = Cli.run(List.of("show", "t-1"), Refusal.auth("TEMPER_KEY is not set").<Env> result());
+
+        assertThat(answer.code()).isEqualTo(31);
+        assertThat(answer.err()).contains("TEMPER_KEY");
+    }
+
+    private record Recording(List<String> calls) implements Wire {
+        @Override
+        public Result<String> show(String ticketId) {
+            return said("show " + ticketId);
+        }
+
+        @Override
+        public Result<String> queue(Option<String> host) {
+            return said("queue " + host.or("-"));
+        }
+
+        @Override
+        public Result<String> lane(String lane) {
+            return said("lane " + lane);
+        }
+
+        @Override
+        public Result<String> hosts() {
+            return said("hosts");
+        }
+
+        @Override
+        public Result<String> alarmsServed() {
+            return said("alarms");
+        }
+
+        @Override
+        public Result<String> cancel(String ticketId, String lane) {
+            return said("cancel " + ticketId + " " + lane);
+        }
+
+        private Result<String> said(String call) {
+            calls.add(call);
+
+            return Result.success(call);
+        }
+    }
+}

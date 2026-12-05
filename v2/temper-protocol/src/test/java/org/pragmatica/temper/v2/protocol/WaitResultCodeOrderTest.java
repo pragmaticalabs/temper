@@ -66,11 +66,12 @@ class WaitResultCodeOrderTest {
     }
 
     @Test
-    void unreachAndOrphaned_endAtOnce_whateverTheSubjects() {
+    void unreachOrphanedAndProtocol_endAtOnce_whateverTheSubjects() {
         var subjects = new WaitSubject[]{Subjects.terminal("ticket:a", WaitOutcome.LOST), Subjects.unfinished("ticket:b", none())};
 
         assertThat(result(WaitEnd.UNREACH, subjects).code()).isEqualTo(21);
         assertThat(result(WaitEnd.ORPHANED, subjects).code()).isEqualTo(22);
+        assertThat(result(WaitEnd.PROTOCOL, subjects).code()).isEqualTo(32);
     }
 
     @Test

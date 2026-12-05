@@ -13,7 +13,7 @@ import org.pragmatica.lang.Result;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 
-/// r3 §1: a non-zero exit, or any output not matching `^[0-9]+\n$`, is a failure naming the command (and, for a refusal, its
+/// r3 §1 as extended by C-WP9-TERMS: a non-zero exit, or any output not matching `^[0-9]+\n$` (`sha256`: `^[0-9a-f]{64}\n$`, see `Sha256ShapesTest`), is a failure naming the command (and, for a refusal, its
 /// exit code). There is never a default. Every shape runs against every command.
 class FailureShapesTest {
     /// A program outcome and the failure it must produce.
@@ -73,7 +73,7 @@ class FailureShapesTest {
 
     static Stream<Arguments> everyNumberCommandAndShape() {
         return Commands.all().stream()
-                       .filter(command -> !command.printsNothing())
+                       .filter(Commands::printsInteger)
                        .flatMap(command -> failuresOfNumbers().map(shape -> Arguments.of(command, shape)));
     }
 
