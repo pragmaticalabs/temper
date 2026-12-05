@@ -10,6 +10,8 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.book.Retirement;
+import org.pragmatica.temper.v2.agent.book.Revocation;
+import org.pragmatica.temper.v2.agent.book.TicketWrites;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
@@ -43,6 +45,25 @@ class RetiredHostStopsItsUnitsTest {
         }
     }
 
+    /// The text-level writes a retirement asks for, recorded (the files are `FileTicketWrites`' and are proved on disk in
+    /// `AgentMainProductionWiringTest`).
+    private static final class Writes implements TicketWrites {
+        final List<String> acceptsDeleted = new ArrayList<>();
+        final List<String> grantsDeleted = new ArrayList<>();
+
+        @Override
+        public Result<Unit> deleteAccept(TicketId id) {
+            acceptsDeleted.add(id.value());
+            return success(unit());
+        }
+
+        @Override
+        public Result<Unit> deleteGrant(TicketId id) {
+            grantsDeleted.add(id.value());
+            return success(unit());
+        }
+    }
+
     /// The agent's book, retiring through `Retirement`: what WP8's job book delegates to.
     private static final class RetiringBook extends EntryFixtures.RecordingBook {
         private final Retirement retirement;
@@ -67,10 +88,15 @@ class RetiredHostStopsItsUnitsTest {
     }
 
     private static EntryFixtures.MemoryEpochs retire(FakeTickets tickets, Stops stops, EntryFixtures.Calls calls) {
+        return retire(tickets, stops, new Writes(), calls);
+    }
+
+    private static EntryFixtures.MemoryEpochs retire(FakeTickets tickets, Stops stops, Writes writes, EntryFixtures.Calls calls) {
         var epochs = new EntryFixtures.MemoryEpochs(calls, 4);
+        var store = BookStores.jsonStore(tickets);
         var loop = PollLoop.pollLoop(EntryFixtures.source(calls),
                                      EntryFixtures.answering(calls, new PollReply.Retired()),
-                                     new RetiringBook(calls, Retirement.retirement(BookStores.jsonStore(tickets), stops)),
+                                     new RetiringBook(calls, Retirement.retirement(store, Revocation.revocation(store, stops, writes))),
                                      EntryFixtures.extras(calls),
                                      epochs,
                                      FaultHook.none());
@@ -88,6 +114,17 @@ class RetiredHostStopsItsUnitsTest {
         assertThat(stops.stopped).as("stopped units").containsExactlyInAnyOrder("t1", "t4");
         assertThat(calls.list).as("poll result").contains("polled:true");
         assertThat(epochs.value).as("epoch after the retire").isZero();
+    }
+
+    @Test
+    void a410_dropsEveryAcceptAndTheGrantsOfTheRunningUnits_butNotTheSealed() {
+        var calls = new EntryFixtures.Calls();
+        var writes = new Writes();
+
+        retire(host(), new Stops(), writes, calls);
+
+        assertThat(writes.acceptsDeleted).as("accept.json deleted for every ticket of the book").containsExactlyInAnyOrder("t1", "t2", "t4");
+        assertThat(writes.grantsDeleted).as("grant.json dropped for the running units").containsExactlyInAnyOrder("t1", "t4");
     }
 
     @Test

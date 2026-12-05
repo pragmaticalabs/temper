@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.protocol.json;
 
 import org.pragmatica.json.JsonMapper;
+import org.pragmatica.json.JsonMapper.JsonMapperBuilder;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.record.Exit;
@@ -26,6 +27,18 @@ import tools.jackson.databind.type.LogicalType;
 /// A Jackson integer read still refuses a value outside its type's range.
 public sealed interface ProtocolJson {
     static JsonMapper mapper() {
+        return configured().build();
+    }
+
+    /// The protocol's mapper for a file whose every creator property is required: a property missing from the text fails the
+    /// read, so a missing counter is never read as zero (C-V2-TIERS F1). Not for a record with an absent `Option`, which the
+    /// protocol mapper reads from a missing property.
+    static JsonMapper requiredMapper() {
+        return configured().configure(builder -> builder.enable(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES))
+                         .build();
+    }
+
+    private static JsonMapperBuilder configured() {
         return JsonMapper.jsonMapper()
                          .withPragmaticaTypes()
                          .configure(builder -> builder.propertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE)
@@ -46,8 +59,7 @@ public sealed interface ProtocolJson {
                                                       .addMixIn(Verdict.class, WireMixins.VerdictMixin.class)
                                                       .addMixIn(Exit.class, WireMixins.ExitMixin.class)
                                                       .addMixIn(PollBody.class, WireMixins.PollBodyMixin.class)
-                                                      .addMixIn(AnswerBody.class, WireMixins.AnswerBodyMixin.class))
-                         .build();
+                                                      .addMixIn(AnswerBody.class, WireMixins.AnswerBodyMixin.class));
     }
 
     record unused() implements ProtocolJson {}
