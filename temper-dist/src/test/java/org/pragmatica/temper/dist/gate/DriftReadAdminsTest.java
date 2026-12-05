@@ -422,4 +422,140 @@ class DriftReadAdminsTest {
 
         aetherGreen(box.compare());
     }
+
+    // ---- identity and membership are decided on numeric ids, through one canonical view (C-V223-R1) ----------------
+    private void passwd(String line) throws Exception {
+        box.mutate(() -> box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")) + line + "\n"));
+    }
+
+    private void groupFile(String line) throws Exception {
+        box.mutate(() -> box.put("etc/group", Files.readString(box.root.resolve("etc/group")) + line + "\n"));
+    }
+
+    /// temper's primary group is `group` (gid `gid`): the passwd line, the group file, `id -Gn` and the live pid all say so.
+    private void temperPrimaryGroup(String group, int gid) throws Exception {
+        box.mutate(() -> {
+            box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")).replace("temper:x:2001:2001", "temper:x:2001:" + gid));
+            if (!Files.readString(box.root.resolve("etc/group")).contains(group + ":x:" + gid + ":")) {
+                box.put("etc/group", Files.readString(box.root.resolve("etc/group")) + "%s:x:%d:\n".formatted(group, gid));
+            }
+            box.put("proc/100/status",
+                    Files.readString(box.root.resolve("proc/100/status"))
+                         .replace("Gid:\t2001\t2001\t2001\t2001", "Gid:\t%1$d\t%1$d\t%1$d\t%1$d".formatted(gid))
+                         .replace("Groups:\t2001", "Groups:\t" + gid));
+        });
+        box.answer("id.temper", group + "\n");
+    }
+
+    /// (a) toor:x:0:0 is root under another name: red unless the owner listed it.
+    @Test
+    void aliasOfRoot_aSecondNameOfUid0_isRed_unlessListed() throws Exception {
+        passwd("toor:x:0:0::/root:/bin/sh");
+        admins("aether\n");
+
+        aetherRed(box.compare(), "principal toor: account toor has uid 0, the uid of root");
+    }
+
+    @Test
+    void aliasOfRoot_aSecondNameOfUid0_onTheList_isAllowed() throws Exception {
+        passwd("toor:x:0:0::/root:/bin/sh");
+        admins("aether\ntoor\n");
+
+        aetherGreen(box.compare());
+    }
+
+    /// (b) temper2 shares temper's uid: it IS temper, so a name other than temper holding the uid is red unless listed. (Its primary gid is
+    /// a group of its own: no group edge could make it red, only the uid.)
+    @Test
+    void aliasOfTemper_aSecondNameOfTempersUid_isRed() throws Exception {
+        passwd("temper2:x:2001:2500::/home/temper2:/bin/sh");
+        admins("aether\n");
+
+        aetherRed(box.compare(), "principal temper2: account temper2 has uid 2001, the uid of temper");
+    }
+
+    /// (c) a sudo runas `#<uid>` resolves to the uid, not to whichever name of it sorts first (atemper sorts before temper).
+    @Test
+    void sudoRunasUid_ofTempersUid_isRed_whateverNameSortsFirst() throws Exception {
+        passwd("atemper:x:2001:2500::/home/atemper:/bin/sh");
+        user("bob", 3002, "bob", "3002");
+        sudo("bob", "(#2001) /bin/true");
+        admins("aether\n");
+
+        aetherRed(box.compare(), "principal bob: sudo runas (#2001)");
+    }
+
+    /// (c') a sudo runas NAME resolves to its uid before the comparison: svc is temper's uid.
+    @Test
+    void sudoRunasName_ofANameOfTempersUid_isRed() throws Exception {
+        passwd("svc:x:2001:2500::/home/svc:/bin/sh");
+        user("bob", 3002, "bob", "3002");
+        sudo("bob", "(svc) /bin/true");
+        admins("aether\n");
+
+        aetherRed(box.compare(), "principal bob: sudo runas (svc)");
+    }
+
+    /// (d) temper's primary group is docker: the primary group is no longer masked as `<primary>`.
+    @Test
+    void temperPrimaryGroup_docker_isRedInD1() throws Exception {
+        temperPrimaryGroup("docker", 998);
+        var out = box.compare();
+
+        assertThat(verdict(out, "D1")).as(out.out()).isEqualTo("red");
+        assertThat(lines(out, "D1")).as(out.out()).contains("new: temper:docker");
+    }
+
+    /// (e) the same for disk.
+    @Test
+    void temperPrimaryGroup_disk_isRedInD1() throws Exception {
+        temperPrimaryGroup("disk", 6);
+        var out = box.compare();
+
+        assertThat(verdict(out, "D1")).as(out.out()).isEqualTo("red");
+        assertThat(lines(out, "D1")).as(out.out()).contains("new: temper:disk");
+    }
+
+    /// (f) a passwd form the files-backend of glibc reads but this script does not interpret (a NIS `+` / `-` entry) is Unread, never skipped.
+    @ParameterizedTest
+    @ValueSource(strings = {"+bob:::::::", "+::::::", "+@staff", "-bob", "+bob:x:3000:3000::/h:/bin/sh"})
+    void passwdForm_aCompatEntry_makesTheReadUnread(String line) throws Exception {
+        passwd(line);
+        admins("aether\n");
+        var out = box.compare();
+
+        assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("unread");
+        assertThat(lines(out, "AETHER")).as(out.out()).contains("unread: aether: /etc/passwd line ");
+    }
+
+    /// a uid or gid that glibc's strtoul reads (`+3000`) is read, so the account is asked sudo -l and is red; one it cannot read is Unread.
+    @Test
+    void passwdForm_aSignedUid_isRead_andTheAccountIsAsked() throws Exception {
+        passwd("bob:x:+3000:3000::/home/bob:/bin/sh");
+        sudo("bob", "(ALL) NOPASSWD: ALL");
+        admins("aether\n");
+
+        aetherRed(box.compare(), "principal bob: sudo runas (ALL)");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"bob:x:abc:3000::/h:/bin/sh", "bob:x:3000:::/h:/bin/sh", "bob:x:3000"})
+    void passwdForm_aLineThatIsNoAccount_makesTheReadUnread(String line) throws Exception {
+        passwd(line);
+        admins("aether\n");
+        var out = box.compare();
+
+        assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("unread");
+        assertThat(lines(out, "AETHER")).as(out.out()).contains("unread: aether: /etc/passwd line ");
+    }
+
+    @Test
+    void groupForm_aCompatEntry_makesTheReadUnread() throws Exception {
+        groupFile("+:::");
+        admins("aether\n");
+        var out = box.compare();
+
+        assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("unread");
+        assertThat(lines(out, "AETHER")).as(out.out()).contains("unread: aether: /etc/group line ");
+    }
 }
