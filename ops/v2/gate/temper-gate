@@ -5,7 +5,7 @@ Two forms. The CHECK form `temper-gate --check <row>` runs steps 2-6 of the cont
 `temper-gate <row> -- <argv...>` is step 1 (the caller), steps 2-6 through the same `evaluate` (step 4 the argv matched to the
 row's gate acts, step 5 the target identity, step 6 the condition), then step 7, the one exec: the row's template filled with the
 matched tokens, never a vector built from anything else. `temper-gate --parse rows` prints what the one reader parsed from the
-rows file it is given on stdin (bounded; it opens no file, so no byte of a caller-supplied path reaches an open: C-GATE-PARSE). Every host input (rows, hosts.map, the ledger's act id, the numbers) is read by the one reader and
+rows file it is given on stdin (bounded; it opens no file, so no byte of a caller-supplied path reaches an open: C-GATE-PARSE). Every host input (rows, the numbers) is read by the one reader and
 the one grammar below. The gate writes nothing: the ledger is appended by root install acts, not here.
 
 Test seam (not part of the installed interface): `main(argv, env)` takes an `Env`. The installed file calls it with
@@ -21,8 +21,14 @@ import stat
 import subprocess
 import sys
 
+# -I drops the script's directory from sys.path: lib/ beside this file is added by hand (a guess about the installed layout, the
+# Architect's shared-module choice), and no bytecode is written, so the gate still writes nothing.
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
+import ledger_form
+
 INPUT_DIR = "/etc/temper"
-ROWS, STANDING, HOSTS_MAP, TERMS, LEDGER = "host-gates.rows", "standing", "hosts.map", "terms", "ledger"
+ROWS, TERMS, LEDGER = "host-gates.rows", "terms", "ledger"
 CGROUP_ROOT = "/sys/fs/cgroup"
 SYSTEMCTL_TIMEOUT = 10
 EXEC_ENV = {"PATH": "/usr/sbin:/usr/bin", "LANG": "C"}
@@ -30,26 +36,20 @@ SYSTEMD_RUN = "/usr/bin/systemd-run"
 TEMPER_LOGIN = "temper"
 USAGE = 64  # not in the design: usage refusals sit outside 80-87 and apart from Python's own exit 2 (a wrong shebang)
 
-SCOPE_ID = re.compile(r"docker-([0-9a-f]{64})\.scope")
-USER_SERVICE = re.compile(r"/user\.slice/user-([0-9]+)\.slice/user@\1\.service(/.*)?")  # every use is .fullmatch: `$` would match before a final newline
 # The grammar (one written place; the parse is total, so a byte or token outside it refuses 83):
-#   id       [A-Za-z0-9][A-Za-z0-9._-]*   every row id, hosts.map token and row-name argv token; unique after lower-casing
+#   id       [A-Za-z0-9][A-Za-z0-9._-]*   every row id and row-name argv token; unique after lower-casing
 #   decimal  0 | [1-9][0-9]*              every integer the gate reads (pids, uids, UID_MIN); never `+5`, `1_0`, `007`, a non-ASCII digit
 #   rows     lines of `# note`, blank (ends a block), or `<key>: <value>` (one space, a value starting with a non-space);
 #            a block starts with `id:`, holds `kind:` (one of KINDS) once, other keys once (`act:` any number, `gate ` or `confined `)
-#   hosts    `<id> <id> <id>` per line (block, v2 alias, v2 uid), a block once after lower-casing
 #   --parse  exactly one token, `rows`, matched exactly; the bytes are on stdin, at most PARSE_CAP of them
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 DECIMAL = re.compile(r"0|[1-9][0-9]*")
 ROW_LINE = re.compile(r"([a-z]+): (\S.*)")
-# The act form's own grammar, built on the pieces above: the ledger's act id and rev are ID, a numeric hole is DECIMAL within a
-# least value and a digit count, a bound's slice name is ID and its margin DECIMAL. (rev's alphabet is a guess: C-LEDGER-FORM names none.)
-MD5 = rb"([0-9a-f]{32})"
-LEDGER_LINE = re.compile(rb"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z " + ID.pattern.encode() + b" " + b" ".join([MD5] * 4) +
-                         b" " + ID.pattern.encode() + rb" [0-9a-f]{40}")
+# The act form's own grammar, built on the pieces above: a numeric hole is DECIMAL within a least value and a digit count, a bound's
+# slice name is ID and its margin DECIMAL. The ledger's grammar is ledger_form's, defined once.
 HOLE = re.compile(r"^\{([a-z0-9]+)(?::([^{}]+))?\}$")
 HOLE_ALPHABET = {"cid": "[0-9a-f]{64}", "sha256": "[0-9a-f]{64}", "ts": "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"}
-HOLE_DECIMAL = {"pid": (1, 10), "start": (0, 20), "bytes": (1, 13)}  # kind -> (least value, most digits)
+HOLE_DECIMAL = {"bytes": (1, 13)}  # kind -> (least value, most digits)
 BOUND = re.compile(r"^bytes <= memory\.max\((%s)\) \+ (%s)(?:,| |$)" % (ID.pattern, DECIMAL.pattern))
 FRAGMENT_TARGET = re.compile(r"^(?:the unit's )?`FragmentPath` = `(/[^`]+)`$")
 NO_IDENTITY = re.compile(r"^(?:the host|none|a new container|the fixed root script|the root-owned terms file|the drop-ins|"
@@ -62,7 +62,6 @@ LIMITS = {"Max cpu time": "RLIMIT_CPU", "Max file size": "RLIMIT_FSIZE", "Max da
           "Max address space": "RLIMIT_AS", "Max pending signals": "RLIMIT_SIGPENDING",
           "Max msgqueue size": "RLIMIT_MSGQUEUE", "Max nice priority": "RLIMIT_NICE", "Max realtime priority": "RLIMIT_RTPRIO"}
 NOT_PRINTABLE = re.compile(rb"[^\x20-\x7e\n]")
-HOSTS_LINE = re.compile("(%s) (%s) (%s)" % (ID.pattern, ID.pattern, ID.pattern))
 ROW_KEYS = frozenset(("id", "action", "hosts", "reach", "own", "kind", "pre", "privilege", "act", "bound", "other", "enforcer", "breaks",
                       "sys", "red"))
 # The bound on `--parse` input (C-GATE-PARSE): the largest legal rows file x 2. The largest on record is 41,708 bytes (design-v2-r13);
@@ -106,20 +105,17 @@ class Env:
 # OSError handler anywhere else (GateReaderTest). Outcomes: READ (the payload), ABSENT (the thing is not there), and
 # unreadable, which is never returned: it refuses 83 here, so no caller can forget it.
 READ, ABSENT = "read", "absent"
-FILE, INPUT, LISTING, COMMAND = "file", "input", "listing", "command"
+FILE, INPUT, COMMAND = "file", "input", "command"
 _GONE = (errno.ENOENT, errno.ESRCH)  # ESRCH: a /proc entry whose process exited
 
 
 def host_read(kind, target, owner=None):
     """(READ, payload) or (ABSENT, None); unreadable raises Refusal 83.
     FILE: the bytes. INPUT: the bytes of an installed input, opened O_NOFOLLOW | O_NONBLOCK and checked on the open fd
-    (regular file: 86; owner == `owner`: 86; not group- or other-writable: 86; a symlink: 86). LISTING: sorted
-    (name, is_directory) of a directory, symlinks not followed. COMMAND: stdout of `target` = (label, argv), read-only; a non-zero
-    exit or a timeout is unreadable."""
+    (regular file: 86; owner == `owner`: 86; not group- or other-writable: 86; a symlink: 86). COMMAND: stdout of
+    `target` = (label, argv), read-only; a non-zero exit or a timeout is unreadable."""
     if kind == COMMAND:
         return _read_command(target)
-    if kind == LISTING:
-        return _read_listing(target)
     return _read_file(target, owner if kind == INPUT else None)
 
 
@@ -158,16 +154,6 @@ def _check_input(info, owner, name):
         raise Refusal(86, "%s is not owned by root:root" % name)
     if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
         raise Refusal(86, "%s is group- or other-writable" % name)
-
-
-def _read_listing(where):
-    try:
-        with os.scandir(where) as entries:
-            return READ, sorted((e.name, e.is_dir(follow_symlinks=False)) for e in entries)
-    except OSError as e:
-        if e.errno in _GONE:
-            return ABSENT, None
-        raise _unreadable(where, e)
 
 
 def _read_command(label_and_argv):
@@ -211,33 +197,17 @@ def read_checked(env, name):
     return data
 
 
-def ledger_last_line(ledger):
-    """The ledger's last line, read totally (C-LEDGER-FORM): exactly 8 single-space fields `<UTC> <act id> <md5 rows> <md5 standing>
-    <md5 hosts.map> <md5 terms> <rev> <sha>` and a final newline, else 83. One pattern, no counting from the right, no older form.
-    Returns the four md5s."""
-    last = ledger[:-1].rsplit(b"\n", 1)[-1] if ledger.endswith(b"\n") else b""
-    m = LEDGER_LINE.fullmatch(last)
-    if m is None:
-        raise Refusal(83, "ledger has no well-formed last line")
-    return tuple(m.group(i).decode("ascii") for i in (1, 2, 3, 4))
-
-
 def read_sources(env):
-    """The rows, standing, host map and terms, each equal to the ledger's last line (read by `ledger_last_line`). Returns
-    (rows parsed, standing text, host map parsed): rows and hosts.map only through strict_text, the one strict reader."""
-    rows, standing, hosts, terms = (read_checked(env, n) for n in (ROWS, STANDING, HOSTS_MAP, TERMS))
-    recorded_md5s = ledger_last_line(read_checked(env, LEDGER))
-    for name, data, recorded in zip((ROWS, STANDING, HOSTS_MAP, TERMS), (rows, standing, hosts, terms), recorded_md5s):
+    """The rows, each equal to the ledger's last line (read by `ledger_form.ledger_last_line`), and the terms, hashed and never parsed
+    (B2). Returns the rows parsed: through strict_text, the one strict reader."""
+    rows, terms = (read_checked(env, n) for n in (ROWS, TERMS))
+    recorded_md5s = ledger_form.ledger_last_line(read_checked(env, LEDGER))
+    if recorded_md5s is None:
+        raise Refusal(83, "ledger has no well-formed last line")
+    for name, data, recorded in zip((ROWS, TERMS), (rows, terms), recorded_md5s):
         if hashlib.md5(data).hexdigest() != recorded:
             raise Refusal(83, "%s differs from the ledger's last line" % name)
-    return parse_input(ROWS, rows), standing.decode("utf-8", "replace"), parse_input(HOSTS_MAP, hosts)
-
-
-def decimal(text, where):
-    """A canonical decimal (see the grammar above) as an int; anything else refuses 83, so `1_0`, `+5`, `007` and `-5` are never read as numbers."""
-    if not DECIMAL.fullmatch(text):
-        raise Refusal(83, "%s unreadable: %r is not a canonical decimal" % (where, text[:20]))
-    return int(text)
+    return parse_input(ROWS, rows)
 
 
 def id_token(token):
@@ -248,13 +218,13 @@ def id_token(token):
 
 
 def parse_input(name, data):
-    """THE reader of the rows file and hosts.map: every byte belongs to a well-formed element of the grammar above, or 83. Returns
-    the parse (rows: {id: {"kind", "gate_acts"}} in file order; hosts.map: [(block, alias, uid)]), the only representation used."""
-    return parse_rows(strict_text(name, data)) if name == ROWS else parse_hosts(strict_text(name, data))
+    """THE reader of the rows file: every byte belongs to a well-formed element of the grammar above, or 83. Returns the parse
+    ({id: {"kind", "gate_acts"}} in file order), the only representation used."""
+    return parse_rows(strict_text(name, data))
 
 
 def strict_text(name, data):
-    """The one strict reader of the rows file and hosts.map: printable ASCII and newline only, a final newline, no trailing
+    """The one strict reader of the rows file: printable ASCII and newline only, a final newline, no trailing
     space. Nothing is decoded with a replacement character, so no byte the lint could not see reaches a parser."""
     if not data:
         raise Refusal(83, "%s is empty" % name)
@@ -268,20 +238,6 @@ def strict_text(name, data):
         if line.endswith(" "):
             raise Refusal(83, "%s has a trailing space (line %d)" % (name, number))
     return text
-
-
-def parse_hosts(text):
-    """hosts.map: one `<block> <v2 alias> <v2 uid>` per line, single spaces, a block once after lower-casing. Returns [(block, alias, uid)]."""
-    hosts, seen = [], set()
-    for number, line in enumerate(text.split("\n")[:-1], 1):
-        m = HOSTS_LINE.fullmatch(line)
-        if not m:
-            raise Refusal(83, "hosts.map line %d is not '<block> <v2 alias> <v2 uid>'" % number)
-        if m.group(1).lower() in seen:
-            raise Refusal(83, "hosts.map repeats block %s" % m.group(1))
-        seen.add(m.group(1).lower())
-        hosts.append(m.groups())
-    return hosts
 
 
 # ---- step 3 and 4's row-level part: the rows file ---------------------------------------------------------------
@@ -343,214 +299,19 @@ def open_row(rows, seen, current, number, value):
     return rows[value]
 
 
-def parse_standing(text):
-    """Standing(h), a recorded set. Lines (one per record; this format is a guess, the design leaves it open):
-         container <64-hex id> [name]
-         unit <uid> <unit name> <FragmentPath> <disposition>      (counted only when the disposition is keep-killable)
-    Anything else is malformed: 83, never an empty set."""
-    containers, units = set(), {}
-    for line in text.splitlines():
-        parts = line.split()
-        if not parts or parts[0].startswith("#"):
-            continue
-        if parts[0] == "container" and len(parts) >= 2 and re.fullmatch(r"[0-9a-f]{64}", parts[1]):
-            containers.add(parts[1])
-        elif parts[0] == "unit" and len(parts) == 5 and DECIMAL.fullmatch(parts[1]):
-            if parts[4] == "keep-killable":
-                units[(int(parts[1]), parts[2])] = parts[3]
-        else:
-            raise Refusal(83, "standing holds a malformed line: %r" % line[:60])
-    return containers, units
-
-
-# ---- step 6: the reader -----------------------------------------------------------------------------------------
-
-class Host:
-    """The kernel's view, read once per call: every cgroup directory with the pids directly in it, and each pid's uid and
-    parent. An unreadable source raises 83; a process that exits between two reads is skipped, never guessed."""
-
-    def __init__(self, env, containers, units):
-        self.env, self.containers, self.units = env, containers, units
-        self.cgroups = self._walk(env.path(CGROUP_ROOT))
-        self.uid, self.ppid = {}, {}
-        for pids in self.cgroups.values():
-            for pid in pids:
-                self._read_process(pid)
-        self.login_min = self._uid_min()
-        self.gate_tree = self._descendants(env.self_pid)
-        self.login_uids = {u for u in self.uid.values() if u >= self.login_min}
-        self.login_uids |= self._user_slice_uids()
-
-    def _walk(self, base):
-        cgroups = {}
-        state, entries = host_read(LISTING, base)
-        if state == ABSENT:
-            raise Refusal(83, "cgroup tree absent: %s" % CGROUP_ROOT)
-        self._visit(cgroups, base, "/", entries)
-        return cgroups
-
-    def _visit(self, cgroups, here, rel, entries):
-        if ("cgroup.procs", False) in entries:
-            cgroups[rel] = self._read_pids(os.path.join(here, "cgroup.procs"))
-        for name, is_dir in entries:
-            if is_dir:
-                below = os.path.join(here, name)
-                state, sub = host_read(LISTING, below)
-                if state == READ:  # a cgroup removed between the two reads is skipped, never guessed
-                    self._visit(cgroups, below, rel.rstrip("/") + "/" + name, sub)
-
-    @staticmethod
-    def _read_pids(where):
-        state, data = host_read(FILE, where)
-        return [decimal(x.decode("latin-1"), where) for x in data.split()] if state == READ else []
-
-    def _read_process(self, pid):
-        status = host_read(FILE, self.env.path("/proc/%d/status" % pid))
-        stat_line = host_read(FILE, self.env.path("/proc/%d/stat" % pid))
-        if ABSENT in (status[0], stat_line[0]):  # the process exited between two reads: skipped, never guessed
-            return
-        where = "/proc/%d" % pid
-        try:
-            uid = next(l.split()[1] for l in status[1].decode("utf-8", "replace").splitlines() if l.startswith("Uid:"))
-            ppid = stat_line[1].decode("utf-8", "replace").rpartition(")")[2].split()[1]
-        except (IndexError, StopIteration) as e:
-            raise Refusal(83, "%s unreadable: %s" % (where, e))
-        self.uid[pid], self.ppid[pid] = decimal(uid, where), decimal(ppid, where)
-
-    def _uid_min(self):
-        """UID_MIN from /etc/login.defs: the file absent or unreadable, the key missing or repeated, or its value not a canonical
-        decimal refuses 83. Never a default."""
-        state, data = host_read(FILE, self.env.path("/etc/login.defs"))
-        if state == ABSENT:
-            raise Refusal(83, "login.defs absent")
-        values = []
-        for line in data.decode("utf-8", "replace").splitlines():
-            if line.split()[:1] == ["UID_MIN"]:
-                m = re.fullmatch(r"UID_MIN[ \t]+(\S+)[ \t]*(#.*)?", line)
-                if not m:
-                    raise Refusal(83, "login.defs unreadable: a UID_MIN line with no value")
-                values.append(decimal(m.group(1), "login.defs"))
-        if len(values) != 1:
-            raise Refusal(83, "login.defs unreadable: %s" % ("no UID_MIN" if not values else "UID_MIN repeated"))
-        return values[0]
-
-    def _user_slice_uids(self):
-        found = set()
-        for cg in self.cgroups:
-            m = re.fullmatch(r"/user\.slice/user-([0-9]+)\.slice", cg)
-            if m:
-                found.add(decimal(m.group(1), cg))
-        return found
-
-    def _descendants(self, root):
-        tree, changed = {root}, True
-        while changed:
-            changed = False
-            for pid, parent in self.ppid.items():
-                if parent in tree and pid not in tree:
-                    tree.add(pid)
-                    changed = True
-        return tree
-
-    # -- standing ------------------------------------------------------------------------------------------------
-
-    def fragment_path(self, uid, unit):
-        command = [self.env.systemctl, "--machine=%d@" % uid, "--user", "show", "--property=FragmentPath", "--value", unit]
-        state, out = host_read(COMMAND, ("systemctl show %s" % unit, command))
-        if state == ABSENT:
-            raise Refusal(83, "systemctl absent: %s" % self.env.systemctl)
-        return out.decode("utf-8", "replace").strip()
-
-    def system_fragment_path(self, unit):
-        command = [self.env.systemctl, "show", "--property=FragmentPath", "--value", unit]
-        state, out = host_read(COMMAND, ("systemctl show %s" % unit, command))
-        if state == ABSENT:
-            raise Refusal(83, "systemctl absent: %s" % self.env.systemctl)
-        return out.decode("utf-8", "replace").strip()
-
-    def keep_killable(self, uid, unit):
-        """A persistent user unit is standing only when recorded by name AND its FragmentPath is the recorded one."""
-        recorded = self.units.get((uid, unit))
-        return recorded is not None and self.fragment_path(uid, unit) == recorded
-
-    def standing_process(self, cgroup):
-        m = USER_SERVICE.fullmatch(cgroup)
-        if not m:
-            return False
-        uid, below = decimal(m.group(1), cgroup), (m.group(2) or "")
-        parts = [p for p in below.split("/") if p]
-        if parts and parts[0] == "init.scope":
-            return True
-        unit = next((p for p in parts if p.endswith((".service", ".scope"))), None)
-        return unit is not None and self.keep_killable(uid, unit)
-
-    # -- selection -----------------------------------------------------------------------------------------------
-
-    def processes(self, under=None):
-        """(pid, uid, cgroup) for every process outside the gate's own tree, optionally within one subtree."""
-        for cg, pids in sorted(self.cgroups.items()):
-            if under is not None and not (cg == under or cg.startswith(under.rstrip("/") + "/")):
-                continue
-            for pid in pids:
-                if pid in self.uid and pid not in self.gate_tree:
-                    yield pid, self.uid[pid], cg
-
-    def running_containers(self, under=None, outside=None):
-        """(id, cgroup) of every non-empty docker-<id>.scope, by the scope's name (the daemon's socket is never opened)."""
-        for cg in sorted(self.cgroups):
-            m = SCOPE_ID.fullmatch(cg.rsplit("/", 1)[-1])
-            if not m or (under and not cg.startswith(under + "/")) or (outside and cg.startswith(outside + "/")):
-                continue
-            if any(p for c, ps in self.cgroups.items() if c == cg or c.startswith(cg + "/") for p in ps):
-                yield m.group(1), cg
-
-
-def proc_line(pid, uid, cg):
-    return "process pid=%d uid=%d cgroup=%s" % (pid, uid, cg)
-
-
-def container_line(cid, cg):
-    return "container id=%s cgroup=%s" % (cid, cg)
-
-
-def not_standing_containers(host, **where):
-    return [container_line(i, c) for i, c in host.running_containers(**where) if i not in host.containers]
-
-
-# ---- the per-row conditions: N(a) as the rows file states it (reaching rows) ------------------------------------
-
-def n_reboot(host):
-    login = [proc_line(p, u, c) for p, u, c in host.processes() if u in host.login_uids and not host.standing_process(c)]
-    v2 = ["v2 cgroup %s" % cg for cg, pids in sorted(host.cgroups.items())
-          if (cg == "/temper.slice" or cg.startswith("/temper.slice/")) and pids]
-    return login + not_standing_containers(host, under="/system.slice") + v2
-
-
-def n_login_cap_oom(host):
-    return [proc_line(p, u, c) for p, u, c in host.processes(under="/user.slice") if not host.standing_process(c)]
-
-
-def n_c7(host):
-    return [proc_line(p, u, c) for p, u, c in host.processes(under="/user.slice")
-            if USER_SERVICE.fullmatch(c) and not host.standing_process(c)]
-
-
-def n_system_cap_oom(host):
-    login = [proc_line(p, u, c) for p, u, c in host.processes(under="/system.slice") if u in host.login_uids]
-    return login + not_standing_containers(host, under="/system.slice")
-
+# ---- step 6: the per-row conditions (the registry U1/U2 fill) ---------------------------------------------------
 
 # Keys are lower case (an id is one id in any case: the argv token is folded before the lookup). A row absent from this table has no check-form evaluator: 83 (never 0). To add a row's condition, add it here (G2+).
-CONDITIONS = {"reboot": n_reboot, "login-cap-oom": n_login_cap_oom, "c7": n_c7, "system-cap-oom": n_system_cap_oom}
+CONDITIONS = {}
 
 
-def condition(host, row_id, kind):
+def condition(row_id, kind):
     if kind == "read":
         return []
     evaluate_row = CONDITIONS.get(row_id)
     if evaluate_row is None:
         raise Refusal(83, "row %s has no check-form condition" % row_id)
-    return evaluate_row(host)
+    return evaluate_row()
 
 
 # ---- steps 1, 4, 5: the act form's own questions ---------------------------------------------------------------------
@@ -625,6 +386,15 @@ def hole_fits(hole, token):
     return re.fullmatch(HOLE_ALPHABET[kind], token) is not None
 
 
+def system_fragment_path(env, unit):
+    """Step 5's read: the FragmentPath of a system unit, from `systemctl show`. Absent systemctl refuses 83."""
+    command = [env.systemctl, "show", "--property=FragmentPath", "--value", unit]
+    state, out = host_read(COMMAND, ("systemctl show %s" % unit, command))
+    if state == ABSENT:
+        raise Refusal(83, "systemctl absent: %s" % env.systemctl)
+    return out.decode("utf-8", "replace").strip()
+
+
 class Act:
     """One act's request: the caller's argv, matched against the row's gate acts (step 4) and its target read (step 5).
     `vector` is the template filled with the matched tokens, and is what step 7 execs."""
@@ -660,14 +430,14 @@ class Act:
             if kind == "bytes" and int(token) > bytes_bound(env, row_id, row):
                 raise Refusal(81, "bytes %s is above the bound of row %s" % (token, row_id))
 
-    def identity(self, host, row_id):
+    def identity(self, env, row_id):
         """Step 5: the target predicate, read against the host. A predicate nothing here can read refuses 85, never passes."""
         m = FRAGMENT_TARGET.match(self.target)
         if m is not None:
             units = [t for t in self.vector if UNIT_TOKEN.match(t)]
             if len(units) != 1 or any(t == "--user" or t.startswith("--machine") for t in self.vector):
                 raise Refusal(85, "target of %s: the argv does not name exactly one system unit" % row_id)
-            if host.system_fragment_path(units[0]) != m.group(1):
+            if system_fragment_path(env, units[0]) != m.group(1):
                 raise Refusal(85, "target of %s: %s is not at %s" % (row_id, units[0], m.group(1)))
         elif NO_IDENTITY.match(self.target) is None:
             raise Refusal(85, "target of %s has no reader: %s" % (row_id, self.target[:60]))
@@ -680,7 +450,7 @@ def evaluate(env, row_id, act=None):
     folded = row_id.lower()  # an id is one id in any case (unique after lower-casing in the parse): fold before every test on it
     if folded in DROPPED:
         raise Refusal(83, "row %s is dropped" % row_id)
-    rows, standing_text, _hosts = read_sources(env)
+    rows = read_sources(env)
     row = {i.lower(): r for i, r in rows.items()}.get(folded)
     if row is None:
         raise Refusal(80, "no row %s" % row_id)
@@ -688,11 +458,9 @@ def evaluate(env, row_id, act=None):
         raise Refusal(87, "row %s has no gate act" % row_id)
     if act is not None:
         act.match(env, row_id, row)
-    containers, units = parse_standing(standing_text)
-    host = Host(env, containers, units)
     if act is not None:
-        act.identity(host, row_id)
-    residue = condition(host, folded, row["kind"])
+        act.identity(env, row_id)
+    residue = condition(folded, row["kind"])
     if residue:
         raise Refusal(82, "precondition of %s does not hold" % row_id, residue)
 
