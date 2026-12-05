@@ -45,8 +45,8 @@ class AdminActRowTest extends AdminTestBase {
         assertThat(query("SELECT state FROM hosts WHERE name = '" + HOST_A + "'")).isEqualTo("NEW");
         assertThat(admin("/api/v1/admin/tickets/queued000000/cancel?cause=product", OPS_KEY).statusCode()).isEqualTo(200);
         assertThat(actCount()).isEqualTo("5");
-        assertThat(query(LAST_ROW)).isEqualTo("cancel/queued/" + OPS + "/product/true");
-        assertThat(query("SELECT state FROM tickets WHERE id = 'queued'")).isEqualTo("SEALED");
+        assertThat(query(LAST_ROW)).isEqualTo("cancel/queued000000/" + OPS + "/product/true");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'queued000000'")).isEqualTo("SEALED");
         assertThat(admin("/api/v1/lanes/soak/prio?prio=-100&cause=ours", OPS_KEY).statusCode()).isEqualTo(200);
         assertThat(actCount()).isEqualTo("6");
         assertThat(query(LAST_ROW)).isEqualTo("prio/soak/" + OPS + "/ours/true");
@@ -98,7 +98,7 @@ class AdminActRowTest extends AdminTestBase {
                   .isEqualTo(404);
         assertThat(admin("/api/v1/admin/tickets/sealed000000/cancel?cause=ours", OPS_KEY).statusCode()).as("cancel of a sealed ticket")
                   .isEqualTo(409);
-        assertThat(admin("/api/v1/admin/tickets/nobody/cancel?cause=ours", OPS_KEY).statusCode()).as("unknown ticket")
+        assertThat(admin("/api/v1/admin/tickets/nobody000000/cancel?cause=ours", OPS_KEY).statusCode()).as("unknown ticket")
                   .isEqualTo(404);
         assertThat(tables()).isEqualTo(before);
         assertThat(actCount()).isEqualTo("0");

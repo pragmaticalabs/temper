@@ -20,8 +20,8 @@ class RetiredPollGets410HttpTest extends AgentsTestBase {
 
         assertThat(response.statusCode()).isEqualTo(410);
         assertThat(response.body()).doesNotContain("offers", "running");
-        assertThat(query("SELECT state || '/' || last_seq FROM tickets WHERE id = 'waiting'")).isEqualTo("WAITING/0");
-        assertThat(query("SELECT state FROM tickets WHERE id = 'offeredToA'")).as("the retired epoch's accept is not applied")
+        assertThat(query("SELECT state || '/' || last_seq FROM tickets WHERE id = 'waiting00000'")).isEqualTo("WAITING/0");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'offeredtoa00'")).as("the retired epoch's accept is not applied")
                                                                               .isEqualTo("OFFERED");
         assertThat(query("SELECT coalesce(last_poll::text, 'none') || '/' || answer_seq || '/' || state FROM hosts WHERE name = '"
                          + HOST_A + "'")).isEqualTo("none/0/RETIRED");

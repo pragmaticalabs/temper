@@ -75,7 +75,7 @@ class VerdictServedBesideRecordTest {
 
         harness.get("/api/v1/tickets/trow00000000", SUBMIT_KEY);
 
-        assertThat(harness.queryString("SELECT state FROM tickets WHERE id = 't-row'")).isEqualTo("INGESTED");
+        assertThat(harness.queryString("SELECT state FROM tickets WHERE id = 'trow00000000'")).isEqualTo("INGESTED");
         assertThat(harness.queryString("SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'tickets'"
                                        + " AND column_name IN ('verdict', 'cause')")).isEqualTo("0");
     }

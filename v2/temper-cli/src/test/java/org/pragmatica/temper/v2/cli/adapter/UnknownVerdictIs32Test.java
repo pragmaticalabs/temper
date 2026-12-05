@@ -33,7 +33,7 @@ class UnknownVerdictIs32Test {
     Path dir;
 
     private static String served(String verdict) {
-        return "{\"id\":\"t-1\",\"state\":\"INGESTED\",\"lane\":\"main\",\"last_seq\":3,\"priority\":0,\"verdict\":\"" + verdict + "\"}";
+        return "{\"id\":\"t10000000000\",\"state\":\"INGESTED\",\"lane\":\"main\",\"last_seq\":3,\"priority\":0,\"verdict\":\"" + verdict + "\"}";
     }
 
     private static WaitResult waited(FakeController controller, List<Duration> sleeps, String... ids) {
@@ -58,7 +58,7 @@ class UnknownVerdictIs32Test {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(served("BOGUS(x)")))) {
             var holder = new ReadFailure[1];
 
-            ControllerClient.controllerClient(controller.url(), "k", SHORT).ticket("t-1").onFailure(cause -> holder[0] = (ReadFailure) cause);
+            ControllerClient.controllerClient(controller.url(), "k", SHORT).ticket("t10000000000").onFailure(cause -> holder[0] = (ReadFailure) cause);
 
             assertThat(holder[0]).isInstanceOf(ReadFailure.Protocol.class);
             assertThat(holder[0].code()).isEqualTo(32);
@@ -69,7 +69,7 @@ class UnknownVerdictIs32Test {
     void unknownVerdict_endsTheWaitAt32_onTheFirstRead_withoutSleeping() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(served("BOGUS(x)"))).also("/api/v1/alarms", _ -> Reply.ok("[]"))) {
             var sleeps = new ArrayList<Duration>();
-            var result = waited(controller, sleeps, "t-1");
+            var result = waited(controller, sleeps, "t10000000000");
 
             assertThat(result.code()).isEqualTo(32);
             assertThat(result.outcome().text()).isEqualTo("protocol");
@@ -82,7 +82,7 @@ class UnknownVerdictIs32Test {
     void unknownVerdict_isWrittenToTheResultFile_withCode32() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(served("PASSED(from-the-future)"))).also("/api/v1/alarms", _ -> Reply.ok("[]"))) {
             var target = dir.resolve("result.json");
-            var result = waited(controller, new ArrayList<>(), "t-1");
+            var result = waited(controller, new ArrayList<>(), "t10000000000");
 
             assertThat(ResultFile.write(target, result).isSuccess()).isTrue();
             var read = ProtocolJson.mapper().readString(Files.readString(target), WaitResult.class).unwrap();

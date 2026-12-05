@@ -39,7 +39,7 @@ class ArchiveBoundsHttpTest extends AgentsTestBase {
 
         assertThat(stored.statusCode()).isEqualTo(201);
         assertThat(query("SELECT count(*) FROM records")).isEqualTo("1");
-        assertThat(query("SELECT octet_length(log_tail) || ',' || convert_from(reports, 'UTF8') FROM archives WHERE id = 'held'"))
+        assertThat(query("SELECT octet_length(log_tail) || ',' || convert_from(reports, 'UTF8') FROM archives WHERE id = 'held00000000'"))
             .isEqualTo(2 * MIB + ",<testsuite/>");
     }
 
@@ -50,7 +50,7 @@ class ArchiveBoundsHttpTest extends AgentsTestBase {
         var stored = uploadRecord(keyOf(HOST_A), "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1"));
 
         assertThat(stored.statusCode()).isEqualTo(201);
-        assertThat(query("SELECT octet_length(log_tail) || ',' || octet_length(reports) FROM archives WHERE id = 'held'")).isEqualTo("0,0");
+        assertThat(query("SELECT octet_length(log_tail) || ',' || octet_length(reports) FROM archives WHERE id = 'held00000000'")).isEqualTo("0,0");
     }
 
     @Test
@@ -64,7 +64,7 @@ class ArchiveBoundsHttpTest extends AgentsTestBase {
         assertThat(first.statusCode()).isEqualTo(201);
         assertThat(repeat.statusCode()).as("the same record, a longer log tail").isEqualTo(200);
         assertThat(query("SELECT count(*) FROM archives")).isEqualTo("1");
-        assertThat(query("SELECT convert_from(log_tail, 'UTF8') FROM archives WHERE id = 'held'")).isEqualTo("first");
+        assertThat(query("SELECT convert_from(log_tail, 'UTF8') FROM archives WHERE id = 'held00000000'")).isEqualTo("first");
     }
 
     private void arrangeRunning() throws Exception {
@@ -75,6 +75,6 @@ class ArchiveBoundsHttpTest extends AgentsTestBase {
     private void assertNothingStored() throws Exception {
         assertThat(query("SELECT count(*) FROM records")).isEqualTo("0");
         assertThat(query("SELECT count(*) FROM archives")).isEqualTo("0");
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("RUNNING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("RUNNING");
     }
 }

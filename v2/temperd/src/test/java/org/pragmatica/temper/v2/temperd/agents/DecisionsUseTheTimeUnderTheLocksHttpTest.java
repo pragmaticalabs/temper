@@ -37,7 +37,7 @@ class DecisionsUseTheTimeUnderTheLocksHttpTest extends AgentsTestBase {
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(answer(response).running()).isEmpty();
         assertThat(answer(response).revoked()).extracting(id -> id.value()).containsExactly("aging0000000");
-        assertThat(query("SELECT state FROM tickets WHERE id = 'aging'")).isNotEqualTo("RUNNING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'aging0000000'")).isNotEqualTo("RUNNING");
     }
 
     @Test
@@ -55,7 +55,7 @@ class DecisionsUseTheTimeUnderTheLocksHttpTest extends AgentsTestBase {
         var response = pending.join();
 
         assertThat(response.statusCode()).isEqualTo(201);
-        assertThat(Instant.parse(query("SELECT state_detail->>'at' FROM tickets WHERE id = 'held'"))).isAfterOrEqualTo(observed);
+        assertThat(Instant.parse(query("SELECT state_detail->>'at' FROM tickets WHERE id = 'held00000000'"))).isAfterOrEqualTo(observed);
     }
 
     /// Returns once the waiter's backend is seen blocked by `held` and the clock is past `notBefore`; the instant the wait was seen.

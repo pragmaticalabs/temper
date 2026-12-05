@@ -9,7 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// compare binds every non-admin cancel. One ticket of lane `lane-z` meets both sides: the submit key naming another lane is `409`
 /// and the row stays; the admin key, naming no lane, seals it; and the lane route with the right lane still cancels for the submit key.
 class CancelLaneCompareBindsNonAdminHttpTest extends AdminTestBase {
-    private static final String STATE = "SELECT state FROM tickets WHERE id = 'laned'";
+    private static final String STATE = "SELECT state FROM tickets WHERE id = 'laned0000000'";
 
     @Test
     void cancel_nonAdminNamingAnotherLane_isRefusedWith409_andTheRowStays() throws Exception {
@@ -41,6 +41,6 @@ class CancelLaneCompareBindsNonAdminHttpTest extends AdminTestBase {
 
     private void insertLaned() throws Exception {
         insertTicket("laned0000000", "WAITING", "{}", 0);
-        sql("UPDATE tickets SET lane = 'lane-z' WHERE id = 'laned'");
+        sql("UPDATE tickets SET lane = 'lane-z' WHERE id = 'laned0000000'");
     }
 }

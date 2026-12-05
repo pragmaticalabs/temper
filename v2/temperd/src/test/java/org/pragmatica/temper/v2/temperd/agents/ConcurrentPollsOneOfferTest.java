@@ -24,8 +24,8 @@ class ConcurrentPollsOneOfferTest extends AgentsTestBase {
 
         var ids = new ArrayList<String>();
         for (var index = 0; index < OFFERS; index++) {
-            ids.add("race-" + index);
-            insertTicket("race-" + index, "OFFERED", offered(HOST_A, 1, 1, 0), 1);
+            ids.add("race" + index + "0000000");
+            insertTicket("race" + index + "0000000", "OFFERED", offered(HOST_A, 1, 1, 0), 1);
         }
         var accepts = ids.stream().map(id -> accepted(id, 1)).toList();
 
@@ -51,7 +51,7 @@ class ConcurrentPollsOneOfferTest extends AgentsTestBase {
 
         assertThat(answers).allSatisfy(response -> assertThat(answer(response).running()).extracting(id -> id.value())
                                                                                         .containsExactly("twice0000000"));
-        assertThat(query("SELECT state || '/' || last_seq FROM tickets WHERE id = 'twice'")).isEqualTo("RUNNING/1");
+        assertThat(query("SELECT state || '/' || last_seq FROM tickets WHERE id = 'twice0000000'")).isEqualTo("RUNNING/1");
     }
 
     /// The one-sequence property of the poll's locks: the polls of one host answer `answer_seq` 1..n, each number once. Without the

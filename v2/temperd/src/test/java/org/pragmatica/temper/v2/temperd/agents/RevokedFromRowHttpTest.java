@@ -47,7 +47,7 @@ class RevokedFromRowHttpTest extends AgentsTestBase {
 
         assertThat(stated.running()).extracting(id -> id.value()).containsExactly("runningheld0");
         assertThat(stated.revoked()).isEmpty();
-        assertThat(query("SELECT audit FROM tickets WHERE id = 'running-held'")).isEmpty();
+        assertThat(query("SELECT audit FROM tickets WHERE id = 'runningheld0'")).isEmpty();
     }
 
     /// A poll of the host on `epoch` that lists `ids` under `held[]` (units with a `grant.json`, not yet sealed).

@@ -27,7 +27,7 @@ class UploadRacesRetireHttpTest extends AdminTestBase {
     void upload_racingTheRetireOfItsHost_isIngestedBeforeOrRefusedAfter_neverStoredOnALostTicket() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         for (var round = 0; round < ROUNDS; round++) {
-            raceRound("up" + round);
+            raceRound(String.format("up%02d", round));
         }
     }
 
@@ -60,8 +60,8 @@ class UploadRacesRetireHttpTest extends AdminTestBase {
         var ids = new ArrayList<String>();
 
         for (var index = 0; index < UPLOADS; index++) {
-            ids.add(round + "-" + index);
-            insertTicket(round + "-" + index, "RUNNING", running(HOST_A, 1), 1);
+            ids.add(ticketOf(round, index));
+            insertTicket(ticketOf(round, index), "RUNNING", running(HOST_A, 1), 1);
         }
 
         return ids;
@@ -72,5 +72,10 @@ class UploadRacesRetireHttpTest extends AdminTestBase {
         return query("SELECT state || '/' || coalesce(state_detail->>'verdict', '') || '/'"
                     + " || (SELECT count(*) FROM records WHERE records.id = tickets.id) FROM tickets WHERE id = '" + id
                     + "'");
+    }
+
+    /// A ticket id is exactly 12 of 0-9a-z: the round label (fixed width), the index, zero padding.
+    private static String ticketOf(String round, int index) {
+        return (round + index + "000000000000").substring(0, 12);
     }
 }

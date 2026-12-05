@@ -84,10 +84,10 @@ class RefusingVerbsTest {
 
         table.put("build", List.of("build", "src", "--lane", "lane-a"));
         table.put("exec", List.of("exec", "spec.json", "--lane", "lane-a"));
-        table.put("wait", List.of("wait", "ticket:t-1", "--deadline", "1", "--result", "r.json"));
-        table.put("show", List.of("show", "t-1"));
-        table.put("log", List.of("log", "t-1"));
-        table.put("cancel", List.of("cancel", "t-1", "--lane", "lane-a"));
+        table.put("wait", List.of("wait", "ticket:t10000000000", "--deadline", "1", "--result", "r.json"));
+        table.put("show", List.of("show", "t10000000000"));
+        table.put("log", List.of("log", "t10000000000"));
+        table.put("cancel", List.of("cancel", "t10000000000", "--lane", "lane-a"));
         table.put("queue", List.of("queue"));
         table.put("hosts", List.of("hosts"));
         table.put("alarms", List.of("alarms"));

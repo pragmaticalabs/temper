@@ -191,7 +191,7 @@ class AnswerLeavesTheAgentExtrasEmptyHttpTest extends AgentsTestBase {
     /// Instrument check: a NEVER-SENT component the answer states is found (the day the controller sends acks).
     @Test
     void aStatedNeverSentComponent_isFound() throws Exception {
-        var stated = new AnswerBody(1, Option.none(), List.of(), List.of(), List.of(), List.of(), List.of(TicketId.fromWire("t1")), Option.none(), Option.none(), List.of());
+        var stated = new AnswerBody(1, Option.none(), List.of(), List.of(), List.of(), List.of(), List.of(TicketId.fromWire("t10000000000")), Option.none(), Option.none(), List.of());
 
         assertThat(emitted(neverSent(registerText()), stated)).containsExactly("acks");
     }

@@ -18,8 +18,8 @@ class OfferExpiresAtAnyPollHttpTest extends AgentsTestBase {
         var response = post(HOST_B, poll(1, List.of()));
 
         assertThat(answer(response).offers()).extracting(offer -> offer.id().value() + "/" + offer.seq())
-                                             .containsExactly("stale-offer/2");
-        assertThat(query("SELECT state || '/' || last_seq || '/' || (state_detail->>'host') FROM tickets WHERE id = 'stale-offer'"))
+                                             .containsExactly("staleoffer00/2");
+        assertThat(query("SELECT state || '/' || last_seq || '/' || (state_detail->>'host') FROM tickets WHERE id = 'staleoffer00'"))
                 .isEqualTo("OFFERED/2/" + HOST_B);
     }
 
@@ -32,8 +32,8 @@ class OfferExpiresAtAnyPollHttpTest extends AgentsTestBase {
 
         assertThat(answer(response).running()).isEmpty();
         assertThat(answer(response).revoked()).extracting(id -> id.value()).containsExactly("lateaccept00");
-        assertThat(query("SELECT state FROM tickets WHERE id = 'late-accept'")).isNotEqualTo("RUNNING");
-        assertThat(query("SELECT audit FROM tickets WHERE id = 'late-accept'")).contains("revoked from " + HOST_A);
+        assertThat(query("SELECT state FROM tickets WHERE id = 'lateaccept00'")).isNotEqualTo("RUNNING");
+        assertThat(query("SELECT audit FROM tickets WHERE id = 'lateaccept00'")).contains("revoked from " + HOST_A);
     }
 
     @Test
@@ -45,6 +45,6 @@ class OfferExpiresAtAnyPollHttpTest extends AgentsTestBase {
         var response = post(HOST_B, poll(1, List.of()));
 
         assertThat(answer(response).offers()).isEmpty();
-        assertThat(query("SELECT state || '/' || last_seq FROM tickets WHERE id = 'fresh-offer'")).isEqualTo("OFFERED/1");
+        assertThat(query("SELECT state || '/' || last_seq FROM tickets WHERE id = 'freshoffer00'")).isEqualTo("OFFERED/1");
     }
 }

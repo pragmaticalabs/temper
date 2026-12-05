@@ -28,6 +28,6 @@ class RecordUploadIsPutHttpTest extends AgentsTestBase {
 
         assertThat(posted.statusCode()).isIn(404, 405);
         assertThat(query("SELECT count(*) FROM records")).isEqualTo("0");
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("RUNNING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("RUNNING");
     }
 }

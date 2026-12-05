@@ -40,7 +40,7 @@ class StaleHostGetsNoOfferHttpTest extends FleetTestBase {
         queue();
 
         assertThat(offeredToB()).isEmpty();
-        assertThat(query("SELECT state FROM tickets WHERE id = 'small'")).isEqualTo("WAITING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'small0000000'")).isEqualTo("WAITING");
     }
 
     @Test

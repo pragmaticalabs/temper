@@ -28,7 +28,7 @@ class RetireSealsAtTheTimeUnderTheLockHttpTest extends AdminTestBase {
             assertThat(pending.join().statusCode()).isEqualTo(200);
         }
 
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("SEALED");
-        assertThat(Instant.parse(query("SELECT state_detail->>'at' FROM tickets WHERE id = 'held'"))).isAfterOrEqualTo(observed);
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("SEALED");
+        assertThat(Instant.parse(query("SELECT state_detail->>'at' FROM tickets WHERE id = 'held00000000'"))).isAfterOrEqualTo(observed);
     }
 }

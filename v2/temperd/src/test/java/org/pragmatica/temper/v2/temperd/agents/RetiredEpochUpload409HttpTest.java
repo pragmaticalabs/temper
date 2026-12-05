@@ -19,9 +19,9 @@ class RetiredEpochUpload409HttpTest extends AgentsTestBase {
         var response = uploadRecord(keyOf(HOST_A), "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1"));
 
         assertThat(response.statusCode()).isEqualTo(201);
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("INGESTED");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("INGESTED");
         assertThat(query(RECORD_ROWS)).isEqualTo("1");
-        assertThat(query("SELECT hash FROM records WHERE id = 'held'")).isEqualTo(response.body());
+        assertThat(query("SELECT hash FROM records WHERE id = 'held00000000'")).isEqualTo(response.body());
     }
 
     @Test
@@ -32,7 +32,7 @@ class RetiredEpochUpload409HttpTest extends AgentsTestBase {
         var response = uploadRecord(keyOf(HOST_A), "rerun0000000", recordJson("rerun0000000", HOST_A, 1, "agent-1"));
 
         assertThat(response.statusCode()).isEqualTo(409);
-        assertThat(query("SELECT state FROM tickets WHERE id = 'rerun'")).isEqualTo("RUNNING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'rerun0000000'")).isEqualTo("RUNNING");
         assertThat(query(RECORD_ROWS)).isEqualTo("0");
     }
 
@@ -45,7 +45,7 @@ class RetiredEpochUpload409HttpTest extends AgentsTestBase {
 
         assertThat(uploadRecord(keyOf(HOST_A), "ofb000000000", recordJson("ofb000000000", HOST_A, 1, "agent-1")).statusCode()).isEqualTo(409);
         assertThat(uploadRecord(keyOf(HOST_A), "waiting00000", recordJson("waiting00000", HOST_A, 1, "agent-1")).statusCode()).isEqualTo(409);
-        assertThat(query("SELECT string_agg(id || '/' || state, ',' ORDER BY id) FROM tickets")).isEqualTo("ofB/RUNNING,waiting/WAITING");
+        assertThat(query("SELECT string_agg(id || '/' || state, ',' ORDER BY id) FROM tickets")).isEqualTo("ofb000000000/RUNNING,waiting00000/WAITING");
         assertThat(query(RECORD_ROWS)).isEqualTo("0");
     }
 
@@ -57,7 +57,7 @@ class RetiredEpochUpload409HttpTest extends AgentsTestBase {
         var response = uploadRecord(keyOf(HOST_A), "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1"));
 
         assertThat(response.statusCode()).isEqualTo(410);
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("RUNNING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("RUNNING");
         assertThat(query(RECORD_ROWS)).isEqualTo("0");
     }
 
@@ -70,7 +70,7 @@ class RetiredEpochUpload409HttpTest extends AgentsTestBase {
         assertThat(uploadRecord(keyOf(HOST_A), "held00000000", recordJson("other0000000", HOST_A, 1, "agent-1")).statusCode()).as("the record names another ticket").isEqualTo(400);
         assertThat(uploadRecord(keyOf(HOST_A), "held00000000", recordJson("held00000000", HOST_B, 1, "agent-1")).statusCode()).as("the record names another host").isEqualTo(400);
         assertThat(uploadRecord(keyOf(HOST_A), "held00000000", "{not json").statusCode()).isEqualTo(400);
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("RUNNING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("RUNNING");
         assertThat(query(RECORD_ROWS)).isEqualTo("0");
     }
 
@@ -80,6 +80,6 @@ class RetiredEpochUpload409HttpTest extends AgentsTestBase {
         insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
 
         assertThat(uploadRecord(SUBMIT_KEY, "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1")).statusCode()).isEqualTo(403);
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("RUNNING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("RUNNING");
     }
 }

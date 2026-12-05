@@ -51,7 +51,7 @@ class ReadmitIssuesNewEpochTest extends AdminTestBase {
                           "waiting00000",
                           recordJson("waiting00000", HOST_A, 2)).statusCode()).as("the new epoch's upload")
                   .isEqualTo(201);
-        assertThat(query("SELECT state FROM tickets WHERE id = 'waiting'")).isEqualTo("INGESTED");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'waiting00000'")).isEqualTo("INGESTED");
     }
 
     @Test

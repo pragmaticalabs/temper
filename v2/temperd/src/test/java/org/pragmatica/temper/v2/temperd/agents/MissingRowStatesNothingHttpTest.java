@@ -23,6 +23,6 @@ class MissingRowStatesNothingHttpTest extends AgentsTestBase {
         assertThat(stated.running()).extracting(id -> id.value()).containsExactly("hasrow000000");
         assertThat(stated.revoked()).isEmpty();
         assertThat(query("SELECT jsonb_array_length(report->'revoked_held') FROM hosts WHERE name = '" + HOST_A + "'")).isEqualTo("0");
-        assertThat(query("SELECT count(*) FROM tickets WHERE id = 'no-row'")).isEqualTo("0");
+        assertThat(query("SELECT count(*) FROM tickets WHERE id = 'norow0000000'")).isEqualTo("0");
     }
 }

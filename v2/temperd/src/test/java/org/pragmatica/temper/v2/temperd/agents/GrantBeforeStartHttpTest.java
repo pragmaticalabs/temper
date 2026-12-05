@@ -24,7 +24,7 @@ class GrantBeforeStartHttpTest extends AgentsTestBase {
         assertThat(answer(relisted).revoked()).isEmpty();
         assertThat(answer(relisted).offers()).isEmpty();
         assertThat(answer(third).running()).extracting(id -> id.value()).containsExactly("granted00000");
-        assertThat(query("SELECT state || '/' || last_seq || '/' || (state_detail->>'host') FROM tickets WHERE id = 'granted'"))
+        assertThat(query("SELECT state || '/' || last_seq || '/' || (state_detail->>'host') FROM tickets WHERE id = 'granted00000'"))
                 .isEqualTo("RUNNING/1/" + HOST_A);
         assertThat(query("SELECT count(*) FROM tickets WHERE state = 'RUNNING'")).isEqualTo("1");
         assertThat(query("SELECT answer_seq FROM hosts WHERE name = '" + HOST_A + "'")).as("one answer per poll").isEqualTo("3");

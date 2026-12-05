@@ -34,7 +34,7 @@ class UnreadableWindowAlarmsAndRefusesTest extends FleetTestBase {
         assertThat(offeredTo(HOST_B, List.of(Alarms.WINDOW_UNREADABLE))).isEmpty();
 
         assertThat(alarmIds()).containsExactly("window-unreadable(host-b)");
-        assertThat(query("SELECT state FROM tickets WHERE id = 't1'")).isEqualTo("WAITING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 't00000000001'")).isEqualTo("WAITING");
         assertThat(host(HOST_B).path("local_alarms").get(0).asString()).isEqualTo("window-unreadable");
     }
 

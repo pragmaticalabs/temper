@@ -37,8 +37,8 @@ class RetireStopsPollHttpTest extends AdminTestBase {
         insertTicket("offeredtoa00", "OFFERED", offered(HOST_A, 1, 1), 1);
         insertTicket("waiting00000", "WAITING", "{}", 0);
         assertThat(admin("/api/v1/hosts/" + HOST_A + "/retire?cause=service", OPS_KEY).statusCode()).isEqualTo(200);
-        assertThat(query("SELECT string_agg(id || '/' || state, ',' ORDER BY id) FROM tickets")).isEqualTo("offeredToA/OFFERED,runningOnA/SEALED,runningOnB/RUNNING,waiting/WAITING");
-        assertThat(query("SELECT state_detail->>'verdict' FROM tickets WHERE id = 'runningOnA'")).isEqualTo("LOST(host-retired)");
+        assertThat(query("SELECT string_agg(id || '/' || state, ',' ORDER BY id) FROM tickets")).isEqualTo("offeredtoa00/OFFERED,runningona00/SEALED,runningonb00/RUNNING,waiting00000/WAITING");
+        assertThat(query("SELECT state_detail->>'verdict' FROM tickets WHERE id = 'runningona00'")).isEqualTo("LOST(host-retired)");
         assertThat(query("SELECT state FROM hosts WHERE name = '" + HOST_B + "'")).isEqualTo("ACTIVE");
         assertThat(poll(HOST_B, poll(1, List.of())).statusCode()).as("the other host still polls").isEqualTo(200);
     }

@@ -57,7 +57,7 @@ class CancelWhileOfferedNeverRunsHttpTest {
         assertThat(body.get("state").asString()).isEqualTo("SEALED(CANCELLED)");
         assertThat(body.get("verdict").asString()).isEqualTo("CANCELLED");
         assertThat(body.get("cause").asString()).isEqualTo("cancelled");
-        assertThat(harness.queryString("SELECT state FROM tickets WHERE id = 't-offered'")).isEqualTo("SEALED");
+        assertThat(harness.queryString("SELECT state FROM tickets WHERE id = 'toffered0000'")).isEqualTo("SEALED");
         assertThat(stored("toffered0000")).isInstanceOf(Sealed.class);
         assertThat(harness.get("/api/v1/tickets/toffered0000", SUBMIT_KEY).body()).contains("SEALED(CANCELLED)");
     }
