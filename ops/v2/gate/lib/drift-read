@@ -1067,7 +1067,7 @@ def reach_sudo(o, edges, view, subject, gids, exempt):
     """Edges of every sudo rule of every principal outside `exempt` (the admins): to a user (runas), to a group (runas group), to anyone
     (ALL, a negation list, a `%group` or `+netgroup` set: whoever is outside the named exclusions is not bounded)."""
     for who in sorted(view.users):
-        if view.uid_of(who) == 0 or view.canon(who) in exempt:  # uid 0 is root, whatever its name (a second name of it is an alias, red unless listed)
+        if view.uid_of(who) == 0:  # uid 0 is root, whatever its name (a second name of it is an alias, red unless listed)
             continue
         try:
             rules = sudo_rules(who)
