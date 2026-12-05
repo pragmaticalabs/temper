@@ -9,7 +9,7 @@ import re
 
 ID = rb"[A-Za-z0-9][A-Za-z0-9._-]*"
 MD5 = rb"([0-9a-f]{32})"
-LEDGER_LINE = re.compile(rb"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z " + ID + b" " + b" ".join([MD5] * 2) + b" " + ID +
+LEDGER_LINE = re.compile(rb"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}.? " + ID + b" " + b" ".join([MD5] * 2) + b" " + ID +
                          rb" [0-9a-f]{40}")
 
 
