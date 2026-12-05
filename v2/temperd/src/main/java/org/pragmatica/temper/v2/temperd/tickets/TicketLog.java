@@ -25,13 +25,11 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 import org.pragmatica.temper.v2.temperd.rows.VerifiedRecord;
 import org.pragmatica.temper.v2.temperd.rows.VerifiedRecord.ArchiveRef;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.LogServed;
-import org.pragmatica.temper.v2.temperd.tickets.TicketLogError.ArchiveCorrupt;
-import org.pragmatica.temper.v2.temperd.tickets.TicketLogError.ArchiveMissing;
+import org.pragmatica.temper.v2.temperd.tickets.TicketLogError.Fixed;
 import org.pragmatica.temper.v2.temperd.tickets.TicketLogError.LogExpired;
 import org.pragmatica.temper.v2.temperd.tickets.TicketLogError.NoRecord;
 import org.pragmatica.temper.v2.temperd.tickets.TicketLogError.NotIngested;
 import org.pragmatica.temper.v2.temperd.tickets.TicketLogError.RecordChainBroken;
-import org.pragmatica.temper.v2.temperd.tickets.TicketLogError.UnknownTicket;
 
 
 /// The answer table of the log route (delta-log-laneclose 1.3, Invariant G): the answer is a total function of the ticket's state and the
@@ -57,7 +55,7 @@ public sealed interface TicketLog {
 
     /// Rows 1 and 2: a refusal is a sealed ticket in its own table (no record), anything else has no ticket.
     private static Promise<LogServed> unticketed(SqlConnector connector, TicketId id) {
-        return Refusals.served(connector, id).flatMap(found -> found.fold(() -> UnknownTicket.unknownTicket().<LogServed> promise(),
+        return Refusals.served(connector, id).flatMap(found -> found.fold(() -> Fixed.UNKNOWN_TICKET.<LogServed> promise(),
                                                                           served -> refusedNoRecord(served)));
     }
 
@@ -119,7 +117,7 @@ public sealed interface TicketLog {
 
     private static Promise<LogServed> served(Blobs.Found found, ArchiveRef ref) {
         return switch (found) {
-            case Absent _ -> ArchiveMissing.archiveMissing().<LogServed> promise();
+            case Absent _ -> Fixed.ARCHIVE_MISSING.<LogServed> promise();
             case Expired expired -> LogExpired.logExpired(expired.deletedAt()).<LogServed> promise();
             case Present present -> checked(present.bytes(), ref).async();
         };
@@ -129,7 +127,7 @@ public sealed interface TicketLog {
     private static Result<LogServed> checked(byte[] bytes, ArchiveRef ref) {
         return ArchiveLog.digest(bytes).flatMap(actual -> actual.equals(ref.sha256())
                                                           ? logOf(bytes)
-                                                          : ArchiveCorrupt.archiveCorrupt().<LogServed> result());
+                                                          : Fixed.ARCHIVE_CORRUPT.<LogServed> result());
     }
 
     /// Rows 4f and 4h: the `log` member of a named, matching archive; the ingest checks of the member answer as a broken chain.

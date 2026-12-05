@@ -2,31 +2,27 @@ package org.pragmatica.temper.v2.temperd.tickets;
 
 import java.time.Instant;
 
-import org.pragmatica.http.HttpError;
 import org.pragmatica.http.HttpStatus;
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.utils.Causes;
 
 
 /// The answers of the log route that are not the log (delta-log-laneclose 1.3, Invariant G): each one is the HTTP answer it names, and its
 /// message is the reason the client reads: it holds only the state, a timestamp or the failed check, never a path or a row.
-public sealed interface TicketLogError extends HttpError {
-    /// The client body carries the reason itself: HttpError's default is the bare status text, and these messages are the answer.
-    @Override
-    default String clientMessage() {
-        return message();
-    }
-
-    /// Row 1: no ticket has this id.
-    record UnknownTicket(String message) implements TicketLogError {
-        public static UnknownTicket unknownTicket() {
-            return new UnknownTicket("unknown-ticket");
-        }
-
-        @Override
-        public HttpStatus status() {
-            return HttpStatus.NOT_FOUND;
-        }
+/// A plain [Cause], not an `HttpError`: the router renders an `HttpError` as its bare status text, so [TicketsRoutes#errors] gives the
+/// status (`status().with(cause)`) and the message reaches the client (the way `SubmitRefused` does, 34351f882).
+public sealed interface TicketLogError extends Cause {
+    /// The HTTP status of each answer of the table: one arm per member, so a new answer does not compile until its status is named.
+    default HttpStatus status() {
+        return switch (this) {
+            case Fixed.UNKNOWN_TICKET -> HttpStatus.NOT_FOUND;
+            case NoRecord _ -> HttpStatus.NOT_FOUND;
+            case NotIngested _ -> HttpStatus.CONFLICT;
+            case LogExpired _ -> HttpStatus.GONE;
+            case Fixed.ARCHIVE_MISSING, Fixed.ARCHIVE_CORRUPT -> HttpStatus.INTERNAL_SERVER_ERROR;
+            case RecordChainBroken _ -> HttpStatus.INTERNAL_SERVER_ERROR;
+        };
     }
 
     /// Row 2: the controller sealed the ticket itself, so no agent record, and no log, exists.
@@ -35,11 +31,6 @@ public sealed interface TicketLogError extends HttpError {
 
         public static NoRecord noRecord(String state) {
             return FACTORY.apply(state);
-        }
-
-        @Override
-        public HttpStatus status() {
-            return HttpStatus.NOT_FOUND;
         }
     }
 
@@ -50,11 +41,6 @@ public sealed interface TicketLogError extends HttpError {
         public static NotIngested notIngested(String state) {
             return FACTORY.apply(state);
         }
-
-        @Override
-        public HttpStatus status() {
-            return HttpStatus.CONFLICT;
-        }
     }
 
     /// Row 4c: retention expired the archive at `expiredAt`.
@@ -63,11 +49,6 @@ public sealed interface TicketLogError extends HttpError {
 
         public static LogExpired logExpired(Instant expiredAt) {
             return FACTORY.apply(expiredAt);
-        }
-
-        @Override
-        public HttpStatus status() {
-            return HttpStatus.GONE;
         }
     }
 
@@ -79,34 +60,21 @@ public sealed interface TicketLogError extends HttpError {
         public static RecordChainBroken recordChainBroken(String reason) {
             return FACTORY.apply(reason);
         }
-
-        @Override
-        public HttpStatus status() {
-            return HttpStatus.INTERNAL_SERVER_ERROR;
-        }
     }
 
-    /// Row 4d: the record names an archive and no row holds it, and retention did not remove it.
-    record ArchiveMissing(String message) implements TicketLogError {
-        public static ArchiveMissing archiveMissing() {
-            return new ArchiveMissing("archive-missing");
+    /// The answers whose reason is fixed text: row 1 (no ticket has this id), row 4d (the record names an archive and no row holds it, and
+    /// retention did not remove it) and row 4e (the stored archive is not the one the record names).
+    enum Fixed implements TicketLogError {
+        UNKNOWN_TICKET("unknown-ticket"),
+        ARCHIVE_MISSING("archive-missing"),
+        ARCHIVE_CORRUPT("archive-corrupt");
+        private final String message;
+        Fixed(String message) {
+            this.message = message;
         }
-
         @Override
-        public HttpStatus status() {
-            return HttpStatus.INTERNAL_SERVER_ERROR;
-        }
-    }
-
-    /// Row 4e: the stored archive is not the one the record names.
-    record ArchiveCorrupt(String message) implements TicketLogError {
-        public static ArchiveCorrupt archiveCorrupt() {
-            return new ArchiveCorrupt("archive-corrupt");
-        }
-
-        @Override
-        public HttpStatus status() {
-            return HttpStatus.INTERNAL_SERVER_ERROR;
+        public String message() {
+            return message;
         }
     }
 }

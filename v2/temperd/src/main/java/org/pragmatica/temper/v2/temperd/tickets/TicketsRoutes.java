@@ -95,6 +95,7 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
             case TicketAlreadySealed _, LaneMismatch _ -> HttpStatus.CONFLICT.with(cause);
             case BudgetExceedsFleet _, BudgetExceedsHost _, PinnedHostUnknown _, Refused _, SubmitRefused _ -> HttpStatus.UNPROCESSABLE_ENTITY.with(cause);
             case Malformed _ -> HttpStatus.BAD_REQUEST.with(cause);
+            case TicketLogError error -> error.status().with(cause);
             default -> ErrorMapper.defaultMapper().map(cause);
         };
     }
