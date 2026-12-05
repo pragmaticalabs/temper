@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
@@ -223,6 +224,7 @@ class SubmitVerbsTest {
                            bundled.add(directory + "|" + base);
 
                            return bundle;
-                       });
+                       },
+                       ProtocolSubmitCodec.PROTOCOL);
     }
 }

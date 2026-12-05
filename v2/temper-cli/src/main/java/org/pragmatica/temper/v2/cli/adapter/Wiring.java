@@ -38,7 +38,8 @@ public sealed interface Wiring {
                        ThreadSleeper.REAL,
                        ProcessParents.CURRENT,
                        (path, result) -> ResultFile.write(Path.of(path), result),
-                       GitSources.GIT);
+                       GitSources.GIT,
+                       ProtocolSubmitCodec.PROTOCOL);
     }
 
     private static Result<String> named(Function<String, String> variables,

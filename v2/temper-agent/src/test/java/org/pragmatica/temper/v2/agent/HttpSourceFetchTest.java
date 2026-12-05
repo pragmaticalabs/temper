@@ -12,6 +12,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.HttpSourceFetch;
 import org.pragmatica.temper.v2.agent.entry.AgentKey;
@@ -76,7 +77,7 @@ class HttpSourceFetchTest {
         var missing = fetch.fetch(SHA);
 
         assertThat(missing.isFailure()).isTrue();
-        assertThat(missing.fold(cause -> cause, _ -> null)).isInstanceOf(SourceError.NotFetched.class);
+        assertThat(missing.<Cause>fold(cause -> cause, _ -> null)).isInstanceOf(SourceError.NotFetched.class);
         assertThat(describe(missing)).contains("404").doesNotContain(KEY);
 
         status = 401;

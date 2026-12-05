@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
@@ -121,7 +122,8 @@ class RefusingVerbsTest {
                        _ -> Unit.unit(),
                        Option::none,
                        (_, _) -> Result.success(Unit.unit()),
-                       (_, _) -> Result.success(Sources.Bundle.bundle("0".repeat(40), new byte[0])));
+                       (_, _) -> Result.success(Sources.Bundle.bundle("0".repeat(40), new byte[0])),
+                       ProtocolSubmitCodec.PROTOCOL);
     }
 
     private static InstantSource hourlyClock() {

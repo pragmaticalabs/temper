@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
 
@@ -38,7 +39,8 @@ class CliVerbsTest {
                        (_, _) -> Result.success(Unit.unit()),
                        (_, _) -> {
                            throw new AssertionError("a plain verb bundles nothing");
-                       });
+                       },
+                       ProtocolSubmitCodec.PROTOCOL);
     }
 
     private Cli.Answer run(String... args) {

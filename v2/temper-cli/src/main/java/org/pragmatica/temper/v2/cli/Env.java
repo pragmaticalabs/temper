@@ -8,21 +8,23 @@ import org.pragmatica.temper.v2.cli.wait.Sleeper;
 
 
 /// What the verbs run on: the controller (two views of one client), the clock, the sleeper, the parent source, the result
-/// file and the source of a bundle. The adapter builds the production one (`adapter.Wiring`); the verbs never reach outside it.
+/// file and the source of a bundle and the JSON of a submit. The adapter builds the production one (`adapter.Wiring`); the verbs never reach outside it.
 public record Env(Wire wire,
                   Reads reads,
                   InstantSource clock,
                   Sleeper sleeper,
                   ParentSource parents,
                   ResultSink results,
-                  Sources sources) {
+                  Sources sources,
+                  SubmitCodec codec) {
     public static Env env(Wire wire,
                           Reads reads,
                           InstantSource clock,
                           Sleeper sleeper,
                           ParentSource parents,
                           ResultSink results,
-                          Sources sources) {
-        return new Env(wire, reads, clock, sleeper, parents, results, sources);
+                          Sources sources,
+                          SubmitCodec codec) {
+        return new Env(wire, reads, clock, sleeper, parents, results, sources, codec);
     }
 }

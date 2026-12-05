@@ -55,7 +55,7 @@ class SubmitRoutesTest {
     }
 
     private static String ok(Result<String> result) {
-        assertThat(result.isSuccess()).as(result.fold(cause -> cause.message(), _ -> "")).isTrue();
+        assertThat(result.isSuccess()).as("" + result.fold(cause -> cause.message(), _ -> "")).isTrue();
         return result.unwrap();
     }
 

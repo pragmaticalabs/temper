@@ -4,6 +4,8 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
+import java.net.http.HttpRequest.BodyPublisher;
+import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -76,12 +78,12 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
 
     @Override
     public Result<String> upload(byte[] bundle) {
-        return Refusal.usage("upload is not implemented").result();
+        return post("/api/v1/sources", "application/octet-stream", BodyPublishers.ofByteArray(bundle));
     }
 
     @Override
     public Result<String> submit(String body) {
-        return Refusal.usage("submit is not implemented").result();
+        return post("/api/v1/tickets", "application/json", BodyPublishers.ofString(body, StandardCharsets.UTF_8));
     }
 
     @Override
@@ -100,13 +102,40 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     }
 
     private Result<String> send(HttpRequest request) {
-        return Result.lift(cause -> ReadFailure.Unreachable.unreachable(0,
-                                                                        cause.toString()),
+        return exchange(request).flatMap(response -> served(response, request));
+    }
+
+    /// A write (`POST` with a body): `400` and `422` are the controller refusing what was sent (usage, 30, its text kept), `413` is
+    /// a bundle above the 64 MiB cap (usage, 30); every other status goes through the one table `ReadFailure.ofStatus`.
+    private Result<String> post(String path, String contentType, BodyPublisher body) {
+        var request = HttpRequest.newBuilder(URI.create(baseUrl + path))
+                                 .timeout(timeout)
+                                 .header("X-API-Key", key)
+                                 .header("Content-Type", contentType)
+                                 .POST(body)
+                                 .build();
+
+        return exchange(request).flatMap(response -> written(response, request));
+    }
+
+    private Result<HttpResponse<String>> exchange(HttpRequest request) {
+        return Result.lift(cause -> ReadFailure.Unreachable.unreachable(0, cause.toString()),
                            (ThrowingFn0<HttpResponse<String>>)() -> http.send(request,
-                                                                              HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)))
-                     .flatMap(response -> ReadFailure.ofStatus(response.statusCode(),
-                                                               request.uri().getRawPath())
-                                                     .map(_ -> response.body()));
+                                                                              HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)));
+    }
+
+    private static Result<String> served(HttpResponse<String> response, HttpRequest request) {
+        return ReadFailure.ofStatus(response.statusCode(),
+                                    request.uri().getRawPath())
+                          .map(_ -> response.body());
+    }
+
+    private static Result<String> written(HttpResponse<String> response, HttpRequest request) {
+        return switch (response.statusCode()) {
+            case 400, 422 -> Refusal.usage("the controller refused the request (" + response.statusCode() + "): " + response.body().strip()).result();
+            case 413 -> Refusal.usage("the controller refused the bundle (413): it is above the 64 MiB cap").result();
+            default -> served(response, request);
+        };
     }
 
     private HttpRequest request(String path, String method) {
