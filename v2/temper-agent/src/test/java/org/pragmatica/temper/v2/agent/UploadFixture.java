@@ -14,7 +14,6 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.adapter.DiskUploadBuffer;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
-import org.pragmatica.temper.v2.agent.upload.RecordArchive;
 import org.pragmatica.temper.v2.agent.upload.RecordTransport;
 import org.pragmatica.temper.v2.agent.upload.RecordUploader;
 import org.pragmatica.temper.v2.agent.upload.UploadBuffer;
@@ -28,7 +27,7 @@ final class UploadFixture {
     static final TicketId ID = TicketId.fromWire("t1");
 
     /// One call of the transport: the ticket, the record's bytes and the archive, as the uploader handed them over.
-    record Put(TicketId id, byte[] record, RecordArchive archive) {}
+    record Put(TicketId id, byte[] record, byte[] archive) {}
 
     final Path dir;
     final DiskTickets files;
@@ -67,8 +66,12 @@ final class UploadFixture {
         return ("  \n" + text.replace(",\"", " ,\n   \"") + " \n").getBytes(StandardCharsets.UTF_8);
     }
 
+    /// The tar the seal kept, as far as the upload is concerned: opaque bytes, which are not the record's.
+    static final byte[] ARCHIVE = "the archive's own bytes, not a record".getBytes(StandardCharsets.UTF_8);
+
+    /// A sealed ticket: its record, and the archive the seal kept beside it.
     UploadFixture sealedWith(byte[] record) throws Exception {
-        return file(ID, "record.json", record);
+        return file(ID, "archive.tar", ARCHIVE).file(ID, "record.json", record);
     }
 
     /// The controller's next answers, in order: an `Integer` is a status, a `Cause` is a failure to talk. The last one repeats.
@@ -101,7 +104,7 @@ final class UploadFixture {
         return Files.isRegularFile(dir.resolve(id.value()).resolve(name));
     }
 
-    private Result<Integer> put(TicketId id, byte[] record, RecordArchive archive) {
+    private Result<Integer> put(TicketId id, byte[] record, byte[] archive) {
         puts.add(new Put(id, record, archive));
 
         return script.size() > 1

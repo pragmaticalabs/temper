@@ -60,7 +60,23 @@ public sealed interface UploadError extends Cause {
         }
     }
 
-    /// An upload over the design's bounds (log tail 2 MiB, 16 MiB together): the controller would refuse it, so it is not sent.
+    /// A sealed ticket with no `archive.tar`: the record names an archive the agent no longer holds, so there is nothing to upload.
+    record NoArchive(String ticket, String message) implements UploadError {
+        public NoArchive(String ticket, String message) {
+            this.ticket = ticket;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NoArchive, String> FACTORY = Causes.forOneValue("Ticket %s has no archive.tar to upload",
+                                                                         NoArchive::new);
+
+        public static NoArchive noArchive(String ticket) {
+            return FACTORY.apply(ticket);
+        }
+    }
+
+    /// An upload over the design's bounds (16 MiB, the record and the archive together): the controller would refuse it, so it is not sent.
     record TooLarge(String ticket, String detail, String message) implements UploadError {
         public TooLarge(String ticket, String detail, String message) {
             this.ticket = ticket;

@@ -46,6 +46,7 @@ class AckHandlerTest {
         fixture.uploader().upload(ID).unwrap();
         handler(fixture).acknowledge(List.of(ID)).unwrap();
         assertThat(fixture.has(ID, "record.json")).isFalse();
+        assertThat(fixture.has(ID, "archive.tar")).isFalse();
         assertThat(fixture.has(ID, "log-tail.txt")).isFalse();
         assertThat(fixture.has(ID, "reports.xml")).isFalse();
         assertThat(fixture.has(ID, "accept.json")).isFalse();
@@ -68,6 +69,7 @@ class AckHandlerTest {
 
         handler(fixture).acknowledge(List.of(ID)).unwrap();
         assertThat(fixture.has(ID, "record.json")).isTrue();
+        assertThat(fixture.has(ID, "archive.tar")).isTrue();
         assertThat(fixture.has(ID, "log-tail.txt")).isTrue();
         assertThat(logged).hasSize(1);
         assertThat(logged.getFirst()).contains("t1");

@@ -23,7 +23,8 @@ import static org.pragmatica.lang.Unit.unit;
 /// others; the failure is returned and the next answer repeats the ack (the removal is repeatable).
 public record AckHandler(UploadBuffer buffer, Consumer<String> log) implements AnswerExtras {
     /// The archive first, the book's files next, the mark, and `record.json` last.
-    static final List<String> DELETE_ORDER = List.of(UploadPaths.LOG_TAIL,
+    static final List<String> DELETE_ORDER = List.of(UploadPaths.ARCHIVE,
+                                                     UploadPaths.LOG_TAIL,
                                                      UploadPaths.REPORTS,
                                                      BookPaths.ACCEPT,
                                                      BookPaths.GRANT,

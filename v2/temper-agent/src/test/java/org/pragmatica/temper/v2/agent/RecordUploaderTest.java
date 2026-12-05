@@ -124,43 +124,23 @@ class RecordUploaderTest {
     }
 
     @Test
-    void theArchiveFilesTravelWithTheRecord(@TempDir Path dir) throws Exception {
-        var fixture = sealed(dir).answers(STORED);
-
-        fixture.file("log-tail.txt", "the last lines\n").file("reports.xml", "<testsuite/>");
-        fixture.uploader().upload(ID).unwrap();
-        assertThat(fixture.puts.getFirst().archive().logTail()).isEqualTo("the last lines\n");
-        assertThat(fixture.puts.getFirst().archive().reports()).isEqualTo("<testsuite/>");
-    }
-
-    @Test
-    void anArchiveThatIsNotThereIsAnEmptyArchive(@TempDir Path dir) throws Exception {
+    void theArchiveTravelsWithTheRecordAsTheFilesOwnBytes(@TempDir Path dir) throws Exception {
         var fixture = sealed(dir).answers(STORED);
 
         fixture.uploader().upload(ID).unwrap();
-        assertThat(fixture.puts.getFirst().archive().logTail()).isEmpty();
-        assertThat(fixture.puts.getFirst().archive().reports()).isEmpty();
+
+        assertThat(fixture.puts.getFirst().archive()).isEqualTo(fixture.onDisk(ID, "archive.tar")).isEqualTo(UploadFixture.ARCHIVE);
     }
 
     @Test
-    void aLogTailOverTwoMiBIsNeverSentAndAlarms(@TempDir Path dir) throws Exception {
-        var fixture = sealed(dir).answers(STORED);
+    void aSealedTicketWithoutItsArchiveIsNotUploadedAndRaisesNothing(@TempDir Path dir) throws Exception {
+        var fixture = UploadFixture.under(dir).answers(STORED).file(ID, "record.json", SEALED);
 
-        fixture.file("log-tail.txt", "x".repeat((2 << 20) + 1));
         var failed = fixture.uploader().upload(ID);
 
-        assertThat(FixtureCauses.of(failed)).isInstanceOf(UploadError.TooLarge.class);
+        assertThat(FixtureCauses.of(failed)).isInstanceOf(UploadError.NoArchive.class);
         assertThat(fixture.puts).isEmpty();
-        assertThat(fixture.alarms).containsExactly(Alarm.UPLOAD_REFUSED);
-    }
-
-    @Test
-    void aLogTailOfExactlyTwoMiBIsSent(@TempDir Path dir) throws Exception {
-        var fixture = sealed(dir).answers(STORED);
-
-        fixture.file("log-tail.txt", "x".repeat(2 << 20));
-        fixture.uploader().upload(ID).unwrap();
-        assertThat(fixture.puts).hasSize(1);
+        assertThat(fixture.alarms).isEmpty();
     }
 
     @Test

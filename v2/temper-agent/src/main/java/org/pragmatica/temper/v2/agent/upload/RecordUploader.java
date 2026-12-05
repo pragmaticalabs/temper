@@ -19,10 +19,11 @@ import static org.pragmatica.lang.Option.some;
 
 
 /// Package RP-A item 9, the agent's half of `PUT /agent/v1/records/<id>` (design 1005, IB4): the record goes out as the bytes of
-/// `record.json` as they are on the disk (`TicketBytes`, never parsed and written again), with the bounded archive beside it.
+/// `record.json` as they are on the disk (`TicketBytes`, never parsed and written again), with `archive.tar` beside it, the bytes the
+/// seal kept and the record's `archive.sha256` names (the 2 MiB log bound is the seal's, `ArchiveTars`; this class sends what it finds).
 /// `201` and `200` are the controller's storage and mark the ticket uploaded (only then may an ack delete the buffer, `AckHandler`).
 /// A failure to talk, `408`, `429` and `5xx` are tried again, `ATTEMPTS` times in all with a doubling wait; every other status
-/// (`409` included) and every upload over its bounds is a refusal: it is not retried, the buffer is kept and `upload-refused` is
+/// (`409` included) and every upload over its bound is a refusal: it is not retried, the buffer is kept and `upload-refused` is
 /// raised. Running out of attempts on a status or a failure that heals raises nothing: the next poll cycle calls `upload` again.
 public record RecordUploader(TicketBytes files,
                              UploadBuffer buffer,
@@ -57,8 +58,8 @@ public record RecordUploader(TicketBytes files,
     }
 
     /// The bytes of the record and its archive, read once: every attempt puts the same ones.
-    private record Parcel(byte[] record, RecordArchive archive) {
-        static Parcel parcel(byte[] record, RecordArchive archive) {
+    private record Parcel(byte[] record, byte[] archive) {
+        static Parcel parcel(byte[] record, byte[] archive) {
             return new Parcel(record, archive);
         }
     }
@@ -83,17 +84,9 @@ public record RecordUploader(TicketBytes files,
                     .flatMap(found -> found.toResult(UploadError.NoRecord.noRecord(id.value())));
     }
 
-    private Result<RecordArchive> archiveOf(TicketId id) {
-        return textOf(id, UploadPaths.LOG_TAIL).flatMap(tail -> archiveOf(id, tail));
-    }
-
-    private Result<RecordArchive> archiveOf(TicketId id, String tail) {
-        return textOf(id, UploadPaths.REPORTS).flatMap(reports -> RecordArchive.recordArchive(id, tail, reports));
-    }
-
-    private Result<String> textOf(TicketId id, String file) {
-        return files.find(id, file)
-                    .map(found -> found.or(""));
+    private Result<byte[]> archiveOf(TicketId id) {
+        return files.findBytes(id, UploadPaths.ARCHIVE)
+                    .flatMap(found -> found.toResult(UploadError.NoArchive.noArchive(id.value())));
     }
 
     private Result<Unit> deliver(TicketId id, Parcel parcel, int attempt) {

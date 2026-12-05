@@ -15,7 +15,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.pragmatica.temper.v2.agent.adapter.HttpRecordTransport;
 import org.pragmatica.temper.v2.agent.entry.AgentKey;
-import org.pragmatica.temper.v2.agent.upload.RecordArchive;
 import org.pragmatica.temper.v2.agent.upload.RecordTransport;
 import org.pragmatica.temper.v2.agent.upload.UploadError;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
@@ -31,7 +30,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// The record PUT against a fake controller (a local HTTP stub): the request is `PUT /agent/v1/records/<id>` with the key, the body
-/// carries the record's EXACT bytes (base64, never parsed and written again) beside the archive, every status is an answer, a failure to talk
+/// carries the record's EXACT bytes (base64, never parsed and written again) beside the archive's own bytes (base64), every status is an answer, a failure to talk
 /// is `Unreachable` and never carries the key, and a body over the 16 MiB bound is never sent.
 class HttpRecordTransportTest {
     private static final byte[] UNTIDY = "  {\"id\" :\"t1\" ,\n  \"epoch\":7 }\n".getBytes(StandardCharsets.UTF_8);
@@ -69,8 +68,9 @@ class HttpRecordTransportTest {
                                                        AgentKey.agentKey(KEY_VALUE).unwrap());
     }
 
-    private static RecordArchive archive() {
-        return RecordArchive.recordArchive(ID, "tail \"quoted\"\nline", "<testsuite/>").unwrap();
+    /// Not text at all: the archive is the tar's own bytes, whatever they are.
+    private static byte[] archive() {
+        return new byte[]{'l', 'o', 'g', 0, 1, (byte) 0xff, '"', '\n', (byte) 0xc3};
     }
 
     @Test
@@ -107,18 +107,28 @@ class HttpRecordTransportTest {
     }
 
     @Test
-    void theBodyIsOneJsonDocumentWithTheArchiveBesideTheRecord() {
+    void theArchiveTravelsAsBase64OfTheTarsExactBytes() {
+        transport().put(ID, UNTIDY, archive()).unwrap();
+
+        assertThat(Base64.getDecoder().decode(part("archive_b64"))).isEqualTo(archive());
+    }
+
+    @Test
+    void theBodyIsOneJsonDocumentOfTheRecordAndTheArchive() {
         transport().put(ID, UNTIDY, archive()).unwrap();
 
         var parsed = ProtocolJson.mapper().readString(new String(bodies.getFirst(), StandardCharsets.UTF_8), Map.class).unwrap();
-        assertThat(parsed.keySet()).containsExactlyInAnyOrder("record_b64", "archive");
-        assertThat(String.valueOf(parsed.get("archive"))).contains("log_tail=tail \"quoted\"\nline").contains("reports=<testsuite/>");
+        assertThat(parsed.keySet()).containsExactlyInAnyOrder("record_b64", "archive_b64");
     }
 
     private String recordB64() {
+        return part("record_b64");
+    }
+
+    private String part(String name) {
         var parsed = ProtocolJson.mapper().readString(new String(bodies.getFirst(), StandardCharsets.UTF_8), Map.class).unwrap();
 
-        return String.valueOf(parsed.get("record_b64"));
+        return String.valueOf(parsed.get(name));
     }
 
     @Test
@@ -149,7 +159,7 @@ class HttpRecordTransportTest {
 
     @Test
     void aBodyOfExactlySixteenMiBIsSent() {
-        var record = new byte[(16 << 20) - archive().logTail().length() - archive().reports().length()];
+        var record = new byte[(16 << 20) - archive().length];
 
         Arrays.fill(record, (byte)' ');
         var sent = transport().put(ID, record, archive());

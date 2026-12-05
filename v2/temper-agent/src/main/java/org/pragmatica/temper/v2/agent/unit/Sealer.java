@@ -29,7 +29,7 @@ import static org.pragmatica.lang.Unit.unit;
 
 /// Seal, then release (D801-802): one read of the unit, the exit by `ExitTable`, the end read of the window (IK), the record built
 /// from those and the run's findings (`FindingsSource`: counts, manifest result, summary; a source that has none fails the seal, so no
-/// record carries a made-up zero) and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then rename, once), and only then the unit
+/// record carries a made-up zero) and carrying the pointer of its archive (`ArchiveStore`: assembled before the record, kept before it is written) and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then rename, once), and only then the unit
 /// stopped through the `UnitStop` seam, whose identity check is WP3's. A ticket that already has its record is never sealed again
 /// and nothing is read, written or stopped for it (IB4); a stop is never issued for a ticket without a record (`release`). A unit
 /// that is not loaded seals `lost(unit-vanished)`; MARKED GUESS: its window is `none` with quiet deltas, because its own cgroups
@@ -79,9 +79,7 @@ public record Sealer(CommandRunner runner,
         return refuseSealed(id).flatMap(free -> UnitStatus.read(runner,
                                                                 UnitArgv.unitName(id.value())))
                            .flatMap(status -> factsOf(job, status))
-                           .flatMap(facts -> assembled(job, facts))
-                           .flatMap(codec::encode)
-                           .flatMap(bytes -> written(id, bytes));
+                           .flatMap(facts -> archived(job, facts));
     }
 
     /// Stops the ticket's unit, only when the ticket has its record.
@@ -92,12 +90,31 @@ public record Sealer(CommandRunner runner,
                                          : UnitError.NotSealed.notSealed(id.value()).result());
     }
 
-    private Result<TicketRecord> assembled(SealJob job, SealFacts facts) {
+    /// The archive is assembled first, so the record carries its pointer before the record's hash is taken; it is kept before the
+    /// record is written, so a sealed record never exists without its archive.
+    private Result<Sealed> archived(SealJob job, SealFacts facts) {
+        return archives.assemble(job.builder().id())
+                       .flatMap(archive -> sealedWith(job, facts, archive));
+    }
+
+    private Result<Sealed> sealedWith(SealJob job, SealFacts facts, Archive archive) {
+        return assembled(job, facts, archive).flatMap(codec::encode)
+                        .flatMap(bytes -> kept(job.builder().id(),
+                                               archive,
+                                               bytes));
+    }
+
+    private Result<Sealed> kept(TicketId id, Archive archive, RecordBytes bytes) {
+        return archives.keep(id, archive)
+                       .flatMap(kept -> written(id, bytes));
+    }
+
+    private Result<TicketRecord> assembled(SealJob job, SealFacts facts, Archive archive) {
         return findings.findings(job.builder().id())
                        .flatMap(found -> job.builder()
                                             .record(facts,
                                                     found,
-                                                    Option.none()));
+                                                    Option.some(archive.ref())));
     }
 
     private Result<Unit> refuseSealed(TicketId id) {
