@@ -73,7 +73,7 @@ ROW_KEYS = frozenset(("id", "action", "hosts", "reach", "own", "kind", "pre", "p
                       "sys", "red"))
 # The bound on `--parse` input (C-GATE-PARSE): the largest legal rows file x 2. The largest on record is 41,708 bytes (design-v2-r13);
 # rounded up to 64 KiB, doubled. A longer input refuses 83 before any parse.
-PARSE_CAP = 2 * 64 * 1024
+PARSE_CAP = 64 * 1024
 PARSE_TOKENS = ("rows",)
 KINDS = frozenset(("confined", "capped", "reaching", "read"))
 ACT_FORMS = ("gate ", "confined ")
