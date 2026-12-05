@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """derive.py <frozen-dir> <out-dir> | derive.py --ids
 
-The gate's data files under the big-bang plan (bigbang-plan.md §1 "rows/host-gates.rows, v1 rows", §2 G3; C-BB-PLAN §5.3):
-the frozen r13j rows (frozen-r13j/, byte copies) minus the ten dropped row ids, plus hosts.map as `<block> <v2alias> <v2uid>`.
+The gate's data files under the big-bang plan (bigbang-plan.md §1 "rows/host-gates.rows, v1 rows", §2 G3; C-BB-PLAN §5.3) as C-V2-TIERS
+§13.4 narrows them (delta r2.2, E3/E4): the frozen r13j rows (frozen-r13j/, byte copies) minus the ten dropped row ids, and the entry
+points without the per-host first-act staging. `host-steps.rows` and `hosts.map` are dropped: no file is derived for them.
 Nothing here is a hand edit: the output files are exactly this script's output, and RowsPinTest runs it and compares.
 
   host-gates.rows  : every block whose `id:` is dropped removed (block + its blank-line separator), then PROSE applied
-  host-steps.rows  : every `step:` line whose row (last field) is a dropped id removed
-  entry-points.rows: byte copy (it names none of the ids; its `map:` lines stay the frozen five-column form)
-  hosts.map        : from entry-points.rows' `map:` lines, columns 1, 4, 5 (block, v2 alias, v2 `id -un`)
+  entry-points.rows: the three `first-act:` lines (and the blank line after them) removed, the header comment restated, and
+                     ` from <stage>` removed from every `hosts:` part (E4); its `map:` lines stay the frozen five-column form
 
 stdlib only; a drop or substitution that finds nothing (or twice) is an error, so the table cannot go stale unnoticed.
 """
 import os
+import re
 import sys
 
 DROPPED = ["sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read", "v1-controller-restart",
@@ -57,28 +58,48 @@ def host_gates(text):
     return out
 
 
-def host_steps(text):
-    kept = []
+ENTRY_HEAD_END = "# map: <controller block name>"
+ENTRY_HEAD = """# entry-points.rows: uid `temper`'s entry points per host, and the host map's identity per era
+# (design-v2-r13 §13.4.7; C-E1, C-R2), as C-V2-TIERS §13.4 narrows it (E4): no first-act lines and no `from <stage>` on a `hosts:` part;
+# a host's install act precedes every v2 act on it, and the gate's ledger read refuses otherwise. `hosts.map` is dropped (E3).
+"""
+ENTRY_KEYS_LINE = ('# Entry point blocks (blank-line separated). Keys: id, what, hosts ("<host> from <stage>" separated by "; "), steps',
+                   '# Entry point blocks (blank-line separated). Keys: id, what, hosts ("<host>" separated by "; "), steps')
+FROM_STAGE = re.compile(r" from S[0-9A-Z]+(?=;|$)")
+
+
+def entry_points(text):
+    head_end = text.find(ENTRY_HEAD_END)
+    if not text.startswith("# entry-points.rows:") or head_end < 0:
+        sys.exit("derive: entry-points.rows header is not the frozen one")
+    out = []
     dropped = 0
-    for line in text.split("\n"):
-        if line.startswith("step: ") and line.rsplit(" | ", 1)[-1] in DROPPED:
+    after_run = False
+    for line in (ENTRY_HEAD + text[head_end:]).split("\n"):
+        if line.startswith("first-act: "):
             dropped += 1
+            after_run = True
+        elif after_run and line == "":
+            after_run = False
         else:
-            kept.append(line)
-    if dropped == 0:
-        sys.exit("derive: no step names a dropped id")
-    return "\n".join(kept)
-
-
-def hosts_map(entry_text):
-    lines = []
-    for line in entry_text.split("\n"):
-        if line.startswith("map: "):
-            block, v1, v2 = [p.strip() for p in line[5:].split(" | ")]
-            lines.append("%s %s" % (block, v2))
-    if not lines:
-        sys.exit("derive: entry-points.rows has no map line")
-    return "".join(l + "\n" for l in lines)
+            after_run = False
+            out.append(line)
+    if dropped != 3:
+        sys.exit("derive: %d first-act lines, want 3" % dropped)
+    text = "\n".join(out)
+    if text.count(ENTRY_KEYS_LINE[0]) != 1:
+        sys.exit("derive: the entry keys comment line is not in the frozen header exactly once")
+    text = text.replace(*ENTRY_KEYS_LINE)
+    lines = text.split("\n")
+    stripped = 0
+    for n, line in enumerate(lines):
+        if line.startswith("hosts: "):
+            parts = [FROM_STAGE.sub("", p) for p in line.split("; ")]
+            lines[n] = "; ".join(parts)
+            stripped += line.count(" from S")
+    if stripped != 13:
+        sys.exit("derive: %d from-stage parts, want 13" % stripped)
+    return "\n".join(lines)
 
 
 def main(argv):
@@ -89,11 +110,8 @@ def main(argv):
         sys.exit(__doc__)
     src, out = argv
     os.makedirs(out, exist_ok=True)
-    entry = read(os.path.join(src, "entry-points.rows"))
     files = {"host-gates.rows": host_gates(read(os.path.join(src, "host-gates.rows"))),
-             "host-steps.rows": host_steps(read(os.path.join(src, "host-steps.rows"))),
-             "entry-points.rows": entry,
-             "hosts.map": hosts_map(entry)}
+             "entry-points.rows": entry_points(read(os.path.join(src, "entry-points.rows")))}
     for name, text in files.items():
         with open(os.path.join(out, name), "wb") as f:
             f.write(text.encode("utf-8"))

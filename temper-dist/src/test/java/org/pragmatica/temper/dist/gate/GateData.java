@@ -10,7 +10,7 @@ import java.util.HexFormat;
 
 
 /// The gate's data files as the repository carries them (`ops/v2/gate/rows/`), read from the module's working directory like the other
-/// `ops/` tests do, and the list of rows the frozen stages name (derived from `host-steps.rows`).
+/// `ops/` tests do.
 final class GateData {
     static final Path ROWS_DIR = Path.of("..", "ops", "v2", "gate", "rows").toAbsolutePath().normalize();
 
@@ -22,11 +22,6 @@ final class GateData {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-    }
-
-    /// The `stage row` lines the frozen stages name, derived from the frozen step table (`host-steps.rows`), not kept as a second file.
-    static String stageRows() {
-        return RowsLint.stageRowLines(read("host-steps.rows"));
     }
 
     static String md5(String name) {

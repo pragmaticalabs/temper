@@ -17,7 +17,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RowsLintTest {
     static final String ROWS = GateData.read("host-gates.rows");
     static final String ENTRY = GateData.read("entry-points.rows");
-    static final String STAGE_ROWS = GateData.stageRows();
 
     // ---- the real files ----
     @Test
@@ -31,29 +30,9 @@ class RowsLintTest {
     }
 
     @Test
-    void everyRowAStageNames_exists_andEveryRowIsNamed() {
-        assertThat(RowsLint.stageRows(ROWS, STAGE_ROWS)).isEmpty();
-    }
-
-    @Test
     void thePlaceholderSet_isTheThree_inBothFiles() {
         assertThat(RowsLint.placeholders(ROWS)).isEmpty();
         assertThat(RowsLint.placeholders(ENTRY)).isEmpty();
-    }
-
-    // ---- mutations: a stage-named row deleted ----
-    @Test
-    void aStageNamedRow_deleted_turnsTheLintRed() {
-        var gone = without(ROWS, "C1");
-
-        assertThat(RowsLint.stageRows(gone, STAGE_ROWS)).anyMatch(e -> e.contains("names row C1"));
-    }
-
-    @Test
-    void aRowNoStageNames_turnsTheLintRed() {
-        var extra = ROWS + "\n" + block(ROWS, "C8").replace("id: C8", "id: C8-orphan") + "\n";
-
-        assertThat(RowsLint.stageRows(extra, STAGE_ROWS)).anyMatch(e -> e.contains("C8-orphan is named by no stage"));
     }
 
     // ---- mutations: one field corrupted ----
@@ -235,31 +214,14 @@ class RowsLintTest {
     void aMissingMapBlock_isRed() {
         assertThat(RowsLint.entryPoints(mutate(ENTRY,
                                                "map: cloudbb-9 | cloudbb-9 aether | cloudbb-9-temper temper\n",
-                                               ""))).anyMatch(e -> e.contains("are not the first-act hosts"));
-    }
-
-    @Test
-    void aFirstActWithFourFields_isRed() {
-        assertThat(RowsLint.entryPoints(mutate(ENTRY, "first-act: bigboy | S3A | 1 | ", "first-act: bigboy | S3A | "))).anyMatch(e -> e.contains("first-act wants 5 fields"));
-    }
-
-    @Test
-    void anUnknownFirstActStage_isRed() {
-        assertThat(RowsLint.entryPoints(mutate(ENTRY, "first-act: bigboy | S3A", "first-act: bigboy | S9"))).anyMatch(e -> e.contains("unknown stage 'S9'"));
-    }
-
-    @Test
-    void anEntryPointBeforeTheFirstAct_isRed() {
-        assertThat(RowsLint.entryPoints(mutate(ENTRY,
-                                               "hosts: cloudbb-10 from S0; bigboy from S3A; cloudbb-9 from S8\nsteps: yes\ngate: yes\nfence: uid `temper`'s groups",
-                                               "hosts: cloudbb-10 from S0; bigboy from S0; cloudbb-9 from S8\nsteps: yes\ngate: yes\nfence: uid `temper`'s groups"))).anyMatch(e -> e.contains("before the host's first act"));
+                                               ""))).anyMatch(e -> e.contains("are not the hosts"));
     }
 
     @Test
     void anEntryPointOnAnUnknownHost_isRed() {
         assertThat(RowsLint.entryPoints(mutate(ENTRY,
-                                               "hosts: bigboy from S3A\nsteps: no",
-                                               "hosts: bigboy2 from S3A\nsteps: no"))).anyMatch(e -> e.contains("is not '<host> from <stage>'"));
+                                               "hosts: bigboy\nsteps: no",
+                                               "hosts: bigboy2\nsteps: no"))).anyMatch(e -> e.contains("'bigboy2' is not one of"));
     }
 
     @Test
@@ -282,24 +244,7 @@ class RowsLintTest {
         assertThat(RowsLint.entryPoints(mutate(ENTRY, "id: temper-manager", "id: temper-login"))).anyMatch(e -> e.contains("entry temper-login: duplicate id"));
     }
 
-    @Test
-    void aMissingFirstActHost_isRed() {
-        assertThat(RowsLint.entryPoints(ENTRY.lines()
-                                             .filter(l -> !l.startsWith("first-act: bigboy"))
-                                             .collect(Collectors.joining("\n")))).anyMatch(e -> e.contains("first-act hosts"));
-    }
-
-    // ---- stage-rows.txt itself ----
-    @Test
-    void aMalformedStageRowsLine_isRed() {
-        assertThat(RowsLint.stageRows(ROWS, STAGE_ROWS + "S0\n")).anyMatch(e -> e.contains("is not '<stage> <row>'"));
-    }
-
-    @Test
-    void anUnknownStageInStageRows_isRed() {
-        assertThat(RowsLint.stageRows(ROWS, STAGE_ROWS + "S9 C1\n")).anyMatch(e -> e.contains("is not '<stage> <row>'"));
-    }
-
+    // ---- reaching rows, ids and gate templates ----
     @Test
     void aReachingRowWithNoGateAct_isRed() {
         var reaching = ROWS.lines().filter(l -> l.startsWith("pre: ") && l.contains("N(a)")).findFirst().orElseThrow();
@@ -408,8 +353,6 @@ class RowsLintTest {
     }
 
     // ---- BB3: the ten dropped ids are in no rows file (bigbang-plan.md §1; C-BB-PLAN §5.3) ----
-    static final String STEPS = GateData.read("host-steps.rows");
-
     @Test
     void theDroppedIdList_isThePlansTen() {
         assertThat(RowsLint.DROPPED_IDS).containsExactlyInAnyOrder("sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read",
@@ -421,7 +364,6 @@ class RowsLintTest {
     void noDroppedIdAppears_inTheRealFiles() {
         assertThat(RowsLint.droppedIds(ROWS)).as("host-gates.rows").isEmpty();
         assertThat(RowsLint.droppedIds(ENTRY)).as("entry-points.rows").isEmpty();
-        assertThat(RowsLint.droppedIds(STEPS)).as("host-steps.rows").isEmpty();
     }
 
     @Test
@@ -445,12 +387,6 @@ class RowsLintTest {
     }
 
     @Test
-    void aDroppedIdInHostStepsRows_isRed() {
-        RowsLint.DROPPED_IDS.forEach(id -> assertThat(RowsLint.joins(ROWS, STEPS + "step: S8 | cloudbb-10 | - | x | " + id + "\n", ENTRY)).as(id)
-                                                                                                                                      .anyMatch(e -> e.contains("dropped id " + id)));
-    }
-
-    @Test
     void aNameHoldingAnId_isNotTheId() {
         assertThat(RowsLint.droppedIds("s0a-item-7-sockwatch-stop UnseedRestoresHostTest unseeded my-unseed x_kiln-stop")).isEmpty();
         assertThat(RowsLint.droppedIds("act: gate /usr/local/lib/temper-gate/temper-pg-recreate {cid}")).anyMatch(e -> e.contains("dropped id temper-pg-recreate"));
@@ -461,41 +397,6 @@ class RowsLintTest {
     void aV1ReadProgram_isNotAReadAct() {
         assertThat(RowsLint.READ_ACTS).noneMatch(r -> r.tokens().contains("v1-closed") || r.tokens().contains("controller-hosts"));
         assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/local/lib/temper-gate/drift-read", "/usr/local/lib/temper-gate/controller-hosts"))).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
-    }
-
-    // ---- BB3: hosts.map is `<block> <v2alias> <v2uid>`, no v1 column ----
-    static final String MAP = GateData.read("hosts.map");
-
-    @Test
-    void hostsMap_isClean() {
-        assertThat(RowsLint.hostsMapLint(MAP, ENTRY)).isEmpty();
-    }
-
-    @Test
-    void aV1ColumnPairInHostsMap_isRed() {
-        assertThat(RowsLint.hostsMapLint(mutate(MAP, "cloudbb-9 cloudbb-9-temper temper", "cloudbb-9 cloudbb-9 aether cloudbb-9-temper temper"), ENTRY)).anyMatch(e -> e.contains("wants 3 fields"));
-    }
-
-    @Test
-    void aV1AliasInHostsMap_isRed() {
-        assertThat(RowsLint.hostsMapLint(mutate(MAP, "cloudbb-9 cloudbb-9-temper temper", "cloudbb-9 cloudbb-9 temper"), ENTRY)).anyMatch(e -> e.contains("v1 alias"));
-        assertThat(RowsLint.hostsMapLint(mutate(MAP, "bigboy bigboy-temper temper", "bigboy bigboy-aether temper"), ENTRY)).anyMatch(e -> e.contains("v1 alias"));
-    }
-
-    @Test
-    void aV1UidInHostsMap_isRed() {
-        assertThat(RowsLint.hostsMapLint(mutate(MAP, "cloudbb-10 cloudbb-10-temper temper", "cloudbb-10 cloudbb-10-temper aether"), ENTRY)).anyMatch(e -> e.contains("v1 uid"));
-    }
-
-    @Test
-    void aHostsMapThatIsNotTheEntryPointsLogin_isRed() {
-        assertThat(RowsLint.hostsMapLint(mutate(MAP, "cloudbb-10 cloudbb-10-temper temper", "cloudbb-10 cloudbb-10-other temper"), ENTRY)).anyMatch(e -> e.contains("is not the login"));
-    }
-
-    @Test
-    void aHostsMapMissingABlock_orWithAnExtraOne_isRed() {
-        assertThat(RowsLint.hostsMapLint(mutate(MAP, "cloudbb-9 cloudbb-9-temper temper\n", ""), ENTRY)).anyMatch(e -> e.contains("blocks"));
-        assertThat(RowsLint.hostsMapLint(MAP + "cloudbb-11 cloudbb-11-temper temper\n", ENTRY)).anyMatch(e -> e.contains("unknown or repeated"));
     }
 
     // ---- helpers ----

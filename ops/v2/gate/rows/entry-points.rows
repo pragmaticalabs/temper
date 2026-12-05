@@ -1,17 +1,9 @@
-# entry-points.rows: S-1's first act per host, uid `temper`'s entry points, and the host map's identity per era
-# (design-v2-r13 §13.4.7; S-1, C-E1, C-R2, C-S1). gen-views.py reads this file beside host-gates.rows and prints the
-# per-(host, stage) entry-point table and the host map; gen-views.py joins every STEP of rows/host-steps.rows to it (C-S1).
-#
-# first-act: <host> | <stage> | <its step number in that stage> | <the step> | <what it installs>. A step of host-steps.rows in
-#   that stage is before the first act when its number is lower, after it when higher (C-S1). Before it, NO step on the host calls temper-gate in any
-#   form and v2 has no entry point there; every act there is a v1-era act (design §13 M1, Table V).
+# entry-points.rows: uid `temper`'s entry points per host, and the host map's identity per era
+# (design-v2-r13 §13.4.7; C-E1, C-R2), as C-V2-TIERS §13.4 narrows it (E4): no first-act lines and no `from <stage>` on a `hosts:` part;
+# a host's install act precedes every v2 act on it, and the gate's ledger read refuses otherwise. `hosts.map` is dropped (E3).
 # map: <controller block name> | <v1-era ssh alias> <id -un> | <v2 ssh alias> <id -un>
-# Entry point blocks (blank-line separated). Keys: id, what, hosts ("<host> from <stage>" separated by "; "), steps
+# Entry point blocks (blank-line separated). Keys: id, what, hosts ("<host>" separated by "; "), steps
 #   (yes: v2 steps run from it; no: it runs no step), gate (yes|no: may it reach `sudo temper-gate`), fence, enforcer, read.
-
-first-act: cloudbb-10 | S0 | 1 | S0-B (the owner's root step before every S0 check, stages/S0.md) | uid `temper` (locked password, linger), `/etc/subuid`/`subgid`, the packages `uidmap` `slirp4netns` `passt`, `temper-gate` + its sudoers line + `/etc/temper/` (rows, standing, hosts.map; `<T>`, `<A>`, `<D>` substituted, and the md5 of each gate input appended to the root-owned `/etc/temper/ledger`, C-G2), `cron.allow` and `at.allow` without `temper`, the temper session's login key, `user-<T>.slice` `MemoryMax=infinity` (t_L lands at S2), `temper.slice` `MemoryMax=Q0`
-first-act: bigboy | S3A | 1 | S3A step 1 (the owner's root step, stages/S3A.md) | the same set minus linger, partitions and `temper-docker` (those land at bigboy's move); plus group `systemd-journal`; `standing` holds Standing(bigboy) as Table V's V22 read it just before (R11-2)
-first-act: cloudbb-9 | S8 | 2.8 | M2 step 2.8 (the owner's root step, after `v1_closed(cloudbb-9)` holds, design §13 M2) | the same set as cloudbb-10's minus `Q0` (its `seed-host` runs in the next step); `standing` holds Standing(cloudbb-9) as Table V's V23 read it at step 2.7 (R11-2)
 
 map: bigboy | bigboy-aether aether | bigboy-temper temper
 map: cloudbb-9 | cloudbb-9 aether | cloudbb-9-temper temper
@@ -19,7 +11,7 @@ map: cloudbb-10 | cloudbb-10 aether | cloudbb-10-temper temper
 
 id: temper-login
 what: the temper session's login: an `authorized_keys` line of uid `temper` with no forced command, and a shell
-hosts: cloudbb-10 from S0; bigboy from S3A; cloudbb-9 from S8
+hosts: cloudbb-10; bigboy; cloudbb-9
 steps: yes
 gate: yes
 fence: uid `temper`'s groups (D1); its sessions land in `user-<T>.slice` under `MemoryMax=t_L`; no end: M5's rollback and the drift read run from it, so it stays until the first act's own rollback removes it
@@ -28,7 +20,7 @@ read: D1, D7 and D12 at each boundary
 
 id: temper-manager
 what: uid `temper`'s user manager `user@<T>.service`: `temper-agent`, job units, `temper-docker`, and the host tests' `systemd-run --user --wait` units
-hosts: cloudbb-10 from S0; bigboy from S3A; cloudbb-9 from S8
+hosts: cloudbb-10; bigboy; cloudbb-9
 steps: yes
 gate: yes
 fence: the manager's credentials (no `docker`; `systemd-journal` on bigboy only); host tests reach the gate from here; `temper-agent` holds no gate step (its rows are confined)
@@ -37,7 +29,7 @@ read: D1 (running) at every poll; D12
 
 id: temperd
 what: `temperd.service`, a system unit with `User=temper`, `NoNewPrivileges=yes`
-hosts: bigboy from S3A
+hosts: bigboy
 steps: no
 gate: no
 fence: `NoNewPrivileges=yes`: sudo's setuid bit does not apply, so no `sudo temper-gate` from it
@@ -46,7 +38,7 @@ read: D12 (its pids sit in `temperd.service`); D9 (the unit file)
 
 id: temper-tunnel
 what: `temper-tunnel@<host>.service`, a system unit with `User=temper`, `NoNewPrivileges=yes`, running `ssh -N -R`
-hosts: bigboy from S3A
+hosts: bigboy
 steps: no
 gate: no
 fence: `NoNewPrivileges=yes`; `-N` executes no remote command
@@ -55,7 +47,7 @@ read: D12; D9
 
 id: tunnel-login
 what: the tunnel's login on a cloud host: `authorized_keys` `restrict,port-forwarding,permitlisten="127.0.0.1:8443",command="/usr/sbin/nologin"`, and the sshd `Match User temper` block
-hosts: cloudbb-10 from S3A; cloudbb-9 from S8
+hosts: cloudbb-10; cloudbb-9
 steps: no
 gate: no
 fence: `command="/usr/sbin/nologin"`: any requested command runs nologin, which exits 1 (R10-9); `restrict` drops PTY, agent and X11
@@ -64,7 +56,7 @@ read: C4's refusal arm (`ssh -i tunnel-key temper@<h> true` exits non-zero); D7
 
 id: cron-at
 what: `crontab` and `at` as uid `temper`
-hosts: cloudbb-10 from S0; bigboy from S3A; cloudbb-9 from S8
+hosts: cloudbb-10; bigboy; cloudbb-9
 steps: no
 gate: no
 fence: `/etc/cron.allow` and (where `at` is installed) `/etc/at.allow`, written by the first act before uid `temper` owns any process; `temper` is not listed; each lists the users that own a crontab at the act, plus `aether`

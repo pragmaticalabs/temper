@@ -20,17 +20,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Two layers: the frozen copies are pinned (a change is a design change and moves the pin with the frozen round it came from), and
 /// the derived files are pinned AND reproduced: [#derivation_reproducesTheFiles] runs the script, and
 /// [#theDerivedRows_areTheFrozenRowsMinusTheTenIds] re-derives them a second, independent way (here, in Java) so a script that drops
-/// the wrong thing cannot agree with itself. `hosts.map` is `<block> <v2alias> <v2uid>`, generated from `entry-points.rows`' `map:` lines
-/// (§13.4.7); its pin is the md5 of that generation and [#hostsMap_isTheGenerationOfEntryPointsRows] holds the file to the generator.
+/// the wrong thing cannot agree with itself. `entry-points.rows` is the frozen copy without its `first-act:` lines and `from <stage>`
+/// (C-V2-TIERS §13.4 E4); `host-steps.rows` and `hosts.map` are dropped (E3, E4) and [RowsDroppedTest] pins that they are gone.
 class RowsPinTest {
     static final String FROZEN_HOST_GATES_MD5 = "142fda069f02862a712236c73429c522";
     static final String FROZEN_ENTRY_POINTS_MD5 = "e4ee9c38adbbb7567fabc250874aa1ed";
     static final String FROZEN_HOST_STEPS_MD5 = "51a0d2046621c6c7f50942260848afc6";
 
     static final String HOST_GATES_ROWS_MD5 = "86fd3ad9c8255da16d748a9aca9d2040";
-    static final String ENTRY_POINTS_ROWS_MD5 = "e4ee9c38adbbb7567fabc250874aa1ed";
-    static final String HOST_STEPS_ROWS_MD5 = "505cc0ab52b1e33bce66929ff9e9ed2f";
-    static final String HOSTS_MAP_MD5 = "f466e04df7eac5869504036ce722336d";
+    static final String ENTRY_POINTS_ROWS_MD5 = "2cdabee0fa4ba5ff583c598efc71ea27";
 
     static final String PROSE_CLAUSE = ", and `unseed` leaves them";
 
@@ -47,26 +45,8 @@ class RowsPinTest {
     }
 
     @Test
-    void entryPointsRows_isTheFrozenCopy() {
+    void entryPointsRows_isTheFrozenCopyWithoutFirstActsAndFromStage() {
         assertThat(GateData.md5("entry-points.rows")).isEqualTo(ENTRY_POINTS_ROWS_MD5);
-    }
-
-    @Test
-    void hostStepsRows_isTheFrozenStepsMinusTheTenIds() {
-        assertThat(GateData.md5("host-steps.rows")).isEqualTo(HOST_STEPS_ROWS_MD5);
-    }
-
-    @Test
-    void hostsMap_isTheGenerationOfEntryPointsRows() {
-        assertThat(GateData.read("hosts.map")).isEqualTo(RowsLint.hostsMap(GateData.read("entry-points.rows")));
-        assertThat(GateData.md5("hosts.map")).isEqualTo(HOSTS_MAP_MD5);
-    }
-
-    @Test
-    void hostsMap_namesEveryHostOnce_withTheV2LoginOnly() {
-        assertThat(GateData.read("hosts.map").lines().toList()).containsExactly("bigboy bigboy-temper temper",
-                                                                                "cloudbb-9 cloudbb-9-temper temper",
-                                                                                "cloudbb-10 cloudbb-10-temper temper");
     }
 
     @Test
@@ -86,7 +66,7 @@ class RowsPinTest {
         assertThat(run.waitFor(60, TimeUnit.SECONDS)).isTrue();
         assertThat(run.exitValue()).as(log).isZero();
 
-        for (var name : new String[]{"host-gates.rows", "entry-points.rows", "host-steps.rows", "hosts.map"}) {
+        for (var name : new String[]{"host-gates.rows", "entry-points.rows"}) {
             assertThat(Files.readAllBytes(out.resolve(name))).as(name).isEqualTo(Files.readAllBytes(GateData.ROWS_DIR.resolve(name)));
         }
     }
@@ -103,18 +83,20 @@ class RowsPinTest {
     @Test
     void theDerivedRows_areTheFrozenRowsMinusTheTenIds() {
         var frozenGates = GateData.read("frozen-r13j/host-gates.rows");
-        var frozenSteps = GateData.read("frozen-r13j/host-steps.rows");
+        var frozenEntry = GateData.read("frozen-r13j/entry-points.rows");
         var gates = Arrays.stream(frozenGates.split("\n\n", -1))
                           .filter(chunk -> RowsLint.DROPPED_IDS.stream().noneMatch(id -> idOf(chunk).equals("id: " + id)))
                           .collect(Collectors.joining("\n\n"));
-        var steps = frozenSteps.lines()
-                               .filter(l -> !(l.startsWith("step: ") && RowsLint.DROPPED_IDS.contains(l.substring(l.lastIndexOf(" | ") + 3))))
-                               .collect(Collectors.joining("\n", "", "\n"));
-
+        var entryLines = frozenEntry.lines()
+                                    .filter(l -> !l.isBlank() && !l.startsWith("#") && !l.startsWith("first-act: "))
+                                    .map(l -> l.startsWith("hosts: ")
+                                              ? l.replaceAll(" from S[0-9A-Z]+", "")
+                                              : l)
+                                    .toList();
         assertThat(frozenGates).contains(PROSE_CLAUSE);
         assertThat(GateData.read("host-gates.rows")).isEqualTo(gates.replace(PROSE_CLAUSE, ""));
-        assertThat(GateData.read("host-steps.rows")).isEqualTo(steps);
-        assertThat(GateData.read("entry-points.rows")).isEqualTo(GateData.read("frozen-r13j/entry-points.rows"));
+        assertThat(frozenEntry.lines().filter(l -> l.startsWith("first-act: ")).count()).isEqualTo(3);
+        assertThat(GateData.read("entry-points.rows").lines().filter(l -> !l.isBlank() && !l.startsWith("#")).toList()).isEqualTo(entryLines);
     }
 
     private static String idOf(String chunk) {
