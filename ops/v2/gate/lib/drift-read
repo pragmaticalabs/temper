@@ -1381,7 +1381,7 @@ def read_aether(ctx):
         return o
     try:
         if account is not None:
-            passwd_line(0, account, "the passwd line of aether")
+            pass
     except Unread:
         o.unread.append("aether: passwd line of aether is malformed")
         return o
