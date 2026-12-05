@@ -1085,7 +1085,7 @@ class BbMutateIT {
 
     /// The derived bound (3 x the control's Maven time) is capped at 999999: a control of 400000 s of Maven (the fake clock: its .bb/start reads that
     /// far back) would derive 1200000, over what bb-build accepts, and sends 999999. The Maven time is exactly 400000, not +-1: the fake derives
-    /// .bb/start and .bb/end from one clock read (a second boundary during its run cannot add a second; fm-full red of 2026-12-05 was 400001). Control: [#aDerivedBound_isThreeTimesTheControlsMavenTime].
+    /// .bb/start and .bb/end from one clock read (a second boundary during its run cannot add a second; the ops-lib full2 red of 2026-12-05 read 400001). Control: [#aDerivedBound_isThreeTimesTheControlsMavenTime].
     /// Mutation: drop the `min(..., MAX_BOUND)` cap on the derived bound -> 1200000 here, red.
     @Test
     void aDerivedBound_isCappedAtSixNines() throws Exception {
