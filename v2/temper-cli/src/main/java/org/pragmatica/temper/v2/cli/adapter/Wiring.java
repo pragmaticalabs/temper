@@ -35,7 +35,14 @@ public sealed interface Wiring {
     private static Env wired(String url, String key) {
         var client = ControllerClient.controllerClient(url, key, READ_TIMEOUT);
 
-        return Env.env(client, client, InstantSource.system(), ThreadSleeper.REAL, ProcessParents.CURRENT, RESULTS);
+        return Env.env(client,
+                       client,
+                       InstantSource.system(),
+                       ThreadSleeper.REAL,
+                       ProcessParents.CURRENT,
+                       RESULTS,
+                       GitSources.GIT,
+                       ProtocolSubmitCodec.PROTOCOL);
     }
 
     /// What a `wait` with no environment leaves its result file with: the same file writer, the system clock.

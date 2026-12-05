@@ -18,7 +18,7 @@ class PostOnTicketPathRefusedHttpTest extends SubmitTestBase {
         host("h1", "ACTIVE", 64, "now()");
 
         var id = idOf(submit(raw(4)));
-        var body = body(raw(8), BUNDLE, Option.none(), "v1");
+        var body = body(raw(8), BUNDLE, Option.none());
 
         for (var path : List.of("/api/v1/tickets/" + id, "/api/v1/tickets/anything", "/api/v1/tickets/" + id + "/")) {
             var response = harness.postJson(path, SUBMIT_KEY, body);
