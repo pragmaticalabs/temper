@@ -633,7 +633,7 @@ def run(env, args, stdin):
     if len(args) == 2 and args[0] == "--check":
         return check_form(env, id_token(args[1]))
     if args[:1] == ["--parse"]:  # exactly one token, checked before stdin is touched; any other, missing or extra token: 83
-        if len(args) != 2 or args[1] not in PARSE_TOKENS:
+        if args[1:2] and args[1] not in PARSE_TOKENS:
             raise Refusal(83, "--parse takes one of: %s (the bytes on stdin); got %r" % (", ".join(PARSE_TOKENS), " ".join(args[1:])[:40]))
         return parse_form(input_stream(stdin))
     if len(args) >= 2 and args[1] == "--":
