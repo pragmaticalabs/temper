@@ -13,6 +13,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.pragmatica.temper.testsupport.HermeticProcess;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -350,7 +351,7 @@ class GateTotalTest {
         var fifo = dir.resolve("x").resolve("hosts.map");
 
         Files.createDirectories(fifo.getParent());
-        var made = new ProcessBuilder("mkfifo", fifo.toString()).inheritIO().start().waitFor();
+        var made = HermeticProcess.builder("mkfifo", fifo.toString()).inheritIO().start().waitFor();
 
         assertThat(made).isZero();
         // a gate that opened this for reading would block in open(2): the harness's 60 s would expire
