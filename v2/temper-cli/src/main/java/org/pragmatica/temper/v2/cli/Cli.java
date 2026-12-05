@@ -10,9 +10,8 @@ import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
 
 
 /// The CLI's one entry (D:1343-1347): the arguments and what the verbs run on in, the exit code and the two texts out;
-/// `adapter.Main` builds the environment, prints the texts and exits. Every verb of S5 is dispatched here. `build`, `exec` and
-/// `log` refuse with 30 and name why (MARKED GUESS: a build needs a source-bundle format the controller does not fix on main,
-/// and no log route exists there); the rest read or act on the controller route their file names.
+/// `adapter.Main` builds the environment, prints the texts and exits. Every verb of S5 is dispatched here. `build` and `exec` bundle, upload and submit
+/// (`SubmitVerbs`); `log` refuses with 30 and names why (MARKED GUESS: no log route exists on main); the rest read or act on the controller route their file names.
 public sealed interface Cli {
     String VERSION = "0.1.0-SNAPSHOT";
     int USAGE = ExitCodes.USAGE;
@@ -56,7 +55,8 @@ public sealed interface Cli {
             case "alarms" -> using(env, wired -> PlainVerbs.alarms(rest, wired));
             case "lane" -> using(env, wired -> PlainVerbs.lane(rest, wired));
             case "cancel" -> using(env, wired -> PlainVerbs.cancel(rest, wired));
-            case "build", "exec" -> usage(verb + ": a source bundle has no format on the controller yet, so nothing is submitted");
+            case "build" -> using(env, wired -> SubmitVerbs.build(rest, wired));
+            case "exec" -> using(env, wired -> SubmitVerbs.exec(rest, wired));
             case "log" -> usage("log: the controller serves no log route yet");
             default -> usage("unknown verb: " + verb + " (" + SYNOPSIS + ")");
         };

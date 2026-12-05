@@ -13,4 +13,8 @@ public interface Wire {
     Result<String> hosts();
     Result<String> alarmsServed();
     Result<String> cancel(String ticketId, String lane);
+    /// `POST /api/v1/sources`: stores the bundle's bytes and answers the sha256 the controller names them by.
+    Result<String> upload(byte[] bundle);
+    /// `POST /api/v1/tickets`: the submit body (JSON) in, the controller's answer (JSON) out.
+    Result<String> submit(String body);
 }
