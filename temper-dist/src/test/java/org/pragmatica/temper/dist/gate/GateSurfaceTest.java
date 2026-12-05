@@ -33,6 +33,7 @@ class GateSurfaceTest {
 
         assertThat(imports).containsExactlyInAnyOrder("import errno",
                                                       "import hashlib",
+                                                      "import ledger_form",
                                                       "import os",
                                                       "import re",
                                                       "import resource",
@@ -69,9 +70,8 @@ class GateSurfaceTest {
             if (m.find()) sites.add(m.group(1) != null ? m.group(1) : function + ":" + m.group(2));
         }
 
-        assertThat(sites).containsExactly("SCOPE_ID", "USER_SERVICE", "ID", "DECIMAL", "ROW_LINE", "LEDGER_LINE", "HOLE", "BOUND",
-                                          "FRAGMENT_TARGET", "NO_IDENTITY", "UNIT_TOKEN", "LIMIT_LINE", "NOT_PRINTABLE", "HOSTS_LINE",
-                                          "parse_standing:fullmatch", "_uid_min:fullmatch", "_user_slice_uids:fullmatch", "hole_fits:fullmatch");
+        assertThat(sites).containsExactly("ID", "DECIMAL", "ROW_LINE", "HOLE", "BOUND", "FRAGMENT_TARGET", "NO_IDENTITY", "UNIT_TOKEN",
+                                          "LIMIT_LINE", "NOT_PRINTABLE", "hole_fits:fullmatch");
         var text = String.join("\n", source);
 
         assertThat(text.split(java.util.regex.Pattern.quote("[A-Za-z0-9][A-Za-z0-9._-]*"), -1)).as("the id grammar").hasSize(2);
@@ -99,8 +99,7 @@ class GateSurfaceTest {
     }
 
     /// C-GATE-PARSE's enforcer: no byte of a caller-supplied path reaches an open() the gate performs. The gate has exactly these
-    /// open sites, each reached with a path built from the environment's fixed root, a fixed name or a kernel-listed pid or cgroup
-    /// directory; a new site (or a changed argument) fails here and needs a new ruling, not a new line in this list.
+    /// open sites, each reached with a path built from the environment's fixed root and a fixed name; a new site (or a changed argument) fails here and needs a new ruling, not a new line in this list.
     @Test
     void theGateOpensOnlyItsFixedPaths_noOpenSiteTakesACallerPath() throws Exception {
         var lines = List.of(Files.readString(GateFixture.GATE).split("\n"));
@@ -113,20 +112,11 @@ class GateSurfaceTest {
                          .map(String::strip)
                          .collect(Collectors.toList());
 
-        assertThat(opens).containsExactly("fd = os.open(where, flags)",
-                                          "with os.fdopen(fd, \"rb\", closefd=False) as handle:",
-                                          "with os.scandir(where) as entries:");
+        assertThat(opens).containsExactly("fd = os.open(where, flags)", "with os.fdopen(fd, \"rb\", closefd=False) as handle:");
         assertThat(reads).containsExactly("state, data = host_read(INPUT, env.path(INPUT_DIR + \"/\" + name), env.owner)",
-                                          "state, entries = host_read(LISTING, base)",
-                                          "state, sub = host_read(LISTING, below)",
-                                          "state, data = host_read(FILE, where)",
-                                          "status = host_read(FILE, self.env.path(\"/proc/%d/status\" % pid))",
-                                          "stat_line = host_read(FILE, self.env.path(\"/proc/%d/stat\" % pid))",
-                                          "state, data = host_read(FILE, self.env.path(\"/etc/login.defs\"))",
-                                          "state, out = host_read(COMMAND, (\"systemctl show %s\" % unit, command))",
-                                          "state, out = host_read(COMMAND, (\"systemctl show %s\" % unit, command))",
                                           "state, data = host_read(FILE, env.path(\"/etc/passwd\"))",
                                           "state, data = host_read(FILE, env.path(\"%s/%s/memory.max\" % (CGROUP_ROOT, m.group(1))))",
+                                          "state, out = host_read(COMMAND, (\"systemctl show %s\" % unit, command))",
                                           "state, data = host_read(FILE, env.path(\"/proc/1/limits\"))");
         assertThat(lines).as("--parse is given its input as bytes, never a path").contains("def parse_form(stdin):");
     }

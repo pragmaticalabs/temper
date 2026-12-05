@@ -14,8 +14,8 @@ import java.util.concurrent.TimeUnit;
 import org.pragmatica.temper.testsupport.HermeticProcess;
 
 
-/// A fixture host for `ops/v2/gate/temper-gate`'s check form: a fake `/proc`, `/sys/fs/cgroup`, `/etc/temper` with its
-/// ledger, `/etc/login.defs` and a fake `systemctl`, all under one directory. The seam (design 13.4.4: the repository's
+/// A fixture host for `ops/v2/gate/temper-gate`'s check form: `/etc/temper` with its ledger and a fake
+/// `systemctl`, all under one directory (the tests add `/etc/passwd`, `/proc/1/limits` and a cgroup `memory.max` as they need them). The seam (design 13.4.4: the repository's
 /// `GateCheckTest` calls the evaluator in-process with fixture inputs): `gate_harness.py` imports the installed file by path
 /// and calls its `main` with an `Env` naming this root, this `systemctl`, the owner the files must have (the test's own
 /// uid when `ownedByRoot` holds, any other uid when not: a test cannot chown to root) and the gate's own pid.
@@ -24,16 +24,10 @@ final class GateFixture {
 
     static final Path HARNESS = Path.of("src", "test", "resources", "gate", "gate_harness.py").toAbsolutePath();
 
-    static final long NOW_TICKS = 100_000L * 100;
     static final int GATE_PID = 4000;
-    static final String CID = "a".repeat(64);
-    static final String CID2 = "b".repeat(64);
 
-    /// `<block> <v2 alias> <v2 uid>`, one line per block (bigbang-plan section 4: no v1 column).
     /// The terms file (A-G4): a gate input the gate hashes and never parses (B2).
     static final String TERMS = "memtotal 16000000000\n";
-
-    static final String HOSTS_MAP = "cloudbb-10 cloudbb-10-temper temper\n";
 
     /// One block per row, the rows file's own syntax (see host-gates.rows): three reaching rows with the design's N(a)
     /// shapes, a capped row with a gate act (no check-form condition), a confined row (no gate act) and a read row.
@@ -49,7 +43,7 @@ final class GateFixture {
 
             id: C7
             kind: reaching
-            act: gate /usr/bin/systemctl --user -M {pid}@ stop x | target: the host
+            act: gate /usr/bin/systemctl --user -M {cid}@ stop x | target: the host
             act: gate /usr/bin/systemctl stop systemd-oomd | target: the host
 
             id: system-cap-oom
@@ -76,32 +70,20 @@ final class GateFixture {
     GateFixture(Path root) throws IOException {
         this.root = root;
         Files.createDirectories(root.resolve("etc/temper"));
-        Files.createDirectories(root.resolve("proc"));
-        Files.createDirectories(root.resolve("units"));
-        write("proc/uptime", "100000.00 90000.00\n");
-        write("etc/login.defs", "UID_MIN\t\t\t 1000\n");
-        cgroup("/");
         write("etc/temper/host-gates.rows", ROWS);
-        write("etc/temper/standing", "");
-        write("etc/temper/hosts.map", HOSTS_MAP);
         write("etc/temper/terms", TERMS);
-        systemctl("[ -f \"$ROOT/units/$uid/$unit\" ] && cat \"$ROOT/units/$uid/$unit\" && exit 0\nexit 1\n");
+        systemctl("exit 1\n");
     }
 
     GateFixture installed() throws IOException {
         return install("first-act");
     }
 
-    /// An install act: the bytes on disk and one appended ledger line `<UTC> <act> <md5 rows> <md5 standing> <md5 hosts.map> <md5 terms> <rev> <sha>` (exactly eight single-space fields, C-LEDGER-FORM; the act is one token, the sha 40 lowercase hex).
+    /// An install act: the bytes on disk and one appended ledger line `<UTC> <act> <md5 rows> <md5 terms> <rev> <sha>` (exactly six single-space fields, C-LEDGER-FORM; the act is one token, the sha 40 lowercase hex).
     static final String SHA = "0123456789abcdef0123456789abcdef01234567";
 
     GateFixture install(String act) throws IOException {
-        var line = "2026-12-04T00:00:00Z %s %s %s %s %s rev0 %s\n".formatted(act,
-                                                                            md5("host-gates.rows"),
-                                                                            md5("standing"),
-                                                                            md5("hosts.map"),
-                                                                            md5("terms"),
-                                                                            SHA);
+        var line = "2026-12-04T00:00:00Z %s %s %s rev0 %s\n".formatted(act, md5("host-gates.rows"), md5("terms"), SHA);
         var ledger = root.resolve("etc/temper/ledger");
 
         Files.writeString(ledger,
@@ -135,10 +117,6 @@ final class GateFixture {
         return this;
     }
 
-    GateFixture standing(String text) throws IOException {
-        return write("etc/temper/standing", text);
-    }
-
     /// A cgroup directory with an empty `cgroup.procs`, ancestors included.
     GateFixture cgroup(String path) throws IOException {
         var dir = root.resolve("sys/fs/cgroup" + (path.equals("/")
@@ -153,36 +131,12 @@ final class GateFixture {
         return this;
     }
 
-    /// A process in a cgroup. `ageSeconds` is how long it has run at the fixture's `now`.
-    GateFixture process(int pid, int uid, int ppid, String cgroup, String comm, int ageSeconds) throws IOException {
-        cgroup(cgroup);
-        var procs = root.resolve("sys/fs/cgroup" + (cgroup.equals("/")
-                                                    ? ""
-                                                    : cgroup) + "/cgroup.procs");
-
-        Files.writeString(procs, Files.readString(procs) + pid + "\n");
-        write("proc/%d/status".formatted(pid), "Name:\t%s\nUid:\t%d\t%d\t%d\t%d\n".formatted(comm, uid, uid, uid, uid));
-        var start = NOW_TICKS - ageSeconds * 100L;
-
-        return write("proc/%d/stat".formatted(pid),
-                     "%d (%s) S %d 0 0 0 0 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0\n".formatted(pid, comm, ppid, start));
-    }
-
-    GateFixture process(int pid, int uid, String cgroup, String comm) throws IOException {
-        return process(pid, uid, 1, cgroup, comm, 5000);
-    }
-
-    /// What the fake `systemctl --machine=<uid>@ --user show --value <unit>` prints.
-    GateFixture unit(int uid, String unit, String fragmentPath) throws IOException {
-        return write("units/%d/%s".formatted(uid, unit), fragmentPath + "\n");
-    }
-
-    /// The fake `systemctl`: logs its call, then runs `body` with `$uid` (from `--machine=<uid>@`) and `$unit` (the last argument).
+    /// The fake `systemctl`: logs its call, then runs `body` with `$unit` (the last argument).
     GateFixture systemctl(String body) throws IOException {
         var script = root.resolve("systemctl");
 
         Files.writeString(script,
-                          "#!/bin/bash\nROOT=%s\necho \"$*\" >> \"$ROOT/systemctl.calls\"\nuid=${1#--machine=}\nuid=${uid%%@}\nunit=\"${@: -1}\"\n%s".formatted(root,
+                          "#!/bin/bash\nROOT=%s\necho \"$*\" >> \"$ROOT/systemctl.calls\"\nunit=\"${@: -1}\"\n%s".formatted(root,
                                                                                                                                                                 body));
         Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwxr-xr-x"));
 

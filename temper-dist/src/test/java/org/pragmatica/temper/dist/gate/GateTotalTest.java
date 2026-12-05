@@ -17,15 +17,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 
-/// The total parse (B1 fix round 1, item R): the rows file and `hosts.map` are parsed by ONE reader whose grammar covers every
-/// byte, or the file is refused (83); every id (a row, a block, an argv token) matches one id grammar and is unique after
+/// The total parse (B1 fix round 1, item R): the rows file is parsed by ONE reader whose grammar covers every
+/// byte, or the file is refused (83); every id (a row, an argv token) matches one id grammar and is unique after
 /// case folding; every integer the gate reads is a canonical decimal; `--parse <path>` emits what that reader parsed, so the
 /// lint shares it.
 ///
 /// Failure inputs, each 83: a repeated `id:` ([#aRepeatedRowId_is83]); a malformed row line ([#aMalformedRowLine_is83]);
-/// `--check $'kiln-stop\n'` ([#anArgvTokenOutsideTheIdGrammar_is83]); a hosts.map duplicate differing only in case
-/// ([#aHostsMapBlockDifferingOnlyInCase_is83]); an empty rows file ([#anEmptyRowsFile_is83]); a pid `1_0` or `-5`
-/// ([#aPidThatIsNotACanonicalDecimal_is83]).
+/// `--check $'kiln-stop\n'` ([#anArgvTokenOutsideTheIdGrammar_is83]); an empty rows file ([#anEmptyRowsFile_is83]).
 ///
 /// Mutations: any one grammar rule dropped (each parameter of the tests above names the rule it pins); `--parse` taking a
 /// path, or not through the one reader ([#parse_emitsTheCanonicalForm_ofTheBytesGiven],
@@ -38,7 +36,7 @@ class GateTotalTest {
 
     @BeforeEach
     void quietHost() throws Exception {
-        host = new GateFixture(dir).process(1, 0, 0, "/init.scope", "systemd", 5000);
+        host = new GateFixture(dir);
     }
 
     private static byte[] bytes(String s) {
@@ -207,31 +205,6 @@ class GateTotalTest {
         assertThat(parseWith(text).out()).isEqualTo("row a read 1\n");
     }
 
-    // ---- hosts.map
-
-    @ParameterizedTest
-    @ValueSource(strings = {"bigboy a-temper temper\nBigBoy b-temper temper\n", "bigboy a-temper temper\nBIGBOY b-temper temper\n",
-                            "cloudbb-10 a temper\nCloudBB-10 a temper\n"})
-    void aHostsMapBlockDifferingOnlyInCase_is83(String text) throws Exception {
-        var check = checkWith("hosts.map", text);
-
-        assertThat(check.rc()).isEqualTo(83);
-        assertThat(check.err()).contains("hosts.map repeats block");
-    }
-
-    @Test
-    void anEmptyHostsMap_is83() throws Exception {
-        var check = checkWith("hosts.map", "");
-
-        assertThat(check.rc()).isEqualTo(83);
-        assertThat(check.err()).contains("hosts.map is empty");
-    }
-
-    @Test
-    void aSharedAlias_isAllowed() throws Exception {
-        assertThat(checkWith("hosts.map", "a x temper\nb x temper\n").rc()).isZero();
-    }
-
     // ---- argv
 
     @ParameterizedTest
@@ -287,14 +260,13 @@ class GateTotalTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"REBOOT", "c7"})
+    @ValueSource(strings = {"RESIDUE-ROW", "Residue-Row"})
     void aRowIdInAnyCase_refusesWithTheResidueOfThatRow(String token) throws Exception {
-        host.process(900, 1003, "/user.slice/user-1003.slice/user@1003.service/app.slice/x.service", "sleep").installed();
+        host.write("etc/temper/host-gates.rows", GateCheckTest.RESIDUE_ROWS).installed();
         var result = host.run("--check", token);
 
-        // reboot sees any login process outside the party; C7 sees one in a user manager's unit: both see this one
         assertThat(result.rc()).isEqualTo(82);
-        assertThat(result.out()).contains("pid=900");
+        assertThat(result.out()).isEqualTo("residue: a residue line\n");
     }
 
     @ParameterizedTest
@@ -445,112 +417,5 @@ class GateTotalTest {
 
         assertThat(result.rc()).isEqualTo(83);
         assertThat(result.err()).contains("exceeds " + CAP + " bytes");
-    }
-
-    // ---- integers
-
-    @ParameterizedTest
-    @ValueSource(strings = {"1_0\n", "-5\n", "+5\n", "05\n", "0x1f\n", "٣\n", "1.5\n", "9\n1_0\n"})
-    void aPidThatIsNotACanonicalDecimal_is83(String text) throws Exception {
-        host.cgroup("/system.slice/cron.service").installed();
-        host.write("sys/fs/cgroup/system.slice/cron.service/cgroup.procs", text);
-        var result = host.run("--check", "reboot");
-
-        assertThat(result.rc()).as(text).isEqualTo(83);
-        assertThat(result.err()).contains("cgroup.procs unreadable");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"Uid:\t0_1\t0\t0\t0\n", "Uid:\t+1\t0\t0\t0\n", "Uid:\t007\t0\t0\t0\n", "Uid:\t-1\t0\t0\t0\n", "Uid:\t٣\t0\t0\t0\n"})
-    void aUidThatIsNotACanonicalDecimal_is83(String status) throws Exception {
-        host.process(924, 1000, 1, "/system.slice/cron.service", "x", 5000).installed();
-        host.write("proc/924/status", "Name:\tx\n" + status);
-        var result = host.run("--check", "reboot");
-
-        assertThat(result.rc()).as(status).isEqualTo(83);
-        assertThat(result.err()).contains("/proc/924 unreadable");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"1_0", "+1", "007", "-1", "٣"})
-    void aParentPidThatIsNotACanonicalDecimal_is83(String ppid) throws Exception {
-        host.process(924, 1000, 1, "/system.slice/cron.service", "x", 5000).installed();
-        host.write("proc/924/stat", "924 (x) S " + ppid + " 0 0\n");
-        var result = host.run("--check", "reboot");
-
-        assertThat(result.rc()).as(ppid).isEqualTo(83);
-        assertThat(result.err()).contains("/proc/924 unreadable");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"UID_MIN 0100\n", "UID_MIN +1000\n", "UID_MIN 1_000\n", "UID_MIN abc\n", "UID_MIN\n", "UID_MIN 1000 x\n",
-                            "UID_MIN 1000\nUID_MIN 1000\n", "UID_MIN ٣\n"})
-    void aMalformedUidMin_is83(String text) throws Exception {
-        host.write("etc/login.defs", text).installed();
-        var result = host.run("--check", "reboot");
-
-        assertThat(result.rc()).as(text).isEqualTo(83);
-        assertThat(result.err()).contains("login.defs unreadable");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"UID_MIN\n", "UID_MIN   \n", "UID_MIN\t\n", "UID_MIN 1000\nUID_MIN\n", "UID_MIN\nUID_MIN 1000\n",
-                            "UID_MIN 1000\nUID_MIN   \n"})
-    void aUidMinLineWithNoValue_is83_evenBesideAGoodOne(String text) throws Exception {
-        host.write("etc/login.defs", text).installed();
-        var result = host.run("--check", "reboot");
-
-        assertThat(result.rc()).as(text).isEqualTo(83);
-        assertThat(result.err()).contains("login.defs unreadable: a UID_MIN line with no value");
-    }
-
-    @Test
-    void aLoginDefsWithNoUidMin_is83_neverTheDefault() throws Exception {
-        host.write("etc/login.defs", "# UID_MIN 1000\nUID_MAX 60000\n").installed();
-        var result = host.run("--check", "reboot");
-
-        assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains("login.defs unreadable: no UID_MIN");
-    }
-
-    @Test
-    void aLoginDefsWithOtherKeysAndAComment_isRead() throws Exception {
-        host.process(922, 1000, 1, "/system.slice/cron.service", "c", 5000);
-        host.write("etc/login.defs", "# note\nUID_MAX\t\t60000\nUID_MIN\t 1000 # login\nSYS_UID_MIN 100\n").installed();
-
-        assertThat(host.run("--check", "reboot").rc()).isEqualTo(82);
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"unit 007 x.service /p keep-killable\n", "unit ٣ x.service /p keep-killable\n", "unit +5 x.service /p keep-killable\n",
-                            "unit 1_0 x.service /p keep-killable\n", "unit -1 x.service /p keep-killable\n"})
-    void aStandingUnitUidThatIsNotACanonicalDecimal_is83(String line) throws Exception {
-        host.standing(line).install("seed-host-apply");
-
-        assertThat(host.run("--check", "reboot").rc()).as(line).isEqualTo(83);
-    }
-
-    @Test
-    void aUserSliceNamedWithANonCanonicalUid_is83() throws Exception {
-        host.cgroup("/user.slice/user-007.slice").installed();
-
-        assertThat(host.run("--check", "reboot").rc()).isEqualTo(83);
-    }
-
-    @Test
-    void aUserServiceNamedWithANonCanonicalUid_is83() throws Exception {
-        host.process(930, 1000, 1, "/user.slice/user-01000.slice/user@01000.service/app.slice/x.service", "x", 5000).installed();
-        // the slice itself is no cgroup of its own here, so only the service match reads the uid
-        Files.delete(dir.resolve("sys/fs/cgroup/user.slice/user-01000.slice/cgroup.procs"));
-
-        assertThat(host.run("--check", "reboot").rc()).isEqualTo(83);
-    }
-
-    @Test
-    void canonicalDecimals_areAccepted() throws Exception {
-        host.process(930, 0, 1, "/system.slice/cron.service", "x", 5000);
-        host.standing("unit 1000 x.service /p keep-killable\n").install("seed-host-apply");
-
-        assertThat(host.run("--check", "reboot").rc()).isZero();
     }
 }

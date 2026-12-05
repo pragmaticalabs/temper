@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Part b of the section 13.4 refactor (the gate's kept set): the ledger grammar is C-LEDGER-FORM's 6-field E3b line, defined once
 /// in `ops/v2/gate/lib/ledger_form.py`, and a row with no evaluator refuses 83.
 ///
-/// Mutations: the ledger read as the 8-field form ([#aSixFieldE3bLedgerLine_isReadByTheGate]); a second definition of the ledger
+/// Mutations: bytecode written by the lib import ([#importingTheLib_writesNoBytecode_underTheInstalledInterpreterFlags]); the ledger read as the 8-field form ([#aSixFieldE3bLedgerLine_isReadByTheGate]); a second definition of the ledger
 /// grammar under `ops/v2` ([#ledgerFormPy_isTheOnlyDefinitionOfTheLedgerGrammar]); `condition` raising anything but a
 /// Refusal for a row with no evaluator ([#aNonReadRowWithNoEvaluator_is83_asARefusal]).
 class GateLedgerFormTest {
@@ -90,5 +90,32 @@ class GateLedgerFormTest {
         assertThat(others).as("a second definition of the ledger grammar").isEmpty();
         assertThat(Files.readString(form)).contains(markers);
         assertThat(Files.readString(GateFixture.GATE)).as("the gate imports it").contains("import ledger_form");
+    }
+
+    /// The gate writes nothing, and importing `lib/ledger_form.py` must not change that: `-I` leaves the bytecode cache on, so the gate
+    /// switches it off before the import. The control imports the same module with the cache left on and must write it.
+    @Test
+    void importingTheLib_writesNoBytecode_underTheInstalledInterpreterFlags() throws Exception {
+        var gate = copyOfTheGateTree("gate-copy");
+        var control = copyOfTheGateTree("control-copy");
+        var refused = GateFixture.launch(List.of("python3", "-I", "-S", gate.resolve("temper-gate").toString(), "--check", "-x"));
+        var imported = GateFixture.launch(List.of("python3", "-I", "-S", "-c",
+                                                  "import sys; sys.path.insert(0, sys.argv[1]); import ledger_form",
+                                                  control.resolve("lib").toString()));
+
+        assertThat(refused.rc()).as(refused.err()).isEqualTo(83);
+        assertThat(imported.rc()).as(imported.err()).isZero();
+        assertThat(control.resolve("lib/__pycache__")).as("the control: an import with the cache on writes it").exists();
+        assertThat(gate.resolve("lib/__pycache__")).as("the gate's import writes nothing").doesNotExist();
+    }
+
+    private Path copyOfTheGateTree(String name) throws IOException {
+        var copy = dir.resolve(name);
+
+        Files.createDirectories(copy.resolve("lib"));
+        Files.copy(GateFixture.GATE, copy.resolve("temper-gate"));
+        Files.copy(OPS_V2.resolve("gate/lib/ledger_form.py"), copy.resolve("lib/ledger_form.py"));
+
+        return copy;
     }
 }

@@ -9,20 +9,17 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 
-/// The one strict reader of `host-gates.rows` and `hosts.map` (B1, bigbang-plan section 4; the G3 structural finding: the gate
+/// The one strict reader of `host-gates.rows` (B1, bigbang-plan section 4; the G3 structural finding: the gate
 /// decoded `utf-8, replace`, so a byte the lint never saw could pass the gate): printable ASCII and `\n` only, a final `\n`,
-/// no trailing space; `hosts.map` is `<block> <v2 alias> <v2 uid>` per line, a block once. A refusal is 83, before any
+/// no trailing space. A refusal is 83, before any
 /// condition is evaluated. `--parse rows` prints what the one reader parsed (GateTotalTest).
 ///
 /// Mutations: the byte rule dropped or widened (each of [#aByteOutsideThePrintableAscii_is83]); the trailing-space rule dropped
-/// ([#aTrailingSpace_is83]); the final-newline rule dropped ([#aMissingFinalNewline_is83]); the duplicate-block rule dropped
-/// ([#aDuplicateBlock_is83]); a field rule dropped ([#aMalformedHostsMapLine_is83]);
-/// the `--parse` token set widened past `rows` ([#parse_anUnknownToken_hosts_is83_beforeStdinIsRead]).
+/// ([#aTrailingSpace_is83]); the final-newline rule dropped ([#aMissingFinalNewline_is83]); the `--parse` token set widened past `rows` ([#parse_anUnknownToken_hosts_is83_beforeStdinIsRead]).
 class GateStrictTest {
     @TempDir
     Path dir;
@@ -47,8 +44,7 @@ class GateStrictTest {
     @ParameterizedTest
     @CsvSource({"host-gates.rows,CR", "host-gates.rows,NEL", "host-gates.rows,LS", "host-gates.rows,TAB",
                 "host-gates.rows,NUL", "host-gates.rows,DEL", "host-gates.rows,NBSP", "host-gates.rows,E-ACUTE",
-                "host-gates.rows,LATIN1", "host-gates.rows,US", "hosts.map,US", "hosts.map,CR", "hosts.map,NEL", "hosts.map,LS", "hosts.map,TAB",
-                "hosts.map,NUL", "hosts.map,DEL", "hosts.map,NBSP", "hosts.map,E-ACUTE", "hosts.map,LATIN1"})
+                "host-gates.rows,LATIN1", "host-gates.rows,US"})
     void aByteOutsideThePrintableAscii_is83(String file, String which) throws Exception {
         var inject = switch (which) {
             case "CR" -> "\r".getBytes(StandardCharsets.ISO_8859_1);
@@ -62,9 +58,7 @@ class GateStrictTest {
             case "E-ACUTE" -> bytes("é");
             default -> new byte[]{(byte) 0xe9};
         };
-        var base = file.equals("hosts.map")
-                   ? "cloudbb-10 cloudbb-10-temper temper"
-                   : "# fixture rows\n\nid: reboot\nkind: reaching\nact: gate /usr/bin/systemctl reboot | target: the host";
+        var base = "# fixture rows\n\nid: reboot\nkind: reaching\nact: gate /usr/bin/systemctl reboot | target: the host";
         var out = new java.io.ByteArrayOutputStream();
 
         out.writeBytes(bytes(base));
@@ -77,57 +71,20 @@ class GateStrictTest {
         assertThat(result.out()).isEmpty();
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"host-gates.rows", "hosts.map"})
-    void aTrailingSpace_is83(String file) throws Exception {
-        var text = file.equals("hosts.map")
-                   ? "cloudbb-10 cloudbb-10-temper temper \n"
-                   : GateFixture.ROWS.replace("kind: reaching\n", "kind: reaching \n");
-        var result = checkWith(file, bytes(text));
+    @Test
+    void aTrailingSpace_is83() throws Exception {
+        var result = checkWith("host-gates.rows", bytes(GateFixture.ROWS.replace("kind: reaching\n", "kind: reaching \n")));
 
         assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains(file + " has a trailing space");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"host-gates.rows", "hosts.map"})
-    void aMissingFinalNewline_is83(String file) throws Exception {
-        var text = file.equals("hosts.map")
-                   ? GateFixture.HOSTS_MAP
-                   : GateFixture.ROWS;
-        var result = checkWith(file, bytes(text.substring(0, text.length() - 1)));
-
-        assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains(file + " does not end with a newline");
+        assertThat(result.err()).contains("host-gates.rows has a trailing space");
     }
 
     @Test
-    void aDuplicateBlock_is83() throws Exception {
-        var result = checkWith("hosts.map", bytes("cloudbb-10 a-temper temper\nbigboy b-temper temper\ncloudbb-10 c-temper temper\n"));
+    void aMissingFinalNewline_is83() throws Exception {
+        var result = checkWith("host-gates.rows", bytes(GateFixture.ROWS.substring(0, GateFixture.ROWS.length() - 1)));
 
         assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains("hosts.map repeats block cloudbb-10");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"cloudbb-10 | cloudbb-10-temper temper", "cloudbb-10 cloudbb-10-temper",
-                            "cloudbb-10 cloudbb-10-temper temper extra", "cloudbb-10  cloudbb-10-temper temper",
-                            "cloudbb-10 cloudbb-10-temper te per", "cloudbb-10 cloudbb/10 temper", "cloudbb-10 cloudbb-10-temper t;mper",
-                            " cloudbb-10 cloudbb-10-temper temper", "", "# a comment", "c|oudbb cloudbb-10-temper temper",
-                            "-cloudbb cloudbb-10-temper temper", "cloudbb-10 -alias temper", "cloudbb-10 cloudbb-10-temper -temper"})
-    void aMalformedHostsMapLine_is83(String line) throws Exception {
-        var result = checkWith("hosts.map", bytes(line + "\n"));
-
-        assertThat(result.rc()).as("'" + line + "'").isEqualTo(83);
-        assertThat(result.err()).contains("hosts.map line 1 is not '<block> <v2 alias> <v2 uid>'");
-    }
-
-    @Test
-    void anEmptyHostsMap_is83() throws Exception {
-        var result = checkWith("hosts.map", new byte[0]);
-
-        assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains("hosts.map is empty");
+        assertThat(result.err()).contains("host-gates.rows does not end with a newline");
     }
 
     @Test
@@ -138,13 +95,6 @@ class GateStrictTest {
         var result = checkWith("host-gates.rows", bytes(GateFixture.ROWS + all + "\n"));
 
         assertThat(result.rc()).isZero();
-    }
-
-    @Test
-    void theStrictReaderDoesNotTouchStanding() throws Exception {
-        host.standing("# a note with a tab\t and é\n").installed();
-
-        assertThat(host.run("--check", "reboot").rc()).isZero();
     }
 
     /// C-GATE-PARSE's token form (delta-134 R2): the token set is {rows}; any other token, `hosts` included, is 83 before a byte

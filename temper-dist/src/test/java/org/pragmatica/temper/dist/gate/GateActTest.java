@@ -52,9 +52,10 @@ class GateActTest {
             kind: read
             act: gate /usr/bin/docker -H unix:///var/run/docker.sock stop {cid} | target: the host
 
-            id: h-pid
+            id: h-num
             kind: read
-            act: gate /usr/local/lib/temper-gate/probe {pid} {start} | target: the host
+            act: gate /usr/local/lib/temper-gate/probe {bytes} {bytes} | target: the host
+            """ + BOUND + """
 
             id: h-ts
             kind: read
@@ -71,7 +72,8 @@ class GateActTest {
             id: h-two
             kind: read
             act: gate /usr/local/lib/temper-gate/two one | target: the host
-            act: gate /usr/local/lib/temper-gate/two two {pid} {start} | target: the same
+            act: gate /usr/local/lib/temper-gate/two two {bytes} {bytes} | target: the same
+            """ + BOUND + """
 
             id: h-bytes
             kind: read
@@ -96,6 +98,10 @@ class GateActTest {
             act: gate /usr/bin/systemctl --user restart temperd.service | target: the unit's `FragmentPath` = `/etc/systemd/system/temperd.service`
             act: gate /usr/bin/systemctl --machine=m restart temperd.service | target: the same
 
+            id: residue-row
+            kind: reaching
+            act: gate /usr/bin/true | target: the host
+
             id: h-builtin
             kind: read
             act: gate @drop-ins apply | target: the host
@@ -115,8 +121,7 @@ class GateActTest {
 
     @BeforeEach
     void installedQuietHostWithActRows() throws Exception {
-        host = new GateFixture(dir).process(1, 0, 0, "/init.scope", "systemd", 5000)
-                                   .cgroup("/user.slice");
+        host = new GateFixture(dir).cgroup("/user.slice");
         host.write("etc/passwd", PASSWD);
         host.write("etc/temper/host-gates.rows", ACT_ROWS).installed();
         host.write("sys/fs/cgroup/user.slice/memory.max", "1000000\n");
@@ -217,7 +222,7 @@ class GateActTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
             h-cid  | /usr/bin/docker -H unix:///var/run/docker.sock stop %CID%
-            h-pid  | /usr/local/lib/temper-gate/probe 4242 1234567
+            h-num  | /usr/local/lib/temper-gate/probe 4242 1234567
             h-ts   | /usr/local/lib/temper-gate/events --since %TS% --until %TS%
             h-sha  | /usr/local/lib/temper-gate/deploy %SHA%
             h-unit | /usr/bin/systemctl stop a.service
@@ -269,7 +274,7 @@ class GateActTest {
             reboot    | /usr/bin/systemctl
             seed-host | /usr/local/lib/temper-v2/gate/seed-host
             h-two     | /usr/local/lib/temper-gate/two two 9
-            h-pid     | /usr/local/lib/temper-gate/probe 4242
+            h-num     | /usr/local/lib/temper-gate/probe 4242
             """)
     void aPrefixOfTheRowsArgv_is81_withNoExec(String row, String line) throws Exception {
         refused(asTemper(row.trim(), line.trim().split(" ")), 81);
@@ -282,19 +287,19 @@ class GateActTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
-            h-pid  | /usr/local/lib/temper-gate/probe 0 1
-            h-pid  | /usr/local/lib/temper-gate/probe 01 1
-            h-pid  | /usr/local/lib/temper-gate/probe 12345678901 1
-            h-pid  | /usr/local/lib/temper-gate/probe 4x 1
-            h-pid  | /usr/local/lib/temper-gate/probe +4 1
-            h-pid  | /usr/local/lib/temper-gate/probe 1_0 1
-            h-pid  | /usr/local/lib/temper-gate/probe \u0664 1
-            h-pid  | /usr/local/lib/temper-gate/probe 4 007
-            h-pid  | /usr/local/lib/temper-gate/probe 4 +5
-            h-pid  | /usr/local/lib/temper-gate/probe 4 1_0
-            h-pid  | /usr/local/lib/temper-gate/probe 4 \u0664
-            h-pid  | /usr/local/lib/temper-gate/probe 4 123456789012345678901
-            h-pid  | /usr/local/lib/temper-gate/probe 4 x
+            h-num  | /usr/local/lib/temper-gate/probe 0 1
+            h-num  | /usr/local/lib/temper-gate/probe 01 1
+            h-num  | /usr/local/lib/temper-gate/probe 12345678901 1
+            h-num  | /usr/local/lib/temper-gate/probe 4x 1
+            h-num  | /usr/local/lib/temper-gate/probe +4 1
+            h-num  | /usr/local/lib/temper-gate/probe 1_0 1
+            h-num  | /usr/local/lib/temper-gate/probe \u0664 1
+            h-num  | /usr/local/lib/temper-gate/probe 4 007
+            h-num  | /usr/local/lib/temper-gate/probe 4 +5
+            h-num  | /usr/local/lib/temper-gate/probe 4 1_0
+            h-num  | /usr/local/lib/temper-gate/probe 4 \u0664
+            h-num  | /usr/local/lib/temper-gate/probe 4 123456789012345678901
+            h-num  | /usr/local/lib/temper-gate/probe 4 x
             h-cid  | /usr/bin/docker -H unix:///var/run/docker.sock stop %UP%
             h-cid  | /usr/bin/docker -H unix:///var/run/docker.sock stop %SHORT%
             h-cid  | /usr/bin/docker stop %CID%
@@ -315,8 +320,8 @@ class GateActTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
             h-cid  | /usr/bin/docker -H unix:///var/run/docker.sock stop --all
-            h-pid  | /usr/local/lib/temper-gate/probe -1 5
-            h-pid  | /usr/local/lib/temper-gate/probe 5 -1
+            h-num  | /usr/local/lib/temper-gate/probe -1 5
+            h-num  | /usr/local/lib/temper-gate/probe 5 -1
             h-ts   | /usr/local/lib/temper-gate/events --since --until --until
             h-unit | /usr/bin/systemctl stop -a.service
             """)
@@ -399,12 +404,11 @@ class GateActTest {
     // ---- step 2: the sources -----------------------------------------------------------------------------------------
 
     @ParameterizedTest
-    @CsvSource({"host-gates.rows,5", "standing,0", "hosts.map,3", "terms,2"})
+    @CsvSource({"host-gates.rows,5", "terms,2"})
     void aFlippedByteOfAnInstalledInput_is83_beforeTheAct(String input, int offset) throws Exception {
         var file = dir.resolve("etc/temper/" + input);
         var bytes = Files.readAllBytes(file);
 
-        if (bytes.length == 0) bytes = "container ".getBytes();
         bytes[offset] = (byte) (bytes[offset] == 'x' ? 'y' : 'x');
         Files.write(file, bytes);
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
@@ -428,8 +432,8 @@ class GateActTest {
 
     @Test
     void anInputThatIsASymlink_is86_beforeTheAct() throws Exception {
-        var file = dir.resolve("etc/temper/standing");
-        var moved = dir.resolve("standing.real");
+        var file = dir.resolve("etc/temper/terms");
+        var moved = dir.resolve("terms.real");
 
         Files.move(file, moved);
         Files.createSymbolicLink(file, moved);
@@ -450,9 +454,8 @@ class GateActTest {
 
     @Test
     void aFailingCondition_is82_withNoExec_andTheResidueIsPrinted() throws Exception {
-        host.process(2000, 1003, 1, "/user.slice/user-1003.slice/session-1.scope", "sleep", 5000);
-        var check = host.run("--check", "reboot");
-        var result = asTemper("reboot", "/usr/bin/systemctl", "reboot");
+        var check = host.run("--check", "residue-row");
+        var result = asTemper("residue-row", "/usr/bin/true");
 
         assertThat(check.rc()).as("the check form refuses the same state").isEqualTo(82);
         refused(result, 82);
@@ -641,7 +644,7 @@ class GateActTest {
 
     @Test
     void theActFormNeverWrites() throws Exception {
-        var inputs = List.of("host-gates.rows", "standing", "hosts.map", "ledger");
+        var inputs = List.of("host-gates.rows", "terms", "ledger");
         var before = new ArrayList<byte[]>();
         var mtimes = new ArrayList<Object>();
 
@@ -703,9 +706,8 @@ class GateActTest {
         results.add(asTemper("reboot", "/usr/bin/systemctl", "reboot", "--extra"));
         results.add(asTemper("no-such-row", "x"));
         results.add(act(1000, null, "reboot", "/usr/bin/systemctl", "reboot"));
-        host.process(2000, 1003, 1, "/user.slice/user-1003.slice/session-1.scope", "sleep", 5000);
-        results.add(host.run("--check", "reboot"));
-        results.add(asTemper("reboot", "/usr/bin/systemctl", "reboot"));
+        results.add(host.run("--check", "residue-row"));
+        results.add(asTemper("residue-row", "/usr/bin/true"));
 
         assertThat(results.stream().map(GateFixture.Result::rc).toList()).containsExactly(0, 80, 0, 81, 80, 84, 82, 82);
         assertThat(results).allSatisfy(r -> assertThat(r.err()).doesNotContain("WRITE-TRAP"));
@@ -722,7 +724,7 @@ class GateActTest {
             for (int i = 0; i < 8; i++) {
                 var n = i;
 
-                jobs.add(() -> launch("record", 0, "1001", SYSTEMD_RUN, "h-pid", "/usr/local/lib/temper-gate/probe", "" + (100 + n), "5").rc());
+                jobs.add(() -> launch("record", 0, "1001", SYSTEMD_RUN, "h-num", "/usr/local/lib/temper-gate/probe", "" + (100 + n), "5").rc());
             }
 
             for (var f : pool.invokeAll(jobs)) assertThat(f.get()).isZero();
