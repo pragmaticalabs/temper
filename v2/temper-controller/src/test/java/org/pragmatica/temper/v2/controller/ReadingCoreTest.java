@@ -46,6 +46,7 @@ class ReadingCoreTest {
                                          Counts.none(),
                                          ManifestResult.unspecified(),
                                          Summary.empty(),
+                                         Option.none(),
                                          Option.none())
                            .unwrap();
     }

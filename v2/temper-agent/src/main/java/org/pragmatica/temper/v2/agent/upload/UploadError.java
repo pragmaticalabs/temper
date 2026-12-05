@@ -1,0 +1,95 @@
+package org.pragmatica.temper.v2.agent.upload;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Functions.Fn2;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.protocol.check.Components;
+
+
+/// Why a record upload or an acknowledgement does not complete. None names a key, a header or a response body: a ticket, a status,
+/// a reason from the JDK.
+public sealed interface UploadError extends Cause {
+    /// The controller answered with a status that is no storage (`409`, and every other refusal): the record stays in the buffer.
+    record Refused(String ticket, String status, String message) implements UploadError {
+        public Refused(String ticket, String status, String message) {
+            this.ticket = ticket;
+            this.status = status;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<Refused, String, String> FACTORY = Causes.forTwoValues("The controller refused the record of ticket %s with status %s; it stays in the buffer",
+                                                                                Refused::new);
+
+        public static Refused refused(String ticket, int status) {
+            return FACTORY.apply(ticket, Integer.toString(status));
+        }
+    }
+
+    /// No answer, or one that heals (`408`, `429`, `5xx`): worth another attempt, and the buffer is kept either way.
+    record Unreachable(String ticket, String reason, String message) implements UploadError {
+        public Unreachable(String ticket, String reason, String message) {
+            this.ticket = ticket;
+            this.reason = reason;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<Unreachable, String, String> FACTORY = Causes.forTwoValues("The record of ticket %s did not reach the controller: %s",
+                                                                                    Unreachable::new);
+
+        public static Unreachable unreachable(String ticket, String reason) {
+            return FACTORY.apply(ticket, reason);
+        }
+    }
+
+    /// A ticket with no `record.json`: there is nothing sealed to upload.
+    record NoRecord(String ticket, String message) implements UploadError {
+        public NoRecord(String ticket, String message) {
+            this.ticket = ticket;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NoRecord, String> FACTORY = Causes.forOneValue("Ticket %s has no record.json to upload",
+                                                                        NoRecord::new);
+
+        public static NoRecord noRecord(String ticket) {
+            return FACTORY.apply(ticket);
+        }
+    }
+
+    /// A sealed ticket with no `archive.tar`: the record names an archive the agent no longer holds, so there is nothing to upload.
+    record NoArchive(String ticket, String message) implements UploadError {
+        public NoArchive(String ticket, String message) {
+            this.ticket = ticket;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NoArchive, String> FACTORY = Causes.forOneValue("Ticket %s has no archive.tar to upload",
+                                                                         NoArchive::new);
+
+        public static NoArchive noArchive(String ticket) {
+            return FACTORY.apply(ticket);
+        }
+    }
+
+    /// An upload over the design's bounds (16 MiB, the record and the archive together): the controller would refuse it, so it is not sent.
+    record TooLarge(String ticket, String detail, String message) implements UploadError {
+        public TooLarge(String ticket, String detail, String message) {
+            this.ticket = ticket;
+            this.detail = detail;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<TooLarge, String, String> FACTORY = Causes.forTwoValues("The upload of ticket %s is over its bound: %s",
+                                                                                 TooLarge::new);
+
+        public static TooLarge tooLarge(String ticket, String part, long bytes) {
+            return FACTORY.apply(ticket, part + " is " + bytes + " bytes");
+        }
+    }
+}
