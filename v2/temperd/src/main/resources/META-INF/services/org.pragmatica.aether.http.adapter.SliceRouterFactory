@@ -3,3 +3,4 @@ org.pragmatica.temper.v2.temperd.agents.AgentsRoutes
 org.pragmatica.temper.v2.temperd.admin.AdminRoutes
 org.pragmatica.temper.v2.temperd.fleet.FleetReadsRoutes
 org.pragmatica.temper.v2.temperd.tunnel.TunnelRoutes
+org.pragmatica.temper.v2.temperd.gate.GateRoutes
