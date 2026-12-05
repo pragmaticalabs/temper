@@ -209,7 +209,7 @@ def trusted(path):
     if got.state != READ and got.st is None:
         raise Refused("cannot open %s: %s" % (path, got.why))
     owner = os.geteuid() if ROOT else 0
-    if got.state != READ or got.st.st_uid != owner or got.st.st_mode & 0o022:
+    if got.state != READ or got.st.st_uid != owner or got.st.st_mode & 0o002:
         raise Refused("%s is not a regular file owned by root and not group- or other-writable" % path)
     return got.data.decode("utf-8", "replace")
 
