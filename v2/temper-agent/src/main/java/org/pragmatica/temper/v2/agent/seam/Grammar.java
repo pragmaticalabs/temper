@@ -299,7 +299,9 @@ public record Grammar(String what,
                                                               List.of("oom_kill", "oom"));
 
     /// `/proc/<pid>/status` (and `/proc/self/status`): `Key:\tvalue...`. `Uid:` is required with its four ids (real, effective, saved,
-    /// filesystem; the agent reads the first) and `Groups:` with 0..n group ids (an empty `Groups:` is no group). Every other key
+    /// filesystem; the agent reads the first), `Gid:` likewise with its four ids (all four are read: `Groups:` lists only the
+    /// supplementary groups, so the primary gid is the one place a docker-gid process shows) and `Groups:` with 0..n group ids (an
+    /// empty `Groups:` is no group). Every other key
     /// (`Name:`, `State:`, `Cpus_allowed_list:` which holds `0-3,5`, which is not a number) is any `Key:` line, and its value is
     /// never read: `Cpus_allowed_list` stays unlisted until something reads it (C-S2-PARSE-3).
     public static final Grammar PROC_STATUS = grammar("status",
@@ -307,10 +309,12 @@ public record Grammar(String what,
                                                       List.of(),
                                                       Map.of("Uid",
                                                              Shape.shape(true, 5, 1, Unit.NONE),
+                                                             "Gid",
+                                                             Shape.shape(true, 5, 1, Unit.NONE, true),
                                                              "Groups",
                                                              Shape.VARIADIC),
                                                       List.of(Shape.VARIADIC),
-                                                      List.of("Uid", "Groups"));
+                                                      List.of("Uid", "Gid", "Groups"));
 
     public static final Grammar MIN_FREE_KBYTES = grammar("min_free_kbytes");
     public static final Grammar WATERMARK_SCALE_FACTOR = grammar("watermark_scale_factor");

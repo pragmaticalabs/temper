@@ -78,7 +78,18 @@ sealed interface GroupReads {
     }
 
     private static List<String> live(String whose, ProcStatus status, long primary) {
-        return beyondPrimary(whose, primary, status.beyond(primary));
+        return Differences.concat(beyondPrimary(whose, primary, status.beyond(primary)),
+                                  gidsBeyondPrimary(whose, primary, status.gidsBeyond(primary)));
+    }
+
+    /// `Groups:` lists only the supplementary groups, so a process whose primary gid is another group (docker's) reads clean
+    /// there: `Gid:` carries it, and all four of its fields must be `temper`'s gid.
+    private static List<String> gidsBeyondPrimary(String whose, long primary, List<Long> beyond) {
+        return Differences.unless(beyond.isEmpty(),
+                                  "gid fields of the " + whose
+                                 + " hold " + beyond
+                                 + ", not the primary gid " + primary
+                                 + " of " + USER);
     }
 
     private static List<String> beyondPrimary(String whose, long primary, List<Long> beyond) {
