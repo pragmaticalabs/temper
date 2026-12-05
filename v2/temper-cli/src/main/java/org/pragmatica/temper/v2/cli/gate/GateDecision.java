@@ -15,9 +15,17 @@ import org.pragmatica.temper.v2.protocol.accept.AcceptVerdict;
 /// pull request at exactly this sha, the pull request is open on the base with this sha as its head, and every required check is green.
 /// Every failing condition is its own reason. A draft is not one (G5: the enqueue readies it after a GO), and nothing required is a NO (G6).
 public sealed interface GateDecision {
-    record Go() implements GateDecision {}
+    record Go() implements GateDecision {
+        static Go go() {
+            return new Go();
+        }
+    }
 
-    record No(List<String> reasons) implements GateDecision {}
+    record No(List<String> reasons) implements GateDecision {
+        static No no(List<String> reasons) {
+            return new No(reasons);
+        }
+    }
 
     static GateDecision decide(long pr,
                                String sha,
@@ -34,8 +42,8 @@ public sealed interface GateDecision {
                             .toList();
 
         return reasons.isEmpty()
-               ? new Go()
-               : new No(reasons);
+               ? Go.go()
+               : No.no(reasons);
     }
 
     /// The row counts only when it is this pull request's at this sha: the controller's lookup is keyed the same way, and this does not trust it.

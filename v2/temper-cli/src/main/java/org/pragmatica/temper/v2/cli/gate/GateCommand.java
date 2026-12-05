@@ -16,7 +16,11 @@ public sealed interface GateCommand {
     int UNREACHABLE = 21;
 
     /// What one gate read saw: the pull request as read, and what the gate makes of it.
-    record Read(PullView pull, GateDecision decision) {}
+    record Read(PullView pull, GateDecision decision) {
+        static Read read(PullView pull, GateDecision decision) {
+            return Read.read(pull, decision);
+        }
+    }
 
     static Cli.Answer run(long pr, String sha, String base, GitHub github, Accepts accepts) {
         return read(pr, sha, base, github, accepts).fold(GateCommand::failed, read -> verdict(pr, sha, read.decision()));
@@ -26,8 +30,8 @@ public sealed interface GateCommand {
         return Result.all(github.pull(pr),
                           checks(sha, base, github),
                           accepts.find(pr, sha))
-                     .map((pull, checks, accept) -> new Read(pull,
-                                                             GateDecision.decide(pr, sha, accept, pull, base, checks)));
+                     .map((pull, checks, accept) -> Read.read(pull,
+                                                              GateDecision.decide(pr, sha, accept, pull, base, checks)));
     }
 
     private static Result<RequiredChecks> checks(String sha, String base, GitHub github) {
