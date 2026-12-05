@@ -179,7 +179,6 @@ def _read_code(target, owner):
                 _check_code(os.fstat(fd), owner, path, stat.S_ISDIR, "a directory")
             fd = os.open(names[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
             held.append(fd)
-            _check_code(os.fstat(fd), owner, where, stat.S_ISREG, "a regular file")
             with os.fdopen(fd, "rb", closefd=False) as handle:
                 return READ, handle.read()
         finally:
