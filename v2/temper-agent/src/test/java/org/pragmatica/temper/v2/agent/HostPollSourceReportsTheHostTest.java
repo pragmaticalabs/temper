@@ -7,7 +7,10 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.adapter.DriftSource;
 import org.pragmatica.temper.v2.agent.adapter.Refusals;
+import org.pragmatica.temper.v2.agent.drift.DriftReading;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Accepted;
@@ -15,6 +18,7 @@ import org.pragmatica.temper.v2.protocol.poll.PollBody.Refused;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.temper.v2.agent.BookFixture.GIB;
 import static org.pragmatica.temper.v2.agent.WiredFixture.PLENTY;
 
@@ -83,5 +87,33 @@ class HostPollSourceReportsTheHostTest {
         var host = withSlices(WiredFixture.quiet(root)).unreadable(org.pragmatica.temper.v2.agent.seam.HostPath.MEMINFO.path());
 
         assertThat(WiredFixture.source(host, FakeTickets.empty(), PLENTY, Refusals.refusals(), new ArrayList<>()).snapshot(1).isFailure()).isTrue();
+    }
+
+    @Test
+    void aDriftedHost_reportsHZeroAndListsPartitionDrift(@TempDir Path root) {
+        var drifted = (DriftSource) () -> success(DriftReading.driftReading(List.of("system.slice memory.max"), List.of()));
+        var tickets = FakeTickets.empty().accepted("a", 5, 2 * GIB);
+
+        var body = WiredFixture.source(withSlices(WiredFixture.quiet(root)), tickets, PLENTY, Refusals.refusals(), drifted, new ArrayList<>()).snapshot(9).unwrap();
+
+        assertThat(body.h()).isZero();
+        assertThat(body.localAlarms()).containsExactly("partition-drift");
+    }
+
+    @Test
+    void aForeignChildOfTheQueue_isListedAndLeavesHAlone(@TempDir Path root) {
+        var foreign = (DriftSource) () -> success(DriftReading.driftReading(List.of(), List.of("stray.service")));
+
+        var body = WiredFixture.source(withSlices(WiredFixture.quiet(root)), FakeTickets.empty(), PLENTY, Refusals.refusals(), foreign, new ArrayList<>()).snapshot(9).unwrap();
+
+        assertThat(body.h()).isEqualTo(8 * GIB);
+        assertThat(body.localAlarms()).containsExactly("foreign-in-queue");
+    }
+
+    @Test
+    void aDriftReadThatCannotBeMade_sendsNoPoll(@TempDir Path root) {
+        var broken = (DriftSource) () -> Causes.cause("the manager pid could not be read").result();
+
+        assertThat(WiredFixture.source(withSlices(WiredFixture.quiet(root)), FakeTickets.empty(), PLENTY, Refusals.refusals(), broken, new ArrayList<>()).snapshot(1).isFailure()).isTrue();
     }
 }

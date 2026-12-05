@@ -2,9 +2,11 @@ package org.pragmatica.temper.v2.agent.adapter;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.drift.DriftTerms;
 import org.pragmatica.temper.v2.agent.guard.GuardTerms;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.terms.Bytes;
+import org.pragmatica.temper.v2.terms.Count;
 import org.pragmatica.temper.v2.terms.Sha256;
 import org.pragmatica.temper.v2.terms.TermsClient;
 
@@ -17,7 +19,7 @@ import org.pragmatica.temper.v2.terms.TermsClient;
 /// outlives the client's bound or an absent file is a failure, never a default. The program's path and the bound of a run are the
 /// client's. `overlap` is `none` until C17 reads it (the upper bound, `GuardTerms`). The call gate (`TermsAccessArchTest`) pins
 /// this class as one that may call the client; it names neither the program nor the terms file.
-public record TermsProgram(TermsClient client, String workspace) implements TermsSource {
+public record TermsProgram(TermsClient client, String workspace) implements TermsSource, DriftTermsSource {
     public TermsProgram(TermsClient client, String workspace) {
         this.client = client;
         this.workspace = workspace;
@@ -42,6 +44,23 @@ public record TermsProgram(TermsClient client, String workspace) implements Term
                           client.diskFloor(),
                           client.termsSha256())
                      .flatMap(this::terms);
+    }
+
+    /// The drift guard's terms (S-START): `Q` (`derive q`), `L` and `S` are the `memory.max` of `temper.slice`, `user.slice` and
+    /// `system.slice`, and the two sysctl terms, each from the one program. MARKED GUESS: `L` and `S` name `user.slice` and `system.slice`
+    /// as `TermsClient` documents them; the S-START rehearsal on a real host settles whether `Drift.read` agrees with them.
+    @Override
+    public Result<DriftTerms> drift() {
+        return Result.all(client.deriveQ(),
+                          client.l(),
+                          client.s(),
+                          client.minFreeKbytes(),
+                          client.watermarkScaleFactor())
+                     .flatMap(this::driftTerms);
+    }
+
+    private Result<DriftTerms> driftTerms(Bytes q, Bytes l, Bytes s, Count minFree, Count scale) {
+        return DriftTerms.driftTerms(q.value(), l.value(), s.value(), minFree.value(), scale.value());
     }
 
     private Result<AgentTerms> terms(Bytes a, Bytes arcCap, Bytes reserve, Bytes diskFloor, Sha256 sha256) {

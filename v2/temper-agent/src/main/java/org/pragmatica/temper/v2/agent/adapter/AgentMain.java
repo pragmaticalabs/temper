@@ -32,9 +32,9 @@ import static org.pragmatica.lang.Unit.unit;
 
 /// The agent's entry point (design 5.1): read the environment, refuse to start without a key or on a controller that is not
 /// local, wire the loop and run it. `assemble` is the whole of it but the run, so the refusals are tested without a process.
-/// The poll source and the job book's decisions are the host's (`HostPollSource`, `HostBook`: the guards, `H`, the `b` bound); what
-/// is still pending is the answer's extras (window, `H_ctl_override`, acks, self-update: `HostExtras` fails on one it is given),
-/// and the drift guard (PR #202). The job book's starting writes (`accept.json`, `grant.json`, the unit start, the discard of older
+/// The poll source and the job book's decisions are the host's (`HostPollSource`, `HostBook`: the guards, `H`, the `b` bound, the drift
+/// guard read at every poll: `HostDrift`); what is still pending is the answer's extras (window, `H_ctl_override`, acks, self-update:
+/// `HostExtras` fails on one it is given). The job book's starting writes (`accept.json`, `grant.json`, the unit start, the discard of older
 /// epochs: `JobBookWriter`) and the unit stop (`IdentityStop`) are wired (S-START); `revoked[]`, `cancels[]` and `410` are wired:
 /// `Revocation` and `Retirement`.
 public sealed interface AgentMain {
@@ -109,6 +109,10 @@ public sealed interface AgentMain {
                                                                disk,
                                                                terms,
                                                                refusals,
+                                                               HostDrift.hostDrift(files,
+                                                                                   TreeAdapters.rootedTree(host),
+                                                                                   runner,
+                                                                                   terms),
                                                                alarm -> System.err.println(alarmLine(alarm))),
                                  HttpPollTransport.httpPollTransport(HttpClient.newHttpClient(),
                                                                      config.controller(),
