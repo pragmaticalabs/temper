@@ -119,6 +119,17 @@ class GateLibTest {
         assertThat(result.err()).startsWith("temper-gate: refuse 83 " + target + " is group- or other-writable");
     }
 
+    /// The walk's top is part of the contract: a lib that is not under it is refused (the control reads the same file with the fixture root as the top).
+    @Test
+    void aLibOutsideTheTopOfTheWalk_is83() throws Exception {
+        var harness = GateFixture.HARNESS.resolveSibling("gate_lib_top.py").toString();
+        var control = GateFixture.launch(List.of("python3", "-I", harness, host.gate().toString(), dir.toString(), dir.toString()));
+        var outside = GateFixture.launch(List.of("python3", "-I", harness, host.gate().toString(), dir.toString(), dir.resolve("etc").toString()));
+
+        assertThat(control.out().strip()).as(control.err()).isEqualTo("state=read");
+        assertThat(outside.out().strip()).as(outside.err()).isEqualTo("refuse 83 " + source() + " is not under " + dir.resolve("etc"));
+    }
+
     @Test
     void aLibNotOwnedByRoot_is83_namingThePath() throws Exception {
         host.libOwnedByRoot = false;
