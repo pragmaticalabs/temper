@@ -55,6 +55,7 @@ HOLES = {"cid": ("pattern", "[0-9a-f]{64}"),
          "sha256": ("pattern", "[0-9a-f]{64}"),
          "ts": ("pattern", "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"),
          "bytes": ("decimal", (1, 13)),
+         "pid": ("decimal", (1, 10)),
          "unit": ("choice", None)}
 
 BOUND = re.compile(r"^bytes <= memory\.max\((%s)\) \+ (%s)(?:,| |$)" % (ID.pattern, DECIMAL.pattern))
