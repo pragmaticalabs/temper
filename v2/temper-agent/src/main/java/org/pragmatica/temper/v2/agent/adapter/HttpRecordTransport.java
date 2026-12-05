@@ -7,6 +7,7 @@ import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
 
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Cause;
@@ -25,10 +26,10 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 /// `PUT /agent/v1/records/<id>` (design 1005) over `java.net.http`: the key in `X-API-Key` (as the poll's), the status is the answer
 /// (every status is a success of the call; only a failure to talk is `Unreachable`, the key and the response body never in its text).
-/// The body is `{"record": <the file's bytes>, "archive": {"log_tail": "...", "reports": "..."}}` (MARKED GUESS: the controller's
-/// own, `Agents.UploadBody`, RP-B): the record is embedded as the exact bytes that were handed over, never parsed and written again,
-/// so what the controller parses is the file whose sha256 is the sealed hash. The record, the log tail and the reports together are
-/// at most 16 MiB (design 1005); a body over it is never sent.
+/// The body is `{"record_b64": base64(the file's bytes), "archive": {"log_tail": "...", "reports": "..."}}` (lead decision, RP wire:
+/// the record travels as opaque bytes, so the controller hashes, stores and returns exactly the file whose sha256 is the sealed
+/// hash; an embedded JSON record would be parsed and written again on the way). The record is never parsed here. The record, the log
+/// tail and the reports together are at most 16 MiB (design 1005), counted before the encoding; a body over it is never sent.
 public sealed interface HttpRecordTransport {
     String ROUTE = "/agent/v1/records/";
     String KEY_HEADER = "X-API-Key";
@@ -45,7 +46,7 @@ public sealed interface HttpRecordTransport {
                                             .flatMap(request -> send(client, request, id));
     }
 
-    /// The body's bytes: the fixed frame, the record's own bytes, the archive's two strings JSON-escaped.
+    /// The body's bytes: the record's own bytes in base64, the archive's two strings JSON-escaped.
     static Result<byte[]> body(JsonMapper mapper, TicketId id, byte[] record, RecordArchive archive) {
         var size = record.length + archive.size();
 
@@ -64,23 +65,14 @@ public sealed interface HttpRecordTransport {
     }
 
     private static byte[] framed(byte[] record, String tail, String reports) {
-        return concat(bytes("{\"record\":"),
-                      record,
-                      bytes(",\"archive\":{\"log_tail\":" + tail + ",\"reports\":" + reports + "}}"));
+        return bytes("{\"record_b64\":\"" + Base64.getEncoder().encodeToString(record)
+                    + "\",\"archive\":{\"log_tail\":" + tail
+                    + ",\"reports\":" + reports
+                    + "}}");
     }
 
     private static byte[] bytes(String text) {
         return text.getBytes(StandardCharsets.UTF_8);
-    }
-
-    private static byte[] concat(byte[] head, byte[] middle, byte[] tail) {
-        var joined = new byte[head.length + middle.length + tail.length];
-
-        System.arraycopy(head, 0, joined, 0, head.length);
-        System.arraycopy(middle, 0, joined, head.length, middle.length);
-        System.arraycopy(tail, 0, joined, head.length + middle.length, tail.length);
-
-        return joined;
     }
 
     private static Result<HttpRequest> request(URI route, AgentKey key, byte[] body, TicketId id) {

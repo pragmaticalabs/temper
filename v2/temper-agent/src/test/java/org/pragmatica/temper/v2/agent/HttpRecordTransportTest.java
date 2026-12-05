@@ -7,6 +7,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -30,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// The record PUT against a fake controller (a local HTTP stub): the request is `PUT /agent/v1/records/<id>` with the key, the body
-/// frames the record's EXACT bytes (never parsed and written again) beside the archive, every status is an answer, a failure to talk
+/// carries the record's EXACT bytes (base64, never parsed and written again) beside the archive, every status is an answer, a failure to talk
 /// is `Unreachable` and never carries the key, and a body over the 16 MiB bound is never sent.
 class HttpRecordTransportTest {
     private static final byte[] UNTIDY = "  {\"id\" :\"t1\" ,\n  \"epoch\":7 }\n".getBytes(StandardCharsets.UTF_8);
@@ -81,28 +82,43 @@ class HttpRecordTransportTest {
     }
 
     @Test
-    void theBodyFramesTheRecordsExactBytes() {
+    void theRecordTravelsAsBase64OfTheFilesExactBytes() {
         transport().put(ID, UNTIDY, archive()).unwrap();
-        var body = bodies.getFirst();
-        var head = "{\"record\":".getBytes(StandardCharsets.UTF_8);
 
-        assertThat(Arrays.copyOfRange(body, 0, head.length)).isEqualTo(head);
-        assertThat(Arrays.copyOfRange(body, head.length, head.length + UNTIDY.length)).isEqualTo(UNTIDY);
+        assertThat(Base64.getDecoder().decode(recordB64())).isEqualTo(UNTIDY);
+    }
+
+    @Test
+    void aRecordWithReorderedKeysAndExtraSpacesIsNotNormalised() {
+        var reordered = "{ \"epoch\" : 7,\n\"id\":   \"t1\" , \"host\":\"h\"}  \n".getBytes(StandardCharsets.UTF_8);
+
+        transport().put(ID, reordered, archive()).unwrap();
+
+        assertThat(Base64.getDecoder().decode(recordB64())).isEqualTo(reordered);
+    }
+
+    @Test
+    void aRecordThatIsNotJsonAtAllStillTravelsUnchanged() {
+        var opaque = new byte[]{0, 1, (byte) 0xff, '{', (byte) 0xc3};
+
+        transport().put(ID, opaque, archive()).unwrap();
+
+        assertThat(Base64.getDecoder().decode(recordB64())).isEqualTo(opaque);
     }
 
     @Test
     void theBodyIsOneJsonDocumentWithTheArchiveBesideTheRecord() {
         transport().put(ID, UNTIDY, archive()).unwrap();
-        var parsed = ProtocolJson.mapper()
-                                 .readString(new String(bodies.getFirst(),
-                                                        StandardCharsets.UTF_8),
-                                             Map.class)
-                                 .unwrap();
 
-        assertThat(parsed).containsKeys("record", "archive");
-        assertThat(String.valueOf(parsed.get("record"))).contains("epoch=7");
-        assertThat(String.valueOf(parsed.get("archive"))).contains("log_tail=tail \"quoted\"\nline")
-                  .contains("reports=<testsuite/>");
+        var parsed = ProtocolJson.mapper().readString(new String(bodies.getFirst(), StandardCharsets.UTF_8), Map.class).unwrap();
+        assertThat(parsed.keySet()).containsExactlyInAnyOrder("record_b64", "archive");
+        assertThat(String.valueOf(parsed.get("archive"))).contains("log_tail=tail \"quoted\"\nline").contains("reports=<testsuite/>");
+    }
+
+    private String recordB64() {
+        var parsed = ProtocolJson.mapper().readString(new String(bodies.getFirst(), StandardCharsets.UTF_8), Map.class).unwrap();
+
+        return String.valueOf(parsed.get("record_b64"));
     }
 
     @Test
