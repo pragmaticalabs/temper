@@ -84,6 +84,7 @@ public sealed interface HostText {
             case Form.Text form -> oneText(grammar, form, text);
             case Form.Records form -> oneRecord(grammar, form, text);
             case Form.Words _ -> oneWords(grammar, text);
+            case Form.Mounts _ -> HostError.Malformed.malformed(grammar.what(), "mounts are not read yet").result();
         };
     }
 

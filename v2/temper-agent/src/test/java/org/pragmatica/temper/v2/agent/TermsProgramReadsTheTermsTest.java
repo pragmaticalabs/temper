@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.nio.file.attribute.PosixFilePermissions;
 
 import org.junit.jupiter.api.AfterEach;
@@ -64,7 +65,7 @@ class TermsProgramReadsTheTermsTest {
         Files.writeString(program, "#!/bin/sh\n" + prefix + "exec python3 -I '" + script + "' \"$@\" --terms-file '" + terms + "'\n");
         Files.setPosixFilePermissions(program, PosixFilePermissions.fromString("rwxr-xr-x"));
         System.setProperty("user.home", root.toString());
-        return TermsProgram.termsProgram(TermsClient.installed(), "/work");
+        return TermsProgram.termsProgram(TermsClient.installed(), "/work", List.of("/state", "/docker"));
     }
 
     @Test
@@ -81,6 +82,7 @@ class TermsProgramReadsTheTermsTest {
         assertThat(terms.guard().diskFloor()).isEqualTo(53687091200L);
         assertThat(terms.guard().overlap()).isEqualTo(Option.none());
         assertThat(terms.guard().workspace()).isEqualTo("/work");
+        assertThat(terms.guard().extraRoots()).containsExactly("/state", "/docker");
         assertThat(terms.sha256()).isEqualTo(DIGEST);
     }
 
@@ -122,6 +124,6 @@ class TermsProgramReadsTheTermsTest {
     void anAbsentProgram_isAFailure(@TempDir Path root) {
         System.setProperty("user.home", root.toString());
 
-        assertThat(TermsProgram.termsProgram(TermsClient.installed(), "/work").read().isFailure()).isTrue();
+        assertThat(TermsProgram.termsProgram(TermsClient.installed(), "/work", List.of("/state", "/docker")).read().isFailure()).isTrue();
     }
 }

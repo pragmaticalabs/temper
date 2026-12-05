@@ -35,6 +35,7 @@ public enum HostPath {
     CGROUP_OOM_GROUP("/sys/fs/cgroup/%s/memory.oom.group", false, Grammar.OOM_GROUP),
     CGROUP_ROOT("/sys/fs/cgroup", false, Grammar.NO_TEXT, true),
     CGROUP_DIR("/sys/fs/cgroup/%s", false, Grammar.NO_TEXT, true),
+    PROC_SELF_MOUNTINFO("/proc/self/mountinfo", false, Grammar.MOUNTINFO),
     ATQ("/usr/bin/atq", false, Grammar.NO_TEXT, false, true);
     /// A cgroup name: components of names, each not empty, not `.` or `..` and without NUL, after an optional leading `/`.
     private static final String CGROUP_NAME = "/?(?!\\.\\.?(?:/|\\z))[^/\\x00]+(?:/(?!\\.\\.?(?:/|\\z))[^/\\x00]+)*";

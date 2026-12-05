@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.adapter;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -16,9 +17,11 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.book.Retirement;
 import org.pragmatica.temper.v2.agent.book.Revocation;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
+import org.pragmatica.temper.v2.agent.drift.Rootless;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
+import org.pragmatica.temper.v2.agent.memory.CgroupMount;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
@@ -39,6 +42,8 @@ import static org.pragmatica.lang.Unit.unit;
 public sealed interface AgentMain {
     /// The deadline of one `systemctl`, `systemd-run` or window read: a hung command fails the poll, never holds it.
     Duration COMMAND_LIMIT = Duration.ofSeconds(30);
+    /// The host's root: the production agent reads the machine it runs on.
+    Path HOST = Path.of("/");
 
     @Contract
     static void main(String[] args) {
@@ -47,45 +52,52 @@ public sealed interface AgentMain {
 
     @TerminalOperation
     private static Unit runAgent(Map<String, String> env) {
-        return assemble(env).fold(AgentMain::refuse, AgentMain::serve);
+        return assemble(env, HOST).fold(AgentMain::refuse, AgentMain::serve);
     }
 
     /// The production wiring: units start, stop and are read through the host's `systemctl` and `systemd-run` under the user manager
     /// of the job uid (`TEMPER_AGENT_UID`), and the stop checks a unit's recorded identity before it stops anything (`IdentityStop`).
-    static Result<PollLoop> assemble(Map<String, String> env) {
-        return assemble(env, HostAdapters.boundedRunner(COMMAND_LIMIT), Option.none());
+    static Result<PollLoop> assemble(Map<String, String> env, Path host) {
+        return CgroupMount.checked(HostAdapters.rootedFiles(host)).flatMap(_ -> assemble(env,
+                                                                                         host,
+                                                                                         HostAdapters.boundedRunner(COMMAND_LIMIT),
+                                                                                         Option.none()));
     }
 
     /// The unit stop is the one seam a test swaps (a recording stop); every other seam is the production one.
     static Result<PollLoop> assemble(Map<String, String> env, UnitStop stop) {
-        return assemble(env, HostAdapters.boundedRunner(COMMAND_LIMIT), Option.some(stop));
+        return assemble(env, HOST, HostAdapters.boundedRunner(COMMAND_LIMIT), Option.some(stop));
     }
 
     /// The command seam is the one a test swaps (a runner that answers `systemd-run`, `systemctl` and the window's reads); the
     /// stop is the production one over it.
     static Result<PollLoop> assembleOver(Map<String, String> env, CommandRunner runner) {
-        return assemble(env, runner, Option.none());
+        return assemble(env, HOST, runner, Option.none());
     }
 
-    private static Result<PollLoop> assemble(Map<String, String> env, CommandRunner runner, Option<UnitStop> stop) {
+    private static Result<PollLoop> assemble(Map<String, String> env,
+                                             Path host,
+                                             CommandRunner runner,
+                                             Option<UnitStop> stop) {
         return Result.all(AgentEnvironment.read(env),
                           AgentEnvironment.stateDir(env),
                           AgentEnvironment.unitArgv(env))
-                     .map((config, dir, argv) -> loop(config, dir, argv, runner, stop));
+                     .map((config, dir, argv) -> loop(config, dir, argv, host, runner, stop));
     }
 
     private static PollLoop loop(AgentConfig config,
                                  Path dir,
                                  UnitArgv argv,
+                                 Path host,
                                  CommandRunner runner,
                                  Option<UnitStop> swapped) {
         var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
-        var host = Path.of("/");
         var files = HostAdapters.rootedFiles(host);
         var ticketsDir = dir.resolve("tickets");
         var ticketFiles = DiskTickets.diskTickets(HostDirectories.rootedDirectories(host), files, ticketsDir.toString());
         var tickets = BookStores.jsonStore(ticketFiles);
-        var terms = TermsProgram.installed(dir.toString());
+        var terms = TermsProgram.installed(dir.toString(),
+                                           List.of(dir.toString(), Rootless.ROOT_DIR));
         var disk = HostAdapters.fileStoreDisk();
         var refusals = Refusals.refusals();
         var identities = UnitIdentityFile.unitIdentityFile(ticketsDir);

@@ -129,25 +129,25 @@ class AgentRefusalsTest {
     void assemble_refusesWithoutAKey_andBuildsWithOne(@TempDir Path home) {
         var good = env("HOME", home.toString());
 
-        assertThat(AgentMain.assemble(env("TEMPER_AGENT_KEY", null, "HOME", home.toString())).isFailure()).isTrue();
-        assertThat(AgentMain.assemble(good).isSuccess()).isTrue();
+        assertThat(AgentMain.assemble(env("TEMPER_AGENT_KEY", null, "HOME", home.toString()), MountFixture.clean(home)).isFailure()).isTrue();
+        assertThat(AgentMain.assemble(good, MountFixture.clean(home)).isSuccess()).isTrue();
     }
 
     @Test
-    void assemble_refusesWithoutAHomeToKeepTheEpochIn() {
-        assertThat(AgentMain.assemble(env("HOME", null)).isFailure()).isTrue();
+    void assemble_refusesWithoutAHomeToKeepTheEpochIn(@TempDir Path home) {
+        assertThat(AgentMain.assemble(env("HOME", null), MountFixture.clean(home)).isFailure()).isTrue();
     }
 
     @Test
     void assemble_refusesWithoutTheJobUidOrTheJobScript_namingTheVariable(@TempDir Path home) {
         assertThat(unitRefusal(env("HOME", home.toString(), "TEMPER_AGENT_UID", null))).contains("TEMPER_AGENT_UID");
         assertThat(unitRefusal(env("HOME", home.toString(), "TEMPER_AGENT_JOB_SCRIPT", null))).contains("TEMPER_AGENT_JOB_SCRIPT");
-        assertThat(AgentMain.assemble(env("HOME", home.toString(), "TEMPER_AGENT_UID", null)).isFailure()).isTrue();
+        assertThat(AgentMain.assemble(env("HOME", home.toString(), "TEMPER_AGENT_UID", null), MountFixture.clean(home)).isFailure()).isTrue();
     }
 
     @Test
     void assemble_refusesAUidThatIsNotDigitsAndAScriptThatIsNotAbsolute(@TempDir Path home) {
-        assertThat(AgentMain.assemble(env("HOME", home.toString(), "TEMPER_AGENT_UID", "temper")).isFailure()).isTrue();
-        assertThat(AgentMain.assemble(env("HOME", home.toString(), "TEMPER_AGENT_JOB_SCRIPT", "job.sh")).isFailure()).isTrue();
+        assertThat(AgentMain.assemble(env("HOME", home.toString(), "TEMPER_AGENT_UID", "temper"), MountFixture.clean(home)).isFailure()).isTrue();
+        assertThat(AgentMain.assemble(env("HOME", home.toString(), "TEMPER_AGENT_JOB_SCRIPT", "job.sh"), MountFixture.clean(home)).isFailure()).isTrue();
     }
 }

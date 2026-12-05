@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent;
 
 import java.nio.file.Path;
+import java.util.List;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -15,7 +16,10 @@ final class GuardFixture {
     static final long ARC_CAP = 8_192_000;
     static final long DISK_FLOOR = 10_000;
     static final String WORKSPACE = "/work";
-    static final DiskProbe PLENTY = _ -> Result.success(50_000L);
+    static final String STATE = "/state";
+    static final String DOCKER = "/docker";
+    static final List<String> EXTRA_ROOTS = List.of(STATE, DOCKER);
+    static final DiskProbe PLENTY = FakeDisk.uniform(50_000L);
 
     private GuardFixture() {}
 
@@ -43,7 +47,7 @@ final class GuardFixture {
     }
 
     static GuardTerms terms(long reserve, Option<Long> overlap) {
-        return GuardTerms.guardTerms(ARC_CAP, reserve, overlap, DISK_FLOOR, WORKSPACE).unwrap();
+        return GuardTerms.guardTerms(ARC_CAP, reserve, overlap, DISK_FLOOR, WORKSPACE, EXTRA_ROOTS).unwrap();
     }
 
     static Result<GuardReading> read(FakeHost host, GuardTerms terms, DiskProbe disk) {

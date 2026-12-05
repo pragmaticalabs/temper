@@ -51,7 +51,7 @@ public sealed interface HostAdapters {
     /// store whose usable, total and unallocated bytes differ, so the figure that is read is the one the disk guard needs
     /// (the bytes an unprivileged job can still write, not the filesystem's size).
     static DiskProbe fileStoreDisk(ThrowingFn1<FileStore, Path> stores) {
-        return path -> usableSpace(stores, path);
+        return FileStores.fileStores(stores);
     }
 
     /// Starts the argument vector, merges standard error into standard output and waits for the exit. It sets no deadline:
@@ -244,6 +244,28 @@ public sealed interface HostAdapters {
         @Override
         public Result<Boolean> present(String path) {
             return HostAdapters.present(root, path);
+        }
+    }
+
+    /// The statfs seam over a lookup of the filesystem holding a path: `device` is the path's `st_dev`, `freeBytes` the usable bytes.
+    record FileStores(ThrowingFn1<FileStore, Path> stores) implements DiskProbe {
+        public FileStores(ThrowingFn1<FileStore, Path> stores) {
+            this.stores = stores;
+            Components.nonNull(this);
+        }
+
+        public static FileStores fileStores(ThrowingFn1<FileStore, Path> stores) {
+            return new FileStores(stores);
+        }
+
+        @Override
+        public Result<Long> device(String path) {
+            return Unreadable.unreadable(path, "st_dev is not read yet").result();
+        }
+
+        @Override
+        public Result<Long> freeBytes(String path) {
+            return HostAdapters.usableSpace(stores, path);
         }
     }
 

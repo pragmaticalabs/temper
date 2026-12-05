@@ -118,7 +118,16 @@ public record Grammar(String what,
             return new Words();
         }
 
+        /// Lines of mounts (`/proc/self/mountinfo`): each line is `id parent major:minor root point options`, any number of optional
+        /// fields, a `-`, and then the filesystem type, the source and the super-options. A line that does not fit is unreadable; a
+        /// text that ends inside a line, or holds no mount, is unreadable.
+        static Form mounts() {
+            return new Mounts();
+        }
+
         record Lines() implements Form {}
+
+        record Mounts() implements Form {}
 
         record Words() implements Form {}
 
@@ -335,8 +344,11 @@ public record Grammar(String what,
     /// `id -Gn <user>`: the names of the groups of the user, the primary group among them, on one line. The agent reads the set of
     /// `temper` through it (S6), and the names are what a difference names.
     public static final Grammar GROUP_NAMES = grammar("id -Gn", Form.words());
-
     /// `getent passwd <name>`: `name:passwd:uid:gid:gecos:home:shell`; the numbers are checked and `uid` and `gid` are read. One row.
+    /// `/proc/self/mountinfo`: one mount per line, `id parent major:minor root point options [optional fields] - fstype source
+    /// super-options`. The table holds, under each filesystem type, the super-options of every mount of that type.
+    public static final Grammar MOUNTINFO = grammar("mountinfo", Form.mounts());
+
     public static final Grammar PASSWD_ROW = grammar("getent passwd",
                                                      Form.records(":",
                                                                   List.of(Field.ANY_WORD,

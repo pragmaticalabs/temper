@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.util.List;
+
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.drift.DriftTerms;
@@ -19,21 +21,23 @@ import org.pragmatica.temper.v2.terms.TermsClient;
 /// outlives the client's bound or an absent file is a failure, never a default. The program's path and the bound of a run are the
 /// client's. `overlap` is `none` until C17 reads it (the upper bound, `GuardTerms`). The call gate (`TermsAccessArchTest`) pins
 /// this class as one that may call the client; it names neither the program nor the terms file.
-public record TermsProgram(TermsClient client, String workspace) implements TermsSource, DriftTermsSource {
-    public TermsProgram(TermsClient client, String workspace) {
+public record TermsProgram(TermsClient client, String workspace, List<String> extraRoots) implements TermsSource, DriftTermsSource {
+    public TermsProgram(TermsClient client, String workspace, List<String> extraRoots) {
+        extraRoots = List.copyOf(extraRoots);
         this.client = client;
         this.workspace = workspace;
+        this.extraRoots = extraRoots;
         Components.nonNull(this);
     }
 
-    public static TermsProgram termsProgram(TermsClient client, String workspace) {
-        return new TermsProgram(client, workspace);
+    public static TermsProgram termsProgram(TermsClient client, String workspace, List<String> extraRoots) {
+        return new TermsProgram(client, workspace, extraRoots);
     }
 
     /// The production terms: the installed `temper-terms`. The one place outside the client module that names the installed
     /// client, so the agent's entry point stays off the call gate's pinned set (TermsAccessArchTest).
-    public static TermsProgram installed(String workspace) {
-        return termsProgram(TermsClient.installed(), workspace);
+    public static TermsProgram installed(String workspace, List<String> extraRoots) {
+        return termsProgram(TermsClient.installed(), workspace, extraRoots);
     }
 
     @Override
@@ -68,7 +72,8 @@ public record TermsProgram(TermsClient client, String workspace) implements Term
                                      reserve.value(),
                                      Option.none(),
                                      diskFloor.value(),
-                                     workspace)
+                                     workspace,
+                                     extraRoots)
                          .map(guard -> AgentTerms.agentTerms(a.value(),
                                                              guard,
                                                              sha256.value()));

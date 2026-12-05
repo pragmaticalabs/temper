@@ -155,6 +155,22 @@ class HostAdaptersTest {
     }
 
     @Test
+    void fileStoreDiskReadsTheDeviceOfThePath_theSameForTwoPathsOfOneFilesystem(@TempDir Path root) throws Exception {
+        var nested = Files.createDirectories(root.resolve("a/b"));
+
+        var first = HostAdapters.fileStoreDisk().device(root.toString());
+        var second = HostAdapters.fileStoreDisk().device(nested.toString());
+
+        assertThat(first.isSuccess()).as("st_dev of the temp dir: %s", first).isTrue();
+        assertThat(second.unwrap()).isEqualTo(first.unwrap());
+    }
+
+    @Test
+    void fileStoreDiskRefusesTheDeviceOfAPathThatIsNotThere(@TempDir Path root) {
+        assertThat(HostAdapters.fileStoreDisk().device(root.resolve("nope").toString()).isFailure()).isTrue();
+    }
+
+    @Test
     void fileStoreDiskRefusesAPathThatIsNotThere(@TempDir Path root) {
         assertThat(HostAdapters.fileStoreDisk().freeBytes(root.resolve("nope").toString()).isFailure()).isTrue();
     }

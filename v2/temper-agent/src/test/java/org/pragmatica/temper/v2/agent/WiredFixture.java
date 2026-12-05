@@ -40,7 +40,7 @@ final class WiredFixture {
     static final long SLAB = 1_048_576L;
     static final String WORKSPACE = "/work";
     static final String SHA256 = "f".repeat(64);
-    static final DiskProbe PLENTY = _ -> success(DISK_FLOOR * 100);
+    static final DiskProbe PLENTY = FakeDisk.uniform(DISK_FLOOR * 100);
 
     private WiredFixture() {}
 
@@ -66,7 +66,7 @@ final class WiredFixture {
 
     static TermsSource terms() {
         return () -> success(AgentTerms.agentTerms(BookFixture.A,
-                                                   GuardTerms.guardTerms(ARC_CAP, RESERVE, Option.some(0L), DISK_FLOOR, WORKSPACE).unwrap(),
+                                                   GuardTerms.guardTerms(ARC_CAP, RESERVE, Option.some(0L), DISK_FLOOR, WORKSPACE, GuardFixture.EXTRA_ROOTS).unwrap(),
                                                    SHA256));
     }
 
