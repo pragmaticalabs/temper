@@ -9,7 +9,7 @@ import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 import static org.pragmatica.lang.Result.success;
 
 
-/// The records of the host's user and group databases (`getent`), asked for through the command seam and read by the one parser
+/// The records of the host's user database (`getent passwd`) and the group names of a user (`id -Gn`), asked for through the command seam and read by the one parser
 /// against the entry's `Grammar` (C-S2-PARSE-5). The answer is three-way, as `HostFiles.find` is: one record read (`some`), proof that
 /// the database has no such record (`none`: `getent` exits 2), or a failure `Unreadable` for every other way the question ends
 /// (any other exit status, a command that could not be run, a text that is not exactly one record). A missing record is never an
@@ -20,7 +20,6 @@ public sealed interface HostRecords {
 
     /// A database `getent` reads, with the grammar of its one record.
     enum Database {
-        GROUP("group", Grammar.GROUP_ROW),
         PASSWD("passwd", Grammar.PASSWD_ROW);
         private final String name;
         private final Grammar grammar;

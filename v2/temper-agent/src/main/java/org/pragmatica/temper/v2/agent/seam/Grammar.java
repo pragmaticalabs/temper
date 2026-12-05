@@ -330,15 +330,6 @@ public record Grammar(String what,
     /// `/proc/<pid>/cgroup` of a host that is cgroup v2 only: the one line `0::<path>`, the path absolute. The kernel writes one row
     /// per hierarchy, so a hybrid or v1 host (more than one line) is unreadable, never read as its first or last row.
     public static final Grammar PROC_CGROUP = grammar("cgroup", Form.text("0::"));
-
-    /// `getent group <gid>`: `name:passwd:gid:members`, `members` a comma list that is empty for a group with no member. One row.
-    public static final Grammar GROUP_ROW = grammar("getent group",
-                                                    Form.records(":",
-                                                                 List.of(Field.ANY_WORD,
-                                                                         Field.ANY_WORD,
-                                                                         Field.field("gid", Field.Kind.NUMBER),
-                                                                         Field.field("members", Field.Kind.LIST))));
-
     /// `id -Gn <user>`: the names of the groups of the user, the primary group among them, on one line. The agent reads the set of
     /// `temper` through it (S6), and the names are what a difference names.
     public static final Grammar GROUP_NAMES = grammar("id -Gn", Form.words());

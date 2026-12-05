@@ -114,6 +114,7 @@ class GroupSetIsTemperOnlyTest {
 
         fixture.commands.on(DriftFixture.PASSWD_ROW, 0, "temper:x:1001:1500::/home/temper:/bin/bash\n");
         fixture.host.file(HostPath.PROC_SELF_STATUS.path(), DriftFixture.statusOf("1500"));
+        fixture.host.file(HostPath.PROC_STATUS.of(DriftFixture.MANAGER_PID), DriftFixture.statusOf("1500"));
         assertThat(fixture.readOk().differences()).isEmpty();
         fixture.host.file(HostPath.PROC_SELF_STATUS.path(), DriftFixture.statusOf("1001"));
         assertRed(fixture.readOk(), "agent");

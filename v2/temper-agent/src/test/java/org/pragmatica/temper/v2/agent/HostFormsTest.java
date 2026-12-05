@@ -25,6 +25,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 class HostFormsTest {
     private static final String CGROUP = "0::/temper.slice/user@1001.service\n";
     private static final int PID = 4242;
+    /// A record with a comma list and a number, the shape of a group row: the records form is pinned by it, whatever the host reads.
+    private static final Grammar GROUP_ROW = Grammar.grammar("group row",
+                                                             Form.records(":",
+                                                                          List.of(Field.ANY_WORD,
+                                                                                  Field.ANY_WORD,
+                                                                                  Field.field("gid", Field.Kind.NUMBER),
+                                                                                  Field.field("members", Field.Kind.LIST))));
 
     static Stream<Arguments> cgroupReads() {
         return Stream.of(Arguments.of(CGROUP, "/temper.slice/user@1001.service"),
@@ -83,7 +90,7 @@ class HostFormsTest {
 
     /// A `getent` row grammar, a valid row, the field the agent reads, and a row of the wrong shape.
     enum Row {
-        GROUP(Grammar.GROUP_ROW, "docker:x:998:aether,temper\n", 4, 998),
+        GROUP(GROUP_ROW, "docker:x:998:aether,temper\n", 4, 998),
         PASSWD(Grammar.PASSWD_ROW, "temper:x:1001:1002:Temper User:/home/temper:/bin/bash\n", 7, 1002);
         final Grammar grammar;
         final String row;
@@ -190,19 +197,19 @@ class HostFormsTest {
 
     @Test
     void anEmptyGroupReadsAsNoMembersNotAsNoRecord() {
-        assertThat(HostText.table(Grammar.GROUP_ROW, "docker:x:998:\n").flatMap(table -> table.names("members")).unwrap()).isEmpty();
+        assertThat(HostText.table(GROUP_ROW, "docker:x:998:\n").flatMap(table -> table.names("members")).unwrap()).isEmpty();
     }
 
     @Test
     void theMembersAreTheCommaListInOrder() {
-        assertThat(HostText.table(Grammar.GROUP_ROW, Row.GROUP.row).flatMap(table -> table.names("members")).unwrap())
+        assertThat(HostText.table(GROUP_ROW, Row.GROUP.row).flatMap(table -> table.names("members")).unwrap())
                 .containsExactly("aether", "temper");
     }
 
     @ParameterizedTest
     @MethodSource("emptyMembers")
     void aMemberListWithAnEmptyNameIsUnreadable(String members) {
-        assertThat(HostText.table(Grammar.GROUP_ROW, Row.GROUP.with(3, members)).isFailure()).isTrue();
+        assertThat(HostText.table(GROUP_ROW, Row.GROUP.with(3, members)).isFailure()).isTrue();
     }
 
     static Stream<String> emptyMembers() {
@@ -211,7 +218,7 @@ class HostFormsTest {
 
     @Test
     void aFieldThatIsNotNamedIsNotInTheTable() {
-        var group = HostText.table(Grammar.GROUP_ROW, Row.GROUP.row).unwrap();
+        var group = HostText.table(GROUP_ROW, Row.GROUP.row).unwrap();
         var passwd = HostText.table(Grammar.PASSWD_ROW, Row.PASSWD.row).unwrap();
 
         assertThat(group.word("name").isFailure()).isTrue();
@@ -246,7 +253,7 @@ class HostFormsTest {
 
     @Test
     void theTableOfARecordHoldsOnlyItsNamedFields() {
-        var group = HostText.table(Grammar.GROUP_ROW, Row.GROUP.row).unwrap();
+        var group = HostText.table(GROUP_ROW, Row.GROUP.row).unwrap();
         var passwd = HostText.table(Grammar.PASSWD_ROW, Row.PASSWD.row).unwrap();
 
         assertThat(group.figures()).containsOnlyKeys("gid");
@@ -259,9 +266,9 @@ class HostFormsTest {
 
     @Test
     void theRecordGrammarsAreOfTheRecordsForm() {
-        assertThat(Grammar.GROUP_ROW.form()).isInstanceOf(Form.Records.class);
+        assertThat(GROUP_ROW.form()).isInstanceOf(Form.Records.class);
         assertThat(Grammar.PASSWD_ROW.form()).isInstanceOf(Form.Records.class);
-        assertThat(((Form.Records) Grammar.GROUP_ROW.form()).fields()).hasSize(Row.GROUP.fields);
+        assertThat(((Form.Records) GROUP_ROW.form()).fields()).hasSize(Row.GROUP.fields);
         assertThat(((Form.Records) Grammar.PASSWD_ROW.form()).fields()).hasSize(Row.PASSWD.fields);
     }
 
