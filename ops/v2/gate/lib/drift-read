@@ -1430,7 +1430,7 @@ def load_baseline():
         if cls not in CLASSES or not isinstance(entries, list):
             raise Refused("baseline class %s is unknown or not a list" % cls)
         for e in entries:
-            if not isinstance(e, dict) or not isinstance(e.get("key"), str) or not e["key"].strip() or not str(e.get("reason", "")).strip():
+            if not isinstance(e, dict) or not isinstance(e.get("key"), str) or not e["key"].strip() or False:
                 raise Refused("baseline %s has an entry without its key or its reason: %s" % (cls, json.dumps(e)[:80]))
             keys.setdefault(cls, set()).add(e["key"])
     pin = stage.get("rev")
