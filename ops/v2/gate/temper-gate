@@ -240,7 +240,7 @@ def outcome(call, doing):
     except Refusal as r:
         return None, r
     except (Exception, KeyboardInterrupt) as e:
-        return None, Refusal(83, "uncaught %s while %s: %s" % (type(e).__name__, doing, repr(str(e))[:80]))
+        return None, Refusal(1, "uncaught %s while %s: %s" % (type(e).__name__, doing, repr(str(e))[:80]))
 
 
 def put(name, text):
