@@ -83,6 +83,19 @@ final class SealFixture {
         return this;
     }
 
+    /// The record goes to a real disk through the given channel opener, so a test fails a force of the real writer.
+    SealFixture onDisk(Path dir, DiskRecordWriter.Opener opener) {
+        files = new DiskTickets(dir);
+        writer = DiskRecordWriter.diskRecordWriter(dir, opener);
+        return this;
+    }
+
+    /// The unit never ran, so the run's own cgroup was never made.
+    SealFixture ownGone() {
+        host.ownGone(JOB);
+        return this;
+    }
+
     SealFixture writeFails(Result<Unit> failure) {
         writeFails = Option.some(failure);
         return this;

@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
@@ -87,6 +89,16 @@ final class WindowFixture {
                   events(oom, oomKill));
 
         return this;
+    }
+
+    /// The cgroup of a unit that never ran: its events file is not on the host.
+    WindowFixture ownGone(String cgroup) {
+        try {
+            Files.deleteIfExists(onDisk(HostPath.CGROUP_MEMORY_EVENTS.in(cgroup).unwrap()));
+            return this;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     WindowFixture docker(long restarts, String activeEnter, String controlGroup, long oomKill) {
