@@ -19,6 +19,10 @@ import org.pragmatica.temper.v2.cli.Sources;
 /// made, naming the count of paths: the build would run `HEAD` while the user's disk differs, and an edit would be left out without a
 /// word. The inherited `GIT_*` variables are dropped, so a hook's repository never stands in for `--src`. A git that cannot
 /// be started, or that refuses (an unknown base, no repository, an empty range), is a usage refusal carrying git's own text.
+/// The partner is the agent's `SourceWorkspace`, which carries what this side does not, on purpose: its git runs under a pinned
+/// environment and a deadline because the bundle it reads is untrusted, while this git is the user's own, on their own repository, run
+/// from their terminal (their config applies and Ctrl-C bounds it). Both sides refuse a tree that is not the committed one: this one
+/// before the bundle, the agent after the checkout.
 /// Standard error is read after standard output: git writes only a line to it, so it never fills while output is pending.
 public sealed interface GitSources {
     Sources GIT = (directory, base) -> clean(directory).flatMap(_ -> head(directory))
