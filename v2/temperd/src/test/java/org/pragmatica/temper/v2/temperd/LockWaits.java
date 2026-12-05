@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.temperd;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
@@ -55,7 +56,7 @@ public interface LockWaits {
         }
     }
 
-    private static boolean blocked(java.sql.PreparedStatement statement) throws SQLException {
+    private static boolean blocked(PreparedStatement statement) throws SQLException {
         try (var rows = statement.executeQuery()) {
             rows.next();
             return rows.getLong(1) > 0;
