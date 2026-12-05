@@ -17,19 +17,19 @@ class TicketsSinceListsSealedCoreTest {
 
     @Test
     void sealedAndIngestedTickets_areListed_withTheLiveOnes_oldestFirst() {
-        var sealed = at("sealed", 20).cancelledByRole(Fixtures.at(25)).unwrap();
-        var ingested = running("ingested", "h1", 1).uploaded(host("h1"), 1, "hash", Fixtures.at(9)).unwrap().ticket();
-        var live = at("live", 30);
-        var old = at("old", -5);
+        var sealed = at("sealed000000", 20).cancelledByRole(Fixtures.at(25)).unwrap();
+        var ingested = running("ingested0000", "h1", 1).uploaded(host("h1"), 1, "hash", Fixtures.at(9)).unwrap().ticket();
+        var live = at("live00000000", 30);
+        var old = at("old000000000", -5);
 
         var listed = TicketListing.since(List.of(live, sealed, ingested, old), Fixtures.at(0));
 
         assertThat(listed).extracting(Ticket::id)
-                          .containsExactly(id("ingested"), id("sealed"), id("live"));
+                          .containsExactly(id("ingested0000"), id("sealed000000"), id("live00000000"));
     }
 
     @Test
     void aTicketSubmittedAtSince_isIncluded() {
-        assertThat(TicketListing.since(List.of(at("t1", 10)), Fixtures.at(10))).hasSize(1);
+        assertThat(TicketListing.since(List.of(at("t00000000001", 10)), Fixtures.at(10))).hasSize(1);
     }
 }

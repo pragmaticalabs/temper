@@ -80,10 +80,10 @@ class RecordAssemblyTest {
     @Test
     void theWholeSealOnDiskCarriesTheFindingsInTheFile(@TempDir Path root) throws Exception {
         var fixture = SealFixture.of(root, SHOW).onDisk(root);
-        Files.createDirectories(root.resolve("t1"));
+        Files.createDirectories(root.resolve("t00000000001"));
 
         fixture.sealer().seal(fixture.job(false)).unwrap();
-        var text = Files.readString(root.resolve("t1").resolve("record.json"));
+        var text = Files.readString(root.resolve("t00000000001").resolve("record.json"));
 
         assertThat(text).contains("ATest#first").contains("CTest");
     }

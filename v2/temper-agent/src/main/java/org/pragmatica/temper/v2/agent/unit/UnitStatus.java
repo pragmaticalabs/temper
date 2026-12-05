@@ -79,6 +79,11 @@ public sealed interface UnitStatus {
         }
     }
 
+    /// The unit name of a ticket, as the book and `systemctl` spell it.
+    static String unitName(String ticket) {
+        return "temper-job-" + ticket;
+    }
+
     /// The argument vector of the one `show` of a unit: every property in one run, times in UTC.
     static List<String> show(String unit) {
         return List.of("systemctl",
@@ -91,8 +96,12 @@ public sealed interface UnitStatus {
 
     /// The status of the unit, from one run through the command seam.
     static Result<UnitStatus> read(CommandRunner runner, String unit) {
-        return runner.run(show(unit))
-                     .flatMap(output -> output.stdout(show(unit)))
+        return read(runner, show(unit), unit);
+    }
+
+    private static Result<UnitStatus> read(CommandRunner runner, List<String> command, String unit) {
+        return runner.run(command)
+                     .flatMap(output -> output.stdout(command))
                      .flatMap(UnitProperties::unitProperties)
                      .flatMap(properties -> unitStatus(unit, properties));
     }

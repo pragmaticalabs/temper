@@ -19,17 +19,17 @@ class JobBookKeyedByIdTest {
 
     @Test
     void twoEntriesForOneIdCannotBeBuilt() {
-        assertThat(JobBook.jobBook(List.of(entry("t1", GIB), entry("t1", 2 * GIB))).isFailure()).isTrue();
+        assertThat(JobBook.jobBook(List.of(entry("t00000000001", GIB), entry("t00000000001", 2 * GIB))).isFailure()).isTrue();
     }
 
     @Test
     void theSameEntryTwiceCannotBeBuiltEither() {
-        assertThat(JobBook.jobBook(List.of(entry("t1", GIB), entry("t1", GIB))).isFailure()).isTrue();
+        assertThat(JobBook.jobBook(List.of(entry("t00000000001", GIB), entry("t00000000001", GIB))).isFailure()).isTrue();
     }
 
     @Test
     void entriesOfDistinctIdsBuildAndSumOncePerId() {
-        var book = JobBook.jobBook(List.of(entry("t1", GIB), entry("t2", 2 * GIB))).unwrap();
+        var book = JobBook.jobBook(List.of(entry("t00000000001", GIB), entry("t00000000002", 2 * GIB))).unwrap();
 
         assertThat(book.sum()).isEqualTo(3 * GIB);
         assertThat(book.entries()).hasSize(2);
@@ -37,9 +37,9 @@ class JobBookKeyedByIdTest {
 
     @Test
     void anEntryIsFoundByItsId() {
-        var book = JobBook.jobBook(List.of(entry("t1", GIB), entry("t2", 2 * GIB))).unwrap();
+        var book = JobBook.jobBook(List.of(entry("t00000000001", GIB), entry("t00000000002", 2 * GIB))).unwrap();
 
-        assertThat(book.find(FakeTickets.id("t2")).map(BookEntry::budget)).isEqualTo(Option.some(2 * GIB));
-        assertThat(book.find(FakeTickets.id("t3"))).isEqualTo(Option.none());
+        assertThat(book.find(FakeTickets.id("t00000000002")).map(BookEntry::budget)).isEqualTo(Option.some(2 * GIB));
+        assertThat(book.find(FakeTickets.id("t00000000003"))).isEqualTo(Option.none());
     }
 }

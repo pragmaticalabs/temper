@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `200` are the controller's storage; a refusal (`409` and every other one) keeps the buffer, raises `upload-refused` and is not
 /// retried; only a failure to talk, `408`, `429` and `5xx` are retried.
 class RecordUploaderTest {
-    private static final byte[] SEALED = "{\"id\":\"t1\",\"host\":\"cloudbb-9\",\"epoch\":7}".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] SEALED = "{\"id\":\"t00000000001\",\"host\":\"cloudbb-9\",\"epoch\":7}".getBytes(StandardCharsets.UTF_8);
 
     private static final int STORED = 201;
 
@@ -106,7 +106,7 @@ class RecordUploaderTest {
 
     @Test
     void aFailureToTalkIsRetried(@TempDir Path dir) throws Exception {
-        var fixture = sealed(dir).answers(UploadError.Unreachable.unreachable("t1", "connection refused"), STORED);
+        var fixture = sealed(dir).answers(UploadError.Unreachable.unreachable("t00000000001", "connection refused"), STORED);
         var uploaded = fixture.uploader().upload(ID);
 
         assertThat(uploaded.isSuccess()).isTrue();
@@ -115,7 +115,7 @@ class RecordUploaderTest {
 
     @Test
     void aTransportFailureThatIsNotAFailureToTalkIsNotRetriedAndAlarms(@TempDir Path dir) throws Exception {
-        var fixture = sealed(dir).answers(UploadError.TooLarge.tooLarge("t1", "body", 17L << 20));
+        var fixture = sealed(dir).answers(UploadError.TooLarge.tooLarge("t00000000001", "body", 17L << 20));
         var failed = fixture.uploader().upload(ID);
 
         assertThat(FixtureCauses.of(failed)).isInstanceOf(UploadError.TooLarge.class);

@@ -15,19 +15,19 @@ class UploadHashGuardHttpTest extends AgentsTestBase {
     @Test
     void oneMutatedByte_isRefused_notStored_notAcked_andAlarmed() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
-        var sealed = recordJson("held", HOST_A, 1, "agent-1");
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
+        var sealed = recordJson("held00000000", HOST_A, 1, "agent-1");
         var mutated = sealed.replace("agent-1", "agent-2");
-        post(HOST_A, sealedPoll(1, "held", hashOf(sealed)));
+        post(HOST_A, sealedPoll(1, "held00000000", hashOf(sealed)));
 
-        var refused = uploadRecord(keyOf(HOST_A), "held", mutated);
-        var acks = answer(post(HOST_A, sealedPoll(1, "held", hashOf(sealed)))).acks();
+        var refused = uploadRecord(keyOf(HOST_A), "held00000000", mutated);
+        var acks = answer(post(HOST_A, sealedPoll(1, "held00000000", hashOf(sealed)))).acks();
 
         assertThat(mutated).as("one byte differs").hasSameSizeAs(sealed).isNotEqualTo(sealed);
         assertThat(refused.statusCode()).isEqualTo(409);
         assertThat(query("SELECT count(*) FROM records")).as("nothing stored").isEqualTo("0");
         assertThat(query("SELECT count(*) FROM archives")).as("no archive stored").isEqualTo("0");
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("RUNNING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("RUNNING");
         assertThat(acks).as("no ack on a refusal").isEmpty();
         assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).contains(ALARM);
     }
@@ -35,42 +35,42 @@ class UploadHashGuardHttpTest extends AgentsTestBase {
     @Test
     void theSealedRecord_isStillAccepted_afterARefusal_andTheAlarmCloses() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
-        var sealed = recordJson("held", HOST_A, 1, "agent-1");
-        post(HOST_A, sealedPoll(1, "held", hashOf(sealed)));
-        uploadRecord(keyOf(HOST_A), "held", sealed.replace("agent-1", "agent-2"));
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
+        var sealed = recordJson("held00000000", HOST_A, 1, "agent-1");
+        post(HOST_A, sealedPoll(1, "held00000000", hashOf(sealed)));
+        uploadRecord(keyOf(HOST_A), "held00000000", sealed.replace("agent-1", "agent-2"));
 
-        var retry = uploadRecord(keyOf(HOST_A), "held", sealed);
+        var retry = uploadRecord(keyOf(HOST_A), "held00000000", sealed);
 
         assertThat(retry.statusCode()).isEqualTo(201);
         assertThat(retry.body()).isEqualTo(hashOf(sealed));
         assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).as("the ticket is ingested: the alarm is closed").doesNotContain(ALARM);
-        assertThat(answer(post(HOST_A, sealedPoll(1, "held", hashOf(sealed)))).acks()).containsExactly(TicketId.fromWire("held"));
+        assertThat(answer(post(HOST_A, sealedPoll(1, "held00000000", hashOf(sealed)))).acks()).containsExactly(TicketId.fromWire("held00000000"));
     }
 
     @Test
     void noStatement_isRefused_notStored_andAlarmed() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
 
-        var refused = uploadRecord(keyOf(HOST_A), "held", recordJson("held", HOST_A, 1, "agent-1"));
+        var refused = uploadRecord(keyOf(HOST_A), "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1"));
 
         assertThat(refused.statusCode()).isEqualTo(409);
         assertThat(query("SELECT count(*) FROM records")).isEqualTo("0");
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("RUNNING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("RUNNING");
         assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).contains(ALARM);
     }
 
     @Test
     void theFirstStatementStays_aLaterOtherHashDoesNotReplaceIt() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
-        var first = recordJson("held", HOST_A, 1, "agent-1");
-        var second = recordJson("held", HOST_A, 1, "agent-2");
-        post(HOST_A, sealedPoll(1, "held", hashOf(first)));
-        post(HOST_A, sealedPoll(1, "held", hashOf(second)));
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
+        var first = recordJson("held00000000", HOST_A, 1, "agent-1");
+        var second = recordJson("held00000000", HOST_A, 1, "agent-2");
+        post(HOST_A, sealedPoll(1, "held00000000", hashOf(first)));
+        post(HOST_A, sealedPoll(1, "held00000000", hashOf(second)));
 
-        var refused = uploadRecord(keyOf(HOST_A), "held", second);
+        var refused = uploadRecord(keyOf(HOST_A), "held00000000", second);
 
         assertThat(refused.statusCode()).isEqualTo(409);
         assertThat(query("SELECT count(*) FROM records")).isEqualTo("0");

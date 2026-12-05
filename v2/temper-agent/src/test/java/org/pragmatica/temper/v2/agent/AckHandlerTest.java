@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Package RP-A item 10d, the answer's `acks[]`: an ack deletes the buffer of a ticket this host sealed and was told is stored, and
 /// only of that ticket. The record goes last; an ack for any other ticket deletes nothing and is logged.
 class AckHandlerTest {
-    private static final byte[] SEALED = "{\"id\":\"t1\"}".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] SEALED = "{\"id\":\"t00000000001\"}".getBytes(StandardCharsets.UTF_8);
 
     private final List<String> logged = new ArrayList<>();
 
@@ -72,7 +72,7 @@ class AckHandlerTest {
         assertThat(fixture.has(ID, "archive.tar")).isTrue();
         assertThat(fixture.has(ID, "log-tail.txt")).isTrue();
         assertThat(logged).hasSize(1);
-        assertThat(logged.getFirst()).contains("t1");
+        assertThat(logged.getFirst()).contains("t00000000001");
     }
 
     @Test
@@ -90,12 +90,12 @@ class AckHandlerTest {
         var fixture = buffered(dir).answers(201);
 
         fixture.uploader().upload(ID).unwrap();
-        var other = TicketId.fromWire("t9");
+        var other = TicketId.fromWire("t00000000009");
 
         handler(fixture).acknowledge(List.of(other)).unwrap();
         assertThat(fixture.has(ID, "record.json")).isTrue();
         assertThat(logged).hasSize(1);
-        assertThat(logged.getFirst()).contains("t9");
+        assertThat(logged.getFirst()).contains("t00000000009");
     }
 
     @Test
@@ -172,7 +172,7 @@ class AckHandlerTest {
     @Test
     void oneTicketsFailureDoesNotStopTheOthers(@TempDir Path dir) throws Exception {
         var fixture = buffered(dir).answers(201);
-        var second = TicketId.fromWire("t2");
+        var second = TicketId.fromWire("t00000000002");
 
         fixture.file(second, "record.json", SEALED);
         fixture.uploader().upload(ID).unwrap();

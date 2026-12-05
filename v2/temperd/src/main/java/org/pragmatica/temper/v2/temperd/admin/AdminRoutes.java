@@ -21,6 +21,7 @@ import org.pragmatica.lang.Promise;
 import org.pragmatica.temper.v2.controller.ControllerError.HostTransitionRefused;
 import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.admin.Admin.Acted;
 import org.pragmatica.temper.v2.temperd.admin.Admin.CancelCommand;
 import org.pragmatica.temper.v2.temperd.admin.Admin.HostCommand;
@@ -67,15 +68,15 @@ public record AdminRoutes() implements SliceRouterFactory<Admin> {
 
     @Override
     public SliceRouter create(Admin slice, JsonMapper jsonMapper, RouteMountMode mountMode) {
-        return SliceRouter.sliceRouter(RouteSource.routeSource(hostRoute("drain", slice::drain),
-                                                               hostRoute("undrain", slice::undrain),
-                                                               hostRoute("retire", slice::retire),
-                                                               hostRoute("readmit", slice::readmit),
-                                                               cancelRoute(slice),
-                                                               prioRoute(slice)),
-                                       errors(),
-                                       ProtocolJson.mapper(),
-                                       mountMode);
+        return FaultLog.router(RouteSource.routeSource(hostRoute("drain", slice::drain),
+                                                       hostRoute("undrain", slice::undrain),
+                                                       hostRoute("retire", slice::retire),
+                                                       hostRoute("readmit", slice::readmit),
+                                                       cancelRoute(slice),
+                                                       prioRoute(slice)),
+                               errors(),
+                               ProtocolJson.mapper(),
+                               mountMode);
     }
 
     static ErrorMapper errors() {

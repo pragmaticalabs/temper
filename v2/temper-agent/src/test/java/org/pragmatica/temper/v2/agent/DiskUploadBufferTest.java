@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class DiskUploadBufferTest {
     @Test
     void aTicketWithoutTheMarkIsNotUploaded(@TempDir Path dir) throws Exception {
-        Files.createDirectories(dir.resolve("t1"));
+        Files.createDirectories(dir.resolve("t00000000001"));
         assertThat(DiskUploadBuffer.diskUploadBuffer(dir).uploaded(ID).unwrap()).isFalse();
     }
 
@@ -28,13 +28,13 @@ class DiskUploadBufferTest {
 
     @Test
     void theMarkMakesTheTicketUploadedAndMarkingTwiceIsFine(@TempDir Path dir) throws Exception {
-        Files.createDirectories(dir.resolve("t1"));
+        Files.createDirectories(dir.resolve("t00000000001"));
         var buffer = DiskUploadBuffer.diskUploadBuffer(dir);
 
         buffer.markUploaded(ID).unwrap();
         buffer.markUploaded(ID).unwrap();
         assertThat(buffer.uploaded(ID).unwrap()).isTrue();
-        assertThat(dir.resolve("t1").resolve("uploaded")).isRegularFile();
+        assertThat(dir.resolve("t00000000001").resolve("uploaded")).isRegularFile();
     }
 
     @Test
@@ -42,28 +42,28 @@ class DiskUploadBufferTest {
         var marked = DiskUploadBuffer.diskUploadBuffer(dir).markUploaded(ID);
 
         assertThat(marked.isFailure()).isTrue();
-        assertThat(dir.resolve("t1")).doesNotExist();
+        assertThat(dir.resolve("t00000000001")).doesNotExist();
     }
 
     @Test
     void aMarkThatCannotBeReadIsAFailureNotFalse(@TempDir Path dir) throws Exception {
-        Files.createDirectories(dir.resolve("t1").resolve("uploaded"));
+        Files.createDirectories(dir.resolve("t00000000001").resolve("uploaded"));
         assertThat(DiskUploadBuffer.diskUploadBuffer(dir).uploaded(ID).isFailure()).isTrue();
     }
 
     @Test
     void removalDeletesTheNamedFileOnlyAndRepeats(@TempDir Path dir) throws Exception {
-        Files.createDirectories(dir.resolve("t1"));
-        Files.writeString(dir.resolve("t1").resolve("a.txt"),
+        Files.createDirectories(dir.resolve("t00000000001"));
+        Files.writeString(dir.resolve("t00000000001").resolve("a.txt"),
                           "a");
-        Files.writeString(dir.resolve("t1").resolve("b.txt"),
+        Files.writeString(dir.resolve("t00000000001").resolve("b.txt"),
                           "b");
         var buffer = DiskUploadBuffer.diskUploadBuffer(dir);
 
         buffer.remove(ID, "a.txt").unwrap();
         buffer.remove(ID, "a.txt").unwrap();
-        assertThat(dir.resolve("t1").resolve("a.txt")).doesNotExist();
-        assertThat(dir.resolve("t1").resolve("b.txt")).exists();
+        assertThat(dir.resolve("t00000000001").resolve("a.txt")).doesNotExist();
+        assertThat(dir.resolve("t00000000001").resolve("b.txt")).exists();
     }
 
     @Test

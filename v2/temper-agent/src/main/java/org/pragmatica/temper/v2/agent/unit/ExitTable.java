@@ -23,12 +23,19 @@ import static org.pragmatica.lang.Result.success;
 /// | `Result` | `ExecMainCode` | exit |
 /// |---|---|---|
 /// | `oom-kill` | any | `oom` (it carries no scope) |
+/// | `timeout` | any | `timeout` |
 /// | any other | `exited` | `exited(ExecMainStatus)` |
-/// | `timeout` | `killed` or `dumped` | `timeout` |
 /// | any other | `killed` or `dumped` | `stopped(signal)` |
 ///
-/// A unit that is not loaded is `lost(unit-vanished)`; a loaded unit whose main process has not exited has no exit yet; a code
-/// or a signal the table has no row for is a failure, never a made-up exit. MARKED GUESS: `ExecMainCode` is read as `systemctl`
+/// Design D:798-808 row 3 reads `timeout` with `killed`/`dumped`; ruling C-V211 widens it to every code: a process the deadline
+/// killed is not "exited", even when it answered the SIGTERM with an exit code (a JVM exits 143 when `job.sh` execs it). The row
+/// order is the order the table applies them: `oom-kill`, then `timeout`, then the code.
+///
+/// A unit that is not loaded is `lost(unit-vanished)`; so is a unit that failed before its main process ran (`ActiveState=failed`
+/// and no main exit: it never produced a run to seal, MARKED GUESS: the closest reason the record has); a loaded unit whose main
+/// process has not exited has no exit yet. The `Result` rows apply only to a main process that exited: `Result=timeout` with no
+/// main exit (a start-phase timeout, the main never ran) is `lost(unit-vanished)` when the unit has failed and has no exit yet
+/// otherwise, never `timeout`. A code or a signal the table has no row for is a failure, never a made-up exit. MARKED GUESS: `ExecMainCode` is read as `systemctl`
 /// prints it, the siginfo number (1 exited, 2 killed, 3 dumped), and also as the word; the hosts do not confirm which yet.
 public sealed interface ExitTable {
     /// Signal names by number, 1 first (Linux, the numbers on x86-64 and arm64).
@@ -70,15 +77,23 @@ public sealed interface ExitTable {
             case NotLoaded _ -> success(Lost.lost(LostReason.UNIT_VANISHED));
             case Loaded loaded -> loaded.execMainExit().isPresent()
                                   ? table(loaded)
-                                  : UnitError.NotEnded.notEnded(loaded.unit()).result();
+                                  : notExited(loaded);
         };
     }
 
+    private static Result<Exit> notExited(Loaded loaded) {
+        return loaded.activeState()
+                     .equals("failed")
+               ? success(Lost.lost(LostReason.UNIT_VANISHED))
+               : UnitError.NotEnded.notEnded(loaded.unit()).result();
+    }
+
     private static Result<Exit> table(Loaded loaded) {
-        return loaded.result()
-                     .equals("oom-kill")
-               ? success(Oom.oom())
-               : byCode(loaded);
+        return switch (loaded.result()) {
+            case "oom-kill" -> success(Oom.oom());
+            case "timeout" -> success(Timeout.timeout());
+            default -> byCode(loaded);
+        };
     }
 
     private static Result<Exit> byCode(Loaded loaded) {
@@ -90,11 +105,8 @@ public sealed interface ExitTable {
     }
 
     private static Result<Exit> killed(Loaded loaded) {
-        return loaded.result()
-                     .equals("timeout")
-               ? success(Timeout.timeout())
-               : signal(loaded.execMainStatus()).flatMap(Stopped::stopped)
-                       .map(stopped -> stopped);
+        return signal(loaded.execMainStatus()).flatMap(Stopped::stopped)
+                     .map(stopped -> stopped);
     }
 
     private static Result<String> signal(int number) {

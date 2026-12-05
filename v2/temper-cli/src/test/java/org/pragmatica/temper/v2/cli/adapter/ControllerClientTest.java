@@ -31,7 +31,7 @@ class ControllerClientTest {
     private static final UtcInstant ENDED = UtcInstant.fromWire("2026-12-03T10:00:00Z");
 
     private static TicketRecord record() {
-        return TicketRecord.ticketRecord(TicketId.fromWire("t-1"), Option.none(), "h1", 1, "v1", ENDED, Option.some(ENDED),
+        return TicketRecord.ticketRecord(TicketId.fromWire("t10000000000"), Option.none(), "h1", 1, "v1", ENDED, Option.some(ENDED),
                                          Option.some(ENDED), Option.some(ENDED), Option.some(1L << 30), Exit.Exited.exited(0),
                                          Option.some(0), false, WindowKills.NONE, WindowDeltas.quiet(), Counts.none(),
                                          ManifestResult.unspecified(), Summary.empty(), Option.none())
@@ -39,7 +39,7 @@ class ControllerClientTest {
     }
 
     private static String served(String verdictField, String recordField) {
-        return "{\"id\":\"t-1\",\"state\":\"INGESTED\",\"lane\":\"main\",\"last_seq\":3,\"priority\":0" + verdictField + recordField + "}";
+        return "{\"id\":\"t10000000000\",\"state\":\"INGESTED\",\"lane\":\"main\",\"last_seq\":3,\"priority\":0" + verdictField + recordField + "}";
     }
 
     private static String recordJson() {
@@ -58,7 +58,7 @@ class ControllerClientTest {
     void ticket_readsTheServedVerdict_theEndOfTheRecord_andTheHashOfTheRecord() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/",
                                                      _ -> Reply.ok(served(",\"verdict\":\"PASSED\"", ",\"record\":" + recordJson())))) {
-            var reading = client(controller, "k").ticket("t-1").unwrap();
+            var reading = client(controller, "k").ticket("t10000000000").unwrap();
 
             assertThat(reading.verdict()).isEqualTo(Option.some(Verdict.Passed.passed()));
             assertThat(reading.endedAt()).isEqualTo(Option.some(ENDED));
@@ -69,16 +69,16 @@ class ControllerClientTest {
     @Test
     void ticket_asksTheTicketPath_withTheKeyHeader() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(served("", "")))) {
-            client(controller, "the-key").ticket("t-9");
+            client(controller, "the-key").ticket("t90000000000");
 
-            assertThat(controller.requests()).containsExactly("/api/v1/tickets/t-9|the-key");
+            assertThat(controller.requests()).containsExactly("/api/v1/tickets/t90000000000|the-key");
         }
     }
 
     @Test
     void ticket_withNoVerdictAndNoRecord_readsAsNone() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(served("", "")))) {
-            var reading = client(controller, "k").ticket("t-1").unwrap();
+            var reading = client(controller, "k").ticket("t10000000000").unwrap();
 
             assertThat(reading.verdict().isPresent()).isFalse();
             assertThat(reading.endedAt().isPresent()).isFalse();
@@ -90,7 +90,7 @@ class ControllerClientTest {
     void ticket_hostSilentRunning_isServedAsRunning_notAsATerminalVerdict() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/",
                                                      _ -> Reply.ok(served(",\"verdict\":\"RUNNING(host-silent: tunnel-down)\"", "")))) {
-            var reading = client(controller, "k").ticket("t-1").unwrap();
+            var reading = client(controller, "k").ticket("t10000000000").unwrap();
 
             assertThat(reading.verdict()).isEqualTo(Option.some(Verdict.Running.running("tunnel-down")));
         }
@@ -99,7 +99,7 @@ class ControllerClientTest {
     @Test
     void refusedKey_is401_and_exits31() throws Exception {
         try (var controller = FakeController.serving("/api/v1/", _ -> new Reply(401, "{\"error\":\"no\"}"))) {
-            var failure = failureOf(client(controller, "bad").ticket("t-1"));
+            var failure = failureOf(client(controller, "bad").ticket("t10000000000"));
 
             assertThat(failure).isInstanceOf(ReadFailure.Auth.class);
             assertThat(failure.code()).isEqualTo(31);
@@ -109,7 +109,7 @@ class ControllerClientTest {
     @Test
     void unknownVerdictName_exits32() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok(served(",\"verdict\":\"BOGUS(x)\"", "")))) {
-            var failure = failureOf(client(controller, "k").ticket("t-1"));
+            var failure = failureOf(client(controller, "k").ticket("t10000000000"));
 
             assertThat(failure).isInstanceOf(ReadFailure.Protocol.class);
             assertThat(failure.code()).isEqualTo(32);
@@ -119,7 +119,7 @@ class ControllerClientTest {
     @Test
     void aBodyThatIsNotJson_exits32() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> Reply.ok("<html>proxy error</html>"))) {
-            var failure = failureOf(client(controller, "k").ticket("t-1"));
+            var failure = failureOf(client(controller, "k").ticket("t10000000000"));
 
             assertThat(failure).isInstanceOf(ReadFailure.Protocol.class);
             assertThat(failure.code()).isEqualTo(32);
@@ -134,7 +134,7 @@ class ControllerClientTest {
             port = socket.getLocalPort();
         }
 
-        var failure = failureOf(ControllerClient.controllerClient("http://127.0.0.1:" + port, "k", SHORT).ticket("t-1"));
+        var failure = failureOf(ControllerClient.controllerClient("http://127.0.0.1:" + port, "k", SHORT).ticket("t10000000000"));
 
         assertThat(failure).isInstanceOf(ReadFailure.Unreachable.class);
         assertThat(failure.code()).isEqualTo(21);
@@ -146,7 +146,7 @@ class ControllerClientTest {
             sleep(2_000);
             return Reply.ok(served("", ""));
         })) {
-            var failure = failureOf(client(controller, "k").ticket("t-1"));
+            var failure = failureOf(client(controller, "k").ticket("t10000000000"));
 
             assertThat(failure).isInstanceOf(ReadFailure.Unreachable.class);
             assertThat(failure.code()).isEqualTo(21);
@@ -156,18 +156,18 @@ class ControllerClientTest {
     @Test
     void aMissingRoute_is404_exits30_andNamesThePath() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(404, "{}"))) {
-            var failure = failureOf(client(controller, "k").ticket("t-7"));
+            var failure = failureOf(client(controller, "k").ticket("t70000000000"));
 
             assertThat(failure).isInstanceOf(ReadFailure.Missing.class);
             assertThat(failure.code()).isEqualTo(30);
-            assertThat(failure.message()).contains("/api/v1/tickets/t-7");
+            assertThat(failure.message()).contains("/api/v1/tickets/t70000000000");
         }
     }
 
     @Test
     void aRedirect302_isNotFollowed_andExits32_namingTheStatus() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(302, "{}"))) {
-            var failure = failureOf(client(controller, "k").ticket("t-1"));
+            var failure = failureOf(client(controller, "k").ticket("t10000000000"));
 
             assertThat(failure).isInstanceOf(ReadFailure.Protocol.class);
             assertThat(failure.code()).isEqualTo(32);
@@ -178,7 +178,7 @@ class ControllerClientTest {
     @Test
     void aTeapot418_exits32_namingTheStatus() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(418, "{}"))) {
-            var failure = failureOf(client(controller, "k").ticket("t-1"));
+            var failure = failureOf(client(controller, "k").ticket("t10000000000"));
 
             assertThat(failure).isInstanceOf(ReadFailure.Protocol.class);
             assertThat(failure.message()).contains("418");
@@ -188,14 +188,14 @@ class ControllerClientTest {
     @Test
     void tooManyRequests429_isUnreach21() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(429, "{}"))) {
-            assertThat(failureOf(client(controller, "k").ticket("t-1"))).isInstanceOf(ReadFailure.Unreachable.class);
+            assertThat(failureOf(client(controller, "k").ticket("t10000000000"))).isInstanceOf(ReadFailure.Unreachable.class);
         }
     }
 
     @Test
     void aServerError_isUnreach21_notAVerdict() throws Exception {
         try (var controller = FakeController.serving("/api/v1/tickets/", _ -> new Reply(503, "{}"))) {
-            var failure = failureOf(client(controller, "k").ticket("t-1"));
+            var failure = failureOf(client(controller, "k").ticket("t10000000000"));
 
             assertThat(failure).isInstanceOf(ReadFailure.Unreachable.class);
         }

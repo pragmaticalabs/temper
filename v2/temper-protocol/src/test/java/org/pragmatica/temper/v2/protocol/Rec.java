@@ -28,7 +28,7 @@ final class Rec {
     Counts counts = Counts.counts(Counts.PluginCount.pluginCount(1, 0), Counts.PluginCount.pluginCount(0, 0));
     ManifestResult manifest = ManifestResult.unspecified();
     Option<Long> disk = none();
-    String id = "t1";
+    String id = "t00000000001";
     Summary summary = Summary.empty();
 
     static Rec rec() {

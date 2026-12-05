@@ -17,7 +17,7 @@ import static org.pragmatica.lang.io.TimeSpan.timeSpan;
 /// (`archive {sha256, size}`, written by the agent's seal before H is computed), the archive as an uncompressed ustar tar of `log` and
 /// the report XML, and an upload that carries both as `{"record_b64", "archive_b64"}` (MARKED GUESS: the wire field names of RP-B).
 abstract class IngestTestBase extends AgentsTestBase {
-    static final String ID = "held";
+    static final String ID = "held00000000";
 
     /// The record of `host` on `epoch` with its `archive {sha256, size}` field naming `archive`.
     static String sealedRecord(String id, String host, long epoch, String version, byte[] archive) {

@@ -23,6 +23,11 @@ import static org.pragmatica.temper.v2.agent.UnitShowFixture.Showing.showing;
 /// The `systemctl show` read: one run of one unit, every property from that run (D:798-808), text that is not exactly a
 /// `KEY=value` list is unreadable (a `Malformed` fault) and never an absent property.
 class UnitStatusTest {
+    @Test
+    void theUnitNameOfATicketIsTheNameTheBookAndSystemctlSpell() {
+        assertThat(UnitStatus.unitName("t00000000001")).isEqualTo(UNIT);
+    }
+
     private static Loaded loaded(String text) {
         return (Loaded) UnitStatus.read(showing(text), UNIT).unwrap();
     }
@@ -48,7 +53,7 @@ class UnitStatusTest {
         assertThat(status.execMainStatus()).isEqualTo(3);
         assertThat(status.execMainStart().isPresent()).isTrue();
         assertThat(status.execMainExit().isPresent()).isTrue();
-        assertThat(status.fragmentPath()).endsWith("temper-job-t1.service");
+        assertThat(status.fragmentPath()).endsWith("temper-job-t00000000001.service");
         assertThat(status.invocationId()).isEqualTo("0f1e2d3c4b5a69788796a5b4c3d2e1f0");
     }
 

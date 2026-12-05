@@ -21,6 +21,7 @@ import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.controller.TunnelEvent;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
@@ -148,6 +149,17 @@ public interface FleetReads {
                                                       List<Ticket> open,
                                                       List<TicketId> refused,
                                                       List<TicketId> conflicted) {
+            return FaultLog.alarms(raised(clock, fleet, open, refused, conflicted))
+                           .stream()
+                           .map(AlarmServed::served)
+                           .toList();
+        }
+
+        private static List<Alarm> raised(ReadClock clock,
+                                          Fleet fleet,
+                                          List<Ticket> open,
+                                          List<TicketId> refused,
+                                          List<TicketId> conflicted) {
             return Stream.concat(Alarms.list(open,
                                              fleet,
                                              Option.none(),
@@ -155,7 +167,6 @@ public interface FleetReads {
                                              clock).stream(),
                                  Stream.concat(Alarms.uploadRefused(refused).stream(),
                                                Alarms.sealedHashConflict(conflicted).stream()))
-                         .map(AlarmServed::served)
                          .toList();
         }
     }

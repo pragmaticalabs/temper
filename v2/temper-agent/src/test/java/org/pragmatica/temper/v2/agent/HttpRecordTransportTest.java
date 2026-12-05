@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// carries the record's EXACT bytes (base64, never parsed and written again) beside the archive's own bytes (base64), every status is an answer, a failure to talk
 /// is `Unreachable` and never carries the key, and a body over the 16 MiB bound is never sent.
 class HttpRecordTransportTest {
-    private static final byte[] UNTIDY = "  {\"id\" :\"t1\" ,\n  \"epoch\":7 }\n".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] UNTIDY = "  {\"id\" :\"t00000000001\" ,\n  \"epoch\":7 }\n".getBytes(StandardCharsets.UTF_8);
 
     private HttpServer server;
     private final List<String> methods = new CopyOnWriteArrayList<>();
@@ -77,7 +77,7 @@ class HttpRecordTransportTest {
     void theRequestIsAPutToTheRecordsRouteWithTheKey() {
         transport().put(ID, UNTIDY, archive()).unwrap();
         assertThat(methods).containsExactly("PUT");
-        assertThat(paths).containsExactly("/agent/v1/records/t1");
+        assertThat(paths).containsExactly("/agent/v1/records/t00000000001");
         assertThat(keys).containsExactly(KEY_VALUE);
     }
 
@@ -90,7 +90,7 @@ class HttpRecordTransportTest {
 
     @Test
     void aRecordWithReorderedKeysAndExtraSpacesIsNotNormalised() {
-        var reordered = "{ \"epoch\" : 7,\n\"id\":   \"t1\" , \"host\":\"h\"}  \n".getBytes(StandardCharsets.UTF_8);
+        var reordered = "{ \"epoch\" : 7,\n\"id\":   \"t00000000001\" , \"host\":\"h\"}  \n".getBytes(StandardCharsets.UTF_8);
 
         transport().put(ID, reordered, archive()).unwrap();
 

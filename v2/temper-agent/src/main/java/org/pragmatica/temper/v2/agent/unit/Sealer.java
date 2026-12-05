@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.agent.window.WindowReader;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
 import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.Exit.Lost;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
@@ -29,11 +30,24 @@ import static org.pragmatica.lang.Unit.unit;
 
 /// Seal, then release (D801-802): one read of the unit, the exit by `ExitTable`, the end read of the window (IK), the record built
 /// from those and the run's findings (`FindingsSource`: counts, manifest result, summary; a source that has none fails the seal, so no
-/// record carries a made-up zero) and carrying the pointer of its archive (`ArchiveStore`: assembled before the record, kept before it is written) and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then rename, once), and only then the unit
-/// stopped through the `UnitStop` seam, whose identity check is WP3's. A ticket that already has its record is never sealed again
-/// and nothing is read, written or stopped for it (IB4); a stop is never issued for a ticket without a record (`release`). A unit
-/// that is not loaded seals `lost(unit-vanished)`; MARKED GUESS: its window is `none` with quiet deltas, because its own cgroups
-/// are gone and the end read would fail. `reset-failed` (D801) belongs to the stop seam's implementation, not to this class.
+/// record carries a made-up zero) and carrying the pointer of its archive (`ArchiveStore`: assembled before the record, kept before it
+/// is written) and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then link, once, then the directory sync, then
+/// the durable marker), and only then the unit stopped through the `UnitStop` seam, whose identity check is WP3's. A ticket whose
+/// record is durable is never sealed again and nothing is read, written or stopped for it (IB4); a stop is never issued for a
+/// ticket whose record is not durable (`release`). "Sealed" is never derived from `record.json` existing (C-V211E): the result has
+/// a `Sealed` value only after the file force AND the directory sync succeeded.
+///
+/// A lost exit (a unit that is not loaded, or that failed before its main process ran: no start, no exit, no cgroup) seals
+/// terminal and reads no end window: MARKED GUESS: its window is `none` with quiet deltas, because its own cgroups are gone or were
+/// never made and the end read would fail on every attempt (F2).
+///
+/// A write that fails AFTER the record is linked (the sibling's unlink, the directory sync) fails the seal and issues no stop: the
+/// record is published but not proven durable, so the ticket is not sealed, is not listed by the poll and its unit keeps running.
+/// The retry of `seal` writes no second record: it forces the existing file and syncs the directory again (a sync that failed is not
+/// assumed retryable by looking), marks the record durable, and only then stops the unit and reports `Sealed`. After a crash the
+/// same retry applies to the record left behind. MARKED GUESS: WP9's poll calls `seal` again for a ticket whose unit has ended and
+/// whose record is not durable. A record that is durable but whose stop failed is released by `release(id)` alone. `reset-failed`
+/// (D801) belongs to the stop seam's implementation, not to this class.
 public record Sealer(CommandRunner runner,
                      WindowReader windows,
                      TicketStore tickets,
@@ -76,18 +90,34 @@ public record Sealer(CommandRunner runner,
     public Result<Sealed> seal(SealJob job) {
         var id = job.builder().id();
 
-        return refuseSealed(id).flatMap(free -> UnitStatus.read(runner,
-                                                                UnitArgv.unitName(id.value())))
-                           .flatMap(status -> factsOf(job, status))
-                           .flatMap(facts -> archived(job, facts));
+        return refuseSealed(id).flatMap(free -> tickets.recorded(id))
+                           .flatMap(recorded -> recorded
+                                                ? confirmed(id)
+                                                : fresh(job));
     }
 
-    /// Stops the ticket's unit, only when the ticket has its record.
+    /// Stops the ticket's unit, only when the ticket's record is durable.
     public Result<Unit> release(TicketId id) {
         return tickets.sealed(id)
                       .flatMap(sealed -> sealed
                                          ? stop.stop(id)
                                          : UnitError.NotSealed.notSealed(id.value()).result());
+    }
+
+    private Result<Unit> refuseSealed(TicketId id) {
+        return tickets.sealed(id)
+                      .flatMap(sealed -> sealed
+                                         ? UnitError.AlreadySealed.alreadySealed(id.value()).result()
+                                         : success(unit()));
+    }
+
+    private Result<Sealed> fresh(SealJob job) {
+        var id = job.builder().id();
+
+        return UnitStatus.read(runner,
+                               UnitStatus.unitName(id.value()))
+                         .flatMap(status -> factsOf(job, status))
+                         .flatMap(facts -> archived(job, facts));
     }
 
     /// The archive is assembled first, so the record carries its pointer before the record's hash is taken; it is kept before the
@@ -117,11 +147,14 @@ public record Sealer(CommandRunner runner,
                                                     Option.some(archive.ref())));
     }
 
-    private Result<Unit> refuseSealed(TicketId id) {
-        return tickets.sealed(id)
-                      .flatMap(sealed -> sealed
-                                         ? UnitError.AlreadySealed.alreadySealed(id.value()).result()
-                                         : success(unit()));
+    /// The record is there and not durable: the same bytes are forced and the directory synced again, then marked, then released.
+    private Result<Sealed> confirmed(TicketId id) {
+        return writer.confirm(id)
+                     .flatMap(hash -> released(id, hash));
+    }
+
+    private Result<Sealed> released(TicketId id, String hash) {
+        return release(id).map(released -> Sealed.sealed(id, hash));
     }
 
     private Result<Sealed> written(TicketId id, RecordBytes bytes) {
@@ -136,17 +169,13 @@ public record Sealer(CommandRunner runner,
     }
 
     private Result<SealFacts> closed(SealJob job, UnitStatus status, Exit exit) {
-        return window(job, status, exit).map(window -> SealFacts.sealFacts(exit,
-                                                                           startedAt(status),
-                                                                           endedAt(status),
-                                                                           window));
+        return window(job, exit).map(window -> SealFacts.sealFacts(exit, startedAt(status), endedAt(status), window));
     }
 
-    private Result<Window> window(SealJob job, UnitStatus status, Exit exit) {
-        return switch (status) {
-            case NotLoaded _ -> success(Window.window(WindowKills.NONE, WindowDeltas.quiet()));
-            case Loaded _ -> windows.close(job.baseline(), job.own(), exit);
-        };
+    private Result<Window> window(SealJob job, Exit exit) {
+        return exit instanceof Lost
+               ? success(Window.window(WindowKills.NONE, WindowDeltas.quiet()))
+               : windows.close(job.baseline(), job.own(), exit);
     }
 
     private static Option<UtcInstant> startedAt(UnitStatus status) {

@@ -48,116 +48,116 @@ class CancelWhileOfferedNeverRunsHttpTest {
 
     @Test
     void cancel_offeredTicket_sealsItCancelledAtOnce_andTheAcceptFindsNoOffer() throws Exception {
-        harness.insertTicket("t-offered", "lane-a", NOW.minusSeconds(5), offered(Instant.now()));
+        harness.insertTicket("toffered0000", "lane-a", NOW.minusSeconds(5), offered(Instant.now()));
 
-        var response = harness.post("/api/v1/tickets/t-offered/cancel?lane=lane-a", SUBMIT_KEY);
+        var response = harness.post("/api/v1/tickets/toffered0000/cancel?lane=lane-a", SUBMIT_KEY);
         var body = json(response.body());
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(body.get("state").asString()).isEqualTo("SEALED(CANCELLED)");
         assertThat(body.get("verdict").asString()).isEqualTo("CANCELLED");
         assertThat(body.get("cause").asString()).isEqualTo("cancelled");
-        assertThat(harness.queryString("SELECT state FROM tickets WHERE id = 't-offered'")).isEqualTo("SEALED");
-        assertThat(stored("t-offered")).isInstanceOf(Sealed.class);
-        assertThat(harness.get("/api/v1/tickets/t-offered", SUBMIT_KEY).body()).contains("SEALED(CANCELLED)");
+        assertThat(harness.queryString("SELECT state FROM tickets WHERE id = 'toffered0000'")).isEqualTo("SEALED");
+        assertThat(stored("toffered0000")).isInstanceOf(Sealed.class);
+        assertThat(harness.get("/api/v1/tickets/toffered0000", SUBMIT_KEY).body()).contains("SEALED(CANCELLED)");
     }
 
     @Test
     void cancel_afterTheAcceptWon_flagsTheRunningTicketAndSealsNothing() throws Exception {
-        harness.insertTicket("t-running", "lane-a", NOW.minusSeconds(5), Running.running(host("h1"), 1, false));
+        harness.insertTicket("trunning0000", "lane-a", NOW.minusSeconds(5), Running.running(host("h1"), 1, false));
 
-        var response = harness.post("/api/v1/tickets/t-running/cancel?lane=lane-a", SUBMIT_KEY);
+        var response = harness.post("/api/v1/tickets/trunning0000/cancel?lane=lane-a", SUBMIT_KEY);
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(stored("t-running")).isEqualTo(Running.running(host("h1"), 1, true));
+        assertThat(stored("trunning0000")).isEqualTo(Running.running(host("h1"), 1, true));
         assertThat(absent(json(response.body()), "verdict")).isTrue();
     }
 
     @Test
     void cancel_offerOlderThanK_isCancelledFromWaiting() throws Exception {
-        harness.insertTicket("t-stale", "lane-a", NOW.minusSeconds(100), offered(NOW.minusSeconds(60)));
+        harness.insertTicket("tstale000000", "lane-a", NOW.minusSeconds(100), offered(NOW.minusSeconds(60)));
 
-        var response = harness.post("/api/v1/tickets/t-stale/cancel?lane=lane-a", SUBMIT_KEY);
+        var response = harness.post("/api/v1/tickets/tstale000000/cancel?lane=lane-a", SUBMIT_KEY);
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(stored("t-stale")).isInstanceOf(Sealed.class);
+        assertThat(stored("tstale000000")).isInstanceOf(Sealed.class);
     }
 
     @Test
     void cancel_aSealedTicket_isRefusedWith409_andTheRowIsUnchanged() throws Exception {
-        harness.insertTicket("t-sealed", "lane-a", NOW.minusSeconds(5), Sealed.sealed(Verdict.Expired.expired(), at(NOW)));
+        harness.insertTicket("tsealed00000", "lane-a", NOW.minusSeconds(5), Sealed.sealed(Verdict.Expired.expired(), at(NOW)));
 
-        var response = harness.post("/api/v1/tickets/t-sealed/cancel?lane=lane-a", SUBMIT_KEY);
+        var response = harness.post("/api/v1/tickets/tsealed00000/cancel?lane=lane-a", SUBMIT_KEY);
 
         assertThat(response.statusCode()).isEqualTo(409);
-        assertThat(stored("t-sealed")).isEqualTo(Sealed.sealed(Verdict.Expired.expired(), at(NOW)));
+        assertThat(stored("tsealed00000")).isEqualTo(Sealed.sealed(Verdict.Expired.expired(), at(NOW)));
     }
 
     @Test
     void cancel_repeat_isRefusedWith409_theFirstSealStays() throws Exception {
-        harness.insertTicket("t-twice", "lane-a", NOW.minusSeconds(5), offered(Instant.now()));
+        harness.insertTicket("ttwice000000", "lane-a", NOW.minusSeconds(5), offered(Instant.now()));
 
-        var first = harness.post("/api/v1/tickets/t-twice/cancel?lane=lane-a", SUBMIT_KEY);
-        var second = harness.post("/api/v1/tickets/t-twice/cancel?lane=lane-a", SUBMIT_KEY);
+        var first = harness.post("/api/v1/tickets/ttwice000000/cancel?lane=lane-a", SUBMIT_KEY);
+        var second = harness.post("/api/v1/tickets/ttwice000000/cancel?lane=lane-a", SUBMIT_KEY);
 
         assertThat(first.statusCode()).isEqualTo(200);
         assertThat(second.statusCode()).isEqualTo(409);
-        assertThat(stored("t-twice")).isInstanceOf(Sealed.class);
+        assertThat(stored("ttwice000000")).isInstanceOf(Sealed.class);
     }
 
     @Test
     void cancel_missingTicket_answers404() throws Exception {
-        assertThat(harness.post("/api/v1/tickets/absent/cancel?lane=lane-a", SUBMIT_KEY).statusCode()).isEqualTo(404);
+        assertThat(harness.post("/api/v1/tickets/absent000000/cancel?lane=lane-a", SUBMIT_KEY).statusCode()).isEqualTo(404);
     }
 
     @Test
     void cancel_keyWithoutTheSubmitRole_isRefusedWith403_andTheOfferStays() throws Exception {
-        harness.insertTicket("t-guarded", "lane-a", NOW.minusSeconds(5), offered(Instant.now()));
+        harness.insertTicket("tguarded0000", "lane-a", NOW.minusSeconds(5), offered(Instant.now()));
 
-        var response = harness.post("/api/v1/tickets/t-guarded/cancel?lane=lane-a", AGENT_KEY);
+        var response = harness.post("/api/v1/tickets/tguarded0000/cancel?lane=lane-a", AGENT_KEY);
 
         assertThat(response.statusCode()).isEqualTo(403);
-        assertThat(stored("t-guarded")).isInstanceOf(Offered.class);
+        assertThat(stored("tguarded0000")).isInstanceOf(Offered.class);
     }
 
     @Test
     void cancel_namingAnotherLane_isRefusedWith409_andTheOfferStays() throws Exception {
-        harness.insertTicket("t-lane-b", "lane-b", NOW.minusSeconds(5), offered(Instant.now()));
+        harness.insertTicket("tlaneb000000", "lane-b", NOW.minusSeconds(5), offered(Instant.now()));
 
-        var response = harness.post("/api/v1/tickets/t-lane-b/cancel?lane=lane-a", SUBMIT_KEY);
+        var response = harness.post("/api/v1/tickets/tlaneb000000/cancel?lane=lane-a", SUBMIT_KEY);
 
         assertThat(response.statusCode()).isEqualTo(409);
         assertThat(response.body()).contains("lane-a");
-        assertThat(stored("t-lane-b")).isInstanceOf(Offered.class);
+        assertThat(stored("tlaneb000000")).isInstanceOf(Offered.class);
     }
 
     @Test
     void cancel_namingAnotherLane_ofAWaitingTicket_leavesItWaiting() throws Exception {
-        harness.insertTicket("t-waiting-b", "lane-b", NOW.minusSeconds(5), Waiting.waiting());
+        harness.insertTicket("twaitingb000", "lane-b", NOW.minusSeconds(5), Waiting.waiting());
 
-        var response = harness.post("/api/v1/tickets/t-waiting-b/cancel?lane=lane-a", SUBMIT_KEY);
+        var response = harness.post("/api/v1/tickets/twaitingb000/cancel?lane=lane-a", SUBMIT_KEY);
 
         assertThat(response.statusCode()).isEqualTo(409);
-        assertThat(stored("t-waiting-b")).isEqualTo(Waiting.waiting());
+        assertThat(stored("twaitingb000")).isEqualTo(Waiting.waiting());
     }
 
     @Test
     void cancel_namingAnotherLane_ofARunningTicket_doesNotFlagIt() throws Exception {
-        harness.insertTicket("t-running-b", "lane-b", NOW.minusSeconds(5), Running.running(host("h1"), 1, false));
+        harness.insertTicket("trunningb000", "lane-b", NOW.minusSeconds(5), Running.running(host("h1"), 1, false));
 
-        var response = harness.post("/api/v1/tickets/t-running-b/cancel?lane=lane-a", SUBMIT_KEY);
+        var response = harness.post("/api/v1/tickets/trunningb000/cancel?lane=lane-a", SUBMIT_KEY);
 
         assertThat(response.statusCode()).isEqualTo(409);
-        assertThat(stored("t-running-b")).isEqualTo(Running.running(host("h1"), 1, false));
+        assertThat(stored("trunningb000")).isEqualTo(Running.running(host("h1"), 1, false));
     }
 
     @Test
     void cancel_namingNoLane_isABadRequest_andTheOfferStays() throws Exception {
-        harness.insertTicket("t-nolane", "lane-a", NOW.minusSeconds(5), offered(Instant.now()));
+        harness.insertTicket("tnolane00000", "lane-a", NOW.minusSeconds(5), offered(Instant.now()));
 
-        assertThat(harness.post("/api/v1/tickets/t-nolane/cancel", SUBMIT_KEY).statusCode()).isEqualTo(400);
-        assertThat(harness.post("/api/v1/tickets/t-nolane/cancel?lane=", SUBMIT_KEY).statusCode()).isEqualTo(400);
-        assertThat(stored("t-nolane")).isInstanceOf(Offered.class);
+        assertThat(harness.post("/api/v1/tickets/tnolane00000/cancel", SUBMIT_KEY).statusCode()).isEqualTo(400);
+        assertThat(harness.post("/api/v1/tickets/tnolane00000/cancel?lane=", SUBMIT_KEY).statusCode()).isEqualTo(400);
+        assertThat(stored("tnolane00000")).isInstanceOf(Offered.class);
     }
 
     private TicketState stored(String id) throws Exception {

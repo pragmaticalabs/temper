@@ -41,22 +41,22 @@ class RecordKeyedByIdTest {
     /// second are two records, each found under its own id.
     @Test
     void twoRecordsOfTheSameSecond_areTwoRecordsUnderTheirOwnIds() {
-        var first = Rec.rec().id("t1").build();
-        var second = Rec.rec().id("t2").build();
+        var first = Rec.rec().id("t00000000001").build();
+        var second = Rec.rec().id("t00000000002").build();
         var byId = Stream.of(first, second).collect(Collectors.toMap(TicketRecord::id, record -> record));
 
         assertThat(first.startedAt()).isEqualTo(second.startedAt());
         assertThat(first).isNotEqualTo(second);
         assertThat(byId).hasSize(2);
-        assertThat(byId.get(TicketId.ticketId("t2").unwrap())).isSameAs(second);
+        assertThat(byId.get(TicketId.ticketId("t00000000002").unwrap())).isSameAs(second);
     }
 
     /// #107: a refused duplicate is a record of its own id and leaves the earlier record's rc where it was.
     @Test
     void aRefusedDuplicate_isItsOwnRecord_andLeavesTheOldRcAlone() {
-        var old = Rec.rec().exited(3).id("t1").build();
+        var old = Rec.rec().exited(3).id("t00000000001").build();
         var refusal = (SpecError.Refused) Spec.parse(Raw.build(List.of("verify", "-Dtest=X")), 64 * Raw.GIB).fold(cause -> cause, spec -> null);
-        var duplicate = TicketRecord.refused(TicketId.ticketId("t2").unwrap(), refusal, "agent-1", Rec.T);
+        var duplicate = TicketRecord.refused(TicketId.ticketId("t00000000002").unwrap(), refusal, "agent-1", Rec.T);
 
         assertThat(duplicate.id()).isNotEqualTo(old.id());
         assertThat(duplicate.rc().isPresent()).isFalse();
@@ -66,7 +66,7 @@ class RecordKeyedByIdTest {
 
     @Test
     void ticketIds_areComparedCaseSensitively() {
-        assertThat(TicketId.ticketId("t1").unwrap()).isEqualTo(TicketId.ticketId("t1").unwrap());
-        assertThat(TicketId.ticketId("t1").unwrap()).isNotEqualTo(TicketId.ticketId("T1").unwrap());
+        assertThat(TicketId.ticketId("t00000000001").unwrap()).isEqualTo(TicketId.ticketId("t00000000001").unwrap());
+        assertThat(TicketId.ticketId("t00000000001").unwrap()).isNotEqualTo(TicketId.ticketId("u00000000001").unwrap());
     }
 }

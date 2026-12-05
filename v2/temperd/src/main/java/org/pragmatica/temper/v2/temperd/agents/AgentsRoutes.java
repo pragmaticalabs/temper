@@ -21,6 +21,7 @@ import org.pragmatica.http.routing.SuccessSpec;
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
+import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollRequest;
 import org.pragmatica.temper.v2.temperd.agents.Agents.RecordFetch;
@@ -72,14 +73,14 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
 
     @Override
     public SliceRouter create(Agents slice, JsonMapper jsonMapper, RouteMountMode mountMode) {
-        return SliceRouter.sliceRouter(RouteSource.routeSource(pollRoute(slice),
-                                                               recordRoute(slice),
-                                                               ingestRoute(slice),
-                                                               sourceRoute(slice),
-                                                               recordReadRoute(slice)),
-                                       ErrorMapper.defaultMapper(),
-                                       jsonMapper,
-                                       mountMode);
+        return FaultLog.router(RouteSource.routeSource(pollRoute(slice),
+                                                       recordRoute(slice),
+                                                       ingestRoute(slice),
+                                                       sourceRoute(slice),
+                                                       recordReadRoute(slice)),
+                               ErrorMapper.defaultMapper(),
+                               jsonMapper,
+                               mountMode);
     }
 
     private static Route<String> pollRoute(Agents slice) {

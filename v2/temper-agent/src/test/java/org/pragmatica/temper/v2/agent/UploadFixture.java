@@ -24,7 +24,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// A ticket directory on a real disk, a controller that answers a script, and the uploader over both: the record is the file's own
 /// bytes, the disk is the buffer, the transport sees exactly what would go on the wire. Single-threaded: plain lists.
 final class UploadFixture {
-    static final TicketId ID = TicketId.fromWire("t1");
+    static final TicketId ID = TicketId.fromWire("t00000000001");
 
     /// One call of the transport: the ticket, the record's bytes and the archive, as the uploader handed them over.
     record Put(TicketId id, byte[] record, byte[] archive) {}
