@@ -43,7 +43,7 @@ import org.pragmatica.temper.v2.controller.Alarm;
 ///   seconds repeats it; settle by the rehearsal's real poll rate before adding a first-seen set).
 ///
 /// Every line is ONE line: [#write] renders every control character of the whole line (C0, DEL, C1 including U+0085, U+2028, U+2029) as
-/// a visible escape (`\n`, `\r`, `\t`, else `\uXXXX`), so a decoded request path or an agent's alarm name cannot forge a second line.
+/// a visible escape (`\n`, `\r`, `\t`, else a backslash, `u` and four hex digits), so a decoded request path or an agent's alarm name cannot forge a second line.
 ///
 /// **Stated limit (frozen Terra router, not fixed here):** a `5xx` the Terra server writes without calling the router never reaches this
 /// class: the draining `503` (admission refuses before routing), the route-not-ready `503`, the missing-local-router `500`, the forwarding
