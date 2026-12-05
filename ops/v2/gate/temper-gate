@@ -95,7 +95,8 @@ class Env:
     def __init__(self, root="/", systemctl="/usr/bin/systemctl", owner=(0, 0), self_pid=None, lib=None):
         self.root, self.systemctl, self.owner = root, systemctl, owner
         self.lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib") if lib is None else lib  # beside this file
-        self.lib_owner = owner  # the uid the lib directory and its source must have: root (a plain attribute, so a test can model another)
+        self.lib_owner = owner  # the uid the lib's source and every directory above it must have: root (a plain attribute, so a test can model another)
+        self.lib_top = "/"  # the walk of those directories ends here, inclusive; a test sets its fixture root (it cannot own /tmp)
         self.self_pid = os.getpid() if self_pid is None else self_pid
         self.uid, self.environ = os.getuid(), os.environ  # step 1 reads these two and nothing else the caller controls
         self.systemd_run = SYSTEMD_RUN
@@ -123,7 +124,7 @@ def host_read(kind, target, owner=None):
     FILE: the bytes. INPUT: the bytes of an installed input, opened O_NOFOLLOW | O_NONBLOCK and checked on the open fd
     (regular file: 86; owner == `owner`: 86; not group- or other-writable: 86; a symlink: 86). COMMAND: stdout of
     `target` = (label, argv), read-only; a non-zero exit or a timeout is unreadable. CODE: the bytes of source the gate will run,
-    held to INPUT's checks on its directory too, every refusal 83 naming the path (see _read_code)."""
+    held to INPUT's checks on every directory above it too, every refusal 83 naming the path (see _read_code)."""
     if kind == COMMAND:
         return _read_command(target)
     if kind == CODE:
@@ -159,26 +160,41 @@ def _read_file(where, owner):
         os.close(fd)
 
 
-def _read_code(where, owner):
-    """The bytes of source the gate will run (C-V227-R1): the directory, then the file inside it by that directory's descriptor, both opened
-    O_NOFOLLOW and checked on the open descriptor: a directory, resp. a regular file, owned by `owner` (the uid), not group- or other-writable.
-    Absent, unreadable or any check failing refuses 83 naming the path: code is never `absent`, and nothing is run before this returns."""
+def _read_code(target, owner):
+    """The bytes of source the gate will run (C-V227-R1, -Q): `target` = (path, top). Every directory from `top` down to the file's own, each
+    opened inside the one above it with O_NOFOLLOW, then the file; each checked on its open descriptor: a directory, resp. a regular file,
+    owned by `owner` (the uid), not group- or other-writable. A writable ancestor would let lib/ be renamed away and another put in its
+    place, so the walk covers them all, `top` included. Absent, unreadable or any check failing refuses 83 naming the path: code is never
+    `absent`, and nothing is run before this returns."""
+    where, top = target
+    held = []
     try:
-        directory = os.path.dirname(where)
-        dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
-            _check_code(os.fstat(dir_fd), owner, directory, stat.S_ISDIR, "a directory")
-            fd = os.open(os.path.basename(where), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
-            try:
-                _check_code(os.fstat(fd), owner, where, stat.S_ISREG, "a regular file")
-                with os.fdopen(fd, "rb", closefd=False) as handle:
-                    return READ, handle.read()
-            finally:
-                os.close(fd)
+            names = _below(where, top)
+            named = [top] + [os.path.join(top, *names[:i + 1]) for i in range(len(names) - 1)]
+            fd = None
+            for name, path in zip([top] + names[:-1], named):
+                fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+                held.append(fd)
+                _check_code(os.fstat(fd), owner, path, stat.S_ISDIR, "a directory")
+            fd = os.open(names[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
+            held.append(fd)
+            _check_code(os.fstat(fd), owner, where, stat.S_ISREG, "a regular file")
+            with os.fdopen(fd, "rb", closefd=False) as handle:
+                return READ, handle.read()
         finally:
-            os.close(dir_fd)
+            for descriptor in held:
+                os.close(descriptor)
     except OSError as e:
         raise Refusal(83, "%s unreadable: %s" % (where, e.strerror or e))
+
+
+def _below(where, top):
+    """The path components of `where` under `top`, the last one the file's own; a path outside `top` refuses 83."""
+    names = os.path.relpath(where, top).split(os.sep)
+    if names[0] == os.pardir:
+        raise Refusal(83, "%s is not under %s" % (where, top))
+    return names
 
 
 def _check_code(info, owner, path, is_kind, kind_name):
@@ -288,7 +304,7 @@ def load_ledger_form(env):
     No import system, so no bytecode cache is read or written; nothing of the lib runs before the reader has checked its directory and
     file. A source that does not compile, or lacks the function, is not a Refusal here: the one catch-all makes it 83."""
     path = os.path.join(env.lib, "ledger_form.py")
-    state, source = host_read(CODE, path, env.lib_owner)
+    state, source = host_read(CODE, (path, env.lib_top), env.lib_owner)
     namespace = {"__name__": "ledger_form"}
     exec(compile(source, path, "exec", dont_inherit=True), namespace)
     return namespace["ledger_last_line"]
@@ -330,7 +346,7 @@ def parse_rows(text):
     """id -> {"kind", "gate_acts": n, "acts": [text after `gate `], "bound"}, in file order. The grammar is at the top: a line that is
     not a note, a blank or a `<key>: <value>` of a known key, or a gate act that is not a well-formed template, refuses 83; `id:` opens a block (and must follow a blank line or the
     top), a blank ends it."""
-    rows, seen, current = {}, set(), None
+    rows, seen, current, current_id = {}, set(), None, None
     for number, line in enumerate(text.split("\n")[:-1], 1):
         if line == "":
             current = None
@@ -343,6 +359,7 @@ def parse_rows(text):
         key, value = m.groups()
         if key == "id":
             current = open_row(rows, seen, current, number, value)
+            current_id = value
         elif current is None:
             raise Refusal(83, "host-gates.rows line %d is outside any row (a row starts with id:)" % number)
         elif key == "act":
@@ -351,6 +368,7 @@ def parse_rows(text):
             if value.startswith("gate "):
                 current["gate_acts"] += 1
                 current["acts"].append(value[len("gate "):])
+                parse_template(current_id, value[len("gate "):], "host-gates.rows line %d: " % number)  # shape and holes, here: every form refuses the same file
         else:
             if key in current["keys"]:
                 raise Refusal(83, "host-gates.rows line %d repeats key %s" % (number, key))
@@ -364,8 +382,6 @@ def parse_rows(text):
     for row_id, row in rows.items():
         if row["kind"] is None:
             raise Refusal(83, "host-gates.rows row %s has no kind" % row_id)
-        for act in row["acts"]:
-            parse_template(row_id, act)  # the act's shape and holes, here, so check, parse and act refuse the same file
     if not rows:
         raise Refusal(83, "host-gates.rows holds no row")
     return rows
@@ -455,12 +471,13 @@ def bytes_bound(env, row_id, row):
     return int(text) + int(m.group(2))
 
 
-def parse_template(row_id, text):
-    """`<template> | target: <predicate>` -> ([(literal, None) | (None, (type, choices))], predicate)."""
+def parse_template(row_id, text, where=""):
+    """`<template> | target: <predicate>` -> ([(literal, None) | (None, (type, choices))], predicate). A hole fills exactly one token
+    (host-gates.rows): `KEY={hole}` is malformed. `where` prefixes a refusal with the file line the act came from."""
     template, separator, target = text.partition(" | target: ")
     tokens = template.split(" ")
     if not separator or "" in tokens or not target:
-        raise Refusal(83, "row %s has an act that is not '<template> | target: <predicate>'" % row_id)
+        raise Refusal(83, "%srow %s has an act that is not '<template> | target: <predicate>'" % (where, row_id))
     parsed = []
     for token in tokens:
         if "{" not in token and "}" not in token:
@@ -468,7 +485,7 @@ def parse_template(row_id, text):
             continue
         m = HOLE.match(token)
         if m is None or m.group(1) not in HOLES or (HOLES[m.group(1)][0] == "choice") != (m.group(2) is not None):
-            raise Refusal(83, "row %s has a malformed hole %s" % (row_id, token))
+            raise Refusal(83, "%srow %s has a malformed hole %s" % (where, row_id, token))
         parsed.append((None, (m.group(1), m.group(2))))
     return parsed, target
 

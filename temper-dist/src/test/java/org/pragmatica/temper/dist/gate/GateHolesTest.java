@@ -106,7 +106,7 @@ class GateHolesTest {
         var result = host.run("--check", "drift-read");
 
         assertThat(result.rc()).as(result.err()).isEqualTo(83);
-        assertThat(result.err()).isEqualTo("temper-gate: refuse 83 row h-notarget has an act that is not '<template> | target: <predicate>'\n");
+        assertThat(result.err()).matches("temper-gate: refuse 83 host-gates\\.rows line \\d+: row h-notarget has an act that is not '<template> \\| target: <predicate>'\n");
     }
 
     /// One table: the hole kinds are listed in exactly one place, which both the shape check and the token fit read.

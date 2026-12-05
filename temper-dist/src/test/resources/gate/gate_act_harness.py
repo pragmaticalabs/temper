@@ -43,6 +43,7 @@ if config.get("selftest"):  # the instrument's control: each of these must end i
     elif selftest == "osopen":
         os.open(os.path.join(root, "etc", "temper", "ledger"), os.O_WRONLY)
 env = gate.Env(root=root, systemctl=os.path.join(root, "systemctl"), owner=ids, self_pid=config["self_pid"])
+env.lib_top = root  # the lib's ancestors are checked up to the fixture root (a test cannot own /tmp)
 env.uid = config["uid"]
 env.environ = {} if config["sudo_uid"] is None else {"SUDO_UID": config["sudo_uid"]}
 if config["exec"] == "record":

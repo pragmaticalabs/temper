@@ -113,11 +113,11 @@ class GateSurfaceTest {
 
         assertThat(opens).containsExactly("fd = os.open(where, flags)",
                                           "with os.fdopen(fd, \"rb\", closefd=False) as handle:",
-                                          "dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)",
-                                          "fd = os.open(os.path.basename(where), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)",
+                                          "fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)",
+                                          "fd = os.open(names[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)",
                                           "with os.fdopen(fd, \"rb\", closefd=False) as handle:");
         assertThat(reads).containsExactly("state, data = host_read(INPUT, env.path(INPUT_DIR + \"/\" + name), env.owner)",
-                                          "state, source = host_read(CODE, path, env.lib_owner)",
+                                          "state, source = host_read(CODE, (path, env.lib_top), env.lib_owner)",
                                           "state, data = host_read(FILE, env.path(\"/etc/passwd\"))",
                                           "state, data = host_read(FILE, memory_max_path(env, m.group(1)))",
                                           "state, out = host_read(COMMAND, (\"systemctl show %s\" % unit, command))",
