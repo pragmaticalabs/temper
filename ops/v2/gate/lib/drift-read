@@ -1393,7 +1393,7 @@ def read_aether(ctx):
     except Unread as e:
         o.unread.append("aether: %s" % e)
         return o
-    admins = frozenset(view.canon(n) for n in listed)
+    admins = frozenset(listed)
     allowed = {"root", subject.user, view.canon(ctx["taken_as"])} | admins | set(listed)  # raw listed names too: an alias is a name, not its uid
     exempt = admins if account is not None else admins | {AETHER}  # aether is read (as a subject of its own) only where it exists and is no admin
     reach_aliases(edges, view)
