@@ -64,7 +64,11 @@ class TermsProgramReadsTheTermsTest {
 
     @Test
     void theRealProgramAnswersTheFourTermsAndTheFileHash_throughTheClient(@TempDir Path root) throws Exception {
-        var terms = installed(root, fixture(root)).read().unwrap();
+        var read = installed(root, fixture(root)).read();
+
+        assertThat(read.isSuccess()).as("the real program's answers, read through the client: %s", read).isTrue();
+
+        var terms = read.unwrap();
 
         assertThat(terms.a()).isEqualTo(1610625081L);
         assertThat(terms.guard().arcCap()).isEqualTo(4294967296L);
