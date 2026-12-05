@@ -9,7 +9,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// (401, 403) is terminal, exit 31; a missing route or ticket (404) is terminal, exit 30, and the message names the path; a
 /// request timeout (408), a rate limit (429) and a server error (5xx) heal, counted as unreached, 21. The table is CLOSED
 /// (C-S5M-WP4): every other status, the 3xx and the remaining 4xx included, is terminal, 32, and the message names the status.
-/// The exit codes of the failures not made of a status are pinned beside them.
+/// The exit codes of the failures not made of a status are pinned beside them. F5/F6 (report v214): the edges of the closed rows
+/// are pinned too, one test each: 600 (one above the 5xx upper bound), a 1xx, a 201 and a 407 are each 32, never healed.
 class ReadStatusTableTest {
     private static ReadFailure rowOf(int status) {
         var result = ReadFailure.ofStatus(status, "/api/v1/tickets/t-1");
@@ -113,6 +114,31 @@ class ReadStatusTableTest {
     @Test
     void status204_aSuccessThatIsNot200_isTerminal() {
         assertClosed(rowOf(204), "204");
+    }
+
+    @Test
+    void status600_oneAboveTheServerErrors_isTerminalProtocol32() {
+        assertClosed(rowOf(600), "600");
+    }
+
+    @Test
+    void status100_aInformationalStatus_isTerminalProtocol32() {
+        assertClosed(rowOf(100), "100");
+    }
+
+    @Test
+    void status101_aInformationalStatus_isTerminalProtocol32() {
+        assertClosed(rowOf(101), "101");
+    }
+
+    @Test
+    void status201_aSuccessThatIsNot200_isTerminalProtocol32() {
+        assertClosed(rowOf(201), "201");
+    }
+
+    @Test
+    void status407_proxyAuthRequired_isTerminalProtocol32_notAuth31() {
+        assertClosed(rowOf(407), "407");
     }
 
     @Test

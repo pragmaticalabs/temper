@@ -57,4 +57,16 @@ class WaitTerminalReadTest {
         assertThat(result.code()).isZero();
         assertThat(reads.readsOf("t")).hasSizeGreaterThan(2);
     }
+
+    @Test
+    void everyStatusOutsideTheTable_endsTheWaitAt32_afterExactlyOneRead() {
+        for (var status : new int[]{100, 101, 201, 407, 600}) {
+            var time = new FakeTime();
+            var reads = new ScriptedReads(time).ticket("t", answeringStatus(status));
+            var result = run(spec(MINUTE.multipliedBy(10), "t"), time, reads);
+
+            assertThat(result.code()).as("status %d", status).isEqualTo(32);
+            assertThat(reads.readsOf("t")).as("status %d", status).containsExactly("t@0");
+        }
+    }
 }
