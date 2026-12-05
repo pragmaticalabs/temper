@@ -169,6 +169,13 @@ public sealed interface HostAdapters {
         return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class));
     }
 
+    /// The bytes of a file as written, for a caller that has proven it present through `HostFiles.present` (the archive's parts,
+    /// whose sha256 is over the bytes, not a decoded text). It sits here because the access gate admits `Files.read*` outside the
+    /// seam only in this file.
+    static Result<byte[]> bytes(Path file, Fn1<Cause, Throwable> failure) {
+        return Result.lift(failure, () -> Files.readAllBytes(file));
+    }
+
     private static Result<Option<String>> absentIsAnAnswer(Cause cause) {
         return cause instanceof Absent
                ? success(none())

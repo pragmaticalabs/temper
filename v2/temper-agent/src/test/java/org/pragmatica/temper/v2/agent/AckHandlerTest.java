@@ -136,7 +136,7 @@ class AckHandlerTest {
         };
 
         AckHandler.ackHandler(spy, logged::add).acknowledge(List.of(ID)).unwrap();
-        assertThat(order).hasSize(6).last().isEqualTo("record.json");
+        assertThat(order).containsExactly("archive.tar", "log-tail.txt", "reports.xml", "accept.json", "grant.json", "uploaded", "record.json");
     }
 
     @Test

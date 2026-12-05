@@ -56,7 +56,7 @@ public sealed interface DiskArchiveStore {
     }
 
     private static Result<byte[]> read(Path file) {
-        return Result.lift(unusable(file), (ThrowingFn0<byte[]>)() -> Files.readAllBytes(file));
+        return HostAdapters.bytes(file, unusable(file));
     }
 
     private static Result<Unit> kept(Path ticket, byte[] tar) {
