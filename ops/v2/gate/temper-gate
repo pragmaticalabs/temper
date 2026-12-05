@@ -239,7 +239,7 @@ def outcome(call, doing):
         return call(), None
     except Refusal as r:
         return None, r
-    except (Exception, KeyboardInterrupt) as e:
+    except Exception as e:
         return None, Refusal(83, "uncaught %s while %s: %s" % (type(e).__name__, doing, repr(str(e))[:80]))
 
 
