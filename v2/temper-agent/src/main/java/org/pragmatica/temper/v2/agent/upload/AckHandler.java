@@ -17,18 +17,21 @@ import static org.pragmatica.lang.Unit.unit;
 
 /// Package RP-A item 10d, the answer's `acks[]` (design 505-516: the agent deletes its buffer on the ack): for a ticket this host
 /// sealed AND was told is stored (`uploaded`, set only on a `201` or `200`), the buffer's files go, `record.json` LAST, so a
-/// crash in between leaves a sealed ticket (it stays out of the book) and never a book entry without its record. An ack for any
+/// crash in between leaves a sealed ticket (it stays out of the book) and never a book entry without its record. The durable marker
+/// (`record.durable`) goes just before the record: a marker whose record is gone fails the poll's `sealed` list (`SealedHashes`), while
+/// a record without its marker is a ticket the seal confirms again, uploads again (a `200`) and acks again, so the crash window heals. An ack for any
 /// other ticket (not on this host, sealed but not uploaded, already deleted) deletes nothing and is logged: the controller's
 /// statement alone never removes a record the controller was not seen to store. One ack that cannot be applied does not stop the
 /// others; the failure is returned and the next answer repeats the ack (the removal is repeatable).
 public record AckHandler(UploadBuffer buffer, Consumer<String> log) implements AnswerExtras {
-    /// The archive first, the book's files next, the mark, and `record.json` last.
+    /// The archive first, the book's files next, the marks, and `record.json` last.
     static final List<String> DELETE_ORDER = List.of(UploadPaths.ARCHIVE,
                                                      UploadPaths.LOG_TAIL,
                                                      UploadPaths.REPORTS,
                                                      BookPaths.ACCEPT,
                                                      BookPaths.GRANT,
                                                      UploadPaths.UPLOADED,
+                                                     BookPaths.DURABLE,
                                                      BookPaths.SEALED);
 
     public AckHandler(UploadBuffer buffer, Consumer<String> log) {
