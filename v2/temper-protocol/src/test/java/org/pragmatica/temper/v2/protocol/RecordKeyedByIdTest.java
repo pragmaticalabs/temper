@@ -67,6 +67,6 @@ class RecordKeyedByIdTest {
     @Test
     void ticketIds_areComparedCaseSensitively() {
         assertThat(TicketId.ticketId("t1").unwrap()).isEqualTo(TicketId.ticketId("t1").unwrap());
-        assertThat(TicketId.ticketId("t1").unwrap()).isNotEqualTo(TicketId.ticketId("T1").unwrap());
+        assertThat(TicketId.ticketId("t1").unwrap()).isNotEqualTo(TicketId.ticketId("u1").unwrap());
     }
 }

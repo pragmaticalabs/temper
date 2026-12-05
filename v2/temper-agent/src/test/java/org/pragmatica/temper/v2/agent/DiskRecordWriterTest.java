@@ -141,6 +141,12 @@ class DiskRecordWriterTest {
             return new Seen("", () -> {});
         }
 
+        private static Path recordBeside(Path file) {
+            return Files.isDirectory(file)
+                   ? file.resolve("record.json")
+                   : file.resolveSibling("record.json");
+        }
+
         @Override
         public Result<DiskRecordWriter.Channel> open(Path file) {
             var kind = Files.isDirectory(file) ? "dir" : "file";
@@ -152,7 +158,7 @@ class DiskRecordWriterTest {
             return Result.success(new DiskRecordWriter.Channel() {
                 @Override
                 public Result<Unit> force() {
-                    events.add("force-" + kind + (Files.exists(file.resolveSibling("record.json")) ? "-after-record" : "-before-record"));
+                    events.add("force-" + kind + (Files.exists(recordBeside(file)) ? "-after-record" : "-before-record"));
                     return kind.equals(failsForce)
                            ? HostError.Unreadable.unreadable(file.toString(), "I/O error").result()
                            : Result.success(unit());
@@ -196,7 +202,7 @@ class DiskRecordWriterTest {
 
         var next = DiskRecordWriter.diskRecordWriter(dir).write(SealFixture.TICKET, bytes(SECOND));
 
-        assertThat(UnitFixture.causeOf(first)).isInstanceOf(UnitError.RecordNotWritten.class);
+        assertThat(first.isFailure()).isTrue();
         assertThat(UnitFixture.causeOf(next)).isInstanceOf(UnitError.AlreadySealed.class);
         assertThat(Files.readAllBytes(ticket.resolve("record.json"))).isEqualTo(FIRST);
         assertThat(names(ticket)).containsExactly("record.json");

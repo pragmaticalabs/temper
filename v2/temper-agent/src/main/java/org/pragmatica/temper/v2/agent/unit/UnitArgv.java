@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.unit;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -28,22 +29,33 @@ public record UnitArgv(String uid, String jobScript) {
     private static final long GIB = 1L<< 30;
     private static final String PROGRAM = "systemd-run";
 
+    /// Every way in is checked by the type itself, as `TicketId`'s is: the canonical constructor refuses what `unitArgv` refuses,
+    /// so no vector exists with an empty uid (`DOCKER_HOST=unix:///run/user//docker.sock`) or a script that is not a normalised
+    /// absolute path. A constructor has no failure channel but an exception.
     public UnitArgv(String uid, String jobScript) {
-        this.uid = uid;
-        this.jobScript = jobScript;
+        var checked = checked(uid, jobScript).unwrap();
+
+        this.uid = checked.uid();
+        this.jobScript = checked.jobScript();
         Components.nonNull(this);
     }
 
-    /// The argv builder of uid `<T>` (digits) and the absolute path of `job.sh`.
+    /// The argv builder of uid `<T>` (digits) and the absolute, normalised path of `job.sh`.
     public static Result<UnitArgv> unitArgv(String uid, String jobScript) {
+        return checked(uid, jobScript).map(checked -> new UnitArgv(checked.uid(), checked.jobScript()));
+    }
+
+    private static Result<Checked> checked(String uid, String jobScript) {
         return Verify.ensure(uid, UnitArgv::isUid, UnitError.NotAUid::notAUid).flatMap(valid -> withScript(valid,
                                                                                                            jobScript));
     }
 
-    private static Result<UnitArgv> withScript(String uid, String jobScript) {
-        return Verify.ensure(jobScript, UnitArgv::isAbsolute, UnitError.NotAJobScript::notAJobScript).map(script -> new UnitArgv(uid,
-                                                                                                                                 script));
+    private static Result<Checked> withScript(String uid, String jobScript) {
+        return Verify.ensure(jobScript, UnitArgv::isNormalisedAbsolute, UnitError.NotAJobScript::notAJobScript).map(script -> new Checked(uid,
+                                                                                                                                          script));
     }
+
+    private record Checked(String uid, String jobScript) {}
 
     /// The unit name of a ticket, as the book and `systemctl` spell it.
     public static String unitName(String ticket) {
@@ -119,7 +131,12 @@ public record UnitArgv(String uid, String jobScript) {
                      .allMatch(code -> code >= '0' && code <= '9');
     }
 
-    private static boolean isAbsolute(String path) {
-        return path.startsWith("/");
+    /// Absolute and equal to its own normal form: no `..` or `.` segment, no `//`, no trailing `/` (`/a/../../x` names `/x`).
+    private static boolean isNormalisedAbsolute(String path) {
+        return path.startsWith("/") && Arrays.stream(path.substring(1).split("/", -1)).noneMatch(UnitArgv::isNotAName);
+    }
+
+    private static boolean isNotAName(String segment) {
+        return segment.isEmpty() || segment.equals(".") || segment.equals("..");
     }
 }

@@ -1,17 +1,31 @@
 package org.pragmatica.temper.v2.agent.unit;
 
+import java.util.List;
+
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.book.UnitIdentities;
+import org.pragmatica.temper.v2.agent.book.UnitIdentity;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.unit.UnitStatus.Loaded;
+import org.pragmatica.temper.v2.agent.unit.UnitStatus.NotLoaded;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
+import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
 
 
-/// STUB (red commit): the real stop lands with the fix.
+/// The one stop of a job unit (cancel, deadline, release; design `agent-stop`, S2:AgentStaleUnitRecordTest): the agent stops only a
+/// unit it started. It reads the identity recorded at start (`unit.json`), reads the unit ONCE (name, `FragmentPath` and
+/// `InvocationID` come from the same `show`, so they are one instant), and only when all three equal the record runs
+/// `systemctl --user stop`, then `reset-failed` (D801). Anything else stops nothing: no recorded identity, an identity or a status
+/// that cannot be read, a status of another `FragmentPath` or `InvocationID` (another v2 job's unit, a later run of the name) is a
+/// typed refusal. A unit that is not loaded is already released: success, with nothing to stop (the seam's idempotence).
+///
+/// MARKED GUESS: with `CollectMode=inactive` a stopped unit is collected, so `reset-failed` of it may exit non-zero ("not loaded");
+/// a non-zero `reset-failed` is accepted when a fresh read shows the unit gone, and is a failure when the unit is still there.
 public record IdentityStop(CommandRunner runner, UnitIdentities identities) implements UnitStop {
     public IdentityStop(CommandRunner runner, UnitIdentities identities) {
         this.runner = runner;
@@ -25,6 +39,63 @@ public record IdentityStop(CommandRunner runner, UnitIdentities identities) impl
 
     @Override
     public Result<Unit> stop(TicketId id) {
-        return Result.success(unit());
+        return identities.find(id)
+                         .flatMap(found -> found.map(identity -> checked(id, identity))
+                                                .or(UnitError.NoIdentity.noIdentity(id.value()).result()));
+    }
+
+    private Result<Unit> checked(TicketId id, UnitIdentity identity) {
+        return UnitStatus.read(runner,
+                               UnitArgv.unitName(id.value()))
+                         .flatMap(status -> switch (status) {
+            case NotLoaded _ -> success(unit());
+            case Loaded live -> matching(identity, live).flatMap(matched -> stopped(live.unit()));
+        });
+    }
+
+    private static Result<Unit> matching(UnitIdentity identity, Loaded live) {
+        return identity.name()
+                       .equals(live.unit()) && identity.fragmentPath()
+                                                       .equals(live.fragmentPath()) && identity.invocationId()
+                                                                                               .equals(live.invocationId())
+               ? success(unit())
+               : UnitError.IdentityMismatch.identityMismatch(live.unit(),
+                                                             describe(identity, live))
+                                           .result();
+    }
+
+    private static String describe(UnitIdentity identity, Loaded live) {
+        return "recorded " + identity.name()
+             + " " + identity.fragmentPath()
+             + " " + identity.invocationId()
+             + ", live " + live.unit()
+             + " " + live.fragmentPath()
+             + " " + live.invocationId();
+    }
+
+    private Result<Unit> stopped(String unit) {
+        return command(List.of("systemctl", "--user", "stop", unit)).flatMap(done -> resetFailed(unit));
+    }
+
+    private Result<Unit> command(List<String> argv) {
+        return runner.run(argv)
+                     .flatMap(output -> output.stdout(argv))
+                     .map(text -> unit());
+    }
+
+    private Result<Unit> resetFailed(String unit) {
+        var argv = List.of("systemctl", "--user", "reset-failed", unit);
+
+        return runner.run(argv)
+                     .flatMap(output -> output.exit() == 0
+                                        ? success(unit())
+                                        : gone(unit).flatMap(absent -> absent
+                                                                       ? success(unit())
+                                                                       : output.stdout(argv)
+                                                                               .map(text -> unit())));
+    }
+
+    private Result<Boolean> gone(String unit) {
+        return UnitStatus.read(runner, unit).map(status -> status instanceof NotLoaded);
     }
 }
