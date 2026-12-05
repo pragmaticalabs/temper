@@ -76,6 +76,4 @@ public sealed interface GateDecision {
             case RequiredChecks.NoneRequired _ -> List.of("no-required-checks");
         };
     }
-
-    record unused() implements GateDecision {}
 }
