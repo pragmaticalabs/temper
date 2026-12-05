@@ -11,10 +11,11 @@ import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.parse.Number.parseLong;
 
 
-/// What one `temper-terms` run left behind: its exit code and standard output. The contract (r3 §1): exit 0 means stdout is
-/// exactly `^[0-9]+\n$` (empty for `check`); every other outcome is a failure, never a partial or default value.
+/// What one `temper-terms` run left behind: its exit code and standard output. The contract (r3 §1 as extended by C-WP9-TERMS):
+/// exit 0 means stdout is exactly `^[0-9]+\n$` (empty for `check`, `^[0-9a-f]{64}\n$` for `sha256`); every other outcome is a failure, never a partial or default value.
 record Completed(String command, int exitCode, String output) {
     private static final Pattern ONE_INTEGER = Pattern.compile("[0-9]+\n");
+    private static final Pattern ONE_DIGEST = Pattern.compile("[0-9a-f]{64}\n");
 
     static Completed completed(String command, int exitCode, String output) {
         return new Completed(command, exitCode, output);
@@ -24,6 +25,12 @@ record Completed(String command, int exitCode, String output) {
     Result<Long> integer() {
         return exited().flatMap(this::digits)
                      .flatMap(this::asLong);
+    }
+
+    /// The one sha-256 the command printed (C-WP9-TERMS): 64 lowercase hex characters and a newline.
+    Result<Sha256> digest() {
+        return exited().flatMap(this::hex)
+                     .flatMap(Sha256::sha256);
     }
 
     /// The exit code alone: `check` prints nothing.
@@ -39,6 +46,10 @@ record Completed(String command, int exitCode, String output) {
 
     private Result<String> digits(String text) {
         return Verify.ensure(text, Verify.Is::matches, ONE_INTEGER, this::unexpected).map(String::strip);
+    }
+
+    private Result<String> hex(String text) {
+        return Verify.ensure(text, Verify.Is::matches, ONE_DIGEST, this::unexpected).map(String::strip);
     }
 
     private Result<Unit> empty(String text) {

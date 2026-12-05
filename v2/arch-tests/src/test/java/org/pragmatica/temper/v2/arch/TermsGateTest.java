@@ -12,6 +12,9 @@ import org.pragmatica.temper.archfixtures.CallsTheCaller;
 import org.pragmatica.temper.archfixtures.Clean;
 import org.pragmatica.temper.archfixtures.ConcatsTomlPath;
 import org.pragmatica.temper.archfixtures.ExecsProgram;
+import org.pragmatica.temper.archfixtures.HashesSomethingElse;
+import org.pragmatica.temper.archfixtures.HashesTermsFile;
+import org.pragmatica.temper.archfixtures.HashesTomlUnderTerms;
 import org.pragmatica.temper.archfixtures.NamesMeminfo;
 import org.pragmatica.temper.archfixtures.NamesMeminfoOnceInInitializer;
 import org.pragmatica.temper.archfixtures.NamesMeminfoTwiceInInitializer;
@@ -127,6 +130,37 @@ class TermsGateTest {
         assertThat(TermsGate.violations(classes(ConcatsTomlPath.class), nothingAllowed())).singleElement()
                                                                                            .asString()
                                                                                            .isEqualTo("PATH " + FIXTURES + "ConcatsTomlPath.java:path names a string the terms client owns");
+    }
+
+    // ---- HASH (C-WP9-TERMS E4): `temper-terms sha256` is the only terms hasher
+
+    @Test
+    void hashingTheTermsFile_isRedAsHash_notOnlyAsPath() {
+        assertThat(TermsGate.violations(classes(HashesTermsFile.class), nothingAllowed())).anyMatch(text -> text.startsWith("HASH"))
+                                                                                            .anyMatch(text -> text.contains("HashesTermsFile"));
+    }
+
+    @Test
+    void hashingATermsTomlBuiltByConcatenation_isRedAsHash() {
+        assertThat(TermsGate.violations(classes(HashesTomlUnderTerms.class), nothingAllowed())).anyMatch(text -> text.startsWith("HASH"))
+                                                                                                .anyMatch(text -> text.contains("HashesTomlUnderTerms"));
+    }
+
+    @Test
+    void hashingSomethingElse_isGreen_theLedgerMd5IsNotTouched() {
+        assertThat(TermsGate.violations(classes(HashesSomethingElse.class), nothingAllowed())).isEmpty();
+    }
+
+    @Test
+    void aPinnedClass_isStillRedWhenItHashesTheTermsFile() {
+        var policy = Policy.policy(Set.of(HashesTermsFile.class.getName()), List.of(), Set.of(), true);
+
+        assertThat(TermsGate.violations(classes(HashesTermsFile.class), policy)).anyMatch(text -> text.startsWith("HASH"));
+    }
+
+    @Test
+    void namingATermsPathWithoutHashing_isRedAsPathOnly() {
+        assertThat(TermsGate.violations(classes(NamesTermsPath.class), nothingAllowed())).noneMatch(text -> text.startsWith("HASH"));
     }
 
     // ---- MEMINFO and its ratcheted exception list
