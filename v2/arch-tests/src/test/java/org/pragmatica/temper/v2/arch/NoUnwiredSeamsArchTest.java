@@ -193,7 +193,7 @@ class NoUnwiredSeamsArchTest {
     }
 
     @ArchTest
-    static void theRegisterTags_followTheRuling() throws IOException {
+    static void theRegisterTags_followTheRuling(JavaClasses classes) throws IOException {
         var entries = productionRegister();
 
         assertThat(tagViolations(entries, AnswerBody.class)).isEmpty();
@@ -204,7 +204,7 @@ class NoUnwiredSeamsArchTest {
 
     /// Instrument check: the tag rule is red on a wrong tag, so a green rule over the real register is a finding (C-V219-F3).
     @ArchTest
-    static void theTagRule_flagsAWrongTag() {
+    static void theTagRule_flagsAWrongTag(JavaClasses classes) {
         var wrong = register(String.join("\n",
                                          "PendingUnitStop.stop\tNEVER-SENT\tacks\tPollTransaction.java:196\tstop",
                                          "JobBookWriter.discardOlderThan\tNEVER-SENT\t-\tPollTransaction.java:191\tdiscard",
