@@ -47,6 +47,12 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- TermsProgramReadsTheTermsTest runs the real temper-terms program (a script in the sibling module) through the client. -->
+                    <systemPropertyVariables>
+                        <temper.terms.script>${project.basedir}/../temper-terms/src/main/python/temper-terms</temper.terms.script>
+                    </systemPropertyVariables>
+                </configuration>
                 <executions>
                     <!-- The unit's ExecStart jar is a build output (item 5): its test runs after `package`, so the default
                          test phase leaves it out and the integration-test phase runs it. -->

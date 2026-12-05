@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -82,6 +83,20 @@ final class ProductionWiringFixture {
         return Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "h", "TEMPER_AGENT_DIR", dir.toString());
     }
 
+    /// The loop over the production wiring that answers `first`, then `next`, one per poll.
+    PollLoop loopReplying(PollReply first, PollReply next) {
+        var replies = new ArrayDeque<>(List.of(first, next));
+        var production = AgentMain.assemble(environment(), stop).unwrap();
+        var calls = new EntryFixtures.Calls();
+
+        return PollLoop.pollLoop(EntryFixtures.source(calls),
+                                 body -> success(replies.remove()),
+                                 production.book(),
+                                 production.extras(),
+                                 new EntryFixtures.MemoryEpochs(calls, 4),
+                                 FaultHook.none());
+    }
+
     private static PollLoop over(PollLoop production, PollReply reply) {
         var calls = new EntryFixtures.Calls();
 
@@ -110,6 +125,11 @@ final class ProductionWiringFixture {
                              Option<AnswerBody.DesiredAgent> desiredAgent,
                              List<String> alarms) {
         return new PollReply.Answered(new AnswerBody(9, Option.none(), List.of(), List.of(), List.of(), cancels, acks, hCtlOverride, desiredAgent, alarms));
+    }
+
+    /// An answer that carries the epoch `epoch` and states nothing else: the agent that owns none adopts it.
+    static PollReply adopting(long epoch) {
+        return new PollReply.Answered(EntryFixtures.answer(Option.some(epoch), List.of(), List.of(), List.of()));
     }
 
     static PollReply retired() {

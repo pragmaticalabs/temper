@@ -11,6 +11,7 @@ import org.pragmatica.temper.v2.agent.book.BookPaths;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.EntryFixtures.ID;
 import static org.pragmatica.temper.v2.agent.EntryFixtures.OTHER;
+import static org.pragmatica.temper.v2.agent.ProductionWiringFixture.adopting;
 import static org.pragmatica.temper.v2.agent.ProductionWiringFixture.retired;
 import static org.pragmatica.temper.v2.agent.ProductionWiringFixture.revoking;
 
@@ -42,6 +43,22 @@ class AgentMainProductionWiringTest {
 
         assertThat(polled.isSuccess()).as("the poll").isTrue();
         assertThat(host.stop.stopped).as("the units stopped").containsExactly(ID);
+    }
+
+    /// C-V219 N2: one rule for both inputs. A `410` deletes every `accept.json` of the book as `revoked[]` does, so the epoch the next
+    /// answer adopts finds nothing to discard (`discardOlderThan` succeeds only on an empty book).
+    @Test
+    void anAnswer410WithABook_leavesNoAcceptJson_andTheNextAdoptionDoesNotStall(@TempDir Path dir) throws IOException {
+        var host = new ProductionWiringFixture(dir);
+        host.running(ID);
+        host.accepted(OTHER);
+        var loop = host.loopReplying(retired(), adopting(6));
+
+        assertThat(loop.pollOnce().isSuccess()).as("the 410 poll").isTrue();
+        assertThat(host.has(ID, BookPaths.ACCEPT)).as("the running job's accept.json").isFalse();
+        assertThat(host.has(OTHER, BookPaths.ACCEPT)).as("the accepted job's accept.json").isFalse();
+        assertThat(host.stop.stopped).as("the units stopped").containsExactly(ID);
+        assertThat(loop.pollOnce().isSuccess()).as("the poll that adopts the next epoch").isTrue();
     }
 
     @Test

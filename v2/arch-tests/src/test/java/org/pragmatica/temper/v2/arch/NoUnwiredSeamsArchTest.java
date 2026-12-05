@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.arch;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import com.tngtech.archunit.core.domain.JavaCall;
@@ -12,9 +13,6 @@ import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 
-import org.pragmatica.temper.v2.agent.adapter.HostExtras;
-import org.pragmatica.temper.v2.agent.adapter.JobBookWriter;
-import org.pragmatica.temper.v2.agent.adapter.PendingUnitStop;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -34,7 +32,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 @AnalyzeClasses(packages = "org.pragmatica.temper.v2.agent", importOptions = ImportOption.DoNotIncludeTests.class)
 class NoUnwiredSeamsArchTest {
     private static final String AGENT = "org.pragmatica.temper.v2.agent.";
-    private static final Set<String> PENDING_STAND_INS = Set.of(AGENT + "adapter.PendingUnitStop");
+    /// The register: one entry per seam method of the agent's main classes that fails naming what it waits for (`Class.method`), each
+    /// with what it waits for. A stand-in that is not here turns the rule red; one that is gone turns it red too. U2/WP8 delete entries;
+    /// the U5 rehearsal's first step requires this map EMPTY (C-V219).
+    private static final Map<String, String> PENDING_STAND_INS = Map.of("PendingUnitStop.stop", "WP8's identity-checked unit stop (U2)",
+                                                                        "JobBookWriter.accept", "WP8's accept.json write",
+                                                                        "JobBookWriter.grant", "WP8's grant.json write, for an id that holds an accept.json",
+                                                                        "JobBookWriter.start", "WP8's unit start",
+                                                                        "JobBookWriter.discardOlderThan", "WP8's discard of older epochs, for a book that holds something",
+                                                                        "HostExtras.unstated", "the window, drift guard and self-update, for an answer that states one");
     private static final Set<String> BUILDS_A_FAILURE = Set.of(AGENT + "entry.AgentError$Pending", AGENT + "entry.AgentError", "org.pragmatica.lang.Cause");
     private static final Set<String> ANSWERS_YES = Set.of("org.pragmatica.lang.Result.success",
                                                          "org.pragmatica.lang.Unit.unit",
@@ -129,8 +135,9 @@ class NoUnwiredSeamsArchTest {
     }
 
     @ArchTest
-    static void theStandInsForAPendingSeam_areExactlyPendingUnitStop(JavaClasses classes) {
-        assertThat(standIns(classes)).containsExactlyInAnyOrderElementsOf(PENDING_STAND_INS);
+    static void theStandInsForAPendingSeam_areExactlyTheRegisteredSeamMethods(JavaClasses classes) {
+        assertThat(standIns(classes)).containsExactlyInAnyOrderElementsOf(PENDING_STAND_INS.keySet());
+        assertThat(PENDING_STAND_INS.values()).as("each entry says what it waits for").allMatch(reason -> !reason.isBlank());
     }
 
     @ArchTest
@@ -147,19 +154,15 @@ class NoUnwiredSeamsArchTest {
         assertThat(byShape(control)).containsExactly(NoOpSeamFixture.class.getName() + ".apply(" + "org.pragmatica.temper.v2.protocol.poll.AnswerBody)");
     }
 
-    /// Instrument check: the stand-in rule flags a `Pending*` class and a seam whose only method fails pending, and passes a seam that
-    /// delegates, so a green rule over the real classes is a finding.
+    /// Instrument check: the stand-in rule counts seam METHODS: it flags a `Pending*` class, a seam method that only fails pending, and the
+    /// one pending method of a class whose other seam methods do real work (C-V219 F3), and passes the methods that delegate or answer.
     @ArchTest
-    static void theStandInRule_flagsTheTwoShapes_andOnlyThem(JavaClasses classes) {
+    static void theStandInRule_flagsEachPendingSeamMethod_andOnlyThem(JavaClasses classes) {
         var control = new ClassFileImporter().importClasses(PendingNamedFixture.class,
                                                             PendingShapeFixture.class,
-                                                            NoOpSeamFixture.class,
-                                                            PendingUnitStop.class,
-                                                            JobBookWriter.class,
-                                                            HostExtras.class);
+                                                            MixedSeamFixture.class,
+                                                            NoOpSeamFixture.class);
 
-        assertThat(standIns(control)).containsExactlyInAnyOrder(PendingNamedFixture.class.getName(),
-                                                                PendingShapeFixture.class.getName(),
-                                                                PendingUnitStop.class.getName());
+        assertThat(standIns(control)).containsExactlyInAnyOrder("PendingNamedFixture", "PendingShapeFixture.stop", "MixedSeamFixture.accept");
     }
 }
