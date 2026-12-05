@@ -458,8 +458,6 @@ def evaluate(env, row_id, act=None):
         raise Refusal(87, "row %s has no gate act" % row_id)
     if act is not None:
         act.match(env, row_id, row)
-    if act is not None:
-        act.identity(env, row_id)
     residue = condition(folded, row["kind"])
     if residue:
         raise Refusal(82, "precondition of %s does not hold" % row_id, residue)
