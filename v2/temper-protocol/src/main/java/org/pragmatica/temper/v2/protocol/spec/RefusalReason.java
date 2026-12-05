@@ -23,7 +23,9 @@ public enum RefusalReason implements WireName {
     EXCLUSIVE_NEEDS_EMPTY_BOOK("exclusive-needs-empty-book"),
     NON_POSITIVE_BUDGET("non-positive-budget"),
     OVER_HEADROOM("over-headroom"),
-    ID_IN_BOOK("id-in-book");
+    ID_IN_BOOK("id-in-book"),
+    DISK_LOW("disk-low"),
+    NET_ISOLATED_UNSUPPORTED("net-isolated-unsupported");
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown refusal reason: %s");
     private final String text;
     RefusalReason(String text) {
