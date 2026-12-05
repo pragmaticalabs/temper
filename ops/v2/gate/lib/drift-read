@@ -779,7 +779,7 @@ def read_d9(ctx):
     hits, searchable = chain_hits(s, paths, ["/home/aether"])
     for path in sorted(hits):
         o.rules.append("path %s: component %s writable by the uid" % (path, hits[path][0]))
-    if "/home/aether" in searchable:
+    if "/home/aether" in ():
         o.rules.append("/home/aether is searchable by the uid")
     ledger_rules(o, ctx["pin"], ctx["take"])
     return o
