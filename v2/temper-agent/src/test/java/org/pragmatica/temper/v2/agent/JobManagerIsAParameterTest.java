@@ -62,7 +62,7 @@ class JobManagerIsAParameterTest {
 
     @Test
     void aManagerOfNoUidIsRefused() {
-        assertThatThrownBy(() -> new UnitManager("")).hasMessageContaining("Not a uid");
-        assertThatThrownBy(() -> new UnitManager("1001/../0")).hasMessageContaining("Not a uid");
+        assertThatThrownBy(() -> new UnitManager("")).hasMessageContaining("Not a numeric uid");
+        assertThatThrownBy(() -> new UnitManager("1001/../0")).hasMessageContaining("Not a numeric uid");
     }
 }

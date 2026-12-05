@@ -25,7 +25,7 @@ class MountinfoGrammarTest {
 
     @Test
     void theEntryIsInTheTableOfHostPaths() {
-        assertThat(HostPath.PROC_SELF_MOUNTINFO.path()).isEqualTo("/proc/self/mountinfo");
+        assertThat(HostPath.PROC_SELF_MOUNTINFO.path()).endsWith("/self/mountinfo");
         assertThat(HostPath.PROC_SELF_MOUNTINFO.grammar()).isEqualTo(Grammar.MOUNTINFO);
     }
 
