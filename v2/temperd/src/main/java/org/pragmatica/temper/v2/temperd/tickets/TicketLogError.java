@@ -11,6 +11,12 @@ import org.pragmatica.lang.utils.Causes;
 /// The answers of the log route that are not the log (delta-log-laneclose 1.3, Invariant G): each one is the HTTP answer it names, and its
 /// message is the reason the client reads: it holds only the state, a timestamp or the failed check, never a path or a row.
 public sealed interface TicketLogError extends HttpError {
+    /// The client body carries the reason itself: HttpError's default is the bare status text, and these messages are the answer.
+    @Override
+    default String clientMessage() {
+        return message();
+    }
+
     /// Row 1: no ticket has this id.
     record UnknownTicket(String message) implements TicketLogError {
         public static UnknownTicket unknownTicket() {
