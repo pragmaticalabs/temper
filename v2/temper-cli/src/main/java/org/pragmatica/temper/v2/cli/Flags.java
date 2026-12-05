@@ -27,6 +27,10 @@ public record Flags(List<String> positional, Map<String, String> values, Set<Str
                     return Refusal.usage(arg + " needs a value").result();
                 }
 
+                if (values.containsKey(arg)) {
+                    return Refusal.usage(arg + " given more than once").result();
+                }
+
                 values.put(arg, args.get(++index));
             } else if (bare.contains(arg)) {
                 switches.add(arg);

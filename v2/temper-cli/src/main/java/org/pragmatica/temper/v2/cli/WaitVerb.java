@@ -1,13 +1,19 @@
 package org.pragmatica.temper.v2.cli;
 
 import java.time.Duration;
+import java.time.InstantSource;
 import java.util.List;
 import java.util.Set;
 
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.parse.Number;
 import org.pragmatica.temper.v2.cli.wait.WaitSpec;
 import org.pragmatica.temper.v2.cli.wait.Waiter;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
+import org.pragmatica.temper.v2.protocol.wait.WaitEnd;
 import org.pragmatica.temper.v2.protocol.wait.WaitResult;
 
 
@@ -29,8 +35,53 @@ public sealed interface WaitVerb {
                            Set.of("--deadline", "--result", "--unreach"),
                            Set.of())
                     .flatMap(WaitVerb::asked)
-                    .flatMap(asked -> waited(asked, env))
-                    .fold(Cli::failed, WaitVerb::answer);
+                    .fold(cause -> refused(args,
+                                           cause,
+                                           env.results(),
+                                           env.clock()),
+                          asked -> waited(asked, env).fold(Cli::failed, WaitVerb::answer));
+    }
+
+    /// A `wait` refused before the engine ran (no environment, an argument error): the exit is the refusal's own, and when
+    /// `--result` was given the file holds the refusal too (30 usage, 31 auth; no subjects, none was read). A file that cannot be
+    /// written keeps the refusal's code and is named on stderr.
+    static Cli.Answer refused(List<String> args, Cause cause, ResultSink results, InstantSource clock) {
+        var answer = Cli.failed(cause);
+
+        return resultPath(args).fold(() -> answer, path -> left(answer, path, results, clock));
+    }
+
+    /// Only for a refusal, when `Flags.parse` yielded no `Flags` to read the path from: the LAST `--result`, so a repeated flag (which
+    /// `Flags` refuses) leaves its refusal where a last-wins reader would have looked. A parsed run reads the path from `Flags` alone.
+    private static Option<String> resultPath(List<String> args) {
+        var flag = args.lastIndexOf("--result");
+
+        return flag >= 0 && flag + 1 < args.size()
+               ? Option.some(args.get(flag + 1))
+               : Option.none();
+    }
+
+    private static Cli.Answer left(Cli.Answer answer, String path, ResultSink results, InstantSource clock) {
+        return refusal(answer.code(),
+                       clock).flatMap(result -> results.write(path, result))
+                      .fold(cause -> unwritten(answer, cause),
+                            _ -> answer);
+    }
+
+    private static Result<WaitResult> refusal(int code, InstantSource clock) {
+        return UtcInstant.utcInstant(clock.instant()).flatMap(at -> WaitResult.waitResult(code == ExitCodes.AUTH
+                                                                                          ? WaitEnd.AUTH
+                                                                                          : WaitEnd.USAGE,
+                                                                                          List.of(),
+                                                                                          List.of(),
+                                                                                          at,
+                                                                                          at));
+    }
+
+    private static Cli.Answer unwritten(Cli.Answer answer, Cause cause) {
+        return Cli.Answer.answer(answer.code(),
+                                 answer.out(),
+                                 answer.err() + "result file not written: " + cause.message() + "\n");
     }
 
     private static Result<Asked> asked(Flags flags) {
@@ -52,7 +103,7 @@ public sealed interface WaitVerb {
 
     private static Result<String> ticketId(String subject) {
         return subject.startsWith(TICKET) && subject.length() > TICKET.length()
-               ? Result.success(subject.substring(TICKET.length()))
+               ? Refusal.safeTicketId(subject.substring(TICKET.length()))
                : Refusal.usage("subject " + subject + ": only ticket:<id> is served").result();
     }
 

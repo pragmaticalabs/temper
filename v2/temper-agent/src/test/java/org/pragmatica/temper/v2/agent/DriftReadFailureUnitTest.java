@@ -46,14 +46,6 @@ class DriftReadFailureUnitTest {
     }
 
     @Test
-    void aDockerSocketThatIsNotThereFailsTheRead(@TempDir Path dir) {
-        var fixture = DriftFixture.clean(dir);
-
-        fixture.commands.on(DriftFixture.SOCKET_GID, 1, "stat: cannot statx '/run/docker.sock': No such file or directory\n");
-        assertThat(fixture.read().isFailure()).isTrue();
-    }
-
-    @Test
     void aCrontabThatCannotBeStartedFailsTheRead(@TempDir Path dir) {
         var fixture = DriftFixture.clean(dir);
 

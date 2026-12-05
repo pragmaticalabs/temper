@@ -20,8 +20,8 @@ import org.pragmatica.temper.v2.agent.seam.HostText;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-S2-PARSE-4 and C-S2-PARSE-5: the two forms of a file that is not lines of figures, read by the same one parser as every other file.
-/// A text of one line (`/proc/<pid>/cgroup`: `0::` and an absolute path) and a record of typed fields (`getent` rows). Each failure
-/// input is its own case: a text that fits neither is unreadable, never the first row, the last row or a smaller record.
+/// A text of one line (`/proc/<pid>/cgroup`: `0::` and an absolute path), a record of typed fields (`getent` rows) and a line of words
+/// (`id -Gn`, the group names of the group set read). Each failure input is its own case: a text that fits neither is unreadable, never the first row, the last row or a smaller record.
 class HostFormsTest {
     private static final String CGROUP = "0::/temper.slice/user@1001.service\n";
     private static final int PID = 4242;
@@ -83,7 +83,6 @@ class HostFormsTest {
 
     /// A `getent` row grammar, a valid row, the field the agent reads, and a row of the wrong shape.
     enum Row {
-        GROUP(Grammar.GROUP_ROW, "docker:x:998:aether,temper\n", 4, 998),
         PASSWD(Grammar.PASSWD_ROW, "temper:x:1001:1002:Temper User:/home/temper:/bin/bash\n", 7, 1002);
         final Grammar grammar;
         final String row;
@@ -119,7 +118,7 @@ class HostFormsTest {
 
         /// The column that holds the gid the agent reads.
         int gidColumn() {
-            return this == GROUP ? 2 : 3;
+            return 3;
         }
     }
 
@@ -189,33 +188,10 @@ class HostFormsTest {
     }
 
     @Test
-    void anEmptyGroupReadsAsNoMembersNotAsNoRecord() {
-        assertThat(HostText.table(Grammar.GROUP_ROW, "docker:x:998:\n").flatMap(table -> table.names("members")).unwrap()).isEmpty();
-    }
-
-    @Test
-    void theMembersAreTheCommaListInOrder() {
-        assertThat(HostText.table(Grammar.GROUP_ROW, Row.GROUP.row).flatMap(table -> table.names("members")).unwrap())
-                .containsExactly("aether", "temper");
-    }
-
-    @ParameterizedTest
-    @MethodSource("emptyMembers")
-    void aMemberListWithAnEmptyNameIsUnreadable(String members) {
-        assertThat(HostText.table(Grammar.GROUP_ROW, Row.GROUP.with(3, members)).isFailure()).isTrue();
-    }
-
-    static Stream<String> emptyMembers() {
-        return Stream.of("aether,,temper", ",aether", "aether,", ",");
-    }
-
-    @Test
     void aFieldThatIsNotNamedIsNotInTheTable() {
-        var group = HostText.table(Grammar.GROUP_ROW, Row.GROUP.row).unwrap();
         var passwd = HostText.table(Grammar.PASSWD_ROW, Row.PASSWD.row).unwrap();
 
-        assertThat(group.word("name").isFailure()).isTrue();
-        assertThat(group.plain("passwd").isFailure()).isTrue();
+        assertThat(passwd.plain("passwd").isFailure()).isTrue();
         assertThat(passwd.word("home").isFailure()).isTrue();
         assertThat(passwd.plain("shell").isFailure()).isTrue();
     }
@@ -246,12 +222,8 @@ class HostFormsTest {
 
     @Test
     void theTableOfARecordHoldsOnlyItsNamedFields() {
-        var group = HostText.table(Grammar.GROUP_ROW, Row.GROUP.row).unwrap();
         var passwd = HostText.table(Grammar.PASSWD_ROW, Row.PASSWD.row).unwrap();
 
-        assertThat(group.figures()).containsOnlyKeys("gid");
-        assertThat(group.names()).containsOnlyKeys("members");
-        assertThat(group.words()).isEmpty();
         assertThat(passwd.figures()).containsOnlyKeys("uid", "gid");
         assertThat(passwd.names()).isEmpty();
         assertThat(passwd.words()).isEmpty();
@@ -259,9 +231,30 @@ class HostFormsTest {
 
     @Test
     void theRecordGrammarsAreOfTheRecordsForm() {
-        assertThat(Grammar.GROUP_ROW.form()).isInstanceOf(Form.Records.class);
         assertThat(Grammar.PASSWD_ROW.form()).isInstanceOf(Form.Records.class);
-        assertThat(((Form.Records) Grammar.GROUP_ROW.form()).fields()).hasSize(Row.GROUP.fields);
         assertThat(((Form.Records) Grammar.PASSWD_ROW.form()).fields()).hasSize(Row.PASSWD.fields);
+    }
+
+    @ParameterizedTest
+    @MethodSource("groupNameReads")
+    void aLineOfGroupNamesIsReadWordByWordInOrder(String text, List<String> names) {
+        assertThat(HostText.table(Grammar.GROUP_NAMES, text).flatMap(table -> table.list()).unwrap()).containsExactlyElementsOf(names);
+    }
+
+    static Stream<Arguments> groupNameReads() {
+        return Stream.of(Arguments.of("temper\n", List.of("temper")),
+                         Arguments.of("temper docker\n", List.of("temper", "docker")),
+                         Arguments.of("docker temper systemd-journal\n", List.of("docker", "temper", "systemd-journal")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "\n", "\n\n", "temper", "temper\ndocker\n", "temper\n\n", "temper  docker\n", " temper\n", "temper \n", " \n"})
+    void aTextThatIsNotOneLineOfSingleSpacedWordsIsUnreadable(String text) {
+        assertThat(HostText.table(Grammar.GROUP_NAMES, text).isFailure()).isTrue();
+    }
+
+    @Test
+    void theGroupNamesGrammarIsOfTheWordsForm() {
+        assertThat(Grammar.GROUP_NAMES.form()).isInstanceOf(Form.Words.class);
     }
 }
