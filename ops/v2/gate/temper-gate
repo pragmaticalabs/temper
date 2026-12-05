@@ -174,7 +174,7 @@ def _read_code(target, owner):
             named = [top] + [os.path.join(top, *names[:i + 1]) for i in range(len(names) - 1)]
             fd = None
             for name, path in zip([top] + names[:-1], named):
-                fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+                fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=fd)
                 held.append(fd)
                 _check_code(os.fstat(fd), owner, path, stat.S_ISDIR, "a directory")
             fd = os.open(names[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
