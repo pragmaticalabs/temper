@@ -21,6 +21,7 @@
         <module>temperd</module>
         <module>temper-cli</module>
         <module>temper-terms-client</module>
+        <module>e2e-tests</module>
         <module>arch-tests</module>
     </modules>
 
