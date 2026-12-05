@@ -444,7 +444,7 @@ def bytes_bound(env, row_id, row):
     m = BOUND.match(row["bound"] or "")
     if m is None:
         raise Refusal(83, "row %s holds {bytes} with no readable bound" % row_id)
-    state, data = host_read(FILE, memory_max_path(env, m.group(1)))
+    state, data = host_read(FILE, env.path("%s/%s/memory.max" % (CGROUP_ROOT, m.group(1))))
     if state == ABSENT:
         raise Refusal(83, "%s memory.max absent" % m.group(1))
     text = data.decode("ascii", "replace").strip()
