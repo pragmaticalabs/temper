@@ -18,6 +18,7 @@ import org.pragmatica.temper.v2.agent.entry.AgentKey;
 import org.pragmatica.temper.v2.agent.upload.RecordTransport;
 import org.pragmatica.temper.v2.agent.upload.UploadError;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.record.RecordBound;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -31,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// The record PUT against a fake controller (a local HTTP stub): the request is `PUT /agent/v1/records/<id>` with the key, the body
 /// carries the record's EXACT bytes (base64, never parsed and written again) beside the archive's own bytes (base64), every status is an answer, a failure to talk
-/// is `Unreachable` and never carries the key, and a body over the 16 MiB bound is never sent.
+/// is `Unreachable` and never carries the key, and a pair over `RecordBound.STORED_LIMIT` is never sent.
 class HttpRecordTransportTest {
     private static final byte[] UNTIDY = "  {\"id\" :\"t00000000001\" ,\n  \"epoch\":7 }\n".getBytes(StandardCharsets.UTF_8);
 
@@ -149,8 +150,8 @@ class HttpRecordTransportTest {
     }
 
     @Test
-    void aBodyOverSixteenMiBIsNeverSent() {
-        var record = new byte[(16 << 20) - 5];
+    void aPairOneByteOverTheBoundIsNeverSent() {
+        var record = new byte[(int) (RecordBound.STORED_LIMIT - archive().length + 1)];
         var failed = transport().put(ID, record, archive());
 
         assertThat(FixtureCauses.of(failed)).isInstanceOf(UploadError.TooLarge.class);
@@ -158,13 +159,15 @@ class HttpRecordTransportTest {
     }
 
     @Test
-    void aBodyOfExactlySixteenMiBIsSent() {
-        var record = new byte[(16 << 20) - archive().length];
+    void aPairOfExactlyTheBoundIsSent_andItsBodyIsWithinTheEncodedCap() {
+        var record = new byte[(int) (RecordBound.STORED_LIMIT - archive().length)];
 
         Arrays.fill(record, (byte)' ');
         var sent = transport().put(ID, record, archive());
 
         assertThat(sent.isSuccess()).isTrue();
         assertThat(methods).containsExactly("PUT");
+        assertThat((long) bodies.getFirst().length).isLessThanOrEqualTo(RecordBound.encodedLimit());
+        assertThat(Base64.getDecoder().decode(recordB64()).length + Base64.getDecoder().decode(part("archive_b64")).length).isEqualTo(RecordBound.STORED_LIMIT);
     }
 }

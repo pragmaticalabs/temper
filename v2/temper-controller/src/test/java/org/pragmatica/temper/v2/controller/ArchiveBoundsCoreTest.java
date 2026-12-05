@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.controller;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.v2.controller.ControllerError.ArchiveTooLarge;
+import org.pragmatica.temper.v2.protocol.record.RecordBound;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.controller.Fixtures.failureOf;
@@ -13,7 +14,7 @@ class ArchiveBoundsCoreTest {
 
     @Test
     void archive_atTheBounds_isAdmitted() {
-        var admitted = Archive.archive(16 * MIB, "x".repeat((int) (2 * MIB)), "<testsuite/>").unwrap();
+        var admitted = Archive.archive(RecordBound.STORED_LIMIT, "x".repeat((int) (2 * MIB)), "<testsuite/>").unwrap();
 
         assertThat(admitted.logTail()).hasSize((int) (2 * MIB));
         assertThat(admitted.reports()).isEqualTo("<testsuite/>");
@@ -33,6 +34,6 @@ class ArchiveBoundsCoreTest {
 
     @Test
     void archive_uploadOfSixteenMiBPlusOne_isRefused() {
-        assertThat(failureOf(Archive.archive(16 * MIB + 1, "tail", "r"))).isInstanceOf(ArchiveTooLarge.class);
+        assertThat(failureOf(Archive.archive(RecordBound.STORED_LIMIT + 1, "tail", "r"))).isInstanceOf(ArchiveTooLarge.class);
     }
 }
