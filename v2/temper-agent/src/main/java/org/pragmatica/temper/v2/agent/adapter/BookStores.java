@@ -23,6 +23,8 @@ import static org.pragmatica.lang.Result.success;
 /// written as text. A text that is not a record is a failure, never an absent file.
 public sealed interface BookStores {
     JsonMapper MAPPER = ProtocolJson.mapper();
+    /// `grant.json` is read with every creator property required: a baseline primitive that is missing is a failure, never a zero.
+    JsonMapper GRANT_MAPPER = ProtocolJson.requiredMapper();
 
     static TicketStore jsonStore(TicketFiles files) {
         return new JsonTickets(files);
@@ -45,12 +47,12 @@ public sealed interface BookStores {
 
     /// The reading `grantText` inverts.
     static Result<GrantRecord> grantRecord(String text) {
-        return MAPPER.readString(text, GrantRecord.class);
+        return GRANT_MAPPER.readString(text, GrantRecord.class);
     }
 
     /// The budget of a `grant.json`; the other fields are ignored.
     static Result<GrantBudget> grantBudget(String text) {
-        return MAPPER.readString(text, GrantBudget.class);
+        return GRANT_MAPPER.readString(text, GrantBudget.class);
     }
 
     record JsonTickets(TicketFiles files) implements BookStores, TicketStore {
