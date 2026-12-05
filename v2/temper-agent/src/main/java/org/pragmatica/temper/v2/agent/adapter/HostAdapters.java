@@ -144,6 +144,13 @@ public sealed interface HostAdapters {
         return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class));
     }
 
+    /// The bytes of a file the agent itself wrote (a sealed record read back to be forced again), by a read that can fail, with the
+    /// caller's own failure: the file's bytes as they are, never decoded. Here, beside `attributes`, because `Files.read*` is refused
+    /// anywhere else outside the seam (the access gate names this adapter file).
+    static Result<byte[]> bytes(Path file, Fn1<Cause, Throwable> failure) {
+        return Result.lift(failure, () -> Files.readAllBytes(file));
+    }
+
     private static Result<Option<String>> absentIsAnAnswer(Cause cause) {
         return cause instanceof Absent
                ? success(none())

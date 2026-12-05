@@ -33,7 +33,7 @@ class UnreadableInputAcceptsNothingTest {
 
     @Test
     void aSealMarkerThatCannotBeReadFailsTheDecision(@TempDir Path root) {
-        assertThat(fails(BookFixture.host(root), FakeTickets.empty().accepted("a00000000001", 1, GIB).unreadable("a00000000001", BookPaths.SEALED))).isTrue();
+        assertThat(fails(BookFixture.host(root), FakeTickets.empty().accepted("a00000000001", 1, GIB).unreadable("a00000000001", BookPaths.DURABLE))).isTrue();
     }
 
     @Test

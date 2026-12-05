@@ -113,7 +113,7 @@ public sealed interface DiskRecordWriter {
     }
 
     private static Result<byte[]> recordBytes(Path record) {
-        return Result.lift(unwritten(record), (ThrowingFn0<byte[]>)() -> Files.readAllBytes(record));
+        return HostAdapters.bytes(record, unwritten(record));
     }
 
     private static Result<String> confirmed(Path ticket, Sync sync, byte[] body) {
