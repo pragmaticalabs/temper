@@ -492,7 +492,7 @@ def system_fragment_path(env, unit):
     state, out = host_read(COMMAND, ("systemctl show %s" % unit, command))
     if state == ABSENT:
         raise Refusal(83, "systemctl absent: %s" % env.systemctl)
-    return out.decode("utf-8", "replace").strip()
+    return out.decode("utf-8", "replace")
 
 
 class Act:
