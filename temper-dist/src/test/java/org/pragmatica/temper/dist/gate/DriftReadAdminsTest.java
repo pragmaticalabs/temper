@@ -1,0 +1,320 @@
+package org.pragmatica.temper.dist.gate;
+
+import java.nio.file.Files;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+
+/// C-BB-AETHER-HUMAN (owner, 2026-12-04; round2-inputs.md:1338-1352), which supersedes the aether lock of C-BB-PLAN 5.1. The allowed set
+/// of the reach closure is {root, temper} plus the accounts named in the root-only list /etc/temper/admins; aether is no lock target:
+/// on bigboy it is on the list (the owner's own login), on a cloud host the list is empty and aether, if present, is just another
+/// account. Arms: (a) a listed aether draws no finding and no unread; (b) an account that is not listed and reaches root, temper or a
+/// root-equivalent group is red; (c) a list that is not root-only is red and is not believed; (d) an empty or absent list leaves aether
+/// with no lock rule. Each arm plants ONE thing and the AETHER class alone reads it.
+class DriftReadAdminsTest {
+    private static final String ADMINS = "etc/temper/admins";
+
+    private DriftFixture box;
+
+    @BeforeEach
+    void aHostWithItsBaseline() throws Exception {
+        box = DriftFixture.create();
+        assertThat(Files.getAttribute(box.base, "unix:uid")).as("the test user must not be root").isNotEqualTo(0);
+        box.takeBaseline();
+    }
+
+    @AfterEach
+    void removeTheHost() throws Exception {
+        box.close();
+    }
+
+    // ---- helpers ----------------------------------------------------------------------------------------------
+    private static String verdict(GateScripts.Out out, String cls) {
+        return out.out()
+                  .lines()
+                  .filter(l -> l.startsWith(cls + " "))
+                  .map(l -> l.substring(cls.length() + 1))
+                  .findFirst()
+                  .orElse("MISSING");
+    }
+
+    /// The `  red:` / `  unread:` / `  note:` lines printed under the class line.
+    private static String lines(GateScripts.Out out, String cls) {
+        var sb = new StringBuilder();
+        var in = false;
+
+        for (var line : out.out().lines().toList()) {
+            if (line.startsWith(cls + " ")) {
+                in = true;
+            } else if (in && line.startsWith("  ")) {
+                sb.append(line).append('\n');
+            } else {
+                in = false;
+            }
+        }
+        return sb.toString();
+    }
+
+    /// AETHER green with nothing printed under it: no red, no unread, no note.
+    private static void aetherGreen(GateScripts.Out out) {
+        assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("green");
+        assertThat(lines(out, "AETHER")).as(out.out()).isEmpty();
+    }
+
+    private static void aetherRed(GateScripts.Out out, String... tokens) {
+        assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("red");
+        for (var token : tokens) {
+            assertThat(lines(out, "AETHER")).as("the red lines of AETHER name %s:\n%s", token, out.out()).contains(token);
+        }
+    }
+
+    /// The list, written by the owner (the test user plays root), then made `mode`.
+    private void admins(String content, String mode) throws Exception {
+        box.mutate(() -> box.put(ADMINS, content));
+        box.chmod(mode, ADMINS);
+    }
+
+    private void admins(String content) throws Exception {
+        admins(content, "644");
+    }
+
+    private void user(String name, int uid, String groupNames, String groupIds) throws Exception {
+        box.mutate(() -> {
+            box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")) + "%1$s:x:%2$d:%2$d::/home/%1$s:/bin/sh\n".formatted(name, uid));
+            box.put("etc/group", Files.readString(box.root.resolve("etc/group")) + "%s:x:%d:\n".formatted(name, uid));
+            box.put("etc/shadow", Files.readString(box.root.resolve("etc/shadow")) + "%s:!:19000:0:99999:7:::\n".formatted(name));
+        });
+        box.answer("id." + name, groupNames + "\n");
+        box.answer("idn." + name, groupIds + "\n");
+    }
+
+    private void groupWithMembers(String name, int gid, String members) throws Exception {
+        box.mutate(() -> {
+            var kept = Files.readString(box.root.resolve("etc/group"))
+                            .lines()
+                            .filter(l -> !l.startsWith(name + ":"))
+                            .toList();
+
+            box.put("etc/group", String.join("\n", kept) + "\n%s:x:%d:%s\n".formatted(name, gid, members));
+        });
+    }
+
+    private void sudo(String user, String rule) throws Exception {
+        box.answer("sudoU." + user, "User %s may run the following commands on h:\n    %s\n".formatted(user, rule));
+    }
+
+    /// aether as the owner's login on bigboy: a login shell, linger on, an unlocked password, docker, and root through sudo.
+    private void aetherAsTheOwnersLogin() throws Exception {
+        box.mutate(() -> {
+            box.put("etc/passwd",
+                    Files.readString(box.root.resolve("etc/passwd")).replace("/home/aether:/usr/sbin/nologin", "/home/aether:/bin/bash"));
+            box.put("etc/shadow", Files.readString(box.root.resolve("etc/shadow")).replace("aether:!:", "aether:$6$salt$hash:"));
+            box.put("var/lib/systemd/linger/aether", "");
+        });
+        box.answer("idn.aether", "2002 998\n");
+        sudo("aether", "(ALL) NOPASSWD: ALL");
+    }
+
+    // ---- (a) bigboy: aether is on the list -> no lock row, no finding, no unread ---------------------------------
+    @Test
+    void admin_aetherAsTheOwnersLogin_isGreen_withNothingPrinted() throws Exception {
+        admins("aether\n");
+        aetherAsTheOwnersLogin();
+
+        aetherGreen(box.compare());
+    }
+
+    @Test
+    void admin_aetherIsNeverAsked_aFailingIdOrSudoDrawsNoUnread() throws Exception {
+        admins("aether\n");
+        box.answer("idn.aether", "none\n");
+        box.tool("sudo", "if [ \"$3\" = aether ]; then echo boom >&2; exit 1; fi; echo \"User $3 is not allowed to run sudo on h.\"");
+
+        aetherGreen(box.compare());
+    }
+
+    @Test
+    void admin_aUnitThatRunsAsAetherAndIsLive_drawsNoFinding() throws Exception {
+        admins("aether\n");
+        box.answer("units", box.log("units") + "k.service loaded active running x\n");
+        box.answer("show", box.log("show") + "Id=k.service\nUser=aether\nActiveState=active\nUnitFileState=enabled\nFragmentPath=/etc/systemd/system/k.service\n\n");
+
+        aetherGreen(box.compare());
+    }
+
+    @Test
+    void admin_aListFormOfComments_blankLines_andPadding_namesTheAccount() throws Exception {
+        admins("# the owner's own login\n\n  aether  \n");
+        aetherAsTheOwnersLogin();
+
+        aetherGreen(box.compare());
+    }
+
+    @Test
+    void admin_anotherAccountOnTheList_isAllowedToHoldDockerAndReachRoot() throws Exception {
+        user("siy", 3001, "siy docker", "3001 998");
+        groupWithMembers("docker", 998, "siy");
+        sudo("siy", "(ALL) NOPASSWD: ALL");
+        admins("aether\nsiy\n");
+
+        aetherGreen(box.compare());
+    }
+
+    // ---- (b) an account that is NOT on the list and reaches power is red --------------------------------------
+    @Test
+    void notListed_anAccountHoldingDocker_isRed_theListedOneIsNot() throws Exception {
+        user("bob", 3002, "bob docker", "3002 998");
+        groupWithMembers("docker", 998, "bob");
+        admins("aether\n");
+
+        aetherRed(box.compare(), "principal bob: holds group docker", "(path: bob -> group docker)");
+    }
+
+    @Test
+    void notListed_anAccountWithSudoToAnyone_isRed_andNamesIt() throws Exception {
+        user("bob", 3002, "bob", "3002");
+        sudo("bob", "(ALL) NOPASSWD: ALL");
+        admins("aether\n");
+
+        aetherRed(box.compare(), "principal bob: sudo runas (ALL)");
+    }
+
+    @Test
+    void notListed_anAccountThatMayRunAsAListedAdmin_isRed() throws Exception {
+        user("bob", 3002, "bob", "3002");
+        sudo("bob", "(aether) /bin/true");
+        admins("aether\n");
+
+        aetherRed(box.compare(), "principal bob: sudo runas (aether)");
+    }
+
+    @Test
+    void notListed_aListedNameThatIsNotTheAccount_whitelistsNothing() throws Exception {
+        user("bob", 3002, "bob docker", "3002 998");
+        groupWithMembers("docker", 998, "bob");
+        admins("aether\nbobby\n");
+
+        aetherRed(box.compare(), "principal bob: holds group docker");
+    }
+
+    @Test
+    void notListed_aCommentedNameIsNotListed() throws Exception {
+        user("bob", 3002, "bob docker", "3002 998");
+        groupWithMembers("docker", 998, "bob");
+        admins("aether\n# bob\n");
+
+        aetherRed(box.compare(), "principal bob: holds group docker");
+    }
+
+    @Test
+    void notListed_aetherOnACloudHostHoldingDocker_isRedLikeAnyOtherAccount() throws Exception {
+        box.answer("idn.aether", "2002 998\n");
+        admins("");
+
+        aetherRed(box.compare(), "holds group docker (gid 998)", "(path: aether -> group docker)");
+    }
+
+    @Test
+    void notListed_anAbsentListIsAnEmptyOne_aetherHoldingDockerIsRed() throws Exception {
+        box.answer("idn.aether", "2002 998\n");
+
+        aetherRed(box.compare(), "holds group docker (gid 998)");
+    }
+
+    // ---- (c) the list is not root-only: red, and not believed ---------------------------------------------------
+    @ParameterizedTest
+    @ValueSource(strings = {"666", "664", "646", "620", "602"})
+    void notRootOnly_aListThatGroupOrOtherCanWrite_isRed(String mode) throws Exception {
+        admins("aether\n", mode);
+
+        aetherRed(box.compare(), "/etc/temper/admins is not root-only");
+    }
+
+    @Test
+    void notRootOnly_theNamesOfAListThatIsNotRootOnly_areNotBelieved() throws Exception {
+        aetherAsTheOwnersLogin();
+        admins("aether\n", "666");
+        var out = box.compare();
+
+        aetherRed(out, "/etc/temper/admins is not root-only", "holds group docker (gid 998)", "sudo runas (ALL)");
+    }
+
+    @Test
+    void notRootOnly_aListThatIsALink_isUnread_neverBelieved() throws Exception {
+        box.mutate(() -> {
+            box.put("etc/temper/real-admins", "aether\n");
+            java.nio.file.Files.createSymbolicLink(box.root.resolve(ADMINS), java.nio.file.Path.of("real-admins"));
+        });
+        var out = box.compare();
+
+        assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("unread");
+        assertThat(lines(out, "AETHER")).contains("unread: aether: cannot read /etc/temper/admins");
+    }
+
+    @Test
+    void rootOnly_aListNobodyButTheOwnerWrites_isNotRed() throws Exception {
+        admins("aether\n", "600");
+
+        aetherGreen(box.compare());
+    }
+
+    @Test
+    void listed_aLineThatIsNotAnAccountName_isUnread_neverGreen() throws Exception {
+        admins("aether\nnot a name\n");
+        var out = box.compare();
+
+        assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("unread");
+        assertThat(lines(out, "AETHER")).contains("unread: aether: /etc/temper/admins line 2 is not an account name");
+    }
+
+    // ---- (d) an empty list: aether, if present, is just another account -------------------------------------------
+    @Test
+    void emptyList_aetherWithALoginShell_linger_anUnlockedPassword_isGreen() throws Exception {
+        box.mutate(() -> {
+            box.put("etc/passwd",
+                    Files.readString(box.root.resolve("etc/passwd")).replace("/home/aether:/usr/sbin/nologin", "/home/aether:/bin/bash"));
+            box.put("etc/shadow", Files.readString(box.root.resolve("etc/shadow")).replace("aether:!:", "aether:$6$salt$hash:"));
+            box.put("var/lib/systemd/linger/aether", "");
+        });
+        admins("");
+
+        aetherGreen(box.compare());
+    }
+
+    @Test
+    void emptyList_aetherWithAKeyACrontabAndALiveUnit_isGreen() throws Exception {
+        box.mutate(() -> {
+            box.put("home/aether/.ssh/authorized_keys", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlaceholderPlaceholderPlaceholder1234 k\n");
+            box.put("etc/crontab", "0 0 * * * aether job\n");
+        });
+        box.answer("units", box.log("units") + "k.service loaded active running x\n");
+        box.answer("show", box.log("show") + "Id=k.service\nUser=aether\nActiveState=active\nUnitFileState=enabled\nFragmentPath=/etc/systemd/system/k.service\n\n");
+        box.answer("atq", "7\tFri Dec  4 10:00:00 2026 a aether\n");
+        admins("");
+
+        aetherGreen(box.compare());
+    }
+
+    @Test
+    void emptyList_nobodyMayRunAsAether_isNoLongerARule() throws Exception {
+        user("bob", 3002, "bob", "3002");
+        sudo("bob", "(aether) /bin/true");
+        admins("");
+
+        aetherGreen(box.compare());
+    }
+
+    @Test
+    void absentList_aetherWithALoginShell_isGreen() throws Exception {
+        box.mutate(() -> box.put("etc/passwd",
+                                 Files.readString(box.root.resolve("etc/passwd")).replace("/home/aether:/usr/sbin/nologin", "/home/aether:/bin/bash")));
+
+        aetherGreen(box.compare());
+    }
+}

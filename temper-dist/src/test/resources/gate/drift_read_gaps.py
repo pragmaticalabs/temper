@@ -794,7 +794,35 @@ def reach_sudo_a_group_given_by_gid_is_named_by_the_table_or_by_its_name_else_by
     eq([d for d, _, _ in e.table["u:bob"]], ["g:docker", "g:n6", "g:plain"])
 
 
-CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_login", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron")}
+def plant_admins(state, data=b"", uid=0, mode=0o100644):
+    m.ROOT = ""
+    m.host_read = lambda p, k="file": m.Got(state, data, NS(st_uid=uid, st_mode=mode), "boom")
+
+
+def admins_a_list_of_another_owner_is_red_and_not_believed():
+    plant_admins(m.READ, b"aether\n", uid=1000)
+    o = m.Obs()
+    eq(m.read_admins(o), frozenset())
+    eq(o.rules, ["aether: /etc/temper/admins is not root-only (owner uid 1000, mode 644)"])
+
+
+def admins_a_list_of_root_that_only_root_writes_is_believed():
+    plant_admins(m.READ, b"aether\nsiy\n")
+    o = m.Obs()
+    eq(m.read_admins(o), frozenset({"aether", "siy"}))
+    eq(o.rules, [])
+
+
+def admins_absent_is_empty_unreadable_is_unread():
+    plant_admins(m.ABSENT)
+    o = m.Obs()
+    eq(m.read_admins(o), frozenset())
+    eq(o.rules, [])
+    plant_admins(m.UNREADABLE)
+    raises(m.Unread, m.read_admins, m.Obs())
+
+
+CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_login", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron", "plant_admins")}
 
 if sys.argv[2] == "--list":
     print("\n".join(CHECKS))
