@@ -6,6 +6,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
+import org.pragmatica.temper.v2.protocol.wait.WaitEnd;
 import org.pragmatica.temper.v2.protocol.wait.WaitOutcome;
 import org.pragmatica.temper.v2.protocol.wait.WaitSubject;
 
@@ -18,14 +19,14 @@ import static org.pragmatica.lang.Option.some;
 /// failed reads; a success resets it, and a failed read changes nothing else (it is never a verdict).
 public record SubjectState(String ticketId,
                            int failures,
-                           boolean unreadable,
+                           Option<WaitEnd> halted,
                            UtcInstant lastReadAt,
                            Option<Verdict> verdict,
                            Option<String> recordHash,
                            Option<UtcInstant> observedAt,
                            Option<UtcInstant> artifactEndedAt) {
     public static SubjectState subjectState(String ticketId, UtcInstant started) {
-        return new SubjectState(ticketId, 0, false, started, none(), none(), none(), none());
+        return new SubjectState(ticketId, 0, none(), started, none(), none(), none(), none());
     }
 
     public boolean terminal() {
@@ -35,7 +36,7 @@ public record SubjectState(String ticketId,
     public SubjectState failed() {
         return new SubjectState(ticketId,
                                 failures + 1,
-                                false,
+                                none(),
                                 lastReadAt,
                                 verdict,
                                 recordHash,
@@ -43,9 +44,17 @@ public record SubjectState(String ticketId,
                                 artifactEndedAt);
     }
 
-    /// The controller answered something this CLI cannot read (an unknown verdict or version): the wait ends with 32 (G11).
-    public SubjectState unreadableAnswer() {
-        return new SubjectState(ticketId, failures, true, lastReadAt, verdict, recordHash, observedAt, artifactEndedAt);
+    /// The read of this subject failed in a way that cannot heal (an unknown verdict or version 32 (G11), a missing route 30, a
+    /// refused key 31): the wait ends at once with `end`.
+    public SubjectState halted(WaitEnd end) {
+        return new SubjectState(ticketId,
+                                failures,
+                                some(end),
+                                lastReadAt,
+                                verdict,
+                                recordHash,
+                                observedAt,
+                                artifactEndedAt);
     }
 
     /// One successful read at `at`: the served verdict and record hash replace the old ones; the first terminal one fixes the
@@ -56,7 +65,7 @@ public record SubjectState(String ticketId,
 
         return new SubjectState(ticketId,
                                 0,
-                                false,
+                                none(),
                                 at,
                                 seen.isPresent()
                                 ? seen

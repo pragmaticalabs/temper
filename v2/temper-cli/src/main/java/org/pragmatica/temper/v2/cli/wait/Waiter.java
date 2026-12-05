@@ -20,9 +20,9 @@ import static org.pragmatica.lang.Option.some;
 
 /// The wait engine (D:1394-1405): no process, no argv, no clock of its own. It reads every ticket at the start and then every
 /// 60 s, checks its parent before the reads of each poll, and ends on the first of: the parent changed (22), a ticket read failed
-/// `unreachLimit` times in a row (21), an answer this CLI cannot read (32), every ticket terminal, or the deadline (24 when a
-/// ticket is then host-silent, else 20). A read that cannot heal (a refused key 31, a missing route 30: `ReadFailure.heals()`)
-/// ends the wait at once with that failure and no result (no `WaitEnd` carries 30 or 31; MARKED GUESS). The end always yields a `WaitResult`, through the protocol's own factory.
+/// `unreachLimit` times in a row (21), a read that cannot heal (`ReadFailure.heals()`: an answer this CLI cannot read 32, a refused
+/// key 31, a missing route 30), every ticket terminal, or the deadline (24 when a ticket is then host-silent, else 20). The end
+/// always yields a `WaitResult`, through the protocol's own factory: the result file is the contract of every exit (F3).
 public sealed interface Waiter {
     Duration POLL = Duration.ofSeconds(60);
 
@@ -45,23 +45,13 @@ public sealed interface Waiter {
                   Option<Parent> parent,
                   Instant started) implements Waiter {
         /// What the reads of one poll came to: the subjects so far and why the wait must end now, if it must.
-        private record Round(List<SubjectState> subjects, Option<WaitEnd> end, Option<ReadFailure> refused) {}
-
-        /// One read of one subject: its state after the read and the failure that ends the wait at once, if the read had one
-        /// that cannot heal (a refused key, a missing route).
-        private record Step(SubjectState subject, Option<ReadFailure> refused) {}
+        private record Round(List<SubjectState> subjects, Option<WaitEnd> end) {}
 
         Result<WaitResult> loop() {
             var subjects = SubjectState.initial(spec.ticketIds(), at(started));
 
             while (true) {
                 var round = poll(subjects);
-
-                if (round.refused().isPresent()) {
-                    return round.refused()
-                                .map(failure -> failure.<WaitResult> result())
-                                .unwrap();
-                }
 
                 if (round.end().isPresent()) {
                     return finish(round.end().or(WaitEnd.DEADLINE),
@@ -88,49 +78,48 @@ public sealed interface Waiter {
 
         private Round poll(List<SubjectState> subjects) {
             if (!parent.equals(parents.parent()) || parent.isEmpty()) {
-                return new Round(subjects, some(WaitEnd.ORPHANED), none());
+                return new Round(subjects, some(WaitEnd.ORPHANED));
             }
 
             var at = at(clock.instant());
             var updated = new ArrayList<SubjectState>();
 
             for (var subject : subjects) {
-                var step = subject.terminal()
-                           ? new Step(subject, none())
+                var read = subject.terminal()
+                           ? subject
                            : readOne(subject, at);
 
-                updated.add(step.subject());
-                var end = endOf(step.subject());
+                updated.add(read);
+                var end = endOf(read);
 
-                if (end.isPresent() || step.refused().isPresent()) {
+                if (end.isPresent()) {
                     updated.addAll(subjects.subList(updated.size(), subjects.size()));
 
-                    return new Round(List.copyOf(updated), end, step.refused());
+                    return new Round(List.copyOf(updated), end);
                 }
             }
 
-            return new Round(List.copyOf(updated), none(), none());
+            return new Round(List.copyOf(updated), none());
         }
 
-        private Step readOne(SubjectState subject, UtcInstant at) {
+        private SubjectState readOne(SubjectState subject, UtcInstant at) {
             return reads.ticket(subject.ticketId())
                         .fold(cause -> failed(subject, cause),
-                              reading -> new Step(subject.read(reading, at),
-                                                  none()));
+                              reading -> subject.read(reading, at));
         }
 
-        /// The one table (`ReadFailure`): an unreadable answer is 32, what cannot heal ends the wait at once, the rest is counted.
-        private static Step failed(SubjectState subject, Cause cause) {
+        /// The one table (`ReadFailure`): what cannot heal ends the wait at once, with its own end (32, 31, 30); the rest is counted.
+        private static SubjectState failed(SubjectState subject, Cause cause) {
             return switch (cause) {
-                case ReadFailure.Protocol _ -> new Step(subject.unreadableAnswer(), none());
-                case ReadFailure failure when!failure.heals() -> new Step(subject, some(failure));
-                default -> new Step(subject.failed(), none());
+                case ReadFailure failure when!failure.heals() -> subject.halted(failure.end());
+                default -> subject.failed();
             };
         }
 
         private Option<WaitEnd> endOf(SubjectState subject) {
-            return subject.unreadable()
-                   ? some(WaitEnd.PROTOCOL)
+            return subject.halted()
+                          .isPresent()
+                   ? subject.halted()
                    : subject.failures() >= spec.unreachLimit()
                      ? some(WaitEnd.UNREACH)
                      : none();
@@ -146,14 +135,21 @@ public sealed interface Waiter {
         private WaitOutcome unfinishedUnder(WaitEnd end, SubjectState subject) {
             return switch (end) {
                 case ORPHANED -> WaitOutcome.ORPHANED;
-                case PROTOCOL -> subject.unreadable()
-                                 ? WaitOutcome.PROTOCOL
-                                 : pending(subject);
+                case PROTOCOL -> haltedOr(subject, WaitOutcome.PROTOCOL);
+                case USAGE -> haltedOr(subject, WaitOutcome.USAGE);
+                case AUTH -> haltedOr(subject, WaitOutcome.AUTH);
                 case UNREACH -> subject.failures() >= spec.unreachLimit()
                                 ? WaitOutcome.UNREACH
                                 : pending(subject);
                 default -> pending(subject);
             };
+        }
+
+        private static WaitOutcome haltedOr(SubjectState subject, WaitOutcome halted) {
+            return subject.halted()
+                          .isPresent()
+                   ? halted
+                   : pending(subject);
         }
 
         private static WaitOutcome pending(SubjectState subject) {
