@@ -311,7 +311,8 @@ def condition(row_id, kind):
     evaluate_row = CONDITIONS.get(row_id)
     if evaluate_row is None:
         raise Refusal(83, "row %s has no check-form condition" % row_id)
-    return evaluate_row()
+    evaluate_row()
+    return []
 
 
 # ---- steps 1, 4, 5: the act form's own questions ---------------------------------------------------------------------
