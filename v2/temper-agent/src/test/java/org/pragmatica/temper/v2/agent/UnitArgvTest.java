@@ -24,7 +24,7 @@ class UnitArgvTest {
     }
 
     private static List<String> started(UnitFixture.Shape shape, long budget) {
-        return argv().start(UnitFixture.offer(shape, budget)).unwrap();
+        return UnitFixture.vector(argv(), UnitFixture.offer(shape, budget)).unwrap();
     }
 
     /// The values that follow a `-p`: the unit's properties, in order.
@@ -88,7 +88,7 @@ class UnitArgvTest {
     @Test
     void aBudgetOfZeroOrLessIsRefusedAndNoVectorIsMade() {
         for (var budget : new long[] {0, -1, Long.MIN_VALUE}) {
-            var result = argv().start(UnitFixture.offer(UnitFixture.shapes().getFirst(), budget));
+            var result = UnitFixture.vector(argv(), UnitFixture.offer(UnitFixture.shapes().getFirst(), budget));
 
             assertThat(result.isFailure()).as("budget " + budget).isTrue();
             assertThat(messageOf(result)).contains("budget");
@@ -98,7 +98,7 @@ class UnitArgvTest {
     @Test
     void aSpecWithNoRunDeadlineIsRefusedAndNoVectorIsMade() {
         for (var kind : List.of("build", "mutate", "exec")) {
-            var result = argv().start(UnitFixture.withoutRunDeadline(kind, 2 * GIB));
+            var result = UnitFixture.vector(argv(), UnitFixture.withoutRunDeadline(kind, 2 * GIB));
 
             assertThat(result.isFailure()).as(kind).isTrue();
             assertThat(messageOf(result)).contains("run deadline");
@@ -156,7 +156,7 @@ class UnitArgvTest {
     void mavenArgumentsThatLookLikeASetenvStayInsideTheOneMavenArgsToken() {
         var shape = new UnitFixture.Shape("build", false, "host", Option.some(600));
         var hostile = "-Dx=--setenv=DOCKER_HOST=unix:///var/run/docker.sock";
-        var argv = argv().start(UnitFixture.offer("t00000000001", shape, 2 * GIB, List.of("verify", hostile))).unwrap();
+        var argv = UnitFixture.vector(argv(), UnitFixture.offer("t00000000001", shape, 2 * GIB, List.of("verify", hostile))).unwrap();
 
         assertThat(tokensNaming(argv, "DOCKER_HOST")).hasSize(2);
         assertThat(argv).contains("--setenv=MAVEN_ARGS=verify " + hostile);

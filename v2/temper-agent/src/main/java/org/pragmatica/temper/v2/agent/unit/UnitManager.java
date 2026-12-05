@@ -22,11 +22,6 @@ public record UnitManager(String uid) {
         Components.nonNull(this);
     }
 
-    /// The manager of the user whose uid is `uid` (digits).
-    public static Result<UnitManager> unitManager(String uid) {
-        return Verify.ensure(uid, UnitManager::isUid, UnitError.NotAUid::notAUid).map(UnitManager::new);
-    }
-
     /// `<program> --user <arguments>` addressed to this manager.
     List<String> command(String program, List<String> arguments) {
         return Stream.of(Stream.of("env", "XDG_RUNTIME_DIR=/run/user/" + uid, program, "--user"),

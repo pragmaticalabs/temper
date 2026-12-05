@@ -62,11 +62,6 @@ public record UnitArgv(String uid, String jobScript) {
         return new UnitManager(uid);
     }
 
-    /// The `systemd-run` vector of the offer's unit: refused when the budget is not above zero or the spec has no run deadline.
-    public Result<List<String>> start(Offer offer) {
-        return start(offer.id(), offer.budget(), offer.spec());
-    }
-
     /// The `systemd-run` vector of the unit of ticket `id` with the budget `budget` the book holds and the spec `accept.json` holds:
     /// what the start has after an `accept.json` is written, when the offer is no longer in hand.
     public Result<List<String>> start(TicketId id, long budget, Spec spec) {

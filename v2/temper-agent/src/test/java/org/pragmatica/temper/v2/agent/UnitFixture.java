@@ -3,6 +3,9 @@ package org.pragmatica.temper.v2.agent;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.pragmatica.temper.v2.agent.unit.UnitArgv;
+import org.pragmatica.temper.v2.agent.unit.UnitStarter;
+import org.pragmatica.temper.v2.agent.book.UnitIdentity;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -72,5 +75,15 @@ final class UnitFixture {
 
     static Cause causeOf(Result<?> result) {
         return result.fold(cause -> cause, ok -> null);
+    }
+
+    /// The `systemd-run` vector of the offer's unit: the three-parameter start over the offer's id, budget and spec.
+    static Result<List<String>> vector(UnitArgv argv, Offer offer) {
+        return argv.start(offer.id(), offer.budget(), offer.spec());
+    }
+
+    /// The identity of the unit the offer started, recorded.
+    static Result<UnitIdentity> started(UnitStarter starter, Offer offer) {
+        return starter.start(offer.id(), offer.budget(), offer.spec());
     }
 }

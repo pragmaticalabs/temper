@@ -54,12 +54,6 @@ public sealed interface HostAdapters {
         return FileStores.fileStores(stores);
     }
 
-    /// Starts the argument vector, merges standard error into standard output and waits for the exit. It sets no deadline:
-    /// the caller that needs one (every `systemctl` and `docker` call does) wraps it.
-    static CommandRunner processRunner() {
-        return HostAdapters::run;
-    }
-
     /// The plain runner with a deadline: standard error and output go to one file the call reads once the process has ended, so
     /// a grandchild that keeps a pipe open cannot hold the read past the deadline. Past `limit` the process and everything under it
     /// is killed (a descendant started after the snapshot is not reached: a unit's own `KillMode` is what bounds a job, this
@@ -197,22 +191,6 @@ public sealed interface HostAdapters {
         return Result.lift(unreadable(path),
                            () -> stores.apply(Path.of(path))
                                        .getUsableSpace());
-    }
-
-    private static Result<CommandOutput> run(List<String> argv) {
-        return Result.lift(notRun(argv),
-                           () -> new ProcessBuilder(argv).redirectErrorStream(true)
-                                                         .start())
-                     .flatMap(process -> collect(process, argv));
-    }
-
-    private static Result<CommandOutput> collect(Process process, List<String> argv) {
-        return Result.all(Result.lift(notRun(argv),
-                                      (ThrowingFn0<String>)() -> new String(process.getInputStream().readAllBytes(),
-                                                                            StandardCharsets.UTF_8)),
-                          Result.lift(notRun(argv),
-                                      (ThrowingFn0<Integer>) process::waitFor))
-                     .map((output, exit) -> CommandOutput.commandOutput(exit, output));
     }
 
     private static Fn1<Unreadable, Throwable> unreadable(String path) {

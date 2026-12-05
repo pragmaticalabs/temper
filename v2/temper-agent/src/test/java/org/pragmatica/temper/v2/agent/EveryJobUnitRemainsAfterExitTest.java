@@ -31,7 +31,7 @@ class EveryJobUnitRemainsAfterExitTest {
         var argv = UnitArgv.unitArgv(UID, SCRIPT).unwrap();
 
         for (var shape : UnitFixture.shapes()) {
-            var vector = argv.start(UnitFixture.offer(shape, 2 * GIB)).unwrap();
+            var vector = UnitFixture.vector(argv, UnitFixture.offer(shape, 2 * GIB)).unwrap();
 
             assertThat(properties(vector).stream().filter(property -> property.startsWith("RemainAfterExit")).toList()).as(shape.toString()).containsExactly("RemainAfterExit=yes");
         }

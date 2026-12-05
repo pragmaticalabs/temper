@@ -15,6 +15,7 @@ import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.seam.HostTree;
 
+import org.pragmatica.temper.v2.agent.seam.HostPathFlags;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,11 +40,11 @@ class PathTableHostIT {
 
         for (var entry : HostPath.values()) {
             for (var path : paths(entry)) {
-                problems.addAll(entry.listed()
+                problems.addAll(HostPathFlags.listed(entry)
                                 ? listing(tree, path)
-                                : entry.program()
+                                : HostPathFlags.program(entry)
                                   ? presence(files, path)
-                                  : problem(files, entry, path, !entry.zfsOnly() || zfs));
+                                  : problem(files, entry, path, !HostPathFlags.zfsOnly(entry) || zfs));
             }
         }
 
@@ -63,9 +64,9 @@ class PathTableHostIT {
 
     /// A per-process entry is read for this process; a listed entry is a directory that must list.
     private static List<String> paths(HostPath entry) {
-        return entry.perPid()
+        return HostPathFlags.perPid(entry)
                ? List.of(entry.of(ProcessHandle.current().pid()))
-               : entry.perCgroup()
+               : HostPathFlags.perCgroup(entry)
                  ? cgroups(entry).stream().map(cgroup -> entry.in(cgroup).unwrap()).toList()
                  : List.of(entry.path());
     }

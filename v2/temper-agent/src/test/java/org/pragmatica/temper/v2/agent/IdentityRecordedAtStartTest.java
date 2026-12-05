@@ -35,7 +35,7 @@ class IdentityRecordedAtStartTest {
     void theIdentityOfTheShownUnitIsRecordedAfterTheStartAndBeforeAnythingElseCanStopIt() {
         var host = new StopFixture();
 
-        var started = starter(host, () -> host.identities).start(UnitFixture.offer("build", 2 * UnitFixture.GIB)).unwrap();
+        var started = UnitFixture.started(starter(host, () -> host.identities), UnitFixture.offer("build", 2 * UnitFixture.GIB)).unwrap();
 
         assertThat(started).isEqualTo(StopFixture.STARTED);
         assertThat(host.identities.held.get("t00000000001")).isEqualTo(StopFixture.STARTED);
@@ -50,9 +50,9 @@ class IdentityRecordedAtStartTest {
         var host = new StopFixture();
         var file = UnitIdentityFile.unitIdentityFile(dir);
 
-        starter(host, () -> file).start(UnitFixture.offer("build", 2 * UnitFixture.GIB)).unwrap();
+        UnitFixture.started(starter(host, () -> file), UnitFixture.offer("build", 2 * UnitFixture.GIB)).unwrap();
         var first = Files.readAllBytes(dir.resolve("t00000000001").resolve("unit.json"));
-        var again = starter(host, () -> file).start(UnitFixture.offer("build", 2 * UnitFixture.GIB));
+        var again = UnitFixture.started(starter(host, () -> file), UnitFixture.offer("build", 2 * UnitFixture.GIB));
 
         assertThat(file.find(StopFixture.TICKET).unwrap()).isEqualTo(Option.some(StopFixture.STARTED));
         assertThat(UnitFixture.causeOf(again)).isInstanceOf(UnitError.AlreadyRecorded.class);
@@ -74,7 +74,7 @@ class IdentityRecordedAtStartTest {
     void aUnitThatIsNotLoadedAfterTheStartRecordsNothing() {
         var host = new StopFixture().showing(UnitShowFixture.notFound());
 
-        var result = starter(host, () -> host.identities).start(UnitFixture.offer("build", 2 * UnitFixture.GIB));
+        var result = UnitFixture.started(starter(host, () -> host.identities), UnitFixture.offer("build", 2 * UnitFixture.GIB));
 
         assertThat(UnitFixture.causeOf(result)).isInstanceOf(UnitError.NotStarted.class);
         assertThat(host.identities.held).isEmpty();

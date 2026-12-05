@@ -27,7 +27,7 @@ final class StopFixture implements CommandRunner {
     static final String FRAGMENT = "/run/user/1001/systemd/transient/temper-job-t00000000001.service";
     static final String INVOCATION = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
     static final String CGROUP = "/temper.slice/temper-job-t00000000001.service";
-    static final UnitManager MANAGER = UnitManager.unitManager(UnitFixture.UID).unwrap();
+    static final UnitManager MANAGER = new UnitManager(UnitFixture.UID);
     /// The line the host sees for `systemctl --user <rest>` addressed to MANAGER.
     static final String CTL = "env XDG_RUNTIME_DIR=/run/user/" + UnitFixture.UID + " systemctl --user ";
     static final UnitIdentity STARTED = UnitIdentity.unitIdentity(NAME, FRAGMENT, INVOCATION).unwrap();

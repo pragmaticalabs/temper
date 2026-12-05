@@ -31,7 +31,7 @@ class UnitPlacementIsProvenByTheKernelTest {
     void aUnitUnderTheJobCgroupRunsAndIsNotStopped() {
         var host = new StopFixture();
 
-        starter(host).start(UnitFixture.offer("build", 2 * UnitFixture.GIB)).unwrap();
+        UnitFixture.started(starter(host), UnitFixture.offer("build", 2 * UnitFixture.GIB)).unwrap();
 
         assertThat(host.stopped()).isFalse();
     }
@@ -41,7 +41,7 @@ class UnitPlacementIsProvenByTheKernelTest {
         for (var cgroup : MISPLACED) {
             var host = new StopFixture().showing(UnitShowFixture.identified(StopFixture.FRAGMENT, StopFixture.INVOCATION, cgroup));
 
-            var result = starter(host).start(UnitFixture.offer("build", 2 * UnitFixture.GIB));
+            var result = UnitFixture.started(starter(host), UnitFixture.offer("build", 2 * UnitFixture.GIB));
 
             assertThat(UnitFixture.causeOf(result)).as(cgroup).isInstanceOf(UnitError.CgroupMisplaced.class);
             assertThat(host.commands).as(cgroup).contains(StopFixture.CTL + "stop temper-job-t00000000001", StopFixture.CTL + "reset-failed temper-job-t00000000001");
@@ -52,7 +52,7 @@ class UnitPlacementIsProvenByTheKernelTest {
     void theMisplacedUnitIsStoppedOnlyAfterItsIdentityMatched() {
         var host = new StopFixture().showing(UnitShowFixture.identified(StopFixture.FRAGMENT, StopFixture.INVOCATION, "/system.slice/temper-job-t00000000001.service"));
 
-        starter(host).start(UnitFixture.offer("build", 2 * UnitFixture.GIB));
+        UnitFixture.started(starter(host), UnitFixture.offer("build", 2 * UnitFixture.GIB));
 
         var stopAt = host.commands.indexOf(StopFixture.CTL + "stop temper-job-t00000000001");
         assertThat(host.commands.subList(0, stopAt).stream().filter(command -> command.startsWith(StopFixture.CTL + "show")).count()).isEqualTo(2);
@@ -64,7 +64,7 @@ class UnitPlacementIsProvenByTheKernelTest {
         var host = new StopFixture().showing(UnitShowFixture.identified(StopFixture.FRAGMENT, StopFixture.INVOCATION, "/system.slice/temper-job-t00000000001.service"))
                                     .stopExits(1);
 
-        var result = starter(host).start(UnitFixture.offer("build", 2 * UnitFixture.GIB));
+        var result = UnitFixture.started(starter(host), UnitFixture.offer("build", 2 * UnitFixture.GIB));
 
         assertThat(result.isFailure()).isTrue();
     }

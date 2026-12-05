@@ -60,11 +60,6 @@ public record UnitStarter(CommandRunner runner,
         return new UnitStarter(runner, manager, argv, identities, stop);
     }
 
-    /// The identity of the unit the offer started, recorded; a failure when it did not start, started twice or started misplaced.
-    public Result<UnitIdentity> start(Offer offer) {
-        return start(offer.id(), offer.budget(), offer.spec());
-    }
-
     /// The identity of the unit of ticket `id` started with the budget and spec the ticket's `accept.json` holds, recorded.
     public Result<UnitIdentity> start(TicketId id, long budget, Spec spec) {
         return argv.manager()

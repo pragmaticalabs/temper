@@ -177,7 +177,7 @@ class HostAdaptersTest {
 
     @Test
     void aCommandThatExitsNonZeroIsASuccessCarryingItsExitAndBothStreams() {
-        var output = HostAdapters.processRunner().run(List.of("sh", "-c", "echo out; echo err 1>&2; exit 3")).unwrap();
+        var output = HostAdapters.boundedRunner(java.time.Duration.ofSeconds(30)).run(List.of("sh", "-c", "echo out; echo err 1>&2; exit 3")).unwrap();
 
         assertThat(output.exit()).isEqualTo(3);
         assertThat(output.output()).contains("out").contains("err");
@@ -185,6 +185,6 @@ class HostAdaptersTest {
 
     @Test
     void aCommandThatCannotBeStartedIsAFailure() {
-        assertThat(HostAdapters.processRunner().run(List.of("/nonexistent/temper-no-such-command")).isFailure()).isTrue();
+        assertThat(HostAdapters.boundedRunner(java.time.Duration.ofSeconds(30)).run(List.of("/nonexistent/temper-no-such-command")).isFailure()).isTrue();
     }
 }
