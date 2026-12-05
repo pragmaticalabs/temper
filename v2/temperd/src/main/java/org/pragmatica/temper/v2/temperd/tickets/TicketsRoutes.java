@@ -28,6 +28,7 @@ import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.SpecError.Malformed;
 import org.pragmatica.temper.v2.protocol.spec.SpecError.Refused;
+import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.CancelCommand;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.ListQuery;
 import org.pragmatica.temper.v2.temperd.tickets.Refusals.SubmitRefused;
@@ -72,14 +73,14 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
 
     @Override
     public SliceRouter create(Tickets slice, JsonMapper jsonMapper, RouteMountMode mountMode) {
-        return SliceRouter.sliceRouter(RouteSource.routeSource(submitRoute(slice),
-                                                               ticketRoute(slice),
-                                                               listRoute(slice),
-                                                               cancelRoute(slice),
-                                                               refusedRoute()),
-                                       errors(),
-                                       ProtocolJson.mapper(),
-                                       mountMode);
+        return FaultLog.router(RouteSource.routeSource(submitRoute(slice),
+                                                       ticketRoute(slice),
+                                                       listRoute(slice),
+                                                       cancelRoute(slice),
+                                                       refusedRoute()),
+                               errors(),
+                               ProtocolJson.mapper(),
+                               mountMode);
     }
 
     /// A core refusal of a submit is `422` (the request parsed, the fleet or the spec says no), a spec that does not parse is `400`.
