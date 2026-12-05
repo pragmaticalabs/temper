@@ -1,0 +1,87 @@
+package org.pragmatica.temper.v2.agent;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.adapter.Refusals;
+import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.protocol.poll.PollBody;
+import org.pragmatica.temper.v2.protocol.poll.PollBody.Accepted;
+import org.pragmatica.temper.v2.protocol.poll.PollBody.Refused;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.pragmatica.temper.v2.agent.BookFixture.GIB;
+import static org.pragmatica.temper.v2.agent.WiredFixture.PLENTY;
+
+/// The poll body of the production source (`HostPollSource`) states what the host and the book say now: `H`, `free = H - book`,
+/// `pinned_residue`, the guards' two figures, the three partitions, the terms hash, `accepted[]` from the book's `accept.json` files,
+/// `refused[]` from this process's refusals, and a guard alarm in `localAlarms`.
+/// Fixture: Q = 10 GiB, A = 1 GiB, residue 1 GiB (H = 8 GiB), a book of 2 GiB, user.slice 3 GiB, system.slice 4 GiB.
+class HostPollSourceReportsTheHostTest {
+    private static FakeHost withSlices(FakeHost host) {
+        return host.cgroup(Cgroups.LOGIN, 3 * GIB, FakeHost.stat(0, 0, 0, 0, 0))
+                   .cgroup(Cgroups.STANDING, 4 * GIB, FakeHost.stat(0, 0, 0, 0, 0));
+    }
+
+    private static PollBody poll(FakeHost host, FakeTickets tickets, Refusals refusals, List<org.pragmatica.temper.v2.agent.guard.Alarm> raised) {
+        return WiredFixture.source(host, tickets, PLENTY, refusals, raised).snapshot(9).unwrap();
+    }
+
+    @Test
+    void quietHost_reportsHFreeResidueGuardsPartitionsAndTheBook(@TempDir Path root) {
+        var refusals = Refusals.refusals();
+        refusals.record(Refused.refused(TicketId.fromWire("no"), "over-headroom"));
+        var tickets = FakeTickets.empty().accepted("a", 5, 2 * GIB);
+
+        var body = poll(withSlices(WiredFixture.quiet(root)), tickets, refusals, new ArrayList<>());
+
+        assertThat(body.epoch()).isEqualTo(9);
+        assertThat(body.termsSha256()).isEqualTo(WiredFixture.SHA256);
+        assertThat(body.h()).isEqualTo(8 * GIB);
+        assertThat(body.free()).isEqualTo(6 * GIB);
+        assertThat(body.pinnedResidue()).isEqualTo(GIB);
+        assertThat(body.reserveUsed()).isEqualTo(WiredFixture.RESERVE);
+        assertThat(body.diskFree()).isEqualTo(WiredFixture.DISK_FLOOR * 100);
+        assertThat(body.partitions()).isEqualTo(PollBody.Partitions.partitions(2 * GIB, 3 * GIB, 4 * GIB));
+        assertThat(body.accepted()).containsExactly(Accepted.accepted(TicketId.fromWire("a"), 5));
+        assertThat(body.refused()).containsExactly(Refused.refused(TicketId.fromWire("no"), "over-headroom"));
+        assertThat(body.localAlarms()).isEmpty();
+    }
+
+    @Test
+    void residueThatMakesHNegative_isReportedAsZeroAndFreeIsWhatTheBookLacks(@TempDir Path root) {
+        var host = withSlices(BookFixture.queuePinned(WiredFixture.quiet(root), 11 * GIB));
+        var tickets = FakeTickets.empty().accepted("a", 5, 2 * GIB);
+
+        var body = poll(host, tickets, Refusals.refusals(), new ArrayList<>());
+
+        assertThat(body.h()).isZero();
+        assertThat(body.free()).isEqualTo(-2 * GIB);
+        assertThat(body.pinnedResidue()).isEqualTo(10 * GIB);
+    }
+
+    @Test
+    void anOpenGuardAlarm_reportsHZeroListsTheAlarmAndRaisesItToTheSink(@TempDir Path root) {
+        var host = withSlices(WiredFixture.host(root, BookFixture.DEFAULT_QUEUE_MAX, BookFixture.DEFAULT_MEM_TOTAL, 1_034_240_000L, Option.none(), 0));
+        var raised = new ArrayList<org.pragmatica.temper.v2.agent.guard.Alarm>();
+
+        var body = poll(host, FakeTickets.empty().accepted("a", 5, 2 * GIB), Refusals.refusals(), raised);
+
+        assertThat(body.h()).isZero();
+        assertThat(body.free()).isEqualTo(-2 * GIB);
+        assertThat(body.localAlarms()).containsExactly("reserve-low");
+        assertThat(raised).containsExactly(org.pragmatica.temper.v2.agent.guard.Alarm.RESERVE_LOW);
+    }
+
+    @Test
+    void anUnreadableHostInput_sendsNoPoll(@TempDir Path root) {
+        var host = withSlices(WiredFixture.quiet(root)).unreadable(org.pragmatica.temper.v2.agent.seam.HostPath.MEMINFO.path());
+
+        assertThat(WiredFixture.source(host, FakeTickets.empty(), PLENTY, Refusals.refusals(), new ArrayList<>()).snapshot(1).isFailure()).isTrue();
+    }
+}
