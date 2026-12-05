@@ -69,8 +69,13 @@ public record RecordUploader(TicketBytes files,
                      .onFailure(cause -> alarmOf(cause).onPresent(alarms));
     }
 
+    /// In sequence, never `Result.all`: its composite cause would hide which refusal it was (`NoRecord`, `TooLarge`).
     private Result<Parcel> parcel(TicketId id) {
-        return Result.all(recordOf(id), archiveOf(id)).map(Parcel::parcel);
+        return recordOf(id).flatMap(bytes -> parcelOf(id, bytes));
+    }
+
+    private Result<Parcel> parcelOf(TicketId id, byte[] bytes) {
+        return archiveOf(id).map(archive -> Parcel.parcel(bytes, archive));
     }
 
     private Result<byte[]> recordOf(TicketId id) {
@@ -79,9 +84,11 @@ public record RecordUploader(TicketBytes files,
     }
 
     private Result<RecordArchive> archiveOf(TicketId id) {
-        return Result.all(textOf(id, UploadPaths.LOG_TAIL), textOf(id, UploadPaths.REPORTS)).flatMap((tail, reports) -> RecordArchive.recordArchive(id,
-                                                                                                                                                    tail,
-                                                                                                                                                    reports));
+        return textOf(id, UploadPaths.LOG_TAIL).flatMap(tail -> archiveOf(id, tail));
+    }
+
+    private Result<RecordArchive> archiveOf(TicketId id, String tail) {
+        return textOf(id, UploadPaths.REPORTS).flatMap(reports -> RecordArchive.recordArchive(id, tail, reports));
     }
 
     private Result<String> textOf(TicketId id, String file) {
