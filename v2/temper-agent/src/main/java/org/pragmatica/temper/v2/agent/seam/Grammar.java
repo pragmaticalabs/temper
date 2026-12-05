@@ -36,7 +36,8 @@ public record Grammar(String what,
                       List<List<String>> header,
                       Map<String, Shape> keys,
                       List<Shape> generic,
-                      List<String> required) {
+                      List<String> required,
+                      Form form) {
     /// The unit column of a line: a count has none (its `token` is empty), `kB` is times 1024.
     public enum Unit {
         NONE("", 1),
@@ -91,18 +92,93 @@ public record Grammar(String what,
         }
     }
 
+    /// How a file lays its text out. `Lines` is every file above (keyed or bare lines, the rule of this record); the other three are
+    /// the files that are not lines of figures (C-S2-PARSE-4, C-S2-PARSE-5, and the line of words of a command's output), each
+    /// read by the same one parser.
+    public sealed interface Form {
+        /// Lines of keyed or bare figures, read against `keys`, `generic` and `required`.
+        Form LINES = new Lines();
+
+        /// One line of text: `lead` and then an absolute path (`0::/temper.slice/user@1001.service`, a unified cgroup of
+        /// `/proc/<pid>/cgroup`). More than one line (a hybrid or v1 host), a line without `lead`, an empty path and a path that is
+        /// not absolute are each unreadable.
+        static Form text(String lead) {
+            return new Text(lead);
+        }
+
+        /// One record of `fields`, split at `separator` (`getent` rows): exactly that many fields, each of its kind, and exactly
+        /// one record in the text.
+        static Form records(String separator, List<Field> fields) {
+            return new Records(separator, fields);
+        }
+
+        /// One line of one or more words, each pair of them at one space (`id -Gn <user>`: the names of the groups of a user). A text
+        /// that is not exactly one line, and an empty word (a leading, a trailing or a doubled space) are each unreadable.
+        static Form words() {
+            return new Words();
+        }
+
+        record Lines() implements Form {}
+
+        record Words() implements Form {}
+
+        record Text(String lead) implements Form {
+            public Text(String lead) {
+                this.lead = lead;
+                Components.nonNull(this);
+            }
+        }
+
+        record Records(String separator, List<Field> fields) implements Form {
+            public Records(String separator, List<Field> fields) {
+                this.separator = separator;
+                this.fields = List.copyOf(fields);
+                Components.nonNull(this);
+            }
+        }
+    }
+
+    /// One field of a record. A field with a name is kept in the table; one with no name is checked for its kind and its value is
+    /// never read (the unlisted key's rule, for a record).
+    public record Field(String name, Kind kind) {
+        /// What a field holds.
+        public enum Kind {
+            /// Any text (it holds no separator, and no line end).
+            WORD,
+            /// A decimal number.
+            NUMBER
+        }
+
+        public Field(String name, Kind kind) {
+            this.name = name;
+            this.kind = kind;
+            Components.nonNull(this);
+        }
+
+        public static Field field(String name, Kind kind) {
+            return new Field(name, kind);
+        }
+
+        /// A word whose value is never read.
+        public static final Field ANY_WORD = field("", Kind.WORD);
+        /// A number that is checked and whose value is never read.
+        public static final Field ANY_NUMBER = field("", Kind.NUMBER);
+    }
+
     public Grammar(String what,
                    String suffix,
                    List<List<String>> header,
                    Map<String, Shape> keys,
                    List<Shape> generic,
-                   List<String> required) {
+                   List<String> required,
+                   Form form) {
         this.what = what;
         this.suffix = suffix;
         this.header = List.copyOf(header);
         this.keys = Map.copyOf(keys);
         this.generic = List.copyOf(generic);
         this.required = List.copyOf(required);
+        this.form = form;
         Components.nonNull(this);
     }
 
@@ -112,7 +188,12 @@ public record Grammar(String what,
                                   Map<String, Shape> keys,
                                   List<Shape> generic,
                                   List<String> required) {
-        return new Grammar(what, suffix, header, keys, generic, required);
+        return new Grammar(what, suffix, header, keys, generic, required, Form.LINES);
+    }
+
+    /// A file or a command's output that is not lines of figures: one line of text or one record, by its `form`.
+    public static Grammar grammar(String what, Form form) {
+        return new Grammar(what, "", List.of(), Map.of(), List.of(), List.of(), form);
     }
 
     /// The shape the grammar declares for the key, if it names it.
@@ -216,4 +297,66 @@ public record Grammar(String what,
                                                               counts("oom_kill", "oom"),
                                                               List.of(Shape.COUNT),
                                                               List.of("oom_kill", "oom"));
+
+    /// `/proc/<pid>/status` (and `/proc/self/status`): `Key:\tvalue...`. `Uid:` is required with its four ids (real, effective, saved,
+    /// filesystem; the agent reads the first), `Gid:` likewise with its four ids (all four are read: `Groups:` lists only the
+    /// supplementary groups, so the primary gid is the one place a docker-gid process shows) and `Groups:` with 0..n group ids (an
+    /// empty `Groups:` is no group). Every other key
+    /// (`Name:`, `State:`, `Cpus_allowed_list:` which holds `0-3,5`, which is not a number) is any `Key:` line, and its value is
+    /// never read: `Cpus_allowed_list` stays unlisted until something reads it (C-S2-PARSE-3).
+    public static final Grammar PROC_STATUS = grammar("status",
+                                                      ":",
+                                                      List.of(),
+                                                      Map.of("Uid",
+                                                             Shape.shape(true, 5, 1, Unit.NONE),
+                                                             "Gid",
+                                                             Shape.shape(true, 5, 1, Unit.NONE, true),
+                                                             "Groups",
+                                                             Shape.VARIADIC),
+                                                      List.of(Shape.VARIADIC),
+                                                      List.of("Uid", "Gid", "Groups"));
+
+    public static final Grammar MIN_FREE_KBYTES = grammar("min_free_kbytes");
+    public static final Grammar WATERMARK_SCALE_FACTOR = grammar("watermark_scale_factor");
+    public static final Grammar OOM_GROUP = grammar("memory.oom.group");
+
+    /// A cgroup's `cgroup.events`: `key figure`; `populated` is required (the flag the root-children check reads), any other key
+    /// (`frozen`, a later kernel's) is a count line whose figure is never read.
+    public static final Grammar CGROUP_EVENTS = grammar("cgroup.events",
+                                                        "",
+                                                        List.of(),
+                                                        counts("populated"),
+                                                        List.of(Shape.COUNT),
+                                                        List.of("populated"));
+
+    /// `/proc/<pid>/cgroup` of a host that is cgroup v2 only: the one line `0::<path>`, the path absolute. The kernel writes one row
+    /// per hierarchy, so a hybrid or v1 host (more than one line) is unreadable, never read as its first or last row.
+    public static final Grammar PROC_CGROUP = grammar("cgroup", Form.text("0::"));
+    /// `id -Gn <user>`: the names of the groups of the user, the primary group among them, on one line. The agent reads the set of
+    /// `temper` through it (S6), and the names are what a difference names.
+    public static final Grammar GROUP_NAMES = grammar("id -Gn", Form.words());
+
+    /// `getent passwd <name>`: `name:passwd:uid:gid:gecos:home:shell`; the numbers are checked and `uid` and `gid` are read. One row.
+    public static final Grammar PASSWD_ROW = grammar("getent passwd",
+                                                     Form.records(":",
+                                                                  List.of(Field.ANY_WORD,
+                                                                          Field.ANY_WORD,
+                                                                          Field.field("uid", Field.Kind.NUMBER),
+                                                                          Field.field("gid", Field.Kind.NUMBER),
+                                                                          Field.ANY_WORD,
+                                                                          Field.ANY_WORD,
+                                                                          Field.ANY_WORD)));
+
+    /// The grammar of an entry that is not read as text (a directory the agent lists, a program it runs): it names no key and has
+    /// no generic form, so any line of text read against it is malformed.
+    public static final Grammar NO_TEXT = grammar("no text", "", List.of(), Map.of(), List.of(), List.of());
+
+    /// A cgroup's `cpu.stat`: `key count` lines (`usage_usec user_usec system_usec`, and the throttling counters when a CPU limit
+    /// is set); the one counter the mutation bound reads (MU7) is named and required; every other key is unlisted.
+    public static final Grammar CPU_STAT = grammar("cpu.stat",
+                                                   "",
+                                                   List.of(),
+                                                   counts("usage_usec"),
+                                                   List.of(Shape.COUNT),
+                                                   List.of("usage_usec"));
 }

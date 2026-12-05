@@ -1,0 +1,83 @@
+package org.pragmatica.temper.v2.cli;
+
+import java.util.List;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.cli.wait.ReadFailure;
+import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
+
+
+/// The CLI's one entry (D:1343-1347): the arguments and what the verbs run on in, the exit code and the two texts out;
+/// `adapter.Main` builds the environment, prints the texts and exits. Every verb of S5 is dispatched here. `build`, `exec` and
+/// `log` refuse with 30 and name why (MARKED GUESS: a build needs a source-bundle format the controller does not fix on main,
+/// and no log route exists there); the rest read or act on the controller route their file names.
+public sealed interface Cli {
+    String VERSION = "0.1.0-SNAPSHOT";
+    int USAGE = ExitCodes.USAGE;
+    String SYNOPSIS = "usage: temper <build|exec|wait|show|log|cancel|queue|hosts|alarms|lane> [args] | --version";
+
+    /// What a run answers: the exit code (§10.2), the text for stdout and the text for stderr.
+    record Answer(int code, String out, String err) {
+        public static Answer answer(int code, String out, String err) {
+            return new Answer(code, out, err);
+        }
+    }
+
+    /// A run with no controller configured: the verbs that need one refuse, `--version` and usage answer.
+    static Answer run(List<String> args) {
+        return run(args, Refusal.usage("no controller is configured").<Env> result());
+    }
+
+    static Answer run(List<String> args, Result<Env> env) {
+        return run(args, env, Fallback.NONE);
+    }
+
+    /// The same run with what a `wait` that has no environment leaves its result file with (L1: the result file is the contract
+    /// of every exit of `wait` given `--result`).
+    static Answer run(List<String> args, Result<Env> env, Fallback fallback) {
+        return args.isEmpty()
+               ? usage(SYNOPSIS)
+               : dispatch(args.getFirst(),
+                          args.subList(1, args.size()),
+                          env,
+                          fallback);
+    }
+
+    private static Answer dispatch(String verb, List<String> rest, Result<Env> env, Fallback fallback) {
+        return switch (verb) {
+            case "--version" -> Answer.answer(0, VERSION + "\n", "");
+            case "wait" -> env.fold(cause -> WaitVerb.refused(rest, cause, fallback.results(), fallback.clock()),
+                                    wired -> WaitVerb.run(rest, wired));
+            case "show" -> using(env, wired -> PlainVerbs.show(rest, wired));
+            case "queue" -> using(env, wired -> PlainVerbs.queue(rest, wired));
+            case "hosts" -> using(env, wired -> PlainVerbs.hosts(rest, wired));
+            case "alarms" -> using(env, wired -> PlainVerbs.alarms(rest, wired));
+            case "lane" -> using(env, wired -> PlainVerbs.lane(rest, wired));
+            case "cancel" -> using(env, wired -> PlainVerbs.cancel(rest, wired));
+            case "build", "exec" -> usage(verb + ": a source bundle has no format on the controller yet, so nothing is submitted");
+            case "log" -> usage("log: the controller serves no log route yet");
+            default -> usage("unknown verb: " + verb + " (" + SYNOPSIS + ")");
+        };
+    }
+
+    private static Answer using(Result<Env> env, Fn1<Answer, Env> verb) {
+        return env.fold(Cli::failed, verb::apply);
+    }
+
+    /// The exit code a failure ends a verb on: a `ReadFailure` and a `Refusal` carry their own, anything else is usage (30).
+    static Answer failed(Cause cause) {
+        return switch (cause) {
+            case ReadFailure failure -> Answer.answer(failure.code(), "", failure.message() + "\n");
+            case Refusal refusal -> Answer.answer(refusal.code(), "", refusal.message() + "\n");
+            default -> usage(cause.message());
+        };
+    }
+
+    private static Answer usage(String reason) {
+        return Answer.answer(USAGE, "", reason + "\n");
+    }
+
+    record unused() implements Cli {}
+}

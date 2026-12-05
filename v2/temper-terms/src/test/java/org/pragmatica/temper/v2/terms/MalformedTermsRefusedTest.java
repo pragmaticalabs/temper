@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// key, missing key, wrong type, range, presence rule), is refused by EVERY command that reads the file, never read as
 /// a default or a partial value. Failure input: a malformed file that exits 0.
 class MalformedTermsRefusedTest {
-    private static final List<String> FILE_READERS = List.of("check", "get L", "derive q");
+    private static final List<String> FILE_READERS = List.of("check", "get L", "get disk_floor", "derive q");
     private static final String C_BLOCK = """
         [terms.C]
         value = 2500000000
@@ -158,7 +158,7 @@ class MalformedTermsRefusedTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"check", "get L", "derive q"})
+    @ValueSource(strings = {"check", "get L", "get disk_floor", "derive q"})
     void invalidUtf8_isRefused83TermsParse(String command, @TempDir Path dir) throws IOException {
         var terms = dir.resolve("terms");
         Files.write(terms, new byte[]{'s', 'c', 'h', 'e', 'm', 'a', ' ', '=', ' ', '1', '\n', (byte) 0xff, (byte) 0xfe, '\n'});
@@ -170,7 +170,7 @@ class MalformedTermsRefusedTest {
     /// C-T1-PATH enforcer: a host without a terms file (the bare call form's /etc/temper/terms, here the --terms-file seam)
     /// is refused 83 terms-absent, not terms-parse: the file is not malformed, it is missing.
     @ParameterizedTest
-    @ValueSource(strings = {"check", "get L", "derive q"})
+    @ValueSource(strings = {"check", "get L", "get disk_floor", "derive q"})
     void missingFile_isRefused83TermsAbsent(String command, @TempDir Path dir) {
         var meminfo = Fixtures.write(dir, "meminfo", Fixtures.liveMeminfo());
 
@@ -180,7 +180,7 @@ class MalformedTermsRefusedTest {
     /// Only a file that is not there is terms-absent. A path that exists but cannot be read as a file (here a symlink loop,
     /// ELOOP, which fails the same way for every uid; EACCES is the same branch) stays terms-parse.
     @ParameterizedTest
-    @ValueSource(strings = {"check", "get L", "derive q"})
+    @ValueSource(strings = {"check", "get L", "get disk_floor", "derive q"})
     void existingButUnreadablePath_staysRefused83TermsParse(String command, @TempDir Path dir) throws IOException {
         var meminfo = Fixtures.write(dir, "meminfo", Fixtures.liveMeminfo());
         var loop = dir.resolve("loop");
