@@ -2,22 +2,25 @@
 """temper-terms: the ONE program that turns terms bytes or MemTotal into numbers, and the ONE live /proc/meminfo reader.
 
 Contract (A-G4 r4 section 0, claims 1 and 4): exit 0 means stdout is exactly one integer ("^[0-9]+\\n$"), or empty for
-`check`. Every other outcome is a refusal: exit 82 or 83, a reason on stderr, nothing on stdout, never a partial or default
-value. The single place that writes a number is emit(); it rejects anything that is not a non-negative int64.
+`check`, or (C-WP9-TERMS, `sha256` only) exactly 64 lowercase hex characters and a newline ("^[0-9a-f]{64}\\n$"). Every
+other outcome is a refusal: exit 82 or 83, a reason on stderr, nothing on stdout, never a partial or default value. The single
+place that writes a number is emit(); it rejects anything that is not a non-negative int64.
 
-  get <term>   memtotal L t_L S S_min C P A m_ppm arc_cap reserve watermark min_free_kbytes watermark_scale_factor
+  get <term>   memtotal L t_L S S_min C P A m_ppm arc_cap reserve watermark disk_floor min_free_kbytes watermark_scale_factor
+  sha256       prints the sha-256 of the terms file (its bytes as they are on disk, not parsed): the ONLY agent-side terms hasher
   derive q | bmax | h_nominal | headroom_base | agent memory_max|xmx | temperd memory_max|memory_min|xmx
   live total | free | kreclaimable
   check        prints nothing
   schema       prints the one schema version this program parses
 
 The terms file is /etc/temper/terms. Two seams exist for tests and are refused (83 test-seam-at-root) at euid 0, so only a
-non-root caller can use them: --terms-file <path> (get, derive, check) and --meminfo-file <path> (derive, check, live).
+non-root caller can use them: --terms-file <path> (get, derive, check, sha256) and --meminfo-file <path> (derive, check, live).
 --terms-file is not a mode: every derive and check still reads live.
 
 Refusals: 83 terms-parse | terms-schema | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a derive written as a limit, below 1 MiB) | meminfo-parse | usage | internal |
 test-seam-at-root; 82 memtotal-drop (live total below the file's memtotal, on every derive and on check).
 """
+import hashlib
 import os
 import re
 import sys
@@ -38,13 +41,13 @@ STAGES = ("S0", "S2", "S3A", "S4", "S8", "none")
 DRIFT_KEYS = ("min_free_kbytes", "watermark_scale_factor")
 TOP_KEYS = ("schema", "host", "controller", "memtotal", "m", "terms", "drift")
 M_KEYS = ("value", "provisional", "basis")
-# `get` terms of the command set (memo r3 section 1); disk_floor is a term of the file but not of the command set.
-GET_TERMS = ("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve", "watermark",
+# `get` terms of the command set (r3 section 1 as extended by C-WP9-TERMS: disk_floor is a `get` term, and `sha256` a verb).
+GET_TERMS = ("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve", "watermark", "disk_floor",
              "min_free_kbytes", "watermark_scale_factor")
 DERIVE_SIMPLE = ("q", "bmax", "h_nominal", "headroom_base")
 DERIVE_GROUPS = {"agent": ("memory_max", "xmx"), "temperd": ("memory_max", "memory_min", "xmx")}
 LIVE_FIELDS = {"total": "MemTotal", "free": "MemFree", "kreclaimable": "KReclaimable"}
-OPTION_USERS = {"--terms-file": ("get", "derive", "check"), "--meminfo-file": ("derive", "check", "live")}
+OPTION_USERS = {"--terms-file": ("get", "derive", "check", "sha256"), "--meminfo-file": ("derive", "check", "live")}
 M_TOKEN = re.compile(r"(?<![A-Za-z0-9_])m=([^\s,;)]+)")
 NUMBER = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|nan|inf)")
 # At most 18 digits: a longer number is no MemTotal (and int() of thousands of digits raises, 3.11+); 18 digits of kB is above any host.
@@ -123,7 +126,7 @@ def check_command(words, options):
                or command == "derive" and len(rest) == 1 and rest[0] in DERIVE_SIMPLE
                or command == "derive" and len(rest) == 2 and rest[1] in DERIVE_GROUPS.get(rest[0], ())
                or command == "live" and len(rest) == 1 and rest[0] in LIVE_FIELDS
-               or command in ("check", "schema") and not rest)
+               or command in ("check", "schema", "sha256") and not rest)
     if not allowed:
         usage("not a command of the set: %s" % " ".join(words))
     for option in options:
@@ -155,17 +158,24 @@ def expect_table(table, where, required, optional=()):
             schema_error(where, "missing key %s" % key)
 
 
-def read_terms_text(path):
+def read_terms_bytes(path):
     # C-T1-PATH: a host with no terms file refuses terms-absent (ENOENT only); a path that exists but cannot be read as a
     # file (EACCES, EISDIR, ELOOP) or is not UTF-8 stays terms-parse. terms-absent also names an absent TERM (term_value):
     # a caller sees one reason for both and tells them apart by the detail text on stderr.
     try:
         with open(path, "rb") as handle:
-            raw = handle.read()
-        return raw.decode("utf-8")
+            return handle.read()
     except FileNotFoundError as error:
         refuse(83, "terms-absent", "%s: %s" % (path, error))
-    except (OSError, UnicodeDecodeError) as error:
+    except OSError as error:
+        refuse(83, "terms-parse", "%s: %s" % (path, error))
+
+
+def read_terms_text(path):
+    raw = read_terms_bytes(path)
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as error:
         refuse(83, "terms-parse", "%s: %s" % (path, error))
 
 
@@ -345,6 +355,8 @@ def run(argv):
         return emit(SCHEMA)
     if command == "live":
         return emit(live_value(options, words[1]))
+    if command == "sha256":
+        return terms_sha256(options.get("--terms-file", TERMS_PATH))
     terms = load_terms(options.get("--terms-file", TERMS_PATH))
     if command == "get":
         return emit(get_value(terms, words[1]))
@@ -352,6 +364,11 @@ def run(argv):
     if command == "check":
         return ""
     return emit(derive_value(terms, words[1:]))
+
+
+def terms_sha256(path):
+    """C-WP9-TERMS: the sha-256 of the terms file's bytes, 64 lowercase hex and a newline; an unreadable file is a refusal."""
+    return hashlib.sha256(read_terms_bytes(path)).hexdigest() + "\n"
 
 
 def write_fd(descriptor, text):

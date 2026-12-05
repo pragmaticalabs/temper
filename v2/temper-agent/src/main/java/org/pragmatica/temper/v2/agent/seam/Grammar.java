@@ -344,4 +344,13 @@ public record Grammar(String what,
     /// The grammar of an entry that is not read as text (a directory the agent lists, a program it runs): it names no key and has
     /// no generic form, so any line of text read against it is malformed.
     public static final Grammar NO_TEXT = grammar("no text", "", List.of(), Map.of(), List.of(), List.of());
+
+    /// A cgroup's `cpu.stat`: `key count` lines (`usage_usec user_usec system_usec`, and the throttling counters when a CPU limit
+    /// is set); the one counter the mutation bound reads (MU7) is named and required; every other key is unlisted.
+    public static final Grammar CPU_STAT = grammar("cpu.stat",
+                                                   "",
+                                                   List.of(),
+                                                   counts("usage_usec"),
+                                                   List.of(Shape.COUNT),
+                                                   List.of("usage_usec"));
 }
