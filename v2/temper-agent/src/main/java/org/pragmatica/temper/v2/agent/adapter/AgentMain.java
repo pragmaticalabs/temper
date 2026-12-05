@@ -1,7 +1,6 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
 import java.net.http.HttpClient;
-import java.time.Clock;
 import java.time.Duration;
 import java.nio.file.Path;
 import java.util.Map;
@@ -93,7 +92,7 @@ public sealed interface AgentMain {
         UnitStop stop = swapped.or(() -> IdentityStop.identityStop(runner, argv.manager(), identities));
         var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(ticketsDir));
         var window = RunWindow.runWindow(ticketFiles,
-                                         WindowAdapters.reader(host, runner, Clock.systemUTC()));
+                                         WindowAdapters.reader(host, runner, HostClock.system()));
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop);
         var writer = JobBookWriter.jobBookWriter(tickets,
                                                  DiskTicketCreation.diskTicketCreation(ticketsDir),

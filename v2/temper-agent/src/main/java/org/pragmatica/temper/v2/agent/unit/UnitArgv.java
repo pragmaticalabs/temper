@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.agent.unit;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -128,10 +127,14 @@ public record UnitArgv(String uid, String jobScript) {
 
     /// Absolute and equal to its own normal form: no `..` or `.` segment, no `//`, no trailing `/` (`/a/../../x` names `/x`).
     private static boolean isNormalisedAbsolute(String path) {
-        return path.startsWith("/") && Arrays.stream(path.substring(1).split("/", -1)).noneMatch(UnitArgv::isNotAName);
+        return path.startsWith("/")
+               && !path.endsWith("/")
+               && !path.contains("//")
+               && !hasDotSegment(path);
     }
 
-    private static boolean isNotAName(String segment) {
-        return segment.isEmpty() || segment.equals(".") || segment.equals("..");
+    /// A segment that is `.` or `..`: in the middle (`/./`, `/../`) or last (`/.`, `/..`).
+    private static boolean hasDotSegment(String path) {
+        return path.contains("/./") || path.contains("/../") || path.endsWith("/.") || path.endsWith("/..");
     }
 }
