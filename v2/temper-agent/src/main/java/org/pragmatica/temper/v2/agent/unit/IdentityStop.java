@@ -7,6 +7,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.book.UnitIdentities;
 import org.pragmatica.temper.v2.agent.book.UnitIdentity;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
+import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.Loaded;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.NotLoaded;
@@ -73,8 +74,12 @@ public record IdentityStop(CommandRunner runner, UnitIdentities identities) impl
              + " " + live.invocationId();
     }
 
-    private Result<Unit> stopped(String unit) {
-        return command(List.of("systemctl", "--user", "stop", unit)).flatMap(done -> resetFailed(unit));
+    private Result<Unit> stopped(String name) {
+        return command(List.of("systemctl", "--user", "stop", name)).flatMap(done -> reset(name,
+                                                                                           List.of("systemctl",
+                                                                                                   "--user",
+                                                                                                   "reset-failed",
+                                                                                                   name)));
     }
 
     private Result<Unit> command(List<String> argv) {
@@ -83,19 +88,21 @@ public record IdentityStop(CommandRunner runner, UnitIdentities identities) impl
                      .map(text -> unit());
     }
 
-    private Result<Unit> resetFailed(String unit) {
-        var argv = List.of("systemctl", "--user", "reset-failed", unit);
-
+    private Result<Unit> reset(String name, List<String> argv) {
         return runner.run(argv)
                      .flatMap(output -> output.exit() == 0
                                         ? success(unit())
-                                        : gone(unit).flatMap(absent -> absent
-                                                                       ? success(unit())
-                                                                       : output.stdout(argv)
-                                                                               .map(text -> unit())));
+                                        : unlessGone(name, argv, output));
     }
 
-    private Result<Boolean> gone(String unit) {
-        return UnitStatus.read(runner, unit).map(status -> status instanceof NotLoaded);
+    private Result<Unit> unlessGone(String name, List<String> argv, CommandOutput output) {
+        return gone(name).flatMap(absent -> absent
+                                            ? success(unit())
+                                            : output.stdout(argv)
+                                                    .map(text -> unit()));
+    }
+
+    private Result<Boolean> gone(String name) {
+        return UnitStatus.read(runner, name).map(status -> status instanceof NotLoaded);
     }
 }

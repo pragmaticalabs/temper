@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
+import org.pragmatica.temper.v2.agent.adapter.DiskRecordWriter;
 import org.pragmatica.temper.v2.agent.adapter.RecordEncoding;
 import org.pragmatica.temper.v2.agent.adapter.SealedHashes;
 import org.pragmatica.temper.v2.agent.book.RecordBytes;
@@ -104,6 +105,17 @@ class SealedHashIsTheFilesHashTest {
         var listed = SealedHashes.sealedHashes(new DiskTickets(dir)).unwrap();
 
         assertThat(listed).containsExactly(Sealed.sealed(SealFixture.TICKET, sealed.hash()));
+    }
+
+    /// The production path with no seal in between: the bytes `DiskRecordWriter` publishes are the bytes `SealedHashes` hashes.
+    @Test
+    void whatTheWriterPublishedIsHashedAsExactlyTheBytesItGot(@TempDir Path dir) throws Exception {
+        var raw = new byte[]{'{', '"', 'a', '"', ':', '"', (byte) 0xFF, (byte) 0xC3, '"', '}', '\r', '\n'};
+        Files.createDirectories(dir.resolve("t1"));
+
+        DiskRecordWriter.diskRecordWriter(dir).write(SealFixture.TICKET, RecordBytes.recordBytes(raw, "unused")).unwrap();
+
+        assertThat(SealedHashes.sealedHashes(new DiskTickets(dir)).unwrap()).containsExactly(Sealed.sealed(SealFixture.TICKET, sha256(raw)));
     }
 
     /// A file whose bytes are not valid UTF-8, or that opens with a BOM, hashes as the file: a text read back and re-encoded would
