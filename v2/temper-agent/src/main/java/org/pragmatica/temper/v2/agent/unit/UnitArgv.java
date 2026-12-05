@@ -20,12 +20,17 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// - `MemoryMax=<b>` and `MemorySwapMax=0`: the kernel caps the job at its budget, with no swap to hide behind;
 /// - `Delegate=yes` for a `mutate` job only (MU1): no other unit is handed a subtree to manage;
 /// - `DOCKER_HOST` at uid `temper`'s rootless socket in every unit: no job reaches the system daemon (IP);
+/// - `TMPDIR` at `JOB_TEMP` in every unit: the temp dir the job writes to is the one the disk guard measures (`WriteRoots`), never whatever
+///   the user manager's environment holds (C-V229-R1);
 /// - no `--slice` and no `Slice=`: the unit lands where the user manager is, `temper.slice` (placement is `seed-host`'s).
 ///
 /// MARKED GUESSES: a budget of whole GiB is written `<n>G` as the design does, any other in exact bytes; `RuntimeMaxSec` is the
 /// spec's run deadline in whole seconds; `MAVEN_ARGS` carries the spec's Maven arguments for every kind (the design shows no
 /// other channel to `job.sh`).
 public record UnitArgv(String uid, String jobScript) {
+    /// The job's temp dir, the unit's `TMPDIR`. `WriteRoots.JOB_TEMP` is this value: one constant, two readers (the unit's argv and the
+    /// disk guard's roots). It is defined here because the unit layer sits below the adapters, which are the only importers of it.
+    public static final String JOB_TEMP = "/tmp";
     private static final long GIB = 1L<< 30;
     private static final String PROGRAM = "systemd-run";
 
@@ -103,7 +108,8 @@ public record UnitArgv(String uid, String jobScript) {
     private Stream<String> environment(TicketId id, Spec spec) {
         return Stream.of("MAVEN_ARGS=" + String.join(" ", spec.mavenArguments()),
                          "TEMPER_TICKET=" + id.text(),
-                         "DOCKER_HOST=unix:///run/user/" + uid + "/docker.sock");
+                         "DOCKER_HOST=unix:///run/user/" + uid + "/docker.sock",
+                         "TMPDIR=" + JOB_TEMP);
     }
 
     private static Stream<String> property(String property) {
