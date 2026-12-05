@@ -286,6 +286,13 @@ class GateActTest {
             h-pid  | /usr/local/lib/temper-gate/probe 01 1
             h-pid  | /usr/local/lib/temper-gate/probe 12345678901 1
             h-pid  | /usr/local/lib/temper-gate/probe 4x 1
+            h-pid  | /usr/local/lib/temper-gate/probe +4 1
+            h-pid  | /usr/local/lib/temper-gate/probe 1_0 1
+            h-pid  | /usr/local/lib/temper-gate/probe \u0664 1
+            h-pid  | /usr/local/lib/temper-gate/probe 4 007
+            h-pid  | /usr/local/lib/temper-gate/probe 4 +5
+            h-pid  | /usr/local/lib/temper-gate/probe 4 1_0
+            h-pid  | /usr/local/lib/temper-gate/probe 4 \u0664
             h-pid  | /usr/local/lib/temper-gate/probe 4 123456789012345678901
             h-pid  | /usr/local/lib/temper-gate/probe 4 x
             h-cid  | /usr/bin/docker -H unix:///var/run/docker.sock stop %UP%
@@ -368,6 +375,9 @@ class GateActTest {
             0,    ''
             0,    -1
             0,    01001
+            0,    +1001
+            0,    1_001
+            0,    \u0661001
             0,    1001x
             """)
     void aCallerThatIsNotUidTemper_is84(int uid, String sudoUid) throws Exception {
@@ -513,9 +523,27 @@ class GateActTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"0", "01", "-5", "1e3", "10000000000000", "x"})
+    @ValueSource(strings = {"0", "01", "-5", "+5", "1_0", "\u0664", "1e3", "10000000000000", "x"})
     void aBytesHoleOfTheWrongType_is81(String bytes) throws Exception {
         refused(asTemper("h-bytes", "/usr/local/lib/temper-gate/alloc", bytes), 81);
+    }
+
+    /// B1+B2 merge invariant: the bound's margin is B1's DECIMAL and its slice name B1's ID, so a form the one grammar refuses is
+    /// a bound no reader can read (83), never a number Python's `int` would take.
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            + 1073741824, | + 05,
+            + 1073741824, | + +5,
+            + 1073741824, | + 1_0,
+            + 1073741824, | + 0x5,
+            + 1073741824, | + \u0664,
+            memory.max(user.slice) | memory.max(-user.slice)
+            memory.max(user.slice) | memory.max(user slice)
+            memory.max(user.slice) | memory.max(user/slice)
+            """)
+    void aBoundTheOneGrammarRefuses_is83(String good, String bad) throws Exception {
+        host.write("etc/temper/host-gates.rows", ACT_ROWS.replace(good.trim(), bad.trim())).installed();
+        refused(asTemper("h-bytes", "/usr/local/lib/temper-gate/alloc", "1"), 83);
     }
 
     @Test

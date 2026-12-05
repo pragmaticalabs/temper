@@ -53,6 +53,30 @@ class GateSurfaceTest {
         assertThat(result.out()).isEmpty();
     }
 
+    /// B1+B2 merge invariant (one reader, one grammar): the id and decimal grammars are each written once, and every regex site of
+    /// the file is in this list with the grammar piece it stands on. A new site is a decision: it joins the list only with the
+    /// piece (ID, DECIMAL, a hex or time form) it is built from, so a second id or number regex cannot enter unseen.
+    @Test
+    void everyRegexSiteIsListed_andTheIdAndDecimalGrammarsAreWrittenOnce() throws Exception {
+        var sites = new ArrayList<String>();
+        var function = "";
+        var source = Files.readAllLines(GateFixture.GATE).stream().filter(l -> !l.stripLeading().startsWith("#")).toList();
+
+        for (var line : source) {
+            if (line.stripLeading().startsWith("def ")) function = line.strip().substring(4, line.strip().indexOf('('));
+            var m = java.util.regex.Pattern.compile("^(\\w+) = re\\.compile\\(|re\\.(match|fullmatch|search|sub|findall|split|compile)\\(").matcher(line.strip());
+            if (m.find()) sites.add(m.group(1) != null ? m.group(1) : function + ":" + m.group(2));
+        }
+
+        assertThat(sites).containsExactly("SCOPE_ID", "USER_SERVICE", "ID", "DECIMAL", "ROW_LINE", "PATH_TOKEN", "LEDGER_LINE", "HOLE", "BOUND",
+                                          "FRAGMENT_TARGET", "NO_IDENTITY", "UNIT_TOKEN", "LIMIT_LINE", "NOT_PRINTABLE", "HOSTS_LINE",
+                                          "parse_standing:fullmatch", "_uid_min:fullmatch", "_user_slice_uids:match", "hole_fits:fullmatch");
+        var text = String.join("\n", source);
+
+        assertThat(text.split(java.util.regex.Pattern.quote("[A-Za-z0-9][A-Za-z0-9._-]*"), -1)).as("the id grammar").hasSize(2);
+        assertThat(text.split(java.util.regex.Pattern.quote("[1-9][0-9]*"), -1)).as("the decimal grammar").hasSize(2);
+    }
+
     /// B2: the file holds exactly two process sites, the reader's `subprocess.run` (a read-only `systemctl show`, in
     /// `_read_command`) and the act form's one `os.execve` (step 7, in `exec_replace`). Any third site, or either site in
     /// another function, fails here; `--check` reaches no execve (GateActTest pins that on the running file).
