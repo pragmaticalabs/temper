@@ -46,12 +46,12 @@ def report(call):
         print("state=refuse %d" % r.code)
 
 
-target = os.path.join(root, "etc", "login.defs")
+target = os.path.join(root, "etc", "temper", "terms")
 if case == "open-esrch":
-    os.open = failing_open(errno.ESRCH, "login.defs")
+    os.open = failing_open(errno.ESRCH, "terms")
     report(lambda: gate.host_read(gate.FILE, target))
 elif case == "open-eio":
-    os.open = failing_open(errno.EIO, "login.defs")
+    os.open = failing_open(errno.EIO, "terms")
     report(lambda: gate.host_read(gate.FILE, target))
 elif case == "read-esrch":
     os.fdopen = lambda *a, **k: ReadRaises(errno.ESRCH)
