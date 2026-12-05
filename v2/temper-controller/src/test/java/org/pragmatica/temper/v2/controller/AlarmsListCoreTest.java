@@ -38,7 +38,7 @@ class AlarmsListCoreTest {
         var refused = Ticket.ticket(Fixtures.submission("t00000000001", 0, 1, 0, 3600), 1, Waiting.waitingAfterRefusal("no-room"));
         var fleet = Fleet.fleet(List.of(active("h1", 10, 1, 0)));
 
-        assertThat(list(List.of(refused), fleet, 10)).containsExactly("offer-refused(t1)");
+        assertThat(list(List.of(refused), fleet, 10)).containsExactly("offer-refused(t00000000001)");
         assertThat(list(List.of(refused.offeredTo(host("h1"), 1, at(11))), fleet, 12)).isEmpty();
     }
 
@@ -46,7 +46,7 @@ class AlarmsListCoreTest {
     void aWaitingBudgetAboveEveryActiveHost_opensBudgetExceedsFleet() {
         var fleet = Fleet.fleet(List.of(active("h1", 8, 1, 0)));
 
-        assertThat(list(List.of(waiting("t00000000001", 0, 9)), fleet, 10)).containsExactly("budget-exceeds-fleet(t1)");
+        assertThat(list(List.of(waiting("t00000000001", 0, 9)), fleet, 10)).containsExactly("budget-exceeds-fleet(t00000000001)");
         assertThat(list(List.of(waiting("t00000000001", 0, 8)), fleet, 10)).isEmpty();
     }
 
@@ -78,7 +78,7 @@ class AlarmsListCoreTest {
     void aRevokedHeldId_opensRevokedHeld_whileTheLatestPollRevokedIt() {
         var revoked = withReport(active("h1", 10, 1, 0), Report.report(10, 10, List.of(), List.of(id("t00000000007"))));
 
-        assertThat(list(List.of(), Fleet.fleet(List.of(revoked)), 10)).containsExactly("revoked-held(t7)");
+        assertThat(list(List.of(), Fleet.fleet(List.of(revoked)), 10)).containsExactly("revoked-held(t00000000007)");
     }
 
     @Test

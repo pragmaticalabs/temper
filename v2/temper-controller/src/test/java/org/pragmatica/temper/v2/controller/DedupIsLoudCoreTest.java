@@ -29,7 +29,7 @@ class DedupIsLoudCoreTest {
         var hit = Dedup.target(key, List.of(Candidate.candidate(ingested("t00000000001"), Option.some(Verdict.Passed.passed()))), fleet, clock);
 
         assertThat(hit).isEqualTo(Option.some(DedupOf.dedupOf(id("t00000000001"))));
-        assertThat(hit.map(DedupOf::text)).isEqualTo(Option.some("dedup-of t1"));
+        assertThat(hit.map(DedupOf::text)).isEqualTo(Option.some("dedup-of t00000000001"));
     }
 
     @Test
