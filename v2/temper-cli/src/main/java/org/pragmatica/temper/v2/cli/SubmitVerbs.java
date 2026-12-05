@@ -17,8 +17,8 @@ import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 /// `HEAD` sha and the uploaded blob, print the controller's line. Everything the CLI can refuse it refuses first (exit 30), so
 /// nothing is uploaded for a run the CLI already knows is wrong. The Maven arguments (`build`) or the argv (`exec`) follow `--`.
 /// MARKED GUESSES: `--base` defaults to `origin/main`; `--repo` is required; `--deadline` is minutes (as on `wait`) and travels
-/// as seconds; `--sha` (a commit already on GitHub, no bundle) is refused because the controller's `source` names a blob; the CLI
-/// sends its own `VERSION` as the agent version VR8's key carries.
+/// as seconds; `--sha` (a commit already on GitHub, no bundle) is refused because the controller's `source` names a blob. The CLI sends
+/// no agent version: VR8's key takes the fleet's, which the controller stamps.
 public sealed interface SubmitVerbs {
     long CAP = 64L<< 20;
     String DEFAULT_BASE = "origin/main";
@@ -205,8 +205,7 @@ public sealed interface SubmitVerbs {
                   .write(SubmitRequest.submitRequest(ask.lane(),
                                                      ask.spec().apply(head),
                                                      blob,
-                                                     ask.pin(),
-                                                     Cli.VERSION));
+                                                     ask.pin()));
     }
 
     private static Cli.Answer printed(SubmitAnswer answer) {

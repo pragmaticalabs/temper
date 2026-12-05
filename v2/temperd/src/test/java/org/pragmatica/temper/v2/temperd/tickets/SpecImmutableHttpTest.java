@@ -27,7 +27,7 @@ class SpecImmutableHttpTest extends SubmitTestBase {
         harness.post("/api/v1/tickets/" + id + "/cancel?lane=" + LANE, SUBMIT_KEY);
         submit(raw(Option.some(8), 1, true));
 
-        var rewrite = harness.postJson("/api/v1/tickets/" + id, SUBMIT_KEY, body(raw(16), BUNDLE, Option.none(), "v1"));
+        var rewrite = harness.postJson("/api/v1/tickets/" + id, SUBMIT_KEY, body(raw(16), BUNDLE, Option.none()));
         var served = json(harness.get("/api/v1/tickets/" + id, SUBMIT_KEY).body());
 
         assertThat(rewrite.statusCode()).isBetween(400, 499);

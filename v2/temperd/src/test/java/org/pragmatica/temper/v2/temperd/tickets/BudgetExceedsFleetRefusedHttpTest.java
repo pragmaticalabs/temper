@@ -38,8 +38,8 @@ class BudgetExceedsFleetRefusedHttpTest extends SubmitTestBase {
         host("h1", "ACTIVE", 8, "now()");
         host("h2", "ACTIVE", 6, "now()");
 
-        var refused = submit(raw(7), Option.some("h2"), "v1");
-        var pinnedFits = submit(raw(7), Option.some("h1"), "v1");
+        var refused = submit(raw(7), Option.some("h2"));
+        var pinnedFits = submit(raw(7), Option.some("h1"));
 
         assertThat(refused.statusCode()).as(refused.body()).isEqualTo(422);
         assertThat(pinnedFits.statusCode()).as(pinnedFits.body()).isEqualTo(200);
@@ -50,7 +50,7 @@ class BudgetExceedsFleetRefusedHttpTest extends SubmitTestBase {
     void submit_pinToAHostTheFleetDoesNotHave_isRefused() throws Exception {
         host("h1", "ACTIVE", 8, "now()");
 
-        var refused = submit(raw(4), Option.some("ghost"), "v1");
+        var refused = submit(raw(4), Option.some("ghost"));
 
         assertThat(refused.statusCode()).as(refused.body()).isEqualTo(422);
         assertThat(tickets()).isZero();

@@ -54,7 +54,6 @@ class SubmitVerbsTest {
         assertThat(body.lane()).isEqualTo("lane-a");
         assertThat(body.source()).isEqualTo(BLOB);
         assertThat(body.pin()).isEqualTo(Option.some("cloudbb-11"));
-        assertThat(body.agentVersion()).isEqualTo(Cli.VERSION);
         assertThat(body.spec().sha()).isEqualTo(HEAD);
         assertThat(body.spec().repo()).isEqualTo("pragmaticalabs/temper");
         assertThat(body.spec().kind()).isEqualTo("build");
