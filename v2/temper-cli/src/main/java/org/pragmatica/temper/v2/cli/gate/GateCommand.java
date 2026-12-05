@@ -18,7 +18,7 @@ public sealed interface GateCommand {
     /// What one gate read saw: the pull request as read, and what the gate makes of it.
     record Read(PullView pull, GateDecision decision) {
         static Read read(PullView pull, GateDecision decision) {
-            return Read.read(pull, decision);
+            return new Read(pull, decision);
         }
     }
 
