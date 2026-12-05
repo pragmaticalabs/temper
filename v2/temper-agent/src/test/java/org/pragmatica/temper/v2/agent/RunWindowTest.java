@@ -274,9 +274,18 @@ class RunWindowTest {
     }
 
     private static org.pragmatica.temper.v2.agent.seam.HostFiles recording(WindowFixture host, List<String> seen) {
-        return path -> {
-            seen.add(path);
-            return host.files().find(path);
+        return new org.pragmatica.temper.v2.agent.seam.HostFiles() {
+            @Override
+            public org.pragmatica.lang.Result<org.pragmatica.lang.Option<String>> find(String path) {
+                seen.add(path);
+                return host.files().find(path);
+            }
+
+            @Override
+            public org.pragmatica.lang.Result<Boolean> present(String path) {
+                seen.add(path);
+                return host.files().present(path);
+            }
         };
     }
 }
