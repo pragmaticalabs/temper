@@ -67,7 +67,7 @@ public record Sealer(CommandRunner runner,
         var id = job.builder().id();
 
         return refuseSealed(id).flatMap(free -> UnitStatus.read(runner,
-                                                                UnitArgv.unitName(id.value())))
+                                                                UnitStatus.unitName(id.value())))
                            .flatMap(status -> factsOf(job, status))
                            .flatMap(job.builder()::record)
                            .flatMap(codec::encode)

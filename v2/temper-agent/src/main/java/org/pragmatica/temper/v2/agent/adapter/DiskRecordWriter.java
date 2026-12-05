@@ -89,7 +89,7 @@ public sealed interface DiskRecordWriter {
         return (from, to) -> linked(from, to, exists).flatMap(done -> forced(to.getParent(), opener));
     }
 
-    /// One file of a ticket directory, written once: the shared body of `record.json` and `unit.json`.
+    /// One file of a ticket directory, written once: the shared body of a write-once file.
     static Result<Unit> writeOnce(Path ticket,
                                   String name,
                                   byte[] bytes,
