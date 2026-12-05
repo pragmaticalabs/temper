@@ -1,0 +1,5 @@
+#!/bin/sh
+# The CLI shim: `exec`s the JVM, so the JVM's parent is the caller and a signal or a kill reaches the JVM, not a shell left behind.
+# TEMPER_JAVA / TEMPER_JAR override the java binary and the jar (tests); the default jar sits next to bin/ under lib/.
+here=$(cd "$(dirname "$0")" && pwd)
+exec "${TEMPER_JAVA:-java}" -jar "${TEMPER_JAR:-$here/../lib/temper-cli.jar}" "$@"

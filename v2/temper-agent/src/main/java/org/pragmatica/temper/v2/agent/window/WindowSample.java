@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.seam.ByteCounts;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas.RootChild;
@@ -31,6 +33,7 @@ public record WindowSample(UtcInstant at,
         this.queueOomLocal = queueOomLocal;
         this.docker = docker;
         Components.nonNull(this);
+        ByteCounts.check(WindowSample.class, at, vmstat, roots, queueOomLocal, docker).unwrap();
     }
 
     public static WindowSample windowSample(UtcInstant at,
@@ -42,33 +45,40 @@ public record WindowSample(UtcInstant at,
     }
 
     /// The window's deltas, this sample being the end: `own` is the run's own subtree read at the end (a cgroup that did not
-    /// exist at the baseline, so its counters are the delta), `journalGlobalKill` the journal's line.
-    public WindowDeltas deltasSince(WindowSample baseline, EventCounts own, boolean journalGlobalKill) {
-        return WindowDeltas.windowDeltas(Counter.since(baseline.vmstat, vmstat),
-                                         rootDeltas(baseline.roots),
-                                         Counter.since(baseline.queueOomLocal, queueOomLocal),
-                                         own.oom(),
-                                         own.oomKill(),
-                                         Counter.since(baseline.docker.oomKill(), docker.oomKill()),
-                                         docker.restartedSince(baseline.docker),
-                                         journalGlobalKill);
+    /// exist at the baseline, so its counters are the delta), `journalGlobalKill` the journal's line. A counter below its
+    /// baseline is a failure, never a delta (`Counter`); the docker unit's kills are the one exception (`DockerMark`).
+    public Result<WindowDeltas> deltasSince(WindowSample baseline, EventCounts own, boolean journalGlobalKill) {
+        return Result.all(Counter.since(baseline.vmstat, vmstat),
+                          rootDeltas(baseline.roots),
+                          Counter.since(baseline.queueOomLocal, queueOomLocal),
+                          docker.oomKillSince(baseline.docker))
+                     .map((vmstatKills, rootChildren, queueKills, dockerKills) -> WindowDeltas.windowDeltas(vmstatKills,
+                                                                                                            rootChildren,
+                                                                                                            queueKills,
+                                                                                                            own.oom(),
+                                                                                                            own.oomKill(),
+                                                                                                            dockerKills,
+                                                                                                            docker.restartedSince(baseline.docker),
+                                                                                                            journalGlobalKill));
     }
 
-    private List<RootChild> rootDeltas(Map<String, EventCounts> before) {
-        return roots.entrySet()
-                    .stream()
-                    .sorted(Entry.comparingByKey())
-                    .map(entry -> rootDelta(entry, before))
-                    .toList();
+    private Result<List<RootChild>> rootDeltas(Map<String, EventCounts> before) {
+        return Result.allOf(roots.entrySet()
+                                 .stream()
+                                 .sorted(Entry.comparingByKey())
+                                 .map(entry -> rootDelta(entry, before))
+                                 .toList());
     }
 
-    private static RootChild rootDelta(Entry<String, EventCounts> end, Map<String, EventCounts> before) {
+    private static Result<RootChild> rootDelta(Entry<String, EventCounts> end, Map<String, EventCounts> before) {
         var base = before.getOrDefault(end.getKey(), EventCounts.eventCounts(0, 0));
 
-        return RootChild.rootChild(end.getKey(),
-                                   Counter.since(base.oomKill(),
-                                                 end.getValue().oomKill()),
-                                   Counter.since(base.oom(),
-                                                 end.getValue().oom()));
+        return Result.all(Counter.since(base.oomKill(),
+                                        end.getValue().oomKill()),
+                          Counter.since(base.oom(),
+                                        end.getValue().oom()))
+                     .map((oomKill, oom) -> RootChild.rootChild(end.getKey(),
+                                                                oomKill,
+                                                                oom));
     }
 }
