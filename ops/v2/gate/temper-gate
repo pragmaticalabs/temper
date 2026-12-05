@@ -255,8 +255,6 @@ def put(name, text):
 
 def write_flushed(stream, name, text):
     if text:
-        if stream is None:
-            raise Refusal(83, "%s is closed" % name)
         stream.write(text)
         stream.flush()
 # READER-END
