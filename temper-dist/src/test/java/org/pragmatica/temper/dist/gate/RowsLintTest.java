@@ -203,6 +203,16 @@ class RowsLintTest {
     }
 
     @Test
+    void anAetherUidPlaceholderInEntryPoints_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY, "read: D1, D7 and D12 at each boundary", "read: D1, D7 and D12 at each boundary <A>"))).anyMatch(e -> e.contains("placeholder <A>"));
+    }
+
+    @Test
+    void aFixtureDigestPlaceholderInEntryPoints_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY, "read: D1, D7 and D12 at each boundary", "read: D1, D7 and D12 at each boundary <D>"))).anyMatch(e -> e.contains("placeholder <D>"));
+    }
+
+    @Test
     void aFourthPlaceholderInEntryPoints_isRed() {
         assertThat(RowsLint.entryPoints(mutate(ENTRY, "<T>", "<Q>"))).anyMatch(e -> e.contains("placeholder <Q>"));
     }
