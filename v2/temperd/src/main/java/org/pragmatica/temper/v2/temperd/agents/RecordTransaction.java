@@ -52,7 +52,13 @@ sealed interface RecordTransaction {
     String NOT_THE_SEALED = "The record is not the sealed one: its hash is not the stated hash";
 
     /// The upload as read: who, which ticket, the record (`content`) and the hash of its bytes.
-    record Parsed(HostName host, TicketId id, TicketRecord content, String hash, String body, byte[] raw, Archive archive) {
+    record Parsed(HostName host,
+                  TicketId id,
+                  TicketRecord content,
+                  String hash,
+                  String body,
+                  byte[] raw,
+                  Archive archive) {
         static Parsed parsed(HostName host,
                              TicketId id,
                              TicketRecord content,
@@ -109,13 +115,7 @@ sealed interface RecordTransaction {
                           TicketId.ticketId(request.id()),
                           Sha256.hex(raw),
                           Wire.MAPPER.readString(text, TicketRecord.class))
-                     .map((host, id, hash, content) -> Parsed.parsed(host,
-                                                                     id,
-                                                                     content,
-                                                                     hash,
-                                                                     text,
-                                                                     raw,
-                                                                     archive))
+                     .map((host, id, hash, content) -> Parsed.parsed(host, id, content, hash, text, raw, archive))
                      .flatMap(Parsed::agreed);
     }
 
