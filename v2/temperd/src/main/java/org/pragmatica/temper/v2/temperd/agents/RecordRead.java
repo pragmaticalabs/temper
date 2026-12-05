@@ -21,13 +21,16 @@ sealed interface RecordRead {
         return connector.queryOptional(SELECT, RecordRead::served, request.id());
     }
 
-    private static Result<RecordServed> served(RowAccessor row) {
+    /// The row of [#SELECT] as a [VerifiedRecord]: the one place that feeds `raw` and both hashes to the verifier.
+    static Result<VerifiedRecord> chain(RowAccessor row) {
         return Result.all(row.getBytes("raw"),
                           row.getString("hash"),
                           row.getString("sealed_hash"))
-                     .flatMap(VerifiedRecord::from)
-                     .map(verified -> RecordServed.recordServed(verified.hash(),
-                                                                verified.text()));
+                     .flatMap(VerifiedRecord::from);
+    }
+
+    private static Result<RecordServed> served(RowAccessor row) {
+        return chain(row).map(verified -> RecordServed.recordServed(verified.hash(), verified.text()));
     }
 
     record unused() implements RecordRead {}
