@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 
@@ -17,9 +18,14 @@ public final class TestArchive {
 
     /// An uncompressed ustar tar of the named members, in order.
     public static byte[] tar(Map<String, byte[]> members) {
+        return tarOf(List.copyOf(members.entrySet()));
+    }
+
+    /// An uncompressed ustar tar of the members in order, a name allowed to repeat (a map cannot say it twice).
+    public static byte[] tarOf(List<Map.Entry<String, byte[]>> members) {
         var out = new ByteArrayOutputStream();
 
-        members.forEach((name, bytes) -> member(out, name, bytes));
+        members.forEach(entry -> member(out, entry.getKey(), entry.getValue()));
         out.writeBytes(new byte[1024]);
         return out.toByteArray();
     }

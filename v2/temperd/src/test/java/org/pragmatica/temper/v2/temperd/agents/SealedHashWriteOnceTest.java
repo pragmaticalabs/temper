@@ -30,6 +30,21 @@ class SealedHashWriteOnceTest extends IngestTestBase {
         assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).doesNotContain("sealed-hash-conflict");
     }
 
+    /// The write-once clause (`sealed_hash IS NULL`) is reached only by a ticket that is still `RUNNING` on the lease holder with H already
+    /// written: the state and host guards of the statement pass, so only the clause refuses H'. (An ingested id is refused by the state
+    /// guard before the clause is read: the next test.)
+    @Test
+    void aSecondHashWhileStillRunningOnTheLeaseHolder_changesNothing_andRaisesTheAlarm() throws Exception {
+        var record = sealedRecord(ID, HOST_A, 1, "agent-1", archive());
+        arrangeSealed(record);
+        assertThat(query("SELECT state FROM tickets WHERE id = '" + ID + "'")).isEqualTo("RUNNING");
+
+        post(HOST_A, sealedPoll(1, ID, hashOf(sealedRecord(ID, HOST_A, 1, "agent-2", archive()))));
+
+        assertThat(query(HASH)).as("H stays").isEqualTo(hashOf(record));
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).contains("sealed-hash-conflict(" + ID + ")");
+    }
+
     @Test
     void aSecondHashForAnIngestedId_changesNothing_andRaisesTheAlarm() throws Exception {
         var archive = archive();

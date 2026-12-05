@@ -50,4 +50,37 @@ class ArchiveExpiryTest extends IngestTestBase {
         assertThat(query("SELECT count(*) FROM blobs WHERE sha256 = '" + bundleSha + "'")).as("the bundle row is deleted").isEqualTo("0");
         assertThat(query("SELECT encode(sha256(tar), 'hex') FROM archives WHERE id = '" + ID + "'")).isEqualTo(sha256(archive));
     }
+
+    /// Row 4c (delta-log-laneclose 1.3): an expired archive reads as `tar` NULL with `expired_at` set, which the log route answers
+    /// `410 log-expired(<expired_at>)`. That route is WP-LOGLANE's (its M6 test pins the 410); here the pinned condition is the row the route
+    /// reads, and that the record stays served (retention touches the archive only).
+    @Test
+    void anExpiredArchive_readsAsRow4c_andTheRecordStillReads() throws Exception {
+        arrangeIngested();
+
+        Archives.expire(connector(), ID).await(timeSpan(15).seconds()).unwrap();
+
+        assertThat(query("SELECT coalesce(tar::text, 'null') || '/' || (expired_at IS NOT NULL) FROM archives WHERE id = '" + ID + "'"))
+                .as("row 4c: tar NULL and expired_at set").isEqualTo("null/true");
+        assertThat(get(SUBMIT_KEY, "/api/v1/records/" + ID).statusCode()).as("the record is not retention's").isEqualTo(200);
+    }
+
+    /// No re-insert (1.1): the second ingest of an id changes no row, an expired one included: it stays expired, with its `expired_at`.
+    @Test
+    void aSecondIngest_leavesTheRowUnchanged_theExpiredOneStaysExpired() throws Exception {
+        var archive = arrangeIngested();
+        var record = sealedRecord(ID, HOST_A, 1, "agent-1", archive);
+        var live = query("SELECT md5(tar) FROM archives WHERE id = '" + ID + "'");
+
+        assertThat(upload(record, archive).statusCode()).as("the second ingest of a live archive is a repeat").isEqualTo(200);
+        assertThat(query("SELECT md5(tar) FROM archives WHERE id = '" + ID + "'")).isEqualTo(live);
+
+        Archives.expire(connector(), ID).await(timeSpan(15).seconds()).unwrap();
+        var expiredAt = query("SELECT expired_at::text FROM archives WHERE id = '" + ID + "'");
+
+        assertThat(upload(record, archive).statusCode()).as("the second ingest of an expired archive is a repeat").isEqualTo(200);
+        assertThat(query("SELECT count(*) FROM archives")).isEqualTo("1");
+        assertThat(query("SELECT (tar IS NULL)::text || '/' || expired_at::text FROM archives WHERE id = '" + ID + "'"))
+                .as("stays expired, same expired_at").isEqualTo("true/" + expiredAt);
+    }
 }
