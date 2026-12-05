@@ -135,6 +135,12 @@ class HostReadGateTest {
         assertThat(hits(HOST_LITERAL, sources(TEST), LITERAL_HOMES)).isEmpty();
     }
 
+    /// The `manifest` package reads Java classes, POMs and plugin versions (the port of v1's manifest rules), not host text: the
+    /// grammar parser is the reader of what the kernel and systemd write, and does not apply to it.
+    private static List<Path> outsideTheManifest(List<Path> files) {
+        return files.stream().filter(file -> !file.toString().contains("/manifest/")).toList();
+    }
+
     private static List<Path> outsideTheSeam(List<Path> files) {
         return files.stream().filter(file -> !file.toString().contains("/seam/")).toList();
     }
@@ -199,11 +205,13 @@ class HostReadGateTest {
 
     @Test
     void noHostTextIsParsedByHandOutsideTheGrammarParser() throws IOException {
-        assertThat(hits(PARSE, sources(MAIN), PARSER_HOMES)).isEmpty();
+        assertThat(hits(PARSE, outsideTheManifest(sources(MAIN)), PARSER_HOMES)).isEmpty();
     }
 
+    /// `ReportCounter` opens test reports (build output in a ticket's workspace, not host text) and closes what it opens; the
+    /// parse patterns still apply to it.
     private static List<String> accessHits(Path dir) throws IOException {
-        return hits(ACCESS, outsideTheSeam(sources(dir)), List.of("HostAdapters.java"));
+        return hits(ACCESS, outsideTheSeam(sources(dir)), List.of("HostAdapters.java", "ReportCounter.java"));
     }
 
     @Test

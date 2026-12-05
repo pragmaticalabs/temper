@@ -1,0 +1,95 @@
+package org.pragmatica.temper.v2.agent.manifest;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.adapter.ReportedClasses;
+import org.pragmatica.temper.v2.protocol.record.Counts;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.Summary;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
+import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.some;
+import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.SPEC;
+import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.mvn;
+import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.pom;
+import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.testClass;
+import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.write;
+import static org.pragmatica.temper.v2.agent.adapter.ManifestCollector.manifestCollector;
+
+/// I3 at the record (S33, FI13; G12): the whole path a run takes. A workspace compiled A and B, the build exited 0 and A's
+/// tests passed; B left no report. The manifest the collector and the reports yield, written into the record, reads
+/// `FAILED(missing-classes)` through the verdict rules; with B's report it reads `PASSED`.
+class ManifestRecordTest {
+    private static final UtcInstant T = UtcInstant.utcInstant("2026-12-02T10:00:00Z").unwrap();
+
+    @TempDir
+    Path workspace;
+
+    private String verdictOfARun() {
+        var outcome = manifestCollector(mvn(new ArrayList<>(), 0, Option.some(pom(workspace)))).expected(workspace, SPEC).unwrap();
+        var entries = ((ManifestOutcome.Computed) outcome).entries();
+        var reported = ReportedClasses.read(workspace).unwrap();
+        var record = TicketRecord.ticketRecord(TicketId.ticketId("t1").unwrap(),
+                                               none(),
+                                               "host-1",
+                                               1,
+                                               "agent-1",
+                                               T,
+                                               some(T),
+                                               some(T),
+                                               some(T),
+                                               none(),
+                                               Exit.Exited.exited(0),
+                                               some(0),
+                                               false,
+                                               WindowKills.NONE,
+                                               WindowDeltas.quiet(),
+                                               Counts.counts(Counts.PluginCount.pluginCount(2, 0), Counts.PluginCount.pluginCount(0, 0)),
+                                               ManifestResults.manifestResult(entries, reported),
+                                               Summary.empty(),
+                                               none()).unwrap();
+
+        return VerdictRules.verdict(record).unwrap().text();
+    }
+
+    private void report(String name, int tests) {
+        var cases = new StringBuilder();
+
+        for (var i = 0; i < tests; i++) {
+            cases.append("<testcase name=\"t").append(i).append("\" classname=\"").append(name).append("\"/>");
+        }
+
+        write(workspace.resolve("target/surefire-reports/TEST-" + name + ".xml"),
+              "<testsuite name=\"" + name + "\" tests=\"" + tests + "\">" + cases + "</testsuite>");
+    }
+
+    @Test
+    void aClassThatWasCompiledAndLeftNoReportFailsAnOtherwiseGreenRun() {
+        testClass(workspace.resolve("target/test-classes"), SyntheticClass.testClass("p.ATest"));
+        testClass(workspace.resolve("target/test-classes"), SyntheticClass.testClass("p.BTest"));
+        report("p.ATest", 2);
+
+        assertThat(verdictOfARun()).isEqualTo("FAILED(missing-classes)");
+    }
+
+    @Test
+    void everyCompiledClassReportedIsPassed() {
+        testClass(workspace.resolve("target/test-classes"), SyntheticClass.testClass("p.ATest"));
+        testClass(workspace.resolve("target/test-classes"), SyntheticClass.testClass("p.BTest"));
+        report("p.ATest", 1);
+        report("p.BTest", 1);
+
+        assertThat(verdictOfARun()).isEqualTo("PASSED");
+    }
+}

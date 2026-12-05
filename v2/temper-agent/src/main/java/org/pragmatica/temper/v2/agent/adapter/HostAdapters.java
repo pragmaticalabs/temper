@@ -109,8 +109,8 @@ public sealed interface HostAdapters {
     /// The attributes of a path, by a read that can fail (never a file-existence probe, which answers `false` for a path it cannot
     /// see): the one place the agent stats a path, for the directory listing of `HostDirectories`, which is why the stat sits
     /// here, in the adapter file the access gate names (`Files.read*` is refused anywhere else outside the seam).
-    static Result<BasicFileAttributes> attributes(Path path, Fn1<HostError, Throwable> failure) {
-        return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class));
+    static Result<BasicFileAttributes> attributes(Path path, Fn1<HostError, Throwable> failure, LinkOption... options) {
+        return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class, options));
     }
 
     private static Result<Option<String>> absentIsAnAnswer(Cause cause) {
@@ -123,7 +123,7 @@ public sealed interface HostAdapters {
         return thrown -> failure(thrown, path);
     }
 
-    private static HostError failure(Throwable thrown, String path) {
+    static HostError failure(Throwable thrown, String path) {
         return thrown instanceof NoSuchFileException
                ? Absent.absent(path)
                : Unreadable.unreadable(path,
