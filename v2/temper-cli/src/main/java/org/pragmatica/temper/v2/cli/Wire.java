@@ -12,5 +12,6 @@ public interface Wire {
     Result<String> lane(String lane);
     Result<String> hosts();
     Result<String> alarmsServed();
+    Result<String> log(String ticketId);
     Result<String> cancel(String ticketId, String lane);
 }

@@ -69,6 +69,11 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     }
 
     @Override
+    public Result<String> log(String ticketId) {
+        return ReadFailure.Protocol.protocol("log", "not implemented").result();
+    }
+
+    @Override
     public Result<String> cancel(String ticketId, String lane) {
         return send(request("/api/v1/tickets/" + segment(ticketId) + "/cancel?lane=" + segment(lane), "POST"));
     }

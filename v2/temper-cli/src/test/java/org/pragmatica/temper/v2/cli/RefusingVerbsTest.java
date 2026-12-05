@@ -21,18 +21,18 @@ import org.pragmatica.temper.v2.cli.wait.TicketReading;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// C-S5M-VERBS: the CLI refuses exactly four invocations, `build`, `exec`, `log` and `lane --close`, each with exit 30 and a
-/// reason that names it, and a fifth cannot join silently. A refusal is a well-formed invocation that ends 30 without asking
+/// C-S5M-VERBS: the CLI refuses exactly three invocations, `build`, `exec` and `lane --close`, each with exit 30 and a
+/// reason that names it, and a fourth cannot join silently (`log` left the table with the log route, C-LOGLANE). A refusal is a well-formed invocation that ends 30 without asking
 /// the controller anything; the table holds a well-formed invocation of every verb the synopsis names, so a verb added to the
 /// synopsis without a row, or a verb that starts refusing, turns this red.
 class RefusingVerbsTest {
-    private static final Set<String> REFUSED = Set.of("build", "exec", "log", "lane --close");
+    private static final Set<String> REFUSED = Set.of("build", "exec", "lane --close");
     private static final Pattern SYNOPSIS_VERBS = Pattern.compile("<([a-z|]+)>");
 
     private final List<String> asked = new ArrayList<>();
 
     @Test
-    void exactlyFourInvocationsAreRefused_andEachNamesItsReason() {
+    void exactlyThreeInvocationsAreRefused_andEachNamesItsReason() {
         var refused = new TreeSet<String>();
 
         wellFormed().forEach((label, args) -> collectRefusal(refused, label, args));
@@ -153,6 +153,11 @@ class RefusingVerbsTest {
         @Override
         public Result<String> alarmsServed() {
             return said("alarms");
+        }
+
+        @Override
+        public Result<String> log(String ticketId) {
+            return said("log");
         }
 
         @Override
