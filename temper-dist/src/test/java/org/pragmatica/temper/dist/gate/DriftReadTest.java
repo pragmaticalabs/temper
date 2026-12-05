@@ -112,7 +112,7 @@ class DriftReadTest {
                          Arguments.of("passwd", List.of("D7")),
                          Arguments.of("loginctl", List.of("D7")),
                          Arguments.of("systemctl", List.of("D9", "AETHER")),
-                         Arguments.of("atq", List.of("D12", "AETHER")),
+                         Arguments.of("atq", List.of("D12")),
                          Arguments.of("setpriv", List.of("D2", "D3", "D4", "D9", "AETHER")),
                          Arguments.of("find", List.of("D3", "D4", "D5")));
     }
@@ -1250,7 +1250,7 @@ class DriftReadTest {
 
         assertThat(verdict(out, "D7")).as(out.out()).isEqualTo("unread");
         assertThat(out.out()).contains("unread: cannot tell whether /var/lib/systemd/linger/temper exists");
-        assertThat(verdict(out, "AETHER")).isEqualTo("unread");
+        assertThat(verdict(out, "AETHER")).as("aether's linger is no lock target (C-BB-AETHER-HUMAN): the class reads no linger file").isEqualTo("green");
     }
 
     @Test
