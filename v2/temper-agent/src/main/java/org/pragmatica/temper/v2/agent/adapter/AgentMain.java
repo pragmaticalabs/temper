@@ -6,9 +6,11 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.BooleanSupplier;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Contract;
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.TerminalOperation;
 import org.pragmatica.lang.Unit;
@@ -48,7 +50,18 @@ public sealed interface AgentMain {
 
     @TerminalOperation
     private static Unit runAgent(Map<String, String> env) {
-        return assemble(env, HOST).fold(AgentMain::refuse, AgentMain::serve);
+        return run(env, HOST, AgentMain::sleep, () -> true).fold(AgentMain::refuse, done -> done);
+    }
+
+    /// The entry path: assemble, then run the loop while `running` holds, waiting with `sleeper` between polls. A refusal is the failure
+    /// and no poll was made; `main` turns it into exit 2 (`refuse`). The sleeper and the stop signal are parameters, so a test drives the
+    /// real start of the loop and counts its polls without a clock.
+    @TerminalOperation
+    static Result<Unit> run(Map<String, String> env,
+                            Path host,
+                            Fn1<Result<Unit>, Duration> sleeper,
+                            BooleanSupplier running) {
+        return assemble(env, host).map(loop -> serve(loop, sleeper, running));
     }
 
     /// The production wiring over the host rooted at `host` (production: `/`): the cgroup2 mount is checked first (N1: a mount carrying
@@ -121,13 +134,13 @@ public sealed interface AgentMain {
     }
 
     @TerminalOperation
-    private static Unit serve(PollLoop loop) {
+    private static Unit serve(PollLoop loop, Fn1<Result<Unit>, Duration> sleeper, BooleanSupplier running) {
         return LoopRunner.run(loop,
-                              AgentMain::sleep,
+                              sleeper,
                               () -> ThreadLocalRandom.current().nextDouble(),
                               System.err::println,
                               alarm -> System.err.println(alarmLine(alarm)),
-                              () -> true);
+                              running);
     }
 
     /// The journal line of a raised local alarm: the unit's stderr is the journal, so this is how an operator finds it.
