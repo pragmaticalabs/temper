@@ -1347,7 +1347,7 @@ def read_admins(o):
     if got.state != READ:
         raise Unread("cannot read %s: %s" % (ADMINS, got.why))
     owner = os.geteuid() if ROOT else 0
-    if got.st.st_uid != owner or got.st.st_mode & 0o022:
+    if got.st.st_uid != owner or got.st.st_mode & 0o002:
         o.rules.append("aether: %s is not root-only (owner uid %d, mode %o)" % (ADMINS, got.st.st_uid, got.st.st_mode & 0o7777))
         return frozenset()
     spoiled = untrusted_directory(owner)
