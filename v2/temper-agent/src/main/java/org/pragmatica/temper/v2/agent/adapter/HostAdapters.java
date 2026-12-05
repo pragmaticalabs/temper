@@ -260,7 +260,8 @@ public sealed interface HostAdapters {
 
         @Override
         public Result<Long> device(String path) {
-            return Unreadable.unreadable(path, "st_dev is not read yet").result();
+            return Result.lift(unreadable(path),
+                               (ThrowingFn0<Long>)() -> (Long) Files.getAttribute(Path.of(path), "unix:dev"));
         }
 
         @Override
