@@ -358,6 +358,82 @@ class RowsLintTest {
         assertThat(RowsLint.rows(ROWS + "\nid: lonely\n")).contains("lonely: missing kind", "lonely: missing sys", "lonely: missing act");
     }
 
+    // ---- C-V224-R1 4: one test per survived mutant of the 14 (rl-01..rl-10) ----
+    @Test
+    void aRowMissingAnyRequiredKey_isRedNamingTheKey() {
+        for (var key : RowsLint.ROW_REQUIRED) {
+            if (!key.equals("id") && !key.equals("act")) {
+                assertThat(RowsLint.rows(dropKey(ROWS, "agent-stop", key))).as(key).contains("agent-stop: missing " + key);
+            }
+        }
+    }
+
+    @Test
+    void aReadRowWithOneReadActAndOneWriteAct_isStillKillCapable() {
+        var row = mutate(ROWS,
+                         "act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)\n",
+                         "act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)\nact: gate /usr/bin/systemctl stop temperd.service | target: x\n");
+
+        assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("kill-capable row without a precondition"));
+    }
+
+    @Test
+    void aKillCapableRowWithABlankPrecondition_isRed() {
+        var row = mutate(ROWS, "pre: identity at the object (the agent, production; C-P2); in a host test, v2-party other-work = 0", "pre: ");
+
+        assertThat(RowsLint.rows(row)).anyMatch(e -> e.contains("kill-capable row without a precondition"));
+    }
+
+    @Test
+    void aReadActWhoseLastWordGrows_isNotTheReadAct() {
+        var row = mutateAct(ROWS, "docker.sock events --since", "docker.sock eventsX --since");
+
+        assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-sys-events:") && e.contains("not a read act"));
+    }
+
+    @Test
+    void aConfinedActNamingTheReadProgram_isNotAReadAct() {
+        var row = mutate(ROWS,
+                         "act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)",
+                         "act: confined /usr/local/lib/temper-gate/drift-read | boundary: x");
+
+        assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
+    }
+
+    @Test
+    void aStrayCloseBrace_isAMalformedHole() {
+        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/bin/systemctl reboot", "/usr/bin/systemctl reboot cid}"))).anyMatch(e -> e.contains("malformed hole token 'cid}'"));
+    }
+
+    @Test
+    void aTypedHoleWithAGlobParameter_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "rm -f {cid} |", "rm -f {cid:*} |"))).anyMatch(e -> e.contains("pattern or shell character"));
+    }
+
+    @Test
+    void aPlainTokenWithAQuestionMark_isRed() {
+        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/bin/systemctl reboot", "/usr/bin/systemctl reboot a?"))).anyMatch(e -> e.contains("pattern or shell character"));
+    }
+
+    @Test
+    void aPlainTokenWithADollar_isRed() {
+        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/bin/systemctl reboot", "/usr/bin/systemctl reboot $HOME"))).anyMatch(e -> e.contains("pattern or shell character"));
+    }
+
+    @Test
+    void anEntryGateFlagNotYesNo_isRed() {
+        assertThat(RowsLint.entryPoints(mutate(ENTRY, "steps: no\ngate: no", "steps: no\ngate: maybe"))).anyMatch(e -> e.contains("gate 'maybe' is not yes|no"));
+    }
+
+    /// The real file with `key`'s line removed from the block of row `rowId`.
+    static String dropKey(String text, String rowId, String key) {
+        return Arrays.stream(text.split("\n\n", -1))
+                     .map(block -> ("\n" + block + "\n").contains("\nid: " + rowId + "\n")
+                                   ? block.lines().filter(l -> !l.startsWith(key + ": ")).collect(Collectors.joining("\n"))
+                                   : block)
+                     .collect(Collectors.joining("\n\n"));
+    }
+
     @Test
     void aV1ReadProgram_isNotAReadAct() {
         assertThat(RowsLint.READ_ACTS).noneMatch(r -> r.tokens().contains("v1-closed") || r.tokens().contains("controller-hosts"));
