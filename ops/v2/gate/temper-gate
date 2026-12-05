@@ -24,7 +24,7 @@ import sys
 # -I drops the script's directory from sys.path: lib/ beside this file is added by hand (a guess about the installed layout, the
 # Architect's shared-module choice), and no bytecode is written, so the gate still writes nothing.
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib2"))
 import ledger_form
 
 INPUT_DIR = "/etc/temper"
