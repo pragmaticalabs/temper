@@ -556,13 +556,13 @@ def evaluate(env, row_id, act=None):
         raise Refusal(80, "no row %s" % row_id)
     if row["gate_acts"] == 0:
         raise Refusal(87, "row %s has no gate act" % row_id)
+    residue = condition(folded, row["kind"])
+    if residue:
+        raise Refusal(82, "precondition of %s does not hold" % row_id, residue)
     if act is not None:
         act.match(env, row_id, row)
     if act is not None:
         act.identity(env, row_id)
-    residue = condition(folded, row["kind"])
-    if residue:
-        raise Refusal(82, "precondition of %s does not hold" % row_id, residue)
 
 
 def check_form(env, row_id):
