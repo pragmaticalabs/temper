@@ -1,0 +1,228 @@
+package org.pragmatica.temper.v2.cli;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.wait.Reads;
+import org.pragmatica.temper.v2.cli.wait.TicketReading;
+import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// The source bundle WP on the CLI side (TK2, D:1119-1121): `build` and `exec` bundle `<base>..HEAD` of `--src`, upload it, and submit a
+/// spec that names the HEAD sha and the uploaded blob; a bundle above 64 MiB is refused before any byte is uploaded. Every
+/// refusal is exit 30 and asks the controller nothing.
+class SubmitVerbsTest {
+    private static final String HEAD = "0123456789abcdef0123456789abcdef01234567";
+    private static final String BLOB = "b".repeat(64);
+    private static final int CAP = 64 << 20;
+
+    private final List<String> calls = new ArrayList<>();
+    private final List<String> bundled = new ArrayList<>();
+    private final List<String> submitted = new ArrayList<>();
+    private Result<Sources.Bundle> bundle = Result.success(Sources.Bundle.bundle(HEAD, new byte[]{1, 2, 3}));
+    private Result<String> uploadAnswer = Result.success(BLOB);
+    private Result<String> submitAnswer = Result.success("{\"id\":\"t-9\",\"dedup\":false,\"text\":\"ticket t-9\"}");
+
+    @Test
+    void build_bundlesUploadsThenSubmitsASpecNamingTheHeadAndTheBlob() {
+        var answer = run("build", "--src", "work", "--repo", "pragmaticalabs/temper", "--lane", "lane-a", "--mem", "8",
+                         "--tests", "FooTest#bar,BazTest", "--net", "isolated", "--deadline", "15", "--host", "cloudbb-11",
+                         "--", "verify", "-pl", "v2");
+
+        assertThat(answer.code()).as(answer.err()).isZero();
+        assertThat(answer.out()).isEqualTo("ticket t-9\n");
+        assertThat(calls).containsExactly("upload 3", "submit");
+        assertThat(bundled).containsExactly("work|origin/main");
+
+        var body = submittedBody();
+
+        assertThat(body.lane()).isEqualTo("lane-a");
+        assertThat(body.source()).isEqualTo(BLOB);
+        assertThat(body.pin()).isEqualTo(Option.some("cloudbb-11"));
+        assertThat(body.agentVersion()).isEqualTo(Cli.VERSION);
+        assertThat(body.spec().sha()).isEqualTo(HEAD);
+        assertThat(body.spec().repo()).isEqualTo("pragmaticalabs/temper");
+        assertThat(body.spec().kind()).isEqualTo("build");
+        assertThat(body.spec().args()).containsExactly("verify", "-pl", "v2");
+        assertThat(body.spec().tests()).containsExactly("FooTest#bar", "BazTest");
+        assertThat(body.spec().memGiB()).isEqualTo(Option.some(8));
+        assertThat(body.spec().net()).isEqualTo("isolated");
+        assertThat(body.spec().runDeadlineSeconds()).isEqualTo(Option.some(900));
+    }
+
+    @Test
+    void exec_submitsAnExecSpecWithTheArgvAfterTheDoubleDash_andTheBaseNamed() {
+        var answer = run("exec", "--src", "work", "--base", "origin/release-0.1", "--repo", "o/r", "--lane", "lane-a", "--mem", "4",
+                         "--exclusive", "--", "python3", "model.py");
+
+        assertThat(answer.code()).as(answer.err()).isZero();
+        assertThat(bundled).containsExactly("work|origin/release-0.1");
+        assertThat(submittedBody().spec().kind()).isEqualTo("exec");
+        assertThat(submittedBody().spec().args()).containsExactly("python3", "model.py");
+        assertThat(submittedBody().spec().exclusive()).isTrue();
+        assertThat(submittedBody().spec().net()).isEqualTo("host");
+    }
+
+    @Test
+    void aDedupAnswer_isPrintedAsTheControllerWroteIt() {
+        submitAnswer = Result.success("{\"id\":\"t-3\",\"dedup\":true,\"text\":\"dedup-of t-3\"}");
+
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").out()).isEqualTo("dedup-of t-3\n");
+    }
+
+    @Test
+    void aBundleOf64MiBPlusOne_isRefusedBeforeAnyUpload_andOf64MiBIsAccepted() {
+        bundle = Result.success(Sources.Bundle.bundle(HEAD, new byte[CAP + 1]));
+
+        var refused = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+
+        assertThat(refused.code()).isEqualTo(30);
+        assertThat(refused.err()).contains("64 MiB");
+        assertThat(calls).as("nothing is uploaded or submitted").isEmpty();
+
+        bundle = Result.success(Sources.Bundle.bundle(HEAD, new byte[CAP]));
+
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").code()).isZero();
+        assertThat(calls).containsExactly("upload " + CAP, "submit");
+    }
+
+    @Test
+    void aMissingSourceRepoOrLane_isUsageNamingIt_andAsksNothing() {
+        assertThat(run("build", "--repo", "o/r", "--lane", "lane-a", "--", "verify").err()).contains("--src");
+        assertThat(run("build", "--src", "work", "--lane", "lane-a", "--", "verify").err()).contains("--repo");
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--", "verify").err()).contains("--lane");
+        assertThat(run("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a").err()).contains("argv");
+        assertThat(calls).isEmpty();
+        assertThat(bundled).isEmpty();
+    }
+
+    @Test
+    void aShaSource_isUsageNamingWhy_andAFlagTheVerbDoesNotNameIsUsage() {
+        var sha = run("build", "--sha", HEAD, "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+
+        assertThat(sha.code()).isEqualTo(30);
+        assertThat(sha.err()).contains("--sha");
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--no-gate", "--", "verify").code()).isEqualTo(30);
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void gitFailing_refusesWithItsText_andUploadsNothing() {
+        bundle = Refusal.usage("git: bad revision origin/main").result();
+
+        var answer = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+
+        assertThat(answer.code()).isEqualTo(30);
+        assertThat(answer.err()).contains("bad revision");
+        assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void aFailedUpload_submitsNothing_andAFailedSubmitEndsOnItsCode() {
+        uploadAnswer = Refusal.auth("the controller refused the key").result();
+
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").code()).isEqualTo(31);
+        assertThat(calls).containsExactly("upload 3");
+
+        calls.clear();
+        uploadAnswer = Result.success(BLOB);
+        submitAnswer = Refusal.usage("the controller refused the submit (422)").result();
+
+        var refused = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+
+        assertThat(refused.code()).isEqualTo(30);
+        assertThat(refused.err()).contains("422");
+    }
+
+    @Test
+    void anAnswerThatIsNotTheSubmitAnswer_isProtocol32() {
+        submitAnswer = Result.success("not json");
+
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").code()).isEqualTo(32);
+    }
+
+    private SubmitBody submittedBody() {
+        assertThat(submitted).hasSize(1);
+
+        return ProtocolJson.mapper().readString(submitted.getFirst(), SubmitBody.class).unwrap();
+    }
+
+    private Cli.Answer run(String... args) {
+        return Cli.run(List.of(args), Result.success(env()));
+    }
+
+    private Env env() {
+        return Env.env(new Wire() {
+                           @Override
+                           public Result<String> show(String ticketId) {
+                               throw new AssertionError("a submit reads nothing");
+                           }
+
+                           @Override
+                           public Result<String> queue(Option<String> host) {
+                               throw new AssertionError("a submit reads nothing");
+                           }
+
+                           @Override
+                           public Result<String> lane(String lane) {
+                               throw new AssertionError("a submit reads nothing");
+                           }
+
+                           @Override
+                           public Result<String> hosts() {
+                               throw new AssertionError("a submit reads nothing");
+                           }
+
+                           @Override
+                           public Result<String> alarmsServed() {
+                               throw new AssertionError("a submit reads nothing");
+                           }
+
+                           @Override
+                           public Result<String> cancel(String ticketId, String lane) {
+                               throw new AssertionError("a submit cancels nothing");
+                           }
+
+                           @Override
+                           public Result<String> upload(byte[] content) {
+                               calls.add("upload " + content.length);
+
+                               return uploadAnswer;
+                           }
+
+                           @Override
+                           public Result<String> submit(String body) {
+                               calls.add("submit");
+                               submitted.add(body);
+
+                               return submitAnswer;
+                           }
+                       },
+                       new Reads() {
+                           @Override
+                           public Result<TicketReading> ticket(String ticketId) {
+                               throw new AssertionError("a submit never polls");
+                           }
+
+                           @Override
+                           public Result<List<String>> alarms() {
+                               throw new AssertionError("a submit never polls");
+                           }
+                       },
+                       () -> Instant.parse("2026-12-05T10:00:00Z"),
+                       _ -> Unit.unit(),
+                       Option::none,
+                       (_, _) -> Result.success(Unit.unit()),
+                       (directory, base) -> {
+                           bundled.add(directory + "|" + base);
+
+                           return bundle;
+                       });
+    }
+}

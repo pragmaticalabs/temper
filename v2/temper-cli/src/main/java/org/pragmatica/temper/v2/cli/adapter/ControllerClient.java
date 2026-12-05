@@ -15,6 +15,7 @@ import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.type.TypeToken;
+import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.Wire;
 import org.pragmatica.temper.v2.cli.wait.ReadFailure;
 import org.pragmatica.temper.v2.cli.wait.Reads;
@@ -71,6 +72,16 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
     @Override
     public Result<String> cancel(String ticketId, String lane) {
         return send(request("/api/v1/tickets/" + segment(ticketId) + "/cancel?lane=" + segment(lane), "POST"));
+    }
+
+    @Override
+    public Result<String> upload(byte[] bundle) {
+        return Refusal.usage("upload is not implemented").result();
+    }
+
+    @Override
+    public Result<String> submit(String body) {
+        return Refusal.usage("submit is not implemented").result();
     }
 
     @Override

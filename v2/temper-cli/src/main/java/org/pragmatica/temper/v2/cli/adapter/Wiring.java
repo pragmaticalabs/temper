@@ -37,7 +37,8 @@ public sealed interface Wiring {
                        InstantSource.system(),
                        ThreadSleeper.REAL,
                        ProcessParents.CURRENT,
-                       (path, result) -> ResultFile.write(Path.of(path), result));
+                       (path, result) -> ResultFile.write(Path.of(path), result),
+                       GitSources.GIT);
     }
 
     private static Result<String> named(Function<String, String> variables,
