@@ -1,0 +1,79 @@
+schema = 1
+host = "cloudbb-10"
+controller = true
+memtotal = 67108864000
+
+[m]
+value = 0.25
+provisional = true
+basis = "D585 guess"
+
+[terms.arc_cap]
+value = 4294967296
+provisional = false
+measured_in = "S0"
+basis = "C5: zfs_arc_max"
+
+[terms.L]
+value = 8589934592
+provisional = false
+measured_in = "S0"
+basis = "C5 user.slice day peak, m=0.25"
+
+[terms.t_L]
+value = 3221225472
+provisional = true
+measured_in = "none"
+basis = "D601 guess"
+
+[terms.S]
+value = 5368709120
+provisional = true
+measured_in = "S0"
+basis = "C5 system.slice day peak, m=0.25"
+
+[terms.S_min]
+value = 2147483648
+provisional = true
+measured_in = "none"
+basis = "D724 guess"
+
+[terms.C]
+value = 2500000000
+provisional = true
+measured_in = "S3A"
+basis = "S3A temperd peak, +50%"
+
+[terms.P]
+value = 1073742823
+provisional = true
+measured_in = "S3A"
+basis = "S3A temper-pg peak, m=0.25"
+
+[terms.reserve]
+value = 2214592512
+provisional = false
+measured_in = "S0"
+basis = "C5 pinned_uncharged day peak, m=0.25"
+
+[terms.watermark]
+value = 167772160
+provisional = false
+measured_in = "S0"
+basis = "C5 zoneinfo high x4096"
+
+[terms.A]
+value = 1610625081
+provisional = true
+measured_in = "S2"
+basis = "AgentPinnedPeak over S2 tests, +50%"
+
+[terms.disk_floor]
+value = 53687091200
+provisional = true
+measured_in = "none"
+basis = "D732 guess"
+
+[drift]
+min_free_kbytes = 67584
+watermark_scale_factor = 10

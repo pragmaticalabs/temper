@@ -105,6 +105,13 @@
             <version>${terra.version}</version>
             <scope>provided</scope>
         </dependency>
+        <!-- Only for the register of the agent's pending stand-ins (pending-seams.tsv): AnswerLeavesTheAgentExtrasEmptyHttpTest reads it. -->
+        <dependency>
+            <groupId>org.pragmatica.temper.v2</groupId>
+            <artifactId>temper-agent</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
