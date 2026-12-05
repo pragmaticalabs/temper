@@ -13,7 +13,7 @@ public sealed interface WindowAdapters {
     /// The run window of this host, over `/`, the process runner and the system clock.
     static RunWindow production(TicketFiles tickets) {
         return RunWindow.runWindow(tickets,
-                                   reader(Path.of("/"), HostAdapters.processRunner(), Clock.systemUTC()));
+                                   reader(Path.of("/"), HostAdapters.processRunner(), HostClock.system()));
     }
 
     /// The reader over a host rooted at `root`.
