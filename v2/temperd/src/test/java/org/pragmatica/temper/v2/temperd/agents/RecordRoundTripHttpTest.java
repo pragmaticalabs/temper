@@ -26,7 +26,7 @@ class RecordRoundTripHttpTest extends AgentsTestBase {
         post(HOST_A, sealedPoll(1, "held00000000", hashOf(record)));
         var stored = uploadBody(keyOf(HOST_A), "held00000000", envelope(record));
 
-        var served = get(SUBMIT_KEY, "/api/v1/records/held");
+        var served = get(SUBMIT_KEY, "/api/v1/records/held00000000");
         var body = Wire.MAPPER.readString(served.body(), Served.class).unwrap();
 
         assertThat(stored.statusCode()).isEqualTo(201);
@@ -46,7 +46,7 @@ class RecordRoundTripHttpTest extends AgentsTestBase {
         post(HOST_A, sealedPoll(1, "held00000000", hashOf(opaque)));
 
         var stored = uploadRecord(keyOf(HOST_A), "held00000000", opaque);
-        var body = Wire.MAPPER.readString(get(SUBMIT_KEY, "/api/v1/records/held").body(), Served.class).unwrap();
+        var body = Wire.MAPPER.readString(get(SUBMIT_KEY, "/api/v1/records/held00000000").body(), Served.class).unwrap();
 
         assertThat(opaque).as("not what the controller's mapper writes").isNotEqualTo(recordJson("held00000000", HOST_A, 1, "agent-1"));
         assertThat(stored.statusCode()).isEqualTo(201);
@@ -70,8 +70,8 @@ class RecordRoundTripHttpTest extends AgentsTestBase {
         insertHost(HOST_A, "ACTIVE", 1);
         insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
 
-        assertThat(get(SUBMIT_KEY, "/api/v1/records/held").statusCode()).as("running, nothing stored").isEqualTo(404);
+        assertThat(get(SUBMIT_KEY, "/api/v1/records/held00000000").statusCode()).as("running, nothing stored").isEqualTo(404);
         assertThat(get(SUBMIT_KEY, "/api/v1/records/nobody").statusCode()).isEqualTo(404);
-        assertThat(get(keyOf(HOST_A), "/api/v1/records/held").statusCode()).as("the agent role does not read records").isEqualTo(403);
+        assertThat(get(keyOf(HOST_A), "/api/v1/records/held00000000").statusCode()).as("the agent role does not read records").isEqualTo(403);
     }
 }

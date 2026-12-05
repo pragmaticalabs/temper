@@ -10,7 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// stays `RUNNING`, and the alarm `upload-refused(<id>)` opens. MARKED GUESSES: the refusal is `409` (IB4: every other upload is `409`),
 /// an upload with no prior statement is refused the same way, and the FIRST statement per (ticket, host, epoch) is the one kept.
 class UploadHashGuardHttpTest extends AgentsTestBase {
-    private static final String ALARM = "upload-refused(held)";
+    private static final String ALARM = "upload-refused(held00000000)";
 
     @Test
     void oneMutatedByte_isRefused_notStored_notAcked_andAlarmed() throws Exception {
