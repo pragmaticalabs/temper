@@ -1647,7 +1647,10 @@ class RootIoTest {
     }
 
     private Path fifo(String name) throws Exception {
-        var path = fx.root.resolve("etc").resolve(name);
+        return mkfifo(fx.root.resolve("etc").resolve(name));
+    }
+
+    private Path mkfifo(Path path) throws Exception {
         var process = HermeticProcess.cleared(HermeticProcess.builder(List.of("/usr/bin/mkfifo", path.toString()))).start();
 
         assertThat(process.waitFor(30, TimeUnit.SECONDS)).isTrue();
@@ -1812,6 +1815,67 @@ class RootIoTest {
 
         assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
         assertThat(out.err()).contains("no files under");
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void trust_aFifoAsATrustedPath_isJudgedWithoutBlocking() throws Exception {
+        var pipe = mkfifo(fx.tools.resolve("pipe"));
+
+        var out = fx.call().softLimit(10).trust(pipe).run("canon");
+
+        assertThat(out.rc()).as("opening the last component of a chain blocking waits for a writer for ever: " + out.err()).isNotEqualTo(-1);
+    }
+
+    @Test
+    void hostRead_aSuccessfulTool_passesItsStderrOn() throws Exception {
+        var noisy = tool("noisy", "echo out\necho 'a warning' >&2");
+
+        var out = fx.call().run("host-read", "--", noisy.toString());
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(out.out()).isEqualTo("out\n");
+        assertThat(out.err()).contains("a warning");
+    }
+
+    @Test
+    void install_aStaleDirectoryHoldingASymlinkToADirectory_isRemoved_theLinkTargetIsUntouched() throws Exception {
+        repoWithTree();
+        opt();
+        assertThat(install().rc()).isEqualTo(OK);
+        var stale = RootIoFixture.dir(fx.root.resolve("opt/ops/stale"), "rwxr-xr-x");
+        var kept = Files.writeString(fx.decoy.resolve("kept.txt"), "keep\n");
+
+        Files.createSymbolicLink(stale.resolve("link"), fx.decoy);
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(stale).doesNotExist();
+        assertThat(fx.text(kept)).isEqualTo("keep\n");
+    }
+
+    @Test
+    void install_createsItsSubdirectoriesWorldReadable_andReportsTheFileCount() throws Exception {
+        repoWithTree();
+        opt();
+
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(perms(fx.root.resolve("opt/ops/bin"))).isEqualTo("rwxr-xr-x");
+        assertThat(out.out()).isEqualTo("installed 2 files from " + commit + "\n");
+    }
+
+    @Test
+    void install_aGitAnswerWhoseLastByteIsMissing_isRefusedAsCutShort_nothingIsInstalled() throws Exception {
+        repoWithTree();
+        opt();
+        useGit(fx.tool("truncating-git", "/usr/bin/git \"$@\" | /usr/bin/head -c -1"));
+
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("cut short");
         assertThat(fx.root.resolve("opt/ops")).doesNotExist();
     }
 }
