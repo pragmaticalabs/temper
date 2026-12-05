@@ -1,0 +1,27 @@
+# The four named API keys of design 11.1 (C-S3-KEYS): the key VALUES are deployment secrets and are not in this file, there is no
+# placeholder either. Each comes from the environment (TERRA_API_KEYS__<NAME>__KEY); the launcher refuses to start a plan whose key is
+# unset or blank, so the controller never serves a request with a placeholder or empty credential, and --check lists the four as
+# unsupplied inputs. authorization_role is Terra's management role, not the controller's role.
+# Loopback is NOT set here: the frozen Terra reads no bind-address key and refuses any other http.* key. The 127.0.0.1 bound is enforced by
+# temperd.service's kernel IP filter (C-S3A-BIND); this file carries the port only (C-S3A-PLAN Q1).
+[http]
+port = 8443
+security_mode = "api-key"
+# 64 MiB: the largest source bundle (design 11.1). One global cap, no per-route cap in the frozen Terra: 64 MiB + 1 is refused on every route.
+max_content_length = 67108864
+
+[api_keys.agent]
+roles = ["agent"]
+authorization_role = "VIEWER"
+
+[api_keys.tunnel]
+roles = ["tunnel"]
+authorization_role = "VIEWER"
+
+[api_keys.submit]
+roles = ["submit"]
+authorization_role = "VIEWER"
+
+[api_keys.admin]
+roles = ["admin"]
+authorization_role = "ADMIN"

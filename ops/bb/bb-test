@@ -8,8 +8,8 @@
 # the run (rc 15, which replaces it). ZERO TESTCASES (#86): java's exit 0 is rc 19 when any selector ran 0 testcases (in any run), and
 # java's exit 255 on a selection JUnit rejects (Class#noSuchMethod, no testcase failed) is rc 19 too, both by bb-build's one table
 # (bb-build: ZERO-TESTCASE REFUSAL, cells POS and REJECT) on this ticket's reports; java runs without --fail-if-no-tests, so an
-# empty selection is that counter's 19, never a second rule (java exit 2). Reports: <module>/target/bb-test-reports/<ticket>/ (with --repeat N>1: .../run<i>/), the
-# launcher's legacy XML, never surefire-reports; java's console and a count line (bb-testcount) per run are appended to .bb/build.log
+# empty selection is that counter's 19, never a second rule (java exit 2). Reports: <module>/target/<BB_LAUNCHER_REPORT_DIR of bb-queue-lib.sh>/<ticket>/ (with --repeat N>1: .../run<i>/), the
+# launcher's legacy XML, never the plugins' report directories; java's console and a count line (bb-testcount) per run are appended to .bb/build.log
 # after the last run, once the resolved junit check passed.
 # STALE-JAR GUARD (rc 12, nothing queued; run again at launch, after any queue wait): bb-cp-record check. BB_STALE_OK (any value) is
 # refused. LAUNCHER: junit-platform-console-standalone 1.13.4, sha256-pinned, read from the host seed
@@ -62,7 +62,7 @@
 # VERDICT SOURCE (vbt4 L2): the launch writes verdict_source=guard (a launch-time guard refused: rc 12/14/15) or verdict_source=java (java
 # ran and the resolved check passed; rc = its exit status) on the ticket, so a java System.exit(12|14|15) never reads as a guard.
 # NO QUEUE IN THE LAUNCH (#76): __launch runs inside bb-netns-run's container for a port-group ticket, where ~/work/queue is not mounted, so it
-# never reads or writes the queue (nor sources bb-queue-lib.sh). Its ticket id is BB_TICKET (the waiter sets it, bb-netns-run passes it in);
+# never reads or writes the queue (it reads bb-queue-lib.sh in a subshell, LIB_READONLY=1, for the report directory's name only). Its ticket id is BB_TICKET (the waiter sets it, bb-netns-run passes it in);
 # its ticket fields (verdict_source=, refused=) go to <checkout>/.bb/fields.<ticket-id>, each write bounded (a FIFO planted there by test code
 # must not hang the launch), and the waiter copies them into the ticket, under the queue lock just before rc=, keeping only
 # the lines of its grammar (bb-build: LAUNCH FIELDS; put_refused writes refused= to it: control bytes to spaces, at most 1024 bytes). A launch
@@ -205,6 +205,8 @@ if [ "${1:-}" = __launch ]; then
   TICKET=${BB_TICKET:-}   # NO QUEUE IN THE LAUNCH (header): the id comes from the waiter, never from a queue scan
   [[ $TICKET =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$ ]] || { echo "bb-test: cannot name this run's ticket (BB_TICKET '$TICKET' is not a ticket id; the queue's waiter sets it)" >&2; exit 1; }
   FIELDS=$CO/.bb/fields.$TICKET
+  LRD=$( set -f; LIB_READONLY=1; . "$HERE/bb-queue-lib.sh" > /dev/null 2>&1 && printf %s "$BB_LAUNCHER_REPORT_DIR")   # #189 F4: the report directory is the lib's one definition (~/tools is mounted; LIB_READONLY: no queue touched)
+  [[ $LRD =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "bb-test: no launcher report directory: BB_LAUNCHER_REPORT_DIR of $HERE/bb-queue-lib.sh is empty, missing or not a plain name ('$LRD')" >&2; exit 1; }
   put_fields() { bounded 10 "$CO" /dev/null sh -c 'printf "%s" "$1" >> "$2"' sh "$1" "$FIELDS" || true; }   # BOUNDS: a FIFO planted as the file must not hang
   # verdict_source (vbt4 L2): rc 12/14/15 from a guard and the same number from java are told apart on the ticket, not by the number.
   source_is() { put_fields "verdict_source=$1"$'\n'; }
@@ -246,13 +248,13 @@ if [ "${1:-}" = __launch ]; then
     why="overall: the launch did not finish within ${ALL_T}s (--repeat $REPEAT x BB_TEST_REPEAT_TIMEOUT=${REP_T}s + BB_TEST_OVERHEAD_TIMEOUT=${OVH_T}s); its process group was killed"
     put_refused "$why"
     bounded 10 "$CO" /dev/null sh -c 'printf "%s\n" "$1" > .bb/refused' sh "$why" || true
-    B=$CO/$MOD/target/bb-test-reports/$TICKET
+    B=$CO/$MOD/target/$LRD/$TICKET
     [ ! -d "$B" ] || { rm -rf "$B.refused"; mv "$B" "$B.refused"; }
     echo "bb-test: REFUSED (rc 17): $why"
     exit 17
   fi
   if [ -n "${BB_TEST_RUN:-}" ]; then   # REPEAT (header: W): one REPEAT, re-run by the walled launch; exit = java's, or a refusal
-    i=$BB_TEST_RUN; CP=$BB_TEST_CP; OUT=$BB_TEST_OUT; BASE=$CO/$MOD/target/bb-test-reports/$TICKET
+    i=$BB_TEST_RUN; CP=$BB_TEST_CP; OUT=$BB_TEST_OUT; BASE=$CO/$MOD/target/$LRD/$TICKET
     D=$BASE; [ "$REPEAT" = 1 ] || D=$D/run$i
     mkdir -p "$D"
     r=0
@@ -298,7 +300,7 @@ if [ "${1:-}" = __launch ]; then
   E=$(printf '%s\n' "$X" | sed -n '/^\(ok\|b .*\)$/{p;q}')
   [ "$r" = 0 ] && [ -n "$E" ] || refuse "the classpath entry check failed (exit $r)"
   [ "$E" = ok ] || refuse "unreadable classpath entry: ${E#b }, not a regular file or directory"
-  BASE=$CO/$MOD/target/bb-test-reports/$TICKET; mkdir -p "$BASE"
+  BASE=$CO/$MOD/target/$LRD/$TICKET; mkdir -p "$BASE"
   OUT=$(mktemp "$CO/.bb/bb-test-out.XXXXXX")   # java's console and the count lines are printed only once the resolved check passed
   i=0
   while [ "$i" -lt "$REPEAT" ]; do   # REPEAT (header: W): each REPEAT is its own re-run, bounded by BB_TEST_REPEAT_TIMEOUT
