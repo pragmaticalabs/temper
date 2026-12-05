@@ -19,6 +19,7 @@ import org.pragmatica.temper.v2.controller.SilenceCause;
 import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.controller.TunnelEvent;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.HostRows;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
@@ -129,14 +130,14 @@ public interface FleetReads {
         }
 
         private static List<AlarmServed> alarmsServed(ReadClock clock, Fleet fleet, List<Ticket> open) {
-            return Alarms.list(open,
-                               fleet,
-                               Option.none(),
-                               List.of(),
-                               clock)
-                         .stream()
-                         .map(AlarmServed::served)
-                         .toList();
+            return FaultLog.alarms(Alarms.list(open,
+                                               fleet,
+                                               Option.none(),
+                                               List.of(),
+                                               clock))
+                           .stream()
+                           .map(AlarmServed::served)
+                           .toList();
         }
     }
 }
