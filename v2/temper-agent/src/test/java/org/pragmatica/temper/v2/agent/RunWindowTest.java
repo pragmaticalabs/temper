@@ -102,6 +102,24 @@ class RunWindowTest {
     }
 
     @Test
+    void row2ARootChildWithExactlyOneMoreKillThanLimitEventsReadsHostOom(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        run.host().vmstat(11).root("user.slice", 5, 0);
+
+        assertThat(run.seal(FAILED)).isEqualTo(WindowKills.HOST_OOM);
+    }
+
+    @Test
+    void row2ARootChildWithAsManyKillsAsLimitEventsIsItsOwnLimitAndReadsOther(@TempDir Path root) {
+        var run = Run.granted(root, false);
+
+        run.host().vmstat(11).root("user.slice", 5, 1);
+
+        assertThat(run.seal(FAILED)).isEqualTo(WindowKills.OTHER);
+    }
+
+    @Test
     void row2ACounterReadingHostOomWithNoJournalLineStaysLost(@TempDir Path root) {
         var run = Run.granted(root, false);
 
