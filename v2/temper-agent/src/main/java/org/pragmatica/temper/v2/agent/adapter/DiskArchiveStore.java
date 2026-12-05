@@ -37,7 +37,7 @@ public sealed interface DiskArchiveStore {
 
             @Override
             public Result<Unit> keep(TicketId id, Archive archive) {
-                return keep(tickets.resolve(id.value()),
+                return kept(tickets.resolve(id.value()),
                             archive.tar());
             }
         };
@@ -59,7 +59,7 @@ public sealed interface DiskArchiveStore {
         return Result.lift(unusable(file), (ThrowingFn0<byte[]>)() -> Files.readAllBytes(file));
     }
 
-    private static Result<Unit> keep(Path ticket, byte[] tar) {
+    private static Result<Unit> kept(Path ticket, byte[] tar) {
         return Result.lift(unusable(ticket),
                            (ThrowingFn0<Path>)() -> Files.createDirectories(ticket))
                      .flatMap(dir -> staged(dir.resolve(SIBLING),
