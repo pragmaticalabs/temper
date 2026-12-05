@@ -30,6 +30,22 @@ final class UnitShowFixture {
                     "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=");
     }
 
+    /// A loaded, running unit with the given identity and placement, for the stop and the start.
+    static String identified(String fragmentPath, String invocationId, String controlGroup) {
+        return String.join("\n",
+                           "LoadState=loaded", "ActiveState=active", "SubState=running", "Result=success", "ExecMainCode=0", "ExecMainStatus=0",
+                           "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=", "FragmentPath=" + fragmentPath,
+                           "InvocationID=" + invocationId, "ControlGroup=" + controlGroup) + "\n";
+    }
+
+    /// A loaded unit that failed before its main process ran: no start, no exit.
+    static String failedToStart() {
+        return String.join("\n",
+                           "LoadState=loaded", "ActiveState=failed", "SubState=failed", "Result=resources", "ExecMainCode=0", "ExecMainStatus=0",
+                           "ExecMainStartTimestamp=", "ExecMainExitTimestamp=", "FragmentPath=/run/user/1001/systemd/transient/temper-job-t1.service",
+                           "InvocationID=0f1e2d3c4b5a69788796a5b4c3d2e1f0", "ControlGroup=") + "\n";
+    }
+
     private static String text(String... lines) {
         var all = new ArrayList<String>();
 

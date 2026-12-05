@@ -5,6 +5,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 
 import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Result;
@@ -13,6 +15,7 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.adapter.DiskRecordWriter;
 import org.pragmatica.temper.v2.agent.book.RecordBytes;
 import org.pragmatica.temper.v2.agent.seam.HostError;
+import org.pragmatica.temper.v2.agent.unit.UnitError;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -111,5 +114,138 @@ class DiskRecordWriterTest {
 
         assertThat(written.isFailure()).isTrue();
         assertThat(Files.isRegularFile(ticket.resolve("record.json"))).isFalse();
+    }
+
+    // ---- the file system, not a check, makes the write once; the durable steps are seen through a fault-injecting channel
+
+    private static List<String> names(Path ticket) throws Exception {
+        try (var files = Files.list(ticket)) {
+            return files.map(path -> path.getFileName().toString()).sorted().toList();
+        }
+    }
+
+    /// A channel opener over the real files that keeps what was forced and closed, can fail a force, and can run something once the
+    /// first channel is opened (a second writer arriving between the first one's check and its publish).
+    private static final class Seen implements DiskRecordWriter.Opener {
+        final List<String> events = new ArrayList<>();
+        private final String failsForce;
+        private final Runnable onFirstOpen;
+        private boolean first = true;
+
+        Seen(String failsForce, Runnable onFirstOpen) {
+            this.failsForce = failsForce;
+            this.onFirstOpen = onFirstOpen;
+        }
+
+        static Seen quiet() {
+            return new Seen("", () -> {});
+        }
+
+        @Override
+        public Result<DiskRecordWriter.Channel> open(Path file) {
+            var kind = Files.isDirectory(file) ? "dir" : "file";
+
+            if (first) {
+                first = false;
+                onFirstOpen.run();
+            }
+            return Result.success(new DiskRecordWriter.Channel() {
+                @Override
+                public Result<Unit> force() {
+                    events.add("force-" + kind + (Files.exists(file.resolveSibling("record.json")) ? "-after-record" : "-before-record"));
+                    return kind.equals(failsForce)
+                           ? HostError.Unreadable.unreadable(file.toString(), "I/O error").result()
+                           : Result.success(unit());
+                }
+
+                @Override
+                public Result<Unit> close() {
+                    events.add("close-" + kind);
+                    return Result.success(unit());
+                }
+            });
+        }
+    }
+
+    @Test
+    void theFileIsForcedBeforeTheRecordExistsAndTheDirectoryAfterAndBothAreClosed(@TempDir Path dir) throws Exception {
+        ticket(dir);
+        var seen = Seen.quiet();
+
+        DiskRecordWriter.diskRecordWriter(dir, seen).write(SealFixture.TICKET, bytes(FIRST)).unwrap();
+
+        assertThat(seen.events).containsExactly("force-file-before-record", "close-file", "force-dir-after-record", "close-dir");
+    }
+
+    @Test
+    void aForceThatFailsLeavesNoRecordAndStillClosesTheChannel(@TempDir Path dir) throws Exception {
+        var ticket = ticket(dir);
+        var seen = new Seen("file", () -> {});
+
+        var written = DiskRecordWriter.diskRecordWriter(dir, seen).write(SealFixture.TICKET, bytes(FIRST));
+
+        assertThat(written.isFailure()).isTrue();
+        assertThat(seen.events).contains("close-file");
+        assertThat(names(ticket)).doesNotContain("record.json");
+    }
+
+    @Test
+    void aFailedDirectorySyncReportsFailureLeavesTheRecordAndTheNextWriteIsRefusedWithTheFirstBytesIntact(@TempDir Path dir) throws Exception {
+        var ticket = ticket(dir);
+        var first = DiskRecordWriter.diskRecordWriter(dir, new Seen("dir", () -> {})).write(SealFixture.TICKET, bytes(FIRST));
+
+        var next = DiskRecordWriter.diskRecordWriter(dir).write(SealFixture.TICKET, bytes(SECOND));
+
+        assertThat(UnitFixture.causeOf(first)).isInstanceOf(UnitError.RecordNotWritten.class);
+        assertThat(UnitFixture.causeOf(next)).isInstanceOf(UnitError.AlreadySealed.class);
+        assertThat(Files.readAllBytes(ticket.resolve("record.json"))).isEqualTo(FIRST);
+        assertThat(names(ticket)).containsExactly("record.json");
+    }
+
+    @Test
+    void aWriterThatPassedTheCheckBeforeTheOtherPublishedIsRefusedAtThePublishAndTheFirstRecordStays(@TempDir Path dir) throws Exception {
+        var ticket = ticket(dir);
+        var other = DiskRecordWriter.diskRecordWriter(dir);
+        var seen = new Seen("", () -> other.write(SealFixture.TICKET, bytes(SECOND)).unwrap());
+
+        var loser = DiskRecordWriter.diskRecordWriter(dir, seen).write(SealFixture.TICKET, bytes(FIRST));
+
+        assertThat(UnitFixture.causeOf(loser)).isInstanceOf(UnitError.AlreadySealed.class);
+        assertThat(Files.readAllBytes(ticket.resolve("record.json"))).isEqualTo(SECOND);
+        assertThat(names(ticket)).containsExactly("record.json");
+    }
+
+    @Test
+    void manyWritersRacingOnOneTicketLeaveExactlyOneRecordAndOneWinner(@TempDir Path dir) throws Exception {
+        var ticket = ticket(dir);
+        var writers = 8;
+        var start = new CountDownLatch(1);
+        var results = new ConcurrentHashMap<Integer, Result<Unit>>();
+        var threads = new ArrayList<Thread>();
+
+        for (var n = 0; n < writers; n++) {
+            var number = n;
+            var body = ("{\"writer\":" + number + "}").getBytes(StandardCharsets.UTF_8);
+
+            threads.add(Thread.ofPlatform().start(() -> results.put(number, raced(dir, start, body))));
+        }
+        start.countDown();
+        for (var thread : threads) {
+            thread.join();
+        }
+
+        var winners = results.entrySet().stream().filter(entry -> entry.getValue().isSuccess()).map(entry -> entry.getKey()).toList();
+        assertThat(winners).hasSize(1);
+        assertThat(Files.readString(ticket.resolve("record.json"))).isEqualTo("{\"writer\":" + winners.getFirst() + "}");
+        assertThat(names(ticket)).containsExactly("record.json");
+    }
+
+    private static Result<Unit> raced(Path dir, CountDownLatch start, byte[] body) {
+        try {
+            start.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return DiskRecordWriter.diskRecordWriter(dir).write(SealFixture.TICKET, bytes(body));
     }
 }

@@ -43,6 +43,21 @@ public sealed interface DiskRecordWriter {
         return diskRecordWriter(tickets, DiskRecordWriter::force, DiskRecordWriter::rename);
     }
 
+    /// A file the writer makes durable, as a seam: a test fails or watches the force and the close.
+    interface Channel {
+        Result<Unit> force();
+        Result<Unit> close();
+    }
+
+    /// STUB (red commit): the opener is ignored.
+    interface Opener {
+        Result<Channel> open(Path file);
+    }
+
+    static RecordWriter diskRecordWriter(Path tickets, Opener opener) {
+        return diskRecordWriter(tickets);
+    }
+
     /// The same writer with its two durable steps given, so a test orders them and fails them.
     static RecordWriter diskRecordWriter(Path tickets, Sync sync, Publish publish) {
         return (id, bytes) -> write(tickets.resolve(id.value()),

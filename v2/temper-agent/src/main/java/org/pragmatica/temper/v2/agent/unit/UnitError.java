@@ -137,7 +137,8 @@ public sealed interface UnitError extends Cause {
         }
     }
 
-    /// The record's file could not be written: a step of fsync-then-rename failed, so there is no `record.json` and nothing was sealed.
+    /// The record's file could not be written or made durable: a step before the publish failed, so there is no `record.json`; a failure of the directory sync after the publish leaves the
+    /// record in place and reports this cause, and the next seal sees the record and is refused as `AlreadySealed`.
     record RecordNotWritten(String path, String reason, String message) implements UnitError {
         public RecordNotWritten(String path, String reason, String message) {
             this.path = path;
@@ -151,6 +152,89 @@ public sealed interface UnitError extends Cause {
 
         public static RecordNotWritten recordNotWritten(String path, String reason) {
             return FACTORY.apply(path, reason);
+        }
+    }
+
+    /// A unit file (`unit.json`) of a ticket that already has one: the identity is recorded once, at start, and never replaced.
+    record AlreadyRecorded(String ticket, String file, String message) implements UnitError {
+        public AlreadyRecorded(String ticket, String file, String message) {
+            this.ticket = ticket;
+            this.file = file;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<AlreadyRecorded, String, String> FACTORY = Causes.forTwoValues("Ticket %s already has its %s: it is written once and never replaced",
+                                                                                        AlreadyRecorded::new);
+
+        public static AlreadyRecorded alreadyRecorded(String ticket, String file) {
+            return FACTORY.apply(ticket, file);
+        }
+    }
+
+    /// A stop of a unit of a ticket whose `unit.json` is not there: the agent stops only a unit whose identity it recorded at start.
+    record NoIdentity(String ticket, String message) implements UnitError {
+        public NoIdentity(String ticket, String message) {
+            this.ticket = ticket;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NoIdentity, String> FACTORY = Causes.forOneValue("Ticket %s has no recorded unit identity: its unit is not stopped",
+                                                                          NoIdentity::new);
+
+        public static NoIdentity noIdentity(String ticket) {
+            return FACTORY.apply(ticket);
+        }
+    }
+
+    /// The loaded unit of the recorded name is not the one the agent started: its `FragmentPath` or `InvocationID` differs (another v2 job's unit, or a later run).
+    record IdentityMismatch(String unit, String detail, String message) implements UnitError {
+        public IdentityMismatch(String unit, String detail, String message) {
+            this.unit = unit;
+            this.detail = detail;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<IdentityMismatch, String, String> FACTORY = Causes.forTwoValues("Unit %s is not the unit the agent started (%s): it is not stopped",
+                                                                                         IdentityMismatch::new);
+
+        public static IdentityMismatch identityMismatch(String unit, String detail) {
+            return FACTORY.apply(unit, detail);
+        }
+    }
+
+    /// A started unit whose kernel-reported `ControlGroup` is not the job's cgroup (`BookPaths.jobCgroup`): the argv asked for a placement the kernel did not give.
+    record CgroupMisplaced(String unit, String detail, String message) implements UnitError {
+        public CgroupMisplaced(String unit, String detail, String message) {
+            this.unit = unit;
+            this.detail = detail;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<CgroupMisplaced, String, String> FACTORY = Causes.forTwoValues("Unit %s is not in its job cgroup (%s): it is stopped and the job fails",
+                                                                                        CgroupMisplaced::new);
+
+        public static CgroupMisplaced cgroupMisplaced(String unit, String detail) {
+            return FACTORY.apply(unit, detail);
+        }
+    }
+
+    /// A unit that did not load right after `systemd-run` returned: there is no unit to record or to place.
+    record NotStarted(String unit, String message) implements UnitError {
+        public NotStarted(String unit, String message) {
+            this.unit = unit;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NotStarted, String> FACTORY = Causes.forOneValue("Unit %s is not loaded after its start",
+                                                                          NotStarted::new);
+
+        public static NotStarted notStarted(String unit) {
+            return FACTORY.apply(unit);
         }
     }
 }

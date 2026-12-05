@@ -18,6 +18,7 @@ import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.book.RecordBytes;
 import org.pragmatica.temper.v2.agent.book.RecordCodec;
 import org.pragmatica.temper.v2.agent.book.TicketFiles;
+import org.pragmatica.temper.v2.agent.book.UnitStop;
 import org.pragmatica.temper.v2.agent.book.RecordWriter;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
@@ -49,6 +50,7 @@ final class SealFixture {
     private RecordWriter writer = this::write;
     private Option<Result<Unit>> writeFails = Option.none();
     private Option<Result<Unit>> stopFails = Option.none();
+    private UnitStop stopper = this::stop;
 
     private SealFixture(Path root, WindowFixture host, String show) {
         this.root = root;
@@ -86,6 +88,12 @@ final class SealFixture {
         return this;
     }
 
+    /// The stop is this one, not the logging fake.
+    SealFixture stopWith(UnitStop value) {
+        stopper = value;
+        return this;
+    }
+
     SealFixture stopFails(Result<Unit> failure) {
         stopFails = Option.some(failure);
         return this;
@@ -120,7 +128,7 @@ final class SealFixture {
     }
 
     Sealer sealer() {
-        return Sealer.sealer(this::run, windows(), BookStores.jsonStore(files), codec, writer, this::stop);
+        return Sealer.sealer(this::run, windows(), BookStores.jsonStore(files), codec, writer, stopper);
     }
 
     private Result<CommandOutput> run(List<String> argv) {

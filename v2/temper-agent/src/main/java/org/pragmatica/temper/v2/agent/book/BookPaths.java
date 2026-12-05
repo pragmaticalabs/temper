@@ -13,6 +13,8 @@ public sealed interface BookPaths {
     String ACCEPT = "accept.json";
     /// IB1 step 4: written on `running[]`; counts in the book until sealed.
     String GRANT = "grant.json";
+    /// IB1 step 4: the identity of the started unit (name, `FragmentPath`, `InvocationID`), written once at start, read by every stop.
+    String UNIT = "unit.json";
     /// Present once the ticket is sealed: the ticket leaves the book.
     String SEALED = "record.json";
 

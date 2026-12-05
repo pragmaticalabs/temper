@@ -9,6 +9,7 @@ import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitError;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.pragmatica.temper.v2.agent.UnitFixture.GIB;
 import static org.pragmatica.temper.v2.agent.UnitFixture.causeOf;
 import static org.pragmatica.temper.v2.agent.UnitFixture.messageOf;
@@ -180,6 +181,24 @@ class UnitArgvTest {
                                                                  "CollectMode=inactive");
         assertThat(argv).contains("--setenv=MAVEN_ARGS=verify", "--setenv=TEMPER_TICKET=t1");
         assertThat(argv.getLast()).isEqualTo(SCRIPT);
+    }
+
+    @Test
+    void noWayInBuildsAVectorWithoutTheUidAndPathChecks() {
+        assertThatThrownBy(() -> new UnitArgv("", SCRIPT)).hasMessageContaining("Not a numeric uid");
+        assertThatThrownBy(() -> new UnitArgv("1001x", SCRIPT)).hasMessageContaining("Not a numeric uid");
+        assertThatThrownBy(() -> new UnitArgv(UID, "job.sh")).hasMessageContaining("Not an absolute");
+        assertThatThrownBy(() -> new UnitArgv(UID, "/a/../../x")).hasMessageContaining("Not an absolute");
+        assertThat(new UnitArgv(UID, SCRIPT)).isEqualTo(argv());
+    }
+
+    @Test
+    void aJobScriptWithDotSegmentsDoubleSlashesOrATrailingSlashIsRefused() {
+        for (var path : List.of("/a/../../x", "/..", "/a/./b", "/a//b", "/a/b/", "/a/../b")) {
+            var result = UnitArgv.unitArgv(UID, path);
+
+            assertThat(causeOf(result)).as(path).isInstanceOf(UnitError.NotAJobScript.class);
+        }
     }
 
     @Test

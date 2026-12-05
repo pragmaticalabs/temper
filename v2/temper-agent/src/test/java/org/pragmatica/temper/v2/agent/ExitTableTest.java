@@ -50,11 +50,19 @@ class ExitTableTest {
     }
 
     @Test
-    void aTimeoutResultOfAUnitThatAlreadyExitedIsStillExitedWithItsStatus() {
-        // RuntimeMaxSec stopping a unit that had exited overwrites Result with `timeout`; the main code tells the truth
-        for (var code : EXITED_CODES) {
-            assertThat(exit(loaded("timeout", code, 42, true))).as(code).isEqualTo(Exited.exited(42));
+    void aTimeoutResultIsTimeoutWhateverTheMainCodeSays() {
+        // D:798-808 row 3 (`timeout` -> `timeout`), ruling C-V211: a process the deadline killed is not "exited", even when it
+        // answered the SIGTERM with an exit code (a JVM exits 143)
+        for (var code : List.of("exited", "1", "killed", "dumped", "2", "3")) {
+            assertThat(exit(loaded("timeout", code, 143, true))).as(code).isEqualTo(Timeout.timeout());
         }
+    }
+
+    @Test
+    void aUnitThatFailedBeforeItsMainProcessRanIsALostUnitNotAnEndlessNotEnded() {
+        var status = UnitStatus.read(UnitShowFixture.Showing.showing(UnitShowFixture.failedToStart()), UnitShowFixture.UNIT).unwrap();
+
+        assertThat(exit(status)).isEqualTo(Lost.lost(LostReason.UNIT_VANISHED));
     }
 
     @Test
