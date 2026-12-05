@@ -107,6 +107,10 @@ class ProtocolWireRoundTripTest {
         samples.put(Verdict.Failed.class, List.of(Verdict.Failed.failed(FailureKind.RC)));
         samples.put(StoredVerdict.class, List.of(StoredVerdict.storedVerdict(Verdict.Passed.passed(), 1)));
         samples.put(AdminAct.class, List.of(AdminAct.adminAct(at, "drain", "host-1", "k", "ours").unwrap()));
+        var acceptRow = org.pragmatica.temper.v2.protocol.accept.Accept.accept(7, Raw.SHA, org.pragmatica.temper.v2.protocol.accept.AcceptVerdict.ACCEPT, "rev-1", "s55/r.md", at).unwrap();
+        samples.put(org.pragmatica.temper.v2.protocol.accept.Accept.class, List.of(acceptRow));
+        samples.put(org.pragmatica.temper.v2.protocol.accept.AcceptPost.class, List.of(org.pragmatica.temper.v2.protocol.accept.AcceptPost.acceptPost(7, Raw.SHA, org.pragmatica.temper.v2.protocol.accept.AcceptVerdict.REJECT, "rev-1", "s55/r.md").unwrap()));
+        samples.put(org.pragmatica.temper.v2.protocol.accept.AcceptAnswer.class, List.of(org.pragmatica.temper.v2.protocol.accept.AcceptAnswer.acceptAnswer(org.pragmatica.temper.v2.protocol.accept.AcceptAnswer.Outcome.EXISTS, acceptRow)));
         samples.put(WaitResult.class, List.of(waitResult()));
         samples.put(org.pragmatica.temper.v2.protocol.wait.WaitSubject.class, List.of(Subjects.ticket("t1", WaitOutcome.LOST, Verdict.Lost.lost(LostReason.HOST_OOM)),
                                                                                     Subjects.terminal("pr:7", WaitOutcome.OK)));
