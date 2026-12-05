@@ -162,11 +162,13 @@ class GateReaderTest {
     // ---- /etc/login.defs
 
     @Test
-    void anAbsentLoginDefs_defaultsUidMinTo1000() throws Exception {
+    void anAbsentLoginDefs_is83_neverTheDefault() throws Exception {
         host.process(922, 1000, 1, "/system.slice/cron.service", "c", 5000).installed();
         Files.delete(dir.resolve("etc/login.defs"));
+        var result = host.run("--check", "reboot");
 
-        assertThat(host.run("--check", "reboot").rc()).as("uid 1000 is a login uid by the default").isEqualTo(82);
+        assertThat(result.rc()).as("no default UID_MIN stands in for a missing file").isEqualTo(83);
+        assertThat(result.err()).contains("login.defs absent");
     }
 
     @Test

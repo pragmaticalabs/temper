@@ -16,12 +16,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// The one strict reader of `host-gates.rows` and `hosts.map` (B1, bigbang-plan section 4; the G3 structural finding: the gate
 /// decoded `utf-8, replace`, so a byte the lint never saw could pass the gate): printable ASCII and `\n` only, a final `\n`,
 /// no trailing space; `hosts.map` is `<block> <v2 alias> <v2 uid>` per line, a block once. A refusal is 83, before any
-/// condition is evaluated. `--parse` prints what the one reader parsed.
+/// condition is evaluated. `--parse <path>` prints what the one reader parsed (GateTotalTest).
 ///
 /// Mutations: the byte rule dropped or widened (each of [#aByteOutsideThePrintableAscii_is83]); the trailing-space rule dropped
 /// ([#aTrailingSpace_is83]); the final-newline rule dropped ([#aMissingFinalNewline_is83]); the duplicate-block rule dropped
-/// ([#aDuplicateBlock_is83]); a field rule dropped ([#aMalformedHostsMapLine_is83]); `--parse` reading a different path than
-/// `--check` ([#parse_printsTheRowsAndTheHostsMapTheCheckFormReads]).
+/// ([#aDuplicateBlock_is83]); a field rule dropped ([#aMalformedHostsMapLine_is83]).
 class GateStrictTest {
     @TempDir
     Path dir;
@@ -126,7 +125,7 @@ class GateStrictTest {
         var result = checkWith("hosts.map", new byte[0]);
 
         assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains("hosts.map holds no block");
+        assertThat(result.err()).contains("hosts.map is empty");
     }
 
     @Test
@@ -144,57 +143,5 @@ class GateStrictTest {
         host.standing("# a note with a tab\t and é\n").installed();
 
         assertThat(host.run("--check", "reboot").rc()).isZero();
-    }
-
-    @Test
-    void parse_printsTheRowsAndTheHostsMapTheCheckFormReads() throws Exception {
-        host.writeBytes("etc/temper/hosts.map", bytes("bigboy bigboy-temper temper\ncloudbb-10 cloudbb-10-temper temper\n")).installed();
-        var result = host.run("--parse");
-
-        assertThat(result.rc()).isZero();
-        assertThat(result.out()).isEqualTo("""
-                                           host bigboy bigboy-temper temper
-                                           host cloudbb-10 cloudbb-10-temper temper
-                                           row reboot reaching 1
-                                           row login-cap-oom reaching 1
-                                           row C7 reaching 2
-                                           row system-cap-oom reaching 1
-                                           row seed-host capped 1
-                                           row C1 confined 0
-                                           row drift-read read 1
-                                           """);
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"host-gates.rows", "hosts.map"})
-    void parse_refusesWhatCheckRefuses_withNoOutput(String file) throws Exception {
-        var bad = file.equals("hosts.map")
-                  ? "cloudbb-10 | cloudbb-10-temper temper\n"
-                  : GateFixture.ROWS + "id: x\r\n";
-        var result = checkWith(file, bytes(bad));
-        var parse = host.run("--parse");
-
-        assertThat(result.rc()).isEqualTo(83);
-        assertThat(parse.rc()).isEqualTo(83);
-        assertThat(parse.out()).isEmpty();
-    }
-
-    @Test
-    void parse_readsTheInstalledFilesOnly_aDriftedOneIs83() throws Exception {
-        host.installed();
-        host.writeBytes("etc/temper/hosts.map", bytes("bigboy bigboy-temper temper\n"));
-        var result = host.run("--parse");
-
-        assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains("hosts.map differs from the ledger's last line");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"--parse x", "--parse --check", "--parse hosts.map", "--check reboot --parse"})
-    void parse_takesNoArgument(String line) throws Exception {
-        var result = GateFixture.runInstalled(line.split(" "));
-
-        assertThat(result.rc()).isEqualTo(64);
-        assertThat(result.err()).startsWith("temper-gate: refuse 64 usage");
     }
 }
