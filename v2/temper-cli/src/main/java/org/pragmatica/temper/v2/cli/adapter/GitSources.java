@@ -8,23 +8,44 @@ import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.Sources;
 
 
 /// The bundle of a working directory's `<base>..HEAD`, made by the `git` on the path (`git bundle create - <base>..HEAD`, its ref
-/// named `HEAD`). The inherited `GIT_*` variables are dropped, so a hook's repository never stands in for `--src`. A git that cannot
+/// named `HEAD`). A tree with any changed or untracked path (`git status --porcelain` prints a line) is refused before the bundle is
+/// made, naming the count of paths: the build would run `HEAD` while the user's disk differs, and an edit would be left out without a
+/// word. The inherited `GIT_*` variables are dropped, so a hook's repository never stands in for `--src`. A git that cannot
 /// be started, or that refuses (an unknown base, no repository, an empty range), is a usage refusal carrying git's own text.
 /// Standard error is read after standard output: git writes only a line to it, so it never fills while output is pending.
 public sealed interface GitSources {
-    Sources GIT = (directory, base) -> head(directory).flatMap(head -> bundled(directory, base, head));
+    Sources GIT = (directory, base) -> clean(directory).flatMap(_ -> head(directory))
+                                            .flatMap(head -> bundled(directory, base, head));
 
     /// What a finished git left: its exit status, its standard output as bytes and its standard error as text.
     record Ran(int exit, byte[] output, String errors) {
         public static Ran ran(int exit, byte[] output, String errors) {
             return new Ran(exit, output, errors);
         }
+    }
+
+    private static Result<Unit> clean(String directory) {
+        return git(directory, "status", "--porcelain").flatMap(GitSources::untouched);
+    }
+
+    private static Result<Unit> untouched(byte[] status) {
+        return changed(new String(status, StandardCharsets.UTF_8).lines().count());
+    }
+
+    private static Result<Unit> changed(long paths) {
+        return paths == 0
+               ? Result.success(Unit.unit())
+               : Refusal.usage(paths + (paths == 1
+                                        ? " changed path"
+                                        : " changed paths")
+                              + " in the working tree: commit or stash them, a bundle holds HEAD only").<Unit> result();
     }
 
     private static Result<String> head(String directory) {
