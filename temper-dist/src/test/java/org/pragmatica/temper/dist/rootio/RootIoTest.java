@@ -817,7 +817,10 @@ class RootIoTest {
         git("commit", "-q", "-m", "c2");
         commit = git("rev-parse", "HEAD");
 
-        assertThat(install().rc()).isEqualTo(REFUSE);
+        var out = install();
+
+        assertThat(out.rc()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("a submodule has its own refusal").contains("submodule");
         assertThat(fx.root.resolve("opt/ops")).doesNotExist();
     }
 
@@ -851,7 +854,10 @@ class RootIoTest {
         opt();
         commit = "0".repeat(40);
 
-        assertThat(install().rc()).isEqualTo(REFUSE);
+        var out = install();
+
+        assertThat(out.rc()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("a missing object says so").contains("is not in the source");
     }
 
     @ParameterizedTest
@@ -1353,6 +1359,7 @@ class RootIoTest {
         var out = install("--subdir", subdir);
 
         assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("a file or a missing name is no subdirectory").contains("no files under");
         assertThat(fx.root.resolve("opt/ops")).doesNotExist();
     }
 
@@ -1363,7 +1370,7 @@ class RootIoTest {
         var record = fx.base.resolve("git-record");
 
         useGit(fx.tool("recording-git", "for a in \"$@\"; do case \"$a\" in --git-dir=*) D=${a#--git-dir=};; esac; done\n"
-                                         + "{ echo \"DIR=$D\"; echo \"CWD=$(pwd)\"; echo \"LS=$(ls -A \"$D\" | tr '\\n' ' ')\"; env | grep '^GIT_' | sort; } >> " + record
+                                         + "{ echo \"DIR=$D\"; echo \"CWD=$(pwd)\"; echo \"LS=$(ls -A \"$D\" | tr '\\n' ' ')\"; echo \"PATH=$PATH\"; env | grep '^GIT_' | sort; } >> " + record
                                          + "\nexec /usr/bin/git \"$@\""));
         var out = install();
         var lines = Files.readAllLines(record);
@@ -1374,6 +1381,10 @@ class RootIoTest {
         assertThat(lines).as("no config in it (only HEAD, objects, refs), cwd is it").contains("LS=HEAD objects refs ", "CWD=" + dir);
         assertThat(lines).contains("GIT_NO_LAZY_FETCH=1", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null",
                                   "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + repo.resolve(".git/objects"));
+        assertThat(lines).as("replace refs, prompts and optional locks are off; PATH is the fixed two directories").contains("GIT_NO_REPLACE_OBJECTS=1",
+                                                                                                                                "GIT_TERMINAL_PROMPT=0",
+                                                                                                                                "GIT_OPTIONAL_LOCKS=0",
+                                                                                                                                "PATH=/usr/bin:/bin");
         assertThat(Path.of(dir)).as("the scratch git-dir is removed afterwards").doesNotExist();
     }
 
@@ -1537,5 +1548,270 @@ class RootIoTest {
 
         assertThat(fx.call().run("host-read", "--", systemctl.toString(), "is-active", "u").rc()).as("is-active: 3 is its documented not-active answer").isEqualTo(ABSENT);
         assertThat(fx.call().run("host-read", "--", systemctl.toString(), "show", "u").rc()).as("show has no absent code").isEqualTo(UNREADABLE);
+    }
+
+    // ---- fix round 1, item 7: tests for the mutant survivors (each names the line it pins) ----------------------------------------------------
+
+    private static String perms(Path path) throws IOException {
+        return PosixFilePermissions.toString(Files.getPosixFilePermissions(path));
+    }
+
+    private Path scriptInCutover(String name, String body) throws IOException {
+        var script = fx.caller.getParent().resolve(name);
+
+        Files.writeString(script, body);
+        RootIoFixture.mode(script, "rwxr-xr-x");
+        return script;
+    }
+
+    @Test
+    void seam_aUidThatIsNoInteger_isAUsageError() throws Exception {
+        var out = fx.call().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", "root", "canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(USAGE);
+    }
+
+    @Test
+    void seam_aSwapWithoutTheSeam_isAUsageError() throws Exception {
+        var out = fx.call().noSeam().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-swap", "etc=" + fx.decoy, "canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(USAGE);
+    }
+
+    @Test
+    void seam_aSwapWithoutAnEqualsSign_isAUsageError() throws Exception {
+        var out = fx.call().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid),
+                                "--seam-swap", "etc", "canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(USAGE);
+    }
+
+    @Test
+    void seam_aRootOutsideTheAnchor_isRefused() throws Exception {
+        var out = fx.call().raw(fx.caller.toString(), fx.rootIo.toString(), "--root", fx.decoy.toString(), "--seam-anchor", fx.root.toString(), "--seam-uid",
+                                Integer.toString(fx.uid), "canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("not under the seam anchor");
+    }
+
+    @Test
+    void write_appendCreatingAFile_withoutAMode_leavesItOwnerOnly_theUmaskIsRootIosOwnWhateverTheCallerHas() throws Exception {
+        var umask0 = scriptInCutover("umask0", "#!/bin/sh\numask 0\n\"$@\"\nexit $?\n");
+
+        var out = fx.call().caller(umask0).stdin("x").run("write", "--append", "/etc/fresh");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(perms(fx.root.resolve("etc/fresh"))).isEqualTo("rw-------");
+    }
+
+    @Test
+    void caller_aScriptNamedLikeAnOptionAfterTheDoubleDash_isNotSkipped_theCallerIsRefused() throws Exception {
+        var dir = fx.caller.getParent();
+
+        scriptInCutover("-x", "#!/bin/sh\nshift\n\"$@\"\nexit $?\n");
+        var out = fx.call().directory(dir).raw("/bin/sh", "--", "-x", fx.caller.toString(), fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-anchor",
+                                               fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("absolute path");
+    }
+
+    @Test
+    void caller_aLoneDash_isNotAnOption_theCallerIsRefused() throws Exception {
+        var out = viaInterpreter(List.of("/bin/sh", "-", fx.caller.toString()), "canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("absolute path");
+    }
+
+    @Test
+    void write_appendWithAMode_setsThatModeOnAnExistingFile() throws Exception {
+        var ledger = fx.file("/etc/ledger", "a\n");
+
+        var out = fx.call().stdin("b\n").run("write", "--append", "--mode", "600", "/etc/ledger");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(perms(ledger)).isEqualTo("rw-------");
+        assertThat(fx.text(ledger)).isEqualTo("a\nb\n");
+    }
+
+    @Test
+    void mkdir_ofAnExistingDirectory_setsTheRequestedMode() throws Exception {
+        var existing = RootIoFixture.dir(fx.root.resolve("etc/d"), "rwxr-xr-x");
+
+        var out = fx.call().run("mkdir", "--mode", "700", "/etc/d");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(perms(existing)).isEqualTo("rwx------");
+    }
+
+    private Path fifo(String name) throws Exception {
+        var path = fx.root.resolve("etc").resolve(name);
+        var process = new ProcessBuilder("/usr/bin/mkfifo", path.toString()).start();
+
+        assertThat(process.waitFor(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(process.exitValue()).isZero();
+        RootIoFixture.mode(path, "rw-r--r--");
+        return path;
+    }
+
+    @Test
+    void read_aFifoAtTheLeaf_isUnreadable_andNeverBlocks() throws Exception {
+        fifo("pipe");
+
+        var out = fx.call().softLimit(10).run("read", "/etc/pipe");
+
+        assertThat(out.rc()).as("a blocking open waits for a writer for ever: " + out.err()).isEqualTo(UNREADABLE);
+        assertThat(out.err()).contains("not a regular file");
+    }
+
+    @Test
+    void write_appendToAFifo_isFail_nothingIsWritten() throws Exception {
+        var fifo = fifo("pipe");
+        var holder = new ProcessBuilder("/bin/sh", "-c", "exec 3<>\"$0\"; echo ready; exec sleep 60", fifo.toString()).start();
+
+        try {
+            assertThat(holder.inputReader().readLine()).as("a reader holds the fifo open").isEqualTo("ready");
+            var out = fx.call().softLimit(10).stdin("x").run("write", "--append", "/etc/pipe");
+
+            assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
+            assertThat(out.err()).contains("not a regular file");
+        } finally {
+            holder.destroyForcibly();
+        }
+    }
+
+    @Test
+    void install_aGitThatFailsWithAMessage_isRefusedWithThatMessage_nothingIsInstalled() throws Exception {
+        repoWithTree();
+        opt();
+        useGit(fx.tool("failing-git", "echo 'fatal: boom' >&2\nexit 3"));
+
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("cannot read the objects").contains("fatal: boom");
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(delimiter = '|', value = {"theIdIsNotTheAskedOne|s/^[0-9a-f]\\{40\\} /0000000000000000000000000000000000000000 /",
+                                         "theSizeIsNoNumber|s/^\\([0-9a-f]\\{40\\} [a-z]* \\)\\([0-9]*\\)$/\\1x\\2/",
+                                         "aFourthField|s/^\\([0-9a-f]\\{40\\} [a-z]* [0-9]*\\)$/\\1 extra/"})
+    void install_aGitHeaderThatIsNotExactlyIdTypeSize_isRefused_nothingIsInstalled(String row, String sed) throws Exception {
+        repoWithTree();
+        opt();
+        useGit(fx.tool("lying-header-git", "/usr/bin/git \"$@\" | /usr/bin/sed -e '" + sed + "'"));
+
+        var out = install();
+
+        assertThat(out.rc()).as(row + ": " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("git answered");
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void install_aSourcePathWithAColon_isRefused_itWouldSplitTheAlternatesList() throws Exception {
+        repoWithTree();
+        opt();
+        var src = tmp.resolve("decoy-dir") + ":" + repo.resolve(".git");
+
+        var out = fx.call().run("install-from-commit", "--src", src, "--commit", commit, "--dest", "/opt/ops");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("cannot be handed to git");
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void install_fromABareSource_installsTheCommit() throws Exception {
+        repoWithTree();
+        opt();
+        var bare = tmp.resolve("bare.git");
+
+        git("clone", "-q", "--bare", repo.toString(), bare.toString());
+        var out = fx.call().run("install-from-commit", "--src", bare.toString(), "--commit", commit, "--dest", "/opt/ops");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.text(fx.root.resolve("opt/ops/a.txt"))).isEqualTo("one\n");
+    }
+
+    @Test
+    void install_aTreeWhoseLastEntryIsCutShort_isRefusedAsMalformed_nothingIsInstalled() throws Exception {
+        repoWithTree();
+        opt();
+        var whole = treeBody("100644", "a.txt", git("rev-parse", commit + ":a.txt"));
+
+        commitOverRawTree(java.util.Arrays.copyOf(whole, whole.length - 5));
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("malformed");
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    private void rawCommit(String body) throws Exception {
+        commit = gitWithInput(body.getBytes(java.nio.charset.StandardCharsets.UTF_8), "hash-object", "-w", "-t", "commit", "--literally", "--stdin");
+    }
+
+    @Test
+    void install_aCommitWithoutATreeLine_isRefusedAsNoCommit_notACrash() throws Exception {
+        repoWithTree();
+        opt();
+
+        rawCommit("author t <t@t> 1 +0000\ncommitter t <t@t> 1 +0000\n\nno tree line\n");
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("is not a commit");
+    }
+
+    @Test
+    void install_aTreeLineThatIsNotTheFirstLineOfTheCommit_isNotTheCommitsTree() throws Exception {
+        repoWithTree();
+        opt();
+        var tree = git("rev-parse", commit + "^{tree}");
+
+        rawCommit("author t <t@t> 1 +0000\ntree " + tree + "\n\nthe tree line is not first\n");
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("is not a commit");
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void install_aBlobWhoseBytesReadAsATree_isNotWalkedAsOne_neitherAsTheRootNorForASubdir() throws Exception {
+        repoWithTree();
+        opt();
+        var asRoot = gitWithInput(treeBody("100644", "a.txt", git("rev-parse", commit + ":a.txt")), "hash-object", "-w", "--stdin");
+        var asSubdirParent = gitWithInput(treeBody("40000", "sub", git("rev-parse", commit + ":bin")), "hash-object", "-w", "--stdin");
+
+        rawCommit("tree " + asRoot + "\nauthor t <t@t> 1 +0000\ncommitter t <t@t> 1 +0000\n\nraw\n");
+        var plain = install();
+
+        assertThat(plain.rc()).as(plain.err()).isEqualTo(REFUSE);
+        assertThat(plain.err()).contains("is not a tree");
+        rawCommit("tree " + asSubdirParent + "\nauthor t <t@t> 1 +0000\ncommitter t <t@t> 1 +0000\n\nraw\n");
+        var sub = install("--subdir", "sub");
+
+        assertThat(sub.rc()).as(sub.err()).isEqualTo(REFUSE);
+        assertThat(sub.err()).contains("no files under");
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void install_anEmptySubdir_isRefused_nothingIsInstalled() throws Exception {
+        repoWithTree();
+        opt();
+        var empty = gitWithInput(new byte[0], "hash-object", "-w", "-t", "tree", "--stdin");
+
+        commitOverRawTree(treeBody("40000", "sub", empty));
+        var out = install("--subdir", "sub");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("no files under");
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
     }
 }
