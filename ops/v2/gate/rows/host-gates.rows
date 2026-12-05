@@ -1,0 +1,410 @@
+# host-gates.rows: the ONE source of kill-capable host actions AND of the privilege each needs (design-v2-r13 §13.4; C-T1, C-T2).
+# One block per row; blank line between blocks. Keys: id, action, hosts, reach, own, kind, pre, privilege, act (one or more),
+# bound (required when a template holds {bytes}), other (optional), enforcer, breaks, sys, red.
+# A row's stages, its uses (the tests and scripts naming it) and its (stage, host) pairs are NOT keys here (C-S1): they are
+#   derived from rows/host-steps.rows, the typed step table, and gen-views.py refuses a rows file that carries them.
+#   `hosts:` is typed: a comma list of host names, the set the row may run on (R12-4). gen-views.py refuses a step whose host
+#   is outside it; every host column of a view is derived from the steps, never printed from `hosts:`. A `# where:` line
+#   above it is a note for the reader, read by nothing.
+# kind: confined | capped | reaching | read (read rows end nothing; they exist so that L-sys is generated from this file alone).
+# act: "gate <template> | target: <predicate>"  -- the act needs a privilege only temper-gate holds; uid temper runs it ONLY as
+#        `sudo temper-gate <id> -- <argv>`, and the gate execs the template's tokens with the validated holes (design §13.4.4).
+#      "confined <what> | boundary: <boundary>" -- the act is inside v2's own confinement; no gate; the boundary refuses the rest.
+#   A template's first token is a literal absolute path or a gate builtin (@signal). A hole is {cid} {pid} {start} {ts} {bytes}
+#   {sha256} or {unit:<name>|<name>...}; it fills exactly one token and never matches a leading '-'. <T> and <A> are uid temper's
+#   and uid aether's numeric uids and <D> the pinned fixture image digest. EVERY install act substitutes them (C-G2): the
+#   host's first act, `seed-host` and a Standing-rewriting row write the substituted bytes to /etc/temper/ (root:root 0644)
+#   and append their md5 and the source revision (the md5 of the unsubstituted rows at the temper sha, and the sha; R12-2) to
+#   the root-owned ledger /etc/temper/ledger in the same act; the gate reads only installed bytes and claims only "installed =
+#   the last install act's"; D9 and the Mac driver compare the revision with the stage's pin (C-G3).
+# other: a window in which another party (O) acts with its own privilege (RP-2, RP-3); never uid temper.
+# Holder (generated): G if any act is gate, C if any act is confined, O if `other` is set.
+# sys: act (the row can end or restart something on the SYSTEM docker daemon) | read (it reads the system daemon) | - (neither).
+# In the product this file is temper's ops/host-gates/host-gates.rows; gen-views.py is ops/host-gates/views.
+
+id: C1
+action: S0 C1: own test unit's `MemoryMax` OOM and its `RuntimeMaxSec` end
+hosts: cloudbb-10
+reach: the test unit
+own: own: the unit
+kind: confined
+pre: headroom
+privilege: uid `temper`'s own user manager (its private bus); the cap lands in its own cgroup
+act: confined `systemd-run --user -p MemoryMax=256M …` and its OOM / `RuntimeMaxSec` end | boundary: own user manager; a memcg OOM stays in its cgroup (K70:1464-1466); `Q` bounds the sum
+enforcer: the kernel's cap scope; `Q` (landed by `seed-host` before any check, RP-8)
+breaks: `temper.slice` with no `MemoryMax` (before `Q` lands): a global OOM is reachable with no privilege (RP-8; closed by S0's first root step)
+sys: -
+red: TemperGateTest condition arm: `temper-gate --check C1` over a fixture `memory.stat` whose pinned(root) leaves less than the cap exits 0: red
+
+id: C8
+action: S0 C8: the test unit's `RuntimeMaxSec` end
+hosts: cloudbb-10
+reach: the test unit
+own: own: the unit
+kind: confined
+pre: headroom
+privilege: own user manager; kill(2) on own pids
+act: confined the unit's `RuntimeMaxSec` end; the stand-in loop ended by handle | boundary: own user manager; kill(2) uid match
+enforcer: kill(2) uid match; the user manager's ownership
+breaks: none in reach beyond own units
+sys: -
+red: TemperGateTest condition arm with `--check C8`
+
+id: C10
+action: S0 C10: `m-1/memory.max` and `cgroup.kill` of `m-1/`
+hosts: cloudbb-10
+reach: the unit's subtree
+own: own: the unit
+kind: confined
+pre: headroom
+privilege: write access to files inside the delegated subtree (`Delegate=yes`, HF-12)
+act: confined write `m-1/memory.max`, `m-1/cgroup.kill` | boundary: cgroupfs DAC: outside the delegated subtree every file is `root:root` 0644 or 0200 (HF-7); `cgroup.kill` ends the cgroup and its descendants only (K70:1051-1059)
+enforcer: cgroupfs DAC (HF-7)
+breaks: a delegated subtree not under `temper.slice` (the drop-in missing): the drift read's D4 and AD0's cgroup-path read
+sys: -
+red: TemperGateTest condition arm with `--check C10`
+
+id: C15
+action: S0 C15: OOM of a test slice at `MemoryMax=2G`, one process at adj −800
+hosts: cloudbb-10
+reach: the test slice
+own: own: the slice
+kind: confined
+pre: headroom
+privilege: own user manager: the slice is `temper-c15.slice` under `user@<T>.service` (pinned in r10); adj −800 is a raise from the manager's floor
+act: confined a transient slice of uid `temper`'s manager at `MemoryMax=2G` and its OOM | boundary: own user manager; a memcg OOM never leaves its cgroup (K70:1464-1466)
+enforcer: the kernel cap; `Q`
+breaks: the slice placed in `system.slice` by a root step: no row's act holds such a step (a gate call for it exits 81)
+sys: -
+red: TemperGateTest condition arm with `--check C15`
+
+id: C16
+action: S0 C16: fills and allocations at a 4G test unit's cap
+hosts: cloudbb-10
+reach: each test unit
+own: own: the units
+kind: confined
+pre: headroom
+privilege: own user manager
+act: confined four fills in transient units under `temper.slice`, `MemoryMax=4G` each | boundary: own user manager; the kernel cap; `Q`
+enforcer: the kernel cap; `Q`
+breaks: as `C1` (RP-8)
+sys: -
+red: TemperGateTest condition arm with `--check C16`
+
+id: C6
+action: S0 C6: rootless `temper-docker` start, restart, stop (a user unit of `user@<T>.service`); arms (a), (c), (e), (f), (d)'s `temper-docker` arms, the rootless proofs (r1)-(r3) and the reach arms (h1)-(h3)
+hosts: cloudbb-10
+reach: `temper-docker`'s store; `user@<T>.service`'s subtree
+own: own: the v2 party (no job exists yet)
+kind: confined
+pre: v2-party other-work = 0
+privilege: own user manager (the daemon is a user unit); the daemon's socket `$XDG_RUNTIME_DIR/docker.sock` is uid `temper`'s own (0600 in a 0700 directory)
+act: confined `systemctl --user start|restart|stop temper-docker.service` | boundary: own user manager
+act: confined containers of `temper-docker` | boundary: the kernel's uid mapping: a container's root is a subordinate uid of `temper` (`/etc/subuid`), so it holds no privilege uid `temper` lacks
+enforcer: the user-manager uid boundary; the kernel's user namespace (QP-2)
+breaks: a kernel user-namespace defect (RP-12)
+sys: -
+red: TemperGateTest confined arm: `sudo temper-gate C6 -- /usr/bin/systemctl --user restart temper-docker.service` exits 87 (the gate lends no root to a confined act); mutation: the gate execs it: red
+
+id: reboot
+action: a reboot: S0 C2 (a); S2 `UnitVanishedSealsLostTest`'s reboot arm; S8 M3 step 1's reboot case
+hosts: cloudbb-10
+reach: the host (every process, every container of both daemons)
+own: own: the test's units
+kind: reaching
+pre: N(a) = every process of a login uid (uid >= UID_MIN, or owning a `user-<uid>.slice`) outside the gate's own process tree (the pidfd ancestry from the gate's pid; R10-13: the caller's scope is in N(a)) and outside Standing(h); every running system-daemon container not in Standing(h); every v2 cgroup that is not the test's own (QH-4: no age, no session-structure exclusion)
+privilege: login1 `reboot` (`allow_any`=`auth_admin_keep`; `allow_active`=`yes`, HF-5); `/proc/sysrq-trigger` 0200 root (HF-7); `systemctl reboot` -> manage-units
+act: gate /usr/bin/systemctl reboot | target: the host
+enforcer: polkit (uid `temper` has no active seat session); DAC on sysrq; sudoers allows only the gate
+breaks: an active seat session as uid `temper` (`allow_active=yes`; bigboy has a seat): closed by a locked password and no seat login, read by the drift read's D7 (RP-10)
+sys: act
+red: TemperGateTest N(a) arms (`setsid -f sleep 600` as the fixture uid `tfixture` in another (r13g: no uid-`aether` process runs on a closed host) session; and `setsid -f sleep 600` in the CALLER's own scope, R10-13): `sudo temper-gate reboot -- /usr/bin/systemctl reboot` must exit 82; mutation: a condition that returns true: the reboot arm execs: red
+
+id: login-cap-oom
+action: a `user.slice` cap OOM: S0 C2 (b); S2 `LoginOverrunNeverKillsJobTest`
+hosts: cloudbb-10
+reach: `user.slice`, every uid
+own: own: the test's allocators
+kind: reaching
+pre: N(a) = every process in `user.slice`, of any uid, outside the gate's own process tree (the pidfd ancestry from the gate's pid; R10-13: the caller's scope is in N(a)) and outside Standing(h); plus C2's victim-pid check after the kill
+privilege: a transient unit in `user.slice` -> manage-units (HF-5); a login session of any uid places memory there with no privilege
+act: gate /usr/bin/systemd-run --wait --collect --uid=temper --slice=user.slice /usr/local/lib/temper-gate/alloc {bytes} | target: the driver unit
+bound: bytes <= memory.max(user.slice) + 1073741824, read at the call; an uncapped slice (`max`) refuses 82 (R10-10)
+enforcer: polkit for the driver unit; uid `temper`'s own sessions: the cap `user-<T>.slice` `MemoryMax=t_L` (seed-host)
+breaks: uid `temper`'s own ssh session allocating up to `t_L` (RP-7: bounded by the per-uid cap, not refused)
+sys: -
+red: TemperGateTest N(a) arm with a fixture `sleep 600` in another session: the call exits 82; mutation: the condition reads only uid `aether`: red
+
+id: C7
+action: S0 C7: oomd installed with `kill` on every user manager; its removal stops the `systemd-oomd` it installed
+hosts: cloudbb-10
+reach: every `user@<uid>.service`
+own: own: the test's units; named: the installed `systemd-oomd`
+kind: reaching
+pre: N(a) = every process in any `user@<uid>.service` outside its `init.scope` and outside the persistent units recorded `keep-killable`
+privilege: root writes to `/etc/systemd/…` (DAC); `systemctl` -> manage-units; the package install is the owner's
+act: gate /usr/local/sbin/seed-host c7-on | target: the drop-ins and `systemd-oomd` (fixed by `seed-host`)
+act: gate /usr/local/sbin/seed-host c7-off | target: the same
+other: the owner installs the `systemd-oomd` package (root, the owner's sudo)
+enforcer: DAC on the unit directories; polkit
+breaks: the world-writable ManagedOOM varlink socket (HF-11): whether oomd refuses a cgroup outside the reporting uid's subtree is RP-9 [unverified], read at C7
+sys: -
+red: TemperGateTest N(a) arm with a persistent fixture user unit lacking `keep-killable`: exits 82; mutation: drop the arm: red
+
+id: system-cap-oom
+action: S2 `StandingCappedTest`: a test unit allocates `S + 1 GiB` in `system.slice`
+hosts: cloudbb-10
+reach: `system.slice` (the system dockerd, containerd, its containers, every system unit)
+own: own: the test's units
+kind: reaching
+pre: N(a) = every login-uid process in a system unit; every running system-daemon container not in Standing(h)
+privilege: a unit in `system.slice` -> manage-units or root (HF-5)
+act: gate /usr/bin/systemd-run --wait --collect --uid=temper --slice=system.slice /usr/local/lib/temper-gate/alloc {bytes} | target: the driver unit
+bound: bytes <= memory.max(system.slice) + 1073741824, read at the call; an uncapped slice (`max`) refuses 82 (R10-10)
+enforcer: polkit
+breaks: group `docker` in uid `temper`'s credentials (a container in `system.slice` with no `--memory`): the drift read's D1
+sys: act
+red: TemperGateTest N(a) arm with a fixture system-daemon container: exits 82
+
+id: sys-own
+action: a test or check ends a SYSTEM-daemon container it created itself, by the id recorded at its create: S0 C6 (b)'s container and (d)'s bridged pair; S2 `ForeignInQueueTest`'s fixture; S8 `CutoverRefusesWithV1WorkTest`'s, `CutoverCensusTest`'s and `TemperPgGateTest`'s labelled containers (S0A's `V1ClosedCheck` census containers are v1-era acts of `aether`, design §13 M1 Table V)
+# where: S8's tests run there: stages/S8.md acceptance proof, "On cloudbb-10, before the clock"
+hosts: cloudbb-10
+reach: each container, by id
+own: named: the ids recorded at create
+kind: confined
+pre: identity (the id carries the label `temper.gate-fixture=1` and is not in Standing(h); the name alone never)
+privilege: `/run/docker.sock` `root:docker 660` (HF-1)
+act: gate /usr/bin/docker -H unix:///var/run/docker.sock run -d --label temper.gate-fixture=1 --cgroup-parent=system.slice --memory=64m --memory-swap=64m busybox@sha256:<D> sleep 600 | target: a new container (the create half, P-10)
+act: gate /usr/bin/docker -H unix:///var/run/docker.sock run -d --label temper.gate-fixture=1 --label temper.job=0 --label temper.instance=temper --cgroup-parent=system.slice --memory=64m --memory-swap=64m busybox@sha256:<D> sleep 600 | target: a new container (a labelled census entry, design §13.2.3)
+act: gate /usr/bin/docker -H unix:///var/run/docker.sock rm -f {cid} | target: label `temper.gate-fixture=1` and the id not in Standing(h), read by `docker inspect` of the hole
+enforcer: socket DAC: uid `temper` is not in `docker` (D1)
+breaks: group `docker` re-added (D1); a label forged by a `docker` member (`aether`, `siy`: RP-14)
+sys: act
+red: TemperGateTest identity arm: `rm -f` of a fixture container without the label exits 85; mutation: skip the label read: red. TemperGateTest daemon arm: `/usr/bin/docker rm -f <cid>` (no `-H`) exits 81
+
+id: own-fixtures
+action: a test or check ends a process, a user unit or a `temper-docker` container it started itself, by its handle (pid and start time, unit name and `InvocationID`, or container id recorded at start): every `sleep 600` / `setsid -f` fixture, C5's sampler on cloudbb-10, C8's stand-in agent loop, C9 (a)'s listener
+# where: C5's sampler there runs as uid `temper`; on bigboy and cloudbb-9 it is a v1-era act, Table V
+hosts: cloudbb-10
+reach: the object behind the handle
+own: named: the handle
+kind: confined
+pre: identity (by handle; never a name or pattern)
+privilege: kill(2) uid match; own user manager; own `temper-docker`
+act: confined end by handle (`ProcessHandle` pid + `startInstant`; `InvocationID`; container id) | boundary: kill(2): uid `temper` cannot signal another uid (`CAP_KILL` absent, D8); the user manager stops only its own units; `temper-docker` serves only its own store
+enforcer: kill(2) uid match; the user-manager boundary
+breaks: a fixture of another v2 job (one party, RP-6)
+sys: -
+red: OwnFixturesByHandleTest: end by `pkill -f <argv>` instead of the handle; a decoy with the same argv in another v2 session dies: red
+
+id: test-own-units
+action: a host test ends its own job units: S2 `UnitOomTest`, `IsolatedOomIsOwnTest`, `ReleasedNeighbourOomTest`, `IsolatedCancelStopsContainerTest`, `UnitVanishedSealsLostTest`'s `systemctl --user stop` arm, `ResidueIgnoresPageCacheTest`; S6 `MutantOomRowTest`, `MutateUnitKilledIncompleteTest`
+hosts: cloudbb-10
+reach: the job units
+own: own: the test's units
+kind: confined
+pre: headroom
+privilege: own user manager
+act: confined `systemctl --user stop` of the test's units; their OOM at `b` | boundary: own user manager; kill(2)
+enforcer: the user-manager boundary; kill(2)
+breaks: a test that ends another v2 job's unit (one party, RP-6)
+sys: -
+red: TemperGateTest condition arm with `--check test-own-units`
+
+id: v2-party-restart
+action: restart or end a v2-party component while the test owns the party: S0 C2 (a)'s `user@<T>.service` restart; S2 `DockerRestartIsLostTest` (`systemctl --user restart temper-docker`), `PartyDaemonTest`'s and `LiveGroupsDriftTest`'s restarts of `user@<T>.service`, `AgentKilledMidRunSealsTest`'s agent restart; S6 `MutateSurvivesAgentRestartTest`; S8's acceptance restarts
+hosts: cloudbb-10
+reach: the v2 party (`temper.slice` and `temper-docker`'s store)
+own: own: the test's units
+kind: confined
+pre: v2-party other-work = 0, read by the gate at the call (each restart is its own gate call, so no window remains)
+privilege: (1) `user@<T>.service` is a system unit: manage-units or root; (2) `temper-docker` and (4) the agent are user units: own manager
+act: gate /usr/bin/systemctl restart {unit:user@<T>.service} | target: the unit's `FragmentPath` is the distribution's `user@.service`
+act: confined `systemctl --user restart temper-docker.service` | boundary: own user manager
+act: confined `systemctl --user restart temper-agent.service` | boundary: own user manager
+enforcer: polkit for (1); the user-manager boundary for the rest
+breaks: (4) with another v2 job running (RP-6)
+sys: -
+red: TemperGateTest v2-party arm (a fixture non-empty cgroup under `temper.slice` that is not the test's own): the (1) call exits 82; mutation: drop the read: red
+
+id: dep-cap
+action: S2 `StandingDepKillIsLostTest`: a temporary `memory.max` on `temper-docker`'s containerd cgroup
+hosts: cloudbb-10
+reach: `temper-docker.service` (a user unit)
+own: own: the test's units
+kind: confined
+pre: v2-party other-work = 0; headroom
+privilege: write to a file inside `user@<T>.service`'s delegated subtree (rootless: the daemon's cgroup is uid `temper`'s)
+act: confined write `memory.max` of `temper-docker.service`'s containerd cgroup | boundary: cgroupfs DAC: the subtree is delegated to uid `temper` (HF-12)
+enforcer: cgroupfs DAC
+breaks: none for uid `temper` outside its subtree
+sys: -
+red: TemperGateTest v2-party arm with `--check dep-cap`
+
+id: queue-oom
+action: fill `temper.slice` to `Q`: S2 `QueueOomIsLostTest`; S8 `ControllerSurvivesQueueOomCheck`
+# where: cloudbb-10 at S2; bigboy at S8
+hosts: cloudbb-10, bigboy
+reach: `temper.slice`
+own: own: the test's units
+kind: confined
+pre: v2-party other-work = 0; `foreign-in-queue` empty; headroom
+privilege: own units under `temper.slice`
+act: confined fill own units to `Q` | boundary: the kernel cap `Q` (set by `seed-host`, G)
+other: break-glass work (`sudo systemd-run --uid=temper --slice=temper-bg.slice`) is the owner's root act, counted by `foreign-in-queue`
+enforcer: the kernel cap `Q`
+breaks: break-glass work in the slice: counted, never ended
+sys: -
+red: TemperGateTest foreign arm (a non-v2 child of `temper.slice`): `--check queue-oom` exits 82
+
+id: seed-host
+action: `seed-host apply` lands `Q`, `S`, `L`, `t_L`, the drop-ins, rootless `temper-docker`'s prerequisites (`/etc/subuid`/`subgid`, the rootlesskit AppArmor profile) and the rows file, `<T>`, `<A>` and `<D>` substituted, appending the md5 of each gate input it writes and the source revision to the root-owned ledger `/etc/temper/ledger` in the same act (C-G2, R12-2; M2 step 3; S2). It installs no package (R10-8): `uidmap`, `slirp4netns` and `passt` are the owner's first-act root step on every host; `seed-host` reads them with `dpkg-query` and exits 83 if one is absent. It writes no cron or at file: those are the first act's (C-E1). On cloudbb-10 at S0 the first act (S0-B) lands a provisional `temper.slice` `MemoryMax=Q0` before any check (RP-8); `seed-host` takes it over at S2
+hosts: cloudbb-10, bigboy, cloudbb-9
+reach: `temper.slice`, `system.slice`, `user.slice`
+own: -
+kind: capped
+pre: pinned(X)*(1+m) < cap at the write, for each X (IA″'s formula); `dpkg-query -W uidmap slirp4netns passt` reads each installed (else 83, R10-8)
+privilege: root (DAC on `/etc`, cgroupfs)
+act: gate /usr/local/sbin/seed-host apply | target: the root-owned terms file `/etc/temper/terms` (no argument)
+enforcer: DAC; sudoers allows only the gate
+breaks: a terms file uid `temper` can write: the drift read's D9
+sys: -
+red: SeedGateNumericTest: `user.slice` pinned above L/(1+m); the call exits 82; mutation: drop the condition: `seed-host` writes `L`: red
+
+id: rootless-recheck
+action: S8, after step 3 on each moved host: the move script runs C6 (r1) and (h1) on `temper-docker` (`docker run --rm`), records the `dockerd`/`rootlesskit` version pair, and reads `docker info .Driver` != `vfs`, stopping the move on red (C-P1's per-host re-check, restated for rootless; R10-12)
+# where: each moved host
+hosts: cloudbb-10, bigboy, cloudbb-9
+reach: `temper-docker`'s store
+own: own: its two `--rm` containers
+kind: confined
+pre: v2-party other-work = 0 (the agent is not started before step 4)
+privilege: own `temper-docker`
+act: confined two `docker run --rm` on `temper-docker` | boundary: the kernel's uid mapping; own daemon
+enforcer: the move script's exit status; red stops the move before step 4
+breaks: a host whose `temper-docker` runs rootful (a hand install): (r1) reads `rootless` absent
+sys: -
+red: MoveRecheckRootlessTest: a fixture host whose `temper-docker` reports no `rootless` security option, and one whose `.Driver` reads `vfs`; without the step the move reaches step 4: red
+
+id: tunnel-stop
+action: stop or break a tunnel `temper-tunnel@<h>` (S3A C9 (a), (b); S8's host-silent window; S8 cloudbb-9's rollback `disable --now`)
+hosts: bigboy
+reach: the tunnel unit and its ssh
+own: named: the unit (name, `FragmentPath`)
+kind: confined
+pre: identity
+privilege: manage-units or root (a system unit)
+act: gate /usr/bin/systemctl stop {unit:temper-tunnel@cloudbb-9.service|temper-tunnel@cloudbb-10.service} | target: `FragmentPath` = the recorded `temper-tunnel@.service`
+act: gate /usr/bin/systemctl disable --now {unit:temper-tunnel@cloudbb-9.service|temper-tunnel@cloudbb-10.service} | target: the same
+enforcer: polkit
+breaks: uid `temper` ending its own tunnel ssh client by pid: confined to that process (kill(2))
+sys: -
+red: TemperGateTest identity arm with a fixture `temper-tunnel@x` of another `FragmentPath`: exits 85 (and `x` is no listed unit: 81)
+
+id: kill-matrix
+action: S3A's kill matrix: kill the agent on cloudbb-10 at each IB1 step; kill and restart `temperd` on bigboy
+hosts: cloudbb-10, bigboy
+reach: the agent unit; `temperd.service`
+own: named: the two units; own: the matrix's tickets
+kind: confined
+pre: identity; v2-party other-work = 0 on cloudbb-10
+privilege: own manager for the agent; kill(2) uid match for `temperd`'s processes (they run as uid `temper`); a restart of the system unit needs manage-units
+act: confined `systemctl --user kill --signal=SIGKILL temper-agent.service` | boundary: own user manager
+act: gate /usr/bin/systemctl kill --signal=SIGKILL temperd.service | target: `FragmentPath` = `/etc/systemd/system/temperd.service`
+act: gate /usr/bin/systemctl restart temperd.service | target: the same
+enforcer: polkit for `temperd`; the user-manager boundary for the agent
+breaks: uid `temper` signalling `temperd`'s processes directly: kill(2) allows it; that is v2's own party (RP-6)
+sys: -
+red: TemperGateTest v2-party arm with `--check kill-matrix`
+
+id: controller-deploy
+action: S8 M3: one controller deploy and one rollback by symlink, each restarting `temperd` (R9-7)
+hosts: bigboy
+reach: `temperd.service`
+own: named: the unit; the artifact by sha256
+kind: confined
+pre: identity; the artifact's sha256 is one of `/srv/temper/releases/*`'s recorded sums
+privilege: root (the symlink under `/srv/temper`; manage-units for the restart)
+act: gate /usr/local/lib/temper-gate/controller-deploy {sha256} | target: `/srv/temper/releases/<sha256>` exists, root-owned; the fixed root script flips `/srv/temper/current` and restarts `temperd.service`
+enforcer: DAC on `/srv/temper`; polkit
+breaks: a release directory uid `temper` can write: the drift read's D9
+sys: -
+red: ControllerDeployGateTest: a sha256 with no release directory exits 85; mutation: accept any path: red
+
+# row `aether-groups` (removed: QA-1 rejected)
+
+id: agent-stop
+action: the agent's cancel, deadline and seal-then-release (`systemctl --user stop` of a job unit)
+# where: every moved host; cloudbb-10 from S2
+hosts: cloudbb-10, bigboy, cloudbb-9
+reach: the unit
+own: named: the unit the agent started (name, `FragmentPath`, `InvocationID` recorded at start)
+kind: confined
+pre: identity at the object (the agent, production; C-P2); in a host test, v2-party other-work = 0
+privilege: own user manager
+act: confined `systemctl --user stop temper-job-<id>.service` | boundary: uid `temper`'s user manager stops only its own units; kill(2) uid match
+enforcer: the agent's identity check, on the user-manager boundary
+breaks: a unit of another v2 job (RP-6; the agent's identity check)
+sys: -
+red: AgentStaleUnitRecordTest: drop the `FragmentPath`/`InvocationID` check; the fixture unit of another v2 job is stopped: red
+
+id: agent-mutant-kill
+action: MU1's `cgroup.kill` of `m-<mid>/`
+# where: every moved host; cloudbb-10 from S6
+hosts: cloudbb-10, bigboy, cloudbb-9
+reach: `m-<mid>/` and its descendants
+own: own: the job unit's delegated subtree
+kind: confined
+pre: identity (`m-<mid>/` under the running unit's recorded cgroup)
+privilege: the delegated subtree (HF-12)
+act: confined write `m-<mid>/cgroup.kill` | boundary: `cgroup.kill` ends only the cgroup and its descendants (K70:1051-1059); delegation lets uid `temper` write only inside its subtree (K70:572-590)
+enforcer: the agent's driver, on cgroupfs DAC
+breaks: none outside own subtree
+sys: -
+red: MutantSetsidKilledTest: write `cgroup.kill` at the unit's root; the driver dies before the other mutants finish: red
+
+id: agent-teardown
+action: AD7's teardown (continuous, `docker rm -f` of a leaked `temper-docker` container)
+# where: every moved host; cloudbb-10 from S2
+hosts: cloudbb-10, bigboy, cloudbb-9
+reach: `temper-docker`'s store
+own: own: the v2 party
+kind: confined
+pre: identity: the id is in `temper-docker`'s store; AD7's leak rule selects which ids
+privilege: own `temper-docker` (its socket is uid `temper`'s own)
+act: confined `docker rm -f` on `temper-docker`'s socket | boundary: `temper-docker` serves only its own store; uid `temper` cannot open the system socket
+enforcer: the agent; socket DAC (the system socket refuses uid `temper`)
+breaks: group `docker` in the live credentials (E2-2's pair; the drift read's D1)
+sys: -
+red: ForeignInQueueTest under the PAIR (E2-2): the teardown dials the default socket AND the agent's live groups carry the socket's gid (LiveGroupsDriftTest's fixture); the fixture container is removed: red. Either half alone stays green, by design
+
+id: read-sys-events
+action: the system daemon's `docker events` for creates, around C6 (d)'s `temper-docker` arms, `PartyDaemonTest` and `V1ItsInV2JobTest`
+hosts: cloudbb-10
+reach: -
+own: -
+kind: read
+pre: -
+privilege: `docker` group (reading the socket is root-equivalent, HF-1)
+act: gate /usr/bin/docker -H unix:///var/run/docker.sock events --since {ts} --until {ts} --filter event=create --format json | target: none (a bounded read, P-10)
+enforcer: socket DAC
+breaks: uid `temper` in `docker` (D1)
+sys: read
+red: V1ItsInV2JobTest under the PAIR: unset `DOCKER_HOST` AND add `temper` to `docker` with a manager restart; a create appears on the system daemon: red
+
+id: read-drift
+action: the drift read (design §13.4.6): uid `temper`'s and `aether`'s privileges, enumerated by class over the mount set from `mountinfo` (C-D1), against the per-host baseline; `aether`'s D1 baseline is {`aether`, `docker`} on every host (QA-1 rejected)
+# where: each host from its first act (S-1): cloudbb-10 from S0-B, bigboy from S3A step 1, cloudbb-9 from its move step 2.8
+hosts: cloudbb-10, bigboy, cloudbb-9
+reach: -
+own: -
+kind: read
+pre: -
+privilege: root (it reads `sudo -l -U`, `pkcheck` for another uid, `/etc/sudoers.d`)
+act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)
+enforcer: DAC; sudoers allows only the gate
+breaks: an enumeration whose own baseline was taken another way (P-11): both run the same script, as the scratch uid `tpc`
+sys: -
+red: DriftReadTest: the positive control `usermod -aG docker tpc` reads green on D1's database half: red
