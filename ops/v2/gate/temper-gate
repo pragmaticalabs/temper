@@ -558,7 +558,7 @@ def evaluate(env, row_id, act=None):
         raise Refusal(87, "row %s has no gate act" % row_id)
     if act is not None:
         act.match(env, row_id, row)
-    if act is not None:
+    if True:
         act.identity(env, row_id)
     residue = condition(folded, row["kind"])
     if residue:
