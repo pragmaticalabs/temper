@@ -1399,7 +1399,7 @@ def read_aether(ctx):
     reach_aliases(edges, view)
     steps = [lambda: reach_groups(edges, view, subject, gids, exempt), lambda: reach_sudo(o, edges, view, subject, gids, exempt),
              lambda: reach_polkit(edges, view)]
-    if AETHER not in exempt:
+    if True:
         steps.append(lambda: reach_units(edges, view))
     for step in steps:
         try:
