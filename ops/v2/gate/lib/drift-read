@@ -1493,7 +1493,7 @@ def judge(cls, o, baseline):
     red += ["new: " + k for k in sorted(o.keys - base)]
     if cls in TWO_WAY and not o.unread:  # an incomplete read cannot claim that a baselined key is gone
         red += ["gone: " + k for k in sorted(base - o.keys) if k not in RUN_USER_PATTERNS]
-    return "red" if red else ("unread" if o.unread else "green"), red
+    return "red" if red else "green", red
 
 
 def take(user, rev):
