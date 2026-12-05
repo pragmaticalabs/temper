@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.source.SourceError;
 import org.pragmatica.temper.v2.agent.source.SourceFetch;
@@ -138,6 +139,130 @@ class SourceWorkspaceTest {
 
         assertThat(cause(refused)).isInstanceOf(SourceError.Unverifiable.class);
         assertThat(Files.exists(workspace)).isFalse();
+    }
+
+    @Test
+    void aHeadThatMismatchesAfterTheAdd_isRefused_andLeavesNoWorktreeAndTheSameIdSucceedsOnRetry() throws Exception {
+        var workspace = directory.resolve("ws/t-10");
+        var refused = prepareWith(lying("rev-parse", CommandOutput.commandOutput(0, "f".repeat(40) + "\n")), workspace);
+
+        assertThat(cause(refused)).isInstanceOf(SourceError.WorkspaceWrong.class);
+        assertNothingLeft(workspace);
+        assertRetrySucceeds(workspace);
+    }
+
+    @Test
+    void aDirtyReadBack_isRefused_andLeavesNoWorktreeAndTheSameIdSucceedsOnRetry() throws Exception {
+        var workspace = directory.resolve("ws/t-11");
+        var refused = prepareWith(lying("status", CommandOutput.commandOutput(0, " M a.txt\n")), workspace);
+
+        assertThat(cause(refused)).isInstanceOf(SourceError.WorkspaceWrong.class);
+        assertNothingLeft(workspace);
+        assertRetrySucceeds(workspace);
+    }
+
+    @Test
+    void aReadBackThatCannotRun_isRefused_andLeavesNoWorktreeAndTheSameIdSucceedsOnRetry() throws Exception {
+        var workspace = directory.resolve("ws/t-12");
+        var refused = prepareWith(lying("rev-parse", CommandOutput.commandOutput(1, "fatal: simulated\n")), workspace);
+
+        assertThat(cause(refused)).isInstanceOf(SourceError.WorkspaceWrong.class);
+        assertNothingLeft(workspace);
+        assertRetrySucceeds(workspace);
+    }
+
+    @Test
+    void aFailedAdd_isRefused_andLeavesNoWorktreeAndTheSameIdSucceedsOnRetry() throws Exception {
+        var workspace = directory.resolve("ws/t-13");
+        var refused = prepareWith(lying("add", CommandOutput.commandOutput(128, "fatal: simulated after the add\n")), workspace);
+
+        assertThat(cause(refused)).isInstanceOf(SourceError.NotMade.class);
+        assertNothingLeft(workspace);
+        assertRetrySucceeds(workspace);
+    }
+
+    @Test
+    void aSubmittedShaThatIsNotFortyLowercaseHex_isRefusedBeforeAnyFetchOrGitArgv() {
+        for (var bad : List.of(head.toUpperCase(), head.substring(0, 39), "--upload-pack=touch-x", head + "0", "")) {
+            var refused = prepare(bundle, sha256(bundle), bad, directory.resolve("ws/t-14"));
+
+            assertThat(((SourceError) cause(refused)).reason()).as("sha '" + bad + "'").isEqualTo("head-invalid");
+        }
+        assertThat(gitCalls).as("git never ran").isEmpty();
+        assertThat(fetched).as("nothing was fetched").isEmpty();
+    }
+
+    @Test
+    void everyGitCallRunsUnderThePinnedEnvironmentAndOptions() {
+        var made = prepare(bundle, sha256(bundle), head, directory.resolve("ws/t-15"));
+
+        assertThat(made.isSuccess()).as(describe(made)).isTrue();
+        assertThat(gitCalls).isNotEmpty().allSatisfy(call -> assertThat(call).startsWith("env -i ")
+                                                                           .contains(" GIT_CONFIG_NOSYSTEM=1 ")
+                                                                           .contains(" GIT_CONFIG_GLOBAL=/dev/null ")
+                                                                           .contains(" LC_ALL=C ")
+                                                                           .contains(" -c core.hooksPath=/dev/null ")
+                                                                           .contains(" -c transfer.fsckObjects=true ")
+                                                                           .contains(" -c core.fsmonitor=false "));
+    }
+
+    @Test
+    void aHookOfTheMirror_doesNotRunWhenTheWorktreeIsAdded() throws Exception {
+        var marker = directory.resolve("hook-ran");
+        var hook = mirror.resolve("hooks/post-checkout");
+
+        Files.createDirectories(hook.getParent());
+        Files.writeString(hook, "#!/bin/sh\ntouch '" + marker + "'\n");
+        assertThat(hook.toFile().setExecutable(true)).isTrue();
+
+        var made = prepare(bundle, sha256(bundle), head, directory.resolve("ws/t-16"));
+
+        assertThat(made.isSuccess()).as(describe(made)).isTrue();
+        assertThat(Files.exists(marker)).as("the post-checkout hook of the mirror ran").isFalse();
+    }
+
+    @Test
+    void aHeadListThatIsNotExactlyOneRecord_isUnverifiable_notReadAsAHead() {
+        var workspace = directory.resolve("ws/t-17");
+        var refused = prepareWith(lying("list-heads", CommandOutput.commandOutput(0, head + " HEAD\nextra\n")), workspace);
+
+        assertThat(cause(refused)).isInstanceOf(SourceError.Unverifiable.class);
+        assertThat(Files.exists(workspace)).isFalse();
+    }
+
+    @Test
+    void aVerifyRefusalThatOnlyMentionsAPrerequisite_isUnverifiable_notABaseMissing() {
+        var workspace = directory.resolve("ws/t-18");
+        var refused = prepareWith(lying("verify", CommandOutput.commandOutput(1, "error: the word prerequisite appears in some other refusal\n")),
+                                  workspace);
+
+        assertThat(cause(refused)).isInstanceOf(SourceError.Unverifiable.class);
+    }
+
+    private Result<Path> prepareWith(CommandRunner runner, Path workspace) {
+        return SourceWorkspace.sourceWorkspace(fetching(bundle), runner, mirror).prepare(sha256(bundle), head, workspace);
+    }
+
+    /// The real runner, except that the call whose argv holds `verb` answers `lie` after it ran for real (so a worktree add still adds).
+    private CommandRunner lying(String verb, CommandOutput lie) {
+        var real = counting();
+
+        return argv -> {
+            var answer = real.run(argv);
+
+            return argv.contains(verb) && !argv.contains("remove") && !argv.contains("prune") ? Result.success(lie) : answer;
+        };
+    }
+
+    private void assertNothingLeft(Path workspace) throws Exception {
+        assertThat(Files.exists(workspace)).as("the workspace directory is gone").isFalse();
+        assertThat(git(mirror, "worktree", "list", "--porcelain")).as("the mirror lists no worktree of the ticket").doesNotContain(workspace.getFileName().toString());
+    }
+
+    private void assertRetrySucceeds(Path workspace) {
+        var again = prepare(bundle, sha256(bundle), head, workspace);
+
+        assertThat(again.isSuccess()).as("retry at the same id: " + describe(again)).isTrue();
     }
 
     private Result<Path> prepare(byte[] content, String named, String submitted, Path workspace) {

@@ -35,7 +35,6 @@ class GitSourcesTest {
         commit("second");
         Files.writeString(work.resolve("b.txt"), "three\n");
         head = commit("third");
-        Files.writeString(work.resolve("untracked.txt"), "never bundled\n");
     }
 
     @Test
@@ -104,6 +103,30 @@ class GitSourcesTest {
 
         assertThat(failure).as("git refuses to create an empty bundle").isInstanceOf(Refusal.class);
         assertThat(failure.message()).containsIgnoringCase("empty");
+    }
+
+    @Test
+    void bundle_ofATreeWithAnUncommittedEdit_isUsage30NamingTheCountOfChangedPaths() throws Exception {
+        Files.writeString(work.resolve("a.txt"), "edited, not committed\n");
+
+        var failure = GitSources.GIT.bundle(work.toString(), base).fold(cause -> cause, _ -> null);
+
+        assertThat(failure).as("an uncommitted edit is refused, never silently left out of the bundle").isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+        assertThat(failure.message()).contains("1 changed path");
+    }
+
+    @Test
+    void bundle_ofATreeWithAnUntrackedFileAndAStagedOne_countsEveryChangedPath() throws Exception {
+        Files.writeString(work.resolve("untracked.txt"), "never bundled\n");
+        Files.writeString(work.resolve("staged.txt"), "staged\n");
+        git(work, "add", "staged.txt");
+
+        var failure = GitSources.GIT.bundle(work.toString(), base).fold(cause -> cause, _ -> null);
+
+        assertThat(failure).isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+        assertThat(failure.message()).contains("2 changed paths");
     }
 
     private String commit(String message) throws Exception {

@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.cli;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -8,6 +10,8 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.cli.adapter.GitSources;
 import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
@@ -23,6 +27,10 @@ class SubmitVerbsTest {
     private static final String BLOB = "b".repeat(64);
     private static final int CAP = 64 << 20;
 
+    @TempDir
+    Path directory;
+
+    private Sources realSources;
     private final List<String> calls = new ArrayList<>();
     private final List<String> bundled = new ArrayList<>();
     private final List<String> submitted = new ArrayList<>();
@@ -148,6 +156,48 @@ class SubmitVerbsTest {
         assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").code()).isEqualTo(32);
     }
 
+    @Test
+    void aWorkingDirectoryWithAnUncommittedEdit_isRefusedWith30_andNothingIsUploadedOrSubmitted() throws Exception {
+        var work = Files.createDirectories(directory.resolve("work"));
+
+        git(work, "init", "-q", "-b", "main");
+        Files.writeString(work.resolve("a.txt"), "one\n");
+        git(work, "add", "-A");
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base");
+        Files.writeString(work.resolve("a.txt"), "two\n");
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-am", "second");
+        Files.writeString(work.resolve("a.txt"), "three, not committed\n");
+        realSources = GitSources.GIT;
+
+        var refused = run("build", "--src", work.toString(), "--base", "HEAD~1", "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+
+        assertThat(refused.code()).isEqualTo(30);
+        assertThat(refused.err()).contains("1 changed path");
+        assertThat(calls).as("nothing is uploaded or submitted").isEmpty();
+    }
+
+    @Test
+    void theSubmitBody_carriesNoAgentVersion_theControllerStampsTheFleetsOwn() {
+        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify").code()).isZero();
+        assertThat(submitted).hasSize(1);
+        assertThat(submitted.getFirst()).doesNotContain("agent_version").doesNotContain("agentVersion");
+    }
+
+    private static void git(Path in, String... args) throws Exception {
+        var command = new ArrayList<String>(List.of("git", "-C", in.toString()));
+
+        command.addAll(List.of(args));
+
+        var builder = new ProcessBuilder(command).redirectErrorStream(true);
+
+        builder.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
+
+        var process = builder.start();
+        var output = new String(process.getInputStream().readAllBytes());
+
+        assertThat(process.waitFor()).as(String.join(" ", command) + ": " + output).isZero();
+    }
+
     private SubmitBody submittedBody() {
         assertThat(submitted).hasSize(1);
 
@@ -220,10 +270,10 @@ class SubmitVerbsTest {
                        _ -> Unit.unit(),
                        Option::none,
                        (_, _) -> Result.success(Unit.unit()),
-                       (directory, base) -> {
-                           bundled.add(directory + "|" + base);
+                       (src, base) -> {
+                           bundled.add(src + "|" + base);
 
-                           return bundle;
+                           return realSources == null ? bundle : realSources.bundle(src, base);
                        },
                        ProtocolSubmitCodec.PROTOCOL);
     }

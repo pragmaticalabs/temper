@@ -7,6 +7,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -31,6 +32,8 @@ class HttpSourceFetchTest {
     private final List<String> requests = new CopyOnWriteArrayList<>();
     private volatile int status = 200;
     private volatile byte[] reply = new byte[0];
+    private volatile boolean endless;
+    private final AtomicLong streamed = new AtomicLong();
     private HttpServer server;
     private SourceFetch fetch;
 
@@ -39,6 +42,11 @@ class HttpSourceFetchTest {
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", exchange -> {
             requests.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath() + "|" + exchange.getRequestHeaders().getFirst("X-API-Key"));
+
+            if (endless) {
+                stream(exchange);
+                return;
+            }
 
             var bytes = reply;
 
@@ -52,6 +60,22 @@ class HttpSourceFetchTest {
         fetch = HttpSourceFetch.httpSourceFetch(HttpClient.newHttpClient(),
                                                 URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
                                                 AgentKey.agentKey(KEY).unwrap());
+    }
+
+    /// A body with no `Content-Length` that goes on until the client goes away: written in 64 KiB chunks, counted, and cut at twice the cap
+    /// so that a client that never stops reading still ends the test (it then holds the whole body, which is what the test names).
+    private void stream(com.sun.net.httpserver.HttpExchange exchange) throws IOException {
+        var chunk = new byte[64 << 10];
+
+        exchange.sendResponseHeaders(200, 0);
+        try (var body = exchange.getResponseBody()) {
+            while (streamed.get() < 2 * SourceError.TooLarge.LIMIT) {
+                body.write(chunk);
+                streamed.addAndGet(chunk.length);
+            }
+        } catch (IOException clientGone) {
+            // the client stopped reading: the stream ends here
+        }
     }
 
     @AfterEach
@@ -82,6 +106,18 @@ class HttpSourceFetchTest {
 
         status = 401;
         assertThat(describe(fetch.fetch(SHA))).contains("401").doesNotContain(KEY);
+    }
+
+    @Test
+    void aServerThatStreamsWithoutEnd_isRefusedTooLargeAtTheCap_andTheReadStopsThere() {
+        endless = true;
+
+        var refused = fetch.fetch(SHA);
+
+        assertThat(describe(refused)).as("a body without end is no bundle").startsWith("The source bundle is");
+        assertThat(refused.<Cause>fold(cause -> cause, _ -> null)).isInstanceOf(SourceError.TooLarge.class);
+        assertThat(streamed.get()).as("bytes the server wrote before the client stopped reading")
+                                  .isLessThanOrEqualTo(SourceError.TooLarge.LIMIT + (16 << 20));
     }
 
     private static String describe(Result<byte[]> result) {
