@@ -168,6 +168,33 @@ class DriftReadAdminsTest {
         aetherGreen(box.compare());
     }
 
+    @Test
+    void admin_anotherNameOfAethersUid_onTheList_isAether() throws Exception {
+        box.mutate(() -> box.put("etc/passwd", Files.readString(box.root.resolve("etc/passwd")) + "owner:x:2002:2002::/home/owner:/bin/sh\n"));
+        box.answer("idn.aether", "2002 998\n");
+        admins("owner\n");
+
+        aetherGreen(box.compare());
+    }
+
+    @Test
+    void admin_aetherIsNotAChainOfUnitPaths_aFailingSystemctlDrawsNoUnread() throws Exception {
+        admins("aether\n");
+        box.tool("systemctl", "exit 1");
+        var out = box.compare();
+
+        assertThat(verdict(out, "D9")).as(out.out()).isEqualTo("unread");
+        aetherGreen(out);
+    }
+
+    @Test
+    void notListed_aetherWithAFailingSystemctl_isUnread() throws Exception {
+        box.tool("systemctl", "exit 1");
+        var out = box.compare();
+
+        assertThat(verdict(out, "AETHER")).as(out.out()).isEqualTo("unread");
+    }
+
     // ---- (b) an account that is NOT on the list and reaches power is red --------------------------------------
     @Test
     void notListed_anAccountHoldingDocker_isRed_theListedOneIsNot() throws Exception {
