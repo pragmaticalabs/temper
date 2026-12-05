@@ -144,7 +144,9 @@ class SealedOnlyWhenDurableTest {
         assertThat(log).doesNotContain("stop");
         var before = log.size();
 
-        var sealed = sealer.seal(fixture.job(false)).unwrap();
+        var retry = sealer.seal(fixture.job(false));
+        assertThat(retry.isSuccess()).as("the retry of the seal: %s", retry).isTrue();
+        var sealed = retry.unwrap();
 
         var ticket = tickets(dir).resolve("t00000000001");
         assertThat(sealed).isEqualTo(Sealed.sealed(SealFixture.TICKET, sha256(ticket.resolve("record.json"))));
