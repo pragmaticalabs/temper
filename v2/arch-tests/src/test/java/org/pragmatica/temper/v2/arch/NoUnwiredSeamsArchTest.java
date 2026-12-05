@@ -211,6 +211,11 @@ class NoUnwiredSeamsArchTest {
                        ": in " + REQUIRED_BASELINE_FILE + " and no longer a REQUIRED register row: delete the line, the wiring PR shrinks the baseline");
     }
 
+    /// RED SCAFFOLD (C-V229-R1 item 1): not yet the ratchet over every register row.
+    static List<String> registerRatchet(List<String> rows, Set<String> baseline) {
+        return List.of();
+    }
+
     private static List<String> ratchet(List<String> current, Set<String> baseline, String notInBaseline, String notCurrent) {
         return Stream.concat(current.stream().filter(entry -> !baseline.contains(entry)).map(entry -> entry + notInBaseline),
                              baseline.stream().filter(entry -> !current.contains(entry)).map(entry -> entry + notCurrent))
