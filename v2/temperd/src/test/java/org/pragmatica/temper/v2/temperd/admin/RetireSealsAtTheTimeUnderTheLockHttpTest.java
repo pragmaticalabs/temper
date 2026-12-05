@@ -16,7 +16,7 @@ class RetireSealsAtTheTimeUnderTheLockHttpTest extends AdminTestBase {
     @Test
     void retire_waitingForTheHostRow_sealsAtTheTimeItGotIt() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
         Instant observed;
 
         try (var held = holdHosts()) {

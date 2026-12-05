@@ -13,7 +13,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 /// `revoked[]`, with the row state as the audit column and in `revokedHeld` (alarm `revoked-held`); so is a held id whose row is
 /// `INGESTED`, `WAITING`, or `RUNNING` on another epoch or host. The Terra IT `RevokedFromRowTest` is a later lane's.
 class RevokedFromRowCoreTest {
-    private final Ticket sealed = Ticket.ticket(Fixtures.submission("t1", 0, 1, 0, 3600),
+    private final Ticket sealed = Ticket.ticket(Fixtures.submission("t00000000001", 0, 1, 0, 3600),
                                                 1,
                                                 Sealed.sealed(Verdict.Cancelled.cancelled(), at(5)));
 
@@ -25,48 +25,48 @@ class RevokedFromRowCoreTest {
     void aHeldIdWithASealedRow_isRevoked_withTheRowStateAsAudit() {
         var statement = stated(sealed, 1);
 
-        assertThat(statement.revoked()).containsExactly(id("t1"));
+        assertThat(statement.revoked()).containsExactly(id("t00000000001"));
         assertThat(statement.running()).isEmpty();
-        assertThat(statement.audit()).containsExactly(Statement.Revocation.revocation(id("t1"), "SEALED(CANCELLED)"));
-        assertThat(statement.revokedHeld()).containsExactly(id("t1"));
+        assertThat(statement.audit()).containsExactly(Statement.Revocation.revocation(id("t00000000001"), "SEALED(CANCELLED)"));
+        assertThat(statement.revokedHeld()).containsExactly(id("t00000000001"));
     }
 
     @Test
     void aHeldIdWithAnIngestedRow_isRevoked() {
-        var ingested = running("t1", "h1", 1).uploaded(host("h1"), 1, "hash", at(9)).unwrap().ticket();
+        var ingested = running("t00000000001", "h1", 1).uploaded(host("h1"), 1, "hash", at(9)).unwrap().ticket();
 
-        assertThat(stated(ingested, 1).audit()).containsExactly(Statement.Revocation.revocation(id("t1"), "INGESTED"));
+        assertThat(stated(ingested, 1).audit()).containsExactly(Statement.Revocation.revocation(id("t00000000001"), "INGESTED"));
     }
 
     @Test
     void aHeldIdWithAWaitingRow_isRevoked() {
-        assertThat(stated(waiting("t1", 0, 1), 1).audit()).containsExactly(Statement.Revocation.revocation(id("t1"), "WAITING"));
+        assertThat(stated(waiting("t00000000001", 0, 1), 1).audit()).containsExactly(Statement.Revocation.revocation(id("t00000000001"), "WAITING"));
     }
 
     @Test
     void aHeldIdRunningOnAnotherEpoch_isRevoked() {
-        assertThat(stated(running("t1", "h1", 1), 2).revoked()).containsExactly(id("t1"));
+        assertThat(stated(running("t00000000001", "h1", 1), 2).revoked()).containsExactly(id("t00000000001"));
     }
 
     @Test
     void aHeldIdRunningOnAnotherHost_isRevoked() {
-        assertThat(stated(running("t1", "h2", 1), 1).revoked()).containsExactly(id("t1"));
+        assertThat(stated(running("t00000000001", "h2", 1), 1).revoked()).containsExactly(id("t00000000001"));
     }
 
     @Test
     void aHeldIdRunningOnTheCallersEpoch_isStatedRunning_notRevoked() {
-        var statement = stated(running("t1", "h1", 1), 1);
+        var statement = stated(running("t00000000001", "h1", 1), 1);
 
-        assertThat(statement.running()).containsExactly(id("t1"));
+        assertThat(statement.running()).containsExactly(id("t00000000001"));
         assertThat(statement.revoked()).isEmpty();
         assertThat(statement.revokedHeld()).isEmpty();
     }
 
     @Test
     void anAcceptedIdWithASealedRow_isRevoked_butNotRevokedHeld() {
-        var statement = Statement.stated(host("h1"), 1, List.of(id("t1")), List.of(), List.of(sealed), List.of());
+        var statement = Statement.stated(host("h1"), 1, List.of(id("t00000000001")), List.of(), List.of(sealed), List.of());
 
-        assertThat(statement.revoked()).containsExactly(id("t1"));
+        assertThat(statement.revoked()).containsExactly(id("t00000000001"));
         assertThat(statement.revokedHeld()).isEmpty();
     }
 }

@@ -25,7 +25,7 @@ class UnreadableWindowRefusesCoreTest {
     }
 
     private static Admission offersTo(Host polling) {
-        return Admission.offers(List.of(waiting("t1", 0, 2)),
+        return Admission.offers(List.of(waiting("t00000000001", 0, 2)),
                                 Fleet.fleet(List.of(polling)),
                                 polling.name(),
                                 clock(0, 10));
@@ -55,7 +55,7 @@ class UnreadableWindowRefusesCoreTest {
     void aHostWithAnUnreadableWindow_isNeverReserved() {
         var unreadable = reporting(active("big", 20, 1, 0, 20, 20), List.of(Alarms.WINDOW_UNREADABLE));
         var polling = active("small", 4, 1, 0, 4, 1);
-        var admission = Admission.offers(List.of(waiting("head", 0, 10)),
+        var admission = Admission.offers(List.of(waiting("head00000000", 0, 10)),
                                          Fleet.fleet(List.of(unreadable, polling)),
                                          polling.name(),
                                          clock(0, 10));

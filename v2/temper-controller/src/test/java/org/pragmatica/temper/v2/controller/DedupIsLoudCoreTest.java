@@ -26,40 +26,40 @@ class DedupIsLoudCoreTest {
 
     @Test
     void anIngestedPassedRecord_isTheTarget_andTheAnswerSaysSo() {
-        var hit = Dedup.target(key, List.of(Candidate.candidate(ingested("t1"), Option.some(Verdict.Passed.passed()))), fleet, clock);
+        var hit = Dedup.target(key, List.of(Candidate.candidate(ingested("t00000000001"), Option.some(Verdict.Passed.passed()))), fleet, clock);
 
-        assertThat(hit).isEqualTo(Option.some(DedupOf.dedupOf(id("t1"))));
+        assertThat(hit).isEqualTo(Option.some(DedupOf.dedupOf(id("t00000000001"))));
         assertThat(hit.map(DedupOf::text)).isEqualTo(Option.some("dedup-of t1"));
     }
 
     @Test
     void anIngestedRecordThatDidNotPass_isNotATarget() {
-        var cancelled = Candidate.candidate(ingested("t1"), Option.some(Verdict.Cancelled.cancelled()));
+        var cancelled = Candidate.candidate(ingested("t00000000001"), Option.some(Verdict.Cancelled.cancelled()));
 
         assertThat(Dedup.target(key, List.of(cancelled), fleet, clock)).isEqualTo(Option.none());
     }
 
     @Test
     void aRunningTicketOfALiveHost_isTheTarget() {
-        var hit = Dedup.target(key, List.of(Candidate.candidate(running("t1", "h1", 1), Option.none())), fleet, clock);
+        var hit = Dedup.target(key, List.of(Candidate.candidate(running("t00000000001", "h1", 1), Option.none())), fleet, clock);
 
-        assertThat(hit).isEqualTo(Option.some(DedupOf.dedupOf(id("t1"))));
+        assertThat(hit).isEqualTo(Option.some(DedupOf.dedupOf(id("t00000000001"))));
     }
 
     @Test
     void aWaitingOrOfferedTicket_isNotATarget() {
-        var queue = List.of(Candidate.candidate(waiting("t1", 0, 1), Option.none()),
-                            Candidate.candidate(offered("t2", "h1", 1, 1, 0), Option.none()));
+        var queue = List.of(Candidate.candidate(waiting("t00000000001", 0, 1), Option.none()),
+                            Candidate.candidate(offered("t00000000002", "h1", 1, 1, 0), Option.none()));
 
         assertThat(Dedup.target(key, queue, fleet, clock)).isEqualTo(Option.none());
     }
 
     @Test
     void aPassedRecord_isPreferredToARunningTicket_andTheLatestSubmittedWinsAmongEquals() {
-        var passed = Candidate.candidate(ingested("t1"), Option.some(Verdict.Passed.passed()));
-        var runningOne = Candidate.candidate(running("t2", "h1", 1), Option.none());
+        var passed = Candidate.candidate(ingested("t00000000001"), Option.some(Verdict.Passed.passed()));
+        var runningOne = Candidate.candidate(running("t00000000002", "h1", 1), Option.none());
 
-        assertThat(Dedup.target(key, List.of(runningOne, passed), fleet, clock)).isEqualTo(Option.some(DedupOf.dedupOf(id("t1"))));
+        assertThat(Dedup.target(key, List.of(runningOne, passed), fleet, clock)).isEqualTo(Option.some(DedupOf.dedupOf(id("t00000000001"))));
     }
 
     @Test
@@ -67,7 +67,7 @@ class DedupIsLoudCoreTest {
         var other = spec(1, true).dedupKey("v1");
 
         assertThat(other).isNotEqualTo(key);
-        assertThat(Dedup.target(other, List.of(Candidate.candidate(ingested("t1"), Option.some(Verdict.Passed.passed()))), fleet, clock))
+        assertThat(Dedup.target(other, List.of(Candidate.candidate(ingested("t00000000001"), Option.some(Verdict.Passed.passed()))), fleet, clock))
             .isEqualTo(Option.none());
     }
 }

@@ -11,7 +11,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 /// (offer, lapse, accept, refuse, cancel, unknown, retire, upload) leaves the row's `submission` as submitted. The Terra IT
 /// `SpecImmutableTest` is a later lane's (it pins the column, which no function here can).
 class SpecImmutableCoreTest {
-    private final Ticket fresh = Ticket.waiting(Fixtures.submission("t1", 3, 4, 0, 3600));
+    private final Ticket fresh = Ticket.waiting(Fixtures.submission("t00000000001", 3, 4, 0, 3600));
 
     @Test
     void everyTransition_keepsTheSubmission() {

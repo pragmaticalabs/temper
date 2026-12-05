@@ -30,12 +30,12 @@ class AlarmsListCoreTest {
 
     @Test
     void aQuietFleet_hasNoAlarms() {
-        assertThat(list(List.of(waiting("t1", 0, 1)), Fleet.fleet(List.of(active("h1", 10, 1, 0))), 10)).isEmpty();
+        assertThat(list(List.of(waiting("t00000000001", 0, 1)), Fleet.fleet(List.of(active("h1", 10, 1, 0))), 10)).isEmpty();
     }
 
     @Test
     void aRefusedOffer_opensOfferRefused_untilTheNextOffer() {
-        var refused = Ticket.ticket(Fixtures.submission("t1", 0, 1, 0, 3600), 1, Waiting.waitingAfterRefusal("no-room"));
+        var refused = Ticket.ticket(Fixtures.submission("t00000000001", 0, 1, 0, 3600), 1, Waiting.waitingAfterRefusal("no-room"));
         var fleet = Fleet.fleet(List.of(active("h1", 10, 1, 0)));
 
         assertThat(list(List.of(refused), fleet, 10)).containsExactly("offer-refused(t1)");
@@ -46,13 +46,13 @@ class AlarmsListCoreTest {
     void aWaitingBudgetAboveEveryActiveHost_opensBudgetExceedsFleet() {
         var fleet = Fleet.fleet(List.of(active("h1", 8, 1, 0)));
 
-        assertThat(list(List.of(waiting("t1", 0, 9)), fleet, 10)).containsExactly("budget-exceeds-fleet(t1)");
-        assertThat(list(List.of(waiting("t1", 0, 8)), fleet, 10)).isEmpty();
+        assertThat(list(List.of(waiting("t00000000001", 0, 9)), fleet, 10)).containsExactly("budget-exceeds-fleet(t1)");
+        assertThat(list(List.of(waiting("t00000000001", 0, 8)), fleet, 10)).isEmpty();
     }
 
     @Test
     void aTicketPastItsDeadline_isExpiredFirst_soItRaisesNoAlarm() {
-        var expiring = Ticket.waiting(Fixtures.submission("t1", 0, 9, 0, 5));
+        var expiring = Ticket.waiting(Fixtures.submission("t00000000001", 0, 9, 0, 5));
 
         assertThat(list(List.of(expiring), Fleet.fleet(List.of(active("h1", 8, 1, 0))), 10)).isEmpty();
     }
@@ -76,14 +76,14 @@ class AlarmsListCoreTest {
 
     @Test
     void aRevokedHeldId_opensRevokedHeld_whileTheLatestPollRevokedIt() {
-        var revoked = withReport(active("h1", 10, 1, 0), Report.report(10, 10, List.of(), List.of(id("t7"))));
+        var revoked = withReport(active("h1", 10, 1, 0), Report.report(10, 10, List.of(), List.of(id("t00000000007"))));
 
         assertThat(list(List.of(), Fleet.fleet(List.of(revoked)), 10)).containsExactly("revoked-held(t7)");
     }
 
     @Test
     void aRetiredHostsLastReport_opensNothing() {
-        var retired = inState(withReport(active("h1", 10, 1, 0), Report.report(10, 10, List.of("v1-present"), List.of(id("t7")))),
+        var retired = inState(withReport(active("h1", 10, 1, 0), Report.report(10, 10, List.of("v1-present"), List.of(id("t00000000007")))),
                               HostState.RETIRED);
 
         assertThat(list(List.of(), Fleet.fleet(List.of(retired)), 10)).isEmpty();

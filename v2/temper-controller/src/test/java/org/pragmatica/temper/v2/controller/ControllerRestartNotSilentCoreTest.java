@@ -37,6 +37,6 @@ class ControllerRestartNotSilentCoreTest {
     void aRunningTicket_ofAHostThatPolledBeforeTheRestart_isNotDisplayedSilent() {
         var fleet = Fleet.fleet(List.of(polledLongAgo));
 
-        assertThat(HostSilence.ticketSilence(running("t1", "h1", 1), fleet, clock(3600, 3630))).isEqualTo(Option.none());
+        assertThat(HostSilence.ticketSilence(running("t00000000001", "h1", 1), fleet, clock(3600, 3630))).isEqualTo(Option.none());
     }
 }

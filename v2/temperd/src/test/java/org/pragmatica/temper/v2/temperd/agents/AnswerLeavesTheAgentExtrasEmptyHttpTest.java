@@ -153,9 +153,9 @@ class AnswerLeavesTheAgentExtrasEmptyHttpTest extends AgentsTestBase {
     @Test
     void poll_thatHoldsARunningUnit_statesNoNeverSentComponent() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("running-held", "RUNNING", "{\"host\":\"" + HOST_A + "\",\"epoch\":1,\"cancel_requested\":false}", 1);
+        insertTicket("runningheld0", "RUNNING", "{\"host\":\"" + HOST_A + "\",\"epoch\":1,\"cancel_requested\":false}", 1);
 
-        var stated = answer(post(HOST_A, RevokedFromRowHttpTest.holding(1, "running-held")));
+        var stated = answer(post(HOST_A, RevokedFromRowHttpTest.holding(1, "runningheld0")));
 
         assertThat(stated.running()).as("the poll is a real answer: it states the running id").hasSize(1);
         assertThat(emitted(neverSent(registerText()), stated)).as("the register's NEVER-SENT components").isEmpty();

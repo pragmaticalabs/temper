@@ -13,7 +13,7 @@ class OfferExpiresAtAnyPollHttpTest extends AgentsTestBase {
     void poll_ofAnotherHost_reoffersAnExpiredOfferWithTheNextSeq() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertHost(HOST_B, "ACTIVE", 1);
-        insertTicket("stale-offer", "OFFERED", offered(HOST_A, 1, 1, 60), 1);
+        insertTicket("staleoffer00", "OFFERED", offered(HOST_A, 1, 1, 60), 1);
 
         var response = post(HOST_B, poll(1, List.of()));
 
@@ -26,12 +26,12 @@ class OfferExpiresAtAnyPollHttpTest extends AgentsTestBase {
     @Test
     void accept_afterTheOfferExpired_isRevokedAndNeverRuns() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("late-accept", "OFFERED", offered(HOST_A, 1, 1, 60), 1);
+        insertTicket("lateaccept00", "OFFERED", offered(HOST_A, 1, 1, 60), 1);
 
-        var response = post(HOST_A, poll(1, List.of(accepted("late-accept", 1))));
+        var response = post(HOST_A, poll(1, List.of(accepted("lateaccept00", 1))));
 
         assertThat(answer(response).running()).isEmpty();
-        assertThat(answer(response).revoked()).extracting(id -> id.value()).containsExactly("late-accept");
+        assertThat(answer(response).revoked()).extracting(id -> id.value()).containsExactly("lateaccept00");
         assertThat(query("SELECT state FROM tickets WHERE id = 'late-accept'")).isNotEqualTo("RUNNING");
         assertThat(query("SELECT audit FROM tickets WHERE id = 'late-accept'")).contains("revoked from " + HOST_A);
     }
@@ -40,7 +40,7 @@ class OfferExpiresAtAnyPollHttpTest extends AgentsTestBase {
     void offer_withinK_isNotExpiredByAnotherHostsPoll() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertHost(HOST_B, "ACTIVE", 1);
-        insertTicket("fresh-offer", "OFFERED", offered(HOST_A, 1, 1, 5), 1);
+        insertTicket("freshoffer00", "OFFERED", offered(HOST_A, 1, 1, 5), 1);
 
         var response = post(HOST_B, poll(1, List.of()));
 

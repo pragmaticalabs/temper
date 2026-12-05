@@ -15,7 +15,7 @@ class ArchiveBoundsHttpTest extends AgentsTestBase {
     void upload_withA17MiBArchive_isRefused413_andNothingIsStored() throws Exception {
         arrangeRunning();
 
-        var refused = uploadBody(keyOf(HOST_A), "held", envelope(recordJson("held", HOST_A, 1, "agent-1"), "x", "r".repeat(17 * MIB)));
+        var refused = uploadBody(keyOf(HOST_A), "held00000000", envelope(recordJson("held00000000", HOST_A, 1, "agent-1"), "x", "r".repeat(17 * MIB)));
 
         assertThat(refused.statusCode()).isEqualTo(413);
         assertNothingStored();
@@ -25,7 +25,7 @@ class ArchiveBoundsHttpTest extends AgentsTestBase {
     void upload_withALogTailOf2MiBPlusOne_isRefused413_andNothingIsStored() throws Exception {
         arrangeRunning();
 
-        var refused = uploadBody(keyOf(HOST_A), "held", envelope(recordJson("held", HOST_A, 1, "agent-1"), "x".repeat(2 * MIB + 1), ""));
+        var refused = uploadBody(keyOf(HOST_A), "held00000000", envelope(recordJson("held00000000", HOST_A, 1, "agent-1"), "x".repeat(2 * MIB + 1), ""));
 
         assertThat(refused.statusCode()).isEqualTo(413);
         assertNothingStored();
@@ -35,7 +35,7 @@ class ArchiveBoundsHttpTest extends AgentsTestBase {
     void upload_withALogTailOfExactly2MiB_isStoredWithItsArchiveRow() throws Exception {
         arrangeRunning();
 
-        var stored = uploadBody(keyOf(HOST_A), "held", envelope(recordJson("held", HOST_A, 1, "agent-1"), "x".repeat(2 * MIB), "<testsuite/>"));
+        var stored = uploadBody(keyOf(HOST_A), "held00000000", envelope(recordJson("held00000000", HOST_A, 1, "agent-1"), "x".repeat(2 * MIB), "<testsuite/>"));
 
         assertThat(stored.statusCode()).isEqualTo(201);
         assertThat(query("SELECT count(*) FROM records")).isEqualTo("1");
@@ -47,7 +47,7 @@ class ArchiveBoundsHttpTest extends AgentsTestBase {
     void upload_withNoArchive_isStoredWithAnEmptyArchiveRow() throws Exception {
         arrangeRunning();
 
-        var stored = uploadRecord(keyOf(HOST_A), "held", recordJson("held", HOST_A, 1, "agent-1"));
+        var stored = uploadRecord(keyOf(HOST_A), "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1"));
 
         assertThat(stored.statusCode()).isEqualTo(201);
         assertThat(query("SELECT octet_length(log_tail) || ',' || octet_length(reports) FROM archives WHERE id = 'held'")).isEqualTo("0,0");
@@ -56,10 +56,10 @@ class ArchiveBoundsHttpTest extends AgentsTestBase {
     @Test
     void upload_repeatWithAnotherArchive_isTheSameRecord_andTheFirstArchiveStays() throws Exception {
         arrangeRunning();
-        var record = recordJson("held", HOST_A, 1, "agent-1");
+        var record = recordJson("held00000000", HOST_A, 1, "agent-1");
 
-        var first = uploadBody(keyOf(HOST_A), "held", envelope(record, "first", ""));
-        var repeat = uploadBody(keyOf(HOST_A), "held", envelope(record, "second, longer", ""));
+        var first = uploadBody(keyOf(HOST_A), "held00000000", envelope(record, "first", ""));
+        var repeat = uploadBody(keyOf(HOST_A), "held00000000", envelope(record, "second, longer", ""));
 
         assertThat(first.statusCode()).isEqualTo(201);
         assertThat(repeat.statusCode()).as("the same record, a longer log tail").isEqualTo(200);
@@ -69,7 +69,7 @@ class ArchiveBoundsHttpTest extends AgentsTestBase {
 
     private void arrangeRunning() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
     }
 
     private void assertNothingStored() throws Exception {

@@ -19,13 +19,13 @@ class AdminActRowTest extends AdminTestBase {
                                                        "/api/v1/hosts/" + HOST_A + "/undrain",
                                                        "/api/v1/hosts/" + HOST_A + "/retire",
                                                        "/api/v1/hosts/" + HOST_A + "/readmit",
-                                                       "/api/v1/admin/tickets/queued/cancel",
+                                                       "/api/v1/admin/tickets/queued000000/cancel",
                                                        "/api/v1/lanes/soak/prio");
 
     @Test
     void everyAdminRoute_writesExactlyOneRowWithAtVerbTargetKeyAndCause() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("queued", "WAITING", "{}", 0);
+        insertTicket("queued000000", "WAITING", "{}", 0);
         assertThat(admin("/api/v1/hosts/" + HOST_A + "/drain?cause=ours", OPS_KEY).statusCode()).isEqualTo(200);
         assertThat(actCount()).isEqualTo("1");
         assertThat(query(LAST_ROW)).isEqualTo("drain/" + HOST_A + "/" + OPS + "/ours/true");
@@ -43,7 +43,7 @@ class AdminActRowTest extends AdminTestBase {
         assertThat(query(LAST_ROW)).as("the key is the caller's: the other admin key's name")
                   .isEqualTo("readmit/" + HOST_A + "/" + GATE + "/ours/true");
         assertThat(query("SELECT state FROM hosts WHERE name = '" + HOST_A + "'")).isEqualTo("NEW");
-        assertThat(admin("/api/v1/admin/tickets/queued/cancel?cause=product", OPS_KEY).statusCode()).isEqualTo(200);
+        assertThat(admin("/api/v1/admin/tickets/queued000000/cancel?cause=product", OPS_KEY).statusCode()).isEqualTo(200);
         assertThat(actCount()).isEqualTo("5");
         assertThat(query(LAST_ROW)).isEqualTo("cancel/queued/" + OPS + "/product/true");
         assertThat(query("SELECT state FROM tickets WHERE id = 'queued'")).isEqualTo("SEALED");
@@ -60,7 +60,7 @@ class AdminActRowTest extends AdminTestBase {
     @Test
     void everyAdminRoute_withoutAValidCause_isRefusedBeforeAnyWrite() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("queued", "WAITING", "{}", 0);
+        insertTicket("queued000000", "WAITING", "{}", 0);
         var before = tables();
 
         for (var route : ROUTES) {
@@ -87,7 +87,7 @@ class AdminActRowTest extends AdminTestBase {
     @Test
     void refusedTransitionOrUnknownTarget_changesNothingAndWritesNoRow() throws Exception {
         insertHost(HOST_A, "RETIRED", 1);
-        insertTicket("sealed", "SEALED", "{\"verdict\":\"CANCELLED\",\"at\":\"2026-12-03T10:00:00Z\"}", 1);
+        insertTicket("sealed000000", "SEALED", "{\"verdict\":\"CANCELLED\",\"at\":\"2026-12-03T10:00:00Z\"}", 1);
         var before = tables();
 
         assertThat(admin("/api/v1/hosts/" + HOST_A + "/drain?cause=ours", OPS_KEY).statusCode()).as("drain of a retired host")
@@ -96,7 +96,7 @@ class AdminActRowTest extends AdminTestBase {
                   .isEqualTo(409);
         assertThat(admin("/api/v1/hosts/nobody/retire?cause=ours", OPS_KEY).statusCode()).as("unknown host")
                   .isEqualTo(404);
-        assertThat(admin("/api/v1/admin/tickets/sealed/cancel?cause=ours", OPS_KEY).statusCode()).as("cancel of a sealed ticket")
+        assertThat(admin("/api/v1/admin/tickets/sealed000000/cancel?cause=ours", OPS_KEY).statusCode()).as("cancel of a sealed ticket")
                   .isEqualTo(409);
         assertThat(admin("/api/v1/admin/tickets/nobody/cancel?cause=ours", OPS_KEY).statusCode()).as("unknown ticket")
                   .isEqualTo(404);
@@ -107,15 +107,15 @@ class AdminActRowTest extends AdminTestBase {
     @Test
     void rowWriteThatFails_rollsTheEffectBack() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
-        insertTicket("queued", "WAITING", "{}", 0);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("queued000000", "WAITING", "{}", 0);
         var before = tables();
 
         sql("CREATE FUNCTION refuse_act() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'admin_acts refuses'; END $$");
         sql("CREATE TRIGGER refuse_act BEFORE INSERT ON admin_acts FOR EACH ROW EXECUTE FUNCTION refuse_act()");
         assertThat(admin("/api/v1/hosts/" + HOST_A + "/retire?cause=ours", OPS_KEY).statusCode()).isEqualTo(500);
         assertThat(admin("/api/v1/hosts/" + HOST_A + "/drain?cause=ours", OPS_KEY).statusCode()).isEqualTo(500);
-        assertThat(admin("/api/v1/admin/tickets/queued/cancel?cause=ours", OPS_KEY).statusCode()).isEqualTo(500);
+        assertThat(admin("/api/v1/admin/tickets/queued000000/cancel?cause=ours", OPS_KEY).statusCode()).isEqualTo(500);
         assertThat(admin("/api/v1/lanes/soak/prio?prio=3&cause=ours", OPS_KEY).statusCode()).isEqualTo(500);
         assertThat(tables()).as("host state, the retire's sealed ticket, the cancel and lane_prio all rolled back")
                   .isEqualTo(before);

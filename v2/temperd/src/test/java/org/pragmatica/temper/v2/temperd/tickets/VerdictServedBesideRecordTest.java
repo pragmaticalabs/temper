@@ -43,14 +43,14 @@ class VerdictServedBesideRecordTest {
 
     @Test
     void get_ingestedGreenRecord_isServedBesideItsRowWithVerdictPassed() throws Exception {
-        harness.insertTicket("t-green", "lane-a", SUBMITTED, ingested("hash-green"));
-        harness.insertRecord("t-green", "hash-green", record("t-green", Exit.Exited.exited(0), Option.some(0), Option.none()));
+        harness.insertTicket("tgreen000000", "lane-a", SUBMITTED, ingested("hash-green"));
+        harness.insertRecord("tgreen000000", "hash-green", record("tgreen000000", Exit.Exited.exited(0), Option.some(0), Option.none()));
 
-        var response = harness.get("/api/v1/tickets/t-green", SUBMIT_KEY);
+        var response = harness.get("/api/v1/tickets/tgreen000000", SUBMIT_KEY);
         var body = json(response.body());
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(body.get("id").asString()).isEqualTo("t-green");
+        assertThat(body.get("id").asString()).isEqualTo("tgreen000000");
         assertThat(body.get("state").asString()).isEqualTo("INGESTED");
         assertThat(body.get("lane").asString()).isEqualTo("lane-a");
         assertThat(body.get("verdict").asString()).isEqualTo("PASSED");
@@ -60,20 +60,20 @@ class VerdictServedBesideRecordTest {
 
     @Test
     void get_ingestedRedRecord_isServedAVerdictOtherThanPassed() throws Exception {
-        harness.insertTicket("t-red", "lane-a", SUBMITTED, ingested("hash-red"));
-        harness.insertRecord("t-red", "hash-red", record("t-red", Exit.Exited.exited(1), Option.some(1), Option.none()));
+        harness.insertTicket("tred00000000", "lane-a", SUBMITTED, ingested("hash-red"));
+        harness.insertRecord("tred00000000", "hash-red", record("tred00000000", Exit.Exited.exited(1), Option.some(1), Option.none()));
 
-        var body = json(harness.get("/api/v1/tickets/t-red", SUBMIT_KEY).body());
+        var body = json(harness.get("/api/v1/tickets/tred00000000", SUBMIT_KEY).body());
 
         assertThat(body.get("verdict").asString()).startsWith("FAILED");
     }
 
     @Test
     void get_verdictIsComputedOnRead_theRowKeepsOnlyItsState() throws Exception {
-        harness.insertTicket("t-row", "lane-a", SUBMITTED, ingested("hash-row"));
-        harness.insertRecord("t-row", "hash-row", record("t-row", Exit.Exited.exited(0), Option.some(0), Option.none()));
+        harness.insertTicket("trow00000000", "lane-a", SUBMITTED, ingested("hash-row"));
+        harness.insertRecord("trow00000000", "hash-row", record("trow00000000", Exit.Exited.exited(0), Option.some(0), Option.none()));
 
-        harness.get("/api/v1/tickets/t-row", SUBMIT_KEY);
+        harness.get("/api/v1/tickets/trow00000000", SUBMIT_KEY);
 
         assertThat(harness.queryString("SELECT state FROM tickets WHERE id = 't-row'")).isEqualTo("INGESTED");
         assertThat(harness.queryString("SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'tickets'"
@@ -82,9 +82,9 @@ class VerdictServedBesideRecordTest {
 
     @Test
     void get_waitingTicket_isServedItsRowWithNeitherVerdictNorRecord() throws Exception {
-        harness.insertTicket("t-wait", "lane-a", SUBMITTED, Waiting.waiting());
+        harness.insertTicket("twait0000000", "lane-a", SUBMITTED, Waiting.waiting());
 
-        var body = json(harness.get("/api/v1/tickets/t-wait", SUBMIT_KEY).body());
+        var body = json(harness.get("/api/v1/tickets/twait0000000", SUBMIT_KEY).body());
 
         assertThat(body.get("state").asString()).isEqualTo("WAITING");
         assertThat(absent(body, "verdict")).isTrue();
@@ -95,9 +95,9 @@ class VerdictServedBesideRecordTest {
     @Test
     void get_runningTicketOnAHostThatPolledJustNow_isServedRunningWithNoVerdict() throws Exception {
         harness.insertHost("h1", Instant.now());
-        harness.insertTicket("t-run", "lane-a", SUBMITTED, Running.running(host("h1"), 1, false));
+        harness.insertTicket("trun00000000", "lane-a", SUBMITTED, Running.running(host("h1"), 1, false));
 
-        var body = json(harness.get("/api/v1/tickets/t-run", SUBMIT_KEY).body());
+        var body = json(harness.get("/api/v1/tickets/trun00000000", SUBMIT_KEY).body());
 
         assertThat(body.get("state").asString()).isEqualTo("RUNNING(h1, 1)");
         assertThat(absent(body, "verdict")).isTrue();
@@ -105,9 +105,9 @@ class VerdictServedBesideRecordTest {
 
     @Test
     void get_ingestedRowWithoutItsRecord_answers500NeverAGuessedVerdict() throws Exception {
-        harness.insertTicket("t-lost", "lane-a", SUBMITTED, ingested("hash-lost"));
+        harness.insertTicket("tlost0000000", "lane-a", SUBMITTED, ingested("hash-lost"));
 
-        var response = harness.get("/api/v1/tickets/t-lost", SUBMIT_KEY);
+        var response = harness.get("/api/v1/tickets/tlost0000000", SUBMIT_KEY);
 
         assertThat(response.statusCode()).isEqualTo(500);
         assertThat(response.body()).doesNotContain("PASSED", "FAILED");

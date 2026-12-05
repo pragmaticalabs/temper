@@ -13,10 +13,10 @@ class RetiredPollGets410HttpTest extends AgentsTestBase {
     @Test
     void poll_ofRetiredHost_isGoneWithNoOffersAndNoWrites() throws Exception {
         insertHost(HOST_A, "RETIRED", 1);
-        insertTicket("waiting", "WAITING", "{}", 0);
-        insertTicket("offeredToA", "OFFERED", offered(HOST_A, 1, 1, 0), 1);
+        insertTicket("waiting00000", "WAITING", "{}", 0);
+        insertTicket("offeredtoa00", "OFFERED", offered(HOST_A, 1, 1, 0), 1);
 
-        var response = post(HOST_A, poll(1, List.of(accepted("offeredToA", 1))));
+        var response = post(HOST_A, poll(1, List.of(accepted("offeredtoa00", 1))));
 
         assertThat(response.statusCode()).isEqualTo(410);
         assertThat(response.body()).doesNotContain("offers", "running");
@@ -31,11 +31,11 @@ class RetiredPollGets410HttpTest extends AgentsTestBase {
     void poll_ofLiveHostBesideRetiredOne_isOfferedTheWaitingTicket() throws Exception {
         insertHost(HOST_A, "RETIRED", 1);
         insertHost(HOST_B, "ACTIVE", 1);
-        insertTicket("waiting", "WAITING", "{}", 0);
+        insertTicket("waiting00000", "WAITING", "{}", 0);
 
         var response = post(HOST_B, poll(1, List.of()));
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(answer(response).offers()).extracting(offer -> offer.id().value()).containsExactly("waiting");
+        assertThat(answer(response).offers()).extracting(offer -> offer.id().value()).containsExactly("waiting00000");
     }
 }

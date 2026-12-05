@@ -16,8 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// that started less than `T` ago (a restart), and then `host-b` is offered the small ticket.
 class StaleHostGetsNoOfferHttpTest extends FleetTestBase {
     private void queue() throws Exception {
-        insertTicket("head", 950, 100, Waiting.waiting());
-        insertTicket("small", 1, 10, Waiting.waiting());
+        insertTicket("head00000000", 950, 100, Waiting.waiting());
+        insertTicket("small0000000", 1, 10, Waiting.waiting());
     }
 
     private List<String> offeredToB() throws Exception {
@@ -50,7 +50,7 @@ class StaleHostGetsNoOfferHttpTest extends FleetTestBase {
         insertHost(HOST_B, 5, 50);
         queue();
 
-        assertThat(offeredToB()).containsExactly("small");
+        assertThat(offeredToB()).containsExactly("small0000000");
     }
 
     @Test
@@ -60,6 +60,6 @@ class StaleHostGetsNoOfferHttpTest extends FleetTestBase {
         insertHost(HOST_B, 5, 50);
         queue();
 
-        assertThat(offeredToB()).containsExactly("small");
+        assertThat(offeredToB()).containsExactly("small0000000");
     }
 }

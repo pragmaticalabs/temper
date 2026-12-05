@@ -28,7 +28,7 @@ class ReadingCoreTest {
     private static final Fleet FLEET = Fleet.fleet(List.of(active("h1", 100, 1, 0)));
 
     private static TicketRecord record(Exit exit, Option<Integer> rc, Option<Long> diskFreeEnd) {
-        return TicketRecord.ticketRecord(id("t1"),
+        return TicketRecord.ticketRecord(id("t00000000001"),
                                          Option.none(),
                                          "h1",
                                          1,
@@ -51,7 +51,7 @@ class ReadingCoreTest {
     }
 
     private static Ticket ingested() {
-        return Ticket.ticket(submission("t1", 0, 1, 0, 3600), 1, TicketState.Ingested.ingested("hash", at(3)));
+        return Ticket.ticket(submission("t00000000001", 0, 1, 0, 3600), 1, TicketState.Ingested.ingested("hash", at(3)));
     }
 
     @Test
@@ -98,13 +98,13 @@ class ReadingCoreTest {
 
         String outcome = served.fold(cause -> cause.message(), _ -> "a verdict was invented");
 
-        assertThat(outcome).isEqualTo(RecordMissing.recordMissing(id("t1")).message());
+        assertThat(outcome).isEqualTo(RecordMissing.recordMissing(id("t00000000001")).message());
     }
 
     @Test
     void controllerSeals_areServedTheirVerdictAndCause() {
-        var cancelled = waiting("t1", 0, 1).cancelledByRole(at(5)).unwrap();
-        var expired = waiting("t2", 0, 1).lapsed(clock(0, 4000));
+        var cancelled = waiting("t00000000001", 0, 1).cancelledByRole(at(5)).unwrap();
+        var expired = waiting("t00000000002", 0, 1).lapsed(clock(0, 4000));
 
         var cancelledServed = Reading.served(cancelled, Option.none(), FLEET, clock(0, 10)).unwrap();
         var expiredServed = Reading.served(expired, Option.none(), FLEET, clock(0, 4000)).unwrap();
@@ -117,7 +117,7 @@ class ReadingCoreTest {
 
     @Test
     void runningTicketOnASilentHost_isServedHostSilent_andOnALiveHostNeither() {
-        var running = running("t1", "h1", 1);
+        var running = running("t00000000001", "h1", 1);
 
         var silent = Reading.served(running, Option.none(), FLEET, clock(0, 100)).unwrap();
         var alive = Reading.served(running, Option.none(), FLEET, clock(0, 30)).unwrap();
@@ -129,15 +129,15 @@ class ReadingCoreTest {
 
     @Test
     void waitingAndOfferedTickets_areServedNeitherVerdictNorCause() {
-        assertThat(Reading.served(waiting("t1", 0, 1), Option.none(), FLEET, clock(0, 10)).unwrap())
+        assertThat(Reading.served(waiting("t00000000001", 0, 1), Option.none(), FLEET, clock(0, 10)).unwrap())
                 .isEqualTo(Reading.Served.unfinished());
-        assertThat(Reading.served(offered("t2", "h1", 1, 1, 0), Option.none(), FLEET, clock(0, 10)).unwrap())
+        assertThat(Reading.served(offered("t00000000002", "h1", 1, 1, 0), Option.none(), FLEET, clock(0, 10)).unwrap())
                 .isEqualTo(Reading.Served.unfinished());
     }
 
     @Test
     void refusedSubmit_isServedRefusedWithItsReasonAndTheRefusedCause() {
-        var served = Reading.refused(id("t1"), RefusalReason.WHITESPACE_ARGUMENT, at(5)).unwrap();
+        var served = Reading.refused(id("t00000000001"), RefusalReason.WHITESPACE_ARGUMENT, at(5)).unwrap();
 
         assertThat(served.verdict()).isEqualTo(Option.some(Verdict.Refused.refused(RefusalReason.WHITESPACE_ARGUMENT)));
         assertThat(served.cause()).isEqualTo(Option.some(TicketCause.REFUSED));

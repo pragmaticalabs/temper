@@ -60,7 +60,7 @@ class HostSilentDerivedCoreTest {
     @Test
     void theDisplayedStateOfARunningTicket_carriesTheCause() {
         var fleet = Fleet.fleet(List.of(polled.withTunnel(TunnelEvent.down("exit-code", at(30)))));
-        var ticket = running("t1", "h1", 1);
+        var ticket = running("t00000000001", "h1", 1);
 
         assertThat(HostSilence.displayState(ticket, fleet, clock(0, 61))).isEqualTo("RUNNING(host-silent: tunnel-down)");
         assertThat(HostSilence.displayState(ticket, fleet, clock(0, 50))).isEqualTo("RUNNING(h1, 1)");
