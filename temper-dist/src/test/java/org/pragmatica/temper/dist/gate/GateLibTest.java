@@ -100,13 +100,32 @@ class GateLibTest {
         assertThat(result.err()).contains("writable");
     }
 
+    /// C-V227-R1-Q (2): every directory from the gate's lib up to the top of the walk (`/` installed, the fixture root here) is root-owned and not group- or
+    /// other-writable: a writable ancestor lets `lib/` be renamed away and another put in its place. `gate` is the gate's own directory, `mid` the one above it,
+    /// `top` the top of the walk itself.
+    @ParameterizedTest
+    @CsvSource({"gate,rwxrwxr-x", "gate,rwxr-xrwx", "mid,rwxrwxr-x", "mid,rwxr-xrwx", "top,rwxrwxr-x", "top,rwxr-xrwx"})
+    void aWritableAncestor_is83_namingThePath(String which, String mode) throws Exception {
+        var target = switch (which) {
+            case "gate" -> host.gateTree;
+            case "mid" -> host.gateTree.getParent();
+            default -> dir;
+        };
+
+        chmod(target, mode);
+        var result = host.run("--check", "drift-read");
+
+        assertRefusedBeforeAnyLibCode(result, target);
+        assertThat(result.err()).startsWith("temper-gate: refuse 83 " + target + " is group- or other-writable");
+    }
+
     @Test
     void aLibNotOwnedByRoot_is83_namingThePath() throws Exception {
         host.libOwnedByRoot = false;
         var result = host.run("--check", "drift-read");
 
-        assertRefusedBeforeAnyLibCode(result, host.lib());
-        assertThat(result.err()).contains("not owned by root");
+        assertRefusedBeforeAnyLibCode(result, dir);
+        assertThat(result.err()).startsWith("temper-gate: refuse 83 " + dir + " is not owned by root");
     }
 
     /// The refusal comes before the lib runs: a writable lib holding a planted cache prints nothing.

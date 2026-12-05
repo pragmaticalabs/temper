@@ -75,7 +75,7 @@ final class GateFixture {
 
     GateFixture(Path root) throws IOException {
         this.root = root;
-        this.gateTree = root.resolve("gate-tree");
+        this.gateTree = root.resolve("opt").resolve("gate-tree");
         installGateTree();
         Files.createDirectories(root.resolve("etc/temper"));
         write("etc/temper/host-gates.rows", ROWS);
@@ -87,6 +87,7 @@ final class GateFixture {
         var lib = gateTree.resolve("lib");
 
         Files.createDirectories(lib);
+        Files.setPosixFilePermissions(gateTree.getParent(), PosixFilePermissions.fromString("rwxr-xr-x"));
         Files.copy(GATE, gateTree.resolve("temper-gate"));
         Files.copy(GATE.resolveSibling("lib").resolve("ledger_form.py"), lib.resolve("ledger_form.py"));
         Files.setPosixFilePermissions(gateTree.resolve("temper-gate"), PosixFilePermissions.fromString("rwxr-xr-x"));

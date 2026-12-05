@@ -35,6 +35,21 @@ class GateHolesTest {
         return GateFixture.ROWS + STALE.formatted(hole);
     }
 
+    /// The refusal names the file line of the act (1-based) and the hole.
+    private static String refusal(String rows, String act, String hole) {
+        var lines = rows.split("\n", -1);
+
+        for (var i = 0; i < lines.length; i++) {
+            if (lines[i].equals(act)) return "temper-gate: refuse 83 host-gates.rows line " + (i + 1) + ": row h-stale has a malformed hole " + hole + "\n";
+        }
+
+        throw new AssertionError("no line " + act);
+    }
+
+    private static String staleAct(String hole) {
+        return "act: gate /usr/local/lib/temper-gate/probe " + hole + " | target: the host";
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"{pid}", "{start}", "{bogus}", "{unit}", "{unit:}", "{cid}x", "{BYTES}"})
     void theCheckForm_refusesARowWithAHoleOfARemovedOrMalformedKind_exactlyAsTheActFormDoes(String hole) throws Exception {
@@ -42,7 +57,7 @@ class GateHolesTest {
         var result = host.run("--check", "drift-read");
 
         assertThat(result.rc()).as(result.out() + result.err()).isEqualTo(83);
-        assertThat(result.err()).isEqualTo("temper-gate: refuse 83 row h-stale has a malformed hole " + hole + "\n");
+        assertThat(result.err()).isEqualTo(refusal(rowsWith(hole), staleAct(hole), hole));
         assertThat(result.out()).isEmpty();
     }
 
@@ -52,7 +67,7 @@ class GateHolesTest {
         var result = GateFixture.runInstalledWithStdin(rowsWith(hole).getBytes(StandardCharsets.UTF_8), "--parse", "rows");
 
         assertThat(result.rc()).as(result.out() + result.err()).isEqualTo(83);
-        assertThat(result.err()).isEqualTo("temper-gate: refuse 83 row h-stale has a malformed hole " + hole + "\n");
+        assertThat(result.err()).isEqualTo(refusal(rowsWith(hole), staleAct(hole), hole));
         assertThat(result.out()).isEmpty();
     }
 
@@ -66,6 +81,22 @@ class GateHolesTest {
         assertThat(check.rc()).as(check.err()).isZero();
         assertThat(parse.rc()).as(parse.err()).isZero();
         assertThat(parse.out()).contains("row h-stale read 1\n");
+    }
+
+    /// C-V227-R1-Q (1): a hole fills exactly one token (host-gates.rows:13-14), so `KEY={hole}` is no gate act: the whole file is refused, naming the line.
+    @ParameterizedTest
+    @ValueSource(strings = {"MemoryMax={bytes}", "x{cid}", "{cid}@"})
+    void aHoleInsideAToken_isRefusedInEveryForm_namingTheLine(String token) throws Exception {
+        var rows = GateFixture.ROWS + "\nid: h-stale\nkind: read\n" + staleAct(token) + "\n";
+
+        host.write("etc/temper/host-gates.rows", rows).installed();
+        var check = host.run("--check", "drift-read");
+        var parse = GateFixture.runInstalledWithStdin(rows.getBytes(StandardCharsets.UTF_8), "--parse", "rows");
+
+        assertThat(check.rc()).as(check.out() + check.err()).isEqualTo(83);
+        assertThat(check.err()).isEqualTo(refusal(rows, staleAct(token), token));
+        assertThat(parse.rc()).as(parse.out() + parse.err()).isEqualTo(83);
+        assertThat(parse.err()).isEqualTo(refusal(rows, staleAct(token), token));
     }
 
     /// An act with no `| target:` is no act: the same parse refuses it in every form.
