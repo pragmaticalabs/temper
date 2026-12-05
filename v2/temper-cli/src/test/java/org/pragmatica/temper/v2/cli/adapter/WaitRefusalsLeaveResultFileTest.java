@@ -27,6 +27,7 @@ class WaitRefusalsLeaveResultFileTest {
     }
 
     private WaitResult resultOf(String name) throws Exception {
+        assertThat(dir.resolve(name)).as("the result file").exists();
         return ProtocolJson.mapper().readString(Files.readString(dir.resolve(name)), WaitResult.class).unwrap();
     }
 
