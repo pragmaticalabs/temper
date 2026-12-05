@@ -8,6 +8,7 @@ import java.util.List;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.adapter.SealedHashes;
 import org.pragmatica.temper.v2.agent.upload.AckHandler;
 import org.pragmatica.temper.v2.agent.upload.UploadBuffer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -52,6 +53,17 @@ class AckHandlerTest {
         assertThat(fixture.has(ID, "accept.json")).isFalse();
         assertThat(fixture.has(ID, "grant.json")).isFalse();
         assertThat(fixture.has(ID, "uploaded")).isFalse();
+    }
+
+    @Test
+    void anAckLeavesNoDurableMarkerWithoutItsRecord_soTheNextSealedListStillReads(@TempDir Path dir) throws Exception {
+        var fixture = buffered(dir).answers(201);
+
+        fixture.uploader().upload(ID).unwrap();
+        handler(fixture).acknowledge(List.of(ID)).unwrap();
+
+        assertThat(fixture.has(ID, "record.durable")).isFalse();
+        assertThat(SealedHashes.sealedHashes(fixture.files).unwrap()).isEmpty();
     }
 
     @Test
@@ -136,7 +148,7 @@ class AckHandlerTest {
         };
 
         AckHandler.ackHandler(spy, logged::add).acknowledge(List.of(ID)).unwrap();
-        assertThat(order).containsExactly("archive.tar", "log-tail.txt", "reports.xml", "accept.json", "grant.json", "uploaded", "record.json");
+        assertThat(order).containsExactly("archive.tar", "log-tail.txt", "reports.xml", "accept.json", "grant.json", "uploaded", "record.durable", "record.json");
     }
 
     @Test

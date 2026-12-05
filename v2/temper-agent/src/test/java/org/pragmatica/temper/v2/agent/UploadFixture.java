@@ -14,6 +14,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.adapter.DiskUploadBuffer;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
+import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.upload.RecordTransport;
 import org.pragmatica.temper.v2.agent.upload.RecordUploader;
 import org.pragmatica.temper.v2.agent.upload.UploadBuffer;
@@ -69,9 +70,10 @@ final class UploadFixture {
     /// The tar the seal kept, as far as the upload is concerned: opaque bytes, which are not the record's.
     static final byte[] ARCHIVE = "the archive's own bytes, not a record".getBytes(StandardCharsets.UTF_8);
 
-    /// A sealed ticket: its record, and the archive the seal kept beside it.
+    /// A sealed ticket: its record, the archive the seal kept beside it, and the durable marker (`record.durable`) the writer makes
+    /// last: a ticket is sealed, and listed in the poll's `sealed`, only with it.
     UploadFixture sealedWith(byte[] record) throws Exception {
-        return file(ID, "archive.tar", ARCHIVE).file(ID, "record.json", record);
+        return file(ID, "archive.tar", ARCHIVE).file(ID, "record.json", record).file(ID, BookPaths.DURABLE, new byte[0]);
     }
 
     /// The controller's next answers, in order: an `Integer` is a status, a `Cause` is a failure to talk. The last one repeats.
