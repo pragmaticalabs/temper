@@ -16,7 +16,7 @@ LEDGER_LINE = re.compile(rb"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2
 def ledger_last_line(ledger):
     """The md5s (rows, terms) of the ledger's last line, or None when the ledger has no well-formed last line (the caller refuses)."""
     last = ledger[:-1].rsplit(b"\n", 1)[-1] if ledger.endswith(b"\n") else b""
-    m = LEDGER_LINE.fullmatch(last)
+    m = LEDGER_LINE.match(last)
     if m is None:
         return None
     return tuple(m.group(i).decode("ascii") for i in (1, 2))
