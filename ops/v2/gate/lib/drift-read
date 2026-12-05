@@ -1080,7 +1080,7 @@ def reach_sudo(o, edges, view, subject, gids, exempt):
             utoks = [t.strip() for t in users.split(",") if t.strip()]
             gtoks = [t.strip() for t in groups.split(",") if t.strip()]
             power = "sudo runas (%s) reaches temper or root: %s" % (runas, line[:60])
-            if any(t == "ALL" or t[:1] in ("%", "+") for t in utoks) or "ALL" in gtoks:
+            if any(t == "ALL" for t in utoks) or "ALL" in gtoks:
                 edges.add(src, ANYONE, power)  # anyone outside the excluded set (a `%group` / `+netgroup` is not resolved)
                 continue
             for token in utoks:
