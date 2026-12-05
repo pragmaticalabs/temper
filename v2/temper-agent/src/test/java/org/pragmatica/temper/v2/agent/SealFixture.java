@@ -109,9 +109,13 @@ final class SealFixture {
                                          Clock.fixed(WindowFixture.START, ZoneOffset.UTC));
     }
 
+    /// The baseline is read BEFORE the unit ends, so its reads are taken out of the log: the log starts at the seal.
     SealJob job(boolean cancelRequested) {
+        var baseline = windows().baseline().unwrap();
+
+        events.clear();
         return SealJob.sealJob(RecordBuilder.recordBuilder(TICKET, "cloudbb-9", 7, "v2-test", SUBMITTED, Option.none(), cancelRequested),
-                               windows().baseline().unwrap(),
+                               baseline,
                                List.of(JOB));
     }
 
