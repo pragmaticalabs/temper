@@ -40,14 +40,16 @@ public record Sealer(CommandRunner runner,
                      RecordCodec codec,
                      RecordWriter writer,
                      UnitStop stop,
-                     FindingsSource findings) {
+                     FindingsSource findings,
+                     ArchiveStore archives) {
     public Sealer(CommandRunner runner,
                   WindowReader windows,
                   TicketStore tickets,
                   RecordCodec codec,
                   RecordWriter writer,
                   UnitStop stop,
-                  FindingsSource findings) {
+                  FindingsSource findings,
+                  ArchiveStore archives) {
         this.runner = runner;
         this.windows = windows;
         this.tickets = tickets;
@@ -55,6 +57,7 @@ public record Sealer(CommandRunner runner,
         this.writer = writer;
         this.stop = stop;
         this.findings = findings;
+        this.archives = archives;
         Components.nonNull(this);
     }
 
@@ -64,8 +67,9 @@ public record Sealer(CommandRunner runner,
                                 RecordCodec codec,
                                 RecordWriter writer,
                                 UnitStop stop,
-                                FindingsSource findings) {
-        return new Sealer(runner, windows, tickets, codec, writer, stop, findings);
+                                FindingsSource findings,
+                                ArchiveStore archives) {
+        return new Sealer(runner, windows, tickets, codec, writer, stop, findings, archives);
     }
 
     /// Seals the ticket's ended unit and releases it. The result names the ticket and the hash of the bytes written.
@@ -91,7 +95,9 @@ public record Sealer(CommandRunner runner,
     private Result<TicketRecord> assembled(SealJob job, SealFacts facts) {
         return findings.findings(job.builder().id())
                        .flatMap(found -> job.builder()
-                                            .record(facts, found));
+                                            .record(facts,
+                                                    found,
+                                                    Option.none()));
     }
 
     private Result<Unit> refuseSealed(TicketId id) {

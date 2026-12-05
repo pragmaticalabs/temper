@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.ZoneOffset;
@@ -8,10 +9,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 
+import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
+import org.pragmatica.temper.v2.agent.adapter.DiskArchiveStore;
 import org.pragmatica.temper.v2.agent.adapter.DiskRecordWriter;
 import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
 import org.pragmatica.temper.v2.agent.adapter.RecordEncoding;
@@ -22,6 +25,7 @@ import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.book.RecordWriter;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.upload.UploadPaths;
 import org.pragmatica.temper.v2.agent.unit.RecordBuilder;
 import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
@@ -33,6 +37,7 @@ import org.pragmatica.temper.v2.protocol.record.Counts.PluginCount;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.pragmatica.lang.Unit.unit;
@@ -54,6 +59,7 @@ final class SealFixture {
     final List<RecordBytes> written = new ArrayList<>();
     private final WindowFixture host;
     private final Path root;
+    private Path archives;
     private String show;
     private RecordCodec codec = RecordEncoding.jsonCodec();
     private FindingsSource findings = id -> Result.success(FINDINGS);
@@ -64,6 +70,7 @@ final class SealFixture {
 
     private SealFixture(Path root, WindowFixture host, String show) {
         this.root = root;
+        this.archives = root;
         this.host = host;
         this.show = show;
     }
@@ -91,9 +98,44 @@ final class SealFixture {
         return this;
     }
 
+    /// The log tail the unit left, as the seal finds it (`log-tail.txt` beside the ticket's record).
+    SealFixture log(byte[] bytes) {
+        return part(UploadPaths.LOG_TAIL, bytes);
+    }
+
+    /// The test reports the unit left, as the seal finds them (`reports.xml`).
+    SealFixture reports(byte[] bytes) {
+        return part(UploadPaths.REPORTS, bytes);
+    }
+
+    /// The tickets directory the archive is read from and kept in.
+    SealFixture archivesAt(Path dir) {
+        archives = dir;
+        return this;
+    }
+
+    /// The archive the seal kept (`archive.tar` beside the ticket's record).
+    byte[] keptArchive() {
+        return unchecked(() -> Files.readAllBytes(archives.resolve("t1").resolve(UploadPaths.ARCHIVE)));
+    }
+
+    private SealFixture part(String name, byte[] bytes) {
+        unchecked(() -> Files.write(ticketDir().resolve(name), bytes));
+        return this;
+    }
+
+    private Path ticketDir() {
+        return unchecked(() -> Files.createDirectories(archives.resolve("t1")));
+    }
+
+    private static <T> T unchecked(ThrowingFn0<T> read) {
+        return Result.lift(Causes::fromThrowable, read).unwrap();
+    }
+
     /// The record goes to a real disk and is read back from it: `dir/<id>/record.json`.
     SealFixture onDisk(Path dir) {
         files = new DiskTickets(dir);
+        archives = dir;
         writer = DiskRecordWriter.diskRecordWriter(dir);
         return this;
     }
@@ -137,7 +179,7 @@ final class SealFixture {
     }
 
     Sealer sealer() {
-        return Sealer.sealer(this::run, windows(), BookStores.jsonStore(files), codec, writer, this::stop, findings);
+        return Sealer.sealer(this::run, windows(), BookStores.jsonStore(files), codec, writer, this::stop, findings, DiskArchiveStore.diskArchiveStore(archives));
     }
 
     private Result<CommandOutput> run(List<String> argv) {

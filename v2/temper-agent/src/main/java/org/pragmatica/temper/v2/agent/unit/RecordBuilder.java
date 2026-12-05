@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.unit;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.protocol.check.Components;
+import org.pragmatica.temper.v2.protocol.record.ArchiveRef;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
@@ -17,7 +18,8 @@ import static org.pragmatica.lang.Option.some;
 /// submitted, whether a cancel was requested) and takes the unit's own facts (`SealFacts`) in `record`: the exit, its `rc`, the unit's
 /// start and end, the window, and the run's findings (`RecordFindings`: the test counts, the manifest result and the summary, VR1-VR3)
 /// in `record`; none of those has a default here, so a record is never built on a made-up zero. The mutate block (VR6, §8) is not
-/// this package's and stays none. MARKED GUESS: `diskFreeEnd` stays none, because the workspace path it is read
+/// this package's and stays none; the archive's pointer is the one the seal gives (the archive is built before the record, so the
+/// pointer is in the bytes the record's hash covers). MARKED GUESS: `diskFreeEnd` stays none, because the workspace path it is read
 /// from is the job book's.
 public record RecordBuilder(TicketId id,
                             String host,
@@ -55,7 +57,7 @@ public record RecordBuilder(TicketId id,
 
     /// The record of a unit that ended with these facts. `rc` is the build's own return code: the one an `exited` exit carries,
     /// and none for every other exit (a stopped unit has none worth recording, FI52).
-    public Result<TicketRecord> record(SealFacts facts, RecordFindings findings) {
+    public Result<TicketRecord> record(SealFacts facts, RecordFindings findings, Option<ArchiveRef> archive) {
         return TicketRecord.ticketRecord(id,
                                          spec,
                                          host,
@@ -74,7 +76,8 @@ public record RecordBuilder(TicketId id,
                                          findings.counts(),
                                          findings.manifest(),
                                          findings.summary(),
-                                         none());
+                                         none(),
+                                         archive);
     }
 
     private static Option<Integer> rcOf(Exit exit) {

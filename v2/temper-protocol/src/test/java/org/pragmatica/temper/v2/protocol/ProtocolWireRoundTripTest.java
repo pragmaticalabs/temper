@@ -14,6 +14,7 @@ import org.pragmatica.temper.v2.protocol.admin.AdminAct;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
+import org.pragmatica.temper.v2.protocol.record.ArchiveRef;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
@@ -127,7 +128,8 @@ class ProtocolWireRoundTripTest {
                                          Exit.Exited.exited(1), some(1), true, WindowKills.OWN, windowDeltas(),
                                          Counts.counts(Counts.PluginCount.pluginCount(5, 2), Counts.PluginCount.pluginCount(3, 0)),
                                          ManifestResult.manifestResult(Set.of("A"), Set.of("A")), Summary.summary(List.of("A#b"), "boom"),
-                                         some(MutateBlock.mutateBlock(List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED))).unwrap()))
+                                         some(MutateBlock.mutateBlock(List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED))).unwrap()),
+                                         some(ArchiveRef.archiveRef("ab".repeat(32), 2048).unwrap()))
                            .unwrap();
     }
 

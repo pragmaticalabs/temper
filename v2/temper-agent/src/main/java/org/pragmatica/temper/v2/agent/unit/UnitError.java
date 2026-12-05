@@ -170,4 +170,21 @@ public sealed interface UnitError extends Cause {
             return FACTORY.apply(path, reason);
         }
     }
+
+    /// The archive of a run could not be read, built or kept: nothing was sealed.
+    record ArchiveNotBuilt(String path, String reason, String message) implements UnitError {
+        public ArchiveNotBuilt(String path, String reason, String message) {
+            this.path = path;
+            this.reason = reason;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<ArchiveNotBuilt, String, String> FACTORY = Causes.forTwoValues("Cannot build or keep the archive at %s: %s",
+                                                                                        ArchiveNotBuilt::new);
+
+        public static ArchiveNotBuilt archiveNotBuilt(String path, String reason) {
+            return FACTORY.apply(path, reason);
+        }
+    }
 }
