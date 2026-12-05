@@ -16,7 +16,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class AgentMainWiresTheHostTest {
     @Test
     void assembledLoop_usesTheHostSourceAndTheHostBook(@TempDir Path home) {
-        var loop = AgentMain.assemble(Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "h", "HOME", home.toString())).unwrap();
+        var loop = AgentMain.assemble(Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "h", "HOME", home.toString(),
+                                             "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh")).unwrap();
 
         assertThat(loop.source()).isInstanceOf(HostPollSource.class);
         assertThat(loop.book()).isInstanceOf(HostBook.class);

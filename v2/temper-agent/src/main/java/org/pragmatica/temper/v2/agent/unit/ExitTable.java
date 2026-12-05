@@ -24,7 +24,7 @@ import static org.pragmatica.lang.Result.success;
 /// |---|---|---|
 /// | `oom-kill` | any | `oom` (it carries no scope) |
 /// | `timeout` | any | `timeout` |
-/// | any other | `exited` | `exited(ExecMainStatus)` |
+/// | any other | `exited` | `exited(ExecMainStatus)`; `exited(0)` only for `active/exited` + `success`, else `stopped(SIGTERM)` |
 /// | any other | `killed` or `dumped` | `stopped(signal)` |
 ///
 /// Design D:798-808 row 3 reads `timeout` with `killed`/`dumped`; ruling C-V211 widens it to every code: a process the deadline
@@ -71,6 +71,9 @@ public sealed interface ExitTable {
                                    "SIGPWR",
                                    "SIGSYS");
 
+    /// The number of `SIGTERM`: the signal a stop job sends first.
+    int STOP_SIGNAL = 15;
+
     /// The exit of the unit the status describes.
     static Result<Exit> exit(UnitStatus status) {
         return switch (status) {
@@ -98,10 +101,32 @@ public sealed interface ExitTable {
 
     private static Result<Exit> byCode(Loaded loaded) {
         return switch (loaded.execMainCode()) {
-            case "exited", "1" -> success(Exited.exited(loaded.execMainStatus()));
+            case "exited", "1" -> exited(loaded);
             case "killed", "dumped", "2", "3" -> killed(loaded);
             default -> UnitError.Unknown.unknown("ExecMainCode " + loaded.execMainCode()).result();
         };
+    }
+
+    /// The PASS predicate (C-FAST-P3A): `exited(0)` is the exit of a unit that is `active/exited` with `Result=success`, whose main
+    /// process exited by itself (`ExecMainCode=exited`) with status 0, all from the one `show` this status is. Any other `show` of a
+    /// main process that exited 0 is a stop job's (a trap that answers the TERM with 0, an external `systemctl stop`, the agent's own
+    /// cancel): it is `stopped(SIGTERM)`, so rule 5/9 read it as CANCELLED (the cancel asked) or LOST(signal) (none did), never PASSED.
+    /// MARKED GUESS: SIGTERM names that stop (it is what `KillMode=control-group` sends first); the rehearsal's P3 row settles
+    /// whether a stop job can leave a unit `active/exited`.
+    private static Result<Exit> exited(Loaded loaded) {
+        return loaded.execMainStatus() == 0 && !selfExited(loaded)
+               ? signal(STOP_SIGNAL).flatMap(Stopped::stopped)
+                       .map(stopped -> stopped)
+               : success(Exited.exited(loaded.execMainStatus()));
+    }
+
+    private static boolean selfExited(Loaded loaded) {
+        return loaded.activeState()
+                     .equals("active")
+               && loaded.subState()
+                        .equals("exited")
+               && loaded.result()
+                        .equals("success");
     }
 
     private static Result<Exit> killed(Loaded loaded) {

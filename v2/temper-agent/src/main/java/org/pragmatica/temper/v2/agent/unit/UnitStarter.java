@@ -14,6 +14,7 @@ import org.pragmatica.temper.v2.agent.unit.UnitStatus.NotLoaded;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
@@ -61,32 +62,36 @@ public record UnitStarter(CommandRunner runner,
 
     /// The identity of the unit the offer started, recorded; a failure when it did not start, started twice or started misplaced.
     public Result<UnitIdentity> start(Offer offer) {
+        return start(offer.id(), offer.budget(), offer.spec());
+    }
+
+    /// The identity of the unit of ticket `id` started with the budget and spec the ticket's `accept.json` holds, recorded.
+    public Result<UnitIdentity> start(TicketId id, long budget, Spec spec) {
         return argv.manager()
                    .equals(manager)
-               ? recordedBefore(offer)
+               ? recordedBefore(id, budget, spec)
                : UnitError.ManagerMismatch.managerMismatch(manager.uid(),
                                                            argv.manager().uid())
                                           .result();
     }
 
-    private Result<UnitIdentity> recordedBefore(Offer offer) {
-        return identities.find(offer.id())
+    private Result<UnitIdentity> recordedBefore(TicketId id, long budget, Spec spec) {
+        return identities.find(id)
                          .flatMap(found -> found.isPresent()
-                                           ? UnitError.AlreadyRecorded.alreadyRecorded(offer.id().value(),
+                                           ? UnitError.AlreadyRecorded.alreadyRecorded(id.value(),
                                                                                        BookPaths.UNIT)
                                                                       .result()
-                                           : launched(offer));
+                                           : launched(id, budget, spec));
     }
 
-    private Result<UnitIdentity> launched(Offer offer) {
-        return argv.start(offer)
+    private Result<UnitIdentity> launched(TicketId id, long budget, Spec spec) {
+        return argv.start(id, budget, spec)
                    .flatMap(this::ran)
                    .flatMap(done -> UnitStatus.read(runner,
                                                     manager,
-                                                    UnitStatus.unitName(offer.id().value())))
+                                                    UnitStatus.unitName(id.value())))
                    .flatMap(UnitStarter::loaded)
-                   .flatMap(live -> identified(offer.id(),
-                                               live));
+                   .flatMap(live -> identified(id, live));
     }
 
     private Result<Unit> ran(List<String> command) {

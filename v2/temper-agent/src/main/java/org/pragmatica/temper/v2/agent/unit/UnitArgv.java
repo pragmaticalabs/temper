@@ -8,6 +8,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 
@@ -64,23 +65,24 @@ public record UnitArgv(String uid, String jobScript) {
 
     /// The `systemd-run` vector of the offer's unit: refused when the budget is not above zero or the spec has no run deadline.
     public Result<List<String>> start(Offer offer) {
-        return Result.all(Verify.ensure(offer.budget(),
-                                        Verify.Is::positive,
-                                        UnitError.NoBudget::noBudget),
-                          offer.spec()
-                               .runDeadlineSeconds()
-                               .toResult(UnitError.NoRunDeadline.noRunDeadline(offer.id().text())))
-                     .map((budget, seconds) -> argv(offer, budget, seconds));
+        return start(offer.id(), offer.budget(), offer.spec());
     }
 
-    private List<String> argv(Offer offer, long budget, int seconds) {
+    /// The `systemd-run` vector of the unit of ticket `id` with the budget `budget` the book holds and the spec `accept.json` holds:
+    /// what the start has after an `accept.json` is written, when the offer is no longer in hand.
+    public Result<List<String>> start(TicketId id, long budget, Spec spec) {
+        return Result.all(Verify.ensure(budget, Verify.Is::positive, UnitError.NoBudget::noBudget),
+                          spec.runDeadlineSeconds().toResult(UnitError.NoRunDeadline.noRunDeadline(id.text())))
+                     .map((bytes, seconds) -> argv(id, spec, bytes, seconds));
+    }
+
+    private List<String> argv(TicketId id, Spec spec, long budget, int seconds) {
         return Stream.of(manager().command(PROGRAM,
-                                           List.of("--unit=" + UnitStatus.unitName(offer.id().text())))
-                                .stream(),
-                         properties(offer.spec().kind(),
+                                           List.of("--unit=" + UnitStatus.unitName(id.text()))).stream(),
+                         properties(spec.kind(),
                                     budget,
                                     seconds).flatMap(UnitArgv::property),
-                         environment(offer).map(UnitArgv::setenv),
+                         environment(id, spec).map(UnitArgv::setenv),
                          Stream.of(jobScript))
                      .flatMap(parts -> parts)
                      .toList();
@@ -104,10 +106,9 @@ public record UnitArgv(String uid, String jobScript) {
                : Stream.empty();
     }
 
-    private Stream<String> environment(Offer offer) {
-        return Stream.of("MAVEN_ARGS=" + String.join(" ",
-                                                     offer.spec().mavenArguments()),
-                         "TEMPER_TICKET=" + offer.id().text(),
+    private Stream<String> environment(TicketId id, Spec spec) {
+        return Stream.of("MAVEN_ARGS=" + String.join(" ", spec.mavenArguments()),
+                         "TEMPER_TICKET=" + id.text(),
                          "DOCKER_HOST=unix:///run/user/" + uid + "/docker.sock");
     }
 

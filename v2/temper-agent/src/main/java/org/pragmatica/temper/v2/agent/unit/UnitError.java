@@ -42,6 +42,22 @@ public sealed interface UnitError extends Cause {
         }
     }
 
+    /// A ticket whose `accept.json` states no spec: the unit has no kind, no run deadline and no Maven arguments to start with.
+    record NoSpec(String ticket, String message) implements UnitError {
+        public NoSpec(String ticket, String message) {
+            this.ticket = ticket;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NoSpec, String> FACTORY = Causes.forOneValue("The accept.json of ticket %s states no spec, so its unit cannot be started",
+                                                                      NoSpec::new);
+
+        public static NoSpec noSpec(String ticket) {
+            return FACTORY.apply(ticket);
+        }
+    }
+
     /// A uid that is not digits: `DOCKER_HOST` would name no rootless socket.
     record NotAUid(String uid, String message) implements UnitError {
         public NotAUid(String uid, String message) {

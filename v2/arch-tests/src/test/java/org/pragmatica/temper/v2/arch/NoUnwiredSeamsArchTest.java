@@ -197,8 +197,7 @@ class NoUnwiredSeamsArchTest {
         var entries = productionRegister();
 
         assertThat(tagViolations(entries, AnswerBody.class)).isEmpty();
-        assertThat(entries.stream().filter(entry -> REQUIRED_BY_RULING.contains(entry.seam())).map(Entry::tag)).as("stop, accept, start, grant")
-                                                                                                          .hasSize(4)
+        assertThat(entries.stream().filter(entry -> REQUIRED_BY_RULING.contains(entry.seam())).map(Entry::tag)).as("stop, accept, start, grant: wired by S-START, so none stays; a leftover is REQUIRED")
                                                                                                           .containsOnly("REQUIRED");
     }
 

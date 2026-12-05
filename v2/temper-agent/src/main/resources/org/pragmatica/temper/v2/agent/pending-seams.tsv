@@ -1,11 +1,6 @@
 # The register of pending stand-ins in the agent main classes (C-V219, C-V219-F3): one line per seam METHOD that fails naming what it waits for.
 # Columns (tab-separated): Class.method | tag | AnswerBody components it stands in for (comma list, or -) | controller file:line (NEVER-SENT only, else -) | what it waits for.
-# REQUIRED: the first-cutover controller can state what it stands in for, or the entry is wired by a later work package (U1/U2): the U5 rehearsal refuses while one is left.
+# REQUIRED: the first-cutover controller can state what it stands in for, or the entry is wired by a later work package (U1/U2): the U5 rehearsal refuses while one is left. S-START wired stop, start, accept, grant and discardOlderThan: none is left.
 # NEVER-SENT: the controller cannot emit the components it names; the contract test (AnswerLeavesTheAgentExtrasEmptyHttpTest) is red the day it can.
 # NoUnwiredSeamsArchTest holds the exact set of seam methods and the tag rules; U1/U2 delete entries.
-PendingUnitStop.stop	REQUIRED	-	-	WP8 identity-checked stop of a unit (U2)
-JobBookWriter.accept	REQUIRED	offers	-	WP8 accept.json write (U1)
-JobBookWriter.grant	REQUIRED	running	-	WP8 grant.json write, for an id that holds an accept.json (U1)
-JobBookWriter.start	REQUIRED	running	-	WP8 unit start (U1)
-JobBookWriter.discardOlderThan	REQUIRED	epoch	-	WP8 discard of older epochs, for a book that holds something: the controller states epoch on a new host first poll and on a readmit (PollRound Answered.issued, PollTransaction.java:191) and an agent that owns none adopts it with whatever book it holds
 HostExtras.unstated	NEVER-SENT	acks,hCtlOverride,desiredAgent,alarms	PollTransaction.java:196-199	the window, drift guard and self-update, for an answer that states one (the controller builds acks and alarms as List.of() and the override and desired agent as Option.none())
