@@ -1,0 +1,118 @@
+package org.pragmatica.temper.v2.controller;
+
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.controller.ControllerError.HostTransitionRefused;
+import org.pragmatica.temper.v2.protocol.poll.PollBody;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+
+
+/// One `hosts` row and its table (§3.2). `epoch` is the latest epoch issued to the host; it is live only while the state is
+/// `ACTIVE` or `DRAINING`, and a readmit issues the next one at the host's next poll, so an epoch number is never reused.
+/// `hNominal` is `H_nominal = Q - A` (AD4, §4.3): the poll of S1's protocol does not carry it (it arrives with T2), so it is an
+/// explicit field the Fleet slice writes (MARKED: not from `PollBody`).
+public record Host(HostName name,
+                   HostState state,
+                   long hNominal,
+                   Option<Long> epoch,
+                   Option<UtcInstant> lastPoll,
+                   Option<TunnelEvent> tunnel,
+                   Option<Report> report) {
+    public static Host host(HostName name,
+                            HostState state,
+                            long hNominal,
+                            Option<Long> epoch,
+                            Option<UtcInstant> lastPoll,
+                            Option<TunnelEvent> tunnel,
+                            Option<Report> report) {
+        return new Host(name, state, hNominal, epoch, lastPoll, tunnel, report);
+    }
+
+    /// A host the fleet knows and that has never polled.
+    public static Host newHost(HostName name, long hNominal) {
+        return new Host(name, HostState.NEW, hNominal, Option.none(), Option.none(), Option.none(), Option.none());
+    }
+
+    /// The host side of a poll: `RETIRED` answers `410`; `NEW` turns `ACTIVE` with the next epoch; any other is admitted as is.
+    public HostPoll polled() {
+        return switch (state) {
+            case RETIRED -> HostPoll.Gone.gone(this);
+            case NEW -> admittedWithNewEpoch();
+            case ACTIVE, DRAINING -> HostPoll.Admitted.admitted(this, Option.none());
+        };
+    }
+
+    /// C-S2-ALARM-INTEG: the host's latest poll lists an unreadable OOM window, so no run's verdict can be trusted there.
+    public boolean windowUnreadable() {
+        return report.filter(last -> last.localAlarms()
+                                         .contains(Alarms.WINDOW_UNREADABLE))
+                     .isPresent();
+    }
+
+    /// The fields the poll writes (§3.2): `last_poll` and what the controller's functions read of the report.
+    public Host reported(PollBody poll, Statement statement, UtcInstant at) {
+        return new Host(name,
+                        state,
+                        hNominal,
+                        epoch,
+                        Option.some(at),
+                        tunnel,
+                        Option.some(Report.report(poll.h(), poll.free(), poll.localAlarms(), statement.revokedHeld())));
+    }
+
+    /// `POST /api/v1/hosts/{h}/tunnel`.
+    public Host withTunnel(TunnelEvent event) {
+        return new Host(name, state, hNominal, epoch, lastPoll, Option.some(event), report);
+    }
+
+    /// `temper host drain h`: `ACTIVE -> DRAINING` (no offers).
+    public Result<Host> drained() {
+        return transition(HostState.ACTIVE, HostState.DRAINING, "drain");
+    }
+
+    /// `temper host undrain h`: `DRAINING -> ACTIVE`.
+    public Result<Host> undrained() {
+        return transition(HostState.DRAINING, HostState.ACTIVE, "undrain");
+    }
+
+    /// `temper host retire h`: `ACTIVE`/`DRAINING -> RETIRED`, the epoch revoked. Its `RUNNING` tickets seal
+    /// `LOST(host-retired)` in the same transaction (`Ticket.retiredFrom`).
+    public Result<Host> retired() {
+        return state.live()
+               ? Result.success(withState(HostState.RETIRED))
+               : HostTransitionRefused.hostTransitionRefused(name, "retire").result();
+    }
+
+    /// `temper host readmit h`: `RETIRED -> NEW`; the next poll issues a new epoch.
+    public Result<Host> readmitted() {
+        return transition(HostState.RETIRED, HostState.NEW, "readmit");
+    }
+
+    /// The epoch the host's tickets may run on: none unless the state is live.
+    public Option<Long> liveEpoch() {
+        return epoch.filter(_ -> state.live());
+    }
+
+    private HostPoll admittedWithNewEpoch() {
+        var next = epoch.map(issued -> issued + 1).or(1L);
+
+        return HostPoll.Admitted.admitted(new Host(name,
+                                                   HostState.ACTIVE,
+                                                   hNominal,
+                                                   Option.some(next),
+                                                   lastPoll,
+                                                   tunnel,
+                                                   report),
+                                          Option.some(next));
+    }
+
+    private Result<Host> transition(HostState from, HostState to, String verb) {
+        return state == from
+               ? Result.success(withState(to))
+               : HostTransitionRefused.hostTransitionRefused(name, verb).result();
+    }
+
+    private Host withState(HostState next) {
+        return new Host(name, next, hNominal, epoch, lastPoll, tunnel, report);
+    }
+}

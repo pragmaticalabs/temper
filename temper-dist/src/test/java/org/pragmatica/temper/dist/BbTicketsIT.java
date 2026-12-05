@@ -68,6 +68,10 @@ class BbTicketsIT {
     }
 
     private BbFixtures.Outcome list(String... args) throws Exception {
+        return listWith(SCRIPT, args);
+    }
+
+    private BbFixtures.Outcome listWith(Path script, String... args) throws Exception {
         var env = new HashMap<String, String>();
 
         env.put("PATH", System.getenv("PATH"));
@@ -76,7 +80,7 @@ class BbTicketsIT {
         env.put("USER", System.getProperty("user.name"));
         env.put("BB_TEST_QUEUE_ROOT", queue.toString());
         env.put("BB_TICKETS_NOW", Long.toString(NOW));
-        var command = new ArrayList<String>(List.of("bash", SCRIPT.toString()));
+        var command = new ArrayList<String>(List.of("bash", script.toString()));
 
         command.addAll(List.of(args));
 
@@ -365,6 +369,29 @@ class BbTicketsIT {
 
         assertThat(out.rc()).as(out.stderr()).isZero();
         assertThat(progressAt(out, "r1")).isEqualTo(Long.toString(NOW - 300));
+    }
+
+    /// #189: the report directories are the definition in the bb-queue-lib.sh beside the script, nothing spelled in bb-tickets: with the real
+    /// definition an execution's own surefire-reports-one-carrier is progress, and a staged lib that defines only `x-reports` makes exactly that
+    /// directory the progress. Mutation: the read of the definition removed or replaced by a list in bb-tickets -> red.
+    @Test
+    void progressAt_followsTheLibsReportDirectoryDefinition() throws Exception {
+        var co = Files.createDirectories(dir.resolve("co"));
+
+        report(co, "m1", "surefire-reports", "TEST-a.xml", NOW - 1000);
+        report(co, "m2", "surefire-reports-one-carrier", "TEST-b.xml", NOW - 300);
+        report(co, "m3", "x-reports", "TEST-c.xml", NOW - 100);
+        ticket("running", "r1", "id=r1\nco=" + co + "\nstarted=" + (NOW - 5000) + "\ngroup=1\n");
+        var tools = Files.createDirectories(dir.resolve("tools"));
+
+        Files.copy(SCRIPT, tools.resolve("bb-tickets"));
+        Files.writeString(tools.resolve("bb-queue-lib.sh"),
+                          Files.readString(BbFixtures.OPS_BB.resolve("bb-queue-lib.sh")).replaceAll("(?m)^BB_REPORT_DIRS=.*$", "BB_REPORT_DIRS='x-reports'"));
+        var real = list();
+        var staged = listWith(tools.resolve("bb-tickets"));
+
+        assertThat(progressAt(real, "r1")).as(real.stderr()).isEqualTo(Long.toString(NOW - 300));
+        assertThat(progressAt(staged, "r1")).as(staged.stderr()).isEqualTo(Long.toString(NOW - 100));
     }
 
     @Test

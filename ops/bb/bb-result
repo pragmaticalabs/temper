@@ -34,7 +34,7 @@
 # Exit: 0 a summary of a DONE ticket was printed (the verdict is the rc field, not the exit status); 3 the ticket is waiting or running
 #   (`ticket=<id> state=waiting|running: not finished; use bb-await --ticket <id>`); 4 unknown ticket (in none of waiting/running/done);
 #   2 usage, including a malformed id.
-# REPORT SELECTION: only <co>/**/target/surefire-reports/TEST-*.xml and <co>/**/target/failsafe-reports/TEST-*.xml whose mtime is at or
+# REPORT SELECTION: only <co>/**/target/<report directory>/**/TEST-*.xml (BB_REPORT_DIRS of bb-queue-lib.sh, #189) whose mtime is at or
 #   after the ticket's started=. .git, .m2-local, .bb, node_modules and every src directory are pruned (fixture TEST-*.xml under
 #   src/test/resources are never counted), a target directory is entered only for its two report directories, depth at most 8 below
 #   the checkout, 20 s. Counts are the sum of the testsuite attributes tests/failures/errors/skipped per file; an unparseable file is
@@ -52,6 +52,7 @@
 #   checkout's latest build, and that run's newer reports are counted as the ticket's. Only bb-build runs are told apart.
 #   Only regular files are read (a FIFO or device named TEST-*.xml is skipped). Every character that is not printable (ESC, NUL, DEL, C1,
 #   a byte that is not UTF-8) is printed as `?` in text and --json alike, so a log or a test message cannot drive the terminal.
+import fnmatch
 import json
 import os
 import re
@@ -66,7 +67,25 @@ KEY_RE = re.compile(r'^([A-Za-z_]{1,32})=(.*)$')
 LINE_CUT = 300
 MSG_CUT = 1000
 PRUNE = {'.git', '.m2-local', '.bb', 'node_modules', 'src'}
-REPORT_DIRS = {'surefire-reports', 'failsafe-reports'}
+
+
+def report_dirs():
+    """The report-directory globs of the build: BB_REPORT_DIRS of bb-queue-lib.sh (#189), asked through bash like run_current; [] when the lib
+    cannot be read or defines none (no report is then found, and every verdict built from it says so: never a second spelling of the names)."""
+    lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'bb-queue-lib.sh')
+    try:
+        r = subprocess.run(['bash', '-c', 'LIB_READONLY=1; . "$1" > /dev/null 2>&1 || exit 99; printf %s "$BB_REPORT_DIRS"', 'bb-result', lib],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return r.stdout.decode('utf-8', 'replace').split() if r.returncode == 0 else []
+
+
+REPORT_DIRS = report_dirs()
+
+
+def is_report_dir(name):
+    return any(fnmatch.fnmatchcase(name, g) for g in REPORT_DIRS)
 MAX_DEPTH = 8
 WALK_SECONDS = 20
 LOG_HEAD = 64 * 1024 * 1024
@@ -135,22 +154,23 @@ def find_reports(co, started):
         depth = root.rstrip('/').count('/') - base_depth
         name = os.path.basename(root)
         parent = os.path.basename(os.path.dirname(root))
-        if name in REPORT_DIRS and parent == 'target':
+        if is_report_dir(name) and parent == 'target':
             subdirs[:] = []
             if depth + 1 <= MAX_DEPTH:
-                for f in files:
-                    if f.startswith('TEST-') and f.endswith('.xml'):
-                        p = os.path.join(root, f)
-                        try:
-                            st = os.stat(p)
-                            if stat.S_ISREG(st.st_mode) and st.st_mtime >= started:   # a FIFO or device would block the parse
-                                found.append(p)
-                                dirs.add(root)
-                        except OSError:
-                            pass
+                for below, _, below_files in os.walk(root):   # an execution's launcher XML sits one or two levels down (<ticket>/[run<i>/])
+                    for f in below_files:
+                        if f.startswith('TEST-') and f.endswith('.xml'):
+                            p = os.path.join(below, f)
+                            try:
+                                st = os.stat(p)
+                                if stat.S_ISREG(st.st_mode) and st.st_mtime >= started:   # a FIFO or device would block the parse
+                                    found.append(p)
+                                    dirs.add(below)
+                            except OSError:
+                                pass
             continue
         if name == 'target':
-            subdirs[:] = [d for d in subdirs if d in REPORT_DIRS]
+            subdirs[:] = [d for d in subdirs if is_report_dir(d)]
         else:
             subdirs[:] = [d for d in subdirs if d not in PRUNE]
         if depth >= MAX_DEPTH:
