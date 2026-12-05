@@ -70,4 +70,33 @@ class GateSurfaceTest {
         assertThat(calls).hasSize(1);
         assertThat(calls.getFirst()).contains("subprocess.run(argv");
     }
+
+    /// C-GATE-PARSE's enforcer: no byte of a caller-supplied path reaches an open() the gate performs. The gate has exactly these
+    /// open sites, each reached with a path built from the environment's fixed root, a fixed name or a kernel-listed pid or cgroup
+    /// directory; a new site (or a changed argument) fails here and needs a new ruling, not a new line in this list.
+    @Test
+    void theGateOpensOnlyItsFixedPaths_noOpenSiteTakesACallerPath() throws Exception {
+        var lines = List.of(Files.readString(GateFixture.GATE).split("\n"));
+        var opens = lines.stream()
+                         .filter(l -> l.matches(".*((?<![\\w.])open\\(|\\bio\\.|pathlib|\\bPath\\(|read_text|read_bytes|\\bos\\.(open|fdopen|scandir|listdir|walk|popen)\\().*"))
+                         .map(String::strip)
+                         .collect(Collectors.toList());
+        var reads = lines.stream()
+                         .filter(l -> l.contains("host_read(") && !l.contains("def host_read("))
+                         .map(String::strip)
+                         .collect(Collectors.toList());
+
+        assertThat(opens).containsExactly("fd = os.open(where, flags)",
+                                          "with os.fdopen(fd, \"rb\", closefd=False) as handle:",
+                                          "with os.scandir(where) as entries:");
+        assertThat(reads).containsExactly("state, data = host_read(INPUT, env.path(INPUT_DIR + \"/\" + name), env.owner)",
+                                          "state, entries = host_read(LISTING, base)",
+                                          "state, sub = host_read(LISTING, below)",
+                                          "state, data = host_read(FILE, where)",
+                                          "status = host_read(FILE, self.env.path(\"/proc/%d/status\" % pid))",
+                                          "stat_line = host_read(FILE, self.env.path(\"/proc/%d/stat\" % pid))",
+                                          "state, data = host_read(FILE, self.env.path(\"/etc/login.defs\"))",
+                                          "state, out = host_read(COMMAND, (\"systemctl show %s\" % unit, command))");
+        assertThat(lines).as("--parse is given its input as bytes, never a path").contains("def parse_form(kind, stdin):");
+    }
 }

@@ -8,6 +8,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -50,13 +51,9 @@ class GateTotalTest {
         return host.run("--check", "reboot");
     }
 
+    /// `file` names the kind the lint pipes: the rows file or hosts.map; the bytes go in on stdin, no path is given.
     private GateFixture.Result parseWith(String file, String text) throws Exception {
-        var path = dir.resolve("lint").resolve(file);
-
-        Files.createDirectories(path.getParent());
-        Files.write(path, bytes(text));
-
-        return GateFixture.runInstalled("--parse", path.toString());
+        return GateFixture.runInstalledWithStdin(bytes(text), "--parse", file.equals("hosts.map") ? "hosts" : "rows");
     }
 
     private static final String ONE = "id: extra\nkind: read\nact: gate /usr/local/lib/temper-gate/x | target: the host\n";
@@ -267,10 +264,13 @@ class GateTotalTest {
         assertThat(result.err()).doesNotContain("is not a row id");
     }
 
-    // ---- --parse <path>
+    // ---- --parse <rows|hosts>, the bytes on stdin (C-GATE-PARSE: no byte of a caller-supplied path reaches an open())
+
+    /// The bound: the largest legal rows file x 2 (the largest on record is 41,708 bytes; rounded up to 64 KiB, doubled).
+    static final int CAP = 2 * 64 * 1024;
 
     @Test
-    void parse_emitsTheCanonicalForm_ofTheFileGiven() throws Exception {
+    void parse_emitsTheCanonicalForm_ofTheBytesGiven() throws Exception {
         var rows = parseWith("host-gates.rows", GateFixture.ROWS);
         var hosts = parseWith("hosts.map", "bigboy bigboy-temper temper\ncloudbb-10 cloudbb-10-temper temper\n");
 
@@ -289,7 +289,7 @@ class GateTotalTest {
     }
 
     @Test
-    void parse_readsOnlyThePathGiven_notTheInstalledFiles() throws Exception {
+    void parse_readsOnlyStdin_notTheInstalledFiles() throws Exception {
         host.installed();
         var result = parseWith("hosts.map", "other other-temper temper\n");
 
@@ -299,59 +299,114 @@ class GateTotalTest {
 
     @Test
     void parse_refusesWhatCheckRefuses() throws Exception {
-        var path = dir.resolve("lint").resolve("hosts.map");
-
-        Files.createDirectories(path.getParent());
-        Files.writeString(path, "cloudbb-10 | x temper\n");
-        var result = GateFixture.runInstalled("--parse", path.toString());
+        var result = parseWith("hosts.map", "cloudbb-10 | x temper\n");
 
         assertThat(result.rc()).isEqualTo(83);
         assertThat(result.err()).contains("hosts.map line 1 is not '<block> <v2 alias> <v2 uid>'");
         assertThat(result.out()).isEmpty();
     }
 
+    /// Each of these gives 83 with stdin left open and never closed: a gate that read stdin would block until the harness times
+    /// the case out, so a pass means no read. `/dev/zero` and the symlink and the FIFO are the failure inputs of v217d H1.
+    @ParameterizedTest
+    @ValueSource(strings = {"--parse", "--parse hosts.map", "--parse host-gates.rows", "--parse ROWS", "--parse Hosts", "--parse rows extra",
+                            "--parse rows rows", "--parse hosts --parse", "--parse /dev/zero", "--parse /dev/stdin",
+                            "--parse x --check", "--parse -"})
+    @Timeout(30)
+    void parse_withAnythingButOneKindToken_is83_beforeStdinIsRead(String line) throws Exception {
+        var result = GateFixture.runInstalledWithStdin(null, line.split(" "));
+
+        assertThat(result.rc()).as(line).isEqualTo(83);
+        assertThat(result.out()).isEmpty();
+        assertThat(result.err()).contains("--parse takes one of: rows, hosts");
+    }
+
     @Test
-    void parse_ofAnAbsentFile_is83() throws Exception {
-        var result = GateFixture.runInstalled("--parse", dir.resolve("none").resolve("hosts.map").toString());
+    @Timeout(30)
+    void parse_ofASymlinkToDevZero_is83_andNothingIsOpened() throws Exception {
+        var link = dir.resolve("x").resolve("hosts.map");
 
-        assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains("hosts.map absent");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"standing", "ledger", "rows", "host-gates.rows.bak", "hosts.map\n", "Hosts.map", "hosts.mapx"})
-    void parse_ofAFileThatIsNeitherTheRowsNorTheHostsMap_is83(String name) throws Exception {
-        var file = dir.resolve("lint").resolve(name);
-
-        Files.createDirectories(file.getParent());
-        Files.writeString(file, "a b c\n");
-        var result = GateFixture.runInstalled("--parse", file.toString());
+        Files.createDirectories(link.getParent());
+        Files.createSymbolicLink(link, Path.of("/dev/zero"));
+        var result = GateFixture.runInstalledWithStdin(null, "--parse", link.toString());
 
         assertThat(result.rc()).isEqualTo(83);
         assertThat(result.out()).isEmpty();
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"a b", "tab\there"})
-    void parse_ofAPathOutsideThePathGrammar_is83(String directory) throws Exception {
-        var file = dir.resolve(directory).resolve("hosts.map");
+    @Test
+    @Timeout(30)
+    void parse_ofAFifoPath_is83_andNothingIsOpened() throws Exception {
+        var fifo = dir.resolve("x").resolve("hosts.map");
 
-        Files.createDirectories(file.getParent());
-        Files.writeString(file, "a b c\n");
-        var result = GateFixture.runInstalled("--parse", file.toString());
+        Files.createDirectories(fifo.getParent());
+        var made = new ProcessBuilder("mkfifo", fifo.toString()).inheritIO().start().waitFor();
+
+        assertThat(made).isZero();
+        // a gate that opened this for reading would block in open(2): the harness's 60 s would expire
+        var result = GateFixture.runInstalledWithStdin(null, "--parse", fifo.toString());
 
         assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains("is not a path to");
         assertThat(result.out()).isEmpty();
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"--parse", "--parse a b", "--parse x --check", "--check reboot --parse x"})
-    void parse_takesExactlyOnePath(String line) throws Exception {
-        var result = GateFixture.runInstalled(line.split(" "));
+    @Test
+    @Timeout(30)
+    void parse_ofARegularFilePath_is83_theGateTakesNoPath() throws Exception {
+        var file = dir.resolve("lint").resolve("hosts.map");
 
-        assertThat(result.rc()).isEqualTo(64);
-        assertThat(result.err()).startsWith("temper-gate: refuse 64 usage");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "a b c\n");
+        var result = GateFixture.runInstalledWithStdin("a b c\n".getBytes(StandardCharsets.UTF_8), "--parse", file.toString());
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.out()).isEmpty();
+    }
+
+    private static byte[] rowsOfLength(int length) {
+        var head = "id: a\nkind: read\n";
+        var filler = new StringBuilder(head);
+
+        while (length - filler.length() > 0) {
+            var room = length - filler.length();
+
+            filler.append('#').append("x".repeat(Math.max(0, Math.min(room - 2, 79)))).append('\n');
+        }
+
+        return bytes(filler.toString());
+    }
+
+    @Test
+    void parse_ofExactlyTheCap_isParsed() throws Exception {
+        var input = rowsOfLength(CAP);
+
+        assertThat(input).hasSize(CAP);
+        var result = GateFixture.runInstalledWithStdin(input, "--parse", "rows");
+
+        assertThat(result.rc()).isZero();
+        assertThat(result.out()).isEqualTo("row a read 0\n");
+    }
+
+    @Test
+    @Timeout(30)
+    void parse_ofCapPlusOneBytes_is83_beforeParsing() throws Exception {
+        var input = rowsOfLength(CAP + 1);
+
+        assertThat(input).hasSize(CAP + 1);
+        var result = GateFixture.runInstalledWithStdin(input, "--parse", "rows");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.out()).isEmpty();
+        assertThat(result.err()).contains("exceeds " + CAP + " bytes");
+    }
+
+    @Test
+    @Timeout(30)
+    void parse_ofCapPlusOneBytesThatAreNotEvenText_isTheCapRefusal_notTheGrammarOne() throws Exception {
+        var result = GateFixture.runInstalledWithStdin(new byte[CAP + 1], "--parse", "hosts");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).contains("exceeds " + CAP + " bytes");
     }
 
     // ---- integers
