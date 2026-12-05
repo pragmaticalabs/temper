@@ -21,6 +21,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class GroupSetIsTemperOnlyTest {
     private static final String ID_GROUPS = DriftFixture.ID_GROUPS;
     private static final int OTHER_GID = 5000;
+    private static final int DOCKER_GID = 999;
+    private static final String FOUR_1500 = "1500\t1500\t1500\t1500";
 
     private static void assertRed(DriftReading reading, String naming) {
         assertThat(reading.headroomZero()).isTrue();
@@ -113,10 +115,10 @@ class GroupSetIsTemperOnlyTest {
         var fixture = DriftFixture.clean(dir);
 
         fixture.commands.on(DriftFixture.PASSWD_ROW, 0, "temper:x:1001:1500::/home/temper:/bin/bash\n");
-        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), DriftFixture.statusOf("1500"));
-        fixture.host.file(HostPath.PROC_STATUS.of(DriftFixture.MANAGER_PID), DriftFixture.statusOf("1500"));
+        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), DriftFixture.statusOf(FOUR_1500, "1500"));
+        fixture.host.file(HostPath.PROC_STATUS.of(DriftFixture.MANAGER_PID), DriftFixture.statusOf(FOUR_1500, "1500"));
         assertThat(fixture.readOk().differences()).isEmpty();
-        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), DriftFixture.statusOf("1001"));
+        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), DriftFixture.statusOf("1500"));
         assertRed(fixture.readOk(), "agent");
     }
 
@@ -143,6 +145,70 @@ class GroupSetIsTemperOnlyTest {
         var fixture = DriftFixture.clean(dir);
 
         fixture.commands.on(ID_GROUPS, 0, output);
+        assertThat(fixture.read().isFailure()).isTrue();
+    }
+
+    /// G4 reversed (CTO): `Groups:` lists only the supplementary groups, so the primary gid is read from `Gid:`, all four of its
+    /// fields (real, effective, saved, filesystem), each of which must be temper's gid.
+    private static String gidsWith(int index, int gid) {
+        var fields = new String[]{"1001", "1001", "1001", "1001"};
+        fields[index] = String.valueOf(gid);
+        return String.join("\t", fields);
+    }
+
+    @Test
+    void anAgentWhosePrimaryGidIsDockerIsRedAndNamesIt(@TempDir Path dir) {
+        var fixture = DriftFixture.clean(dir);
+        var docker = DOCKER_GID + "\t" + DOCKER_GID + "\t" + DOCKER_GID + "\t" + DOCKER_GID;
+
+        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), DriftFixture.statusOf(docker, "1001"));
+        assertRed(fixture.readOk(), "agent");
+        assertThat(String.join(" ", fixture.readOk().differences())).contains(String.valueOf(DOCKER_GID));
+    }
+
+    @Test
+    void aManagerWhosePrimaryGidIsDockerIsRedAndNamesIt(@TempDir Path dir) {
+        var fixture = DriftFixture.clean(dir);
+        var docker = DOCKER_GID + "\t" + DOCKER_GID + "\t" + DOCKER_GID + "\t" + DOCKER_GID;
+
+        fixture.host.file(HostPath.PROC_STATUS.of(DriftFixture.MANAGER_PID), DriftFixture.statusOf(docker, "1001"));
+        assertRed(fixture.readOk(), "manager");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3})
+    void oneGidFieldOfTheAgentDifferingIsRed(int index, @TempDir Path dir) {
+        var fixture = DriftFixture.clean(dir);
+
+        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), DriftFixture.statusOf(gidsWith(index, DOCKER_GID), "1001"));
+        assertRed(fixture.readOk(), "agent");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3})
+    void oneGidFieldOfTheManagerDifferingIsRed(int index, @TempDir Path dir) {
+        var fixture = DriftFixture.clean(dir);
+
+        fixture.host.file(HostPath.PROC_STATUS.of(DriftFixture.MANAGER_PID),
+                          DriftFixture.statusOf(gidsWith(index, DOCKER_GID), "1001"));
+        assertRed(fixture.readOk(), "manager");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "1001", "1001\t1001\t1001", "1001\t1001\t1001\t1001\t1001", "1001\t1001\tdocker\t1001"})
+    void aGidLineThatIsNotFourIdsIsUnreadNeverGreen(String gids, @TempDir Path dir) {
+        var fixture = DriftFixture.clean(dir);
+
+        fixture.host.file(HostPath.PROC_SELF_STATUS.path(), DriftFixture.statusOf(gids, "1001"));
+        assertThat(fixture.read().isFailure()).isTrue();
+    }
+
+    @Test
+    void aStatusWithoutAGidLineIsUnreadNeverGreen(@TempDir Path dir) {
+        var fixture = DriftFixture.clean(dir);
+
+        fixture.host.file(HostPath.PROC_STATUS.of(DriftFixture.MANAGER_PID),
+                          "Name:\tjava\nUid:\t1001\t1001\t1001\t1001\nGroups:\t1001 \n");
         assertThat(fixture.read().isFailure()).isTrue();
     }
 }

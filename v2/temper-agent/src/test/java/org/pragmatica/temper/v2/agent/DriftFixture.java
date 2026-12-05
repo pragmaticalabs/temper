@@ -134,7 +134,12 @@ final class DriftFixture {
 
     /// A `/proc/<pid>/status` of uid 1001 with the given supplementary gids, as the kernel spells the line.
     static String statusOf(String groups) {
-        return "Name:\tjava\nUid:\t1001\t1001\t1001\t1001\nGid:\t1001\t1001\t1001\t1001\nGroups:\t" + groups + " \nThreads:\t4\n";
+        return statusOf("1001\t1001\t1001\t1001", groups);
+    }
+
+    /// The same with the `Gid:` line spelled as given (its four ids, or what the test makes of it).
+    static String statusOf(String gids, String groups) {
+        return "Name:\tjava\nUid:\t1001\t1001\t1001\t1001\nGid:\t" + gids + "\nGroups:\t" + groups + " \nThreads:\t4\n";
     }
 
     private void scriptCommands() {
