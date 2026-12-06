@@ -180,7 +180,7 @@ final class ProvisionTermsScenarios {
         return m;
     }
 
-    private static void aFailedSshdCheckLeavesEverySshdFileAsItWas(ProvisionFixture f, Path script, String label, String owner) throws Exception {
+    private static void aFailedSshdCheckLeavesEverySshdFileAsItWas(ProvisionFixture f, Path script, String label) throws Exception {
         var before = sshFiles(f);
         var r = f.live(script);
 
@@ -196,21 +196,21 @@ final class ProvisionTermsScenarios {
         var f = ProvisionScenarios.fresh(work);
 
         f.flag("sshd.reject");
-        aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "sshd -t fails", null);
+        aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "sshd -t fails");
     }
 
     static void aDropInThatDoesNotSelectTheRootOwnedKeyFileIsAFailureAndNoReloadHappens(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
         f.flag("sshd.nomatch");
-        aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "sshd -T selects no key", null);
+        aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "sshd -T selects no key");
     }
 
     static void aDropInThatChangesRootsSettingsIsAFailureAndIsRestored(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
         Files.writeString(work.resolve("sshd.leak"), "root");
-        aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "root's settings change", null);
+        aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "root's settings change");
     }
 
     static void aDropInThatChangesTheOwnersLoginUsersSettingsIsAFailureAndIsRestored(Path script, Path work) throws Exception {
@@ -218,7 +218,7 @@ final class ProvisionTermsScenarios {
 
         f.ownerLoginUser("owner");
         Files.writeString(work.resolve("sshd.leak"), "owner");
-        aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "the owner's settings change", "owner");
+        aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "the owner's settings change");
     }
 
     private static String lastProvisionField(ProvisionFixture f, int index) throws Exception {
