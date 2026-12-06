@@ -2,13 +2,19 @@ package org.pragmatica.temper.v2.agent.mutate.adapter;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import javax.xml.parsers.DocumentBuilderFactory;
 
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
+import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.mutate.OwnRun;
 import org.pragmatica.temper.v2.agent.mutate.Reports;
@@ -20,11 +26,16 @@ import org.w3c.dom.NodeList;
 
 
 /// What a build's own `TEST-*.xml` reports under the workspace (`target/surefire-reports`, `target/failsafe-reports`) say: the testcases
-/// per class and the failing `<classname>#<name>` (a `<failure>` or `<error>` child). The files are DELETED once read, so the next
-/// build's reports are its own (MU3, D1294). Marked guesses: a compile error is not detected here (a build that did not compile has no
+/// per class and the failing `<classname>#<name>` (a `<failure>` or `<error>` child). They are CLEARED before each launch and the launch
+/// is refused while any remains, and deleted once read, so a build's reports are its own (MU3, D1294): a torn report fails the read of
+/// the build that wrote it (a build whose evidence is unusable, `NOT-RUN`, no verdict) and is cleared before the next one. A report
+/// elsewhere than `target/...-reports` (a tracked fixture) is neither read nor removed. Marked guess: the `target/` scope. Marked guesses: a compile error is not detected here (a build that did not compile has no
 /// reports and reads `BUILD-FAIL`, which carries no verdict either), and S4's report scan replaces this adapter when it lands.
 public record SurefireReports(Path workspace) implements Reports {
     private static final String NO_DOCTYPE = "http://apache.org/xml/features/disallow-doctype-decl";
+    private static final List<String> REPORT_DIRECTORIES = List.of("surefire-reports", "failsafe-reports");
+
+    private static final Fn1<Cause, String> LEFTOVER = Causes.forOneValue("A report from before the launch remains: %s");
 
     public SurefireReports(Path workspace) {
         this.workspace = workspace;
@@ -35,17 +46,27 @@ public record SurefireReports(Path workspace) implements Reports {
         return new SurefireReports(workspace);
     }
 
+    /// Every report left is removed, and the launch is refused if any remains: a build reads only the reports it wrote itself.
+    @Override
+    public Result<Unit> clear() {
+        return reportFiles().flatMap(SurefireReports::consumed)
+                          .flatMap(_ -> reportFiles())
+                          .flatMap(remaining -> Verify.ensure(remaining,
+                                                              List::isEmpty,
+                                                              left -> LEFTOVER.apply(left.getFirst().toString())))
+                          .map(_ -> Unit.unit());
+    }
+
     @Override
     public Result<OwnRun> collect(int exitCode) {
-        return reportFiles().flatMap(paths -> cases(paths).flatMap(found -> consumed(paths, found)))
+        return reportFiles().flatMap(paths -> cases(paths).flatMap(found -> consumed(paths).map(_ -> found)))
                           .map(found -> run(exitCode, found));
     }
 
     private Result<List<Path>> reportFiles() {
         return Result.lift(Causes::fromThrowable,
-                           () -> Files.walk(workspace))
-                     .map(SurefireReports::listed)
-                     .map(SurefireReports::reports);
+                           () -> Files.find(workspace, Integer.MAX_VALUE, SurefireReports::isReport))
+                     .map(SurefireReports::listed);
     }
 
     private static List<Path> listed(Stream<Path> walk) {
@@ -54,24 +75,29 @@ public record SurefireReports(Path workspace) implements Reports {
         }
     }
 
-    private static List<Path> reports(List<Path> all) {
-        return all.stream()
-                  .filter(SurefireReports::isReport)
-                  .toList();
-    }
-
-    private static boolean isReport(Path path) {
-        var parent = path.getParent();
-
-        return parent != null
+    /// A regular file `target/{surefire,failsafe}-reports/TEST-*.xml`: where a build writes its reports. A link is not followed (its
+    /// attributes are its own), so it is neither read nor removed.
+    private static boolean isReport(Path path, BasicFileAttributes attributes) {
+        return attributes.isRegularFile()
+               && reportDirectory(path)
                && path.getFileName()
                       .toString()
                       .startsWith("TEST-")
                && path.getFileName()
                       .toString()
-                      .endsWith(".xml")
-               && Stream.of("surefire-reports", "failsafe-reports").anyMatch(name -> name.equals(parent.getFileName()
-                                                                                                       .toString()));
+                      .endsWith(".xml");
+    }
+
+    private static boolean reportDirectory(Path file) {
+        return Option.option(file.getParent())
+                     .filter(directory -> REPORT_DIRECTORIES.contains(nameOf(directory)))
+                     .flatMap(directory -> Option.option(directory.getParent()))
+                     .filter(parent -> "target".equals(nameOf(parent)))
+                     .isPresent();
+    }
+
+    private static String nameOf(Path path) {
+        return String.valueOf(path.getFileName());
     }
 
     private static Result<List<Case>> cases(List<Path> paths) {
@@ -111,10 +137,10 @@ public record SurefireReports(Path workspace) implements Reports {
         return Case.testCase(element.getAttribute("classname"), element.getAttribute("name"), failed);
     }
 
-    private static Result<List<Case>> consumed(List<Path> paths, List<Case> found) {
+    private static Result<Unit> consumed(List<Path> paths) {
         return Result.allOf(paths.stream()
                                  .map(path -> Result.lift(Causes::fromThrowable,
-                                                          () -> Files.deleteIfExists(path)))).map(_ -> found);
+                                                          () -> Files.deleteIfExists(path)))).map(_ -> Unit.unit());
     }
 
     private static OwnRun run(int exitCode, List<Case> found) {

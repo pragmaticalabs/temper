@@ -21,7 +21,7 @@ import org.pragmatica.temper.v2.agent.mutate.Reports;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
 
-/// One build in its own sub-cgroup (MU1, MU7): opened with its memory limit, started held and released only once inside it, watched
+/// One build in its own sub-cgroup (MU1, MU7): the workspace's reports cleared first (a launch is refused while any remain), then opened with its memory limit, started held and released only once inside it, watched
 /// until it exits. A bounded build (a mutant) whose CPU or wall time crosses the control's bound is ended by `cgroup.kill` of ITS
 /// cgroup. Whatever way it ended, the cgroup is killed once more at the end (see `killedAfter`) so a daemon the build left (a
 /// `setsid` child) dies with it, after its CPU and OOM counters are read. The control (no bound) is never killed by this watch. The watch polls once a second
@@ -59,10 +59,11 @@ public record CgroupBuild(CgroupTree tree,
     public Result<BuildEnd> build(String mid, List<String> argv, Option<Bound> bound) {
         var started = clock.millis();
 
-        return tree.open(mid)
-                   .flatMap(_ -> tree.start(mid, argv, launcher))
-                   .flatMap(held -> killedAfter(mid,
-                                                () -> ran(mid, held, bound, started)));
+        return reports.clear()
+                      .flatMap(_ -> tree.open(mid))
+                      .flatMap(_ -> tree.start(mid, argv, launcher))
+                      .flatMap(held -> killedAfter(mid,
+                                                   () -> ran(mid, held, bound, started)));
     }
 
     private Result<BuildEnd> ran(String mid, Held held, Option<Bound> bound, long started) {

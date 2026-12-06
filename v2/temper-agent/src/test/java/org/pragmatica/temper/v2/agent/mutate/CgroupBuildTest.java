@@ -99,8 +99,23 @@ class CgroupBuildTest {
         return launcher("m1", endsAfter, atPoll, () -> {});
     }
 
+    /// A reports fake whose clear always works and whose collect answers `collected`.
+    private static Reports reports(Result<OwnRun> collected) {
+        return new Reports() {
+            @Override
+            public Result<Unit> clear() {
+                return Result.unitResult();
+            }
+
+            @Override
+            public Result<OwnRun> collect(int exitCode) {
+                return collected;
+            }
+        };
+    }
+
     private static Reports clean() {
-        return _ -> Result.success(OwnRun.ownRun(0, Map.of(), List.of(), false));
+        return reports(Result.success(OwnRun.ownRun(0, Map.of(), List.of(), false)));
     }
 
     private Result<BuildEnd> build(Launcher launcher, Reports reports, String mid, Option<Bound> bound) {
@@ -158,7 +173,7 @@ class CgroupBuildTest {
 
     @Test
     void aReportsCollectThatFails_stillKillsTheSubCgroupOnce() {
-        var ended = build(plain(2, _ -> {}), _ -> Causes.cause("reports unreadable").result(), "m1", Option.none());
+        var ended = build(plain(2, _ -> {}), reports(Causes.cause("reports unreadable").result()), "m1", Option.none());
 
         assertThat(ended.isFailure()).isTrue();
         assertThat(kills()).as("kills of m-m1 after reports.collect failed").isEqualTo(1);
@@ -237,6 +252,27 @@ class CgroupBuildTest {
         assertThat(ended.isSuccess()).isTrue();
         assertThat(ended.unwrap().run().failures()).as("failures of the stale report").isEmpty();
         assertThat(ended.unwrap().run().testcasesByClass()).containsExactly(Map.entry("org.x.ATest", 1));
+    }
+
+    @Test
+    void aClearThatFails_refusesTheLaunch_andNothingIsOpenedOrKilled() {
+        var refusing = new Reports() {
+            @Override
+            public Result<Unit> clear() {
+                return Causes.cause("a report remains").result();
+            }
+
+            @Override
+            public Result<OwnRun> collect(int exitCode) {
+                return clean().collect(exitCode);
+            }
+        };
+
+        var ended = build(plain(1, _ -> {}), refusing, "m1", Option.none());
+
+        assertThat(ended.isFailure()).isTrue();
+        assertThat(launched).isZero();
+        assertThat(fs.log).as("nothing was opened, started or killed").isEmpty();
     }
 
     @Test
