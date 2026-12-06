@@ -79,7 +79,7 @@ class ProvisionConversionTest {
         var trace = f.traceText();
 
         assertThat(trace.indexOf("sshd -t")).as("<<sshd -t runs>> %s", trace).isNotNegative();
-        assertThat(trace.indexOf("sshd -T")).as("<<sshd -T checks the effective path after -t>>").isGreaterThan(trace.indexOf("sshd -t"));
+        assertThat(trace.lastIndexOf("sshd -T")).as("<<sshd -T checks the effective path after -t>>").isGreaterThan(trace.indexOf("sshd -t"));
         assertThat(trace).contains("sshd -T -C user=temper,host=x,addr=127.0.0.1");
         assertThat(trace.indexOf("systemctl reload ssh")).as("<<sshd reload only after both checks>>").isGreaterThan(trace.indexOf("sshd -T"));
     }

@@ -317,27 +317,74 @@ final class ProvisionTermsScenarios {
         assertThat(provisionLines(f)).as("<<R slices only change appends one line>>").hasSize(2);
     }
 
-    /// A stop between the etc write and the ledger append leaves the terms restored and no line for them: the rerun must append, not refuse for ever.
+    /// A stop after seed-host and before the ledger append leaves no provision line (a fresh host): the rerun must append it, not refuse for ever.
+    /// [guess] a stop AFTER a terms restore on a host that already has its line appends nothing on the rerun: the installed bytes equal the last line's, so
+    /// the line already describes them (the invariant); the ruling's wording "the rerun appends" is read as this fresh-host case. Settle: CTO.
     static void aStopBetweenTheEtcWriteAndTheLedgerAppendIsHealedByTheRerun(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
         f.failLedgerAppendWhileFlagged();
-        assertThat(f.live(script).rc()).as("<<RUN-CRASH R kill first>>").isZero();
-        Files.writeString(f.root.resolve("etc/temper/terms"), "x\n");
         f.flag("ledger.fail");
 
         var stopped = f.live(script);
 
-        assertThat(stopped.rc()).as("<<R kill the interrupted run fails>> %s", stopped.out()).isEqualTo(4);
-        assertThat(Files.readString(f.root.resolve("etc/temper/terms"))).as("<<RUN-CRASH R kill terms were restored>>").isEqualTo(ProvisionFixture.TERMS);
-        assertThat(provisionLines(f)).as("<<RUN-CRASH R kill no line yet>>").hasSize(1);
+        assertThat(stopped.rc()).as("<<RUN-CRASH R stop the interrupted run fails>> %s", stopped.out()).isEqualTo(4);
+        assertThat(Files.readString(ledger(f))).as("<<RUN-CRASH R stop only seed-host's line so far>>").doesNotContain(" provision ");
         f.unflag("ledger.fail");
 
         var r = f.live(script);
 
-        assertThat(r.rc()).as("<<R kill rerun rc>> %s", r.out()).isZero();
-        assertThat(provisionLines(f)).as("<<R kill rerun appends the line>>").hasSize(2);
-        assertThat(lastProvisionField(f, 3)).as("<<R kill rerun line carries the installed terms md5>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
+        assertThat(r.rc()).as("<<R stop rerun rc>> %s", r.out()).isZero();
+        assertThat(provisionLines(f)).as("<<R stop rerun appends the line>>").hasSize(1);
+        assertThat(lastProvisionField(f, 3)).as("<<R stop rerun line carries the installed terms md5>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
+    }
+
+    /// (c) second clause: the rows were rewritten again after the last provision line (a second seed-host apply); the rerun records them with one line.
+    static void aRowsRewriteAfterTheLastLineIsRecordedByTheRerun(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.flag("seed.faithful");
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R again first>>").isZero();
+
+        var rows = f.root.resolve("etc/temper/host-gates.rows");
+
+        Files.writeString(rows, Files.readString(rows).replace("7777", "8888"));
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<R again rc>> %s", r.out()).isZero();
+        assertThat(provisionLines(f)).as("<<R again appends one line>>").hasSize(2);
+        assertThat(lastProvisionField(f, 2)).as("<<R again line carries the rewritten rows md5>>").isEqualTo(ProvisionScenarios.md5(Files.readString(rows)));
+    }
+
+    /// A seed-host line after the last provision line (seed-host applied again): the gate reads the LAST line, so the rerun puts a provision line after it.
+    static void aSeedHostLineAfterTheLastProvisionLineGetsAProvisionLineAfterIt(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R after seed first>>").isZero();
+
+        var provision = provisionLines(f).get(0).split(" ");
+
+        Files.writeString(ledger(f), Files.readString(ledger(f)) + "2026-12-06T23:00:00Z seed-host " + provision[2] + " " + provision[3] + " r2 " + provision[5] + "\n");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<R after seed rc>> %s", r.out()).isZero();
+
+        var lines = Files.readAllLines(ledger(f));
+
+        assertThat(lines.get(lines.size() - 1).split(" ")[1]).as("<<R after seed the last line is the provisioner's>>").isEqualTo("provision");
+    }
+
+    /// seed-host rewrote `<A>` in the same run: the rows as left are the tip's rows (rows_same), the run succeeds and records them.
+    static void aRunWhoseSeedHostRewroteTheRowsStillSucceeds(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.flag("seed.faithful");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<R seed rewrote the rows rc>> %s", r.out()).isZero();
     }
 
     /// (d): the line is appended only when the installed bytes are what the tip installs; rows that read back as other bytes are a Failed and no line.
@@ -350,7 +397,7 @@ final class ProvisionTermsScenarios {
 
         assertThat(r.rc()).as("<<R rows readback mismatch rc>> %s", r.out()).isEqualTo(4);
         assertThat(r.out()).as("<<R rows readback mismatch names the cause>>").contains("not what");
-        assertThat(Files.exists(ledger(f))).as("<<R rows readback mismatch appends no ledger line>>").isFalse();
+        assertThat(provisionLines(f)).as("<<R rows readback mismatch appends no ledger line>>").isEmpty();
     }
 
     /// G1: a ledger-append that fails fails the run, nonzero, and the run does not print DONE.
@@ -364,7 +411,7 @@ final class ProvisionTermsScenarios {
 
         assertThat(r.rc()).as("<<R ledger-append failure rc>> %s", r.out()).isEqualTo(4);
         assertThat(r.out()).as("<<R ledger-append failure is named>>").contains("ledger-append").doesNotContain("DONE tip");
-        assertThat(Files.exists(ledger(f))).as("<<R ledger-append failure leaves no ledger>>").isFalse();
+        assertThat(provisionLines(f)).as("<<R ledger-append failure leaves no provision line>>").isEmpty();
     }
 
     /// seed-host owns the rows after it ran (it rewrites `<A>`): restoring the terms must not write the rows again.

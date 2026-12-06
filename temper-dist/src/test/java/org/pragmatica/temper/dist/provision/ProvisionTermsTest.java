@@ -139,4 +139,19 @@ class ProvisionTermsTest {
     void aSudoUserThatIsRootIsRefusedBeforeAnyWrite() throws Exception {
         ProvisionTermsScenarios.aSudoUserThatIsRootIsRefusedBeforeAnyWrite(ProvisionFixture.SCRIPT, work);
     }
+
+    @Test
+    void aRowsRewriteAfterTheLastLineIsRecordedByTheRerun() throws Exception {
+        ProvisionTermsScenarios.aRowsRewriteAfterTheLastLineIsRecordedByTheRerun(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aSeedHostLineAfterTheLastProvisionLineGetsAProvisionLineAfterIt() throws Exception {
+        ProvisionTermsScenarios.aSeedHostLineAfterTheLastProvisionLineGetsAProvisionLineAfterIt(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aRunWhoseSeedHostRewroteTheRowsStillSucceeds() throws Exception {
+        ProvisionTermsScenarios.aRunWhoseSeedHostRewroteTheRowsStillSucceeds(ProvisionFixture.SCRIPT, work);
+    }
 }
