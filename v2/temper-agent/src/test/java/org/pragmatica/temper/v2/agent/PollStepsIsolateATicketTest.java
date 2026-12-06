@@ -66,7 +66,7 @@ class PollStepsIsolateATicketTest {
         var writer = new FailingAcceptWriter(A);
         var refusals = Refusals.refusals();
         var book = HostBook.hostBook(WiredFixture.quiet(root).files(), BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT, WiredFixture.PLENTY,
-                                     WiredFixture.terms(), writer, refusals, Unknowns.unknowns());
+                                     WiredFixture.terms(), writer, refusals, Unknowns.unknowns(), alarm -> {});
         var calls = new EntryFixtures.Calls();
         var reply = new PollReply.Answered(EntryFixtures.answer(Option.none(), List.of(EntryFixtures.offer(A, 1), EntryFixtures.offer(B, 1)), List.of(), List.of()));
         var loop = PollLoop.pollLoop(EntryFixtures.source(calls), EntryFixtures.answering(calls, reply), book, EntryFixtures.extras(calls),
