@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -134,7 +135,7 @@ public sealed interface AgentMain {
                                    stop,
                                    seams.findings(),
                                    DiskArchiveStore.diskArchiveStore(onDisk));
-        var client = HttpClient.newHttpClient();
+        var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
         var worker = Executors.newSingleThreadExecutor(task -> Thread.ofPlatform()
                                                                      .daemon()
                                                                      .name("temper-agent-worker")
@@ -150,7 +151,7 @@ public sealed interface AgentMain {
                                                                   dir.resolve("ws")),
                                                            seams.prepareDeadline(),
                                                            HostClock.system(),
-                                                           worker));
+                                                           prepares));
         var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(onDisk), sources::forget);
         var sweep = SealSweep.sealSweep(tickets,
                                         identities,
@@ -206,14 +207,21 @@ public sealed interface AgentMain {
                                                                                                                HttpRecordTransport.httpRecordTransport(client,
                                                                                                                                                        config.controller(),
                                                                                                                                                        config.key()),
-                                                                                                               raised,
-                                                                                                               AgentMain::sleep),
-                                                                                 worker,
+                                                                                                               raised),
+                                                                                 uploads,
                                                                                  alarms),
                                                        bytes,
                                                        alarms),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);
+    }
+
+    /// A background worker: ONE thread (daemon), so what it runs is serialised and a hung task shows as one stuck worker. There is one per kind of work (uploads, prepares: C-V241-R1 ruling), so a hung upload never delays a prepare.
+    private static ExecutorService worker(String name) {
+        return Executors.newSingleThreadExecutor(task -> Thread.ofPlatform()
+                                                               .daemon()
+                                                               .name(name)
+                                                               .unstarted(task));
     }
 
     /// The place on the disk of a path the host's files name: the reads address the host's own namespace (`HostFiles`, rooted at `host`), so

@@ -34,7 +34,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 public sealed interface HttpRecordTransport {
     String ROUTE = "/agent/v1/records/";
     String KEY_HEADER = "X-API-Key";
-    Duration TIMEOUT = Duration.ofSeconds(60);
+    Duration TIMEOUT = Duration.ofSeconds(30);
 
     static RecordTransport httpRecordTransport(HttpClient client, URI controller, AgentKey key) {
         return (id, record, archive) -> body(id, record, archive).flatMap(body -> request(controller.resolve(ROUTE + id.value()),

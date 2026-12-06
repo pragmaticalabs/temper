@@ -25,7 +25,6 @@ class UploadBeforeThePollTest {
         assertThat(before.isFailure()).as("not stored yet").isTrue();
         assertThat(fixture.alarms).as("a transient 409 raises nothing").isEmpty();
         assertThat(fixture.puts).as("one PUT: no attempt is spent before the poll").hasSize(1);
-        assertThat(fixture.sleeps).isEmpty();
         assertThat(fixture.buffer.uploaded(ID).unwrap()).isFalse();
         assertThat(fixture.has(ID, "record.json")).isTrue();
 
