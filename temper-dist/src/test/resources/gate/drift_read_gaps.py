@@ -175,18 +175,19 @@ def six_field_line(rows="a" * 32, terms="b" * 32, rev="pin"):
     return "2026-12-01T00:00:00Z first-act %s %s %s %s\n" % (rows, terms, rev, "c" * 40)
 
 
-def ledger_rules_a_last_line_not_of_the_six_field_form_is_unread():
+def ledger_rules_a_line_not_of_the_six_field_form_is_unread():
     m.md5_nofollow = lambda p: "a" * 32
     ok = six_field_line()
     for text in ("", "\n  \n", "a b c\n", ok.rstrip("\n"), ok[:-1] + "d\n", "older " + ok, ok.replace(" pin ", " pin x "),
-                 "2026-12-01T00:00:00Z first-act %s %s %s pin deadbeef\n" % ("a" * 32, "b" * 32, "b" * 32), six_field_line() + "\n"):
+                 "2026-12-01T00:00:00Z first-act %s %s %s pin deadbeef\n" % ("a" * 32, "b" * 32, "b" * 32), six_field_line() + "\n",
+                 "no good line\n" + ok, ok + "no good line\n" + ok):  # C-V245-R1 F4: a bad line anywhere, not only the last, is unread
         plant_ledger(text)
         raises(m.Unread, m.ledger_rules, m.Obs(), "pin", False)
 
 
 def ledger_rules_the_last_line_governs_and_the_six_field_line_is_the_form():
     m.md5_nofollow = lambda p: {m.INPUTS[0]: "a" * 32, m.INPUTS[1]: "b" * 32}[p]
-    plant_ledger("no good line\n" + six_field_line(rev="old") + six_field_line(rev="pin"))
+    plant_ledger(six_field_line(rev="older") + six_field_line(rev="old") + six_field_line(rev="pin"))
     m.ledger_rules(m.Obs(), "pin", False)
     plant_ledger(six_field_line(rev="pin") + six_field_line(rev="other"))
     try:
