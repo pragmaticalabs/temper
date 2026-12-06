@@ -28,7 +28,7 @@ import sys
 # The one lib file (the ledger grammar, ledger_form.py) is not imported: the import system would read a bytecode cache and trust the
 # layout. load_ledger_form below reads the source through the checked reader (root-owned, not group- or other-writable, no symlink) and
 # runs exactly those bytes, so root runs no code from a cache or from a file another user can write. lib/ is PREFIX/gate/lib (C-V2-LAYOUT);
-# what is above it (root-owned directories) is the install's, and root-io's condition 2 holds the chain.
+# what is above it (root-owned directories) is the install's.
 
 PREFIX = "/usr/local/lib/temper-v2"  # C-V2-LAYOUT: the one root-owned install prefix
 GATE_AT, LIB_AT = "gate/temper-gate", "gate/lib"  # the ONE place the lib directory is named (drift-read names the same directory: LIB_DIR)  # relative to the prefix, as in the repo's ops/v2

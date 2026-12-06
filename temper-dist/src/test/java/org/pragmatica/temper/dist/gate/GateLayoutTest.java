@@ -86,9 +86,10 @@ class GateLayoutTest {
     }
 
     /// A symlink placed at the prefix path does not make a gate elsewhere "inside" it: the gate's own realpath is compared.
-    /// The prefix the Env holds may be reached through a symlink (a root reached by one): it is resolved like the gate's own path, so the same gate is "at" it.
+    /// The prefix the Env holds may be reached through a symlink: it is resolved like the gate's own path, so the install check passes (the same gate is "at" it)
+    /// and the refusal that follows is the lib read's, which never follows a symlink (a symlink in the install chain is the install's fault, 83 naming the lib file).
     @Test
-    void aPrefixReachedThroughASymlink_isTheSamePrefix() throws Exception {
+    void aPrefixReachedThroughASymlink_isTheSamePrefix_andTheLibReadRefusesTheLink() throws Exception {
         var link = dir.resolveSibling(dir.getFileName() + "-link");
 
         Files.createSymbolicLink(link, dir);
@@ -96,7 +97,8 @@ class GateLayoutTest {
             var result = GateFixture.launch(java.util.List.of("python3", "-I", GateFixture.HARNESS.toString(), host.gate().toString(), link.toString(),
                                                               link.resolve("systemctl").toString(), Integer.toString(host.selfPid), "root-as-self", "--check", "drift-read"));
 
-            assertThat(result.rc()).as(result.err()).isZero();
+            assertThat(result.rc()).as(result.err()).isEqualTo(83);
+            assertThat(result.err()).doesNotContain("gate is at").contains("gate/lib/ledger_form.py unreadable");
         } finally {
             Files.delete(link);
         }
