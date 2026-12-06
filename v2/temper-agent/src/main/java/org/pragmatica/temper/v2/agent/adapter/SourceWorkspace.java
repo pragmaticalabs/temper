@@ -60,6 +60,14 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
                                            workspace.toAbsolutePath()));
     }
 
+    /// Clears what an earlier preparation at `workspace` left (a stop between the add and the write of `accept.json`): the book is the authority, a
+    /// workspace of an id the book does not hold is garbage. A failure to clear is not reported here: the preparation that follows fails at its own add
+    /// (`NotMade`), never as a silent success.
+    public Result<Unit> discarded(Path workspace) {
+        return removed(workspace.toAbsolutePath()).fold(_ -> Result.success(Unit.unit()),
+                                                        _ -> Result.success(Unit.unit()));
+    }
+
     private static Result<String> submitted(String headSha) {
         return Verify.ensure(headSha, Verify.Is::matches, SHA, sha -> SourceError.BadHead.badHead(sha));
     }

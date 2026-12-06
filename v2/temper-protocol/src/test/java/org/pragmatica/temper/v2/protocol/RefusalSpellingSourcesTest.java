@@ -80,7 +80,43 @@ class RefusalSpellingSourcesTest {
                                                    new Row("agent-failed",
                                                            "AGENT_FAILED",
                                                            "a step for the id failed on the agent (the id is named, the poll goes on)",
-                                                           "C-POLL-ISOLATE; spelling is a marked guess"));
+                                                           "C-POLL-ISOLATE; spelling is a marked guess"),
+                                                   new Row("bundle-too-large",
+                                                           "BUNDLE_TOO_LARGE",
+                                                           "a source bundle above the 64 MiB cap",
+                                                           "C-SSTART-RATCHET A4; SourceError.reason(), spelling is a marked guess"),
+                                                   new Row("bundle-hash-mismatch",
+                                                           "BUNDLE_HASH_MISMATCH",
+                                                           "bundle bytes that do not hash to the offer's name",
+                                                           "C-SSTART-RATCHET A4; SourceError.reason(), spelling is a marked guess"),
+                                                   new Row("bundle-not-fetched",
+                                                           "BUNDLE_NOT_FETCHED",
+                                                           "a bundle the controller does not hold or cannot serve",
+                                                           "C-SSTART-RATCHET A4; SourceError.reason(), spelling is a marked guess"),
+                                                   new Row("bundle-unverifiable",
+                                                           "BUNDLE_UNVERIFIABLE",
+                                                           "a bundle git refuses (damaged or not a bundle)",
+                                                           "C-SSTART-RATCHET A4; SourceError.reason(), spelling is a marked guess"),
+                                                   new Row("base-missing",
+                                                           "BASE_MISSING",
+                                                           "a bundle whose base the host's mirror lacks",
+                                                           "C-SSTART-RATCHET A4; SourceError.reason(), spelling is a marked guess"),
+                                                   new Row("head-invalid",
+                                                           "HEAD_INVALID",
+                                                           "a submitted head that is not 40 lowercase hex",
+                                                           "C-SSTART-RATCHET A4; SourceError.reason(), spelling is a marked guess"),
+                                                   new Row("head-mismatch",
+                                                           "HEAD_MISMATCH",
+                                                           "a bundle whose HEAD is not the submitted sha",
+                                                           "C-SSTART-RATCHET A4; SourceError.reason(), spelling is a marked guess"),
+                                                   new Row("workspace-wrong",
+                                                           "WORKSPACE_WRONG",
+                                                           "a workspace whose HEAD or tree is not the submitted one",
+                                                           "C-SSTART-RATCHET A4; SourceError.reason(), spelling is a marked guess"),
+                                                   new Row("workspace-not-made",
+                                                           "WORKSPACE_NOT_MADE",
+                                                           "a workspace git could not make",
+                                                           "C-SSTART-RATCHET A4; SourceError.reason(), spelling is a marked guess"));
 
     @Test
     void everyRowIsASpellingOfItsConstant() {
@@ -111,5 +147,10 @@ class RefusalSpellingSourcesTest {
         assertThat(List.of(RefusalReason.values()).stream().map(RefusalReason::text).toList()).containsExactlyElementsOf(TABLE.stream()
                                                                                                                               .map(Row::text)
                                                                                                                               .toList());
+    }
+
+    @Test
+    void theAgentSideRefusals_areAgentFailedAndTheSourceNine_andNoOtherIsAgentSide() {
+        assertThat(List.of(RefusalReason.values()).stream().filter(RefusalReason::agentSide).map(RefusalReason::text).toList()).containsExactly("agent-failed", "bundle-too-large", "bundle-hash-mismatch", "bundle-not-fetched", "bundle-unverifiable", "base-missing", "head-invalid", "head-mismatch", "workspace-wrong", "workspace-not-made");
     }
 }

@@ -101,8 +101,9 @@ public sealed interface AgentMain {
                      .map((config, dir, argv) -> loop(config, dir, argv, host, seams));
     }
 
-    private static PollLoop loop(AgentConfig config, Path dir, UnitArgv argv, Path host, AgentSeams seams) {
+    private static PollLoop loop(AgentConfig config, Path dir, UnitArgv plain, Path host, AgentSeams seams) {
         var runner = seams.runner();
+        var argv = plain.withWorkspaces(dir.resolve("ws").toString());
         var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
         var files = HostAdapters.rootedFiles(host);
         var ticketsDir = dir.resolve("tickets");
@@ -179,7 +180,13 @@ public sealed interface AgentMain {
                                                    writer,
                                                    refusals,
                                                    unknowns,
-                                                   offer -> Result.success(unit()),
+                                                   JobSources.jobSources(tickets,
+                                                                         HttpSourceFetch.httpSourceFetch(HttpClient.newHttpClient(),
+                                                                                                         config.controller(),
+                                                                                                         config.key()),
+                                                                         seams.git(),
+                                                                         onHost(host, dir.resolve("mirror")),
+                                                                         onHost(host, dir.resolve("ws"))),
                                                    alarms),
                                  HostExtras.hostExtras(Cancellation.cancellation(tickets, creation, revocation), alarms),
                                  FileEpochStore.fileEpochStore(dir),

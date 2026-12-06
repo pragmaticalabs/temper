@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.unit;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -27,7 +28,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// MARKED GUESSES: a budget of whole GiB is written `<n>G` as the design does, any other in exact bytes; `RuntimeMaxSec` is the
 /// spec's run deadline in whole seconds; `MAVEN_ARGS` carries the spec's Maven arguments for every kind (the design shows no
 /// other channel to `job.sh`).
-public record UnitArgv(String uid, String jobScript) {
+public record UnitArgv(String uid, String jobScript, Option<String> workspaces) {
     /// The job's temp dir, the unit's `TMPDIR`. `WriteRoots.JOB_TEMP` is this value: one constant, two readers (the unit's argv and the
     /// disk guard's roots). It is defined here because the unit layer sits below the adapters, which are the only importers of it.
     public static final String JOB_TEMP = "/tmp";
@@ -37,17 +38,24 @@ public record UnitArgv(String uid, String jobScript) {
     /// Every way in is checked by the type itself, as `TicketId`'s is: the canonical constructor refuses what `unitArgv` refuses,
     /// so no vector exists with an empty uid (`DOCKER_HOST=unix:///run/user//docker.sock`) or a script that is not a normalised
     /// absolute path. A constructor has no failure channel but an exception.
-    public UnitArgv(String uid, String jobScript) {
+    public UnitArgv(String uid, String jobScript, Option<String> workspaces) {
         var checked = checked(uid, jobScript).unwrap();
 
         this.uid = checked.uid();
         this.jobScript = checked.jobScript();
+        this.workspaces = workspaces;
         Components.nonNull(this);
     }
 
     /// The argv builder of uid `<T>` (digits) and the absolute, normalised path of `job.sh`.
     public static Result<UnitArgv> unitArgv(String uid, String jobScript) {
-        return checked(uid, jobScript).map(checked -> new UnitArgv(checked.uid(), checked.jobScript()));
+        return checked(uid, jobScript).map(checked -> new UnitArgv(checked.uid(), checked.jobScript(), Option.none()));
+    }
+
+    /// The same vector whose units start in the workspace of their ticket, `<root>/<id>` (`WorkingDirectory=`): the one the workspace maker made
+    /// before the offer was accepted (`JobSources`), so a job never runs in a directory nothing prepared.
+    public UnitArgv withWorkspaces(String root) {
+        return new UnitArgv(uid, jobScript, Option.some(root));
     }
 
     private static Result<Checked> checked(String uid, String jobScript) {
@@ -78,9 +86,11 @@ public record UnitArgv(String uid, String jobScript) {
     private List<String> argv(TicketId id, Spec spec, long budget, int seconds) {
         return Stream.of(manager().command(PROGRAM,
                                            List.of("--unit=" + UnitStatus.unitName(id.text()))).stream(),
-                         properties(spec.kind(),
-                                    budget,
-                                    seconds).flatMap(UnitArgv::property),
+                         Stream.concat(properties(spec.kind(),
+                                                  budget,
+                                                  seconds),
+                                       workingDirectory(id))
+                               .flatMap(UnitArgv::property),
                          environment(id, spec).map(UnitArgv::setenv),
                          Stream.of(jobScript))
                      .flatMap(parts -> parts)
@@ -97,6 +107,11 @@ public record UnitArgv(String uid, String jobScript) {
                                        "RemainAfterExit=yes",
                                        "CollectMode=inactive"),
                              delegation(kind));
+    }
+
+    private Stream<String> workingDirectory(TicketId id) {
+        return workspaces.stream()
+                         .map(root -> "WorkingDirectory=" + root + "/" + id.text());
     }
 
     private static Stream<String> delegation(JobKind kind) {

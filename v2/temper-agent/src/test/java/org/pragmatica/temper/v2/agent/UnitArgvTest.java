@@ -193,11 +193,20 @@ class UnitArgvTest {
         assertThat(argv.getLast()).isEqualTo(SCRIPT);
     }
 
+    /// A job starts in the workspace made for its ticket (A4): `WorkingDirectory=<root>/<id>`; a vector built without a workspace root states none.
+    @Test
+    void aVectorWithWorkspacesStartsTheUnitInTheWorkspaceOfItsTicket() {
+        var offer = UnitFixture.offer("build", 2 * GIB);
+
+        assertThat(UnitFixture.vector(argv().withWorkspaces("/home/temper/.temper/ws"), offer).unwrap()).contains("WorkingDirectory=/home/temper/.temper/ws/t00000000001");
+        assertThat(UnitFixture.vector(argv(), offer).unwrap()).noneMatch(part -> part.startsWith("WorkingDirectory="));
+    }
+
     @Test
     void noWayInBuildsAVectorWithoutTheUidAndPathChecks() {
-        assertThatThrownBy(() -> new UnitArgv("", SCRIPT)).hasMessageContaining("Not a numeric uid");
-        assertThatThrownBy(() -> new UnitArgv("1001x", SCRIPT)).hasMessageContaining("Not a numeric uid");
-        assertThatThrownBy(() -> new UnitArgv(UID, "job.sh")).hasMessageContaining("Not an absolute");
+        assertThatThrownBy(() -> new UnitArgv("", SCRIPT, Option.none())).hasMessageContaining("Not a numeric uid");
+        assertThatThrownBy(() -> new UnitArgv("1001x", SCRIPT, Option.none())).hasMessageContaining("Not a numeric uid");
+        assertThatThrownBy(() -> new UnitArgv(UID, "job.sh", Option.none())).hasMessageContaining("Not an absolute");
         assertThatThrownBy(() -> new UnitArgv(UID, "/a/../../x")).hasMessageContaining("Not an absolute");
         assertThat(new UnitArgv(UID, SCRIPT)).isEqualTo(argv());
     }
