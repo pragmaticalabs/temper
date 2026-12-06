@@ -162,7 +162,7 @@ class ArchiveSealTest {
     }
 
     /// A reader of POSIX ustar archives that is not the builder's: it checks the magic, the checksum and the sizes it reads.
-    private static final class Tar {
+    static final class Tar {
         static Map<String, byte[]> members(byte[] tar) {
             var found = new LinkedHashMap<String, byte[]>();
             var at = 0;

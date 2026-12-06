@@ -48,6 +48,24 @@ class UploadHashGuardHttpTest extends AgentsTestBase {
         assertThat(answer(post(HOST_A, sealedPoll(1, "held00000000", hashOf(sealed)))).acks()).containsExactly(TicketId.fromWire("held00000000"));
     }
 
+    /// C-V233-R1 item 3, the controller's half (a pin: it held before): the order PUT, then poll. The PUT before the poll stated H is
+    /// refused `409` (the agent treats it as transient), the poll states H, the same PUT is stored, the alarm closes and the ack follows.
+    @Test
+    void aPutBeforeThePollStatedTheHash_isRefused_andTheSameRecordIsStoredAfterThePoll() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
+        var sealed = recordJson("held00000000", HOST_A, 1, "agent-1");
+
+        var early = uploadRecord(keyOf(HOST_A), "held00000000", sealed);
+        post(HOST_A, sealedPoll(1, "held00000000", hashOf(sealed)));
+        var later = uploadRecord(keyOf(HOST_A), "held00000000", sealed);
+
+        assertThat(early.statusCode()).isEqualTo(409);
+        assertThat(later.statusCode()).isEqualTo(201);
+        assertThat(get(SUBMIT_KEY, "/api/v1/alarms").body()).doesNotContain(ALARM);
+        assertThat(answer(post(HOST_A, sealedPoll(1, "held00000000", hashOf(sealed)))).acks()).containsExactly(TicketId.fromWire("held00000000"));
+    }
+
     @Test
     void noStatement_isRefused_notStored_andAlarmed() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
