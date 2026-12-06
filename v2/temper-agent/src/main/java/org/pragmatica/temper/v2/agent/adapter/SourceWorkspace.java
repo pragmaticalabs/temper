@@ -135,8 +135,7 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
     /// mechanism is that the fetch's failure is dropped for the first verification's cause. `SourceWorkspaceTest` pins it with a mirror that has no remote.
     private Result<Unit> refetched(Cause cause, Path file) {
         return cause instanceof SourceError.BaseMissing
-               ? updated().fold(failure -> cause.<Unit> result(),
-                                done -> verification(file))
+               ? updated().fold(failure -> cause.<Unit> result(), done -> verification(file))
                : cause.<Unit> result();
     }
 
