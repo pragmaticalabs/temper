@@ -36,6 +36,11 @@ class RowsPinTest {
     /// C-V2-LAYOUT-A: the three surviving script paths move under the one v2 prefix (derive.py PATH); the frozen copies keep the old one.
     static final String SUPERSEDED_DIR = "/usr/local/lib/temper-gate/";
     static final String V2_GATE_LIB = "/usr/local/lib/temper-v2/gate/lib/";
+    /// C-V2-LAYOUT-B (CTO, C7): the two C7 acts run the narrow root program `provision/oomd-dropins` with the verb pinned, not `seed-host c7-on|c7-off`.
+    static final String C7_ON = "act: gate /usr/local/sbin/seed-host c7-on | target: the drop-ins and `systemd-oomd` (fixed by `seed-host`)";
+    static final String C7_ON_V2 = "act: gate /usr/local/lib/temper-v2/provision/oomd-dropins on | target: the drop-ins and `systemd-oomd` (fixed by `oomd-dropins`)";
+    static final String C7_OFF = "act: gate /usr/local/sbin/seed-host c7-off | target: the same";
+    static final String C7_OFF_V2 = "act: gate /usr/local/lib/temper-v2/provision/oomd-dropins off | target: the same";
 
     @Test
     void frozenCopies_areTheFrozenRows() {
@@ -106,7 +111,7 @@ class RowsPinTest {
                                               : l)
                                     .toList();
         assertThat(frozenGates).as("the prose clause names `unseed` inside the seed-host row, which is dropped whole").contains(PROSE_CLAUSE);
-        assertThat(GateData.read("host-gates.rows")).isEqualTo(gates.replace(SUPERSEDED_DIR, V2_GATE_LIB));
+        assertThat(GateData.read("host-gates.rows")).isEqualTo(gates.replace(C7_ON, C7_ON_V2).replace(C7_OFF, C7_OFF_V2).replace(SUPERSEDED_DIR, V2_GATE_LIB));
         assertThat(frozenEntry.lines().filter(l -> l.startsWith("first-act: ")).count()).isEqualTo(3);
         assertThat(frozenEntry.lines().filter(l -> l.startsWith("map: ")).count()).isEqualTo(3);
         assertThat(GateData.read("entry-points.rows").lines().filter(l -> !l.isBlank() && !l.startsWith("#")).toList()).isEqualTo(entryLines);

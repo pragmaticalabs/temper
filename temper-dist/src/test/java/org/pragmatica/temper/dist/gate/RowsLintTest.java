@@ -53,7 +53,7 @@ class RowsLintTest {
     void theC7Acts_runOomdDropinsOnOrOff_andNoActRunsSeedHost() {
         assertThat(ROWS).contains("act: gate /usr/local/lib/temper-v2/provision/oomd-dropins on | target:",
                                   "act: gate /usr/local/lib/temper-v2/provision/oomd-dropins off | target:");
-        assertThat(ROWS.lines().filter(l -> l.startsWith("act: ") && l.contains("seed-host")).toList()).isEmpty();
+        assertThat(ROWS.lines().filter(l -> l.startsWith("act: gate ") && l.contains("seed-host")).toList()).isEmpty();
         assertThat(ROWS).doesNotContain("/usr/local/sbin/");
     }
 

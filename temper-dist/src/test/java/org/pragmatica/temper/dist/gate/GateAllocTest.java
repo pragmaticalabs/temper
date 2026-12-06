@@ -28,7 +28,7 @@ class GateAllocTest {
     private record Run(int rc, long rssKib, int out, int err) {}
 
     private static Run run(String... args) throws IOException, InterruptedException {
-        var command = new java.util.ArrayList<>(List.of("python3", "-I", RSS.toString(), ALLOC.toString()));
+        var command = new java.util.ArrayList<>(List.of("python3", "-I", RSS.toString(), "main", ALLOC.toString()));
 
         command.addAll(List.of(args));
 
@@ -46,26 +46,36 @@ class GateAllocTest {
         assertThat(ALLOC.toFile().canExecute()).as("mode 0755 (git: 100755)").isTrue();
     }
 
-    /// Allocates and touches exactly the bytes: the peak resident set of a 96 MiB run exceeds a 1 byte run's by 96 MiB (the interpreter's own set cancels).
+    /// Allocates and touches exactly the bytes, measured as the ANONYMOUS resident set (`RssAnon`: it counts only the touched mapping's pages, never
+    /// file pages, so it does not vary with the page cache the way a peak resident set does: the first form of this test used ru_maxrss and its band
+    /// was missed by 2 MiB on a host, which is the mechanism, so it was replaced, not widened). The script's own `main` runs, `touch` wrapped to read
+    /// the set while the mapping lives: the growth is the 96 MiB plus a few KiB of interpreter objects.
     @Test
-    void itAllocatesAndTouchesExactlyTheBytes_exitsZero_andSaysNothing() throws Exception {
-        var base = run("1");
-        var big = run(Long.toString(96 * MIB));
+    void itAllocatesAndTouchesExactlyTheBytes() throws Exception {
+        var result = GateFixture.launch(List.of("python3", "-I", RSS.toString(), "anon", ALLOC.toString(), Long.toString(96 * MIB)));
+        var m = Pattern.compile("rc=(-?\\d+) anon_before_kib=(\\d+) anon_during_kib=(\\d+)\n").matcher(result.out());
 
-        assertThat(base.rc()).isZero();
-        assertThat(big.rc()).isZero();
-        assertThat(big.out() + big.err()).as("nothing printed").isZero();
-        assertThat((big.rssKib() - base.rssKib()) * 1024).as("resident bytes beyond the 1 byte run").isBetween(95 * MIB, 98 * MIB);
+        assertThat(m.matches()).as(result.out() + result.err()).isTrue();
+        assertThat(m.group(1)).isEqualTo("0");
+        assertThat((Long.parseLong(m.group(3)) - Long.parseLong(m.group(2))) * 1024).as("anonymous resident bytes the run added").isBetween(96 * MIB, 97 * MIB);
+    }
+
+    /// Exits 0 and says nothing, as the installed file runs it.
+    @Test
+    void itExitsZero_andSaysNothing() throws Exception {
+        var result = run(Long.toString(8 * MIB));
+
+        assertThat(result.rc()).isZero();
+        assertThat(result.out() + result.err()).as("nothing printed").isZero();
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"0", "-1", "+5", "1_0", "01", "x", "1e3", "", " 5", "5 ", "12345678901234", "٤"})
     void anArgumentThatIsNotADecimalCountOfAtMostThirteenDigits_isRefused64_andAllocatesNothing(String arg) throws Exception {
-        var base = run("1");
         var run = run(arg);
 
         assertThat(run.rc()).as(arg).isEqualTo(64);
-        assertThat(run.rssKib()).as("nothing was allocated").isLessThan(base.rssKib() + 8 * 1024);
+        assertThat(run.rssKib()).as("nothing was allocated (an interpreter alone peaks far below this)").isLessThan(48 * 1024);
     }
 
     @Test

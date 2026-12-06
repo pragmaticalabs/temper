@@ -133,6 +133,7 @@ class GateActTest {
         host = new GateFixture(dir).cgroup("/user.slice");
         host.write("etc/passwd", PASSWD);
         host.write("etc/temper/host-gates.rows", ACT_ROWS).installed();
+        installGateProgramsOfTheRows();
         host.write("sys/fs/cgroup/user.slice/memory.max", "1000000\n");
         host.systemctl("""
                        if [ "$1 $2 $3" = "show --property=FragmentPath --value" ]; then
@@ -144,6 +145,20 @@ class GateActTest {
         host.write("frag.temperd.service", "/etc/systemd/system/temperd.service\n");
         host.write("proc/1/limits", "Limit                     Soft Limit           Hard Limit           Units\n"
                                     + "Max cpu time              unlimited            unlimited            seconds\n");
+    }
+
+    /// Every program the fixture rows name under `<prefix>/gate/` is installed (root-owned in the fixture's terms, 0755): the gate execs nothing
+    /// under the prefix that is not (C-V2-LAYOUT-B). `provision/` and `gate/lib/` programs are installed by the tests that exercise them.
+    private void installGateProgramsOfTheRows() throws IOException {
+        var m = Pattern.compile("/usr/local/lib/temper-v2/gate/[a-z-]+(?= )").matcher(ACT_ROWS);
+
+        while (m.find()) {
+            var program = dir.resolve(m.group().substring(1));
+
+            Files.createDirectories(program.getParent());
+            Files.writeString(program, "#!/bin/sh\n");
+            Files.setPosixFilePermissions(program, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
     }
 
     // ---- the harness ------------------------------------------------------------------------------------------------
