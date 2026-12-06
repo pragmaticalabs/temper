@@ -160,10 +160,26 @@ class GateActTest {
         while (m.find()) {
             var program = dir.resolve(m.group().substring(1));
 
-            Files.createDirectories(program.getParent());
-            Files.writeString(program, "#!/bin/sh\n");
-            Files.setPosixFilePermissions(program, PosixFilePermissions.fromString("rwxr-xr-x"));
+            installProgram(program, "rwxr-xr-x");
         }
+    }
+
+    /// A program the gate may exec: every directory from the fixture root down to it 0755 (the gate walks them all, C-V245-R1 F1; the host's umask may be
+    /// 002, so the modes are set, not inherited), the file with `mode`.
+    private void installProgram(Path program, String mode) throws IOException {
+        var parents = new ArrayList<Path>();
+
+        for (var d = program.getParent(); !d.equals(dir); d = d.getParent()) {
+            parents.addFirst(d);
+        }
+
+        for (var d : parents) {
+            Files.createDirectories(d);
+            Files.setPosixFilePermissions(d, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+
+        Files.writeString(program, "#!/bin/sh\n");
+        Files.setPosixFilePermissions(program, PosixFilePermissions.fromString(mode));
     }
 
     // ---- the harness ------------------------------------------------------------------------------------------------
@@ -823,9 +839,7 @@ class GateActTest {
     }
 
     private void installOomdDropins(String mode) throws IOException {
-        Files.createDirectories(provisionProgram().getParent());
-        Files.writeString(provisionProgram(), "#!/bin/sh\n");
-        Files.setPosixFilePermissions(provisionProgram(), PosixFilePermissions.fromString(mode));
+        installProgram(provisionProgram(), mode);
     }
 
     @ParameterizedTest
@@ -846,11 +860,84 @@ class GateActTest {
         assertThat(result.err()).contains("/usr/local/lib/temper-v2/provision/oomd-dropins").contains("absent");
     }
 
+    /// C-V245-R1 F1/F2: a program is reached by the lib's one per-component no-follow walk, so every refusal of it is 83 (the leaf's own mode included).
     @Test
-    void aProgramUnderThePrefix_thatIsGroupWritable_is86_withNoExec() throws Exception {
+    void aProgramUnderThePrefix_thatIsGroupWritable_is83_withNoExec() throws Exception {
         installOomdDropins("rwxrwxr-x");
 
-        refused(asTemper("h-prov", "/usr/local/lib/temper-v2/provision/oomd-dropins", "on"), 86);
+        refused(asTemper("h-prov", "/usr/local/lib/temper-v2/provision/oomd-dropins", "on"), 83);
+    }
+
+    private static final String PROVISION = "/usr/local/lib/temper-v2/provision/oomd-dropins";
+
+    /// F1: a directory above the program that is group- or other-writable (the prefix itself, an inner directory) refuses 83; the control passes.
+    @ParameterizedTest
+    @ValueSource(strings = {"usr/local/lib/temper-v2/provision", "usr/local/lib/temper-v2", "usr/local"})
+    void aProgramBehindAWritableDirectory_is83_withNoExec(String directory) throws Exception {
+        installOomdDropins("rwxr-xr-x");
+        assertThat(asTemper("h-prov", PROVISION, "on").rc()).as("the control: the same install, no writable directory").isZero();
+        Files.delete(log());
+        Files.setPosixFilePermissions(dir.resolve(directory), PosixFilePermissions.fromString("rwxrwxrwx"));
+
+        refused(asTemper("h-prov", PROVISION, "on"), 83);
+    }
+
+    /// F1, the failure input: `provision/` a symlink to a 0777 directory that holds the program.
+    @Test
+    void aProgramBehindASymlinkedDirectory_is83_withNoExec() throws Exception {
+        installOomdDropins("rwxr-xr-x");
+        var real = dir.resolve("elsewhere");
+
+        Files.move(provisionProgram().getParent(), real);
+        Files.setPosixFilePermissions(real, PosixFilePermissions.fromString("rwxrwxrwx"));
+        Files.createSymbolicLink(dir.resolve("usr/local/lib/temper-v2/provision"), real);
+
+        refused(asTemper("h-prov", PROVISION, "on"), 83);
+    }
+
+    /// F2: the program itself a symlink to an installed program is 83 (the same walk, no follow), not another code.
+    @Test
+    void aProgramThatIsASymlink_is83_withNoExec() throws Exception {
+        installOomdDropins("rwxr-xr-x");
+        var real = provisionProgram().resolveSibling("real-oomd-dropins");
+
+        Files.move(provisionProgram(), real);
+        Files.createSymbolicLink(provisionProgram(), real);
+
+        refused(asTemper("h-prov", PROVISION, "on"), 83);
+    }
+
+    // ---- C-V245-R1 F4: the whole ledger is one total reader's, not its last line ------------------------------------------------
+
+    /// F4: a bad MIDDLE line (the last one well formed) refuses 83 in the act form; a last line without its newline is 83 too (a pin, green before).
+    @ParameterizedTest
+    @ValueSource(strings = {"garbage", "", "2026-12-04T00:00:00Z first-act", "SEVEN", "UPPER", "DOUBLE"})
+    void aBadMiddleLedgerLine_is83_inTheActForm(String defect) throws Exception {
+        var file = dir.resolve("etc/temper/ledger");
+        var good = Files.readString(file);
+        var f = good.stripTrailing().split(" ");
+        var bad = switch (defect) {
+            case "SEVEN" -> good.stripTrailing() + " extra\n";
+            case "UPPER" -> good.replace(f[2], f[2].toUpperCase());
+            case "DOUBLE" -> good.replace(f[1] + " ", f[1] + "  ");
+            default -> defect + "\n";
+        };
+
+        Files.writeString(file, good + bad + good);
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+
+        refused(asTemper("reboot", "/usr/bin/systemctl", "reboot"), 83);
+    }
+
+    @Test
+    void aWellFormedLastLineWithoutItsNewline_is83_inTheActForm() throws Exception {
+        var file = dir.resolve("etc/temper/ledger");
+        var good = Files.readString(file);
+
+        Files.writeString(file, good + good.stripTrailing());
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+
+        refused(asTemper("reboot", "/usr/bin/systemctl", "reboot"), 83);
     }
 
     @ParameterizedTest
@@ -888,10 +975,8 @@ class GateActTest {
         host.write("etc/temper/host-gates.rows", ACT_ROWS + liveAllocRows()).installed();
         host.write("sys/fs/cgroup/system.slice/memory.max", "2000000\n");
         host.cgroup("/system.slice");
-        Files.createDirectories(dir.resolve("usr/local/lib/temper-v2/gate/lib"));
         if (programInstalled) {
-            Files.writeString(dir.resolve("usr/local/lib/temper-v2/gate/lib/alloc"), "#!/usr/bin/python3 -IS\n");
-            Files.setPosixFilePermissions(dir.resolve("usr/local/lib/temper-v2/gate/lib/alloc"), PosixFilePermissions.fromString("rwxr-xr-x"));
+            installProgram(dir.resolve("usr/local/lib/temper-v2/gate/lib/alloc"), "rwxr-xr-x");
         }
     }
 
