@@ -528,7 +528,7 @@ final class ProvisionFixture {
     boolean tamperTerms;
     boolean tamperRows;
     boolean hooked;
-    String sudoUser;
+    String sudoUser = "owner";
 
     /// Test hook: like [#tamperTermsAfterWrite], for the rows (a host-side change between the etc write and the ledger step).
     void tamperRowsAfterWrite() {
@@ -541,7 +541,7 @@ final class ProvisionFixture {
         hooked = true;
     }
 
-    /// The owner's login user as the provisioner sees it: the SUDO_USER of its environment.
+    /// The owner's login user as the provisioner sees it: the SUDO_USER of its environment ("owner" unless a test says otherwise; null = unset).
     void ownerLoginUser(String name) {
         sudoUser = name;
     }

@@ -124,4 +124,19 @@ class ProvisionTermsTest {
     void theRequiredHostRegisterHoldsTheSeedHostRowOwnedByS2() throws Exception {
         ProvisionTermsScenarios.theRequiredHostRegisterHoldsTheSeedHostRowOwnedByS2(ProvisionFixture.SCRIPT, work);
     }
+
+    @Test
+    void aSeedHostThatRewritesTheRowsInTheSameRunIsFollowedByALineCarryingTheRewrittenMd5() throws Exception {
+        ProvisionTermsScenarios.aSeedHostThatRewritesTheRowsInTheSameRunIsFollowedByALineCarryingTheRewrittenMd5(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void anAbsentSudoUserIsRefusedBeforeAnyWrite() throws Exception {
+        ProvisionTermsScenarios.anAbsentSudoUserIsRefusedBeforeAnyWrite(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aSudoUserThatIsRootIsRefusedBeforeAnyWrite() throws Exception {
+        ProvisionTermsScenarios.aSudoUserThatIsRootIsRefusedBeforeAnyWrite(ProvisionFixture.SCRIPT, work);
+    }
 }

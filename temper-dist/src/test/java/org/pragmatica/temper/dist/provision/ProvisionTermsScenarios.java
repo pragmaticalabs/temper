@@ -230,6 +230,50 @@ final class ProvisionTermsScenarios {
         aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "the owner's settings change");
     }
 
+    /// C-V247-R1 addendum (a): the ledger step runs after seed-host, so the LAST line (the one the gate reads) describes what seed-host left.
+    static void aSeedHostThatRewritesTheRowsInTheSameRunIsFollowedByALineCarryingTheRewrittenMd5(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.flag("seed.faithful");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<RUN-CRASH R same run first>> %s", r.out()).isZero();
+
+        var lines = Files.readAllLines(ledger(f));
+        var last = lines.get(lines.size() - 1).split(" ");
+        var rows = Files.readString(f.root.resolve("etc/temper/host-gates.rows"));
+
+        assertThat(rows).as("<<RUN-CRASH R same run seed-host rewrote the rows>>").contains("7777");
+        assertThat(last[1]).as("<<R same run the last line is the provisioner's>>").isEqualTo("provision");
+        assertThat(last[2]).as("<<R same run the last line carries the rewritten rows md5>>").isEqualTo(ProvisionScenarios.md5(rows));
+        assertThat(last[3]).as("<<R same run the last line carries the terms md5>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
+    }
+
+    private static void aMissingOwnerIsRefusedBeforeAnyWrite(ProvisionFixture f, Path script, String label) throws Exception {
+        var before = f.snapshot();
+        var r = f.live(script);
+
+        assertThat(f.snapshot()).as("<<%s root unchanged>>", label).isEqualTo(before);
+        assertThat(f.traceText()).as("<<%s no tool called>>", label).isEmpty();
+        assertThat(r.rc()).as("<<%s rc>> %s", label, r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<%s names SUDO_USER>>", label).contains("SUDO_USER");
+    }
+
+    static void anAbsentSudoUserIsRefusedBeforeAnyWrite(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.ownerLoginUser(null);
+        aMissingOwnerIsRefusedBeforeAnyWrite(f, script, "SUDO_USER absent");
+    }
+
+    static void aSudoUserThatIsRootIsRefusedBeforeAnyWrite(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.ownerLoginUser("root");
+        aMissingOwnerIsRefusedBeforeAnyWrite(f, script, "SUDO_USER root");
+    }
+
     private static String lastProvisionField(ProvisionFixture f, int index) throws Exception {
         var lines = provisionLines(f);
 

@@ -75,6 +75,21 @@ class RootIoRemoveTest {
     }
 
     @Test
+    void aSymlinkedDirectoryOnTheWayIsRefusedAndTheFileBehindItIsKept() throws Exception {
+        var behind = fx.decoy.resolve("sshd_config.d");
+
+        Files.createDirectories(behind);
+        Files.writeString(behind.resolve("90-temper-login.conf"), "KEEP\n");
+        Files.createDirectories(fx.root.resolve("etc/ssh"));
+        Files.createSymbolicLink(fx.root.resolve("etc/ssh/sshd_config.d"), behind);
+
+        var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
+
+        assertThat(out.rc()).as("<<remove never walks a link>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(behind.resolve("90-temper-login.conf")).hasContent("KEEP\n");
+    }
+
+    @Test
     void aGroupWritableFileIsRefusedAndKept() throws Exception {
         var file = fx.file("/etc/ssh/sshd_config.d/90-temper-login.conf", "x\n");
 
