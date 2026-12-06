@@ -93,6 +93,8 @@ public sealed interface MutateProcess {
         return Result.lift(Causes::fromThrowable, () -> Thread.sleep(duration));
     }
 
+    record unused() implements MutateProcess {}
+
     record Assembly(List<MutantDef> definitions, JobFile job, MutateDriver driver) {
         public Assembly(List<MutantDef> definitions, JobFile job, MutateDriver driver) {
             this.definitions = List.copyOf(definitions);
