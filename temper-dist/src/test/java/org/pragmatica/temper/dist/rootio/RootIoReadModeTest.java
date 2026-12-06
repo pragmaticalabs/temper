@@ -94,8 +94,10 @@ class RootIoReadModeTest {
 
     @Test
     void aFifoAtTheLeafIsRefused() throws Exception {
+        // mode 0644 given outright: with the host's default (0666 less a 0002 umask) the walk's group/other-writable check refuses the FIFO
+        // before print_mode's own guard is reached, and the guard goes untested (md-M01-guard-off survived on cloudbb-9 for that reason)
         var fifo = fx.root.resolve("etc/pipe");
-        var made = HermeticProcess.cleared(HermeticProcess.builder(List.of("/usr/bin/mkfifo", fifo.toString()))).start().waitFor();
+        var made = HermeticProcess.cleared(HermeticProcess.builder(List.of("/usr/bin/mkfifo", "-m", "0644", fifo.toString()))).start().waitFor();
 
         assertThat(made).as("mkfifo").isZero();
         var out = fx.call().softLimit(20).run("read", "--mode", "/etc/pipe");
