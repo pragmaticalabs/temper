@@ -27,8 +27,17 @@ class RootIoRemoveTest {
         fx = new RootIoFixture(tmp);
     }
 
+    /// the directory chain with trusted modes (the fixture's own createDirectories would leave the parents at the umask's 0775)
+    private void sshdDirectory() throws Exception {
+        for (var part : new String[] {"etc", "etc/ssh", "etc/ssh/sshd_config.d"}) {
+            RootIoFixture.dir(fx.root.resolve(part), "rwxr-xr-x");
+        }
+    }
+
     @Test
     void aRegularFileIsRemovedAndTheDirectoryKeepsItsOtherFiles() throws Exception {
+        sshdDirectory();
+
         var gone = fx.file("/etc/ssh/sshd_config.d/90-temper-login.conf", "Match User temper\n");
         var kept = fx.file("/etc/ssh/sshd_config.d/10-other.conf", "# other\n");
 
@@ -41,6 +50,7 @@ class RootIoRemoveTest {
 
     @Test
     void aFileThatIsNotThereIsAbsentAndNothingChanges() throws Exception {
+        sshdDirectory();
         fx.file("/etc/ssh/sshd_config.d/10-other.conf", "# other\n");
 
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
@@ -51,7 +61,9 @@ class RootIoRemoveTest {
 
     @Test
     void aDirectoryIsRefusedAndKept() throws Exception {
-        var dir = RootIoFixture.dir(fx.root.resolve("etc/ssh/sshd_config.d"), "rwxr-xr-x");
+        sshdDirectory();
+
+        var dir = fx.root.resolve("etc/ssh/sshd_config.d");
 
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d");
 
@@ -64,7 +76,7 @@ class RootIoRemoveTest {
         var target = fx.decoy.resolve("data");
 
         Files.writeString(target, "KEEP\n");
-        Files.createDirectories(fx.root.resolve("etc/ssh/sshd_config.d"));
+        sshdDirectory();
         Files.createSymbolicLink(fx.root.resolve("etc/ssh/sshd_config.d/90-temper-login.conf"), target);
 
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
@@ -80,7 +92,8 @@ class RootIoRemoveTest {
 
         Files.createDirectories(behind);
         Files.writeString(behind.resolve("90-temper-login.conf"), "KEEP\n");
-        Files.createDirectories(fx.root.resolve("etc/ssh"));
+        sshdDirectory();
+        Files.delete(fx.root.resolve("etc/ssh/sshd_config.d"));
         Files.createSymbolicLink(fx.root.resolve("etc/ssh/sshd_config.d"), behind);
 
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
@@ -91,6 +104,8 @@ class RootIoRemoveTest {
 
     @Test
     void aGroupWritableFileIsRefusedAndKept() throws Exception {
+        sshdDirectory();
+
         var file = fx.file("/etc/ssh/sshd_config.d/90-temper-login.conf", "x\n");
 
         RootIoFixture.mode(file, "rw-rw-r--");
