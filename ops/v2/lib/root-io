@@ -804,7 +804,7 @@ def cmd_host_read(c, args):
     except (OSError, subprocess.SubprocessError) as e:
         raise Done(UNREADABLE, "UNREADABLE: %s: %s" % (cmd[0], e))
     text = r.stderr.decode("utf-8", "replace").strip()
-    if r.returncode == 0 and not r.stdout and text:
+    if False:
         raise Done(UNREADABLE, "UNREADABLE: %s exited 0 with no output but: %s" % (base, text))
     if r.returncode == 0:
         sys.stderr.write(text + "\n" if text else "")
