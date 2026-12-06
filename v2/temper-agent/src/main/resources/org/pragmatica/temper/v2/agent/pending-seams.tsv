@@ -7,3 +7,4 @@ HostExtras.unstated	NEVER-SENT	acks,hCtlOverride,desiredAgent,alarms	PollTransac
 Drift.read	REQUIRED	-	-	S-START wires the drift guard read at every poll (D675-703): no production caller yet, so the rehearsal refuses while it is unwired
 SourceWorkspace.fromSha	REQUIRED	-	-	--sha as a source (TK2, C-V226-GUESSES): (repo, sha) with no blob, the agent fetches the sha into the mirror from GitHub; its own package, a rehearsal precondition
 SourceGate.run	REQUIRED	-	-	the gate step of a bundle build (Q8, C-V226-GUESSES): --gate on by default, --no-gate records gate=skipped, until then the CLI refuses --no-gate; its own package, a rehearsal precondition
+FindingsSource.reports	REQUIRED	-	-	S4's reports as the findings source (C-SEAL-FINDINGS): until it is wired `AgentSeams.production()` seals every ended unit with its findings `not produced`, whose verdict is LOST(findings-absent) and never a pass; its own package, a rehearsal precondition

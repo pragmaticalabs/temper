@@ -6,39 +6,28 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
-import java.time.Duration;
+import java.util.Map;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.agent.adapter.AgentMain;
+import org.pragmatica.temper.v2.agent.adapter.AgentSeams;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
-import org.pragmatica.temper.v2.agent.adapter.DiskTicketCreation;
-import org.pragmatica.temper.v2.agent.adapter.DiskTickets;
-import org.pragmatica.temper.v2.agent.adapter.EpochDiscard;
-import org.pragmatica.temper.v2.agent.adapter.FileTicketWrites;
-import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
-import org.pragmatica.temper.v2.agent.adapter.HostBook;
-import org.pragmatica.temper.v2.agent.adapter.HostClock;
-import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
-import org.pragmatica.temper.v2.agent.adapter.HostExtras;
-import org.pragmatica.temper.v2.agent.adapter.JobBookWriter;
-import org.pragmatica.temper.v2.agent.adapter.Refusals;
-import org.pragmatica.temper.v2.agent.adapter.RunWindow;
-import org.pragmatica.temper.v2.agent.adapter.TermsProgram;
+import org.pragmatica.temper.v2.agent.unit.FindingsSource;
+import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
+import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
 import org.pragmatica.temper.v2.agent.adapter.UnitIdentityFile;
-import org.pragmatica.temper.v2.agent.adapter.WindowAdapters;
-import org.pragmatica.temper.v2.agent.adapter.WriteRoots;
-import org.pragmatica.temper.v2.agent.book.Retirement;
-import org.pragmatica.temper.v2.agent.book.Revocation;
-import org.pragmatica.temper.v2.agent.memory.Cgroups;
-import org.pragmatica.temper.v2.agent.unit.IdentityStop;
-import org.pragmatica.temper.v2.agent.unit.JobStart;
-import org.pragmatica.temper.v2.agent.unit.UnitArgv;
-import org.pragmatica.temper.v2.agent.unit.UnitStarter;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
+import org.pragmatica.temper.v2.agent.book.GrantRecord;
+import org.pragmatica.temper.v2.agent.book.UnitIdentity;
+import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
-import org.pragmatica.temper.v2.agent.entry.AnswerExtras;
+import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.window.DockerMark;
+import org.pragmatica.temper.v2.agent.window.WindowSample;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.entry.PollReply;
@@ -48,61 +37,73 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
 
-/// The production wiring of `AgentMain.loop` with one seam swapped, the unit stop: it is a recording stop, so a test sees which units the
-/// wiring stopped without a host manager behind them (the production stop is `IdentityStop`). This fixture builds the book and the extras the
-/// way `AgentMain.loop` does, from the same public parts (S-START-a moved the assembly seam here: `AgentMain` keeps no seam for a test);
-/// the poll source and the transport are the fixtures' (what the controller says is the test's input, not the wiring under test).
+/// The production wiring, built by `AgentMain.run` itself (C-V234-R1 item 4): the book, the extras, the sweep, the sealer and the stop are the
+/// ones `AgentMain` assembles, with three seams filled through `AgentSeams` (the command runner, a recording stop, the alarm sink). Nothing of
+/// the wiring is re-assembled here, so a wrong part in `AgentMain` is seen by every test that uses this fixture.
 final class ProductionWiringFixture {
     static final long B = 1L << 30;
+    /// The window baseline production writes into every `grant.json` (`RunWindow.grantText`, the one writer: a baseline that cannot be read fails the grant).
+    static final WindowSample BASELINE = WindowSample.windowSample(UtcInstant.fromWire("2026-12-03T09:00:00Z"), 0, Map.of(), 0, DockerMark.dockerMark(0, 0, "Thu 2026-12-03 09:00:00 UTC"));
 
     /// Every unit the production wiring stopped, and what the stop is scripted to answer.
     static final class Stop implements UnitStop {
         final List<TicketId> stopped = new ArrayList<>();
         Result<Unit> answer = success(unit());
+        /// Tickets whose stop fails whatever `answer` says.
+        final java.util.Set<TicketId> failing = new java.util.HashSet<>();
 
         @Override
         public Result<Unit> stop(TicketId id) {
             stopped.add(id);
-            return answer;
+            return failing.contains(id)
+                   ? org.pragmatica.lang.utils.Causes.cause("The stop of " + id.value() + " fails").result()
+                   : answer;
         }
     }
 
-    private final Path dir;
+    private final Path root;
     final Stop stop = new Stop();
-    private final HostBook book;
-    private final AnswerExtras extras;
+    final List<TicketAlarm> alarms = new ArrayList<>();
+    private final PollLoop built;
 
     ProductionWiringFixture(Path dir) {
-        this.dir = dir;
-        var host = Path.of("/");
-        var runner = HostAdapters.boundedRunner(Duration.ofSeconds(30));
-        var argv = UnitArgv.unitArgv("1001", "/home/temper/.temper/agent/job.sh").unwrap();
-        var files = HostAdapters.rootedFiles(host);
-        var ticketsDir = dir.resolve("tickets");
-        var ticketFiles = DiskTickets.diskTickets(HostDirectories.rootedDirectories(host), files, ticketsDir.toString());
-        var tickets = BookStores.jsonStore(ticketFiles);
-        var identities = UnitIdentityFile.unitIdentityFile(ticketsDir);
-        var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(ticketsDir));
-        var writer = JobBookWriter.jobBookWriter(tickets,
-                                                 DiskTicketCreation.diskTicketCreation(ticketsDir),
-                                                 RunWindow.runWindow(ticketFiles, WindowAdapters.reader(host, runner, HostClock.system())),
-                                                 JobStart.jobStart(tickets, identities, UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop)),
-                                                 EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
-                                                 revocation,
-                                                 Retirement.retirement(tickets, revocation));
+        this(dir, new FakeCommands(), dir);
+    }
 
-        this.book = HostBook.hostBook(files,
-                                      tickets,
-                                      Cgroups.AGENT,
-                                      HostAdapters.fileStoreDisk(),
-                                      TermsProgram.installed(dir.toString(), WriteRoots.roots(dir.toString())),
-                                      writer,
-                                      Refusals.refusals());
-        this.extras = HostExtras.hostExtras(revocation);
+    /// The production wiring built through `AgentMain.run` over the host rooted at `windowHost` (its tickets are `<root>/state/tickets`, its window
+    /// reads the fake host's files), with three seams filled (`AgentSeams`): the command seam `runner`, the recording stop and the alarm list. The
+    /// loop `AgentMain` builds is kept at the `adjust` seam; each `loopReplying` swaps in the fixtures' poll source, transport and epoch (what the
+    /// controller says is the test's input, not the wiring under test) and keeps the book and the extras `AgentMain` built.
+    ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost) {
+        this(dir, runner, windowHost, id -> Result.success(SealFixture.FINDINGS));
+    }
+
+    /// The same wiring with the findings seam the test gives (the production one is `FindingsSource.unproduced()`).
+    ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, FindingsSource findings) {
+        var held = new PollLoop[1];
+        var env = Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "cloudbb-9", "TEMPER_AGENT_DIR", STATE,
+                         "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh");
+
+        this.root = MountFixture.clean(windowHost);
+        AgentMain.run(env, root, AgentSeams.agentSeams(runner, real -> stop, alarms::add, findings), duration -> Result.success(unit()), () -> false, loop -> {
+            held[0] = loop;
+            return loop;
+        }).unwrap();
+        this.built = held[0];
+    }
+
+    private static final String STATE = "/state";
+
+    private PollLoop production() {
+        return built;
+    }
+
+    private HostPollSource productionSource() {
+        return (HostPollSource) production().source();
     }
 
     Path ticket(TicketId id) {
-        return dir.resolve("tickets").resolve(id.value());
+        return root.resolve(STATE.substring(1)).resolve("tickets").resolve(id.value());
     }
 
     void accepted(TicketId id) throws IOException {
@@ -111,8 +112,31 @@ final class ProductionWiringFixture {
     }
 
     void running(TicketId id) throws IOException {
+        granted(id, BASELINE);
+    }
+
+    /// A granted ticket whose accept carries a spec with the run deadline `seconds`: the grant is the baseline's.
+    void grantedWithDeadline(TicketId id, WindowSample baseline, int seconds) throws IOException {
+        Files.createDirectories(ticket(id));
+        Files.writeString(ticket(id).resolve(BookPaths.ACCEPT),
+                          BookStores.acceptText(AcceptRecord.acceptRecord(id, 7, B).withSpec(BookFixture.offer(id.value(), B, false, Option.some(seconds)).spec())).unwrap());
+        Files.writeString(ticket(id).resolve(BookPaths.GRANT),
+                          BookStores.grantText(GrantRecord.grantRecord(4, 3, B, baseline)).unwrap());
+    }
+
+    /// A granted ticket: `accept.json` and a `grant.json` holding the window baseline, and no unit yet.
+    void granted(TicketId id, WindowSample baseline) throws IOException {
         accepted(id);
-        Files.writeString(ticket(id).resolve(BookPaths.GRANT), "{\"epoch\":1,\"answer_seq\":3,\"b\":" + B + "}");
+        Files.writeString(ticket(id).resolve(BookPaths.GRANT),
+                          BookStores.grantText(GrantRecord.grantRecord(4, 3, B, baseline)).unwrap());
+    }
+
+    /// A started ticket: granted, and the identity of its unit (`unit.json`).
+    void started(TicketId id, WindowSample baseline) throws IOException {
+        granted(id, baseline);
+        UnitIdentityFile.unitIdentityFile(ticket(id).getParent())
+                        .record(id, UnitIdentity.unitIdentity("temper-job-" + id.value(), "/run/user/1001/systemd/transient/u.service", "inv-1").unwrap())
+                        .unwrap();
     }
 
     boolean has(TicketId id, String file) {
@@ -131,10 +155,30 @@ final class ProductionWiringFixture {
 
         return PollLoop.pollLoop(EntryFixtures.source(calls),
                                  body -> success(replies.remove()),
-                                 book,
-                                 extras,
+                                 production().book(),
+                                 production().extras(),
                                  new EntryFixtures.MemoryEpochs(calls, 4),
                                  FaultHook.none());
+    }
+
+    /// The loop over the production wiring AND the production poll source (over `host`, a fake host the test serves): every poll body it
+    /// sends is appended to `sent`, and the transport answers `first`, then `next`.
+    PollLoop loopSending(FakeHost host, List<PollBody> sent, PollReply first, PollReply next) {
+        var replies = new ArrayDeque<>(List.of(first, next));
+        var calls = new EntryFixtures.Calls();
+
+        return PollLoop.pollLoop(WiredFixture.source(host, productionSource().tickets(), productionSource().bytes(), productionSource().refusals(), productionSource().unknowns(), productionSource().failures()),
+                                 body -> sent(sent, body, replies),
+                                 production().book(),
+                                 production().extras(),
+                                 new EntryFixtures.MemoryEpochs(calls, 4),
+                                 FaultHook.none());
+    }
+
+    private static Result<PollReply> sent(List<PollBody> sent, PollBody body, ArrayDeque<PollReply> replies) {
+        sent.add(body);
+
+        return success(replies.remove());
     }
 
     private PollLoop over(PollReply reply) {
@@ -142,10 +186,19 @@ final class ProductionWiringFixture {
 
         return PollLoop.pollLoop(EntryFixtures.source(calls),
                                  EntryFixtures.answering(calls, reply),
-                                 book,
-                                 extras,
+                                 production().book(),
+                                 production().extras(),
                                  new EntryFixtures.MemoryEpochs(calls, 4),
                                  FaultHook.none());
+    }
+
+    /// An answer whose only statement is `running[]`.
+    static PollReply running(List<TicketId> ids) {
+        return new PollReply.Answered(EntryFixtures.answer(Option.none(), List.of(), ids, List.of()));
+    }
+
+    static PollReply revoking(List<TicketId> ids) {
+        return new PollReply.Answered(EntryFixtures.answer(Option.none(), List.of(), List.of(), ids));
     }
 
     static PollReply revoking(TicketId id) {

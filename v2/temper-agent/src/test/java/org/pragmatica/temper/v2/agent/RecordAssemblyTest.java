@@ -4,10 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
-import org.pragmatica.temper.v2.agent.unit.FindingsSource;
-import org.pragmatica.temper.v2.agent.unit.UnitError;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
@@ -18,8 +15,8 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// 7a, the record assembly (VR1, VR2, VR3): the window's counters come from the end read, the counts, the summary and the manifest
-/// result from the run's findings, each as the source gave it. A source that has no findings fails the seal: no record is written
-/// and no unit is stopped, so a made-up zero never reaches the controller.
+/// result from the run's findings, each as the source gave it. A source that has no findings does not fail the seal: the record says its
+/// findings are absent and why (C-SEAL-FINDINGS, `SealWithoutFindingsTest`), so a made-up zero never reaches the controller.
 class RecordAssemblyTest {
     private static final String SHOW = UnitShowFixture.ended("exit-code", "exited", 1);
 
@@ -53,28 +50,6 @@ class RecordAssemblyTest {
 
         assertThat(record.window()).isEqualTo(WindowKills.OWN);
         assertThat(record.deltas()).isNotEqualTo(WindowDeltas.quiet());
-    }
-
-    @Test
-    void aSourceWithoutFindingsFailsTheSealAndNothingIsWrittenOrStopped(@TempDir Path root) {
-        var fixture = SealFixture.of(root, SHOW).findings(FindingsSource.unproduced());
-
-        var sealed = fixture.sealer().seal(fixture.job(false));
-
-        assertThat(FixtureCauses.of(sealed)).isInstanceOf(UnitError.FindingsNotProduced.class);
-        assertThat(fixture.written).isEmpty();
-        assertThat(fixture.events).doesNotContain("write", "stop");
-    }
-
-    @Test
-    void aSourceThatFailsFailsTheSealWithItsOwnCause(@TempDir Path root) {
-        var down = Causes.cause("reports unreadable");
-        var fixture = SealFixture.of(root, SHOW).findings(id -> down.result());
-
-        var sealed = fixture.sealer().seal(fixture.job(false));
-
-        assertThat(FixtureCauses.of(sealed)).isEqualTo(down);
-        assertThat(fixture.written).isEmpty();
     }
 
     @Test

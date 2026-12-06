@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.unit;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -12,15 +13,18 @@ import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.Loaded;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.NotLoaded;
 import org.pragmatica.temper.v2.agent.window.Window;
-import org.pragmatica.temper.v2.agent.window.WindowReader;
+import org.pragmatica.temper.v2.agent.window.SealWindow;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
 import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
 import org.pragmatica.temper.v2.protocol.record.Exit.Lost;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.pragmatica.lang.Option.none;
@@ -28,9 +32,9 @@ import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
 
 
-/// Seal, then release (D801-802): one read of the unit, the exit by `ExitTable`, the end read of the window (IK), the record built
-/// from those and the run's findings (`FindingsSource`: counts, manifest result, summary; a source that has none fails the seal, so no
-/// record carries a made-up zero) and carrying the pointer of its archive (`ArchiveStore`: assembled before the record, kept before it
+/// Seal, then release (D801-802): one read of the unit (under `manager`, the user manager of the job uid that started it), the exit by `ExitTable`, the end read of the window (IK, through `SealWindow`: the baseline is the run's own `grant.json`'s), the record built
+/// from those and the run's findings (`FindingsSource`: counts, manifest result, summary; a source that has none, or a unit that never ran, gives
+/// absent findings with their reason, never a made-up zero and never a failed seal, C-SEAL-FINDINGS) and carrying the pointer of its archive (`ArchiveStore`: assembled before the record, kept before it
 /// is written) and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then link, once, then the directory sync, then
 /// the durable marker), and only then the unit stopped through the `UnitStop` seam, whose identity check is WP3's. A ticket whose
 /// record is durable is never sealed again and nothing is read, written or stopped for it (IB4); a stop is never issued for a
@@ -49,7 +53,8 @@ import static org.pragmatica.lang.Unit.unit;
 /// whose record is not durable. A record that is durable but whose stop failed is released by `release(id)` alone. `reset-failed`
 /// (D801) belongs to the stop seam's implementation, not to this class.
 public record Sealer(CommandRunner runner,
-                     WindowReader windows,
+                     UnitManager manager,
+                     SealWindow window,
                      TicketStore tickets,
                      RecordCodec codec,
                      RecordWriter writer,
@@ -57,7 +62,8 @@ public record Sealer(CommandRunner runner,
                      FindingsSource findings,
                      ArchiveStore archives) {
     public Sealer(CommandRunner runner,
-                  WindowReader windows,
+                  UnitManager manager,
+                  SealWindow window,
                   TicketStore tickets,
                   RecordCodec codec,
                   RecordWriter writer,
@@ -65,7 +71,8 @@ public record Sealer(CommandRunner runner,
                   FindingsSource findings,
                   ArchiveStore archives) {
         this.runner = runner;
-        this.windows = windows;
+        this.manager = manager;
+        this.window = window;
         this.tickets = tickets;
         this.codec = codec;
         this.writer = writer;
@@ -76,14 +83,15 @@ public record Sealer(CommandRunner runner,
     }
 
     public static Sealer sealer(CommandRunner runner,
-                                WindowReader windows,
+                                UnitManager manager,
+                                SealWindow window,
                                 TicketStore tickets,
                                 RecordCodec codec,
                                 RecordWriter writer,
                                 UnitStop stop,
                                 FindingsSource findings,
                                 ArchiveStore archives) {
-        return new Sealer(runner, windows, tickets, codec, writer, stop, findings, archives);
+        return new Sealer(runner, manager, window, tickets, codec, writer, stop, findings, archives);
     }
 
     /// Seals the ticket's ended unit and releases it. The result names the ticket and the hash of the bytes written.
@@ -92,7 +100,7 @@ public record Sealer(CommandRunner runner,
 
         return refuseSealed(id).flatMap(free -> tickets.recorded(id))
                            .flatMap(recorded -> recorded
-                                                ? confirmed(id)
+                                                ? confirmed(job)
                                                 : fresh(job));
     }
 
@@ -115,6 +123,7 @@ public record Sealer(CommandRunner runner,
         var id = job.builder().id();
 
         return UnitStatus.read(runner,
+                               manager,
                                UnitStatus.unitName(id.value()))
                          .flatMap(status -> factsOf(job, status))
                          .flatMap(facts -> archived(job, facts));
@@ -129,43 +138,88 @@ public record Sealer(CommandRunner runner,
 
     private Result<Sealed> sealedWith(SealJob job, SealFacts facts, Archive archive) {
         return assembled(job, facts, archive).flatMap(codec::encode)
-                        .flatMap(bytes -> kept(job.builder().id(),
-                                               archive,
-                                               bytes));
+                        .flatMap(bytes -> kept(job, archive, bytes));
     }
 
-    private Result<Sealed> kept(TicketId id, Archive archive, RecordBytes bytes) {
-        return archives.keep(id, archive)
-                       .flatMap(kept -> written(id, bytes));
+    private Result<Sealed> kept(SealJob job, Archive archive, RecordBytes bytes) {
+        return archives.keep(job.builder().id(),
+                             archive)
+                       .flatMap(kept -> written(job, bytes));
     }
 
     private Result<TicketRecord> assembled(SealJob job, SealFacts facts, Archive archive) {
-        return findings.findings(job.builder().id())
-                       .flatMap(found -> job.builder()
-                                            .record(facts,
-                                                    found,
-                                                    Option.some(archive.ref())));
+        return job.builder()
+                  .record(facts,
+                          findingsOf(job.builder(),
+                                     facts),
+                          Option.some(archive.ref()));
+    }
+
+    /// C-SEAL-FINDINGS: the seal always reaches a record, so the findings are `read` or `absent` and never a failure. A lost or never-started
+    /// unit has `no run` to read and the source is not asked. C-SEAL-FINDINGS-A: a unit whose spec expects none (`Spec.expectsFindings`, the one
+    /// rule; here its first reader, `VerdictRules` through `TicketRecord.lacksRequiredFindings` the second) seals `not expected` and the source is
+    /// not asked either: reports are written only by a test goal, so there is nothing to read, and a read of the source would make its failure
+    /// the record's. FER (degrade forward) for the rest: a source that has none (`FindingsNotProduced`) is `not produced`, any other failure of it
+    /// is `unreadable: <cause>`, and the seal goes on with the empty figures and the reason in the record. What this earns: a record is durable and
+    /// listed in `sealed[]` whatever the reports did, and `VerdictRules` rule 10 keeps an `exited(0)` without the findings its spec expects from
+    /// being a PASS. Pinned by `SealWithoutFindingsTest`.
+    private RecordFindings findingsOf(RecordBuilder builder, SealFacts facts) {
+        return facts.exit() instanceof Lost
+               ? RecordFindings.absent(FindingsAbsent.noRun())
+               : expected(builder);
+    }
+
+    private RecordFindings expected(RecordBuilder builder) {
+        return Spec.expectsFindings(builder.spec())
+               ? findings.findings(builder.id())
+                         .fold(Sealer::absentBecause, found -> found)
+               : RecordFindings.absent(FindingsAbsent.notExpected());
+    }
+
+    private static RecordFindings absentBecause(Cause cause) {
+        return RecordFindings.absent(cause instanceof UnitError.FindingsNotProduced
+                                     ? FindingsAbsent.notProduced()
+                                     : FindingsAbsent.unreadable(cause.message()));
     }
 
     /// The record is there and not durable: the same bytes are forced and the directory synced again, then marked, then released.
-    private Result<Sealed> confirmed(TicketId id) {
+    private Result<Sealed> confirmed(SealJob job) {
+        var id = job.builder().id();
+
         return writer.confirm(id)
-                     .flatMap(hash -> released(id, hash));
+                     .flatMap(hash -> released(job, hash));
     }
 
-    private Result<Sealed> released(TicketId id, String hash) {
-        return release(id).map(released -> Sealed.sealed(id, hash));
+    private Result<Sealed> released(SealJob job, String hash) {
+        var id = job.builder().id();
+
+        return releasedUnit(job).map(released -> Sealed.sealed(id, hash));
     }
 
-    private Result<Sealed> written(TicketId id, RecordBytes bytes) {
+    private Result<Sealed> written(SealJob job, RecordBytes bytes) {
+        var id = job.builder().id();
+
         return writer.write(id, bytes)
-                     .flatMap(wrote -> release(id))
+                     .flatMap(wrote -> releasedUnit(job))
                      .map(released -> Sealed.sealed(id,
                                                     bytes.hash()));
     }
 
+    /// A ticket whose unit never started has no unit to stop (`IdentityStop` would refuse it: no recorded identity); every other seal releases.
+    private Result<Unit> releasedUnit(SealJob job) {
+        return job.startFailed()
+               ? success(unit())
+               : release(job.builder().id());
+    }
+
     private Result<SealFacts> factsOf(SealJob job, UnitStatus status) {
-        return ExitTable.exit(status).flatMap(exit -> closed(job, status, exit));
+        return exitOf(job, status).flatMap(exit -> closed(job, status, exit));
+    }
+
+    private static Result<Exit> exitOf(SealJob job, UnitStatus status) {
+        return job.startFailed()
+               ? success(Lost.lost(LostReason.START_FAILED))
+               : ExitTable.exit(status);
     }
 
     private Result<SealFacts> closed(SealJob job, UnitStatus status, Exit exit) {
@@ -175,7 +229,9 @@ public record Sealer(CommandRunner runner,
     private Result<Window> window(SealJob job, Exit exit) {
         return exit instanceof Lost
                ? success(Window.window(WindowKills.NONE, WindowDeltas.quiet()))
-               : windows.close(job.baseline(), job.own(), exit);
+               : window.atSeal(job.builder().id(),
+                               job.isolated(),
+                               exit);
     }
 
     private static Option<UtcInstant> startedAt(UnitStatus status) {

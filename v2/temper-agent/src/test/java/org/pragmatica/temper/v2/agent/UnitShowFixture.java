@@ -7,6 +7,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.unit.UnitManager;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
@@ -19,6 +20,9 @@ final class UnitShowFixture {
     private UnitShowFixture() {}
 
     /// A loaded unit that has ended, in the order `systemctl` prints (not the order the argument vector asks).
+    /// The user manager of the job uid the unit reads are addressed to.
+    static final UnitManager MANAGER = new UnitManager("1001");
+
     static String ended(String result, String code, int status) {
         return text("ActiveState=active", "SubState=exited", "Result=" + result, "ExecMainCode=" + code, "ExecMainStatus=" + status,
                     "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=" + EXITED);

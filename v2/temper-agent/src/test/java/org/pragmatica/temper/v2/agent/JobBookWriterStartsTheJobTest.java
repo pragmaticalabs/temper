@@ -7,8 +7,10 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
+import org.pragmatica.temper.v2.agent.adapter.DiskArchiveStore;
 import org.pragmatica.temper.v2.agent.adapter.DiskTicketCreation;
 import org.pragmatica.temper.v2.agent.adapter.DiskTickets;
 import org.pragmatica.temper.v2.agent.adapter.EpochDiscard;
@@ -16,6 +18,11 @@ import org.pragmatica.temper.v2.agent.adapter.FileTicketWrites;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
 import org.pragmatica.temper.v2.agent.adapter.JobBookWriter;
+import org.pragmatica.temper.v2.agent.adapter.DiskRecordWriter;
+import org.pragmatica.temper.v2.agent.adapter.RecordEncoding;
+import org.pragmatica.temper.v2.agent.unit.SealSweep;
+import org.pragmatica.temper.v2.agent.unit.Sealer;
+import java.time.Clock;
 import org.pragmatica.temper.v2.agent.adapter.RunWindow;
 import org.pragmatica.temper.v2.agent.adapter.UnitIdentityFile;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
@@ -62,7 +69,24 @@ class JobBookWriterStartsTheJobTest {
                                                      JobStart.jobStart(store, identities, starter),
                                                      EpochDiscard.epochDiscard(store, files, revocation),
                                                      revocation,
-                                                     Retirement.retirement(store, revocation));
+                                                     Retirement.retirement(store, revocation),
+                                                     SealSweep.sealSweep(store,
+                                                                         identities,
+                                                                         host,
+                                                                         StopFixture.MANAGER,
+                                                                         Sealer.sealer(host,
+                                                                                       StopFixture.MANAGER,
+                                                                                       RunWindow.runWindow(files, window),
+                                                                                       store,
+                                                                                       RecordEncoding.jsonCodec(),
+                                                                                       DiskRecordWriter.diskRecordWriter(tickets),
+                                                                                       stop,
+                                                                                       id -> Result.success(SealFixture.FINDINGS),
+                                                                                       DiskArchiveStore.diskArchiveStore(tickets)),
+                                                                         "cloudbb-9",
+                                                                         "v2-test",
+                                                                         Clock.systemUTC(),
+                                                                         alarm -> {}));
 
             return new Book(tickets, writer, host, stop);
         }

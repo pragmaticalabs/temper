@@ -121,8 +121,8 @@ public sealed interface UnitError extends Cause {
         }
     }
 
-    /// The reports' findings (counts, manifest result, summary) of a run that the seal could not get: the record is not sealed on a
-    /// default zero.
+    /// The reports' findings (counts, manifest result, summary) of a run that its source does not have: the seal records them `not produced`
+    /// (C-SEAL-FINDINGS) and goes on; it never seals them as a default zero and never fails on them.
     record FindingsNotProduced(String ticket, String message) implements UnitError {
         public FindingsNotProduced(String ticket, String message) {
             this.ticket = ticket;
@@ -130,7 +130,7 @@ public sealed interface UnitError extends Cause {
             Components.nonNull(this);
         }
 
-        static final Fn1<FindingsNotProduced, String> FACTORY = Causes.forOneValue("No findings for ticket %s: its record is not sealed on made-up counts",
+        static final Fn1<FindingsNotProduced, String> FACTORY = Causes.forOneValue("No findings for ticket %s: its record is sealed with absent findings, not with made-up counts",
                                                                                    FindingsNotProduced::new);
 
         public static FindingsNotProduced findingsNotProduced(String ticket) {

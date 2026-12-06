@@ -14,6 +14,7 @@ import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Result.success;
@@ -73,6 +74,12 @@ public sealed interface BookStores {
         }
 
         @Override
+        public Result<Boolean> cancelRequested(TicketId id) {
+            return files.find(id, BookPaths.CANCEL)
+                        .map(Option::isPresent);
+        }
+
+        @Override
         public Result<Boolean> recorded(TicketId id) {
             return files.find(id, BookPaths.SEALED)
                         .map(Option::isPresent);
@@ -82,6 +89,12 @@ public sealed interface BookStores {
         public Result<Option<AcceptRecord>> accept(TicketId id) {
             return files.find(id, BookPaths.ACCEPT)
                         .flatMap(BookStores::acceptOf);
+        }
+
+        @Override
+        public Result<Option<UtcInstant>> grantedAt(TicketId id) {
+            return files.find(id, BookPaths.GRANT)
+                        .flatMap(BookStores::grantedAtOf);
         }
 
         @Override
@@ -98,6 +111,11 @@ public sealed interface BookStores {
 
     private static Result<Option<AcceptRecord>> someAccept(String body) {
         return acceptRecord(body).map(Option::some);
+    }
+
+    private static Result<Option<UtcInstant>> grantedAtOf(Option<String> text) {
+        return text.map(body -> grantRecord(body).map(grant -> Option.some(grant.baseline().at())))
+                   .or(success(none()));
     }
 
     private static Result<Option<GrantBudget>> grantOf(Option<String> text) {
