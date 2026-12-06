@@ -12,9 +12,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// (16 lines of 200 characters) is not the enforcer. Breaking input: a hostile agent that sends more alarms than the bound, or one
 /// wider than it. The poll is refused `400` naming the bound, and NOTHING of it is stored (the host's report and answer count stay
 /// as they were), so one agent key cannot grow the report row or flood the journal on every alarms read. The transport's own cap
-/// (`max_content_length`, 64 MiB) is not the enforcer either: the bodies here are inside it. The route renders every refusal as the
-/// framework's generic `400` problem (a bad JSON body reads the same), so the body cannot name the bound: the cause is pinned in
-/// `LocalAlarmsBoundCoreTest`, and that THIS bound is what refuses here is pinned by the two accepted cases at exactly 64 alarms of 200
+/// (`max_content_length`, 64 MiB) is not the enforcer either: the bodies here are inside it. The poll route renders the refusal's cause text as the `400` problem `detail` (#238), so the body names the
+/// bound: the measure, what was found and the limit, pinned here by the exact detail. The cause itself is pinned in
+/// `LocalAlarmsBoundCoreTest`; that THIS bound is what refuses here is pinned by the two accepted cases at exactly 64 alarms of 200
 /// characters and at the agent's own 16 of 200, beside the refused ones one over.
 class LocalAlarmsBoundedAtIntakeHttpTest extends FleetTestBase {
     private static final int COUNT_LIMIT = 64;
