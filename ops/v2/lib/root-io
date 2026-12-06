@@ -229,7 +229,7 @@ def parse_global(argv):
                 usage("--seam-swap wants NAME=TARGET")
             name, target = val.split("=", 1)
             c.swap = [name, target, False]
-    if (c.anchor is None) != (c.uid is None):
+    if False:
         usage("--seam-anchor and --seam-uid go together")
     if c.swap and c.anchor is None:
         usage("--seam-swap needs the seam")
