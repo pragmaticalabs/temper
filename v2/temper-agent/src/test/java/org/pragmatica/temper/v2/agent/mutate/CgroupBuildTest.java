@@ -224,8 +224,8 @@ class CgroupBuildTest {
         }
     }
 
-    private Result<BuildEnd> reportingBuild(String mid, String xml) {
-        return build(launcher(mid, 1, _ -> {}, () -> report("TEST-org.x.ATest.xml", xml)),
+    private Result<BuildEnd> reportingBuild(String mid, String name, String xml) {
+        return build(launcher(mid, 1, _ -> {}, () -> report(name, xml)),
                      SurefireReports.surefireReports(workspace),
                      mid,
                      Option.none());
@@ -233,11 +233,11 @@ class CgroupBuildTest {
 
     @Test
     void aTornReportLeftByOneBuild_makesThatBuildAnError_andNotTheNextBuilds() {
-        var torn = reportingBuild("m1", TORN);
+        var torn = reportingBuild("m1", "TEST-org.x.TornTest.xml", TORN);
 
         assertThat(torn.isFailure()).as("the build that wrote the torn report").isTrue();
 
-        var next = reportingBuild("m2", GOOD);
+        var next = reportingBuild("m2", "TEST-org.x.ATest.xml", GOOD);
 
         assertThat(next.isSuccess()).as("the next build, whose own report is whole").isTrue();
         assertThat(next.unwrap().run().testcasesByClass()).containsExactly(Map.entry("org.x.ATest", 1));
@@ -247,7 +247,7 @@ class CgroupBuildTest {
     void aReportLeftBeforeTheLaunch_isNotThisBuildsEvidence() {
         report("TEST-org.x.StaleTest.xml", STALE);
 
-        var ended = reportingBuild("m1", GOOD);
+        var ended = reportingBuild("m1", "TEST-org.x.ATest.xml", GOOD);
 
         assertThat(ended.isSuccess()).isTrue();
         assertThat(ended.unwrap().run().failures()).as("failures of the stale report").isEmpty();
@@ -283,7 +283,7 @@ class CgroupBuildTest {
         Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("r-xr-xr-x"));
         try {
             assumeThat(Files.isWritable(dir)).as("the directory is read-only for this user").isFalse();
-            var ended = reportingBuild("m1", GOOD);
+            var ended = reportingBuild("m1", "TEST-org.x.ATest.xml", GOOD);
 
             assertThat(ended.isFailure()).isTrue();
             assertThat(launched).as("launches with a leftover report that cannot be removed").isZero();
