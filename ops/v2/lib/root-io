@@ -325,7 +325,6 @@ def ensure_dirs(c, comps, final_mode, parents):
             try:
                 nxt = c.walker.open_at(fd, name, label, 0, True)
                 if last and final_mode is not None and stat.S_IMODE(os.fstat(nxt).st_mode) != final_mode:
-                    changing("mode of %s" % label)
                     os.fchmod(nxt, final_mode)
             except Gone as g:
                 if isinstance(g, NotDir):
