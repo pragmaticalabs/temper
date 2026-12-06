@@ -186,6 +186,17 @@ class RootIoShowTest {
     }
 
     @Test
+    void aPathIsMatchedWholeNeverBySuffix() throws Exception {
+        var tail = show("bin");
+        var middle = show("v2/bin");
+
+        assertThat(tail.rc()).as("<<bin is not ops/v2/bin>> " + tail.err()).isEqualTo(ABSENT);
+        assertThat(tail.out()).isEmpty();
+        assertThat(middle.rc()).as("<<v2/bin is not ops/v2/bin>> " + middle.err()).isEqualTo(ABSENT);
+        assertThat(show("ops/v2/bin").rc()).as("<<the whole path is found>>").isEqualTo(OK);
+    }
+
+    @Test
     void aCommitThatIsNotInTheSourceIsRefused() throws Exception {
         commit = "0".repeat(40);
         var out = show("a.txt");
