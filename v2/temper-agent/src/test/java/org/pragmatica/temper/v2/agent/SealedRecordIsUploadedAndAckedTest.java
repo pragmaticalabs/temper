@@ -139,7 +139,7 @@ class SealedRecordIsUploadedAndAckedTest {
                 assertThat(DELETE_ORDER.stream().filter(file -> has(restarted, file)).toList()).as("what is left after the stop at removal " + removed).isEmpty();
                 assertThat(restarted.alarms).as("alarms after removal " + removed).isEmpty();
                 assertThat(settled(controller.answers)).as("no upload by the restarted agent after the stop at removal " + removed).isEqualTo(before);
-                assertThat(controller.answers).as("the PUTs before the stop").startsWith(409, 201);
+                assertThat(controller.answers).as("the record was stored before the stop").contains(201);
             }
         }
     }

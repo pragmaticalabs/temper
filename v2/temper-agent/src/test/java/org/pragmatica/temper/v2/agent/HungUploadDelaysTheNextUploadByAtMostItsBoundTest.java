@@ -58,6 +58,7 @@ class HungUploadDelaysTheNextUploadByAtMostItsBoundTest {
                 exchange.sendResponseHeaders(201, -1);
                 exchange.close();
             });
+            server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
             server.start();
         }
 

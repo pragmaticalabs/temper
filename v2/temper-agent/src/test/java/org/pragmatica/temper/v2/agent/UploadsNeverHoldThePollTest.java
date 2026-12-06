@@ -44,6 +44,7 @@ class UploadsNeverHoldThePollTest {
                 exchange.sendResponseHeaders(201, -1);
                 exchange.close();
             });
+            server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
             server.start();
         }
 

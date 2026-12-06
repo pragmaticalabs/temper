@@ -20,6 +20,7 @@ import java.util.stream.Stream;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaCodeUnit;
+import com.tngtech.archunit.core.domain.JavaCodeUnitAccess;
 import com.tngtech.archunit.core.domain.JavaCodeUnitReference;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
@@ -95,23 +96,26 @@ final class AgentWiring {
     }
 
     private static void collect(JavaClass type, Map<JavaCodeUnit, List<Edge>> edges, boolean detached) {
+        var handed = detached ? handedCalls(type) : Map.<String, Map<String, Integer>> of();
+
         type.getCodeUnitAccessesFromSelf()
+            .stream()
+            .filter(access -> !handedOff(handed, access))
             .forEach(access -> add(edges,
-                                      detached,
                                       access.getOrigin(),
                                       new Edge(access.getTargetOwner(),
                                                access.getTarget().getName(),
                                                access instanceof JavaCodeUnitReference<?>
                                                ? ANY_ARITY
                                                : access.getTarget().getRawParameterTypes().size())));
-        type.getFieldAccessesFromSelf().forEach(access -> add(edges, detached, access.getOrigin(), new Edge(access.getTargetOwner(), TOUCH, 0)));
+        type.getFieldAccessesFromSelf().forEach(access -> add(edges, access.getOrigin(), new Edge(access.getTargetOwner(), TOUCH, 0)));
         var arguments = argumentLiterals(type);
 
         type.getCodeUnits()
             .forEach(unit -> unit.getReferencedClassObjects()
                                  .stream()
                                  .filter(literal -> arguments.getOrDefault(unit.getName() + unit.getDescriptor(), Set.of()).contains(literal.getValue().getName()))
-                                 .forEach(literal -> add(edges, detached, unit, new Edge(literal.getValue(), LITERAL, 0))));
+                                 .forEach(literal -> add(edges, unit, new Edge(literal.getValue(), LITERAL, 0))));
     }
 
     /// The class literals of each method of `type` (keyed by name and descriptor) that are the ARGUMENT of a codec call: the instruction that
@@ -146,32 +150,53 @@ final class AgentWiring {
         }
     }
 
-    private static void add(Map<JavaCodeUnit, List<Edge>> edges, boolean detached, JavaCodeUnit origin, Edge edge) {
-        holders(origin, detached).forEach(holder -> edges.computeIfAbsent(holder, key -> new ArrayList<>()).add(edge));
+    private static void add(Map<JavaCodeUnit, List<Edge>> edges, JavaCodeUnit origin, Edge edge) {
+        holders(origin).forEach(holder -> edges.computeIfAbsent(holder, key -> new ArrayList<>()).add(edge));
     }
 
     /// The source-level units that hold `unit`: itself, or for a lambda the units of its owner that hold it (`lambda$new$0` is a
     /// constructor, `lambda$static$0` the static initializer).
-    private static List<JavaCodeUnit> holders(JavaCodeUnit unit, boolean detached) {
+    private static List<JavaCodeUnit> holders(JavaCodeUnit unit) {
         return unit.getName().startsWith("lambda$")
-               ? unit.getOwner()
-                     .getCodeUnits()
-                     .stream()
-                     .filter(candidate -> candidate.getName().equals(holderName(unit.getName())))
-                     .filter(candidate -> !detached || !handsToAnExecutor(candidate))
-                     .toList()
+               ? unit.getOwner().getCodeUnits().stream().filter(candidate -> candidate.getName().equals(holderName(unit.getName()))).toList()
                : List.of(unit);
     }
 
-    /// MARKED GUESS: a method that calls `submit` or `execute` on an executor (itself, or in a lambda it holds: `map.computeIfAbsent(id, key -> worker.submit(() -> ...))`) hands its lambdas to it; a lambda it uses synchronously
-    /// would be missed, the rule's failure input is a direct call. The executor is told by its type's name (a `java.util.concurrent` type), not by its supertypes, which the importer need not resolve.
-    private static boolean handsToAnExecutor(JavaCodeUnit holder) {
-        return holder.getOwner()
-                     .getCodeUnits()
-                     .stream()
-                     .filter(unit -> sourceName(unit.getName()).equals(holder.getName()))
-                     .flatMap(unit -> unit.getMethodCallsFromSelf().stream())
-                     .anyMatch(call -> call.getTargetOwner().getName().startsWith("java.util.concurrent.") && Set.of("submit", "execute").contains(call.getName()));
+    /// The calls made inside the lambdas of each method of `type` that hands to an executor (it calls `submit` or `execute` on a `java.util.concurrent` type, itself or in a lambda it holds: `map.computeIfAbsent(id, key -> worker.submit(() -> ...))`),
+    /// by the holder's name, each as `Owner#name/arity` with its count. The class file is read, because ArchUnit 1.4 counts a lambda's calls as its holder's own and shows no lambda unit. MARKED GUESS: a method that hands one lambda to an executor
+    /// hands them all (a lambda it uses synchronously would be missed); the rule's failure input is a direct call, which stays.
+    private static Map<String, Map<String, Integer>> handedCalls(JavaClass type) {
+        var lambdaCalls = new HashMap<String, Map<String, Integer>>();
+        var handing = new HashSet<String>();
+
+        type.getSource().ifPresent(source -> ClassFile.of().parse(bytes(source.getUri())).methods().forEach(method -> method.code().ifPresent(code -> {
+            var name = method.methodName().stringValue();
+            var holder = sourceName(name);
+
+            code.elementList().stream().filter(InvokeInstruction.class::isInstance).map(InvokeInstruction.class::cast).forEach(call -> {
+                var owner = call.owner().asInternalName().replace('/', '.');
+
+                if (owner.startsWith("java.util.concurrent.") && Set.of("submit", "execute").contains(call.name().stringValue())) {
+                    handing.add(holder);
+                }
+                if (name.startsWith("lambda$")) {
+                    lambdaCalls.computeIfAbsent(holder, key -> new HashMap<>()).merge(owner + "#" + call.name().stringValue() + "/" + call.typeSymbol().parameterCount(), 1, Integer::sum);
+                }
+            });
+        })));
+        lambdaCalls.keySet().retainAll(handing);
+        return lambdaCalls;
+    }
+
+    /// True (once per call counted) for an access that is a call made inside a lambda its method hands to an executor.
+    private static boolean handedOff(Map<String, Map<String, Integer>> handed, JavaCodeUnitAccess<?> access) {
+        var counts = handed.get(access.getOrigin().getName());
+
+        return counts != null && !(access instanceof JavaCodeUnitReference<?>) && taken(counts, access.getTargetOwner().getName() + "#" + access.getTarget().getName() + "/" + access.getTarget().getRawParameterTypes().size());
+    }
+
+    private static boolean taken(Map<String, Integer> counts, String key) {
+        return counts.getOrDefault(key, 0) > 0 && counts.merge(key, -1, Integer::sum) >= 0;
     }
 
     private static String sourceName(String name) {

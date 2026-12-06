@@ -82,6 +82,7 @@ final class StartPathFixture implements AutoCloseable {
             exchange.sendResponseHeaders(409, -1);
             exchange.close();
         });
+        controller.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
         controller.start();
     }
 
