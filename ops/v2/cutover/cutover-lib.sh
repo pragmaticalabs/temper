@@ -171,7 +171,6 @@ containers() { hr docker ps -a --format '{{.Names}}' || bail "docker does not an
 cstate() {
   local st pol cnt
   CST=
-  grep -Fqx -- "$1" <<< "$CT_ALL" || return 1
   hr docker inspect --type container -f '{{.State.Status}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.RestartPolicy.MaximumRetryCount}}' "$1" || return 1
   IFS='|' read -r st pol cnt <<< "$OUT"
   pol=${pol:-no}
