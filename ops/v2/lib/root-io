@@ -352,7 +352,7 @@ def write_in(parent, name, label, data, mode, append, explicit_mode):
     is refused, so is anything that is not a regular file: a FIFO is never opened for writing). The change is noted before it is made; the
     temp file is no change: it is removed again on every exit, so a stop before the rename leaves the old file."""
     if append:
-        what = changing("appended to %s" % label)
+        what = "appended to %s" % label
         try:
             fd = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, mode, dir_fd=parent)
         except OSError as e:
