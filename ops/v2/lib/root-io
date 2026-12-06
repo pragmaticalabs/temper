@@ -514,7 +514,7 @@ def cmd_write(c, args):
         raise Done(FAIL, "FAIL: cannot write the root")
     parent = open_parent(c, comps)
     try:
-        write_in(parent, comps[-1], rest[0], sys.stdin.buffer.read(), mode, append, explicit)
+        write_in(parent, comps[-1], comps[-1], sys.stdin.buffer.read(), mode, append, explicit)
     finally:
         os.close(parent)
     return OK
