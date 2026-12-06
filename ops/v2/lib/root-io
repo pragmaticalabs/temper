@@ -98,7 +98,7 @@ def classify(e, parent, name, label):
     """The exception for a failed open of `name` under `parent`: Gone (ENOENT), NotDir, Done(REFUSE) for a symlink, else Unread."""
     if e.errno == errno.ENOENT:
         return Gone(label)
-    if e.errno in (errno.ELOOP, errno.ENOTDIR):
+    if e.errno in (errno.ENOTDIR,):
         try:
             st = os.stat(name, dir_fd=parent, follow_symlinks=False)
         except OSError as e2:
