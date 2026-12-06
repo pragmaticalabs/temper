@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.params.ParameterizedTest;
@@ -77,9 +78,13 @@ class GateClosureTest {
     }
 
     /// C-BB-PLAN item 2: the reader of v1's controller.toml is gone. The needle is assembled so that this file does not hold it.
+    /// Two forms of the name are not a reader and are allowed, each for a stated reason: the id `controller-hosts-read` of the dropped
+    /// row (the DROPPED lists, the derive notes and the tests that pin the drop name it so as to refuse it), and the two places that keep
+    /// the old reader's name as history or as a refusal (ALLOWED_HISTORY). Any other occurrence, in a name or in a content, is red.
     @Test
     void nothingOfTheGate_orOfItsTests_namesTheDroppedV1Reader() throws IOException {
         var needle = "controller" + "-hosts";
+        var droppedId = needle + "-read";
         var gate = GateScripts.LIB.getParent();
         var tests = Path.of("src", "test", "java", "org", "pragmatica", "temper", "dist", "gate").toAbsolutePath();
         var found = new java.util.ArrayList<String>();
@@ -87,7 +92,11 @@ class GateClosureTest {
         for (var dir : List.of(gate, tests)) {
             try (Stream<Path> all = Files.walk(dir)) {
                 for (var file : all.filter(Files::isRegularFile).toList()) {
-                    if (file.getFileName().toString().contains(needle) || new String(Files.readAllBytes(file), java.nio.charset.StandardCharsets.ISO_8859_1).contains(needle)) {
+                    var rel = dir.relativize(file).toString();
+                    var content = new String(Files.readAllBytes(file), java.nio.charset.StandardCharsets.ISO_8859_1);
+
+                    if (ALLOWED_HISTORY.stream().noneMatch(rel::startsWith)
+                        && (file.getFileName().toString().replace(droppedId, "").contains(needle) || content.replace(droppedId, "").contains(needle))) {
                         found.add(file.toString());
                     }
                 }
@@ -96,6 +105,36 @@ class GateClosureTest {
 
         assertThat(tests).isDirectory();
         assertThat(found).isEmpty();
+    }
+
+    /// The two allowed homes of the old reader's name besides the dropped row's id: the frozen copy of the r13j design rows (byte copies of a
+    /// closed design, history; the derived rows next to them no longer hold the row) and RowsLintTest, which asserts that the old reader is
+    /// not a read act (the name appears in the refusal it pins).
+    private static final List<String> ALLOWED_HISTORY = List.of("rows/frozen-r13j/", "RowsLintTest.java");
+
+    /// Importing drift-read through a harness leaves a `__pycache__` beside the source unless the harness opts out; the next test that walks
+    /// `ops/v2` as text (GateLedgerFormTest) then dies on the bytecode (MalformedInput). Every load of drift-read in a harness must be preceded by that opt-out (as many opt-outs as loads, per file).
+    @Test
+    void everyHarnessThatLoadsDriftRead_writesNoBytecodeIntoTheSourceTree() throws IOException {
+        var loads = "SourceFileLoader(\"drift" + "_read\"";
+        var optsOut = "dont_write" + "_bytecode = True";
+        var roots = List.of(Path.of("src", "test", "java", "org", "pragmatica", "temper", "dist", "gate").toAbsolutePath(),
+                            Path.of("src", "test", "resources", "gate").toAbsolutePath());
+        var missing = new java.util.ArrayList<String>();
+
+        for (var dir : roots) {
+            try (Stream<Path> all = Files.walk(dir)) {
+                for (var file : all.filter(Files::isRegularFile).toList()) {
+                    var text = Files.readString(file);
+
+                    if (text.split(Pattern.quote(loads), -1).length > text.split(Pattern.quote(optsOut), -1).length) {
+                        missing.add(file.getFileName().toString());
+                    }
+                }
+            }
+        }
+
+        assertThat(missing).as("harnesses that import drift-read and leave a __pycache__ in ops/v2").isEmpty();
     }
 
     /// A component that is a link is owned when the link is aether's OR the file it leads to is (the kernel's answer for both); the
