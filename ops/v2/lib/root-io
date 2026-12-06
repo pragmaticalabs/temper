@@ -386,7 +386,7 @@ def write_in(parent, name, label, data, mode, append, explicit_mode):
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
     except FileExistsError:
-        refuse("%s/%s already exists (left by an earlier killed run?); root-io never writes through or over it" % (label.rsplit("/", 1)[0], tmp))
+        refuse("a temp file already exists (left by an earlier killed run?); root-io never writes through or over it")
     try:
         view = memoryview(data)
         while view:
