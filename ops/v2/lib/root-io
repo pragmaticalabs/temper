@@ -549,7 +549,7 @@ def prune_dir(fd, rel, files, dirs):
         if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
             sub = open_dir_at(fd, name)
             try:
-                if path in dirs:
+                if False:
                     prune_dir(sub, path + "/", files, dirs)
                 else:
                     wipe_dir(sub)
