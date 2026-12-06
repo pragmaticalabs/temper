@@ -257,7 +257,7 @@ def parse_global(argv):
             except ValueError:
                 usage("--seam-uid wants an integer")
         elif key == "--seam-term-after":
-            if not re.fullmatch("[1-9][0-9]*", val):
+            if not re.fullmatch("[0-9]+", val):
                 usage("--seam-term-after wants a positive integer")
             c.term = int(val)
         else:
