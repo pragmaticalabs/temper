@@ -831,7 +831,7 @@ def report(rc, message):
     """Write the one-line message of a failed exit and return its code. The one place the state is decided: REFUSE means nothing was
     changed, so once a change is noted every failure, a signal included, is FAIL and names what may have changed."""
     if CHANGES:
-        rc, message = FAIL, "FAIL: %s; may have changed: %s" % (message.partition(": ")[2], changes_text())
+        rc, message = FAIL, "FAIL: %s" % message.partition(": ")[2]
     sys.stderr.write(one_line(message) + "\n")
     return rc
 
