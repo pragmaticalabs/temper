@@ -1,7 +1,7 @@
 # CI after C-CI-V1-FROZEN (CTO ruling, 2026-12-06): v1 code is frozen, so CI proves it UNCHANGED (job `v1-frozen`, seconds)
 # instead of re-testing it, and runs the v2 reactor (job `v2`, which includes the ops/v2 host-script tests, module v2/ops-tests).
 # `ci-ok` is the one always-run check that is green only when every job above it is green; branch protection requires it.
-# The v1 reactor build (mvn install over temper-*, the Docker canary, the acceptance compile, the offline-resolve check) no longer
+# The v1 reactor build (mvn install over temper-*, kiln-core and kiln-service: kiln is out of CI too, owner 2026-12-06; the Docker canary, the acceptance compile, the offline-resolve check) no longer
 # runs here; a v1 change needs an owner ruling and an edit of the `v1-frozen` allow list in the same PR.
 name: CI
 
