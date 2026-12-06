@@ -182,7 +182,8 @@ public record Sealer(CommandRunner runner,
 
     private RecordFindings expected(RecordBuilder builder) {
         return Spec.expectsFindings(builder.spec())
-               ? findings.findings(builder.id())
+               ? findings.findings(builder.id(),
+                                   builder.spec())
                          .fold(Sealer::absentBecause, found -> found)
                : RecordFindings.absent(FindingsAbsent.notExpected());
     }

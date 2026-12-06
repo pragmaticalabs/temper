@@ -197,6 +197,13 @@ public record Arguments(List<Applied> options,
                                                           "install",
                                                           "deploy");
 
+    /// The phases that run the integration tests (failsafe where it is bound): `integration-test` and every phase after it.
+    private static final Set<String> INTEGRATION_PHASES = Set.of("integration-test",
+                                                                 "post-integration-test",
+                                                                 "verify",
+                                                                 "install",
+                                                                 "deploy");
+
     private static final Set<String> TEST_GOALS = Set.of("surefire:test", "failsafe:integration-test", "failsafe:verify");
 
     /// The ways a plugin is spelled in a goal: by prefix, by artifactId, with a groupId and a version in front.
@@ -266,6 +273,14 @@ public record Arguments(List<Applied> options,
         return phases.stream()
                      .anyMatch(TEST_PHASES::contains) || goals.stream()
                                                               .anyMatch(goal -> testGoal(goal).isPresent());
+    }
+
+    /// The arguments reach the integration tests: a phase from `integration-test` on, or a failsafe goal, in any of its spellings.
+    public boolean runsIntegrationTests() {
+        return phases.stream()
+                     .anyMatch(INTEGRATION_PHASES::contains) || goals.stream()
+                                                                     .anyMatch(goal -> testGoal(goal).filter(found -> found.startsWith("failsafe:"))
+                                                                                               .isPresent());
     }
 
     /// The arguments run the test phase at most once: at most one phase that includes `test`, no test goal beside such a phase,

@@ -48,7 +48,7 @@ class SealWithoutFindingsTest {
         final List<TicketId> asked = new ArrayList<>();
 
         @Override
-        public Result<RecordFindings> findings(TicketId id) {
+        public Result<RecordFindings> findings(TicketId id, Option<Spec> spec) {
             asked.add(id);
             return UnitError.FindingsNotProduced.findingsNotProduced(id.value()).result();
         }
@@ -100,7 +100,7 @@ class SealWithoutFindingsTest {
 
     @Test
     void anEndedUnitWhoseSourceHasNone_sealsNotProduced_andIsNeverAPass(@TempDir Path root) {
-        var fixture = SealFixture.of(root, ENDED).findings(FindingsSource.unproduced());
+        var fixture = SealFixture.of(root, ENDED).findings((id, spec) -> UnitError.FindingsNotProduced.findingsNotProduced(id.value()).result());
 
         var sealed = fixture.sealer().seal(fixture.job(false));
 
@@ -111,7 +111,7 @@ class SealWithoutFindingsTest {
 
     @Test
     void anEndedUnitWhoseSourceFails_sealsUnreadableWithTheCause_andIsNeverAPass(@TempDir Path root) {
-        var fixture = SealFixture.of(root, ENDED).findings(id -> Causes.cause("reports.xml is cut off").result());
+        var fixture = SealFixture.of(root, ENDED).findings((id, spec) -> Causes.cause("reports.xml is cut off").result());
 
         var sealed = fixture.sealer().seal(fixture.job(false));
 
@@ -152,7 +152,7 @@ class SealWithoutFindingsTest {
     /// And a test goal whose findings are read is a PASS, as before.
     @Test
     void aTestGoalWhoseFindingsAreRead_isAPass(@TempDir Path root) {
-        var fixture = SealFixture.of(root, ENDED).findings(id -> Result.success(GREEN));
+        var fixture = SealFixture.of(root, ENDED).findings((id, spec) -> Result.success(GREEN));
 
         fixture.sealer().seal(fixture.job(false, spec(JobKind.BUILD, "verify"))).unwrap();
 
@@ -163,7 +163,7 @@ class SealWithoutFindingsTest {
     /// The control: the same unit with findings read is a PASS, so the verdict above is the absence's doing and not the fixture's.
     @Test
     void theSameUnitWithFindingsRead_isAPass(@TempDir Path root) {
-        var fixture = SealFixture.of(root, ENDED).findings(id -> Result.success(GREEN));
+        var fixture = SealFixture.of(root, ENDED).findings((id, spec) -> Result.success(GREEN));
 
         fixture.sealer().seal(fixture.job(false)).unwrap();
 
@@ -171,11 +171,11 @@ class SealWithoutFindingsTest {
         assertThat(text(fixture)).doesNotContain("findingsAbsent").doesNotContain("not produced");
     }
 
-    /// The production seams carry no findings yet: through `AgentMain` an ended unit seals `not produced`, is released, and is listed under
-    /// `sealed[]` of the next poll, once. (The fake host's unit never leaves, so the second poll's release retry of a durable record, `SealSweep.released`,
-    /// stops it again: that retry is the sweep's design for a unit still loaded, which is why the stop is counted after the first poll only.)
+    /// The production seams read the reports of the unit's own workspace: through `AgentMain` an ended unit whose workspace is not there seals `unreadable` (never a zero, never `not
+    /// produced`), is released, and is listed under `sealed[]` of the next poll, once. (The fake host's unit never leaves, so the second poll's release retry of a durable record,
+    /// `SealSweep.released`, stops it again: that retry is the sweep's design for a unit still loaded, which is why the stop is counted after the first poll only.)
     @Test
-    void throughTheProductionWiring_anEndedUnitSealsNotProduced_andTheNextPollListsIt(@TempDir Path root, @TempDir Path state, @TempDir Path hostRoot) throws IOException {
+    void throughTheProductionWiring_anEndedUnitWithNoWorkspaceSealsUnreadable_andTheNextPollListsIt(@TempDir Path root, @TempDir Path state, @TempDir Path hostRoot) throws IOException {
         var host = SealFixture.of(root, ENDED);
         var wiring = new ProductionWiringFixture(state, host.runner(), host.root(), AgentSeams.production().findings());
         var sent = new ArrayList<PollBody>();
@@ -191,13 +191,6 @@ class SealWithoutFindingsTest {
         loop.pollOnce().unwrap();
 
         assertThat(sent.getLast().sealed()).extracting(Sealed::id).containsExactly(ID);
-    }
-
-    @Test
-    void theProductionSeamsHaveNoFindingsYet_theirSourceSaysItHasNone() {
-        var answer = AgentSeams.production().findings().findings(ID);
-
-        assertThat(answer.isFailure()).isTrue();
-        assertThat(FixtureCauses.of(answer)).isInstanceOf(UnitError.FindingsNotProduced.class);
+        assertThat(StartPathFixture.recordOf(wiring).findingsAbsent().map(absent -> absent.reason()).or("")).startsWith("unreadable: ");
     }
 }

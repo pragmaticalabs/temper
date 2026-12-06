@@ -151,7 +151,10 @@ public sealed interface AgentMain {
                                    RecordEncoding.jsonCodec(),
                                    DiskRecordWriter.diskRecordWriter(onDisk),
                                    stop,
-                                   seams.findings(),
+                                   seams.findings()
+                                        .or(() -> ReportFindings.reportFindings(runner,
+                                                                                onHost(host,
+                                                                                       dir.resolve("ws")))),
                                    DiskArchiveStore.diskArchiveStore(onDisk));
         var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
         var uploads = worker("temper-agent-uploads");

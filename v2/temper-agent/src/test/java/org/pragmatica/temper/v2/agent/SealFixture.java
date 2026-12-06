@@ -75,7 +75,7 @@ final class SealFixture {
     private Option<Result<Unit>> stopFails = Option.none();
     private UnitStop stopper = this::stop;
     private WindowSample baseline;
-    private FindingsSource findings = id -> Result.success(FINDINGS);
+    private FindingsSource findings = (id, spec) -> Result.success(FINDINGS);
 
     private SealFixture(Path root, WindowFixture host, String show) {
         this.root = root;
