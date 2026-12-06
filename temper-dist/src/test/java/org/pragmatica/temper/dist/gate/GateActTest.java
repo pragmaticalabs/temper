@@ -85,6 +85,11 @@ class GateActTest {
             act: gate /usr/local/lib/temper-gate/alloc {bytes} | target: the driver unit
             """ + BOUND + """
 
+            id: h-prov
+            kind: read
+            act: gate /usr/local/lib/temper-v2/provision/oomd-dropins on | target: the host
+            act: gate /usr/local/lib/temper-v2/provision/oomd-dropins off | target: the same
+
             id: h-nobound
             kind: read
             act: gate /usr/local/lib/temper-gate/alloc {bytes} | target: the driver unit
@@ -363,7 +368,7 @@ class GateActTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read", "v1-controller-restart",
-                            "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop", "unseed", "seed-host"})
+                            "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop", "unseed", "seed-host", "controller-deploy"})
     void aDroppedRowId_is83_withNoExec(String id) throws Exception {
         host.write("etc/temper/host-gates.rows",
                    ACT_ROWS + "\nid: %s\nkind: read\nact: gate /usr/local/lib/temper-gate/%s | target: the host\n".formatted(id, id))
@@ -777,6 +782,54 @@ class GateActTest {
 
         assertThat(Files.readAllBytes(dir.resolve("etc/temper/ledger"))).isEqualTo(ledger);
         assertThat(execs()).as("each act exec'd once, the record file whole").hasSize(8);
+    }
+
+    // ---- B2 (C-V2-LAYOUT-B, CTO C7 ruling): a program under the prefix that is not installed refuses 83, never a fallback ----------
+
+    private Path provisionProgram() {
+        return dir.resolve("usr/local/lib/temper-v2/provision/oomd-dropins");
+    }
+
+    private void installOomdDropins(String mode) throws IOException {
+        Files.createDirectories(provisionProgram().getParent());
+        Files.writeString(provisionProgram(), "#!/bin/sh\n");
+        Files.setPosixFilePermissions(provisionProgram(), PosixFilePermissions.fromString(mode));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"on", "off"})
+    void aProgramUnderThePrefix_thatIsInstalled_isExecd(String verb) throws Exception {
+        installOomdDropins("rwxr-xr-x");
+
+        assertThat(asTemper("h-prov", "/usr/local/lib/temper-v2/provision/oomd-dropins", verb).rc()).isZero();
+        assertThat(theOneExec()).contains("argv /usr/local/lib/temper-v2/provision/oomd-dropins", "argv " + verb);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"on", "off"})
+    void aProgramUnderThePrefix_thatIsNotInstalled_is83_namingIt_withNoExec(String verb) throws Exception {
+        var result = asTemper("h-prov", "/usr/local/lib/temper-v2/provision/oomd-dropins", verb);
+
+        refused(result, 83);
+        assertThat(result.err()).contains("/usr/local/lib/temper-v2/provision/oomd-dropins").contains("absent");
+    }
+
+    @Test
+    void aProgramUnderThePrefix_thatIsGroupWritable_is86_withNoExec() throws Exception {
+        installOomdDropins("rwxrwxr-x");
+
+        refused(asTemper("h-prov", "/usr/local/lib/temper-v2/provision/oomd-dropins", "on"), 86);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"apply", "ledger", "on off", "", "ON"})
+    void anOomdDropinsVerbOutsideTheTemplate_is81_evenWhenInstalled(String verb) throws Exception {
+        installOomdDropins("rwxr-xr-x");
+        var argv = verb.isEmpty()
+                   ? new String[] {"/usr/local/lib/temper-v2/provision/oomd-dropins"}
+                   : Stream.concat(Stream.of("/usr/local/lib/temper-v2/provision/oomd-dropins"), Stream.of(verb.split(" "))).toArray(String[]::new);
+
+        refused(asTemper("h-prov", argv), 81);
     }
 
     // ---- B2 (C-V224-R1 item 3): a hole's value outside its class is 83 naming the hole; the class is one table -----------------

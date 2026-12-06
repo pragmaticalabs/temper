@@ -48,6 +48,16 @@ class RowsLintTest {
         assertThat(RowsLint.paths(ROWS)).isEmpty();
     }
 
+    /// C-V2-LAYOUT-B (CTO C7 ruling): the two C7 acts run the narrow root program `provision/oomd-dropins` (drop-ins and `systemd-oomd` only: no ledger,
+    /// no gate input), argv pinned `on` | `off` in the template; the script `seed-host` is in no live act.
+    @Test
+    void theC7Acts_runOomdDropinsOnOrOff_andNoActRunsSeedHost() {
+        assertThat(ROWS).contains("act: gate /usr/local/lib/temper-v2/provision/oomd-dropins on | target:",
+                                  "act: gate /usr/local/lib/temper-v2/provision/oomd-dropins off | target:");
+        assertThat(ROWS.lines().filter(l -> l.startsWith("act: ") && l.contains("seed-host")).toList()).isEmpty();
+        assertThat(ROWS).doesNotContain("/usr/local/sbin/");
+    }
+
     @Test
     void aSupersededTemperGatePath_isRed() {
         assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/bin/systemctl reboot", "/usr/local/lib/temper-gate/reboot")))

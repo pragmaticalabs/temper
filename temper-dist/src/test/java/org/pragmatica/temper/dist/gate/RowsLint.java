@@ -97,7 +97,8 @@ final class RowsLint {
                                                     "temper-pg-recreate",
                                                     "s3a-rollback",
                                                     "temperd-stop",
-                                                    "unseed");
+                                                    "unseed",
+                                                    "controller-deploy");
 
     /// C-V2-LAYOUT-B: `seed-host` is a root provisioning act (home: /usr/local/lib/temper-v2/provision/seed-host), not a gate row: its ROW is
     /// refused by id. The word itself is still the script's name in other rows' prose and acts, so this is not a whole-token ban.

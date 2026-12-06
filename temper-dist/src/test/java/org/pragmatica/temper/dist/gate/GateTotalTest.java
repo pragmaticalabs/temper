@@ -232,7 +232,7 @@ class GateTotalTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"Kiln-Stop", "KILN-STOP", "Unseed", "V1-Controller-Restart", "Seed-Host"})
+    @ValueSource(strings = {"Kiln-Stop", "KILN-STOP", "Unseed", "V1-Controller-Restart", "Seed-Host", "Controller-Deploy"})
     void aDroppedIdInAnyCase_isRefusedAsDropped_beforeAnySourceIsRead(String token) throws Exception {
         var result = GateFixture.runInstalled("--check", token);
 

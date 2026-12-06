@@ -21,6 +21,9 @@ class RowsDroppedTest {
     static final String ENTRY = GateData.read("entry-points.rows");
 
     /// bigbang-plan.md §1: the ten rows the big-bang drops, named here independently of `RowsLint.DROPPED_IDS`.
+    /// C-134N item 6: `controller-deploy` is a root owner act (no production code issues it as uid temper), so its row is dropped too.
+    static final List<String> C134N_DROPPED = List.of("controller-deploy");
+
     static final List<String> BIGBANG_DROPPED = List.of("sockwatch-stop",
                                                         "aether-terminate",
                                                         "v1-closed-read",
@@ -63,7 +66,7 @@ class RowsDroppedTest {
     /// Each of the ten is its own named case: `<id> is absent from both files`, `<id> as a row is refused`, `<id> in entry-points.rows is refused`.
     @TestFactory
     Stream<DynamicTest> eachBigbangDroppedRow_isAbsent_andRefusedByName() {
-        return BIGBANG_DROPPED.stream()
+        return java.util.stream.Stream.concat(BIGBANG_DROPPED.stream(), C134N_DROPPED.stream())
                               .flatMap(id -> Stream.of(dynamicTest(id + ": absent from both rows files", () -> absentFromBoth(id)),
                                                        dynamicTest(id + ": a row with that id is refused", () -> assertThat(RowsLint.rows(ROWS + "\nid: " + id + "\n")).anyMatch(e -> e.contains("dropped id " + id))),
                                                        dynamicTest(id + ": a mention in entry-points.rows is refused", () -> assertThat(RowsLint.entryPoints(ENTRY + "\n# " + id + "\n")).anyMatch(e -> e.contains("dropped id " + id)))));
@@ -90,7 +93,7 @@ class RowsDroppedTest {
 
     @Test
     void theLintsDroppedList_isTheTen() {
-        assertThat(RowsLint.DROPPED_IDS).containsExactlyInAnyOrderElementsOf(BIGBANG_DROPPED);
+        assertThat(RowsLint.DROPPED_IDS).containsExactlyInAnyOrderElementsOf(java.util.stream.Stream.concat(BIGBANG_DROPPED.stream(), C134N_DROPPED.stream()).toList());
     }
 
     @Test

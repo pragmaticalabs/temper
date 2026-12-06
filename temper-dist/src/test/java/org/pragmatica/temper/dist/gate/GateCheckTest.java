@@ -68,7 +68,7 @@ class GateCheckTest {
     @ParameterizedTest
     @ValueSource(strings = {"sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read",
                             "v1-controller-restart", "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop",
-                            "unseed", "seed-host"})
+                            "unseed", "seed-host", "controller-deploy"})
     void aDroppedRowId_is83_withNoEvaluatorReached(String id) throws Exception {
         // a read row would pass (rc 0) if it were looked up: only the dropped-id guard refuses it
         var rows = GateFixture.ROWS + "\nid: %s\nkind: read\nact: gate /usr/local/lib/temper-v2/gate/%s | target: the host\n"
