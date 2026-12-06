@@ -189,7 +189,7 @@ final class TemperdHarness implements AutoCloseable {
 
         return TicketRecord.ticketRecord(TicketId.fromWire(id), Option.none(), "h1", 1, "v1", at, Option.some(at), Option.some(at),
                                          Option.some(at), diskFreeEnd, exit, rc, false, WindowKills.NONE, WindowDeltas.quiet(),
-                                         Counts.none(), ManifestResult.unspecified(), Summary.empty(), Option.none(), Option.none())
+                                         Counts.none(), ManifestResult.unspecified(), Summary.empty(), Option.none(), Option.none(), Option.none())
                            .unwrap();
     }
 

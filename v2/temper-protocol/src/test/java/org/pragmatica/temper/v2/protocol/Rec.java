@@ -6,12 +6,14 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.pragmatica.lang.Option.none;
@@ -30,6 +32,8 @@ final class Rec {
     Option<Long> disk = none();
     String id = "t00000000001";
     Summary summary = Summary.empty();
+    Option<FindingsAbsent> findingsAbsent = none();
+    Option<Spec> spec = none();
 
     static Rec rec() {
         return new Rec();
@@ -81,6 +85,21 @@ final class Rec {
         return this;
     }
 
+    /// The record says its findings were not read, and carries the empty ones.
+    Rec findingsAbsent(String reason) {
+        findingsAbsent = some(FindingsAbsent.findingsAbsent(reason).unwrap());
+        counts = Counts.none();
+        manifest = ManifestResult.unspecified();
+        summary = Summary.empty();
+        return this;
+    }
+
+    /// The spec the ticket ran; the default is none (a record whose spec is not known).
+    Rec spec(Spec value) {
+        spec = some(value);
+        return this;
+    }
+
     Rec disk(long free) {
         disk = some(free);
         return this;
@@ -93,7 +112,7 @@ final class Rec {
     /// The factory's own answer: a failure when exit and rc disagree.
     Result<TicketRecord> tryBuild() {
         return TicketRecord.ticketRecord(TicketId.ticketId(id).unwrap(),
-                                         none(),
+                                         spec,
                                          "host-1",
                                          1,
                                          "agent-1",
@@ -111,6 +130,7 @@ final class Rec {
                                          manifest,
                                          summary,
                                          none(),
-                                         none());
+                                         none(),
+                                         findingsAbsent);
     }
 }

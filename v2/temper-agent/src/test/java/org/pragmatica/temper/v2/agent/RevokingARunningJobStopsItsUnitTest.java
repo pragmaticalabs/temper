@@ -5,6 +5,7 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 
@@ -30,14 +31,15 @@ class RevokingARunningJobStopsItsUnitTest {
     }
 
     @Test
-    void aUnitThatWillNotStop_leavesTheJobAsItWas_andFailsThePoll(@TempDir Path dir) throws IOException {
+    void aUnitThatWillNotStop_leavesTheJobAsItWas_andRaisesTheTicketsAlarm(@TempDir Path dir) throws IOException {
         var host = new ProductionWiringFixture(dir);
         host.running(ID);
         host.stop.answer = Causes.cause("Failed to stop temper-job-t1.service: Access denied").result();
 
         var polled = host.loopReplying(revoking(ID)).pollOnce();
 
-        assertThat(polled.isFailure()).as("the poll, so the revoke comes again").isTrue();
+        assertThat(polled.isSuccess()).as("the poll goes on (C-POLL-ISOLATE)").isTrue();
+        assertThat(host.alarms.stream().map(alarm -> alarm.ticket()).toList()).as("the ticket named").containsExactly(Option.some(ID));
         assertThat(host.has(ID, BookPaths.GRANT)).as("grant.json").isTrue();
         assertThat(host.has(ID, BookPaths.ACCEPT)).as("accept.json").isTrue();
     }

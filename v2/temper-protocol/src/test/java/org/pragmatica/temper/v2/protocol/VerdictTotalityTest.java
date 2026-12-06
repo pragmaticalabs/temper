@@ -67,7 +67,7 @@ class VerdictTotalityTest {
     }
 
     @Test
-    void ruleNumbers_areNineInOrder() {
-        assertThat(VerdictRules.RULES.stream().map(VerdictRules.Rule::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 9);
+    void ruleNumbers_areTenInOrder() {
+        assertThat(VerdictRules.RULES.stream().map(VerdictRules.Rule::number).toList()).containsExactly(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
     }
 }

@@ -29,11 +29,11 @@ class UnitStatusTest {
     }
 
     private static Loaded loaded(String text) {
-        return (Loaded) UnitStatus.read(showing(text), UNIT).unwrap();
+        return (Loaded) UnitStatus.read(showing(text), UnitShowFixture.MANAGER, UNIT).unwrap();
     }
 
     private static void assertMalformed(String text) {
-        var result = UnitStatus.read(showing(text), UNIT);
+        var result = UnitStatus.read(showing(text), UnitShowFixture.MANAGER, UNIT);
 
         assertThat(result.isFailure()).as(text).isTrue();
         assertThat(causeOf(result)).as(text).isInstanceOf(HostError.Malformed.class);
@@ -42,10 +42,10 @@ class UnitStatusTest {
     @Test
     void anEndedUnitIsReadWholeFromOneRunOfOneShowThatNamesEveryPropertyAndTheUnit() {
         var runner = showing(UnitShowFixture.ended("success", "exited", 3));
-        var status = (Loaded) UnitStatus.read(runner, UNIT).unwrap();
+        var status = (Loaded) UnitStatus.read(runner, UnitShowFixture.MANAGER, UNIT).unwrap();
 
         assertThat(runner.commands).hasSize(1);
-        assertThat(runner.commands.getFirst()).startsWith("systemctl", "--user", "show", "--timestamp=utc").endsWith(UNIT);
+        assertThat(runner.commands.getFirst()).containsSequence("systemctl", "--user", "show", "--timestamp=utc").endsWith(UNIT);
         assertThat(String.join(" ", runner.commands.getFirst())).contains(String.join(",", UnitStatus.PROPERTIES));
         assertThat(status.unit()).isEqualTo(UNIT);
         assertThat(status.result()).isEqualTo("success");
@@ -72,15 +72,15 @@ class UnitStatusTest {
 
     @Test
     void aUnitThatIsNotInMemoryIsNotLoadedWhateverDefaultsShowPrints() {
-        assertThat(UnitStatus.read(showing(UnitShowFixture.notFound()), UNIT).unwrap()).isInstanceOf(NotLoaded.class);
-        assertThat(ExitTable.exit(UnitStatus.read(showing(UnitShowFixture.notFound()), UNIT).unwrap()).unwrap())
+        assertThat(UnitStatus.read(showing(UnitShowFixture.notFound()), UnitShowFixture.MANAGER, UNIT).unwrap()).isInstanceOf(NotLoaded.class);
+        assertThat(ExitTable.exit(UnitStatus.read(showing(UnitShowFixture.notFound()), UnitShowFixture.MANAGER, UNIT).unwrap()).unwrap())
                 .isEqualTo(Lost.lost(LostReason.UNIT_VANISHED));
     }
 
     @Test
     void aLoadStateThatIsNeitherLoadedNorNotFoundIsAFailureNeverANotLoadedUnit() {
         var masked = UnitShowFixture.ended("success", "exited", 0).replace("LoadState=loaded", "LoadState=masked");
-        var result = UnitStatus.read(showing(masked), UNIT);
+        var result = UnitStatus.read(showing(masked), UnitShowFixture.MANAGER, UNIT);
 
         assertThat(causeOf(result)).isInstanceOf(UnitError.Unknown.class);
     }
@@ -135,7 +135,7 @@ class UnitStatusTest {
     void aFailedShowRunIsAFailureNotAStatus() {
         var failing = new UnitShowFixture.Showing(1, "Failed to connect to bus\n");
 
-        assertThat(UnitStatus.read(failing, UNIT).isFailure()).isTrue();
+        assertThat(UnitStatus.read(failing, UnitShowFixture.MANAGER, UNIT).isFailure()).isTrue();
     }
 
     @Test
@@ -150,7 +150,7 @@ class UnitStatusTest {
         Files.writeString(workspace.resolve("rc"), "7\n");
         Files.writeString(workspace.resolve("exit-code"), "7\n");
 
-        var exit = ExitTable.exit(UnitStatus.read(showing(UnitShowFixture.ended("success", "exited", 0)), UNIT).unwrap()).unwrap();
+        var exit = ExitTable.exit(UnitStatus.read(showing(UnitShowFixture.ended("success", "exited", 0)), UnitShowFixture.MANAGER, UNIT).unwrap()).unwrap();
 
         assertThat(exit).isEqualTo(Exited.exited(0));
     }

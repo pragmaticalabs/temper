@@ -261,6 +261,13 @@ public record Arguments(List<Applied> options,
         return unclassified.isEmpty();
     }
 
+    /// The arguments run tests: they name a phase that includes `test`, or a test goal, in any of its spellings. Reports are written only then.
+    public boolean runsTests() {
+        return phases.stream()
+                     .anyMatch(TEST_PHASES::contains) || goals.stream()
+                                                              .anyMatch(goal -> testGoal(goal).isPresent());
+    }
+
     /// The arguments run the test phase at most once: at most one phase that includes `test`, no test goal beside such a phase,
     /// and no test goal twice. Only phases and goals are read here, never a value.
     public boolean runsTestsAtMostOnce() {

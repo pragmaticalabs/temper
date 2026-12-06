@@ -9,6 +9,7 @@ import org.pragmatica.temper.v2.agent.book.Admission;
 import org.pragmatica.temper.v2.agent.book.BookEntry;
 import org.pragmatica.temper.v2.agent.book.JobBook;
 import org.pragmatica.temper.v2.agent.book.Standing;
+import org.pragmatica.temper.v2.agent.book.TicketBytes;
 import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.drift.DriftReading;
 import org.pragmatica.temper.v2.agent.entry.PollSource;
@@ -23,6 +24,8 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Accepted;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
+import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.wire.WireName;
 
 
@@ -32,32 +35,42 @@ import org.pragmatica.temper.v2.protocol.wire.WireName;
 /// reports `H=0` and lists `partition-drift`, a foreign child of the queue slice lists `foreign-in-queue`, and a drift read that cannot
 /// be made sends no poll. A guard alarm is raised to the sink at every poll it is open and listed in
 /// `localAlarms`; a host input that cannot be read sends no poll (the next period tries again) and is never read as a quiet guard.
-/// MARKED GUESS G5: `accepted[]` lists the book's entries that have an `accept.json`; `held[]`, `unknown[]` and `sealed[]` are
-/// empty until S2 WP8 (the seal and its hash) lands.
+/// MARKED GUESS G5: `accepted[]` lists the book's entries that have an `accept.json`; `held[]` lists the entries held under a grant (the
+/// controller states each, IB1 step 3, and alarms `revoked-held` for one it revoked); `unknown[]` is `Unknowns`' (the last answer's running
+/// ids that have no directory, IB2); `sealed[]` is `SealedHashes`' (each durable record with the hash of its bytes, D1005).
 public record HostPollSource(HostFiles files,
                              TicketStore tickets,
+                             TicketBytes bytes,
                              String agentCgroup,
                              DiskProbe disk,
                              TermsSource terms,
                              Refusals refusals,
+                             Unknowns unknowns,
+                             Failures failures,
                              DriftSource drift,
                              Consumer<Alarm> alarms) implements PollSource {
     public static final String AGENT_VERSION = "v2-s2wp9";
 
     public HostPollSource(HostFiles files,
                           TicketStore tickets,
+                          TicketBytes bytes,
                           String agentCgroup,
                           DiskProbe disk,
                           TermsSource terms,
                           Refusals refusals,
+                          Unknowns unknowns,
+                          Failures failures,
                           DriftSource drift,
                           Consumer<Alarm> alarms) {
         this.files = files;
         this.tickets = tickets;
+        this.bytes = bytes;
         this.agentCgroup = agentCgroup;
         this.disk = disk;
         this.terms = terms;
         this.refusals = refusals;
+        this.unknowns = unknowns;
+        this.failures = failures;
         this.drift = drift;
         this.alarms = alarms;
         Components.nonNull(this);
@@ -65,13 +78,26 @@ public record HostPollSource(HostFiles files,
 
     public static HostPollSource hostPollSource(HostFiles files,
                                                 TicketStore tickets,
+                                                TicketBytes bytes,
                                                 String agentCgroup,
                                                 DiskProbe disk,
                                                 TermsSource terms,
                                                 Refusals refusals,
+                                                Unknowns unknowns,
+                                                Failures failures,
                                                 DriftSource drift,
                                                 Consumer<Alarm> alarms) {
-        return new HostPollSource(files, tickets, agentCgroup, disk, terms, refusals, drift, alarms);
+        return new HostPollSource(files,
+                                  tickets,
+                                  bytes,
+                                  agentCgroup,
+                                  disk,
+                                  terms,
+                                  refusals,
+                                  unknowns,
+                                  failures,
+                                  drift,
+                                  alarms);
     }
 
     @Override
@@ -102,14 +128,16 @@ public record HostPollSource(HostFiles files,
                                    read.a())
                         .flatMap(admission -> Result.all(admission.standing(),
                                                          JobBook.jobBook(tickets),
-                                                         Cgroups.cgroups(files).partitions())
-                                                    .map((standing, book, partitions) -> body(epoch,
-                                                                                              read,
-                                                                                              guards,
-                                                                                              drifted,
-                                                                                              standing,
-                                                                                              book,
-                                                                                              partitions)));
+                                                         Cgroups.cgroups(files).partitions(),
+                                                         SealedHashes.sealedHashes(bytes))
+                                                    .map((standing, book, partitions, sealed) -> body(epoch,
+                                                                                                      read,
+                                                                                                      guards,
+                                                                                                      drifted,
+                                                                                                      standing,
+                                                                                                      book,
+                                                                                                      partitions,
+                                                                                                      sealed)));
     }
 
     private PollBody body(long epoch,
@@ -118,7 +146,8 @@ public record HostPollSource(HostFiles files,
                           DriftReading drifted,
                           Standing standing,
                           JobBook book,
-                          Partitions partitions) {
+                          Partitions partitions,
+                          List<Sealed> sealed) {
         var h = reportedH(guards, drifted, standing);
 
         return new PollBody(epoch,
@@ -131,11 +160,12 @@ public record HostPollSource(HostFiles files,
                             guards.reserveUsed(),
                             partitions,
                             accepted(book),
-                            List.of(),
+                            held(book),
                             refusals.listed(),
-                            List.of(),
-                            List.of(),
-                            alarmTexts(guards, drifted));
+                            unknowns.listed(),
+                            sealed,
+                            Stream.concat(alarmTexts(guards, drifted).stream(),
+                                          failures.listed().stream()).toList());
     }
 
     private static List<String> alarmTexts(GuardReading guards, DriftReading drifted) {
@@ -149,6 +179,14 @@ public record HostPollSource(HostFiles files,
         return guards.headroomZero() || drifted.headroomZero()
                ? 0
                : Math.max(0, standing.h());
+    }
+
+    private static List<TicketId> held(JobBook book) {
+        return book.entries()
+                   .stream()
+                   .filter(BookEntry::running)
+                   .map(BookEntry::id)
+                   .toList();
     }
 
     private static List<Accepted> accepted(JobBook book) {

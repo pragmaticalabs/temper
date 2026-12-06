@@ -60,7 +60,7 @@ class ExitTableTest {
 
     @Test
     void aUnitThatFailedBeforeItsMainProcessRanIsALostUnitNotAnEndlessNotEnded() {
-        var status = UnitStatus.read(UnitShowFixture.Showing.showing(UnitShowFixture.failedToStart()), UnitShowFixture.UNIT).unwrap();
+        var status = UnitStatus.read(UnitShowFixture.Showing.showing(UnitShowFixture.failedToStart()), UnitShowFixture.MANAGER, UnitShowFixture.UNIT).unwrap();
 
         assertThat(exit(status)).isEqualTo(Lost.lost(LostReason.UNIT_VANISHED));
     }
