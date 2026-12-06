@@ -13,6 +13,8 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
@@ -92,7 +94,20 @@ class VerdictRulesDigestTest {
                 }
             }
         }
+        records.addAll(controlRedRecords());
         return records;
+    }
+
+    /// L2 (version 4): a mutate unit that exited with the control-red code, with no kill verdict recorded (rule 7 reads `FAILED(control-red)`), and one that
+    /// carries a kill row (not control-red: `FAILED(rc)`), so a change of that decision moves the digest.
+    private static List<TicketRecord> controlRedRecords() {
+        var noRows = MutateBlock.mutateBlock(List.of()).unwrap();
+        var oneKill = MutateBlock.mutateBlock(List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED))).unwrap();
+
+        return List.of(Rec.rec().spec(Specs.mutate()).exited(16).mutate(noRows).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(16).mutate(oneKill).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(16).build(),
+                       Rec.rec().spec(Specs.buildVerify()).exited(16).build());
     }
 
     private enum Shape {
