@@ -380,6 +380,20 @@ class CutoverIT {
     }
 
     @Test
+    void liveAsAnythingButRoot_refuses_andChangesNothing(@TempDir Path dir) throws Exception {
+        var h = fresh(dir);
+        h.put("fake/uid", "1000\n");
+        var before = h.snapshot();
+
+        var out = h.script("v1-stop", "--live", TIP);
+
+        assertThat(out.rc()).as(out.output()).isEqualTo(1);
+        assertThat(out.output()).contains("REFUSE").contains("acts as root");
+        assertThat(h.snapshot()).isEqualTo(before);
+        assertThat(mutatingCalls(h)).isEmpty();
+    }
+
+    @Test
     void theShippedList_isExactlyTheRulingsEightEntries_withNoGlobAndNoUnverifiedLine() throws Exception {
         var entries = Files.readAllLines(CUT.resolve("v1-units")).stream().filter(l -> !l.isBlank() && !l.startsWith("#")).toList();
 
