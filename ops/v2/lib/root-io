@@ -49,7 +49,7 @@ TOOL_TIMEOUT = 120  # seconds a host command or git may take: one bound for ever
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 # THE one table of absent exit codes: tool -> {subcommand -> codes}, None = any subcommand. A command not listed has none (every
 # non-zero exit is UNREADABLE). No call site names a code: `host-read` has no --absent option.
-ABSENT_CODES = {"getent": {None: {2}}, "dpkg-query": {None: {1}}, "systemctl": {"is-active": {3}}}
+ABSENT_CODES = {"getent": {None: {1}}, "dpkg-query": {None: {1}}, "systemctl": {"is-active": {3}}}
 
 
 class Done(Exception):
