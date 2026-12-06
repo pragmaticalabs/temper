@@ -360,7 +360,7 @@ def ensure_dirs(c, comps, final_mode, parents, create=True):
                 except FileExistsError:
                     pass
                 nxt = c.walker.open_at(fd, name, label, 0, True)
-                os.fchmod(nxt, final_mode if last and final_mode is not None else 0o755)
+                os.fchmod(nxt, final_mode if last and final_mode is not None else 0o700)
             os.close(fd)
             fd = nxt
     except BaseException:
