@@ -14,7 +14,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.adapter.AgentMain;
 import org.pragmatica.temper.v2.agent.adapter.AgentSeams;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
-import org.pragmatica.temper.v2.agent.unit.SealAlarm;
+import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
 import org.pragmatica.temper.v2.agent.adapter.UnitIdentityFile;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
@@ -54,7 +54,7 @@ final class ProductionWiringFixture {
 
     private final Path root;
     final Stop stop = new Stop();
-    final List<SealAlarm> alarms = new ArrayList<>();
+    final List<TicketAlarm> alarms = new ArrayList<>();
     private final PollLoop built;
 
     ProductionWiringFixture(Path dir) {

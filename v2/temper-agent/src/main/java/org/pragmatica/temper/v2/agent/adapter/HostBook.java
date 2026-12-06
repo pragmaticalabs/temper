@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
 import java.util.List;
+import java.util.function.Consumer;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -13,12 +14,15 @@ import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.guard.Guards;
 import org.pragmatica.temper.v2.agent.seam.DiskProbe;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
+import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 
 import static org.pragmatica.lang.Result.success;
+import static org.pragmatica.lang.Unit.unit;
 
 
 /// The production job book (IB1 step 1): the agent decides every offer by what the host says now, and the files and units are the
@@ -34,7 +38,8 @@ public record HostBook(HostFiles files,
                        TermsSource terms,
                        BookWriter writer,
                        Refusals refusals,
-                       Unknowns unknowns) implements JobBook {
+                       Unknowns unknowns,
+                       Consumer<TicketAlarm> alarms) implements JobBook {
     public HostBook(HostFiles files,
                     TicketStore tickets,
                     String agentCgroup,
@@ -42,7 +47,8 @@ public record HostBook(HostFiles files,
                     TermsSource terms,
                     BookWriter writer,
                     Refusals refusals,
-                    Unknowns unknowns) {
+                    Unknowns unknowns,
+                    Consumer<TicketAlarm> alarms) {
         this.files = files;
         this.tickets = tickets;
         this.agentCgroup = agentCgroup;
@@ -51,6 +57,7 @@ public record HostBook(HostFiles files,
         this.writer = writer;
         this.refusals = refusals;
         this.unknowns = unknowns;
+        this.alarms = alarms;
         Components.nonNull(this);
     }
 
@@ -61,8 +68,9 @@ public record HostBook(HostFiles files,
                                     TermsSource terms,
                                     BookWriter writer,
                                     Refusals refusals,
-                                    Unknowns unknowns) {
-        return new HostBook(files, tickets, agentCgroup, disk, terms, writer, refusals, unknowns);
+                                    Unknowns unknowns,
+                                    Consumer<TicketAlarm> alarms) {
+        return new HostBook(files, tickets, agentCgroup, disk, terms, writer, refusals, unknowns, alarms);
     }
 
     @Override
@@ -74,17 +82,20 @@ public record HostBook(HostFiles files,
 
     @Override
     public Result<Option<TicketId>> grant(TicketId id, long epoch, long answerSeq) {
-        return writer.grant(id, epoch, answerSeq);
+        return isolated("grant", id, listedRefused(id, writer.grant(id, epoch, answerSeq)), Option.none());
     }
 
     @Override
     public Result<Unit> start(TicketId id) {
-        return writer.start(id);
+        return isolated("start",
+                        id,
+                        listedRefused(id, writer.start(id)).map(done -> refusals.forget(id)),
+                        unit());
     }
 
     @Override
     public Result<Unit> revoke(TicketId id) {
-        return writer.revoke(id);
+        return isolated("revoke", id, writer.revoke(id), unit());
     }
 
     @Override
@@ -146,9 +157,27 @@ public record HostBook(HostFiles files,
 
     private Result<Unit> recorded(Offer offer, Decision decision) {
         return switch (decision) {
-            case Decision.Accepted accepted -> writer.accept(accepted.record().withSpec(offer.spec())).map(done -> refusals.forget(accepted.record()
-                                                                                                                                           .id()));
+            case Decision.Accepted accepted -> isolated("accept",
+                                                        offer.id(),
+                                                        listedRefused(offer.id(),
+                                                                      writer.accept(accepted.record().withSpec(offer.spec()))).map(done -> refusals.forget(accepted.record()
+                                                                                                                                                                   .id())),
+                                                        unit());
             case Decision.Refused refused -> success(refusals.record(refused.listed()));
         };
+    }
+
+    /// A step that fails for one ticket is that ticket's outcome and never the poll's (C-POLL-ISOLATE): the failure is the ticket's local
+    /// alarm, and the step answers `fallback` so the poll goes on. The reads the book makes of the host as a whole (`terms`, the guards, the
+    /// admission's view of the book, `tickets()`) are not steps of a ticket: they stay failures of the poll.
+    private <T> Result<T> isolated(String step, TicketId id, Result<T> outcome, T fallback) {
+        return outcome.onFailure(cause -> alarms.accept(TicketAlarm.ofTicket(step, id, cause)))
+                      .fold(cause -> success(fallback),
+                            Result::success);
+    }
+
+    /// An accept or a start that fails also lists the id under `refused[]` as `agent-failed`, so the controller reads the id's outcome.
+    private <T> Result<T> listedRefused(TicketId id, Result<T> outcome) {
+        return outcome.onFailure(cause -> refusals.record(PollBody.Refused.refused(id, RefusalReason.AGENT_FAILED.text())));
     }
 }

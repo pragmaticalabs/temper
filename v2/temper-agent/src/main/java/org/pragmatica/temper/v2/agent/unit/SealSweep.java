@@ -37,7 +37,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// `Cancellation` before the revoke), so a cancelled job whose revoke failed after the stop seals as cancelled, not as a lost signal.
 ///
 /// ISOLATION (C-V234-R1 item 1): the sweep is per ticket and never fails. A ticket whose read or seal fails raises a local alarm that names it
-/// (`SealAlarm`) and the sweep goes on to the next ticket; the poll's other steps (extras, `cancels[]`) never depend on the sweep. Recovery:
+/// (`TicketAlarm`) and the sweep goes on to the next ticket; the poll's other steps (extras, `cancels[]`) never depend on the sweep. Recovery:
 /// FER (degrade forward). The guarantee is that one ticket's persistent failure holds back only that ticket's record, and the mechanism is the
 /// per-ticket `fold`; the failed ticket keeps its unit and its files, so the next poll reads and seals it again. Pinned by
 /// `SealOfOneTicketNeverBlocksTheOthersTest`. MARKED GUESSES: `submittedAt` is the unit's own start, else this clock (the offer carries no submission time and the
@@ -51,7 +51,7 @@ public record SealSweep(TicketStore tickets,
                         String host,
                         String agentVersion,
                         Clock clock,
-                        Consumer<SealAlarm> alarms) {
+                        Consumer<TicketAlarm> alarms) {
     public SealSweep(TicketStore tickets,
                      UnitIdentities identities,
                      CommandRunner runner,
@@ -60,7 +60,7 @@ public record SealSweep(TicketStore tickets,
                      String host,
                      String agentVersion,
                      Clock clock,
-                     Consumer<SealAlarm> alarms) {
+                     Consumer<TicketAlarm> alarms) {
         this.tickets = tickets;
         this.identities = identities;
         this.runner = runner;
@@ -81,7 +81,7 @@ public record SealSweep(TicketStore tickets,
                                       String host,
                                       String agentVersion,
                                       Clock clock,
-                                      Consumer<SealAlarm> alarms) {
+                                      Consumer<TicketAlarm> alarms) {
         return new SealSweep(tickets, identities, runner, manager, sealer, host, agentVersion, clock, alarms);
     }
 
@@ -89,7 +89,7 @@ public record SealSweep(TicketStore tickets,
     /// never the pass's (FER, see the type's text); the next poll runs the pass again.
     public Result<Unit> sweep(long epoch) {
         return tickets.tickets()
-                      .onFailure(cause -> alarms.accept(SealAlarm.ofSweep(cause)))
+                      .onFailure(cause -> alarms.accept(TicketAlarm.ofSweep(cause)))
                       .fold(cause -> success(unit()),
                             ids -> each(ids, epoch));
     }
@@ -102,7 +102,7 @@ public record SealSweep(TicketStore tickets,
     }
 
     private Result<Unit> isolated(TicketId id, long epoch) {
-        return started(id, epoch).onFailure(cause -> alarms.accept(SealAlarm.ofTicket(id, cause)))
+        return started(id, epoch).onFailure(cause -> alarms.accept(TicketAlarm.ofTicket("seal", id, cause)))
                       .fold(cause -> success(unit()),
                             done -> success(unit()));
     }

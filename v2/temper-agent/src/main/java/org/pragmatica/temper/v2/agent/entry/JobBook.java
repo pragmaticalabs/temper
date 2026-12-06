@@ -12,6 +12,10 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// SEAM (job book, WP3): the files and units IB1 and IB2 act on. The loop owns the order of the steps and the fault points
 /// between them; the book owns what each step writes. Every step is idempotent for the same `(id, seq, epoch)`: a crash at any
 /// step leaves a state the next answer states again, so no step needs a timer.
+///
+/// A FAILED `Result` of `accept`, `grant`, `start`, `revoke` or `sealEnded` is a failure of the host as a whole (C-POLL-ISOLATE): the ticket's own
+/// failure is the book's own outcome for that ticket (its `refused[]` entry or its local alarm) and the step answers success, so the loop goes
+/// on to the next ticket and the next step.
 public interface JobBook {
     /// IB1 step 1: checks the offer (AD3) and writes `accept.json`, which counts in the job book at once.
     Result<Unit> accept(Offer offer);

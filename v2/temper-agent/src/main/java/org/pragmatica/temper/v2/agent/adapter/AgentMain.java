@@ -175,8 +175,10 @@ public sealed interface AgentMain {
                                                    terms,
                                                    writer,
                                                    refusals,
-                                                   unknowns),
-                                 HostExtras.hostExtras(Cancellation.cancellation(tickets, creation, revocation)),
+                                                   unknowns,
+                                                   seams.alarms()),
+                                 HostExtras.hostExtras(Cancellation.cancellation(tickets, creation, revocation),
+                                                       seams.alarms()),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);
     }

@@ -17,7 +17,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-V234-R1 item 3: `cancelRequested` is the agent's own record of a cancel it received. The cancel's revoke stops the unit and then
-/// fails (the stop's answer is a failure), so the poll fails and the unit stays, ended by that stop (`stopped(SIGTERM)`); the next poll
+/// fails (the stop's answer is a failure), so the ticket's alarm is raised and the unit stays, ended by that stop (`stopped(SIGTERM)`); the next poll
 /// seals it, and the record says cancelRequested(signal). A `cancelRequested` that is hard-coded false fails here by assertion.
 class CancelledTicketSealsCancelledTest {
     private static final String STOPPED = UnitShowFixture.shown("inactive", "dead", "signal", "killed", 15);
@@ -32,7 +32,8 @@ class CancelledTicketSealsCancelledTest {
         wiring.stop.answer = Causes.cause("reset-failed failed after the stop").result();
         var loop = wiring.loopReplying(ProductionWiringFixture.cancelling(id), ProductionWiringFixture.running(List.of(id)));
 
-        assertThat(loop.pollOnce().isFailure()).as("the cancel's poll").isTrue();
+        assertThat(loop.pollOnce().isSuccess()).as("the cancel's poll goes on, the failed revoke is the ticket's alarm").isTrue();
+        assertThat(wiring.alarms).as("the alarms of the cancel's poll").hasSize(1);
         wiring.stop.answer = Result.success(Unit.unit());
         assertThat(loop.pollOnce().isSuccess()).as("the next poll").isTrue();
 

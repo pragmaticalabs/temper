@@ -22,7 +22,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// the answer is read (step 3), and the ids in `running[]` that have an `accept.json` get a grant and a unit, the ids in
 /// `revoked[]` are deleted (step 4); then the ended units are sealed and released (`sealEnded`, one sweep per poll: N3 a) and the ids
 /// the answer stated as running that have no directory are kept for `unknown[]` (`reconcile`, IB2). The loop owns that order and the fault points between its steps; everything it
-/// reads or writes is a seam. A failure anywhere ends this poll, and the next answer states the id again.
+/// reads or writes is a seam. A step that fails for ONE ticket is that ticket's outcome and never the poll's (C-POLL-ISOLATE): the book answers it with the ticket's `refused[]` entry or local alarm and the poll goes on. A failure of the host as a whole (the transport, the book unreadable, the guards and mounts) ends the poll, and the next answer states the work again.
 public record PollLoop(PollSource source,
                        PollTransport transport,
                        JobBook book,
