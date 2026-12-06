@@ -134,6 +134,18 @@ public sealed interface AgentMain {
                                    stop,
                                    seams.findings(),
                                    DiskArchiveStore.diskArchiveStore(onDisk));
+        var client = HttpClient.newHttpClient();
+        var sources = seams.preparations()
+                           .or(() -> JobSources.jobSources(HttpSourceFetch.httpSourceFetch(client,
+                                                                                           config.controller(),
+                                                                                           config.key()),
+                                                           seams.git(),
+                                                           onHost(host,
+                                                                  dir.resolve("mirror")),
+                                                           onHost(host,
+                                                                  dir.resolve("ws")),
+                                                           seams.prepareDeadline(),
+                                                           HostClock.system()));
         var sweep = SealSweep.sealSweep(tickets,
                                         identities,
                                         runner,
@@ -142,16 +154,16 @@ public sealed interface AgentMain {
                                         config.host(),
                                         HostPollSource.AGENT_VERSION,
                                         HostClock.system(),
+                                        sources,
                                         alarms);
         var creation = DiskTicketCreation.diskTicketCreation(onDisk);
         var bytes = DiskTicketBytes.diskTicketBytes(ticketFiles, files, host, ticketsDir.toString());
         var buffer = DiskUploadBuffer.diskUploadBuffer(onDisk);
-        var client = HttpClient.newHttpClient();
         Consumer<Alarm> raised = alarm -> System.err.println(alarmLine(alarm));
         var writer = JobBookWriter.jobBookWriter(tickets,
                                                  creation,
                                                  window,
-                                                 JobStart.jobStart(tickets, identities, starter),
+                                                 JobStart.jobStart(tickets, identities, starter, sources),
                                                  EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
                                                  revocation,
                                                  Retirement.retirement(tickets, revocation),

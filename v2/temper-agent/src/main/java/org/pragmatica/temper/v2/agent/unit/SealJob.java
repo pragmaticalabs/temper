@@ -1,25 +1,38 @@
 package org.pragmatica.temper.v2.agent.unit;
 
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.check.Components;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
 
 
 /// What a seal needs of the job book, given by the caller (the book is not the unit layer's): the record's own fields and whether the
-/// run was isolated, whether it never started (its own cgroups, `own(r)`, are named from the id and that, `SealWindow`). The window baseline is the run's
+/// run was isolated, and the exit of a ticket whose unit never ran (`unrun`: its own cgroups, `own(r)`, are named from the id and that, `SealWindow`). The window baseline is the run's
 /// `grant.json`'s, read by the window seam, never carried here.
-public record SealJob(RecordBuilder builder, boolean isolated, boolean startFailed) {
-    public SealJob(RecordBuilder builder, boolean isolated, boolean startFailed) {
+public record SealJob(RecordBuilder builder, boolean isolated, Option<Exit> unrun) {
+    public SealJob(RecordBuilder builder, boolean isolated, Option<Exit> unrun) {
         this.builder = builder;
         this.isolated = isolated;
-        this.startFailed = startFailed;
+        this.unrun = unrun;
         Components.nonNull(this);
     }
 
     public static SealJob sealJob(RecordBuilder builder, boolean isolated) {
-        return new SealJob(builder, isolated, false);
+        return new SealJob(builder, isolated, Option.none());
     }
 
     /// The job of a ticket whose unit was never started: its exit is `LOST(start-failed)`, whatever the unit says (it says nothing).
     public static SealJob startFailed(RecordBuilder builder, boolean isolated) {
-        return new SealJob(builder, isolated, true);
+        return new SealJob(builder,
+                           isolated,
+                           Option.some(Exit.Lost.lost(LostReason.START_FAILED)));
+    }
+
+    /// The job of a ticket whose workspace could not be prepared, so its unit was never started: its exit is the one `PrepareExits` gives the `cause`.
+    public static SealJob unprepared(RecordBuilder builder, boolean isolated, Cause cause) {
+        return new SealJob(builder,
+                           isolated,
+                           Option.some(PrepareExits.exitOf(cause)));
     }
 }

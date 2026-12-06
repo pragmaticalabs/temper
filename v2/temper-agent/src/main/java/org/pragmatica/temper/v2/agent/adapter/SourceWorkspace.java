@@ -120,8 +120,30 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
                                                                                                                                 SourceWorkspace::unverifiable));
     }
 
+    /// A base the mirror lacks may be a commit it has not fetched yet: the mirror is brought up to date ONCE and the bundle verified once more, and a second
+    /// miss is the refusal (C-SSTART-B2-SOURCE item 3; the whole preparation is bounded by its deadline, so the retry is never a loop). Any other refusal is final.
     private Result<Unit> verified(Path file) {
+        return verification(file).fold(cause -> refetched(cause, file), done -> Result.success(done));
+    }
+
+    private Result<Unit> verification(Path file) {
         return run(mirror, SourceWorkspace::verifyRefusal, "bundle", "verify", file.toString()).map(_ -> Unit.unit());
+    }
+
+    private Result<Unit> refetched(Cause cause, Path file) {
+        return cause instanceof SourceError.BaseMissing
+               ? updated().flatMap(_ -> verification(file))
+               : cause.<Unit> result();
+    }
+
+    /// The mirror is a `git clone --mirror`, so `origin` names where it came from (MARKED GUESS: the host's provisioning, the REQUIRED row `SourceMirror.provisioned`).
+    private Result<Unit> updated() {
+        return run(mirror,
+                   detail -> SourceError.NotMade.notMade("mirror fetch", detail),
+                   "fetch",
+                   "--quiet",
+                   "--no-tags",
+                   "origin").map(_ -> Unit.unit());
     }
 
     private Result<Unit> entered(Path file, String headSha) {

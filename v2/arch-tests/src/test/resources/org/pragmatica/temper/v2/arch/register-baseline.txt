@@ -2,4 +2,5 @@ Drift.read
 FindingsSource.reports
 HostExtras.unstated
 SourceGate.run
+SourceMirror.provisioned
 SourceWorkspace.fromSha

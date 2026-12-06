@@ -12,26 +12,35 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// so the unit's kind, run deadline and Maven arguments can come from no other place than this file (MARKED GUESS, S-START: a spec
 /// in `accept.json` rather than a second file; an `accept.json` without one, written before the start was wired, cannot be started and
 /// fails the start naming it). MARKED GUESS (G-b): the design names the file, not its layout. The text form is `BookStores`'.
-public record AcceptRecord(TicketId id, long seq, long b, Option<Spec> spec) {
-    public AcceptRecord(TicketId id, long seq, long b, Option<Spec> spec) {
+/// `source` is the sha256 of the source bundle the offer named: `running[]` states ids only, so the start (which prepares the workspace, C-SSTART-B2-SOURCE)
+/// can read it from no other place than this file (MARKED GUESS: a field of `accept.json`; an `accept.json` without one, written before the start prepared
+/// sources, cannot be prepared and fails the start naming it).
+public record AcceptRecord(TicketId id, long seq, long b, Option<Spec> spec, Option<String> source) {
+    public AcceptRecord(TicketId id, long seq, long b, Option<Spec> spec, Option<String> source) {
         this.id = id;
         this.seq = seq;
         this.b = b;
         this.spec = spec;
+        this.source = source;
         Components.nonNull(this);
     }
 
     /// An accept with no spec: what the book reads back of a ticket whose `accept.json` states none.
     public static AcceptRecord acceptRecord(TicketId id, long seq, long b) {
-        return new AcceptRecord(id, seq, b, Option.none());
+        return new AcceptRecord(id, seq, b, Option.none(), Option.none());
     }
 
     public static AcceptRecord acceptRecord(TicketId id, long seq, long b, Spec spec) {
-        return new AcceptRecord(id, seq, b, Option.some(spec));
+        return new AcceptRecord(id, seq, b, Option.some(spec), Option.none());
     }
 
     /// The same accept stating the offer's spec.
     public AcceptRecord withSpec(Spec spec) {
-        return acceptRecord(id, seq, b, spec);
+        return new AcceptRecord(id, seq, b, Option.some(spec), source);
+    }
+
+    /// The same accept stating the sha256 of the offer's source bundle.
+    public AcceptRecord withSource(String bundleSha256) {
+        return new AcceptRecord(id, seq, b, spec, Option.some(bundleSha256));
     }
 }

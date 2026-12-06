@@ -3,6 +3,8 @@ package org.pragmatica.temper.v2.agent;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -89,7 +91,16 @@ final class ProductionWiringFixture {
         this(dir, runner, windowHost, id -> Result.success(SealFixture.FINDINGS), controller);
     }
 
+    /// The same wiring whose controller is at `controller` and whose prepare of a source is given up after `prepareDeadline`.
+    ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, String controller, Duration prepareDeadline) {
+        this(dir, runner, windowHost, id -> Result.success(SealFixture.FINDINGS), controller, prepareDeadline);
+    }
+
     private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, FindingsSource findings, String controller) {
+        this(dir, runner, windowHost, findings, controller, AgentSeams.PREPARE_DEADLINE);
+    }
+
+    private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, FindingsSource findings, String controller, Duration prepareDeadline) {
         var held = new PollLoop[1];
         var env = new java.util.HashMap<>(Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "cloudbb-9", "TEMPER_AGENT_DIR", STATE,
                                                  "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh"));
@@ -99,11 +110,21 @@ final class ProductionWiringFixture {
         }
 
         this.root = MountFixture.clean(windowHost);
-        AgentMain.run(env, root, AgentSeams.agentSeams(runner, real -> stop, alarms::add, findings), duration -> Result.success(unit()), () -> false, loop -> {
+        AgentMain.run(env, root, seamsOver(runner, findings, controller, prepareDeadline), duration -> Result.success(unit()), () -> false, loop -> {
             held[0] = loop;
             return loop;
         }).unwrap();
         this.built = held[0];
+    }
+
+    /// Every workspace is already made unless the test gives a controller: a test that fills none is about something other than the source of a job, and the
+    /// source step (`JobSources`, driven by `SourceIsPreparedAtStartTest`) is the production one only where a controller can serve the bundle.
+    private AgentSeams seamsOver(CommandRunner runner, FindingsSource findings, String controller, Duration prepareDeadline) {
+        var seams = AgentSeams.agentSeams(runner, real -> stop, alarms::add, findings).withPrepareDeadline(prepareDeadline);
+
+        return controller == null
+               ? seams.withPreparations(new ReadyPreparations())
+               : seams;
     }
 
     private static final String STATE = "/state";
@@ -136,6 +157,16 @@ final class ProductionWiringFixture {
                           BookStores.acceptText(AcceptRecord.acceptRecord(id, 7, B).withSpec(BookFixture.offer(id.value(), B, false, Option.some(seconds)).spec())).unwrap());
         Files.writeString(ticket(id).resolve(BookPaths.GRANT),
                           BookStores.grantText(GrantRecord.grantRecord(4, 3, B, baseline)).unwrap());
+    }
+
+    /// A ticket granted now whose accept carries a spec (run deadline one hour) and the sha256 of the source bundle its start prepares from.
+    void grantedFrom(TicketId id, String source) throws IOException {
+        var spec = BookFixture.offer(id.value(), B, false, Option.some(3600)).spec();
+        var now = WindowSample.windowSample(UtcInstant.utcInstant(Instant.now()).unwrap(), BASELINE.vmstat(), BASELINE.roots(), BASELINE.queueOomLocal(), BASELINE.docker());
+
+        Files.createDirectories(ticket(id));
+        Files.writeString(ticket(id).resolve(BookPaths.ACCEPT), BookStores.acceptText(AcceptRecord.acceptRecord(id, 7, B).withSpec(spec).withSource(source)).unwrap());
+        Files.writeString(ticket(id).resolve(BookPaths.GRANT), BookStores.grantText(GrantRecord.grantRecord(4, 3, B, now)).unwrap());
     }
 
     /// A granted ticket: `accept.json` and a `grant.json` holding the window baseline, and no unit yet.

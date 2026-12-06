@@ -66,7 +66,7 @@ class JobBookWriterStartsTheJobTest {
             var writer = JobBookWriter.jobBookWriter(store,
                                                      DiskTicketCreation.diskTicketCreation(tickets),
                                                      RunWindow.runWindow(files, window),
-                                                     JobStart.jobStart(store, identities, starter),
+                                                     JobStart.jobStart(store, identities, starter, new ReadyPreparations()),
                                                      EpochDiscard.epochDiscard(store, files, revocation),
                                                      revocation,
                                                      Retirement.retirement(store, revocation),
@@ -86,6 +86,7 @@ class JobBookWriterStartsTheJobTest {
                                                                          "cloudbb-9",
                                                                          "v2-test",
                                                                          Clock.systemUTC(),
+                                                                         new ReadyPreparations(),
                                                                          alarm -> {}));
 
             return new Book(tickets, writer, host, stop);
