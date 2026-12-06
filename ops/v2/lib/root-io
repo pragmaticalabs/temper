@@ -12,22 +12,24 @@ subprocess and never imports it.
                                               the tree of one commit, from git objects, never the working tree
   host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
 
-Exit: 0 ok/READ  2 usage  10 ABSENT  11 UNREADABLE  12 REFUSE (nothing written)  13 FAIL. stderr starts with the state word.
+Exit: 0 ok/READ  2 usage  10 ABSENT  11 UNREADABLE  12 REFUSE (nothing was changed)  13 FAIL (something may have been changed: the
+message names it, "may have changed: ..."). A REFUSE or a signal after the first change is therefore FAIL, never REFUSE. stderr starts
+with the state word.
+
+THREAT MODEL: root-io keeps what an unprivileged user can write (temper's files, links, directories) from steering what root reads or
+writes. It does not authenticate its caller: only a root process can run it as root, and a root process can do everything root-io does
+without it.
 
 Trust (one check, applied to every path): walked from `/` one component at a time with O_NOFOLLOW dirfds, fstat on each fd, every
-component owned by uid 0 and not group/other-writable, no check-then-open. root-io applies it to its own path, to its caller, to the
-caller's interpreter, to the source of install-from-commit and to every --trust path, then requires itself to be the caller's sibling
-`../lib/root-io` (never found by PATH or env), then to the operation. The environment is never read: this file is run with -I, children
-get a fixed environment.
+component owned by uid 0 and not group/other-writable, no check-then-open. root-io applies it to its own path (invoked by an absolute
+path, never found by PATH or env), to the source of install-from-commit and to every --trust path, then to the operation. The environment
+is never read: this file is run with -I, children get a fixed environment.
 
-The caller is decided from a fact the caller cannot forge: /proc/PPID/exe, which the kernel keeps, must be an interpreter (sh, bash,
-dash, python3). A forking wrapper (xargs, sudo, timeout) that runs root-io directly is the parent instead, is no interpreter, and is
-REFUSED; its argv, which it can write, is never what decides. Only then is the script named in the interpreter's argv judged.
-
-TEST SEAM (--seam-anchor DIR --seam-uid N [--seam-swap NAME=TARGET]), for tests that cannot be uid 0: walks start at DIR instead of
-`/`, N counts as the trusted owner, and the swap hook replaces the first component NAME (or the first directory NAME that install's
-prune or wipe is about to open) by a symlink to TARGET just before it is opened. Refused with the real root `/`, and when the effective uid is 0. It bypasses: the chain `/` -> DIR, the uid-0 requirement,
-the check of /usr/bin/git, the chain check of the caller's interpreter binary (the test host's /bin/sh is not under DIR). Nothing else.
+TEST SEAM (--seam-anchor DIR --seam-uid N [--seam-swap NAME=TARGET] [--seam-term-after K]), for tests that cannot be uid 0: walks start
+at DIR instead of `/`, N counts as the trusted owner, the swap hook replaces the first component NAME (or the first directory NAME that
+install's prune or wipe is about to open) by a symlink to TARGET just before it is opened, and the term hook sends root-io SIGTERM right
+after its K-th host change is noted and before it is made. Refused with the real root `/`, and when the effective uid is 0. It
+bypasses: the chain `/` -> DIR, the uid-0 requirement, the check of /usr/bin/git. Nothing else.
 """
 import sys
 
@@ -50,6 +52,32 @@ FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 # THE one table of absent exit codes: tool -> {subcommand -> codes}, None = any subcommand. A command not listed has none (every
 # non-zero exit is UNREADABLE). No call site names a code: `host-read` has no --absent option.
 ABSENT_CODES = {"getent": {None: {2}}, "dpkg-query": {None: {1}}, "systemctl": {"is-active": {3}}}
+
+
+# What root-io has changed on the host, or may have: each entry is noted BEFORE its change is made, so a stop between the note and the change
+# (a signal included) over-reports and never under-reports. The one exit rule (`report`): once an entry exists, nothing is REFUSE any more.
+CHANGES = []
+# the test seam's [K, notes so far]: SIGTERM to root-io after the K-th note; [0, 0] is off
+TERM_AFTER = [0, 0]
+SHOWN_CHANGES = 8
+
+
+def changing(what):
+    CHANGES.append(what)
+    TERM_AFTER[1] += 1
+    if TERM_AFTER[1] == TERM_AFTER[0]:
+        os.kill(os.getpid(), signal.SIGTERM)
+    return what
+
+
+def unchanged(what):
+    """The change `what` was refused before it was made (an open that created nothing): it is not reported."""
+    CHANGES.remove(what)
+
+
+def changes_text():
+    shown = CHANGES[:SHOWN_CHANGES]
+    return "; ".join(shown) + ("; and %d more" % (len(CHANGES) - len(shown)) if len(CHANGES) > len(shown) else "")
 
 
 class Done(Exception):
@@ -209,9 +237,9 @@ def parse_mode(text):
 
 def parse_global(argv):
     c = Ctx()
-    c.root, c.caller, c.trust, c.anchor, c.uid, c.swap = "/", None, [], None, None, None
+    c.root, c.trust, c.anchor, c.uid, c.swap, c.term = "/", [], None, None, None, 0
     i = 0
-    wants = {"--root", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap"}
+    wants = {"--root", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap", "--seam-term-after"}
     while i < len(argv) and argv[i].startswith("--") and argv[i] in wants:
         if i + 1 >= len(argv):
             usage("%s wants a value" % argv[i])
@@ -228,6 +256,10 @@ def parse_global(argv):
                 c.uid = int(val)
             except ValueError:
                 usage("--seam-uid wants an integer")
+        elif key == "--seam-term-after":
+            if not val.isdigit() or int(val) < 1:
+                usage("--seam-term-after wants a positive integer")
+            c.term = int(val)
         else:
             if "=" not in val:
                 usage("--seam-swap wants NAME=TARGET")
@@ -235,62 +267,17 @@ def parse_global(argv):
             c.swap = [name, target, False]
     if (c.anchor is None) != (c.uid is None):
         usage("--seam-anchor and --seam-uid go together")
-    if c.swap and c.anchor is None:
-        usage("--seam-swap needs the seam")
+    if (c.swap or c.term) and c.anchor is None:
+        usage("--seam-swap and --seam-term-after need the seam")
+    TERM_AFTER[0] = c.term
     c.rest = argv[i:]
     if not c.rest:
         usage("no subcommand (canon read write mkdir install-from-commit host-read)")
     return c
 
 
-# parent-command-line options that take a value (bash, python): skipped when looking for the script argument
-VALUE_OPTIONS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file", "-W", "-X"}
-
-
-# the names a script's interpreter may have: the kernel's /proc/PPID/exe, not the argv the parent wrote
-INTERPRETER = re.compile(r"(ba|da)?sh|python3(\.[0-9]+)?")
-
-
-def parent_interpreter():
-    """The binary of the process that started root-io, from /proc/PPID/exe (kernel-kept, the parent cannot write it). REFUSE unless it is
-    an interpreter: a forking wrapper (xargs, sudo, timeout) running root-io directly is the parent itself, and what its argv says
-    would be its own claim."""
-    ppid = os.getppid()
-    try:
-        exe = os.readlink("/proc/%d/exe" % ppid)
-    except OSError as e:
-        refuse("the caller cannot be derived from the process tree (/proc/%d/exe: %s)" % (ppid, e.strerror))
-    if not INTERPRETER.fullmatch(exe.rsplit("/", 1)[-1]):
-        refuse("the parent process (%s) is not an interpreter running a script; a wrapper stands between root-io and its caller" % exe)
-    return exe
-
-
-def parent_script():
-    """The script that started root-io, derived from the process tree (/proc/PPID/cmdline: the interpreter, its options, then the script),
-    never declared by the caller. Honest limits: Linux /proc only; the parent's own argv is what it says it is (a parent that is not a
-    script run by its absolute path, or whose options root-io does not know, is REFUSED, never guessed)."""
-    ppid = os.getppid()
-    try:
-        with open("/proc/%d/cmdline" % ppid, "rb") as f:
-            raw = f.read()
-    except OSError as e:
-        refuse("the caller cannot be derived from the process tree (/proc/%d/cmdline: %s)" % (ppid, e.strerror))
-    args = [a.decode("utf-8", "surrogateescape") for a in raw.split(b"\0")[1:]]
-    i = 0
-    while i < len(args) and len(args[i]) > 1 and args[i][0] in "-+":
-        if args[i] == "--":
-            i += 1
-            break
-        if not args[i].startswith("--") and "c" in args[i][1:]:
-            refuse("the caller is a command string (-c), not a script")
-        i += 2 if args[i] in VALUE_OPTIONS else 1
-    if i >= len(args) or not args[i].startswith("/"):
-        refuse("the caller must be a script started by its absolute path; its parent process runs %r" % (args[i] if i < len(args) else ""))
-    return args[i]
-
-
 def establish(c):
-    """The trust anchor: seam rules, the canonical root, root-io's own chain, the caller's, the --trust paths, the location rule."""
+    """The trust anchor: seam rules, the canonical root, root-io's own chain, the --trust paths."""
     root_comps = components(c.root, "--root")
     c.seam = c.anchor is not None
     if c.seam:
@@ -312,20 +299,11 @@ def establish(c):
     c.canon_root = "/" + "/".join(root_comps)
     own = sys.argv[0]
     if not own.startswith("/"):
-        refuse("root-io must be invoked by an absolute path derived from its caller's location, not %r (PATH, cwd)" % own)
+        refuse("root-io must be invoked by an absolute path, not %r (PATH, cwd)" % own)
     walker = Walker(c.anchor, c.trusted_uid)
     chain_check(walker, own, "root-io")
-    interpreter = parent_interpreter()
-    if not c.seam:
-        chain_check(walker, interpreter, "caller interpreter")
-    c.caller = parent_script()
-    chain_check(walker, c.caller, "caller")
     for t in c.trust:
         chain_check(walker, t, "trusted path")
-    full_own = components(own, "root-io")
-    full_caller = components(c.caller, "caller")
-    if len(full_caller) < 2 or full_own[:-1] != full_caller[:-2] + ["lib"]:
-        refuse("root-io (%s) is not the sibling ../lib/root-io of its caller (%s)" % (own, c.caller))
     c.walker = Walker(c.anchor, c.trusted_uid, c.swap)
     c.chain = walker
 
@@ -346,13 +324,15 @@ def ensure_dirs(c, comps, final_mode, parents):
             last = i == len(comps) - 1
             try:
                 nxt = c.walker.open_at(fd, name, label, 0, True)
-                if last and final_mode is not None:
+                if last and final_mode is not None and stat.S_IMODE(os.fstat(nxt).st_mode) != final_mode:
+                    changing("mode of %s" % label)
                     os.fchmod(nxt, final_mode)
             except Gone as g:
                 if isinstance(g, NotDir):
                     raise Done(FAIL, "FAIL: not a directory: %s" % label)
                 if not parents and not last:
                     raise Done(FAIL, "FAIL: missing directory %s" % label)
+                changing("new directory %s" % label)
                 try:
                     os.mkdir(name, 0o700, dir_fd=fd)
                 except FileExistsError:
@@ -367,19 +347,26 @@ def ensure_dirs(c, comps, final_mode, parents):
     return fd
 
 
-def write_in(parent, name, data, mode, append, explicit_mode):
-    """Write `data` to `name` under the directory fd: atomically by rename, or appended (O_NOFOLLOW; a link at the leaf is refused)."""
+def write_in(parent, name, label, data, mode, append, explicit_mode):
+    """Write `data` to `name` (host path `label`) under the directory fd: atomically by rename, or appended (O_NOFOLLOW; a link at the leaf
+    is refused, so is anything that is not a regular file: a FIFO is never opened for writing). The change is noted before it is made; the
+    temp file is no change: it is removed again on every exit, so a stop before the rename leaves the old file."""
     if append:
+        what = changing("appended to %s" % label)
         try:
             fd = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, mode, dir_fd=parent)
         except OSError as e:
+            unchanged(what)
             err = classify(e, parent, name, name)
             if isinstance(err, Done):
                 raise err
+            if e.errno == errno.ENXIO:
+                raise Done(REFUSE, "REFUSE: %s is not a regular file (a FIFO with no reader)" % label)
             raise Done(FAIL, "FAIL: cannot append to %s: %s" % (name, e.strerror))
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise Done(FAIL, "FAIL: %s is not a regular file" % name)
+                unchanged(what)
+                raise Done(REFUSE, "REFUSE: %s is not a regular file" % label)
             if explicit_mode:
                 os.fchmod(fd, mode)
             view = memoryview(data)
@@ -396,7 +383,10 @@ def write_in(parent, name, data, mode, append, explicit_mode):
     except FileNotFoundError:
         pass
     tmp = ".root-io.%d.tmp" % os.getpid()
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
+    except FileExistsError:
+        refuse("%s/%s already exists (left by an earlier killed run?); root-io never writes through or over it" % (label.rsplit("/", 1)[0], tmp))
     try:
         view = memoryview(data)
         while view:
@@ -405,6 +395,7 @@ def write_in(parent, name, data, mode, append, explicit_mode):
         os.fsync(fd)
         os.close(fd)
         fd = None
+        changing("replaced %s" % label)
         os.rename(tmp, name, src_dir_fd=parent, dst_dir_fd=parent)
         os.fsync(parent)
     except BaseException:
@@ -477,8 +468,11 @@ def cmd_read(c, args):
                 return OK
             fd = c.walker.open_at(parent, name, shown, os.O_NONBLOCK, False)
             try:
-                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                leaf = os.fstat(fd).st_mode
+                if stat.S_ISDIR(leaf):
                     raise Done(UNREADABLE, "UNREADABLE: %s is not a regular file" % shown)
+                if not stat.S_ISREG(leaf):
+                    raise Done(REFUSE, "REFUSE: %s is not a regular file (a FIFO or a device is never read)" % shown)
                 chunks = []
                 while True:
                     chunk = os.read(fd, 1 << 20)
@@ -520,7 +514,7 @@ def cmd_write(c, args):
         raise Done(FAIL, "FAIL: cannot write the root")
     parent = open_parent(c, comps)
     try:
-        write_in(parent, comps[-1], sys.stdin.buffer.read(), mode, append, explicit)
+        write_in(parent, comps[-1], rest[0], sys.stdin.buffer.read(), mode, append, explicit)
     finally:
         os.close(parent)
     return OK
@@ -578,23 +572,25 @@ def wipe_dir(walker, fd):
             os.unlink(name, dir_fd=fd)
 
 
-def prune_dir(walker, fd, rel, files, dirs):
-    """Remove from the directory `fd` (path `rel` below dest) what the tree does not hold: a file not in `files`, a directory not in `dirs`
-    (with everything in it); a symlink is unlinked, never followed."""
+def prune_dir(walker, fd, base, rel, files, dirs):
+    """Remove from the directory `fd` (path `rel` below dest, the host path of dest `base`) what the tree does not hold: a file not in
+    `files`, a directory not in `dirs` (with everything in it); a symlink is unlinked, never followed."""
     for name in os.listdir(fd):
         path = rel + name
         if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
             sub = open_dir_at(walker, fd, name)
             try:
                 if path in dirs:
-                    prune_dir(walker, sub, path + "/", files, dirs)
+                    prune_dir(walker, sub, base, path + "/", files, dirs)
                 else:
+                    changing("removed %s/%s and what is in it" % (base, path))
                     wipe_dir(walker, sub)
             finally:
                 os.close(sub)
             if path not in dirs:
                 os.rmdir(name, dir_fd=fd)
         elif path not in files:
+            changing("removed %s/%s" % (base, path))
             os.unlink(name, dir_fd=fd)
 
 
@@ -615,6 +611,7 @@ def cmd_install(c, args):
         chain_check(c.chain, GIT, "tool")
     entries = commit_entries(c.chain, opts["--src"], opts["--commit"], opts["--subdir"])
     dest = target(c, opts["--dest"])
+    base = opts["--dest"].rstrip("/")
     root_fd = ensure_dirs(c, dest, 0o755, True)
     try:
         for rel, mode, data in entries:
@@ -622,21 +619,22 @@ def cmd_install(c, args):
             fd = os.dup(root_fd)
             try:
                 for j, d in enumerate(parts[:-1]):
-                    label = opts["--dest"].rstrip("/") + "/" + "/".join(parts[:j + 1])
+                    label = base + "/" + "/".join(parts[:j + 1])
                     try:
                         nxt = c.walker.open_at(fd, d, label, 0, True)
                     except Gone:
+                        changing("new directory %s" % label)
                         os.mkdir(d, 0o700, dir_fd=fd)
                         nxt = c.walker.open_at(fd, d, label, 0, True)
                         os.fchmod(nxt, 0o755)
                     os.close(fd)
                     fd = nxt
-                write_in(fd, parts[-1], data, mode, False, True)
+                write_in(fd, parts[-1], base + "/" + rel, data, mode, False, True)
             finally:
                 os.close(fd)
         keep_files = {rel for rel, _, _ in entries}
         keep_dirs = {rel.rsplit("/", j)[0] for rel in keep_files for j in range(1, rel.count("/") + 1)}
-        prune_dir(c.walker, root_fd, "", keep_files, keep_dirs)
+        prune_dir(c.walker, root_fd, base, "", keep_files, keep_dirs)
     finally:
         os.close(root_fd)
     sys.stdout.write("installed %d files from %s\n" % (len(entries), opts["--commit"]))
@@ -703,8 +701,8 @@ def commit_entries(walker, src, sha, subdir):
     """[(relative path, mode, bytes)] of the tree of commit `sha`, none written. Nothing but the sha is trusted: root-io reads the commit,
     its tree and every subtree and blob as raw objects and hashes each one itself, so the names, the modes and the bytes it returns are
     the ones the sha commits to. The source's objects directory is walked first under the one trust rule (root-owned chain, nothing group/
-    other-writable: a directory temper can write is never handed to root's git); alternates it chains to are not walked, their objects
-    are hashed like all others. REFUSE on anything but plain files. git runs as a retriever only: its --git-dir is a fresh empty
+    other-writable: a directory temper can write is never handed to root's git). A source with objects/info/alternates is REFUSED before
+    git runs: the stores it would chain to are not walked, so root's git must never be pointed at them. REFUSE on anything but plain files. git runs as a retriever only: its --git-dir is a fresh empty
     directory root-io makes (no config, no hooks), the source's objects are attached by GIT_ALTERNATE_OBJECT_DIRECTORIES, so nothing
     from the source repo's config, hooks or remotes is ever read or run."""
     gitdir = src.rstrip("/") + "/.git"
@@ -714,6 +712,8 @@ def commit_entries(walker, src, sha, subdir):
     if ":" in alt or "\n" in alt:
         refuse("the source path %r cannot be handed to git" % src)
     chain_check(walker, alt, "source")
+    if os.path.lexists(alt + "/info/alternates"):
+        refuse("the source has %s: a chain to other object stores is not accepted" % (alt + "/info/alternates"))
     holder = "/tmp/root-io-" + os.urandom(8).hex()
     os.mkdir(holder, 0o700)
     try:
@@ -827,6 +827,15 @@ def interrupted(number, frame):
     raise Done(REFUSE, "REFUSE: interrupted by %s" % signal.Signals(number).name)
 
 
+def report(rc, message):
+    """Write the one-line message of a failed exit and return its code. The one place the state is decided: REFUSE means nothing was
+    changed, so once a change is noted every failure, a signal included, is FAIL and names what may have changed."""
+    if CHANGES:
+        rc, message = FAIL, "FAIL: %s; may have changed: %s" % (message.partition(": ")[2], changes_text())
+    sys.stderr.write(one_line(message) + "\n")
+    return rc
+
+
 def main(argv):
     os.umask(0o077)
     try:
@@ -839,16 +848,13 @@ def main(argv):
         establish(c)
         return COMMANDS[sub](c, c.rest[1:])
     except Done as d:
-        sys.stderr.write(one_line(d.message) + "\n")
-        return d.rc
+        return report(d.rc, d.message)
     except (Gone, Unread) as e:
         # a lookup that no operation turned into its own answer (an install into a directory root-io cannot open): the state word of
         # the exit code it gets, FAIL, not the word of the lookup
-        sys.stderr.write(one_line("FAIL: %s" % e) + "\n")
-        return FAIL
+        return report(FAIL, "FAIL: %s" % e)
     except Exception as e:
-        sys.stderr.write(one_line("FAIL: unexpected %s: %s" % (type(e).__name__, e)) + "\n")
-        return FAIL
+        return report(FAIL, "FAIL: unexpected %s: %s" % (type(e).__name__, e))
 
 
 if __name__ == "__main__":
@@ -858,5 +864,5 @@ if __name__ == "__main__":
     except BrokenPipeError:
         # the reader of stdout is gone: point stdout at /dev/null, or the interpreter's own flush at exit fails again and exits 120
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        rc = FAIL
+        rc = report(FAIL, "FAIL: stdout was closed before the answer was written")
     sys.exit(rc)

@@ -25,7 +25,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// ([RootIoFixture], seam documented there); the name of the test is the input.
 ///
 /// 1. walk: no check-then-open (swap between two steps -> REFUSE, nothing written), root-owned, not group/other-writable, no symlink.
-/// 2. trust anchor: root-io's own chain and the caller's pass the same check; root-io is the caller's sibling `../lib`, never PATH.
+/// 2. trust anchor: root-io's own chain passes the same check; it is invoked by an absolute path, never found by PATH. (There is no
+///    caller check: only a root process can run root-io as root, and it could do what root-io does without it.)
 /// 3. one reader per kind: a host command's documented absent code is ABSENT, any other failure is UNREADABLE.
 /// S2: install-from-commit installs the tree of a commit and nothing from the working tree.
 class RootIoTest {
@@ -464,35 +465,6 @@ class RootIoTest {
     }
 
     @Test
-    void caller_inAWritableDirectory_isRefused() throws Exception {
-        fx.file("/etc/passwd", "x\n");
-        RootIoFixture.mode(fx.caller.getParent(), "rwxrwxrwx");
-
-        var out = fx.call().run("read", "/etc/passwd");
-
-        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
-        assertThat(out.err()).contains("caller");
-    }
-
-    @Test
-    void caller_fileGroupWritable_isRefused() throws Exception {
-        fx.file("/etc/passwd", "x\n");
-        RootIoFixture.mode(fx.caller, "rwxrwxr-x");
-
-        assertThat(fx.call().run("read", "/etc/passwd").rc()).isEqualTo(REFUSE);
-    }
-
-    @Test
-    void caller_aSymlink_isRefused() throws Exception {
-        fx.file("/etc/passwd", "x\n");
-        var link = fx.caller.getParent().resolve("alias");
-
-        Files.createSymbolicLink(link, fx.caller);
-
-        assertThat(fx.call().caller(link).run("read", "/etc/passwd").rc()).isEqualTo(REFUSE);
-    }
-
-    @Test
     void trustedList_groupWritable_isRefused_missingIsRefused() throws Exception {
         fx.file("/etc/passwd", "x\n");
         var list = Files.writeString(fx.caller.getParent().resolve("v1-units"), "system x\n");
@@ -502,19 +474,6 @@ class RootIoTest {
         RootIoFixture.mode(list, "rw-rw-r--");
         assertThat(fx.call().trust(list).run("read", "/etc/passwd").rc()).isEqualTo(REFUSE);
         assertThat(fx.call().trust(fx.caller.getParent().resolve("gone")).run("read", "/etc/passwd").rc()).isEqualTo(REFUSE);
-    }
-
-    @Test
-    void rootIo_aCopyAtAnotherPlace_isRefused_itIsNotTheCallersSiblingLib() throws Exception {
-        fx.file("/etc/passwd", "x\n");
-        var elsewhere = RootIoFixture.dir(fx.base.resolve("elsewhere"), "rwxr-xr-x").resolve("root-io");
-
-        Files.copy(fx.rootIo, elsewhere);
-        RootIoFixture.mode(elsewhere, "rwxr-xr-x");
-        var out = fx.call().exe(elsewhere).run("read", "/etc/passwd");
-
-        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
-        assertThat(out.err()).contains("sibling");
     }
 
     @Test
@@ -595,9 +554,9 @@ class RootIoTest {
     }
 
     @Test
-    void usage_aDeclaredCaller_unknownSubcommand_noSubcommand() throws Exception {
+    void usage_aCallerOption_unknownSubcommand_noSubcommand() throws Exception {
         assertThat(fx.call().raw(fx.caller.toString(), fx.rootIo.toString(), "--root", fx.root.toString(), "--caller", fx.caller.toString(), "canon").rc())
-            .as("--caller is not an option: the caller is derived, never declared").isEqualTo(USAGE);
+            .as("--caller is not an option: there is no caller to declare").isEqualTo(USAGE);
         assertThat(fx.call().run("frobnicate").rc()).as("unknown subcommand").isEqualTo(USAGE);
         assertThat(fx.call().run().rc()).as("no subcommand").isEqualTo(USAGE);
     }
@@ -1419,14 +1378,6 @@ class RootIoTest {
     }
 
     @Test
-    void caller_aParentWithNoScriptArgument_isRefused() throws Exception {
-        var out = fx.call().stdin(fx.rootIo + " --root " + fx.root + " --seam-anchor " + fx.base + " --seam-uid " + fx.uid + " canon\n").raw("/bin/sh", "-e");
-
-        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
-        assertThat(out.err()).contains("absolute path");
-    }
-
-    @Test
     void hostRead_withoutTheDoubleDash_isAUsageError() throws Exception {
         var getent = tool("getent", "exit 0");
 
@@ -1468,82 +1419,6 @@ class RootIoTest {
 
         assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
         assertThat(marker).as("root-io imported a module of the caller's PYTHONPATH before it checked its own flags").doesNotExist();
-    }
-
-    private Path childRunner(String name, String mode) throws IOException {
-        var script = fx.caller.getParent().resolve(name);
-
-        Files.writeString(script, "#!/bin/sh\n\"$@\"\nexit $?\n");
-        RootIoFixture.mode(script, mode);
-        return script;
-    }
-
-    @Test
-    void caller_aScriptThatDeclaresAnotherScriptsPath_isJudgedByItsOwnChain_nothingIsWritten() throws Exception {
-        var evil = childRunner("evil", "rwxrwxr-x");
-
-        var out = fx.call().caller(evil).stdin("x").raw(evil.toString(), fx.rootIo.toString(), "--root", fx.root.toString(), "--caller", fx.caller.toString(),
-                                                         "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "write", "/etc/pwned");
-
-        assertThat(out.rc()).as("it declares the trusted fixture caller; the real one is group-writable: " + out.err()).isIn(REFUSE, USAGE);
-        var plain = fx.call().caller(evil).stdin("x").run("write", "/etc/pwned");
-
-        assertThat(plain.rc()).as(plain.err()).isEqualTo(REFUSE);
-        assertThat(plain.err()).as("the real caller is the one judged").contains("caller");
-        assertThat(fx.root.resolve("etc/pwned")).doesNotExist();
-    }
-
-    @Test
-    void caller_aTrustedScriptThatRunsRootIoAsItsChild_isAccepted() throws Exception {
-        var runner = childRunner("runner", "rwxr-xr-x");
-
-        var out = fx.call().caller(runner).stdin("x").run("write", "/etc/ok");
-
-        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
-        assertThat(fx.text(fx.root.resolve("etc/ok"))).isEqualTo("x");
-    }
-
-    /// root-io run by `interpreter` (so its parent process is that interpreter), the seam on.
-    private RootIoFixture.Out viaInterpreter(List<String> interpreter, String... sub) throws Exception {
-        var command = new ArrayList<>(interpreter);
-
-        command.add(fx.rootIo.toString());
-        command.addAll(List.of("--root", fx.root.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid)));
-        command.addAll(List.of(sub));
-        return fx.call().raw(command.toArray(String[]::new));
-    }
-
-    @Test
-    void caller_interpreterOptionsBeforeTheScript_areSkipped_aValueOptionTakesItsValue() throws Exception {
-        var script = fx.caller.toString();
-
-        assertThat(viaInterpreter(List.of("/bin/sh", "-e", script), "canon").rc()).as("-e").isEqualTo(OK);
-        assertThat(viaInterpreter(List.of("/bin/sh", "-o", "nounset", script), "canon").rc()).as("-o nounset (a value option)").isEqualTo(OK);
-        assertThat(viaInterpreter(List.of("/bin/sh", "--", script), "canon").rc()).as("--").isEqualTo(OK);
-    }
-
-    @Test
-    void caller_aCommandString_isRefused_notReadAsAScript() throws Exception {
-        var out = viaInterpreter(List.of("/bin/sh", "-c", "\"$@\"; exit $?", "sh"), "canon");
-
-        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
-        assertThat(out.err()).contains("command string");
-    }
-
-    @Test
-    void caller_aScriptStartedByARelativePath_isRefused() throws Exception {
-        var out = fx.call().directory(fx.caller.getParent()).raw("/bin/sh", "caller", fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-anchor",
-                                                                 fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "canon");
-
-        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
-        assertThat(out.err()).contains("absolute path");
-    }
-
-    @Test
-    void caller_aParentThatIsNoScript_isRefused() throws Exception {
-        var out = fx.call().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "canon");
-
-        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
     }
 
     @ParameterizedTest(name = "{0} --absent {1}, tool exits {2}")
@@ -1617,26 +1492,6 @@ class RootIoTest {
 
         assertThat(out.rc()).as(out.err()).isEqualTo(OK);
         assertThat(perms(fx.root.resolve("etc/fresh"))).isEqualTo("rw-------");
-    }
-
-    @Test
-    void caller_aScriptNamedLikeAnOptionAfterTheDoubleDash_isNotSkipped_theCallerIsRefused() throws Exception {
-        var dir = fx.caller.getParent();
-
-        scriptInCutover("-x", "#!/bin/sh\nshift\n\"$@\"\nexit $?\n");
-        var out = fx.call().directory(dir).raw("/bin/sh", "--", "-x", fx.caller.toString(), fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-anchor",
-                                               fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "canon");
-
-        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
-        assertThat(out.err()).contains("absolute path");
-    }
-
-    @Test
-    void caller_aLoneDash_isNotAnOption_theCallerIsRefused() throws Exception {
-        var out = viaInterpreter(List.of("/bin/sh", "-", fx.caller.toString()), "canon");
-
-        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
-        assertThat(out.err()).contains("absolute path");
     }
 
     @Test
@@ -1934,20 +1789,7 @@ class RootIoTest {
         assertThat(out.rc()).as(out.err()).isEqualTo(USAGE);
     }
 
-    // ---- C-V231-R1 (round 1 of PR #231): the caller is a kernel fact, root's git runs pinned, leaves open as files, refusals are one line --------
-
-    /// rc of the wrapper when root-io refuses (12): timeout passes the child's status on, xargs reports any child status 1-125 as 123.
-    @ParameterizedTest(name = "run by {0}, rc {1}")
-    @CsvSource({"/usr/bin/xargs,123", "/usr/bin/timeout 60,12"})
-    void caller_aForkingWrapperThatRunsRootIoDirectly_isRefused_itsParentIsNotAnInterpreterRunningAScript(String wrapper, int wrapperRc) throws Exception {
-        fx.file("/etc/f", "secret\n");
-
-        var out = fx.call().prefix(wrapper.split(" ")).run("read", "/etc/f");
-
-        assertThat(out.rc()).as("the wrapper made root-io its own caller and the sibling rule passed: " + out.err()).isEqualTo(wrapperRc);
-        assertThat(out.out()).as("nothing is read for a refused caller").isEmpty();
-        assertThat(out.err()).contains("not an interpreter");
-    }
+    // ---- C-V231-R1 (round 1 of PR #231): root's git runs pinned, leaves open as files, refusals are one line --------
 
     @ParameterizedTest(name = "{0} group-writable")
     @ValueSource(strings = {"src", "src/.git", "src/.git/objects"})
@@ -2205,6 +2047,7 @@ class RootIoTest {
 
         assertThat(out.rc()).as("the reader of stdout is gone before root-io writes: " + out.err()).isEqualTo(FAIL);
         assertThat(out.err()).doesNotContain("Exception ignored");
+        assertThat(out.err()).startsWith("FAIL:").contains("stdout");
     }
 
     // ---- C-V231-R2 (round 3 of PR #231) -------------------------------------------------------------------------------------------
@@ -2353,5 +2196,92 @@ class RootIoTest {
 
         assertThat(out.rc()).as("any alternates file is a refusal, whatever it holds: " + out.err()).isEqualTo(REFUSE);
         assertThat(out.err()).contains("alternates");
+    }
+
+    /// A source repo holding exactly these files (path, content, path, content, ...), committed.
+    private void repoOf(String... pathsAndContents) throws Exception {
+        repo = Files.createDirectories(tmp.resolve("src"));
+        git("init", "-q");
+        for (var i = 0; i < pathsAndContents.length; i += 2) {
+            var file = repo.resolve(pathsAndContents[i]);
+
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, pathsAndContents[i + 1]);
+        }
+        git("add", "-A");
+        git("commit", "-q", "-m", "c1");
+        commit = git("rev-parse", "HEAD");
+    }
+
+    @Test
+    void install_aSigtermAfterTenChanges_namesTheFirstEightAndCountsTheRest() throws Exception {
+        var files = new ArrayList<String>();
+
+        for (var i = 0; i < 10; i++) {
+            files.add("f" + i);
+            files.add("x\n");
+        }
+        repoOf(files.toArray(String[]::new));
+        opt();
+        var out = fx.call().termAfter(10).run("install-from-commit", "--src", repo.toString(), "--commit", commit, "--dest", "/opt/ops");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
+        assertThat(out.err()).contains("new directory").contains("/opt/ops/f0").contains("/opt/ops/f6").doesNotContain("/opt/ops/f7").contains("and 2 more");
+    }
+
+    @Test
+    void install_aRefusalBeforeTheFirstWrite_intoAnExistingDest_staysRefuse() throws Exception {
+        repoOf("adir/f", "x\n");
+        opt();
+        var dest = RootIoFixture.dir(fx.root.resolve("opt/ops"), "rwxr-xr-x");
+
+        RootIoFixture.dir(dest.resolve("adir"), "rwxrwxr-x");
+        var out = install();
+
+        assertThat(out.rc()).as("nothing was written, and an unchanged mode of dest is no change: " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).startsWith("REFUSE:");
+        assertThat(dest.resolve("adir").toFile().list()).isEmpty();
+    }
+
+    @Test
+    void install_aSigtermBeforeTheModeOfAnExistingDestIsChanged_namesTheMode_andLeavesIt() throws Exception {
+        repoWithTree();
+        opt();
+        var dest = RootIoFixture.dir(fx.root.resolve("opt/ops"), "rwx------");
+        var out = fx.call().termAfter(1).run("install-from-commit", "--src", repo.toString(), "--commit", commit, "--dest", "/opt/ops");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
+        assertThat(out.err()).contains("mode of").contains("/opt/ops");
+        assertThat(perms(dest)).isEqualTo("rwx------");
+    }
+
+    @Test
+    void install_aSigtermAmongTheRemovalsOfStaleThings_namesWhatItRemoved() throws Exception {
+        repoWithTree();
+        opt();
+        var dest = RootIoFixture.dir(fx.root.resolve("opt/ops"), "rwxr-xr-x");
+
+        Files.writeString(dest.resolve("stale.txt"), "old\n");
+        Files.writeString(RootIoFixture.dir(dest.resolve("olddir"), "rwxr-xr-x").resolve("x"), "old\n");
+        var out = fx.call().termAfter(5).run("install-from-commit", "--src", repo.toString(), "--commit", commit, "--dest", "/opt/ops");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
+        assertThat(out.err()).contains("removed /opt/ops/stale.txt").contains("removed /opt/ops/olddir and what is in it");
+    }
+
+    @ParameterizedTest(name = "--seam-term-after {0}")
+    @ValueSource(strings = {"0", "-1", "x", ""})
+    void seam_aTermHookThatIsNoPositiveInteger_isAUsageError(String value) throws Exception {
+        var out = fx.call().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid),
+                                "--seam-term-after", value, "canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(USAGE);
+    }
+
+    @Test
+    void seam_aTermHookWithoutTheSeam_isAUsageError() throws Exception {
+        var out = fx.call().noSeam().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-term-after", "1", "canon");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(USAGE);
     }
 }
