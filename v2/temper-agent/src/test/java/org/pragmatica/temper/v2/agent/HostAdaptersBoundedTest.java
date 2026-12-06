@@ -2,9 +2,13 @@ package org.pragmatica.temper.v2.agent;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -55,5 +59,25 @@ class HostAdaptersBoundedTest {
 
         assertThat(result.isFailure()).isTrue();
         assertThat(messageOf(result)).doesNotContain("deadline");
+    }
+
+    /// C-V241-R1 item 4: a cancelled prepare interrupts the thread that waits on git; the tree of that git goes with it, not only the one a deadline kills.
+    @Test
+    void aCallerThatIsInterrupted_takesTheProcessTreeOfItsCommandWithIt() throws Exception {
+        var outcome = new CompletableFuture<Result<CommandOutput>>();
+        var caller = Thread.ofVirtual().start(() -> outcome.complete(HostAdapters.boundedRunner(Duration.ofSeconds(120)).run(List.of("sh", "-c", "sleep 23.19 & wait"))));
+
+        assertTimeoutPreemptively(GUARD, () -> {
+            while (!alive("sleep 23.19")) {
+                Thread.sleep(50);
+            }
+        });
+        caller.interrupt();
+        assertTimeoutPreemptively(GUARD, () -> {
+            while (alive("sleep 23.19")) {
+                Thread.sleep(50);
+            }
+        });
+        assertThat(outcome.get(15, TimeUnit.SECONDS).isFailure()).as("an interrupted call is a failure, never a partial output").isTrue();
     }
 }

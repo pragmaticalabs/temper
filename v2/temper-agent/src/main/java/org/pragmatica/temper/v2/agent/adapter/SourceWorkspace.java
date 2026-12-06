@@ -60,6 +60,14 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
                                            workspace.toAbsolutePath()));
     }
 
+    /// Clears what an earlier preparation at `workspace` left (a stop between the add and the write of `accept.json`): the book is the authority, a
+    /// workspace of an id the book does not hold is garbage. A failure to clear is not reported here: the preparation that follows fails at its own add
+    /// (`NotMade`), never as a silent success.
+    public Result<Unit> discarded(Path workspace) {
+        return removed(workspace.toAbsolutePath()).fold(_ -> Result.success(Unit.unit()),
+                                                        _ -> Result.success(Unit.unit()));
+    }
+
     private static Result<String> submitted(String headSha) {
         return Verify.ensure(headSha, Verify.Is::matches, SHA, sha -> SourceError.BadHead.badHead(sha));
     }
@@ -112,8 +120,33 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
                                                                                                                                 SourceWorkspace::unverifiable));
     }
 
+    /// A base the mirror lacks may be a commit it has not fetched yet: the mirror is brought up to date ONCE and the bundle verified once more, and a second
+    /// miss is the refusal (C-SSTART-B2-SOURCE item 3; the whole preparation is bounded by its deadline, so the retry is never a loop). Any other refusal is final.
     private Result<Unit> verified(Path file) {
+        return verification(file).fold(cause -> refetched(cause, file), done -> Result.success(done));
+    }
+
+    private Result<Unit> verification(Path file) {
         return run(mirror, SourceWorkspace::verifyRefusal, "bundle", "verify", file.toString()).map(_ -> Unit.unit());
+    }
+
+    /// FER (degrade forward): a fetch that fails (no `origin`, no network) leaves the base as missing as it was, so the refusal is the `BaseMissing` the first
+    /// verification gave, named, and not the fetch's own failure: the guarantee is that a base the host cannot supply is one refusal whatever the reason, the
+    /// mechanism is that the fetch's failure is dropped for the first verification's cause. `SourceWorkspaceTest` pins it with a mirror that has no remote.
+    private Result<Unit> refetched(Cause cause, Path file) {
+        return cause instanceof SourceError.BaseMissing
+               ? updated().fold(failure -> cause.<Unit> result(), done -> verification(file))
+               : cause.<Unit> result();
+    }
+
+    /// The mirror is a `git clone --mirror`, so `origin` names where it came from (MARKED GUESS: the host's provisioning, the REQUIRED row `SourceMirror.provisioned`).
+    private Result<Unit> updated() {
+        return run(mirror,
+                   detail -> SourceError.NotMade.notMade("mirror fetch", detail),
+                   "fetch",
+                   "--quiet",
+                   "--no-tags",
+                   "origin").map(_ -> Unit.unit());
     }
 
     private Result<Unit> entered(Path file, String headSha) {
@@ -212,11 +245,12 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
                        .mapError(cause -> refusal.apply(cause.message()));
     }
 
-    /// One git call in `directory`: the output of a command that exited 0, or the cause `refusal` makes of the text of one that did not
-    /// (a command that could not run, the deadline included, is refused the same way).
+    /// One git call in `directory`: the output of a command that exited 0, or the cause `refusal` makes of the text of one that did not. A command that could not RUN to an answer
+    /// (its deadline, an IO error: the runner's failure channel) says nothing about the source, so it is `NotMade`, transient (C-V241-R1 item 2); only git's own answer is refused.
     private Result<String> run(Path directory, Fn1<Cause, String> refusal, String... arguments) {
         return git.run(GitCommand.gitCommand(directory, arguments))
-                  .mapError(cause -> refusal.apply(cause.message()))
+                  .mapError(cause -> SourceError.NotMade.notMade("git " + arguments[0],
+                                                                 cause.message()))
                   .flatMap(output -> succeeded(output, refusal));
     }
 

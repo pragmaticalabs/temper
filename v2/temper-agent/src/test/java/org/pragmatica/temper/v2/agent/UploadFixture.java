@@ -3,7 +3,6 @@ package org.pragmatica.temper.v2.agent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -11,7 +10,6 @@ import java.util.List;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
-import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.adapter.DiskUploadBuffer;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
@@ -20,7 +18,6 @@ import org.pragmatica.temper.v2.agent.upload.RecordUploader;
 import org.pragmatica.temper.v2.agent.upload.UploadBuffer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
-import static org.pragmatica.lang.Unit.unit;
 
 /// A ticket directory on a real disk, a controller that answers a script, and the uploader over both: the record is the file's own
 /// bytes, the disk is the buffer, the transport sees exactly what would go on the wire. Single-threaded: plain lists.
@@ -35,7 +32,6 @@ final class UploadFixture {
     final UploadBuffer buffer;
     final List<Put> puts = new ArrayList<>();
     final List<Alarm> alarms = new ArrayList<>();
-    final List<Duration> sleeps = new ArrayList<>();
     private final Deque<Result<Integer>> script = new ArrayDeque<>();
 
     private UploadFixture(Path dir) {
@@ -91,11 +87,11 @@ final class UploadFixture {
     }
 
     RecordUploader uploader() {
-        return RecordUploader.recordUploader(files, buffer, transport(), alarms::add, this::slept);
+        return RecordUploader.recordUploader(files, buffer, transport(), alarms::add);
     }
 
     RecordUploader uploader(RecordTransport transport) {
-        return RecordUploader.recordUploader(files, buffer, transport, alarms::add, this::slept);
+        return RecordUploader.recordUploader(files, buffer, transport, alarms::add);
     }
 
     byte[] onDisk(TicketId id, String name) throws Exception {
@@ -112,11 +108,5 @@ final class UploadFixture {
         return script.size() > 1
                ? script.poll()
                : script.peek();
-    }
-
-    private Result<Unit> slept(Duration duration) {
-        sleeps.add(duration);
-
-        return Result.success(unit());
     }
 }

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -51,6 +52,7 @@ public record SealSweep(TicketStore tickets,
                         String host,
                         String agentVersion,
                         Clock clock,
+                        Preparations preparations,
                         Consumer<TicketAlarm> alarms) {
     public SealSweep(TicketStore tickets,
                      UnitIdentities identities,
@@ -60,6 +62,7 @@ public record SealSweep(TicketStore tickets,
                      String host,
                      String agentVersion,
                      Clock clock,
+                     Preparations preparations,
                      Consumer<TicketAlarm> alarms) {
         this.tickets = tickets;
         this.identities = identities;
@@ -69,6 +72,7 @@ public record SealSweep(TicketStore tickets,
         this.host = host;
         this.agentVersion = agentVersion;
         this.clock = clock;
+        this.preparations = preparations;
         this.alarms = alarms;
         Components.nonNull(this);
     }
@@ -81,8 +85,18 @@ public record SealSweep(TicketStore tickets,
                                       String host,
                                       String agentVersion,
                                       Clock clock,
+                                      Preparations preparations,
                                       Consumer<TicketAlarm> alarms) {
-        return new SealSweep(tickets, identities, runner, manager, sealer, host, agentVersion, clock, alarms);
+        return new SealSweep(tickets,
+                             identities,
+                             runner,
+                             manager,
+                             sealer,
+                             host,
+                             agentVersion,
+                             clock,
+                             preparations,
+                             alarms);
     }
 
     /// One pass: every started ticket's unit is read, and an ended one is sealed, each ticket on its own. A failure is the ticket's alarm and
@@ -116,17 +130,43 @@ public record SealSweep(TicketStore tickets,
                                                          .or(success(unit())));
     }
 
-    /// A granted ticket with no `unit.json` never had its unit started (a start that fails on every poll, alarmed per poll by the book). Nothing
-    /// else moves such a RUNNING ticket to a terminal state, so past its run deadline, counted from the grant, it is sealed LOST(`start-failed`)
-    /// (C-POLL-ISOLATE-A). A spec without a run deadline has none to pass and is left to the next poll's start [guess]. The seal releases no unit:
-    /// there is none.
+    /// A granted ticket with no `unit.json` never had its unit started. One whose workspace could not be prepared (`Preparations`: a `SourceError`, or the
+    /// deadline) is sealed at once, as `PrepareExits` says, and its preparation is forgotten once the record is durable (C-SSTART-B2-SOURCE); the seal is
+    /// this sweep's, so the poll that finds the failure is the poll that seals. Any other (a start that fails on every poll, alarmed per poll by the book) is
+    /// sealed LOST(`start-failed`) once past its run deadline, counted from the grant (C-POLL-ISOLATE-A), because nothing else moves such a RUNNING ticket
+    /// to a terminal state. A spec without a run deadline has none to pass and is left to the next poll's start [guess]. The seal releases no unit: there is none.
     private Result<Unit> unstarted(TicketId id, long epoch, UtcInstant grantedAt) {
         return tickets.accept(id)
-                      .flatMap(accept -> overdue(accept, grantedAt)
-                                         ? sealUnstarted(id,
-                                                         epoch,
-                                                         accept.flatMap(AcceptRecord::spec))
-                                         : success(unit()));
+                      .flatMap(accept -> switch (preparations.state(id)) {
+            case PrepareState.Failed failed -> unprepared(id,
+                                                          epoch,
+                                                          accept.flatMap(AcceptRecord::spec),
+                                                          failed.cause());
+            case PrepareState.NotBegun _, PrepareState.Pending _, PrepareState.Ready _ -> overdue(accept, grantedAt)
+                                                                                          ? sealUnstarted(id,
+                                                                                                          epoch,
+                                                                                                          accept.flatMap(AcceptRecord::spec))
+                                                                                          : success(unit());
+        });
+    }
+
+    /// The failure of the preparation is the ticket's local alarm (the record carries the exit, not the cause), and the preparation is forgotten only after the
+    /// seal: a seal that fails is retried by the next poll with the same cause.
+    private Result<Unit> unprepared(TicketId id, long epoch, Option<Spec> spec, Cause cause) {
+        return alarmed(id, cause).flatMap(done -> sealRecord(id,
+                                                             epoch,
+                                                             spec,
+                                                             (builder, isolated) -> SealJob.unprepared(builder,
+                                                                                                       isolated,
+                                                                                                       cause)))
+                      .map(done -> preparations.forget(id));
+    }
+
+    private Result<Unit> alarmed(TicketId id, Cause cause) {
+        return cause.<Unit> result()
+                    .onFailure(failure -> alarms.accept(TicketAlarm.ofTicket("prepare", id, failure)))
+                    .fold(failure -> success(unit()),
+                          done -> success(unit()));
     }
 
     private boolean overdue(Option<AcceptRecord> accept, UtcInstant grantedAt) {
@@ -139,16 +179,23 @@ public record SealSweep(TicketStore tickets,
     }
 
     private Result<Unit> sealUnstarted(TicketId id, long epoch, Option<Spec> spec) {
+        return sealRecord(id, epoch, spec, SealJob::startFailed);
+    }
+
+    private Result<Unit> sealRecord(TicketId id,
+                                    long epoch,
+                                    Option<Spec> spec,
+                                    Fn2<SealJob, RecordBuilder, Boolean> job) {
         return Result.all(UtcInstant.utcInstant(clock.instant()),
                           tickets.cancelRequested(id))
-                     .map((now, cancelled) -> SealJob.startFailed(RecordBuilder.recordBuilder(id,
-                                                                                              host,
-                                                                                              epoch,
-                                                                                              agentVersion,
-                                                                                              now,
-                                                                                              spec,
-                                                                                              cancelled),
-                                                                  isolated(spec)))
+                     .map((now, cancelled) -> job.apply(RecordBuilder.recordBuilder(id,
+                                                                                    host,
+                                                                                    epoch,
+                                                                                    agentVersion,
+                                                                                    now,
+                                                                                    spec,
+                                                                                    cancelled),
+                                                        isolated(spec)))
                      .flatMap(sealer::seal)
                      .fold(cause -> cause instanceof UnitError.AlreadySealed
                                     ? success(unit())

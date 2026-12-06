@@ -33,8 +33,10 @@ class AnswerStatementsFailClosedTest {
     }
 
     @Test
-    void acks_failPending(@TempDir Path dir) {
-        assertThat(failure(dir, stating(List.of(), List.of(ID), Option.none(), Option.none(), List.of()))).contains("pending", "acks");
+    void acks_areCarriedOut_anAckForATicketThisHostDidNotUploadIsIgnoredAndThePollSucceeds(@TempDir Path dir) {
+        var reply = stating(List.of(), List.of(ID), Option.none(), Option.none(), List.of());
+
+        assertThat(new ProductionWiringFixture(dir).loopReplying(reply).pollOnce().isSuccess()).isTrue();
     }
 
     @Test

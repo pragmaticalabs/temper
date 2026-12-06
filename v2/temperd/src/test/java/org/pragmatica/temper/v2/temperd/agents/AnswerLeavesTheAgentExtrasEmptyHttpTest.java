@@ -48,7 +48,7 @@ class AnswerLeavesTheAgentExtrasEmptyHttpTest extends AgentsTestBase {
                                                                  "running", Handling.CARRIED_OUT,
                                                                  "revoked", Handling.CARRIED_OUT,
                                                                  "cancels", Handling.CARRIED_OUT,
-                                                                 "acks", Handling.PENDING,
+                                                                 "acks", Handling.CARRIED_OUT,
                                                                  "hCtlOverride", Handling.PENDING,
                                                                  "desiredAgent", Handling.PENDING,
                                                                  "alarms", Handling.PENDING);
@@ -147,7 +147,7 @@ class AnswerLeavesTheAgentExtrasEmptyHttpTest extends AgentsTestBase {
 
         named.addAll(namedBy(register, "NEVER-SENT"));
         assertThat(pending).isEqualTo(named);
-        assertThat(neverSent(register)).isEqualTo(Set.of("acks", "hCtlOverride", "desiredAgent", "alarms"));
+        assertThat(neverSent(register)).isEqualTo(Set.of("hCtlOverride", "desiredAgent", "alarms"));
     }
 
     @Test
@@ -189,11 +189,12 @@ class AnswerLeavesTheAgentExtrasEmptyHttpTest extends AgentsTestBase {
         assertThat(neverSent(registerText())).as("the real register holds the extras empty").isNotEmpty();
     }
 
-    /// Instrument check: a NEVER-SENT component the answer states is found (the day the controller sends acks).
+    /// Instrument check: a NEVER-SENT component the answer states is found (the day the controller sends alarms). `acks` left the set when the agent
+    /// carried them out (`AckHandler`, S-START-b part 2).
     @Test
     void aStatedNeverSentComponent_isFound() throws Exception {
-        var stated = new AnswerBody(1, Option.none(), List.of(), List.of(), List.of(), List.of(), List.of(TicketId.fromWire("t10000000000")), Option.none(), Option.none(), List.of());
+        var stated = new AnswerBody(1, Option.none(), List.of(), List.of(), List.of(), List.of(), List.of(), Option.none(), Option.none(), List.of("an alarm"));
 
-        assertThat(emitted(neverSent(registerText()), stated)).containsExactly("acks");
+        assertThat(emitted(neverSent(registerText()), stated)).containsExactly("alarms");
     }
 }

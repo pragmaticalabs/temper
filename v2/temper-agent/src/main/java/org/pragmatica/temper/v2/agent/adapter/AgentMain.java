@@ -6,6 +6,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -33,6 +35,8 @@ import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitStarter;
+import org.pragmatica.temper.v2.agent.upload.AckHandler;
+import org.pragmatica.temper.v2.agent.upload.RecordUploader;
 
 import static org.pragmatica.lang.Unit.unit;
 
@@ -119,8 +123,9 @@ public sealed interface AgentMain {
                      .map((config, dir, argv) -> loop(config, dir, argv, host, seams));
     }
 
-    private static PollLoop loop(AgentConfig config, Path dir, UnitArgv argv, Path host, AgentSeams seams) {
+    private static PollLoop loop(AgentConfig config, Path dir, UnitArgv plain, Path host, AgentSeams seams) {
         var runner = seams.runner();
+        var argv = plain.withWorkspaces(dir.resolve("ws").toString());
         var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
         var files = HostAdapters.rootedFiles(host);
         var ticketsDir = dir.resolve("tickets");
@@ -133,7 +138,6 @@ public sealed interface AgentMain {
         var refusals = Refusals.refusals();
         var identities = UnitIdentityFile.unitIdentityFile(onDisk);
         var stop = seams.stopping().apply(IdentityStop.identityStop(runner, argv.manager(), identities));
-        var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(onDisk));
         var window = RunWindow.runWindow(ticketFiles,
                                          WindowAdapters.reader(host, runner, HostClock.system()));
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop);
@@ -149,6 +153,22 @@ public sealed interface AgentMain {
                                    stop,
                                    seams.findings(),
                                    DiskArchiveStore.diskArchiveStore(onDisk));
+        var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
+        var uploads = worker("temper-agent-uploads");
+        var prepares = worker("temper-agent-prepares");
+        var sources = seams.preparations()
+                           .or(() -> JobSources.jobSources(HttpSourceFetch.httpSourceFetch(client,
+                                                                                           config.controller(),
+                                                                                           config.key()),
+                                                           seams.git(),
+                                                           onHost(host,
+                                                                  dir.resolve("mirror")),
+                                                           onHost(host,
+                                                                  dir.resolve("ws")),
+                                                           seams.prepareDeadline(),
+                                                           HostClock.system(),
+                                                           prepares));
+        var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(onDisk), sources::forget);
         var sweep = SealSweep.sealSweep(tickets,
                                         identities,
                                         runner,
@@ -157,12 +177,16 @@ public sealed interface AgentMain {
                                         config.host(),
                                         HostPollSource.AGENT_VERSION,
                                         HostClock.system(),
+                                        sources,
                                         alarms);
         var creation = DiskTicketCreation.diskTicketCreation(onDisk);
+        var bytes = DiskTicketBytes.diskTicketBytes(ticketFiles, files, host, ticketsDir.toString());
+        var buffer = DiskUploadBuffer.diskUploadBuffer(onDisk);
+        Consumer<Alarm> raised = alarm -> System.err.println(alarmLine(alarm));
         var writer = JobBookWriter.jobBookWriter(tickets,
                                                  creation,
                                                  window,
-                                                 JobStart.jobStart(tickets, identities, starter),
+                                                 JobStart.jobStart(tickets, identities, starter, sources),
                                                  EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
                                                  revocation,
                                                  Retirement.retirement(tickets, revocation),
@@ -170,10 +194,7 @@ public sealed interface AgentMain {
 
         return PollLoop.pollLoop(HostPollSource.hostPollSource(files,
                                                                tickets,
-                                                               DiskTicketBytes.diskTicketBytes(ticketFiles,
-                                                                                               files,
-                                                                                               host,
-                                                                                               ticketsDir.toString()),
+                                                               bytes,
                                                                Cgroups.AGENT,
                                                                disk,
                                                                terms,
@@ -184,11 +205,8 @@ public sealed interface AgentMain {
                                                                                    TreeAdapters.rootedTree(host),
                                                                                    runner,
                                                                                    terms),
-                                                               alarm -> System.err.println(alarmLine(alarm))),
-                                 HttpPollTransport.httpPollTransport(HttpClient.newHttpClient(),
-                                                                     config.controller(),
-                                                                     config.key(),
-                                                                     hooks),
+                                                               raised),
+                                 HttpPollTransport.httpPollTransport(client, config.controller(), config.key(), hooks),
                                  HostBook.hostBook(files,
                                                    tickets,
                                                    Cgroups.AGENT,
@@ -198,9 +216,28 @@ public sealed interface AgentMain {
                                                    refusals,
                                                    unknowns,
                                                    alarms),
-                                 HostExtras.hostExtras(Cancellation.cancellation(tickets, creation, revocation), alarms),
+                                 HostExtras.hostExtras(Cancellation.cancellation(tickets, creation, revocation),
+                                                       AckHandler.ackHandler(buffer, System.err::println),
+                                                       UploadWorker.uploadWorker(RecordUploader.recordUploader(bytes,
+                                                                                                               buffer,
+                                                                                                               HttpRecordTransport.httpRecordTransport(client,
+                                                                                                                                                       config.controller(),
+                                                                                                                                                       config.key()),
+                                                                                                               raised),
+                                                                                 uploads,
+                                                                                 alarms),
+                                                       bytes,
+                                                       alarms),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);
+    }
+
+    /// A background worker: ONE thread (daemon), so what it runs is serialised and a hung task shows as one stuck worker. There is one per kind of work (uploads, prepares: C-V241-R1 ruling), so a hung upload never delays a prepare.
+    private static ExecutorService worker(String name) {
+        return Executors.newSingleThreadExecutor(task -> Thread.ofPlatform()
+                                                               .daemon()
+                                                               .name(name)
+                                                               .unstarted(task));
     }
 
     /// The place on the disk of a path the host's files name: the reads address the host's own namespace (`HostFiles`, rooted at `host`), so
