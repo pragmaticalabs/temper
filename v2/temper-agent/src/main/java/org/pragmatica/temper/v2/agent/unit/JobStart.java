@@ -14,10 +14,10 @@ import static org.pragmatica.lang.Unit.unit;
 
 /// IB1 step 4, second half, for one ticket of `running[]`: the unit is started once. `running[]` names the same ids on every poll, so
 /// a ticket whose `unit.json` is there is already started and nothing runs (the start is idempotent), and one whose record is durable is over and is never
-/// prepared again. Otherwise the job's first step is its workspace (TK3, C-SSTART-B2-SOURCE), prepared by `Preparations` OFF the poll thread: the first poll to find the
+/// prepared again. Otherwise the job's first step is its workspace (TK3, C-SSTART-B2-SOURCE), prepared by `Preparations` OFF the poll thread (from the bundle the accept names, else from its sha, fetched into the mirror): the first poll to find the
 /// ticket begins the preparation and returns, a later poll reads how it went, and never waits for it. A preparation still running leaves the ticket as it is; one made starts the unit with
 /// the budget `b` and the spec of the ticket's `accept.json` (`UnitStarter`, which records the identity and proves the placement), in that workspace; one that failed is the seal sweep's
-/// (`SealSweep` seals the ticket from the failure, in the poll that finds it). A ticket whose `accept.json` is absent or states no spec or no source has nothing to prepare or
+/// (`SealSweep` seals the ticket from the failure, in the poll that finds it). A ticket whose `accept.json` is absent or states no spec has nothing to prepare or
 /// start with: its preparation is recorded as failed naming it, which the seal sweep seals terminal in the same poll (deterministic, no retry).
 public record JobStart(TicketStore tickets, UnitIdentities identities, UnitStarter starter, Preparations preparations) {
     public JobStart(TicketStore tickets, UnitIdentities identities, UnitStarter starter, Preparations preparations) {
@@ -64,17 +64,16 @@ public record JobStart(TicketStore tickets, UnitIdentities identities, UnitStart
                                                                   UnitError.NoSpec.noSpec(id.value()))));
     }
 
-    /// An accept with no spec or no source is the same on every try: the preparation is recorded as failed with that cause, and the seal sweep seals the ticket terminal in this poll (`PrepareExits`).
+    /// An accept with no spec is the same on every try: the preparation is recorded as failed with that cause, and the seal sweep seals the ticket terminal in this poll (`PrepareExits`).
     private Result<Unit> rejected(TicketId id, UnitError cause) {
         return success(preparations.rejected(id, cause));
     }
 
     private Result<Unit> sourced(TicketId id, AcceptRecord accept) {
         return accept.spec()
-                     .map(spec -> accept.source()
-                                        .map(source -> preparations.begin(id, spec, source))
-                                        .or(() -> rejected(id,
-                                                           UnitError.NoSource.noSource(id.value()))))
+                     .map(spec -> preparations.begin(id,
+                                                     spec,
+                                                     accept.source()))
                      .or(() -> rejected(id,
                                         UnitError.NoSpec.noSpec(id.value())));
     }
@@ -89,7 +88,8 @@ public record JobStart(TicketStore tickets, UnitIdentities identities, UnitStart
         return accept.spec()
                      .map(spec -> starter.start(accept.id(),
                                                 accept.b(),
-                                                spec)
+                                                spec,
+                                                accept.source())
                                          .mapToUnit())
                      .or(() -> UnitError.NoSpec.noSpec(accept.id().value()).result());
     }

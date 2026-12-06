@@ -24,7 +24,7 @@ class SeedNotWritableTest {
 
         var done = fx.job(Map.of("STUB_TAIL_WRITE", fx.tail.toString()), "--bundle", fx.bundle.toString(), "--no-gate", "--", "install");
 
-        assertThat(done.exit()).as(done.output()).isZero();
+        assertThat(done.exit()).as("a failed run ends the job non-zero, after it is recorded: the unit's exit is read from the unit alone").isEqualTo(6);
         assertThat(fx.file("runs/1/exit")).isEqualTo("7\n");
         try (var listing = Files.list(fx.tail)) {
             assertThat(listing.count()).isZero();

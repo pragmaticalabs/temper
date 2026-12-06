@@ -60,6 +60,42 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
                                            workspace.toAbsolutePath()));
     }
 
+    /// The workspace at `workspace` for the commit `headSha` when the accept names no bundle (a sha source, C-S4H-WIRING item 4): the commit is in the mirror already, or it is
+    /// fetched into it by name (`git fetch origin <sha>:refs/srcb/<sha>`, pinned like a bundle's head), and the worktree is added and read back as for a bundle. The ONE
+    /// `SourceError` table applies: a sha that is not 40 lowercase hex is `BadHead` (terminal); a fetch that fails, whether it could not run or git refused it, is `NotMade`
+    /// (transient: the host's network or GitHub's answer says nothing about the source), so the ticket is run again.
+    public Result<Path> fromSha(String headSha, Path workspace) {
+        return submitted(headSha).flatMap(this::held)
+                        .flatMap(_ -> made(headSha,
+                                           workspace.toAbsolutePath()));
+    }
+
+    /// FER (degrade forward): a commit the mirror lacks is asked of `origin` by name; the guarantee is that a commit absent from the mirror is either fetched or the
+    /// ticket ends transient, never a workspace at some other commit; the mechanism is that the worktree add and the read-back that follow name the sha itself.
+    private Result<Unit> held(String headSha) {
+        return contains(headSha).flatMap(present -> present
+                                                    ? Result.success(Unit.unit())
+                                                    : named(headSha));
+    }
+
+    /// Whether the mirror holds the commit: git's own answer (`cat-file -e` exits 0 or not); a command that could not RUN is `NotMade`.
+    private Result<Boolean> contains(String headSha) {
+        return git.run(GitCommand.gitCommand(mirror, "cat-file", "-e", headSha + "^{commit}"))
+                  .mapError(cause -> SourceError.NotMade.notMade("git cat-file",
+                                                                 cause.message()))
+                  .map(output -> output.exit() == 0);
+    }
+
+    private Result<Unit> named(String headSha) {
+        return run(mirror,
+                   detail -> SourceError.NotMade.notMade("fetch of " + headSha, detail),
+                   "fetch",
+                   "--quiet",
+                   "--no-tags",
+                   "origin",
+                   headSha + ":refs/srcb/" + headSha).map(_ -> Unit.unit());
+    }
+
     /// Clears what an earlier preparation at `workspace` left (a stop between the add and the write of `accept.json`): the book is the authority, a
     /// workspace of an id the book does not hold is garbage. A failure to clear is not reported here: the preparation that follows fails at its own add
     /// (`NotMade`), never as a silent success.

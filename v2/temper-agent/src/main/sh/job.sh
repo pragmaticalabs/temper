@@ -4,10 +4,12 @@
 #          [--no-gate] [--runs N] [--gate-goals "G..."] -- <mvn args>
 # Two phases, ONE verdict authority (lead, 2026-12-04): job.sh reports facts, SourceCheckReader alone decides. `prepare` fetches or
 # unbundles, adds the worktree and writes the facts (<out>/source-head: the `git rev-parse HEAD` line; <out>/source-dirty: how many lines `git status --porcelain` printed; source-status: those lines) and exits
-# 0 whatever they show; the agent reads them with SourceCheckReader and starts `run` only on `ok`. `run` is gate, the mvn runs and
-# the final status. The one rule job.sh keeps is its own refusal (repo-local-in-config, a job-level refusal the record carries).
+# 0 whatever they show; the agent reads them with SourceCheckReader and starts `run` only on `ok`. `run` is config-check, gate, the mvn runs and
+# the final status. The one rule job.sh keeps is its own refusal (repo-local-in-config, a job-level refusal the record carries): it is checked in `run`, because the unit
+# the agent starts (C-S4H-WIRING) runs only `--phase run` in a workspace the agent prepared in Java; `prepare` is not called by it.
 # Exit: 0 done, 2 usage (incl. a --sha that is not 40 lowercase hex, before any git call), 3 refused (<out>/refused),
-# 4 source failed (<out>/source-failed = fetch-failed), 5 gate failed.
+# 4 source failed (<out>/source-failed = fetch-failed), 5 gate failed, 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
+# unit's exit is read from the unit alone, so a failed run must not read as exited 0).
 # Output files: trace, source-head, source-dirty, source-status, gate (ran|skipped|none), refused, tree-changed (true|false), runs/<i>/exit.
 set -u
 for v in $(compgen -e | grep '^GIT_'); do unset "$v"; done
@@ -52,12 +54,12 @@ if [ "$phase" = prepare ]; then
   echo "$head" > "$out/source-head"
   printf '%s\n' "$porcelain" > "$out/source-status"
   printf '%s\n' "$(printf '%s' "$porcelain" | grep -c .)" > "$out/source-dirty"
-
-  step config-check
-  if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/maven.config"; then
-    echo repo-local-in-config > "$out/refused"; exit 3
-  fi
   exit 0
+fi
+
+step config-check
+if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/maven.config"; then
+  echo repo-local-in-config > "$out/refused"; exit 3
 fi
 
 if [ -z "$bundle" ]; then echo none > "$out/gate"
@@ -68,14 +70,17 @@ else
   mvn_in_ws $goals > "$out/gate.log" 2>&1 || exit 5
 fi
 
-i=1
+i=1 failed=0
 while [ "$i" -le "$runs" ]; do
   step run; mkdir -p "$out/runs/$i"
   TEMPER_RUN_DIR="$out/runs/$i" mvn_in_ws "$@" > "$out/runs/$i/mvn.log" 2>&1
-  echo $? > "$out/runs/$i/exit"
+  rc=$?
+  echo $rc > "$out/runs/$i/exit"
+  [ "$rc" = 0 ] || failed=1
   i=$((i + 1))
 done
 
 step status
 if [ -n "$(git -C "$ws" status --porcelain)" ]; then echo true; else echo false; fi > "$out/tree-changed"
+[ "$failed" = 0 ] || exit 6
 exit 0

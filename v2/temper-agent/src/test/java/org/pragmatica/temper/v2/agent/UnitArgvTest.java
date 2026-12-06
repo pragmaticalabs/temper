@@ -198,7 +198,7 @@ class UnitArgvTest {
     void aVectorWithWorkspacesStartsTheUnitInTheWorkspaceOfItsTicket() {
         var offer = UnitFixture.offer("build", 2 * GIB);
 
-        assertThat(UnitFixture.vector(argv().withWorkspaces("/home/temper/.temper/ws"), offer).unwrap()).contains("WorkingDirectory=/home/temper/.temper/ws/t00000000001");
+        assertThat(UnitFixture.vector(argv().withLayout(UnitArgv.Layout.layout("/home/temper/.temper/ws", "/home/temper/.temper/mirror", "/home/temper/.temper/out")), offer).unwrap()).contains("WorkingDirectory=/home/temper/.temper/ws/t00000000001");
         assertThat(UnitFixture.vector(argv(), offer).unwrap()).noneMatch(part -> part.startsWith("WorkingDirectory="));
     }
 

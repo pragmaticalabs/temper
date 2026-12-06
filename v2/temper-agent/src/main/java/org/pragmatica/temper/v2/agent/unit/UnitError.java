@@ -58,22 +58,6 @@ public sealed interface UnitError extends Cause {
         }
     }
 
-    /// A ticket whose `accept.json` names no source bundle: the workspace of its job cannot be prepared, so its unit cannot be started.
-    record NoSource(String ticket, String message) implements UnitError {
-        public NoSource(String ticket, String message) {
-            this.ticket = ticket;
-            this.message = message;
-            Components.nonNull(this);
-        }
-
-        static final Fn1<NoSource, String> FACTORY = Causes.forOneValue("The accept.json of ticket %s names no source bundle, so its workspace cannot be prepared",
-                                                                        NoSource::new);
-
-        public static NoSource noSource(String ticket) {
-            return FACTORY.apply(ticket);
-        }
-    }
-
     /// The preparation of a ticket's workspace outlasted its deadline: the agent gives it up (what the host or the controller did meanwhile is not known).
     record PrepareExpired(String ticket, String message) implements UnitError {
         public PrepareExpired(String ticket, String message) {

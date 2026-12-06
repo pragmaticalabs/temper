@@ -125,7 +125,9 @@ public sealed interface AgentMain {
 
     private static PollLoop loop(AgentConfig config, Path dir, UnitArgv plain, Path host, AgentSeams seams) {
         var runner = seams.runner();
-        var argv = plain.withWorkspaces(dir.resolve("ws").toString());
+        var argv = plain.withLayout(UnitArgv.Layout.layout(dir.resolve("ws").toString(),
+                                                           dir.resolve("mirror").toString(),
+                                                           dir.resolve("out").toString()));
         var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
         var files = HostAdapters.rootedFiles(host);
         var ticketsDir = dir.resolve("tickets");
