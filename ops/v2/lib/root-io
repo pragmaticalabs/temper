@@ -702,8 +702,6 @@ def proven_entries(holder, alt, src, sha, subdir):
         below = []
         for prefix, oid in level:
             kind, data = got[oid]
-            if kind != b"tree":
-                refuse("%s is not a tree" % oid)
             names = set()
             for mode, name, entry in parse_tree(data, oid):
                 path = prefix + name
