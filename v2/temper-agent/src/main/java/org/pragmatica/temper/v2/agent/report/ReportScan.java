@@ -166,7 +166,7 @@ public final class ReportScan {
     private ReportScan failure(String message) {
         if (!decided) {
             decided = true;
-            record();
+            failures.add(testId());
             capturing = failures.size() == 1;
             this.message = message;
             text.setLength(0);
@@ -178,7 +178,7 @@ public final class ReportScan {
     /// A testcase that failed only in its reruns: failed, with the rerun's message as its text when it is the first failure.
     private ReportScan rerunFailed(String message) {
         decided = true;
-        record();
+        failures.add(testId());
         firstError = failures.size() == 1
                      ? message
                      : firstError;
@@ -186,7 +186,7 @@ public final class ReportScan {
         return this;
     }
 
-    private void record() {
-        failures.add(TestId.testId(classname, Option.some(name)));
+    private TestId testId() {
+        return TestId.testId(classname, Option.some(name));
     }
 }
