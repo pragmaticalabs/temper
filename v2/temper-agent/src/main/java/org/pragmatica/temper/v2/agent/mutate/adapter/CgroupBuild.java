@@ -4,10 +4,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.mutate.Bound;
 import org.pragmatica.temper.v2.agent.mutate.Bound.Reading;
 import org.pragmatica.temper.v2.agent.mutate.CgroupTree;
@@ -21,14 +23,15 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// One build in its own sub-cgroup (MU1, MU7): opened with its memory limit, started held and released only once inside it, watched
 /// until it exits. A bounded build (a mutant) whose CPU or wall time crosses the control's bound is ended by `cgroup.kill` of ITS
 /// cgroup. Whatever way it ended, the cgroup is killed once more at the end so a daemon the build left (a `setsid` child) dies with
-/// it, after its CPU and OOM counters are read. The control (no bound) is never killed by this watch. Marked guess: the watch polls
-/// once a second, nesting one step per poll, which a build of hours still carries.
+/// it, after its CPU and OOM counters are read. The control (no bound) is never killed by this watch. The watch polls once a second
+/// in a loop.
 public record CgroupBuild(CgroupTree tree,
                           Launcher launcher,
                           Reports reports,
                           Clock clock,
                           Fn1<Result<Unit>, Duration> pause) implements MutantBuild {
     private static final Duration POLL = Duration.ofSeconds(1);
+    private static final Cause NO_EXIT = Causes.cause("The watch ended without an exit code");
 
     public CgroupBuild(CgroupTree tree,
                        Launcher launcher,
@@ -63,21 +66,31 @@ public record CgroupBuild(CgroupTree tree,
                                           clock.millis() - started));
     }
 
+    /// The watch is a loop, one poll per iteration, so a build of any length runs in constant stack. A poll that fails ends the watch
+    /// with that failure; a bound crossed ends the bound (the build is killed once and runs on unbounded to its own exit).
     private Result<Integer> watched(String mid, Held held, Option<Bound> bound, long started) {
-        return held.exitCode()
-                   .fold(() -> running(mid, held, bound, started),
-                         Result::success);
+        var limit = Result.success(bound);
+        var exit = held.exitCode();
+
+        while (exit.isEmpty() && limit.isSuccess()) {
+            limit = limit.flatMap(current -> polled(mid, current, started));
+            exit = held.exitCode();
+        }
+
+        return exited(limit, exit);
     }
 
-    private Result<Integer> running(String mid, Held held, Option<Bound> bound, long started) {
+    private static Result<Integer> exited(Result<Option<Bound>> limit, Option<Integer> exit) {
+        return limit.flatMap(_ -> exit.toResult(NO_EXIT));
+    }
+
+    /// One poll: the bound still in force afterwards, `none` once it was crossed.
+    private Result<Option<Bound>> polled(String mid, Option<Bound> bound, long started) {
         return reading(mid, bound, started).flatMap(reading -> reading == Reading.WITHIN
                                                                ? pause.apply(POLL)
-                                                                      .flatMap(_ -> watched(mid, held, bound, started))
+                                                                      .map(_ -> bound)
                                                                : tree.kill(mid)
-                                                                     .flatMap(_ -> watched(mid,
-                                                                                           held,
-                                                                                           Option.none(),
-                                                                                           started)));
+                                                                     .map(_ -> Option.<Bound> none()));
     }
 
     private Result<Reading> reading(String mid, Option<Bound> bound, long started) {
