@@ -30,6 +30,7 @@ public record ArchiveRef(String sha256, long size, Option<List<Cut>> cuts) {
     }
 
     public ArchiveRef(String sha256, long size, Option<List<Cut>> cuts) {
+        cuts = cuts.map(List::copyOf);
         this.sha256 = sha256;
         this.size = size;
         this.cuts = cuts;
