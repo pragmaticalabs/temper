@@ -265,7 +265,7 @@ final class ProvisionScenarios {
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<visudoGuardsTheLine r rc>> %s", r.out()).isEqualTo(4);
-        assertThat(Files.exists(f.root.resolve("etc/sudoers.d/temper-gate"))).isFalse();
+        assertThat(Files.exists(f.root.resolve("etc/sudoers.d/temper-gate"))).as("<<a rejected sudoers copy leaves no final file>>").isFalse();
         assertThat(f.traceText()).as("<<visudo runs before the final file exists>>").contains("visudo copy final-absent " + f.root.resolve("run/temper-provision/")).doesNotContain("final-present");
         assertThat(f.traceText()).as("<<the whole configuration is never checked after a rejected copy>>").doesNotContain("visudo whole");
     }

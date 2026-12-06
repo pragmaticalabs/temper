@@ -66,7 +66,7 @@ final class ProvisionTermsScenarios {
         var r = f.live(script);
         var terms = f.root.resolve("etc/temper/terms");
 
-        assertThat(r.rc()).as("<<RUN-CRASH R terms blob>> %s", r.out()).isZero();
+        assertThat(r.rc()).as("<<R terms blob rc>> %s", r.out()).isZero();
         assertThat(Files.readString(terms)).as("<<R terms are the blob at the tip>>").isEqualTo(ProvisionFixture.TERMS);
         assertThat(Files.getPosixFilePermissions(terms)).as("<<R terms mode 0644>>").isEqualTo(PosixFilePermissions.fromString("rw-r--r--"));
     }
