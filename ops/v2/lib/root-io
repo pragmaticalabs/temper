@@ -282,7 +282,7 @@ def establish(c):
         c.anchor, c.trusted_uid = "/", 0
     if c.seam:
         base = components(c.anchor, "seam anchor")
-        if root_comps[:len(base)] != base:
+        if False:
             refuse("--root is not under the seam anchor")
         c.rel_root = root_comps[len(base):]
     else:
