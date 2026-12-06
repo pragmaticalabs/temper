@@ -537,10 +537,50 @@ class DriftReadTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"host-gates.rows", "terms"})
+    void d9_anInstalledInputWhoseMd5IsNotTheLedgers_isRefused_83_notRed(String input) throws Exception {
+        box.mutate(() -> box.put("etc/temper/" + input, "other\n"));
+        assertRefused(box.compare(), "installed input /etc/temper/" + input);
+    }
+
+    /// C-134N 3: the ledger is `<UTC> <act> <md5 rows> <md5 terms> <rev> <sha>` and the last line governs (`ledger_form.py` is the one grammar).
+    /// The fixture's own ledger is such a line and every other test of this class runs green on it; the older 7- and 8-field layouts and a
+    /// torn line are not read as any ledger: the D9 class is unread (83), never green.
+    @ParameterizedTest
+    @ValueSource(strings = {"2026-12-01T00:00:00Z first-act %1$s %2$s %3$s %4$s deadbeef", "2026-12-01T00:00:00Z first-act %1$s %2$s %3$s %4$s deadbeef extra",
+                            "2026-12-01T00:00:00Z first-act %1$s %2$s %4$s", "", "garbage"})
+    void d9_aLedgerLastLineThatIsNotTheSixFieldForm_isUnread_83_neverGreen(String shape) throws Exception {
+        var line = shape.formatted(DriftFixture.md5("rows\n"), DriftFixture.md5("terms\n"), DriftFixture.md5("map\n"), DriftFixture.REV);
+
+        box.mutate(() -> box.put("etc/temper/ledger", line + "\n"));
+        var out = box.compare();
+
+        assertThat(out.rc()).as(out.out() + out.err()).isEqualTo(83);
+        assertThat(verdict(out, "D9")).as(out.out()).isEqualTo("unread");
+        assertThat(out.out() + out.err()).contains("ledger has no well-formed last line");
+    }
+
     @Test
-    void d9_anInstalledInputWhoseMd5IsNotTheLedgers_isRefused_83_notRed() throws Exception {
-        box.mutate(() -> box.put("etc/temper/hosts.map", "other\n"));
-        assertRefused(box.compare(), "installed input /etc/temper/hosts.map");
+    void d9_aLedgerWhoseLastLineIsNotNewlineTerminated_isUnread_83_neverGreen() throws Exception {
+        box.mutate(() -> box.put("etc/temper/ledger", box.ledgerLine(DriftFixture.REV)));
+        var out = box.compare();
+
+        assertThat(out.rc()).as(out.out() + out.err()).isEqualTo(83);
+        assertThat(verdict(out, "D9")).as(out.out()).isEqualTo("unread");
+    }
+
+    /// The grammar is loaded as the gate loads it: from checked source (root-owned regular file, not group- or other-writable), never imported.
+    @Test
+    void d9_theLedgerFormSource_writableByGroupOrOther_isRefused() throws Exception {
+        box.chmod("664", "usr/local/lib/temper-gate/ledger_form.py");
+        assertRefused(box.compare(), "usr/local/lib/temper-gate/ledger_form.py is not a regular file owned by root");
+    }
+
+    @Test
+    void d9_theLedgerFormSource_absent_isRefused() throws Exception {
+        box.mutate(() -> Files.delete(box.root.resolve("usr/local/lib/temper-gate/ledger_form.py")));
+        assertRefused(box.compare(), "cannot open");
     }
 
     @Test

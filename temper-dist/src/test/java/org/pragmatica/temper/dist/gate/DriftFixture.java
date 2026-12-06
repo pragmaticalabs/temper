@@ -19,6 +19,7 @@ import java.util.stream.Stream;
 final class DriftFixture implements AutoCloseable {
     static final int TEMPER = 2001;
     static final int TPC = 2999;
+    static final String SHA = "0123456789abcdef0123456789abcdef01234567";
     static final String REV = "0123456789abcdef0123456789abcdef";
     private static final String INIT_NS = "user:[4026531837]";
 
@@ -74,8 +75,8 @@ final class DriftFixture implements AutoCloseable {
         put("usr/local/lib/temper-gate/user-manager-cgroup", Files.readString(GateScripts.LIB.resolve("user-manager-cgroup")));
 
         put("etc/temper/host-gates.rows", "rows\n");
-        put("etc/temper/standing", "standing\n");
-        put("etc/temper/hosts.map", "map\n");
+        put("etc/temper/terms", "terms\n");
+        put("usr/local/lib/temper-gate/ledger_form.py", Files.readString(GateScripts.LIB.resolve("ledger_form.py")));
         writeLedger(REV);
         put("snap/core20/2922/usr/bin/su", "su");
         chmod("4755", "snap/core20/2922/usr/bin/su");
@@ -268,12 +269,13 @@ final class DriftFixture implements AutoCloseable {
         put("proc/self/mountinfo", mountinfo);
     }
 
+    /// The ledger's one line in the grammar of `ledger_form.py`: `<UTC> <act> <md5 rows> <md5 terms> <rev> <sha>` (C-134N 3).
     void writeLedger(String rev) throws Exception {
-        put("etc/temper/ledger",
-            "2026-12-01T00:00:00Z first-act %s %s %s %s deadbeef\n".formatted(md5("rows\n"),
-                                                                              md5("standing\n"),
-                                                                              md5("map\n"),
-                                                                              rev));
+        put("etc/temper/ledger", ledgerLine(rev) + "\n");
+    }
+
+    String ledgerLine(String rev) throws Exception {
+        return "2026-12-01T00:00:00Z first-act %s %s %s %s".formatted(md5("rows\n"), md5("terms\n"), rev, SHA);
     }
 
     /// A pid of the uid: its status, cgroup and user-namespace link.
