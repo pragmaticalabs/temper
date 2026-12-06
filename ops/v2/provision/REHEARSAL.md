@@ -38,10 +38,12 @@ place where a fake stands in for a host tool.
 16. terms and the ledger (C-B5-LEDGER-VALUES-R, C-V247-R1 1): `--host NAME` names a file `ops/v2/provision/terms/NAME.toml` at `--tip`; it is installed as /etc/temper/terms (0644) and read back through
     root-io, which must give the blob's bytes. A commit without the file is refused `terms-absent` before any write (the register row `terms` in
     gate/rows/required-host.tsv holds the rehearsal until each cutover host's file is committed). The ledger line is `<UTC> provision <md5 rows> <md5 terms> <md5 of the unsubstituted
-    rows at --tip> <tip>`; the two md5s are of the installed files READ BACK through root-io at the ledger step, never computed from the source. The ledger step is the last of the
-    provisioner's own steps (after the slices; seed-host runs after it and appends its own line). It appends iff this run wrote a host byte (slices included) or the last
-    provision line's two md5s differ from the read-back (a run stopped before its append; seed-host rewrote `<A>` in the rows: the next provisioner run appends ONE line with the
-    rewritten rows' md5, then nothing). It refuses only when the installed bytes are not what the tip installs (a Failed after the write, nothing appended); a ledger-append that
-    fails fails the run (rc 4). Check on the host: a rerun straight after a real seed-host appends one line, a second rerun none.
-17. seed-host (item 5 of C-V247-R1): there is no ops/v2/provision/seed-host in the tree yet (S2's); the provisioner REFUSES a commit without an executable one and runs it as its LAST
-    step, so the order of a rebuilt host is: provisioner steps, ledger line 1, seed-host, and the gate reads the ledger's last line after seed-host appended its own.
+    rows at --tip> <tip>`; the two md5s are of the installed files READ BACK through root-io at the ledger step, never computed from the source. The ledger step is the LAST step
+    of the run, after seed-host (C-V247-R1 addendum a): seed-host may rewrite `<A>` in the rows in the same run, the gate reads the ledger's LAST line, and the provisioner's line
+    describes what seed-host left. On a fresh host seed-host's own line is therefore line 1 and the provisioner's line 2 (guess: the real seed-host appends to an absent ledger; settle on
+    the host). It appends iff this run wrote a host byte (slices and seed-host included) or the ledger's last line is not a provision line that matches the read-back (a run stopped
+    before its append). It refuses only when the installed bytes are not what the tip installs (a Failed after the write, nothing appended); a ledger-append that
+    fails fails the run (rc 4). `SUDO_USER` must name the owner's login user (not root, not temper), else the run is refused before any read or write: the sshd check compares root's and
+    that user's settings with and without the drop-in.
+17. seed-host (item 5 of C-V247-R1): there is no ops/v2/provision/seed-host in the tree yet (S2's); the provisioner REFUSES a commit without an executable one and runs it before the ledger
+    step, so the order of a rebuilt host is: provisioner steps, seed-host, the provisioner's ledger line (last).
