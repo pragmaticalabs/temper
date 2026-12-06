@@ -13,6 +13,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.pragmatica.lang.Option.none;
@@ -32,6 +33,7 @@ final class Rec {
     String id = "t00000000001";
     Summary summary = Summary.empty();
     Option<FindingsAbsent> findingsAbsent = none();
+    Option<Spec> spec = none();
 
     static Rec rec() {
         return new Rec();
@@ -92,6 +94,12 @@ final class Rec {
         return this;
     }
 
+    /// The spec the ticket ran; the default is none (a record whose spec is not known).
+    Rec spec(Spec value) {
+        spec = some(value);
+        return this;
+    }
+
     Rec disk(long free) {
         disk = some(free);
         return this;
@@ -104,7 +112,7 @@ final class Rec {
     /// The factory's own answer: a failure when exit and rc disagree.
     Result<TicketRecord> tryBuild() {
         return TicketRecord.ticketRecord(TicketId.ticketId(id).unwrap(),
-                                         none(),
+                                         spec,
                                          "host-1",
                                          1,
                                          "agent-1",
