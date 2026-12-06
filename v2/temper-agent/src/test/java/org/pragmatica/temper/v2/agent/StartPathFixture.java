@@ -50,6 +50,9 @@ final class StartPathFixture implements AutoCloseable {
     /// The first git call waits here when a test holds it; `entered` counts down when one has reached the gate.
     final CountDownLatch entered = new CountDownLatch(1);
     private volatile CountDownLatch gate = new CountDownLatch(0);
+    /// A record `PUT` waits here when a test hangs the uploads; `recordEntered` counts down when one has reached the controller.
+    final CountDownLatch recordEntered = new CountDownLatch(1);
+    private volatile CountDownLatch recordGate = new CountDownLatch(0);
     /// Counts down when a git call that waits at the gate is interrupted (the prepare it belongs to was cancelled).
     final CountDownLatch interrupted = new CountDownLatch(1);
     private volatile String brokenVerb = "";
@@ -72,7 +75,32 @@ final class StartPathFixture implements AutoCloseable {
             }
             exchange.close();
         });
+        controller.createContext("/agent/v1/records/", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            recordEntered.countDown();
+            awaitRecords();
+            exchange.sendResponseHeaders(409, -1);
+            exchange.close();
+        });
         controller.start();
+    }
+
+    /// The controller holds every record `PUT` until `releaseRecords` (a hung upload), and answers `409` after it.
+    StartPathFixture hangingRecords() {
+        recordGate = new CountDownLatch(1);
+        return this;
+    }
+
+    void releaseRecords() {
+        recordGate.countDown();
+    }
+
+    private void awaitRecords() {
+        try {
+            recordGate.await(120, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /// The controller serves other bytes under the name (a blob that is not the one named).
@@ -232,6 +260,7 @@ final class StartPathFixture implements AutoCloseable {
     @Override
     public void close() {
         gate.countDown();
+        recordGate.countDown();
         controller.stop(0);
     }
 }
