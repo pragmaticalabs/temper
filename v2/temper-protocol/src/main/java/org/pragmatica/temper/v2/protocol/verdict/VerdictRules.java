@@ -16,13 +16,16 @@ import static org.pragmatica.lang.Option.some;
 
 
 /// VR1: ten rules, in this order, first match wins (design §7). `RULES` is the one ordered list, `verdict` the only reader
-/// of it. A record no rule matches is an error, never `PASSED` (C-V1): rule 9 names `exited(0)` with the findings read. Rule 10
-/// (C-SEAL-FINDINGS): an `exited(0)` whose findings were not read (`FindingsAbsent`) is `LOST(findings-absent)`, never `PASSED` and never
-/// an error: the seal always reaches a record, and what the missing findings mean is decided here, once. Every other exit and every
+/// of it. A record no rule matches is an error, never `PASSED` (C-V1): rule 9 names `exited(0)` with its required findings read. Rule 10
+/// (C-SEAL-FINDINGS, C-SEAL-FINDINGS-A): an `exited(0)` whose findings the spec expects (`Spec.expectsFindings`) and the record does not carry
+/// (`FindingsAbsent`) is `LOST(findings-absent)`, never `PASSED` and never an error; a spec that expects none (an exec unit running no test goal)
+/// passes without them: the seal always reaches a record, and what the missing findings mean is decided here, once. Every other exit and every
 /// non-zero `rc` reads the same with or without findings (rules 1-4 and 7 do not read them).
 public sealed interface VerdictRules {
-    /// A3 L1: the version of this table; a verdict is stored with it.
-    int VERDICT_RULES_VERSION = 2;
+    /// A3 L1: the version of this table; a verdict is stored with it. Version 3 (C-SEAL-FINDINGS-A): rule 9 and rule 10 read whether the spec expects findings,
+    /// so an `exited(0)` with findings absent is `PASSED` for a spec that expects none; a verdict stored at version 2 read it `LOST(findings-absent)`. A change
+    /// of what any rule decides changes the digest `VerdictRulesDigestTest` pins, and fails it until this number is bumped and the new digest pinned.
+    int VERDICT_RULES_VERSION = 3;
 
     /// One rule: its number in VR1 and its match, `none` when it does not apply.
     record Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
@@ -81,16 +84,14 @@ public sealed interface VerdictRules {
         return verdict(record).map(found -> StoredVerdict.storedVerdict(found, VERDICT_RULES_VERSION));
     }
 
-    /// Rule 9's predicate alone: only `exited(0)` with the findings read earns `PASSED`.
+    /// Rule 9's predicate alone: only `exited(0)` without a missing requirement earns `PASSED`: the findings were read, or the spec expects none.
     static boolean passedRule(TicketRecord record) {
-        return record.exitedZero() && record.findingsAbsent()
-                                            .isEmpty();
+        return record.exitedZero() && !record.lacksRequiredFindings();
     }
 
-    /// Rule 10's predicate alone: an `exited(0)` whose findings were not read.
+    /// Rule 10's predicate alone: an `exited(0)` whose findings the spec requires and the record does not carry.
     static boolean findingsAbsentRule(TicketRecord record) {
-        return record.exitedZero() && record.findingsAbsent()
-                                            .isPresent();
+        return record.exitedZero() && record.lacksRequiredFindings();
     }
 
     /// VR1 rule 5's predicate: `rc = 0` with a non-empty manifest and no testcase at all.

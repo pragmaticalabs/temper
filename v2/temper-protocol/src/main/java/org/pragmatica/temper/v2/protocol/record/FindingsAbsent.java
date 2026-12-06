@@ -10,7 +10,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// The record's statement that its findings (`counts`, `manifest`, `summary`) were not read (C-SEAL-FINDINGS): the reason, in one line, and
 /// nothing else. Those three components of a record that carries this are the empty ones (`Counts.none()`, `ManifestResult.unspecified()`,
 /// `Summary.empty()`), and a reader must not take them for a run that counted zero: `VerdictRules` never lets such a record PASS (rule 10).
-/// The reasons the agent writes: `no run` (a lost or never-started unit), `not produced` (an ended unit whose reports nobody produced),
+/// The reasons the agent writes: `no run` (a lost or never-started unit), `not expected` (the spec runs no test goal: no reports to read), `not produced` (an ended unit whose reports nobody produced),
 /// `unreadable: <cause>` (the reports exist and could not be read). A record whose findings were read carries none.
 public record FindingsAbsent(String reason) {
     public static final int MAX_REASON_BYTES = 256;
@@ -27,6 +27,11 @@ public record FindingsAbsent(String reason) {
     /// A lost or never-started unit: nothing ran, so there is nothing to read.
     public static FindingsAbsent noRun() {
         return new FindingsAbsent("no run");
+    }
+
+    /// A unit whose spec expects no reports (`Spec.expectsFindings`): there is nothing to read, and nothing is missing.
+    public static FindingsAbsent notExpected() {
+        return new FindingsAbsent("not expected");
     }
 
     /// An ended unit whose reports nobody produced: the source has none to give.

@@ -24,6 +24,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.pragmatica.lang.Option.none;
@@ -149,21 +150,30 @@ public record Sealer(CommandRunner runner,
     private Result<TicketRecord> assembled(SealJob job, SealFacts facts, Archive archive) {
         return job.builder()
                   .record(facts,
-                          findingsOf(job.builder().id(),
+                          findingsOf(job.builder(),
                                      facts),
                           Option.some(archive.ref()));
     }
 
     /// C-SEAL-FINDINGS: the seal always reaches a record, so the findings are `read` or `absent` and never a failure. A lost or never-started
-    /// unit has `no run` to read and the source is not asked. FER (degrade forward) for the rest: a source that has none (`FindingsNotProduced`)
-    /// is `not produced`, any other failure of it is `unreadable: <cause>`, and the seal goes on with the empty figures and the reason in the
-    /// record. What this earns: a record is durable and listed in `sealed[]` whatever the reports did, and `VerdictRules` rule 10 keeps an
-    /// `exited(0)` without findings from being a PASS. Pinned by `SealWithoutFindingsTest`.
-    private RecordFindings findingsOf(TicketId id, SealFacts facts) {
+    /// unit has `no run` to read and the source is not asked. C-SEAL-FINDINGS-A: a unit whose spec expects none (`Spec.expectsFindings`, the one
+    /// rule; here its first reader, `VerdictRules` through `TicketRecord.lacksRequiredFindings` the second) seals `not expected` and the source is
+    /// not asked either: reports are written only by a test goal, so there is nothing to read, and a read of the source would make its failure
+    /// the record's. FER (degrade forward) for the rest: a source that has none (`FindingsNotProduced`) is `not produced`, any other failure of it
+    /// is `unreadable: <cause>`, and the seal goes on with the empty figures and the reason in the record. What this earns: a record is durable and
+    /// listed in `sealed[]` whatever the reports did, and `VerdictRules` rule 10 keeps an `exited(0)` without the findings its spec expects from
+    /// being a PASS. Pinned by `SealWithoutFindingsTest`.
+    private RecordFindings findingsOf(RecordBuilder builder, SealFacts facts) {
         return facts.exit() instanceof Lost
                ? RecordFindings.absent(FindingsAbsent.noRun())
-               : findings.findings(id)
-                         .fold(Sealer::absentBecause, found -> found);
+               : expected(builder);
+    }
+
+    private RecordFindings expected(RecordBuilder builder) {
+        return Spec.expectsFindings(builder.spec())
+               ? findings.findings(builder.id())
+                         .fold(Sealer::absentBecause, found -> found)
+               : RecordFindings.absent(FindingsAbsent.notExpected());
     }
 
     private static RecordFindings absentBecause(Cause cause) {

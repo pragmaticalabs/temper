@@ -8,6 +8,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.adapter.AgentSeams;
@@ -24,6 +25,9 @@ import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
+import org.pragmatica.temper.v2.protocol.spec.NetMode;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,6 +52,23 @@ class SealWithoutFindingsTest {
             asked.add(id);
             return UnitError.FindingsNotProduced.findingsNotProduced(id.value()).result();
         }
+    }
+
+    private static Option<Spec> spec(JobKind kind, String arg) {
+        return Option.some(Spec.spec("pragmaticalabs/temper",
+                                     "0123456789abcdef0123456789abcdef01234567",
+                                     kind,
+                                     List.of(arg),
+                                     List.of(),
+                                     List.of(),
+                                     Option.none(),
+                                     1,
+                                     false,
+                                     List.of(),
+                                     false,
+                                     NetMode.HOST,
+                                     Option.none())
+                              .unwrap());
     }
 
     private static String text(SealFixture fixture) {
@@ -97,6 +118,46 @@ class SealWithoutFindingsTest {
         assertDurableAndReleased(fixture, sealed);
         assertThat(text(fixture)).contains("unreadable: reports.xml is cut off");
         assertThat(VerdictRules.verdict(record(fixture)).unwrap().text()).isEqualTo("LOST(findings-absent)");
+    }
+
+    /// C-SEAL-FINDINGS-A: an exec unit that runs no test goal expects no findings. The seal records `not expected` without asking the source,
+    /// the record is durable and listed, and its verdict is a PASS.
+    @Test
+    void anExecUnitThatRunsNoTestGoal_sealsNotExpected_theSourceIsNotAsked_andIsAPass(@TempDir Path root) {
+        var asked = new Asked();
+        var fixture = SealFixture.of(root, ENDED).findings(asked);
+
+        var sealed = fixture.sealer().seal(fixture.job(false, spec(JobKind.EXEC, "compile")));
+
+        assertDurableAndReleased(fixture, sealed);
+        assertThat(text(fixture)).contains("not expected");
+        assertThat(asked.asked).as("the source asked").isEmpty();
+        assertThat(VerdictRules.verdict(record(fixture)).unwrap().text()).isEqualTo("PASSED");
+    }
+
+    /// The other way: a test goal whose source has none is still `LOST(findings-absent)`.
+    @Test
+    void aTestGoalWhoseSourceHasNone_isStillLostFindingsAbsent(@TempDir Path root) {
+        var asked = new Asked();
+        var fixture = SealFixture.of(root, ENDED).findings(asked);
+
+        var sealed = fixture.sealer().seal(fixture.job(false, spec(JobKind.BUILD, "verify")));
+
+        assertDurableAndReleased(fixture, sealed);
+        assertThat(text(fixture)).contains("not produced");
+        assertThat(asked.asked).as("the source asked").containsExactly(ID);
+        assertThat(VerdictRules.verdict(record(fixture)).unwrap().text()).isEqualTo("LOST(findings-absent)");
+    }
+
+    /// And a test goal whose findings are read is a PASS, as before.
+    @Test
+    void aTestGoalWhoseFindingsAreRead_isAPass(@TempDir Path root) {
+        var fixture = SealFixture.of(root, ENDED).findings(id -> Result.success(GREEN));
+
+        fixture.sealer().seal(fixture.job(false, spec(JobKind.BUILD, "verify"))).unwrap();
+
+        assertThat(VerdictRules.verdict(record(fixture)).unwrap().text()).isEqualTo("PASSED");
+        assertThat(text(fixture)).doesNotContain("not expected").doesNotContain("not produced");
     }
 
     /// The control: the same unit with findings read is a PASS, so the verdict above is the absence's doing and not the fixture's.

@@ -29,7 +29,10 @@ import static org.pragmatica.lang.Option.none;
 /// new version: a verdict stored at version N can then never be read as one the table of version N+1 would have given. The pins of earlier versions are
 /// history, kept so a re-pin under the same number shows in review. Changing the corpus changes the digest too: it is part of what is pinned.
 class VerdictRulesDigestTest {
-    private static final Map<Integer, String> PINNED = Map.of(2, "5d6428eb240ed520ba613fd589e4ef2b18340839e3a7de8756be8cd959d815fb");
+    private static final Map<Integer, String> PINNED = Map.of(2,
+                                                         "5d6428eb240ed520ba613fd589e4ef2b18340839e3a7de8756be8cd959d815fb",
+                                                         3,
+                                                         "f7f387c4a9196d25b6dc020a87dac9b920062ab2d6e84d5532616e4c0aed280a");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {

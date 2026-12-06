@@ -44,6 +44,7 @@ import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Counts.PluginCount;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.Summary;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.lang.utils.Causes;
 import java.util.Set;
 
@@ -198,9 +199,14 @@ final class SealFixture {
 
     /// The baseline is read BEFORE the unit ends, so its reads are taken out of the log: the log starts at the seal.
     SealJob job(boolean cancelRequested) {
+        return job(cancelRequested, Option.none());
+    }
+
+    /// The same job of a ticket that ran this spec: the record carries it, and the seal reads from it whether findings are expected.
+    SealJob job(boolean cancelRequested, Option<Spec> spec) {
         baseline = windows().baseline().unwrap();
         events.clear();
-        return SealJob.sealJob(RecordBuilder.recordBuilder(TICKET, "cloudbb-9", 7, "v2-test", SUBMITTED, Option.none(), cancelRequested),
+        return SealJob.sealJob(RecordBuilder.recordBuilder(TICKET, "cloudbb-9", 7, "v2-test", SUBMITTED, spec, cancelRequested),
                                false);
     }
 

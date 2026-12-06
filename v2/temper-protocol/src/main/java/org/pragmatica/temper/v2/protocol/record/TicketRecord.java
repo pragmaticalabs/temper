@@ -177,6 +177,11 @@ public record TicketRecord(TicketId id,
         return exit.exitedZero();
     }
 
+    /// The findings are absent and the spec expected them (`Spec.expectsFindings`): the one condition under which an `exited(0)` is not a pass.
+    public boolean lacksRequiredFindings() {
+        return findingsAbsent.isPresent() && Spec.expectsFindings(spec);
+    }
+
     public boolean rcIsZero() {
         return rc.map(code -> code == 0)
                  .or(false);
