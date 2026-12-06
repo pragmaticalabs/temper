@@ -64,7 +64,6 @@ SHOWN_CHANGES = 8
 
 def changing(what):
     CHANGES.append(what)
-    TERM_AFTER[1] += 1
     if TERM_AFTER[1] == TERM_AFTER[0]:
         os.kill(os.getpid(), signal.SIGTERM)
     return what
