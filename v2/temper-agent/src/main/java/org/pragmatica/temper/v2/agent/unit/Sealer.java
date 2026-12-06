@@ -18,6 +18,7 @@ import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.Exit.Lost;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
@@ -28,7 +29,9 @@ import static org.pragmatica.lang.Unit.unit;
 
 
 /// Seal, then release (D801-802): one read of the unit, the exit by `ExitTable`, the end read of the window (IK), the record built
-/// from those and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then link, once, then the directory sync, then
+/// from those and the run's findings (`FindingsSource`: counts, manifest result, summary; a source that has none fails the seal, so no
+/// record carries a made-up zero) and carrying the pointer of its archive (`ArchiveStore`: assembled before the record, kept before it
+/// is written) and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then link, once, then the directory sync, then
 /// the durable marker), and only then the unit stopped through the `UnitStop` seam, whose identity check is WP3's. A ticket whose
 /// record is durable is never sealed again and nothing is read, written or stopped for it (IB4); a stop is never issued for a
 /// ticket whose record is not durable (`release`). "Sealed" is never derived from `record.json` existing (C-V211E): the result has
@@ -50,19 +53,25 @@ public record Sealer(CommandRunner runner,
                      TicketStore tickets,
                      RecordCodec codec,
                      RecordWriter writer,
-                     UnitStop stop) {
+                     UnitStop stop,
+                     FindingsSource findings,
+                     ArchiveStore archives) {
     public Sealer(CommandRunner runner,
                   WindowReader windows,
                   TicketStore tickets,
                   RecordCodec codec,
                   RecordWriter writer,
-                  UnitStop stop) {
+                  UnitStop stop,
+                  FindingsSource findings,
+                  ArchiveStore archives) {
         this.runner = runner;
         this.windows = windows;
         this.tickets = tickets;
         this.codec = codec;
         this.writer = writer;
         this.stop = stop;
+        this.findings = findings;
+        this.archives = archives;
         Components.nonNull(this);
     }
 
@@ -71,8 +80,10 @@ public record Sealer(CommandRunner runner,
                                 TicketStore tickets,
                                 RecordCodec codec,
                                 RecordWriter writer,
-                                UnitStop stop) {
-        return new Sealer(runner, windows, tickets, codec, writer, stop);
+                                UnitStop stop,
+                                FindingsSource findings,
+                                ArchiveStore archives) {
+        return new Sealer(runner, windows, tickets, codec, writer, stop, findings, archives);
     }
 
     /// Seals the ticket's ended unit and releases it. The result names the ticket and the hash of the bytes written.
@@ -106,9 +117,34 @@ public record Sealer(CommandRunner runner,
         return UnitStatus.read(runner,
                                UnitStatus.unitName(id.value()))
                          .flatMap(status -> factsOf(job, status))
-                         .flatMap(job.builder()::record)
-                         .flatMap(codec::encode)
-                         .flatMap(bytes -> written(id, bytes));
+                         .flatMap(facts -> archived(job, facts));
+    }
+
+    /// The archive is assembled first, so the record carries its pointer before the record's hash is taken; it is kept before the
+    /// record is written, so a sealed record never exists without its archive.
+    private Result<Sealed> archived(SealJob job, SealFacts facts) {
+        return archives.assemble(job.builder().id())
+                       .flatMap(archive -> sealedWith(job, facts, archive));
+    }
+
+    private Result<Sealed> sealedWith(SealJob job, SealFacts facts, Archive archive) {
+        return assembled(job, facts, archive).flatMap(codec::encode)
+                        .flatMap(bytes -> kept(job.builder().id(),
+                                               archive,
+                                               bytes));
+    }
+
+    private Result<Sealed> kept(TicketId id, Archive archive, RecordBytes bytes) {
+        return archives.keep(id, archive)
+                       .flatMap(kept -> written(id, bytes));
+    }
+
+    private Result<TicketRecord> assembled(SealJob job, SealFacts facts, Archive archive) {
+        return findings.findings(job.builder().id())
+                       .flatMap(found -> job.builder()
+                                            .record(facts,
+                                                    found,
+                                                    Option.some(archive.ref())));
     }
 
     /// The record is there and not durable: the same bytes are forced and the directory synced again, then marked, then released.

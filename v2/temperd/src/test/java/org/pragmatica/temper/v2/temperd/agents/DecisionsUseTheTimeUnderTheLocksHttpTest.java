@@ -44,6 +44,7 @@ class DecisionsUseTheTimeUnderTheLocksHttpTest extends AgentsTestBase {
     void upload_waitingForTheLocks_isIngestedAtTheTimeItGotThem() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
+        stateSealed(HOST_A, 1, "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1"));
         CompletableFuture<HttpResponse<String>> pending;
         Instant observed;
 

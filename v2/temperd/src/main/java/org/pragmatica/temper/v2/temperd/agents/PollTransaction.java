@@ -138,7 +138,10 @@ sealed interface PollTransaction {
     private static Promise<PollReply> stored(SqlConnector tx, Locked locked, Answered answered) {
         return writes(locked, answered).async()
                      .flatMap(writes -> write(tx, writes))
-                     .flatMap(_ -> reply(locked, answered));
+                     .flatMap(_ -> Sealing.stated(tx,
+                                                  locked.parsed().host(),
+                                                  locked.parsed().poll()))
+                     .flatMap(acks -> reply(locked, answered, acks));
     }
 
     private static Result<Writes> writes(Locked locked, Answered answered) {
@@ -178,22 +181,22 @@ sealed interface PollTransaction {
                                              .value()};
     }
 
-    private static Promise<PollReply> reply(Locked locked, Answered answered) {
-        return Wire.MAPPER.writeAsString(answer(locked, answered))
+    private static Promise<PollReply> reply(Locked locked, Answered answered, List<TicketId> acks) {
+        return Wire.MAPPER.writeAsString(answer(locked, answered, acks))
                           .map(PollReply::ok)
                           .async();
     }
 
-    /// `acks`, `H_ctl_override`, `desired_agent` and `alarms` are not this lane's (the records upload, the admin and the alarm
-    /// slices): empty.
-    private static AnswerBody answer(Locked locked, Answered answered) {
+    /// `acks` are the ids of the records this poll states as sealed that the controller has stored ([Sealing]); `H_ctl_override`,
+    /// `desired_agent` and `alarms` are not this lane's (the admin and the alarm slices): empty.
+    private static AnswerBody answer(Locked locked, Answered answered, List<TicketId> acks) {
         return new AnswerBody(locked.answerSeq() + 1,
                               answered.issued(),
                               answered.admission().offers(),
                               answered.statement().running(),
                               answered.statement().revoked(),
                               answered.statement().cancels(),
-                              List.of(),
+                              acks,
                               Option.none(),
                               Option.none(),
                               List.of());

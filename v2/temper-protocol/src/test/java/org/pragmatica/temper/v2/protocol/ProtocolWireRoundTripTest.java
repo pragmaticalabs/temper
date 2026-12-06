@@ -14,6 +14,7 @@ import org.pragmatica.temper.v2.protocol.admin.AdminAct;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
+import org.pragmatica.temper.v2.protocol.record.ArchiveRef;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
@@ -22,6 +23,7 @@ import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
 import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.record.ArchiveRef;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
@@ -61,7 +63,8 @@ class ProtocolWireRoundTripTest {
                                                                       Map.entry("Components", "the one non-null check, no value"),
                                                                       Map.entry("Arguments", "the parsed Maven argument model of a spec, in-process"),
                                                                       Map.entry("WireMixins", "the mapper's mixins"),
-                                                                      Map.entry("WireName", "the enum contract, no value"));
+                                                                      Map.entry("WireName", "the enum contract, no value"),
+                                                                      Map.entry("RecordBound", "the upload's size bound and field names, constants with no value"));
 
     private static Spec spec() {
         return Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", List.of("verify"), List.of("FooTest#bar"), List.of(), some(8), 1, false, List.of(), true, "isolated", some(900)),
@@ -79,6 +82,9 @@ class ProtocolWireRoundTripTest {
         samples.put(Spec.class, List.of(spec(), mutateSpec()));
         samples.put(RawSpec.class, List.of(Raw.build(List.of("verify", "-Dtest=X"))));
         samples.put(TicketRecord.class, List.of(Rec.rec().build(), Rec.rec().exited(3).build(), withSpec()));
+        samples.put(ArchiveRef.class, List.of(ArchiveRef.archiveRef("0".repeat(64), 0).unwrap(), ArchiveRef.archiveRef("ab".repeat(32), 2_097_152).unwrap(),
+                                                       ArchiveRef.archiveRef("cd".repeat(32), 4096, List.of(ArchiveRef.Cut.cut("log", 7), ArchiveRef.Cut.cut("reports.xml", 1 << 20))).unwrap()));
+        samples.put(ArchiveRef.Cut.class, List.of(ArchiveRef.Cut.cut("log", 7), ArchiveRef.Cut.cut("reports.xml", 0)));
         samples.put(Exit.Exited.class, List.of(Exit.Exited.exited(0), Exit.Exited.exited(137)));
         samples.put(Exit.Oom.class, List.of(Exit.Oom.oom()));
         samples.put(Exit.Timeout.class, List.of(Exit.Timeout.timeout()));
@@ -131,7 +137,8 @@ class ProtocolWireRoundTripTest {
                                          Exit.Exited.exited(1), some(1), true, WindowKills.OWN, windowDeltas(),
                                          Counts.counts(Counts.PluginCount.pluginCount(5, 2), Counts.PluginCount.pluginCount(3, 0)),
                                          ManifestResult.manifestResult(Set.of("A"), Set.of("A")), Summary.summary(List.of("A#b"), "boom"),
-                                         some(MutateBlock.mutateBlock(List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED))).unwrap()))
+                                         some(MutateBlock.mutateBlock(List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED))).unwrap()),
+                                         some(ArchiveRef.archiveRef("ab".repeat(32), 2048).unwrap()))
                            .unwrap();
     }
 

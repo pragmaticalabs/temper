@@ -1,8 +1,6 @@
 package org.pragmatica.temper.v2.temperd.agents;
 
 import java.io.IOException;
-import java.security.MessageDigest;
-import java.util.HexFormat;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 
@@ -78,9 +76,5 @@ class BlobRoundTripTest extends AgentsTestBase {
 
         new Random(seed).nextBytes(content);
         return content;
-    }
-
-    private static String sha256(byte[] content) throws Exception {
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
     }
 }
