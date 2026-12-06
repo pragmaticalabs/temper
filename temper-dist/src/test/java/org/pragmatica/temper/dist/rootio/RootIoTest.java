@@ -2106,4 +2106,101 @@ class RootIoTest {
         assertThat(out.rc()).as(out.err()).isEqualTo(OK);
         assertThat(out.out()).as("the tool's stdin is /dev/null, not root-io's").isEmpty();
     }
+
+    // ---- C-V231-R1 round 2: survivors of the mutant tally get their killers -----------------------------------------------------------
+
+    @Test
+    void read_theRootPath_isAnUnreadableDirectory_existsIsPresent_listIsItsNames() throws Exception {
+        var read = fx.call().run("read", "/");
+        var exists = fx.call().run("read", "--exists", "/");
+        var list = fx.call().run("read", "--list", "/");
+
+        assertThat(read.rc()).as(read.err()).isEqualTo(UNREADABLE);
+        assertThat(read.err()).contains("is a directory");
+        assertThat(exists.rc()).as(exists.err()).isEqualTo(OK);
+        assertThat(list.out()).isEqualTo("etc\n");
+    }
+
+    @Test
+    void write_theRootPath_isFail_namingTheRoot() throws Exception {
+        var out = fx.call().stdin("x").run("write", "/");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
+        assertThat(out.err()).contains("cannot write the root");
+    }
+
+    @Test
+    void list_ofManyNamesCreatedInAScrambledOrder_isSorted_whateverOrderTheFilesystemKeeps() throws Exception {
+        var scrambled = List.of(7, 2, 11, 5, 0, 9, 3, 10, 1, 8, 4, 6);
+
+        for (var n : scrambled) {
+            fx.file("/etc/d/n%02d".formatted(n), "x");
+        }
+        var out = fx.call().run("read", "--list", "/etc/d");
+        var expected = new StringBuilder();
+
+        for (var n = 0; n < scrambled.size(); n++) {
+            expected.append("n%02d\n".formatted(n));
+        }
+        assertThat(out.out()).isEqualTo(expected.toString());
+    }
+
+    @Test
+    void install_aSourcePathWithANewline_isRefused_itWouldBeCutIntoTwoLines() throws Exception {
+        repoWithTree();
+        opt();
+
+        var out = fx.call().run("install-from-commit", "--src", repo + "\nx", "--commit", commit, "--dest", "/opt/ops");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("cannot be handed to git");
+    }
+
+    @Test
+    void write_aWriteThatFailsAfterTheTempFileExists_leavesNoTempFile() throws Exception {
+        var limited = fx.caller.getParent().resolve("limited");
+
+        Files.writeString(limited, "#!/bin/sh\nulimit -f 1\n\"$@\"\nexit $?\n");
+        RootIoFixture.mode(limited, "rwxr-xr-x");
+
+        var out = fx.call().caller(limited).stdin("x".repeat(8192)).run("write", "/etc/big");
+
+        assertThat(out.rc()).as("the file-size limit makes the write fail: " + out.err()).isEqualTo(FAIL);
+        assertThat(fx.root.resolve("etc/big")).doesNotExist();
+        try (var left = Files.list(fx.root.resolve("etc"))) {
+            assertThat(left.map(p -> p.getFileName().toString()).toList()).as("no .root-io.*.tmp is left behind").isEmpty();
+        }
+    }
+
+    @Test
+    void install_aDestinationDirectoryRootIoCannotOpen_isFail_withTheFailStateWord() throws Exception {
+        assumeUnprivileged();
+        repoWithTree();
+        opt();
+        RootIoFixture.dir(fx.root.resolve("opt/ops"), "rwxr-xr-x");
+        var locked = RootIoFixture.dir(fx.root.resolve("opt/ops/bin"), "rwxr-xr-x");
+
+        RootIoFixture.mode(locked, "---------");
+        try {
+            var out = install();
+
+            assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
+            assertThat(out.err()).startsWith("FAIL:");
+        } finally {
+            RootIoFixture.mode(locked, "rwxr-xr-x");
+        }
+    }
+
+    @Test
+    void stdout_closedBeforeRootIoAnswers_isFail_notRc120_noInterpreterMessage() throws Exception {
+        var gone = fx.caller.getParent().resolve("gone");
+
+        Files.writeString(gone, "#!/bin/sh\nrc=$( { { sleep 1; \"$@\"; echo $? >&3; } | { exec <&-; sleep 3; }; } 3>&1 )\necho \"$rc\" >&2\nexit \"$rc\"\n");
+        RootIoFixture.mode(gone, "rwxr-xr-x");
+
+        var out = fx.call().caller(gone).softLimit(30).run("canon");
+
+        assertThat(out.rc()).as("the reader of stdout is gone before root-io writes: " + out.err()).isEqualTo(FAIL);
+        assertThat(out.err()).doesNotContain("Exception ignored");
+    }
 }
