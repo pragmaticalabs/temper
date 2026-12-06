@@ -4,15 +4,12 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
-import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.book.Cancellation;
 import org.pragmatica.temper.v2.agent.book.TicketBytes;
 import org.pragmatica.temper.v2.agent.upload.AckHandler;
-import org.pragmatica.temper.v2.agent.upload.RecordUploader;
-import org.pragmatica.temper.v2.agent.upload.UploadError;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
 import org.pragmatica.temper.v2.agent.entry.AgentError;
 import org.pragmatica.temper.v2.agent.entry.AnswerExtras;
@@ -35,17 +32,17 @@ import static org.pragmatica.lang.Unit.unit;
 /// before the stand-ins: their failure does not hold back a revoke that is due or a record that is waiting.
 public record HostExtras(Cancellation cancellation,
                          AckHandler acknowledgements,
-                         RecordUploader uploader,
+                         UploadWorker uploads,
                          TicketBytes files,
                          Consumer<TicketAlarm> alarms) implements AnswerExtras {
     public HostExtras(Cancellation cancellation,
                       AckHandler acknowledgements,
-                      RecordUploader uploader,
+                      UploadWorker uploads,
                       TicketBytes files,
                       Consumer<TicketAlarm> alarms) {
         this.cancellation = cancellation;
         this.acknowledgements = acknowledgements;
-        this.uploader = uploader;
+        this.uploads = uploads;
         this.files = files;
         this.alarms = alarms;
         Components.nonNull(this);
@@ -53,10 +50,10 @@ public record HostExtras(Cancellation cancellation,
 
     public static AnswerExtras hostExtras(Cancellation cancellation,
                                           AckHandler acknowledgements,
-                                          RecordUploader uploader,
+                                          UploadWorker uploads,
                                           TicketBytes files,
                                           Consumer<TicketAlarm> alarms) {
-        return new HostExtras(cancellation, acknowledgements, uploader, files, alarms);
+        return new HostExtras(cancellation, acknowledgements, uploads, files, alarms);
     }
 
     @Override
@@ -105,15 +102,7 @@ public record HostExtras(Cancellation cancellation,
     }
 
     private Result<Unit> sent(TicketId id) {
-        return uploader.upload(id)
-                       .fold(cause -> alarmed(id, cause),
-                             done -> success(unit()));
-    }
-
-    private Result<Unit> alarmed(TicketId id, Cause cause) {
-        return cause instanceof UploadError.NotYetStated
-               ? success(unit())
-               : success(unit()).onSuccess(done -> alarms.accept(TicketAlarm.ofTicket("upload", id, cause)));
+        return success(uploads.hand(id));
     }
 
     private static Result<Unit> unstated(AnswerBody answer) {

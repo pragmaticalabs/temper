@@ -50,6 +50,10 @@ final class StartPathFixture implements AutoCloseable {
     /// The first git call waits here when a test holds it; `entered` counts down when one has reached the gate.
     final CountDownLatch entered = new CountDownLatch(1);
     private volatile CountDownLatch gate = new CountDownLatch(0);
+    /// Counts down when a git call that waits at the gate is interrupted (the prepare it belongs to was cancelled).
+    final CountDownLatch interrupted = new CountDownLatch(1);
+    private volatile String brokenVerb = "";
+    private volatile org.pragmatica.lang.Cause brokenCause;
     /// How many `bundle verify` calls answer that the mirror lacks the base, before one succeeds.
     private volatile int verifyMisses;
     private volatile byte[] served = BUNDLE;
@@ -86,6 +90,13 @@ final class StartPathFixture implements AutoCloseable {
     /// The first git call is held until `release`.
     StartPathFixture holding() {
         gate = new CountDownLatch(1);
+        return this;
+    }
+
+    /// Every git call whose arguments start with `verb` fails to RUN with `cause` (a deadline, an IO error): the runner's failure, not a git answer.
+    StartPathFixture failing(String verb, org.pragmatica.lang.Cause cause) {
+        brokenVerb = verb;
+        brokenCause = cause;
         return this;
     }
 
@@ -147,13 +158,16 @@ final class StartPathFixture implements AutoCloseable {
         git.add(call);
         entered.countDown();
         awaitGate();
-        return Result.success(answer(call));
+        return !brokenVerb.isEmpty() && call.startsWith(brokenVerb)
+               ? brokenCause.<CommandOutput> result()
+               : Result.success(answer(call));
     }
 
     private void awaitGate() {
         try {
             gate.await(60, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
+            interrupted.countDown();
             Thread.currentThread().interrupt();
         }
     }
