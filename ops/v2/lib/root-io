@@ -822,7 +822,7 @@ COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": c
 
 def one_line(message):
     """A message on stderr is one line whatever it embeds (a tool's stderr, a path): newlines are written as \\n."""
-    return message.replace("\r", "\\r").replace("\n", "\\n")
+    return message
 
 
 def interrupted(number, frame):
