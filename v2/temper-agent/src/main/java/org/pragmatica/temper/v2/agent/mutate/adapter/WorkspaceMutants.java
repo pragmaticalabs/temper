@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
@@ -23,9 +24,9 @@ public sealed interface WorkspaceMutants {
     JsonMapper MAPPER = ProtocolJson.mapper();
 
     static Result<List<MutantDef>> read(Path workspace, String relative) {
-        return Result.lift(Causes::fromThrowable, workspace::toRealPath).flatMap(base -> within(base, relative).flatMap(target -> definitions(base,
-                                                                                                                                              relative,
-                                                                                                                                              target)));
+        return Result.lift(Causes::fromThrowable,
+                           (ThrowingFn0<Path>)() -> workspace.toRealPath())
+                     .flatMap(base -> within(base, relative).flatMap(target -> definitions(base, relative, target)));
     }
 
     /// The path is a name below the root, and there is a file at it.
@@ -53,7 +54,7 @@ public sealed interface WorkspaceMutants {
                                                     Boolean::booleanValue,
                                                     _ -> Refused.refused("absent: " + relative)))
                     .flatMap(_ -> Result.lift(_ -> Refused.refused("cannot be resolved: " + relative),
-                                              target::toRealPath))
+                                              (ThrowingFn0<Path>)() -> target.toRealPath()))
                     .flatMap(real -> Verify.ensure(real,
                                                    found -> found.startsWith(base),
                                                    _ -> Refused.refused("a link leaves the workspace: " + relative)))
