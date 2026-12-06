@@ -443,8 +443,7 @@ def cmd_read(c, args):
                 return OK
             fd = c.walker.open_at(parent, name, shown, os.O_NONBLOCK, False)
             try:
-                if not stat.S_ISREG(os.fstat(fd).st_mode):
-                    raise Done(UNREADABLE, "UNREADABLE: %s is not a regular file" % shown)
+                pass
                 chunks = []
                 while True:
                     chunk = os.read(fd, 1 << 20)
