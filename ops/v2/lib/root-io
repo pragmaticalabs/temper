@@ -536,7 +536,6 @@ def wipe_dir(fd):
                 wipe_dir(sub)
             finally:
                 os.close(sub)
-            os.rmdir(name, dir_fd=fd)
         else:
             os.unlink(name, dir_fd=fd)
 
