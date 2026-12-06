@@ -1337,17 +1337,18 @@ ACCOUNT_NAME = re.compile(r"[a-z_][a-z0-9_.-]*\$?\Z")
 
 
 def untrusted_directory(owner):
-    """(path, owner uid, mode) of the first directory on the way to ADMINS that is a link, not owned by `owner`, or group- or
+    """(path, owner uid, mode) of the first directory on the way to ADMINS, "/" included, that is a link, not owned by `owner`, or group- or
     other-writable (whoever writes it replaces the list), else None; a directory that cannot be read is Unread."""
     path = os.path.dirname(ADMINS)
-    while path != "/":
+    while True:
         got = host_read(path, "lstat")
         if got.state != READ:
             raise Unread("cannot read %s: %s" % (path, got.why))
         if not stat.S_ISDIR(got.st.st_mode) or got.st.st_uid != owner or got.st.st_mode & 0o022:
             return path, got.st.st_uid, got.st.st_mode & 0o7777
+        if path == "/":  # the walk ends AT the root directory, which is checked like every other
+            return None
         path = os.path.dirname(path)
-    return None
 
 
 def read_admins(o):
