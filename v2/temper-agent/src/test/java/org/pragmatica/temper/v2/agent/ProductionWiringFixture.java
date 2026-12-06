@@ -44,11 +44,15 @@ final class ProductionWiringFixture {
     static final class Stop implements UnitStop {
         final List<TicketId> stopped = new ArrayList<>();
         Result<Unit> answer = success(unit());
+        /// Tickets whose stop fails whatever `answer` says.
+        final java.util.Set<TicketId> failing = new java.util.HashSet<>();
 
         @Override
         public Result<Unit> stop(TicketId id) {
             stopped.add(id);
-            return answer;
+            return failing.contains(id)
+                   ? org.pragmatica.lang.utils.Causes.cause("The stop of " + id.value() + " fails").result()
+                   : answer;
         }
     }
 
@@ -102,11 +106,16 @@ final class ProductionWiringFixture {
         Files.writeString(ticket(id).resolve(BookPaths.GRANT), "{\"epoch\":1,\"answer_seq\":3,\"b\":" + B + "}");
     }
 
-    /// A started ticket: `accept.json`, a `grant.json` holding the window baseline, and the identity of its unit (`unit.json`).
-    void started(TicketId id, WindowSample baseline) throws IOException {
+    /// A granted ticket: `accept.json` and a `grant.json` holding the window baseline, and no unit yet.
+    void granted(TicketId id, WindowSample baseline) throws IOException {
         accepted(id);
         Files.writeString(ticket(id).resolve(BookPaths.GRANT),
                           BookStores.grantText(GrantRecord.grantRecord(4, 3, B, baseline)).unwrap());
+    }
+
+    /// A started ticket: granted, and the identity of its unit (`unit.json`).
+    void started(TicketId id, WindowSample baseline) throws IOException {
+        granted(id, baseline);
         UnitIdentityFile.unitIdentityFile(ticket(id).getParent())
                         .record(id, UnitIdentity.unitIdentity("temper-job-" + id.value(), "/run/user/1001/systemd/transient/u.service", "inv-1").unwrap())
                         .unwrap();
