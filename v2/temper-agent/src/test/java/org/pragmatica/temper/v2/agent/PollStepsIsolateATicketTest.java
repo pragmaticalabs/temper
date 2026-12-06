@@ -35,6 +35,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// C-POLL-ISOLATE: every per-ticket step of a poll (accept, start, revoke, cancel, seal, release) yields that ticket's named outcome and the poll
 /// goes on. In each test ticket A (it sorts first) fails permanently in that step and ticket B succeeds in the SAME poll; A is named (a refusal
 /// for accept, a local alarm otherwise) and B's outcome is on the disk. A step that short-circuits on A's failure fails here by assertion. The
+/// start tests need the accept's spec (`JobStart` refuses a ticket with none: `NoSpec`), so both tickets are granted with one. The
 /// failure of A is a read-only ticket directory (the writes into it are refused by the file system), so it is A's alone.
 class PollStepsIsolateATicketTest {
     private static final TicketId A = TicketId.fromWire("t00000000000");
@@ -82,8 +83,8 @@ class PollStepsIsolateATicketTest {
         var host = SealFixture.of(root, UnitShowFixture.ended("success", "exited", 0));
         var wiring = new ProductionWiringFixture(state, new StopFixture(), host.root());
 
-        wiring.granted(A, host.windows().baseline().unwrap());
-        wiring.granted(B, host.windows().baseline().unwrap());
+        wiring.grantedWithDeadline(A, host.windows().baseline().unwrap(), 3600);
+        wiring.grantedWithDeadline(B, host.windows().baseline().unwrap(), 3600);
         readOnly(wiring.ticket(A));
         var polled = guarded(wiring.ticket(A), () -> wiring.loopReplying(answer(List.of(A, B), List.of(), List.of())).pollOnce());
 
