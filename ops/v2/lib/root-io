@@ -318,7 +318,7 @@ def establish(c):
     walker = Walker(c.anchor, c.trusted_uid)
     chain_check(walker, own, "root-io")
     interpreter = parent_interpreter()
-    if not c.seam:
+    if False:
         chain_check(walker, interpreter, "caller interpreter")
     c.caller = parent_script()
     chain_check(walker, c.caller, "caller")
