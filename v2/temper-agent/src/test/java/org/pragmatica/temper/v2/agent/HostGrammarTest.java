@@ -20,6 +20,7 @@ import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.window.EventCounts;
 import org.pragmatica.temper.v2.agent.window.Vmstat;
 
+import org.pragmatica.temper.v2.agent.seam.HostPathFlags;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -552,13 +553,13 @@ class HostGrammarTest {
     /// The entries read as lines: a listed directory and a program have no grammar of their own, and an entry of the text or record
     /// form is covered by `HostFormsTest`.
     private static List<HostPath> textEntries() {
-        return List.of(HostPath.values()).stream().filter(HostPath::hasText).filter(entry -> entry.grammar().form().equals(Form.LINES)).toList();
+        return List.of(HostPath.values()).stream().filter(HostPathFlags::hasText).filter(entry -> entry.grammar().form().equals(Form.LINES)).toList();
     }
 
     private static String pathOf(HostPath entry) {
-        return entry.perPid()
+        return HostPathFlags.perPid(entry)
                ? entry.of(PID)
-               : entry.perCgroup()
+               : HostPathFlags.perCgroup(entry)
                  ? entry.in(Cgroups.QUEUE).unwrap()
                  : entry.path();
     }

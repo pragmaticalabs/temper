@@ -24,10 +24,24 @@ final class UnitShowFixture {
                     "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=" + EXITED);
     }
 
+    /// A loaded unit whose main process exited, in the given manager state (a stop job leaves it `inactive` or `deactivating`, never `active/exited`).
+    static String shown(String activeState, String subState, String result, String code, int status) {
+        return text("ActiveState=" + activeState, "SubState=" + subState, "Result=" + result, "ExecMainCode=" + code, "ExecMainStatus=" + status,
+                    "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=" + EXITED);
+    }
+
     /// A loaded unit whose main process has not exited.
     static String running() {
         return text("ActiveState=active", "SubState=running", "Result=success", "ExecMainCode=0", "ExecMainStatus=0",
                     "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=");
+    }
+
+    /// A loaded, running unit with the given identity and placement, for the stop and the start.
+    static String identified(String fragmentPath, String invocationId, String controlGroup) {
+        return String.join("\n",
+                           "LoadState=loaded", "ActiveState=active", "SubState=running", "Result=success", "ExecMainCode=0", "ExecMainStatus=0",
+                           "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=", "FragmentPath=" + fragmentPath,
+                           "InvocationID=" + invocationId, "ControlGroup=" + controlGroup) + "\n";
     }
 
     /// A loaded unit that failed before its main process ran: no start, no exit.

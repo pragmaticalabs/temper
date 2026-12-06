@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.agent;
 
 import java.nio.file.Path;
 
+import org.pragmatica.temper.v2.agent.memory.Headroom;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
@@ -26,7 +27,7 @@ class DuplicateOfferIsNoOpTest {
 
         assertThat(decision).isEqualTo(Decision.accepted(offer, 5 * GIB));
         assertThat(admission.standing().unwrap().book()).isEqualTo(5 * GIB);
-        assertThat(admission.standing().unwrap().free()).isEqualTo(3 * GIB);
+        assertThat(Headroom.free(admission.standing().unwrap().h(), admission.standing().unwrap().book())).isEqualTo(3 * GIB);
     }
 
     @Test

@@ -1,8 +1,11 @@
 package org.pragmatica.temper.v2.agent;
 
 import java.nio.file.Path;
+import java.util.List;
 
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.adapter.WriteRoots;
+import org.pragmatica.temper.v2.agent.drift.Rootless;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.guard.GuardTerms;
@@ -15,7 +18,11 @@ final class GuardFixture {
     static final long ARC_CAP = 8_192_000;
     static final long DISK_FLOOR = 10_000;
     static final String WORKSPACE = "/work";
-    static final DiskProbe PLENTY = _ -> Result.success(50_000L);
+    static final String STATE = "/state";
+    static final String DOCKER = Rootless.ROOT_DIR;
+    static final String TMP = WriteRoots.JOB_TEMP;
+    static final List<String> EXTRA_ROOTS = WriteRoots.roots(STATE);
+    static final DiskProbe PLENTY = FakeDisk.uniform(50_000L);
 
     private GuardFixture() {}
 
@@ -43,7 +50,7 @@ final class GuardFixture {
     }
 
     static GuardTerms terms(long reserve, Option<Long> overlap) {
-        return GuardTerms.guardTerms(ARC_CAP, reserve, overlap, DISK_FLOOR, WORKSPACE).unwrap();
+        return GuardTerms.guardTerms(ARC_CAP, reserve, overlap, DISK_FLOOR, WORKSPACE, EXTRA_ROOTS).unwrap();
     }
 
     static Result<GuardReading> read(FakeHost host, GuardTerms terms, DiskProbe disk) {

@@ -1,12 +1,15 @@
 package org.pragmatica.temper.v2.e2e;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
@@ -86,24 +89,30 @@ final class LiveTemperd implements AutoCloseable {
         execute(base, "DROP SCHEMA IF EXISTS " + schema + " CASCADE");
     }
 
-    /// A ticket of one plain build, ingested with the record of a run that exited 0: the controller serves it with a verdict.
+    /// A ticket of one plain build, ingested with the record of a run that exited 0: the controller serves it with a verdict. Written the
+    /// way ingest stores it (`RecordTransaction`): the record's exact bytes in `records.raw`, their SHA-256 as `records.hash`, as the
+    /// `INGESTED` state's hash and as `tickets.sealed_hash`. No `archives` row: the reads of the CLI's wait do not touch it.
     void insertPassedTicket(String id, String lane) throws Exception {
         var submittedAt = Instant.now().minusSeconds(3600);
-        var state = StateCodec.encode(TicketState.Ingested.ingested("hash-" + id, UtcInstant.fromWire(submittedAt.toString()))).unwrap();
+        var raw = ProtocolJson.mapper().writeAsString(record(id)).unwrap().getBytes(StandardCharsets.UTF_8);
+        var hash = sha256(raw);
+        var state = StateCodec.encode(TicketState.Ingested.ingested(hash, UtcInstant.fromWire(submittedAt.toString()))).unwrap();
 
-        insert("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state, state_detail, lane)"
-               + " VALUES (?, ?::jsonb, 5, ?, ?, 1024, 'abc123', 1, ?, ?::jsonb, ?)",
+        insert("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state, state_detail, lane, sealed_hash)"
+               + " VALUES (?, ?::jsonb, 5, ?, ?, 1024, 'abc123', 1, ?, ?::jsonb, ?, ?)",
                id,
                ProtocolJson.mapper().writeAsString(spec()).unwrap(),
                Timestamp.from(submittedAt),
                Timestamp.from(submittedAt.plusSeconds(86400)),
                state.state(),
                state.detail(),
-               lane);
-        insert("INSERT INTO records(id, hash, body) VALUES (?, ?, ?::jsonb)",
-               id,
-               "hash-" + id,
-               ProtocolJson.mapper().writeAsString(record(id)).unwrap());
+               lane,
+               hash);
+        insert("INSERT INTO records(id, hash, raw) VALUES (?, ?, ?)", id, hash, raw);
+    }
+
+    private static String sha256(byte[] content) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
     }
 
     private static Spec spec() {
@@ -119,7 +128,7 @@ final class LiveTemperd implements AutoCloseable {
         return TicketRecord.ticketRecord(TicketId.fromWire(id), Option.none(), "h1", 1, "v1", at, Option.some(at), Option.some(at),
                                          Option.some(at), Option.<Long> none(), Exit.Exited.exited(0), Option.some(0), false,
                                          WindowKills.NONE, WindowDeltas.quiet(), Counts.none(), ManifestResult.unspecified(),
-                                         Summary.empty(), Option.none())
+                                         Summary.empty(), Option.none(), Option.none())
                            .unwrap();
     }
 

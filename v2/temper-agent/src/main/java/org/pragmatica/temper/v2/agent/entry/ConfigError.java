@@ -12,6 +12,8 @@ public sealed interface ConfigError extends Cause {
         MISSING_KEY("The agent key is missing: set TEMPER_AGENT_KEY"),
         MISSING_HOST("The host name is missing: set TEMPER_AGENT_HOST"),
         MISSING_STATE_DIR("No state directory: set TEMPER_AGENT_DIR or HOME"),
+        MISSING_UID("The job uid is missing: set TEMPER_AGENT_UID to the numeric uid the agent and its jobs run as"),
+        MISSING_JOB_SCRIPT("The job script is missing: set TEMPER_AGENT_JOB_SCRIPT to the absolute path of job.sh"),
         NOT_HTTP("The controller URL must be an absolute http or https URL with a host"),
         CREDENTIALS_IN_URL("The controller URL must not carry credentials: the key is TEMPER_AGENT_KEY");
         private final String message;

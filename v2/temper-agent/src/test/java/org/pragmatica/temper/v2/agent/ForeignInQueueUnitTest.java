@@ -19,7 +19,7 @@ class ForeignInQueueUnitTest {
         var reading = DriftFixture.clean(dir).readOk();
 
         assertThat(reading.foreign()).isEmpty();
-        assertThat(reading.foreignCount()).isZero();
+        assertThat(reading.foreign().size()).isZero();
         assertThat(reading.alarms()).doesNotContain(DriftAlarm.FOREIGN_IN_QUEUE);
     }
 
@@ -31,7 +31,7 @@ class ForeignInQueueUnitTest {
         var reading = fixture.readOk();
 
         assertThat(reading.foreign()).containsExactly("docker-abc123.scope");
-        assertThat(reading.foreignCount()).isEqualTo(1);
+        assertThat(reading.foreign().size()).isEqualTo(1);
         assertThat(reading.alarms()).containsExactly(DriftAlarm.FOREIGN_IN_QUEUE);
         assertThat(reading.headroomZero()).isFalse();
     }
@@ -68,7 +68,7 @@ class ForeignInQueueUnitTest {
 
         fixture.cgroup("temper.slice/a.scope", true, 1)
                .cgroup("temper.slice/b.service", true, 1);
-        assertThat(fixture.readOk().foreignCount()).isEqualTo(2);
+        assertThat(fixture.readOk().foreign().size()).isEqualTo(2);
     }
 
     @Test

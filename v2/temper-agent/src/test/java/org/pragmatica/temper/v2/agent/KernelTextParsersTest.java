@@ -2,6 +2,8 @@ package org.pragmatica.temper.v2.agent;
 
 import java.nio.file.Path;
 
+import org.pragmatica.temper.v2.agent.seam.Grammar;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Result;
@@ -138,16 +140,17 @@ class KernelTextParsersTest {
 
     @Test
     void aCountLineReadsAsItsNumberNotTimes1024() {
-        assertThat(MemInfo.memInfo("HugePages_Total: 7\n" + MEMINFO_REST).flatMap(info -> info.count("HugePages_Total")).unwrap())
+        assertThat(HostText.table(Grammar.MEMINFO, "HugePages_Total: 7\n" + MEMINFO_REST).flatMap(table -> table.plain("HugePages_Total")).unwrap())
                 .isEqualTo(7L);
     }
 
     @Test
     void aCountIsNotReadAsBytesNorBytesAsACount() {
         var info = MemInfo.memInfo("HugePages_Total: 7\n" + MEMINFO_REST).unwrap();
+        var table = HostText.table(Grammar.MEMINFO, "HugePages_Total: 7\n" + MEMINFO_REST).unwrap();
 
         assertThat(message(info.field("HugePages_Total"))).startsWith("Malformed meminfo");
-        assertThat(message(info.count("MemFree"))).startsWith("Malformed meminfo");
+        assertThat(message(table.plain("MemFree"))).startsWith("Malformed meminfo");
     }
 
     @Test

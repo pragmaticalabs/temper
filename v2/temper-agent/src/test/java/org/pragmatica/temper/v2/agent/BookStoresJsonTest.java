@@ -24,10 +24,10 @@ class BookStoresJsonTest {
     }
 
     @Test
-    void theAcceptFileHasExactlyTheKeysIdSeqAndB() {
+    void theAcceptFileHasExactlyTheKeysIdSeqBAndSpec() {
         var text = BookStores.acceptText(AcceptRecord.acceptRecord(FakeTickets.id("t00000000001"), 7, 5)).unwrap();
 
-        assertThat(MAPPER.readString(text, Map.class).unwrap().keySet()).containsExactlyInAnyOrder("id", "seq", "b");
+        assertThat(MAPPER.readString(text, Map.class).unwrap().keySet()).containsExactlyInAnyOrder("id", "seq", "b", "spec");
     }
 
     @Test

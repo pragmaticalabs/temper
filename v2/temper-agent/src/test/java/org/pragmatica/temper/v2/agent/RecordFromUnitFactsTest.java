@@ -78,7 +78,7 @@ class RecordFromUnitFactsTest {
     }
 
     @Test
-    void theJobBooksFieldsAreCarriedAndTheAssemblysAreEmpty(@TempDir Path root) {
+    void theJobBooksFieldsAreCarriedAndTheFindingsAreTheSources(@TempDir Path root) {
         var record = sealed(root, UnitShowFixture.ended("success", "exited", 0), false);
 
         assertThat(record.id()).isEqualTo(SealFixture.TICKET);
@@ -86,8 +86,9 @@ class RecordFromUnitFactsTest {
         assertThat(record.epoch()).isEqualTo(7);
         assertThat(record.agentVersion()).isEqualTo("v2-test");
         assertThat(record.submittedAt()).isEqualTo(SealFixture.SUBMITTED);
-        assertThat(record.counts().testcases()).isZero();
-        assertThat(record.summary().failures()).isEmpty();
+        assertThat(record.counts()).isEqualTo(SealFixture.FINDINGS.counts());
+        assertThat(record.summary()).isEqualTo(SealFixture.FINDINGS.summary());
+        assertThat(record.manifest()).isEqualTo(SealFixture.FINDINGS.manifest());
     }
 
     @Test

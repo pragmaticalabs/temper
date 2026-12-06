@@ -31,8 +31,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// can state one, this test is red, and the agent's stand-in for it is replaced first (or its tag moves to REQUIRED, which holds the U5
 /// rehearsal back).
 ///
-/// A component a REQUIRED entry names (`offers[]`, `running[]`, `epoch`) may be stated: the controller does state them, and C-V219 N1
-/// accepts that for #219 (no v2 agent is live before the rehearsal, whose first step refuses a head with a REQUIRED entry left).
+/// A component a REQUIRED entry names may be stated: the controller does state `offers[]`, `running[]` and `epoch`, which S-START carries out
+/// (accept, start, grant, discard): the real register names none of them now, so they are CARRIED_OUT here (C-V219 N1 accepted PENDING for #219).
 class AnswerLeavesTheAgentExtrasEmptyHttpTest extends AgentsTestBase {
     /// What the agent does with an answer component.
     enum Handling {
@@ -43,9 +43,9 @@ class AnswerLeavesTheAgentExtrasEmptyHttpTest extends AgentsTestBase {
     }
 
     private static final Map<String, Handling> HANDLING = Map.of("answerSeq", Handling.CARRIED_OUT,
-                                                                 "epoch", Handling.PENDING,
-                                                                 "offers", Handling.PENDING,
-                                                                 "running", Handling.PENDING,
+                                                                 "epoch", Handling.CARRIED_OUT,
+                                                                 "offers", Handling.CARRIED_OUT,
+                                                                 "running", Handling.CARRIED_OUT,
                                                                  "revoked", Handling.CARRIED_OUT,
                                                                  "cancels", Handling.CARRIED_OUT,
                                                                  "acks", Handling.PENDING,
@@ -179,10 +179,11 @@ class AnswerLeavesTheAgentExtrasEmptyHttpTest extends AgentsTestBase {
         insertHost(HOST_A, "NEW", 0);
 
         var stated = answer(post(HOST_A, RevokedFromRowHttpTest.holding(0)));
-        var retagged = registerText().replace("JobBookWriter.discardOlderThan\tREQUIRED", "JobBookWriter.discardOlderThan\tNEVER-SENT");
+        var probe = registerText() + "Probe.wired\tREQUIRED\tepoch\t-\ta REQUIRED row naming a component the controller does state (S-START left no such row in the real register)\n";
+        var retagged = probe.replace("Probe.wired\tREQUIRED", "Probe.wired\tNEVER-SENT");
         var unstatedRequired = registerText().replace("HostExtras.unstated\tNEVER-SENT", "HostExtras.unstated\tREQUIRED");
 
-        assertThat(retagged).as("the retag took").isNotEqualTo(registerText());
+        assertThat(retagged).as("the retag took").isNotEqualTo(probe);
         assertThat(emitted(neverSent(retagged), stated)).containsExactly("epoch");
         assertThat(neverSent(unstatedRequired)).as("a REQUIRED tag leaves nothing held empty").isEmpty();
         assertThat(neverSent(registerText())).as("the real register holds the extras empty").isNotEmpty();

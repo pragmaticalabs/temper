@@ -51,13 +51,7 @@ public sealed interface HostAdapters {
     /// store whose usable, total and unallocated bytes differ, so the figure that is read is the one the disk guard needs
     /// (the bytes an unprivileged job can still write, not the filesystem's size).
     static DiskProbe fileStoreDisk(ThrowingFn1<FileStore, Path> stores) {
-        return path -> usableSpace(stores, path);
-    }
-
-    /// Starts the argument vector, merges standard error into standard output and waits for the exit. It sets no deadline:
-    /// the caller that needs one (every `systemctl` and `docker` call does) wraps it.
-    static CommandRunner processRunner() {
-        return HostAdapters::run;
+        return FileStores.fileStores(stores);
     }
 
     /// The plain runner with a deadline: standard error and output go to one file the call reads once the process has ended, so
@@ -169,9 +163,10 @@ public sealed interface HostAdapters {
         return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class));
     }
 
-    /// The bytes of a file the agent itself wrote (a sealed record read back to be forced again), by a read that can fail, with the
-    /// caller's own failure: the file's bytes as they are, never decoded. Here, beside `attributes`, because `Files.read*` is refused
-    /// anywhere else outside the seam (the access gate names this adapter file).
+    /// The bytes of a file as written, by a read that can fail, with the caller's own failure: the file's bytes as they are, never
+    /// decoded. For a caller that has proven the file present through `HostFiles.present` (the archive's parts, whose sha256 is over
+    /// the bytes, not a decoded text) and for the agent's own sealed record read back to be forced again. It sits here, beside
+    /// `attributes`, because `Files.read*` is refused anywhere else outside the seam (the access gate names this adapter file).
     static Result<byte[]> bytes(Path file, Fn1<Cause, Throwable> failure) {
         return Result.lift(failure, () -> Files.readAllBytes(file));
     }
@@ -197,22 +192,6 @@ public sealed interface HostAdapters {
         return Result.lift(unreadable(path),
                            () -> stores.apply(Path.of(path))
                                        .getUsableSpace());
-    }
-
-    private static Result<CommandOutput> run(List<String> argv) {
-        return Result.lift(notRun(argv),
-                           () -> new ProcessBuilder(argv).redirectErrorStream(true)
-                                                         .start())
-                     .flatMap(process -> collect(process, argv));
-    }
-
-    private static Result<CommandOutput> collect(Process process, List<String> argv) {
-        return Result.all(Result.lift(notRun(argv),
-                                      (ThrowingFn0<String>)() -> new String(process.getInputStream().readAllBytes(),
-                                                                            StandardCharsets.UTF_8)),
-                          Result.lift(notRun(argv),
-                                      (ThrowingFn0<Integer>) process::waitFor))
-                     .map((output, exit) -> CommandOutput.commandOutput(exit, output));
     }
 
     private static Fn1<Unreadable, Throwable> unreadable(String path) {
@@ -244,6 +223,29 @@ public sealed interface HostAdapters {
         @Override
         public Result<Boolean> present(String path) {
             return HostAdapters.present(root, path);
+        }
+    }
+
+    /// The statfs seam over a lookup of the filesystem holding a path: `device` is the path's `st_dev`, `freeBytes` the usable bytes.
+    record FileStores(ThrowingFn1<FileStore, Path> stores) implements DiskProbe {
+        public FileStores(ThrowingFn1<FileStore, Path> stores) {
+            this.stores = stores;
+            Components.nonNull(this);
+        }
+
+        public static FileStores fileStores(ThrowingFn1<FileStore, Path> stores) {
+            return new FileStores(stores);
+        }
+
+        @Override
+        public Result<Long> device(String path) {
+            return Result.lift(unreadable(path),
+                               (ThrowingFn0<Long>)() -> (Long) Files.getAttribute(Path.of(path), "unix:dev"));
+        }
+
+        @Override
+        public Result<Long> freeBytes(String path) {
+            return HostAdapters.usableSpace(stores, path);
         }
     }
 

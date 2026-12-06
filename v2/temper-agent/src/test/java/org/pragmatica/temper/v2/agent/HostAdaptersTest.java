@@ -155,13 +155,29 @@ class HostAdaptersTest {
     }
 
     @Test
+    void fileStoreDiskReadsTheDeviceOfThePath_theSameForTwoPathsOfOneFilesystem(@TempDir Path root) throws Exception {
+        var nested = Files.createDirectories(root.resolve("a/b"));
+
+        var first = HostAdapters.fileStoreDisk().device(root.toString());
+        var second = HostAdapters.fileStoreDisk().device(nested.toString());
+
+        assertThat(first.isSuccess()).as("st_dev of the temp dir: %s", first).isTrue();
+        assertThat(second.unwrap()).isEqualTo(first.unwrap());
+    }
+
+    @Test
+    void fileStoreDiskRefusesTheDeviceOfAPathThatIsNotThere(@TempDir Path root) {
+        assertThat(HostAdapters.fileStoreDisk().device(root.resolve("nope").toString()).isFailure()).isTrue();
+    }
+
+    @Test
     void fileStoreDiskRefusesAPathThatIsNotThere(@TempDir Path root) {
         assertThat(HostAdapters.fileStoreDisk().freeBytes(root.resolve("nope").toString()).isFailure()).isTrue();
     }
 
     @Test
     void aCommandThatExitsNonZeroIsASuccessCarryingItsExitAndBothStreams() {
-        var output = HostAdapters.processRunner().run(List.of("sh", "-c", "echo out; echo err 1>&2; exit 3")).unwrap();
+        var output = HostAdapters.boundedRunner(java.time.Duration.ofSeconds(30)).run(List.of("sh", "-c", "echo out; echo err 1>&2; exit 3")).unwrap();
 
         assertThat(output.exit()).isEqualTo(3);
         assertThat(output.output()).contains("out").contains("err");
@@ -169,6 +185,6 @@ class HostAdaptersTest {
 
     @Test
     void aCommandThatCannotBeStartedIsAFailure() {
-        assertThat(HostAdapters.processRunner().run(List.of("/nonexistent/temper-no-such-command")).isFailure()).isTrue();
+        assertThat(HostAdapters.boundedRunner(java.time.Duration.ofSeconds(30)).run(List.of("/nonexistent/temper-no-such-command")).isFailure()).isTrue();
     }
 }
