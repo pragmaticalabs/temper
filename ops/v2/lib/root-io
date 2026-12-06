@@ -739,7 +739,7 @@ def cmd_host_read(c, args):
     if not cmd[0].startswith("/"):
         usage("host-read wants the command by absolute path, not %r" % cmd[0])
     base = cmd[0].rsplit("/", 1)[-1]
-    codes = ABSENT_CODES.get(base, {})
+    codes = ABSENT_CODES.get(cmd[0], {})
     absent = codes.get(cmd[1] if len(cmd) > 1 else None, codes.get(None, set()))
     try:
         chain_check(c.chain, cmd[0], "tool")
