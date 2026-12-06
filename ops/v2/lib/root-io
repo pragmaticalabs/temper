@@ -220,10 +220,7 @@ def parse_global(argv):
         elif key == "--seam-anchor":
             c.anchor = val
         elif key == "--seam-uid":
-            try:
-                c.uid = int(val)
-            except ValueError:
-                usage("--seam-uid wants an integer")
+            c.uid = int(val)
         else:
             if "=" not in val:
                 usage("--seam-swap wants NAME=TARGET")
