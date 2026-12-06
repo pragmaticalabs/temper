@@ -50,10 +50,9 @@ public sealed interface BookStores {
         return GRANT_MAPPER.readString(text, GrantRecord.class);
     }
 
-    /// The budget of a `grant.json`; the other fields are ignored. The mapper builds the value by reflection, which the wiring rule cannot
-    /// see, so the budget is made again by its factory: the one static construction site the rule follows (C-SSTART-RATCHET).
+    /// The budget of a `grant.json`; the other fields are ignored.
     static Result<GrantBudget> grantBudget(String text) {
-        return GRANT_MAPPER.readString(text, GrantBudget.class).map(read -> GrantBudget.grantBudget(read.b()));
+        return GRANT_MAPPER.readString(text, GrantBudget.class);
     }
 
     record JsonTickets(TicketFiles files) implements BookStores, TicketStore {
