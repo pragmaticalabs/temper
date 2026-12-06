@@ -204,7 +204,7 @@ def parse_mode(text):
         mode = int(text, 8)
     except ValueError:
         usage("--mode wants an octal number: %r" % text)
-    if mode & 0o022 or mode & ~0o7777:
+    if mode & 0o022:
         usage("--mode %s: group/other-writable or out of range" % text)
     return mode
 
