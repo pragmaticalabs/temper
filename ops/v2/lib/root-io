@@ -247,7 +247,7 @@ def parent_script():
     """The script that started root-io, derived from the process tree (/proc/PPID/cmdline: the interpreter, its options, then the script),
     never declared by the caller. Honest limits: Linux /proc only; the parent's own argv is what it says it is (a parent that is not a
     script run by its absolute path, or whose options root-io does not know, is REFUSED, never guessed)."""
-    ppid = os.getppid()
+    ppid = os.getpid()
     try:
         with open("/proc/%d/cmdline" % ppid, "rb") as f:
             raw = f.read()
