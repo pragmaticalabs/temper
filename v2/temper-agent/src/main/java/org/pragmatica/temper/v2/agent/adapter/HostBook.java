@@ -82,15 +82,12 @@ public record HostBook(HostFiles files,
 
     @Override
     public Result<Option<TicketId>> grant(TicketId id, long epoch, long answerSeq) {
-        return isolated("grant", id, listedRefused(id, writer.grant(id, epoch, answerSeq)), Option.none());
+        return isolated("grant", id, writer.grant(id, epoch, answerSeq), Option.none());
     }
 
     @Override
     public Result<Unit> start(TicketId id) {
-        return isolated("start",
-                        id,
-                        listedRefused(id, writer.start(id)).map(done -> refusals.forget(id)),
-                        unit());
+        return isolated("start", id, writer.start(id), unit());
     }
 
     @Override
@@ -176,7 +173,9 @@ public record HostBook(HostFiles files,
                             Result::success);
     }
 
-    /// An accept or a start that fails also lists the id under `refused[]` as `agent-failed`, so the controller reads the id's outcome.
+    /// An accept that fails also lists the id under `refused[]` as `agent-failed`: the controller returns an OFFERED row to WAITING on it and
+    /// offers it again. A grant or a start has no such listing (the controller reads `refused[]` of an OFFERED row only; the row is RUNNING by
+    /// then): its outcome is the alarm. MARKED GUESS, to be settled by the CTO.
     private <T> Result<T> listedRefused(TicketId id, Result<T> outcome) {
         return outcome.onFailure(cause -> refusals.record(PollBody.Refused.refused(id, RefusalReason.AGENT_FAILED.text())));
     }

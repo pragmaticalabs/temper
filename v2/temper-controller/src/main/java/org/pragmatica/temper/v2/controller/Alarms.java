@@ -6,6 +6,7 @@ import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 
@@ -13,7 +14,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 ///
 /// | Alarm | Open while |
 /// |---|---|
-/// | `offer-refused(<id>)` | the ticket is `WAITING` after a `refused[]` (AD10), until its next offer |
+/// | `offer-refused(<id>)` | the ticket is `WAITING` after a `refused[]` (AD10), until its next offer; an `agent-failed` refusal carries that reason |
 /// | `budget-exceeds-fleet(<id>)` | a `WAITING` ticket has `b` above every ACTIVE host's `H_nominal` (AD4) |
 /// | `host-stale(<h>)` | h is `STALE` (IB5) |
 /// | the agent's local alarms (`foreign-unit`, `container-leaked`, `partition-drift`, `arc-uncapped`, `reserve-low`, `upload-refused`, `v1-present`, and any other it reports), `<name>(<h>)` | h's latest poll lists it, h live |
@@ -58,9 +59,20 @@ public sealed interface Alarms {
     private static List<Alarm> offerRefused(List<Ticket> waiting) {
         return waiting.stream()
                       .filter(ticket -> ticket.state() instanceof Waiting(var refusal) && refusal.isPresent())
-                      .map(ticket -> Alarm.about(OFFER_REFUSED,
-                                                 ticket.id().text()))
+                      .map(Alarms::refusedAlarm)
                       .toList();
+    }
+
+    /// The alarm of a refused offer names the id; a refusal the agent could not avoid (`agent-failed`, C-POLL-ISOLATE-A) also carries the
+    /// agent's reason, because the id alone does not say it is the agent's step that failed.
+    private static Alarm refusedAlarm(Ticket ticket) {
+        return Alarm.about(OFFER_REFUSED,
+                           ticket.state() instanceof Waiting(var refusal) && refusal.filter(RefusalReason.AGENT_FAILED.text()::equals)
+                                                                                    .isPresent()
+                           ? ticket.id()
+                                   .text() + ": " + RefusalReason.AGENT_FAILED.text()
+                           : ticket.id()
+                                   .text());
     }
 
     private static List<Alarm> budgetExceedsFleet(List<Ticket> waiting, Fleet fleet) {
