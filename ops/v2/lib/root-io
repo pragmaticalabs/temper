@@ -451,7 +451,7 @@ def cmd_read(c, args):
     comps = target(c, rest[0]) if kind == "list" else file_target(c, rest[0])
     shown = rest[0]
     try:
-        if kind == "list" or not comps:
+        if kind == "list":
             fd = c.walker.open_dirs(comps)
             try:
                 if kind == "list":
