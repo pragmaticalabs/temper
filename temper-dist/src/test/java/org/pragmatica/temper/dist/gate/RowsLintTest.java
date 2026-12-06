@@ -57,7 +57,7 @@ class RowsLintTest {
 
     @Test
     void aSupersededPathInProse_isRed() {
-        assertThat(RowsLint.rows(mutate(ROWS, "id: reboot\n", "id: reboot\n# see /usr/local/lib/temper-gate/x\n"))).anyMatch(e -> e.startsWith("paths: ") && e.contains("names the superseded"));
+        assertThat(RowsLint.rows(mutate(ROWS, "id: reboot\n", "id: reboot\n# see /usr/local/lib/temper-gate\n"))).anyMatch(e -> e.startsWith("paths: ") && e.contains("names the superseded"));
     }
 
     @ParameterizedTest
@@ -68,7 +68,7 @@ class RowsLintTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/usr/local/lib/temper-v2/gate/lib/x", "/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run", "/usr/local/sbin/seed-host"})
+    @ValueSource(strings = {"/usr/local/lib/temper-v2/gate/lib/x", "/usr/local/lib/temper-v2/provision/temper-provision", "/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run", "/usr/local/sbin/seed-host"})
     void aPathUnderThePrefixOrOnTheAllowList_isClean(String path) {
         assertThat(RowsLint.paths(mutateAct(ROWS, "/usr/bin/systemctl reboot", path + " reboot"))).isEmpty();
     }
