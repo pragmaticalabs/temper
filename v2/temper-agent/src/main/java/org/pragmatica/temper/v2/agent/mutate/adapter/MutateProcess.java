@@ -20,11 +20,13 @@ import org.pragmatica.temper.v2.agent.mutate.MutateMain;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
+import org.pragmatica.temper.v2.protocol.wait.WaitOutcome;
 
 
 /// `temper-agent mutate <job.json>`: the unit's main process (MU1, G2), assembled over the host. It reads the job file, reads
-/// `mutants.json` and refuses it unless its sha256 is the submitted one (G1), moves itself into the unit's `driver/` cgroup, and hands
-/// the definitions to `MutateMain.run`, whose result is the process's exit code. A job it cannot assemble is `USAGE`, said on stderr
+/// definitions file from the prepared workspace only (C-S6-DEFS: the source at the submitted sha pins its bytes; a path that escapes the
+/// workspace or a file that is absent is `REFUSED(preflight-undecided)`, exit 12), moves itself into the unit's `driver/` cgroup, and hands
+/// the definitions to `MutateMain.run`, whose result is the process's exit code. Any other job it cannot assemble is `USAGE`, said on stderr
 /// (the unit's journal). It shares nothing with the agent's poll loop but the jar.
 public sealed interface MutateProcess {
     JsonMapper MAPPER = ProtocolJson.mapper();
@@ -37,7 +39,13 @@ public sealed interface MutateProcess {
                      .toResult(ONE_ARGUMENT)
                      .flatMap(MutateProcess::assembled)
                      .onFailure(cause -> System.err.println("temper-mutate refuses to start: " + cause.message()))
-                     .fold(_ -> ExitCodes.USAGE, MutateProcess::ran);
+                     .fold(MutateProcess::exitOf, MutateProcess::ran);
+    }
+
+    private static int exitOf(Cause cause) {
+        return cause instanceof WorkspaceMutants.Refused
+               ? ExitCodes.exitCode(WaitOutcome.REFUSED)
+               : ExitCodes.USAGE;
     }
 
     private static int ran(Assembly assembly) {
@@ -57,10 +65,8 @@ public sealed interface MutateProcess {
     }
 
     private static Result<List<MutantDef>> definitions(JobFile job) {
-        return HostAdapters.rootedFiles(ROOT)
-                           .read(job.mutants())
-                           .flatMap(text -> MutantFile.read(text,
-                                                            job.mutantsSha256()));
+        return WorkspaceMutants.read(Path.of(job.workspace()),
+                                     job.mutants());
     }
 
     private static Result<MutateDriver> driver(JobFile job) {

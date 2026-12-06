@@ -20,7 +20,7 @@ class MutateMainTest {
 
         var code = MutateMain.run(List.of(mutant("m1")), List.of("mvn", "verify"), "", world.driver());
 
-        assertThat(code).isEqualTo(ExitCodes.exitCode(WaitOutcome.CONTROL_RED));
+        assertThat(code).isEqualTo(ExitCodes.exitCode(WaitOutcome.CONTROL_RED)).isEqualTo(16);
         assertThat(world.sealed()).isEmpty();
         assertThat(world.sealed().stream().filter(row -> row.outcome().carriesVerdict())).isEmpty();
     }
