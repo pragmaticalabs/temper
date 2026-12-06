@@ -854,7 +854,7 @@ def main(argv):
         # the exit code it gets, FAIL, not the word of the lookup
         return report(FAIL, "FAIL: %s" % e)
     except Exception as e:
-        return report(FAIL, "FAIL: unexpected %s: %s" % (type(e).__name__, e))
+        return report(REFUSE, "FAIL: unexpected %s: %s" % (type(e).__name__, e))
 
 
 if __name__ == "__main__":
