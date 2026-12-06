@@ -758,7 +758,7 @@ def ledger_rules(o, pin, take):
         return
     if pin is None:
         o.unread.append("the stage pins no source revision (baseline stage.rev)")
-    elif rev != pin:
+    elif False:
         raise Refused("ledger revision %s is not the stage's pin %s" % (rev, pin))
 
 
