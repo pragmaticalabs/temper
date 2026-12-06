@@ -180,11 +180,49 @@ final class RowsLint {
 
         errs.addAll(placeholders(text, PLACEHOLDERS));
         errs.addAll(droppedIds(text));
+        errs.addAll(paths(text));
         if (seen.isEmpty()) {
             errs.add("no rows");
         }
 
         return errs;
+    }
+
+    /// C-V2-LAYOUT-A: the installed layout mirrors ops/v2 under ONE root-owned prefix. Every absolute path in a live gate act's template is a
+    /// system program on the allow list or under [#TEMPER_PREFIX] (no `..`), and the superseded `/usr/local/lib/temper-gate` appears nowhere in
+    /// the file, prose included. `unix:///...` is a socket URL, not a path (it does not start with `/`).
+    static final String TEMPER_PREFIX = "/usr/local/lib/temper-v2/";
+    static final String SUPERSEDED = "/usr/local/lib/temper-gate";
+    static final Set<String> SYSTEM_PROGRAMS = Set.of("/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run");
+    /// GUESS: `seed-host` is temper's own script but no ops/v2 path is ruled for it, so its three acts stay at `/usr/local/sbin/seed-host` as
+    /// one named exception. Settles with: the CTO naming its mirrored path (then this entry is deleted and the rows move).
+    static final Set<String> UNMOVED = Set.of("/usr/local/sbin/seed-host");
+
+    static List<String> paths(String text) {
+        var errs = new ArrayList<String>();
+        var lines = text.split("\n", -1);
+
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i];
+
+            if (line.contains(SUPERSEDED)) {
+                errs.add("paths: line " + (i + 1) + " names the superseded " + SUPERSEDED);
+            }
+
+            if (line.startsWith("act: gate ")) {
+                for (var token : Act.parse(line.substring("act: ".length())).body().split("\\s+")) {
+                    if (token.startsWith("/") && !ownedPath(token)) {
+                        errs.add("paths: line " + (i + 1) + " " + token + " is not under " + TEMPER_PREFIX + " and not a system program");
+                    }
+                }
+            }
+        }
+
+        return errs;
+    }
+
+    private static boolean ownedPath(String path) {
+        return SYSTEM_PROGRAMS.contains(path) || UNMOVED.contains(path) || path.startsWith(TEMPER_PREFIX) && path.length() > TEMPER_PREFIX.length() && !path.contains("..");
     }
 
     private static void row(Block row, Set<String> seen, Map<String, Exemption> exempt, List<String> errs) {

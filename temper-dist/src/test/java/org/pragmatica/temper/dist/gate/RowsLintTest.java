@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,6 +35,42 @@ class RowsLintTest {
     void thePlaceholderSet_isTheThree_inBothFiles() {
         assertThat(RowsLint.placeholders(ROWS, RowsLint.PLACEHOLDERS)).isEmpty();
         assertThat(RowsLint.placeholders(ENTRY, RowsLint.ENTRY_PLACEHOLDERS)).isEmpty();
+    }
+
+    // ---- C-V2-LAYOUT-A: temper-owned paths of a live row sit under the one prefix ----
+    @Test
+    void theLiveRows_runEachScriptAtItsMirroredPathUnderThePrefix() {
+        assertThat(ROWS).contains("act: gate /usr/local/lib/temper-v2/gate/lib/drift-read | target:",
+                                  "act: gate /usr/local/lib/temper-v2/gate/lib/controller-deploy {sha256} | target:",
+                                  "--slice=user.slice /usr/local/lib/temper-v2/gate/lib/alloc {bytes} | target:",
+                                  "--slice=system.slice /usr/local/lib/temper-v2/gate/lib/alloc {bytes} | target:");
+        assertThat(ROWS).doesNotContain(RowsLint.SUPERSEDED);
+        assertThat(RowsLint.paths(ROWS)).isEmpty();
+    }
+
+    @Test
+    void aSupersededTemperGatePath_isRed() {
+        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/bin/systemctl reboot", "/usr/local/lib/temper-gate/reboot")))
+                .anyMatch(e -> e.startsWith("paths: ") && e.contains("names the superseded /usr/local/lib/temper-gate"))
+                .anyMatch(e -> e.startsWith("paths: ") && e.contains("/usr/local/lib/temper-gate/reboot is not under /usr/local/lib/temper-v2/"));
+    }
+
+    @Test
+    void aSupersededPathInProse_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "id: reboot\n", "id: reboot\n# see /usr/local/lib/temper-gate/x\n"))).anyMatch(e -> e.startsWith("paths: ") && e.contains("names the superseded"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/opt/temper/x", "/usr/local/lib/temper-v2x/gate/x", "/usr/local/lib/temper-v2", "/usr/local/lib/temper-v2/", "/usr/local/lib/temper-v2/../x", "/usr/local/sbin/other",
+                            "/usr/bin/other", "/usr/local/lib/temper-v2/gate/../../x"})
+    void aTemperOwnedPathOutsideThePrefix_isRed(String path) {
+        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/bin/systemctl reboot", path + " reboot"))).anyMatch(e -> e.startsWith("paths: ") && e.contains(path + " is not under"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/usr/local/lib/temper-v2/gate/lib/x", "/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run", "/usr/local/sbin/seed-host"})
+    void aPathUnderThePrefixOrOnTheAllowList_isClean(String path) {
+        assertThat(RowsLint.paths(mutateAct(ROWS, "/usr/bin/systemctl reboot", path + " reboot"))).isEmpty();
     }
 
     // ---- mutations: one field corrupted ----
