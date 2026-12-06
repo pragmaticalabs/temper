@@ -80,11 +80,7 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
 
     /// Whether the mirror holds the commit: git's own answer (`cat-file -e` exits 0 or not); a command that could not RUN is `NotMade`.
     private Result<Boolean> contains(String headSha) {
-        return git.run(GitCommand.gitCommand(mirror, "cat-file", "-e", headSha + "^{commit}"),
-                       GitCommand.ENVIRONMENT)
-                  .mapError(cause -> SourceError.NotMade.notMade("git cat-file",
-                                                                 cause.message()))
-                  .map(output -> output.exit() == 0);
+        return ran(mirror, "cat-file", "-e", headSha + "^{commit}").map(output -> output.exit() == 0);
     }
 
     private Result<Unit> named(String headSha) {
@@ -285,11 +281,15 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
     /// One git call in `directory`: the output of a command that exited 0, or the cause `refusal` makes of the text of one that did not. A command that could not RUN to an answer
     /// (its deadline, an IO error: the runner's failure channel) says nothing about the source, so it is `NotMade`, transient (C-V241-R1 item 2); only git's own answer is refused.
     private Result<String> run(Path directory, Fn1<Cause, String> refusal, String... arguments) {
+        return ran(directory, arguments).flatMap(output -> succeeded(output, refusal));
+    }
+
+    /// The ONE `git.run` call site of the workspace (`GitRunnerRuleTest`): the argument vector and the pinned environment of `GitCommand`; a command that could not RUN is `NotMade`.
+    private Result<CommandOutput> ran(Path directory, String... arguments) {
         return git.run(GitCommand.gitCommand(directory, arguments),
                        GitCommand.ENVIRONMENT)
                   .mapError(cause -> SourceError.NotMade.notMade("git " + arguments[0],
-                                                                 cause.message()))
-                  .flatMap(output -> succeeded(output, refusal));
+                                                                 cause.message()));
     }
 
     private static Result<String> succeeded(CommandOutput output, Fn1<Cause, String> refusal) {
