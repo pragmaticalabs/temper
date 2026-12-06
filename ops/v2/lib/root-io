@@ -723,7 +723,6 @@ def commit_entries(walker, src, sha, subdir):
         os.write(hfd, b"ref: refs/heads/main\n")
         os.close(hfd)
         os.mkdir(holder + "/objects", 0o700)
-        os.mkdir(holder + "/refs", 0o700)
         return proven_entries(holder, alt, src, sha, subdir)
     finally:
         fd = os.open(holder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
