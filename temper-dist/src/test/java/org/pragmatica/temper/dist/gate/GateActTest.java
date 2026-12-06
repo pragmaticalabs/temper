@@ -50,7 +50,7 @@ class GateActTest {
     static final String SYSTEMD_RUN = "/usr/bin/systemd-run";
     static final String BOUND = "bound: bytes <= memory.max(user.slice) + 1073741824, read at the call; an uncapped slice (`max`) refuses 82\n";
 
-    /// Read-kind rows (no condition) carry the act-matching cases; `reboot`, `C1`, `seed-host` (ROWS) carry the rest.
+    /// Read-kind rows (no condition) carry the act-matching cases; `reboot`, `C1`, `capped-row` (ROWS) carry the rest.
     static final String ACT_ROWS = GateFixture.ROWS + """
 
             id: h-cid
@@ -255,14 +255,14 @@ class GateActTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host apply --extra
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host apply ;
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host apply x
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host apply apply
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host applyX
-            seed-host | /usr/local/lib/temper-v2/gate/seed-hos apply
-            seed-host | /bin/sh -c apply
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row apply --extra
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row apply ;
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row apply x
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row apply apply
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row applyX
+            capped-row | /usr/local/lib/temper-v2/gate/capped-ro apply
+            capped-row | /bin/sh -c apply
             reboot    | /usr/bin/systemctl reboot --force
             reboot    | /usr/bin/systemctl reboot now
             reboot    | /usr/bin/systemctl poweroff
@@ -276,7 +276,7 @@ class GateActTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
             reboot    | /usr/bin/systemctl
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row
             h-two     | /usr/local/lib/temper-gate/two two 9
             h-num     | /usr/local/lib/temper-gate/probe 4242
             """)
@@ -340,7 +340,7 @@ class GateActTest {
             drift-read | /usr/bin/systemctl reboot
             reboot     | /usr/local/lib/temper-v2/gate/drift-read
             h-two      | /usr/bin/systemctl reboot
-            h-cid      | /usr/local/lib/temper-v2/gate/seed-host apply
+            h-cid      | /usr/local/lib/temper-v2/gate/capped-row apply
             C1         | /usr/bin/systemctl reboot
             """)
     void anArgvOfAnotherRow_is81_orIs87(String row, String line) throws Exception {
@@ -363,7 +363,7 @@ class GateActTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read", "v1-controller-restart",
-                            "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop", "unseed"})
+                            "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop", "unseed", "seed-host"})
     void aDroppedRowId_is83_withNoExec(String id) throws Exception {
         host.write("etc/temper/host-gates.rows",
                    ACT_ROWS + "\nid: %s\nkind: read\nact: gate /usr/local/lib/temper-gate/%s | target: the host\n".formatted(id, id))
@@ -488,7 +488,7 @@ class GateActTest {
 
     @Test
     void aRowWithNoCheckFormCondition_is83_evenForItsExactArgv() throws Exception {
-        refused(asTemper("seed-host", "/usr/local/lib/temper-v2/gate/seed-host", "apply"), 83);
+        refused(asTemper("capped-row", "/usr/local/lib/temper-v2/gate/capped-row", "apply"), 83);
     }
 
     // ---- step 5: the target identity -----------------------------------------------------------------------------------

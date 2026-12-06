@@ -52,9 +52,9 @@ final class GateFixture {
             kind: reaching
             act: gate /usr/bin/systemctl set-property system.slice MemoryMax {bytes} | target: the host
 
-            id: seed-host
+            id: capped-row
             kind: capped
-            act: gate /usr/local/lib/temper-v2/gate/seed-host apply | target: the host
+            act: gate /usr/local/lib/temper-v2/gate/capped-row apply | target: the host
 
             id: C1
             kind: confined

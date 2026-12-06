@@ -62,13 +62,13 @@ class RowsLintTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"/opt/temper/x", "/usr/local/lib/temper-v2x/gate/x", "/usr/local/lib/temper-v2", "/usr/local/lib/temper-v2/", "/usr/local/lib/temper-v2/../x", "/usr/local/sbin/other",
-                            "/usr/bin/other", "/usr/local/lib/temper-v2/gate/../../x"})
+                            "/usr/bin/other", "/usr/local/lib/temper-v2/gate/../../x", "/usr/local/sbin/seed-host"})
     void aTemperOwnedPathOutsideThePrefix_isRed(String path) {
         assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/bin/systemctl reboot", path + " reboot"))).anyMatch(e -> e.startsWith("paths: ") && e.contains(path + " is not under"));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/usr/local/lib/temper-v2/gate/lib/x", "/usr/local/lib/temper-v2/provision/temper-provision", "/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run", "/usr/local/sbin/seed-host"})
+    @ValueSource(strings = {"/usr/local/lib/temper-v2/gate/lib/x", "/usr/local/lib/temper-v2/provision/temper-provision", "/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run"})
     void aPathUnderThePrefixOrOnTheAllowList_isClean(String path) {
         assertThat(RowsLint.paths(mutateAct(ROWS, "/usr/bin/systemctl reboot", path + " reboot"))).isEmpty();
     }

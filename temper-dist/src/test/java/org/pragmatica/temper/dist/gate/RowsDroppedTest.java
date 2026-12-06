@@ -77,6 +77,17 @@ class RowsDroppedTest {
         assertThat(token.matcher(ENTRY).find()).as("entry-points.rows text names " + id).isFalse();
     }
 
+    /// C-V2-LAYOUT-B (CTO): `seed-host` is a root provisioning act, never a gate row; its apply writes the ledger (C-BB2-LEDGER-PATH 1). Its ROW
+    /// is absent and refused by id; the word stays where the script is named.
+    @Test
+    void seedHost_isNoLiveRow_andARowWithThatIdIsRefused() {
+        assertThat(RowsLint.DROPPED_ROW_IDS).containsExactly("seed-host");
+        assertThat(ROWS.lines().anyMatch(l -> l.equals("id: seed-host"))).as("a seed-host row in host-gates.rows").isFalse();
+        assertThat(ROWS).as("no act runs `seed-host apply`").doesNotContain("seed-host apply");
+        assertThat(RowsLint.rows(ROWS + "\nid: seed-host\n")).anyMatch(e -> e.contains("dropped row id seed-host"));
+        assertThat(RowsLint.droppedIds("act: gate /usr/local/lib/temper-v2/provision/seed-host c7-on | target: x")).isEmpty();
+    }
+
     @Test
     void theLintsDroppedList_isTheTen() {
         assertThat(RowsLint.DROPPED_IDS).containsExactlyInAnyOrderElementsOf(BIGBANG_DROPPED);

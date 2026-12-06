@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.testsupport.HermeticProcess;
@@ -88,7 +89,7 @@ class RowsPinTest {
         var ids = new String(run.getInputStream().readAllBytes(), StandardCharsets.UTF_8).lines().toList();
 
         assertThat(run.waitFor(60, TimeUnit.SECONDS)).isTrue();
-        assertThat(ids).containsExactlyInAnyOrderElementsOf(RowsLint.DROPPED_IDS);
+        assertThat(ids).containsExactlyInAnyOrderElementsOf(Stream.concat(RowsLint.DROPPED_IDS.stream(), RowsLint.DROPPED_ROW_IDS.stream()).toList());
     }
 
     @Test
@@ -96,7 +97,7 @@ class RowsPinTest {
         var frozenGates = GateData.read("frozen-r13j/host-gates.rows");
         var frozenEntry = GateData.read("frozen-r13j/entry-points.rows");
         var gates = Arrays.stream(frozenGates.split("\n\n", -1))
-                          .filter(chunk -> RowsLint.DROPPED_IDS.stream().noneMatch(id -> idOf(chunk).equals("id: " + id)))
+                          .filter(chunk -> Stream.concat(RowsLint.DROPPED_IDS.stream(), RowsLint.DROPPED_ROW_IDS.stream()).noneMatch(id -> idOf(chunk).equals("id: " + id)))
                           .collect(Collectors.joining("\n\n"));
         var entryLines = frozenEntry.lines()
                                     .filter(l -> !l.isBlank() && !l.startsWith("#") && !l.startsWith("first-act: ") && !l.startsWith("map: "))

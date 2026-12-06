@@ -232,7 +232,7 @@ class GateTotalTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"Kiln-Stop", "KILN-STOP", "Unseed", "V1-Controller-Restart"})
+    @ValueSource(strings = {"Kiln-Stop", "KILN-STOP", "Unseed", "V1-Controller-Restart", "Seed-Host"})
     void aDroppedIdInAnyCase_isRefusedAsDropped_beforeAnySourceIsRead(String token) throws Exception {
         var result = GateFixture.runInstalled("--check", token);
 
@@ -293,7 +293,7 @@ class GateTotalTest {
                                          row login-cap-oom reaching 1
                                          row C7 reaching 2
                                          row system-cap-oom reaching 1
-                                         row seed-host capped 1
+                                         row capped-row capped 1
                                          row C1 confined 0
                                          row drift-read read 1
                                          """);

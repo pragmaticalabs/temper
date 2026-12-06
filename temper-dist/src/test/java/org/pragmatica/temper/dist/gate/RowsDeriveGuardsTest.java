@@ -36,6 +36,7 @@ class RowsDeriveGuardsTest {
     @TestFactory
     Stream<DynamicTest> aFrozenInputOffItsShape_isRefused() {
         return Stream.of(dynamicTest("a dropped row twice", () -> assertThat(derive(shared.resolve("a"), duplicated("kiln-stop"), FROZEN_ENTRY)).isNotZero()),
+                         dynamicTest("the dropped seed-host row twice", () -> assertThat(derive(shared.resolve("e"), duplicated("seed-host"), FROZEN_ENTRY)).isNotZero()),
                          dynamicTest("a fourth first-act line", () -> assertThat(derive(shared.resolve("b"), FROZEN_GATES, FROZEN_ENTRY.replaceFirst("(?m)^first-act: ", "first-act: x | y | 1 | z | w\nfirst-act: "))).isNotZero()),
                          dynamicTest("a fourteenth from-stage part", () -> assertThat(derive(shared.resolve("c"), FROZEN_GATES, FROZEN_ENTRY + "\nid: zz\nhosts: bigboy from S3A\n")).isNotZero()),
                          dynamicTest("the prose clause twice", () -> assertThat(derive(shared.resolve("d"), FROZEN_GATES.stripTrailing() + CLAUSE + "\n", FROZEN_ENTRY)).isNotZero()));

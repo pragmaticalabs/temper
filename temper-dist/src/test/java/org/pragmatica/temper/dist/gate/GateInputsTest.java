@@ -59,7 +59,7 @@ class GateInputsTest {
     void aReinstallAppendsALine_andOnlyTheLastGoverns() throws Exception {
         host.write("etc/temper/terms", GateFixture.TERMS + "memfree 1\n");
         assertThat(host.run("--check", "reboot").rc()).as("rewritten, not yet installed").isEqualTo(83);
-        host.install("seed-host-apply");
+        host.install("capped-row-apply");
         assertThat(host.run("--check", "reboot").rc()).as("the install act appended its line").isZero();
         assertThat(Files.readAllLines(dir.resolve("etc/temper/ledger"))).hasSize(2);
     }
@@ -68,7 +68,7 @@ class GateInputsTest {
     void aHostBeforeItsFirstAct_is83_neverZero() throws Exception {
         Files.delete(dir.resolve("etc/temper/ledger"));
         assertThat(host.run("--check", "reboot").rc()).as("no ledger").isEqualTo(83);
-        host.install("seed-host-apply");
+        host.install("capped-row-apply");
         Files.delete(dir.resolve("etc/temper/terms"));
         assertThat(host.run("--check", "reboot").rc()).as("no terms").isEqualTo(83);
         for (var name : INPUTS) Files.deleteIfExists(dir.resolve("etc/temper/" + name));
@@ -242,10 +242,10 @@ class GateInputsTest {
 
     @Test
     void aRowWithNoCheckFormCondition_is83_neverZero() throws Exception {
-        var result = host.run("--check", "seed-host");
+        var result = host.run("--check", "capped-row");
 
         assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains("row seed-host has no check-form condition");
+        assertThat(result.err()).contains("row capped-row has no check-form condition");
     }
 
     @Test

@@ -99,8 +99,18 @@ final class RowsLint {
                                                     "temperd-stop",
                                                     "unseed");
 
+    /// C-V2-LAYOUT-B: `seed-host` is a root provisioning act (home: /usr/local/lib/temper-v2/provision/seed-host), not a gate row: its ROW is
+    /// refused by id. The word itself is still the script's name in other rows' prose and acts, so this is not a whole-token ban.
+    static final List<String> DROPPED_ROW_IDS = List.of("seed-host");
+
     static List<String> droppedIds(String text) {
         var errs = new ArrayList<String>();
+
+        for (var id : DROPPED_ROW_IDS) {
+            if (text.lines().anyMatch(l -> l.equals("id: " + id))) {
+                errs.add("dropped row id " + id + " (C-V2-LAYOUT-B)");
+            }
+        }
 
         for (var id : DROPPED_IDS) {
             if (Pattern.compile("(?<![A-Za-z0-9_-])" + Pattern.quote(id) + "(?![A-Za-z0-9_-])").matcher(text).find()) {
@@ -196,7 +206,7 @@ final class RowsLint {
     static final Set<String> SYSTEM_PROGRAMS = Set.of("/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run");
     /// GUESS: `seed-host` is temper's own script but no ops/v2 path is ruled for it, so its three acts stay at `/usr/local/sbin/seed-host` as
     /// one named exception. Settles with: the CTO naming its mirrored path (then this entry is deleted and the rows move).
-    static final Set<String> UNMOVED = Set.of("/usr/local/sbin/seed-host");
+    static final Set<String> UNMOVED = Set.of();
 
     static List<String> paths(String text) {
         var errs = new ArrayList<String>();
