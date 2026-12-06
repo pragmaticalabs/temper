@@ -55,7 +55,7 @@ class RootIoRemoveTest {
 
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d");
 
-        assertThat(out.rc()).as("<<remove never removes a directory>> " + out.err()).isNotEqualTo(OK);
+        assertThat(out.rc()).as("<<remove never removes a directory>> " + out.err()).isEqualTo(REFUSE);
         assertThat(dir).as("<<the directory stays>>").isDirectory();
     }
 
