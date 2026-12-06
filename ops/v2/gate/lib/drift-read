@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -IS
 """drift-read: the drift read of design §13.4.6 (P-11 to P-13), a fixed root script behind row `read-drift`.
 
-Run as root through `sudo temper-gate read-drift -- /usr/local/lib/temper-v2/gate/drift-read`. It claims only the classes it
+Run as root through `sudo temper-gate read-drift -- /usr/local/lib/temper-v2/gate/lib/drift-read`. It claims only the classes it
 reads: each class compares a fresh enumeration with the baseline, and the baseline is taken by THIS script as the scratch
 uid `tpc` (`drift-read take <user> [<rev-md5>]` prints it). Every "as the uid" read runs under
 `setpriv --reuid=<uid> --regid=<gid> --init-groups`. The run prints the mount list it walked and the ones it excluded, each
@@ -40,11 +40,12 @@ ADMINS = "/etc/temper/admins"
 RUN_DIR = "/run/temper"
 INPUTS = ("/etc/temper/host-gates.rows", "/etc/temper/terms")  # the two md5s the ledger's last line records, in its order (C-134N 3); standing and hosts.map are dropped with the old layout [guess: C-134N names no third input]
 GATE_DIR = "/usr/local/lib/temper-v2/gate"  # the one root-owned prefix of the installed tree, which mirrors ops/v2 (C-V2-LAYOUT 2026-12-04)
-LEDGER_FORM = GATE_DIR + "/lib/ledger_form.py"  # the ledger grammar's one definition (ops/v2/gate/lib/ledger_form.py); the ONE place its path is named (C-LEDGER-FORM)
+LIB_DIR = GATE_DIR + "/lib"  # where this script and its data files sit (ops/v2/gate/lib, mirrored; C-V2-LAYOUT-A)
+LEDGER_FORM = LIB_DIR + "/ledger_form.py"  # the ledger grammar's one definition (ops/v2/gate/lib/ledger_form.py); the ONE place its path is named (C-LEDGER-FORM)
 PROGRAMS = ("/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run", GATE_DIR + "/controller-deploy",
-            GATE_DIR + "/drift-read", GATE_DIR + "/temper-pg-recreate", GATE_DIR + "/v1-closed", GATE_DIR + "/seed-host")
+            LIB_DIR + "/drift-read", GATE_DIR + "/temper-pg-recreate", GATE_DIR + "/v1-closed", GATE_DIR + "/seed-host")
 GATE = GATE_DIR + "/temper-gate"  # the gate is installed at this one path (C-BB2-LEDGER-PATH 2): no PATH fallback, no second location
-USER_MANAGER = GATE_DIR + "/user-manager-cgroup"  # the ONE definition of the user manager's cgroup location (a data file, A1)
+USER_MANAGER = LIB_DIR + "/user-manager-cgroup"  # the ONE definition of the user manager's cgroup location (a data file, A1)
 # pseudo-filesystems named by fstype (§13.4.6 C-D1); `overlay` only under a container data root (CONTAINER_ROOTS)
 PSEUDO = frozenset(("proc", "sysfs", "cgroup2", "devpts", "mqueue", "debugfs", "tracefs", "securityfs", "pstore", "bpf",
                     "configfs", "fusectl", "hugetlbfs", "autofs", "binfmt_misc", "efivarfs", "nsfs"))
@@ -721,10 +722,11 @@ def gate_paths(o):
     if not found:
         o.unread.append("the gate (temper-gate) is not installed at " + GATE)
     out = set(PROGRAMS) | set(found) | {LEDGER} | set(INPUTS)
-    listing = host_read(GATE_DIR, "list")
-    if listing.state == UNREADABLE:
-        raise Unread("cannot list %s: %s" % (GATE_DIR, listing.why))
-    out.update(GATE_DIR + "/" + n for n in (listing.data or ()))
+    for directory in (GATE_DIR, LIB_DIR):
+        listing = host_read(directory, "list")
+        if listing.state == UNREADABLE:
+            raise Unread("cannot list %s: %s" % (directory, listing.why))
+        out.update(directory + "/" + n for n in (listing.data or ()))
     return out
 
 

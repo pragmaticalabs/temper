@@ -552,6 +552,24 @@ class DriftReadTest {
         }
     }
 
+    /// C-V2-LAYOUT-A: drift-read sits in `<prefix>/gate/lib` (the repo's ops/v2/gate/lib, mirrored), with its data file and the ledger grammar. A file
+    /// there that the uid may write is red: drift-read by its path, any other file by the listing of the lib directory (the data file and the
+    /// grammar are also refused by the checked-source reader when group- or other-writable, so a stand-in file is the listing's witness).
+    @ParameterizedTest
+    @ValueSource(strings = {"drift-read", "a-file-of-the-lib-dir"})
+    void d9_aFileOfTheInstalledLibDir_writableByTheUid_isRed(String name) throws Exception {
+        var rel = "usr/local/lib/temper-v2/gate/lib/" + name;
+
+        box.mutate(() -> box.put(rel, "#!/bin/sh\n"));
+        box.subject(DriftFixture.TEMPER);
+        box.chmodOnlyFor(DriftFixture.TEMPER, "666", rel);
+        var out = box.compare();
+
+        assertOnly(out, 82, "D9");
+        assertThat(out.out()).contains("path /" + rel);
+        box.subject(DriftFixture.TEMPER);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"host-gates.rows", "terms"})
     void d9_anInstalledInputWhoseMd5IsNotTheLedgers_isRefused_83_notRed(String input) throws Exception {
@@ -858,7 +876,7 @@ class DriftReadTest {
 
     @Test
     void d4_theLocationIsTheDataFilesNotTheScripts_anotherLocationInTheFileMovesTheAcceptedSubtree() throws Exception {
-        box.mutate(() -> box.put("usr/local/lib/temper-v2/gate/user-manager-cgroup", "/sys/fs/cgroup/other.slice/user@{uid}.service\n"));
+        box.mutate(() -> box.put("usr/local/lib/temper-v2/gate/lib/user-manager-cgroup", "/sys/fs/cgroup/other.slice/user@{uid}.service\n"));
         var out = box.compare();
 
         assertOnly(out, 82, "D4");
@@ -869,7 +887,7 @@ class DriftReadTest {
     @ValueSource(strings = {"", "\n", "/sys/fs/cgroup/temper.slice/user@2001.service\n", "/etc/{uid}\n", "relative/{uid}\n",
                             "/sys/fs/cgroup/{uid}/{uid}\n"})
     void d4_aDataFileThatIsNotALocationOfTheShape_isRefused83(String content) throws Exception {
-        box.mutate(() -> box.put("usr/local/lib/temper-v2/gate/user-manager-cgroup", content));
+        box.mutate(() -> box.put("usr/local/lib/temper-v2/gate/lib/user-manager-cgroup", content));
         var out = box.compare();
 
         assertThat(out.rc()).as(out.out() + out.err()).isEqualTo(83);
@@ -878,7 +896,7 @@ class DriftReadTest {
 
     @Test
     void d4_aMissingDataFile_isRefused83() throws Exception {
-        box.mutate(() -> Files.delete(box.root.resolve("usr/local/lib/temper-v2/gate/user-manager-cgroup")));
+        box.mutate(() -> Files.delete(box.root.resolve("usr/local/lib/temper-v2/gate/lib/user-manager-cgroup")));
         var out = box.compare();
 
         assertThat(out.rc()).as(out.out() + out.err()).isEqualTo(83);

@@ -68,11 +68,11 @@ final class DriftFixture implements AutoCloseable {
                              "usr/bin/systemd-run",
                              "usr/local/lib/temper-v2/gate/seed-host",
                              "usr/local/lib/temper-v2/gate/temper-gate",
-                             "usr/local/lib/temper-v2/gate/drift-read",
+                             "usr/local/lib/temper-v2/gate/lib/drift-read",
                              "usr/local/lib/temper-v2/gate/v1-closed")) {
             put(f, "#!/bin/sh\n");
         }
-        put("usr/local/lib/temper-v2/gate/user-manager-cgroup", Files.readString(GateScripts.LIB.resolve("user-manager-cgroup")));
+        put("usr/local/lib/temper-v2/gate/lib/user-manager-cgroup", Files.readString(GateScripts.LIB.resolve("user-manager-cgroup")));
 
         put("etc/temper/host-gates.rows", "rows\n");
         put("etc/temper/terms", "terms\n");
