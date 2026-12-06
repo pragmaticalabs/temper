@@ -98,11 +98,18 @@ sealed interface PollTransaction {
                : GENERIC_DETAIL;
     }
 
+    /// The bound is checked after the pair is joined, not inside it: `Result.all` wraps a failure in a composite cause, and the bound's own
+    /// cause must reach [#detail] as it is.
     private static Result<Parsed> parsed(PollRequest request) {
         return Result.all(HostName.hostName(request.host()),
                           Wire.MAPPER.readString(request.body(),
-                                                 PollBody.class).flatMap(LocalAlarms::bounded))
-                     .map(Parsed::parsed);
+                                                 PollBody.class))
+                     .map(Parsed::parsed)
+                     .flatMap(PollTransaction::bounded);
+    }
+
+    private static Result<Parsed> bounded(Parsed parsed) {
+        return LocalAlarms.bounded(parsed.poll()).map(_ -> parsed);
     }
 
     private static Promise<PollReply> round(SqlConnector tx, Parsed parsed) {
