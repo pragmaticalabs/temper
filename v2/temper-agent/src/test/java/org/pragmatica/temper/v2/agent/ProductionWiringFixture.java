@@ -158,7 +158,7 @@ final class ProductionWiringFixture {
         var replies = new ArrayDeque<>(List.of(first, next));
         var calls = new EntryFixtures.Calls();
 
-        return PollLoop.pollLoop(WiredFixture.source(host, productionSource().tickets(), productionSource().bytes(), productionSource().refusals(), productionSource().unknowns()),
+        return PollLoop.pollLoop(WiredFixture.source(host, productionSource().tickets(), productionSource().bytes(), productionSource().refusals(), productionSource().unknowns(), productionSource().failures()),
                                  body -> sent(sent, body, replies),
                                  production().book(),
                                  production().extras(),

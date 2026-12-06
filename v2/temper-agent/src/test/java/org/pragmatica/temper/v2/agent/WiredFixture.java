@@ -79,8 +79,8 @@ final class WiredFixture {
     }
 
     /// The production poll source over a store the caller built (a real ticket directory), quiet guards and drift.
-    static HostPollSource source(FakeHost host, TicketStore store, TicketBytes bytes, Refusals refusals, Unknowns unknowns) {
-        return HostPollSource.hostPollSource(host.files(), store, bytes, BookFixture.AGENT, PLENTY, terms(), refusals, unknowns, Failures.failures(), quietDrift(), alarm -> {});
+    static HostPollSource source(FakeHost host, TicketStore store, TicketBytes bytes, Refusals refusals, Unknowns unknowns, Failures failures) {
+        return HostPollSource.hostPollSource(host.files(), store, bytes, BookFixture.AGENT, PLENTY, terms(), refusals, unknowns, failures, quietDrift(), alarm -> {});
     }
 
     static HostPollSource source(FakeHost host, FakeTickets tickets, DiskProbe disk, Refusals refusals, List<Alarm> raised) {

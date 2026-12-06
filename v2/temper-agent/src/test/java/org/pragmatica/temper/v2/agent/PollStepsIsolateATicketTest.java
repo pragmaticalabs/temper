@@ -68,7 +68,7 @@ class PollStepsIsolateATicketTest {
         var book = HostBook.hostBook(WiredFixture.quiet(root).files(), BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT, WiredFixture.PLENTY,
                                      WiredFixture.terms(), writer, refusals, Unknowns.unknowns(), alarm -> {});
         var calls = new EntryFixtures.Calls();
-        var reply = new PollReply.Answered(EntryFixtures.answer(Option.none(), List.of(EntryFixtures.offer(A, 1), EntryFixtures.offer(B, 1)), List.of(), List.of()));
+        var reply = new PollReply.Answered(EntryFixtures.answer(Option.none(), List.of(BookFixture.offer(A.value(), BookFixture.GIB), BookFixture.offer(B.value(), BookFixture.GIB)), List.of(), List.of()));
         var loop = PollLoop.pollLoop(EntryFixtures.source(calls), EntryFixtures.answering(calls, reply), book, EntryFixtures.extras(calls),
                                      new EntryFixtures.MemoryEpochs(calls, 4), FaultHook.none());
 
@@ -80,7 +80,7 @@ class PollStepsIsolateATicketTest {
     @Test
     void start_aUnitThatCannotBeRecorded_isThatTicketsAlarm_andTheNextTicketStarts(@TempDir Path root, @TempDir Path state) throws IOException {
         var host = SealFixture.of(root, UnitShowFixture.ended("success", "exited", 0));
-        var wiring = new ProductionWiringFixture(state, argv -> success(CommandOutput.commandOutput(0, UnitShowFixture.running())), host.root());
+        var wiring = new ProductionWiringFixture(state, new StopFixture(), host.root());
 
         wiring.granted(A, host.windows().baseline().unwrap());
         wiring.granted(B, host.windows().baseline().unwrap());

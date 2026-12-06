@@ -47,6 +47,6 @@ public final class Failures {
     private static String cut(String text) {
         return text.length() <= WIDTH
                ? text
-               : text.substring(0, WIDTH);
+               : String.valueOf(text.toCharArray(), 0, WIDTH);
     }
 }

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -12,6 +13,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
+import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,7 +27,12 @@ class CancelledTicketSealsCancelledTest {
     @Test
     void aCancelledTicketWhoseRevokeFailedAfterTheStop_sealsAsCancelled(@TempDir Path root, @TempDir Path state) throws IOException {
         var host = SealFixture.of(root, STOPPED);
-        var wiring = new ProductionWiringFixture(state, host.runner(), host.root());
+        var stopped = new AtomicBoolean();
+        var wiring = new ProductionWiringFixture(state,
+                                                 argv -> argv.contains("temper-job-" + SealFixture.TICKET.value())
+                                                         ? Result.success(CommandOutput.commandOutput(0, stopped.get() ? STOPPED : UnitShowFixture.running()))
+                                                         : host.runner().run(argv),
+                                                 host.root());
         var id = SealFixture.TICKET;
 
         wiring.started(id, host.windows().baseline().unwrap());
@@ -34,6 +41,7 @@ class CancelledTicketSealsCancelledTest {
 
         assertThat(loop.pollOnce().isSuccess()).as("the cancel's poll goes on, the failed revoke is the ticket's alarm").isTrue();
         assertThat(wiring.alarms).as("the alarms of the cancel's poll").hasSize(1);
+        stopped.set(true);
         wiring.stop.answer = Result.success(Unit.unit());
         assertThat(loop.pollOnce().isSuccess()).as("the next poll").isTrue();
 
