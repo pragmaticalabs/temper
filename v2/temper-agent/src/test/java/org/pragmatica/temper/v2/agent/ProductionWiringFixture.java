@@ -106,6 +106,15 @@ final class ProductionWiringFixture {
         Files.writeString(ticket(id).resolve(BookPaths.GRANT), "{\"epoch\":1,\"answer_seq\":3,\"b\":" + B + "}");
     }
 
+    /// A granted ticket whose accept carries a spec with the run deadline `seconds`: the grant is the baseline's.
+    void grantedWithDeadline(TicketId id, WindowSample baseline, int seconds) throws IOException {
+        Files.createDirectories(ticket(id));
+        Files.writeString(ticket(id).resolve(BookPaths.ACCEPT),
+                          BookStores.acceptText(AcceptRecord.acceptRecord(id, 7, B).withSpec(BookFixture.offer(id.value(), B, false, Option.some(seconds)).spec())).unwrap());
+        Files.writeString(ticket(id).resolve(BookPaths.GRANT),
+                          BookStores.grantText(GrantRecord.grantRecord(4, 3, B, baseline)).unwrap());
+    }
+
     /// A granted ticket: `accept.json` and a `grant.json` holding the window baseline, and no unit yet.
     void granted(TicketId id, WindowSample baseline) throws IOException {
         accepted(id);
