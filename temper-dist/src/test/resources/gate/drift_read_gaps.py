@@ -164,22 +164,42 @@ def collect_an_unforeseen_exception_of_a_reader_is_that_classs_unread_and_the_ot
     eq([results[c].unread for c in m.CLASSES[1:]], [[] for _ in m.CLASSES[1:]])
 
 
-def ledger_rules_empty_or_short_line_is_unread():
-    for text in ("\n  \n", "a b c\n"):
-        m.read_text = lambda p, t=text: t
-        raises(m.Unread, m.ledger_rules, m.Obs(), {}, False)
+def plant_ledger(text):
+    """The ledger answers `text`; the ledger grammar is the repo copy of ledger_form.py, handed through the checked-source reader's seam (`trusted`)."""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "ledger_form.py")).read()
+    m.trusted = lambda p: src if p == m.LEDGER_FORM else None
+    m.need = lambda p, kind="file": m.Got(m.READ, text.encode(), None, "")
 
 
-def ledger_rules_line_of_six_fields_is_malformed():
-    m.md5_nofollow = lambda p: "x"
-    for text in ("a b x x x pin\n", "a b x x x\n"):
-        m.read_text = lambda p, t=text: t
+def six_field_line(rows="a" * 32, terms="b" * 32, rev="pin"):
+    return "2026-12-01T00:00:00Z first-act %s %s %s %s\n" % (rows, terms, rev, "c" * 40)
+
+
+def ledger_rules_a_last_line_not_of_the_six_field_form_is_unread():
+    m.md5_nofollow = lambda p: "a" * 32
+    ok = six_field_line()
+    for text in ("", "\n  \n", "a b c\n", ok.rstrip("\n"), ok[:-1] + "d\n", "older " + ok, ok.replace(" pin ", " pin x "),
+                 "2026-12-01T00:00:00Z first-act %s %s %s pin deadbeef\n" % ("a" * 32, "b" * 32, "b" * 32), six_field_line() + "\n"):
+        plant_ledger(text)
         raises(m.Unread, m.ledger_rules, m.Obs(), "pin", False)
 
 
+def ledger_rules_the_last_line_governs_and_the_six_field_line_is_the_form():
+    m.md5_nofollow = lambda p: {m.INPUTS[0]: "a" * 32, m.INPUTS[1]: "b" * 32}[p]
+    plant_ledger("no good line\n" + six_field_line(rev="old") + six_field_line(rev="pin"))
+    m.ledger_rules(m.Obs(), "pin", False)
+    plant_ledger(six_field_line(rev="pin") + six_field_line(rev="other"))
+    try:
+        m.ledger_rules(m.Obs(), "pin", False)
+    except m.Refused as e:
+        assert "other" in str(e) and "pin" in str(e), "refusal names neither revision: %s" % e
+    else:
+        raise AssertionError("an older line's revision governed instead of the last line's")
+
+
 def ledger_rules_an_installed_input_whose_md5_is_not_the_ledgers_is_refused_naming_it():
-    m.read_text = lambda p: "a b w0 w1 w2 pin x\n"
-    want = {p: "w%d" % i for i, p in enumerate(m.INPUTS)}
+    plant_ledger(six_field_line())
+    want = {m.INPUTS[0]: "a" * 32, m.INPUTS[1]: "b" * 32}
     m.md5_nofollow = lambda p: want[p]
     m.ledger_rules(m.Obs(), "pin", True)  # every input matches: no refusal
     for bad in m.INPUTS:

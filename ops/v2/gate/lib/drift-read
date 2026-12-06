@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -IS
 """drift-read: the drift read of design §13.4.6 (P-11 to P-13), a fixed root script behind row `read-drift`.
 
-Run as root through `sudo temper-gate read-drift -- /usr/local/lib/temper-gate/drift-read`. It claims only the classes it
+Run as root through `sudo temper-gate read-drift -- /usr/local/lib/temper-v2/gate/drift-read`. It claims only the classes it
 reads: each class compares a fresh enumeration with the baseline, and the baseline is taken by THIS script as the scratch
 uid `tpc` (`drift-read take <user> [<rev-md5>]` prints it). Every "as the uid" read runs under
 `setpriv --reuid=<uid> --regid=<gid> --init-groups`. The run prints the mount list it walked and the ones it excluded, each
@@ -39,8 +39,8 @@ LEDGER = "/etc/temper/ledger"
 ADMINS = "/etc/temper/admins"
 RUN_DIR = "/run/temper"
 INPUTS = ("/etc/temper/host-gates.rows", "/etc/temper/terms")  # the two md5s the ledger's last line records, in its order (C-134N 3); standing and hosts.map are dropped with the old layout [guess: C-134N names no third input]
-GATE_DIR = "/usr/local/lib/temper-gate"
-LEDGER_FORM = GATE_DIR + "/ledger_form.py"  # the ledger grammar's one definition, installed beside this script; the ONE place its path is named (C-LEDGER-FORM)
+GATE_DIR = "/usr/local/lib/temper-v2/gate"  # the one root-owned prefix of the installed tree, which mirrors ops/v2 (C-V2-LAYOUT 2026-12-04)
+LEDGER_FORM = GATE_DIR + "/lib/ledger_form.py"  # the ledger grammar's one definition (ops/v2/gate/lib/ledger_form.py); the ONE place its path is named (C-LEDGER-FORM)
 PROGRAMS = ("/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run", GATE_DIR + "/controller-deploy",
             GATE_DIR + "/drift-read", GATE_DIR + "/temper-pg-recreate", GATE_DIR + "/v1-closed", "/usr/local/sbin/seed-host")
 GATES = ("/usr/local/sbin/temper-gate", "/usr/local/bin/temper-gate")

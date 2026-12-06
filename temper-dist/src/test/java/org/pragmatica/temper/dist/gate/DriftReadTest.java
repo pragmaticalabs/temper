@@ -497,11 +497,11 @@ class DriftReadTest {
 
     @Test
     void d9_aWritableComponentOfAGateInput_isRed() throws Exception {
-        box.chmod("777", "usr/local/lib/temper-gate");
+        box.chmod("777", "usr/local/lib/temper-v2/gate");
         var out = box.compare();
 
         assertOnly(out, 82, "D9");
-        assertThat(out.out()).contains("component /usr/local/lib/temper-gate writable by the uid");
+        assertThat(out.out()).contains("component /usr/local/lib/temper-v2/gate writable by the uid");
     }
 
     @Test
@@ -509,8 +509,8 @@ class DriftReadTest {
         box.mutate(() -> {
             Files.createDirectories(box.root.resolve("srv/real"));
             Files.writeString(box.root.resolve("srv/real/seed-host"), "x");
-            Files.delete(box.root.resolve("usr/local/lib/temper-gate/v1-closed"));
-            Files.createSymbolicLink(box.root.resolve("usr/local/lib/temper-gate/v1-closed"),
+            Files.delete(box.root.resolve("usr/local/lib/temper-v2/gate/v1-closed"));
+            Files.createSymbolicLink(box.root.resolve("usr/local/lib/temper-v2/gate/v1-closed"),
                                      java.nio.file.Path.of("/srv/real/seed-host"));
         });
         box.chmod("777", "srv/real");
@@ -573,13 +573,13 @@ class DriftReadTest {
     /// The grammar is loaded as the gate loads it: from checked source (root-owned regular file, not group- or other-writable), never imported.
     @Test
     void d9_theLedgerFormSource_writableByGroupOrOther_isRefused() throws Exception {
-        box.chmod("664", "usr/local/lib/temper-gate/ledger_form.py");
-        assertRefused(box.compare(), "usr/local/lib/temper-gate/ledger_form.py is not a regular file owned by root");
+        box.chmod("664", "usr/local/lib/temper-v2/gate/lib/ledger_form.py");
+        assertRefused(box.compare(), "usr/local/lib/temper-v2/gate/lib/ledger_form.py is not a regular file owned by root");
     }
 
     @Test
     void d9_theLedgerFormSource_absent_isRefused() throws Exception {
-        box.mutate(() -> Files.delete(box.root.resolve("usr/local/lib/temper-gate/ledger_form.py")));
+        box.mutate(() -> Files.delete(box.root.resolve("usr/local/lib/temper-v2/gate/lib/ledger_form.py")));
         assertRefused(box.compare(), "cannot open");
     }
 
@@ -843,7 +843,7 @@ class DriftReadTest {
 
     @Test
     void d4_theLocationIsTheDataFilesNotTheScripts_anotherLocationInTheFileMovesTheAcceptedSubtree() throws Exception {
-        box.mutate(() -> box.put("usr/local/lib/temper-gate/user-manager-cgroup", "/sys/fs/cgroup/other.slice/user@{uid}.service\n"));
+        box.mutate(() -> box.put("usr/local/lib/temper-v2/gate/user-manager-cgroup", "/sys/fs/cgroup/other.slice/user@{uid}.service\n"));
         var out = box.compare();
 
         assertOnly(out, 82, "D4");
@@ -854,7 +854,7 @@ class DriftReadTest {
     @ValueSource(strings = {"", "\n", "/sys/fs/cgroup/temper.slice/user@2001.service\n", "/etc/{uid}\n", "relative/{uid}\n",
                             "/sys/fs/cgroup/{uid}/{uid}\n"})
     void d4_aDataFileThatIsNotALocationOfTheShape_isRefused83(String content) throws Exception {
-        box.mutate(() -> box.put("usr/local/lib/temper-gate/user-manager-cgroup", content));
+        box.mutate(() -> box.put("usr/local/lib/temper-v2/gate/user-manager-cgroup", content));
         var out = box.compare();
 
         assertThat(out.rc()).as(out.out() + out.err()).isEqualTo(83);
@@ -863,7 +863,7 @@ class DriftReadTest {
 
     @Test
     void d4_aMissingDataFile_isRefused83() throws Exception {
-        box.mutate(() -> Files.delete(box.root.resolve("usr/local/lib/temper-gate/user-manager-cgroup")));
+        box.mutate(() -> Files.delete(box.root.resolve("usr/local/lib/temper-v2/gate/user-manager-cgroup")));
         var out = box.compare();
 
         assertThat(out.rc()).as(out.out() + out.err()).isEqualTo(83);
@@ -1004,11 +1004,11 @@ class DriftReadTest {
     @Test
     void aSymlinkLoopInAGatePath_leavesD9Unread_neverGreen() throws Exception {
         box.mutate(() -> {
-            var dir = box.root.resolve("usr/local/lib/temper-gate");
+            var dir = box.root.resolve("usr/local/lib/temper-v2/gate");
 
             Files.delete(dir.resolve("v1-closed"));
-            Files.createSymbolicLink(dir.resolve("v1-closed"), Path.of("/usr/local/lib/temper-gate/loop"));
-            Files.createSymbolicLink(dir.resolve("loop"), Path.of("/usr/local/lib/temper-gate/v1-closed"));
+            Files.createSymbolicLink(dir.resolve("v1-closed"), Path.of("/usr/local/lib/temper-v2/gate/loop"));
+            Files.createSymbolicLink(dir.resolve("loop"), Path.of("/usr/local/lib/temper-v2/gate/v1-closed"));
         });
         var out = box.compare();
 

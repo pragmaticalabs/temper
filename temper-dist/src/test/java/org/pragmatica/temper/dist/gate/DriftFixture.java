@@ -68,15 +68,15 @@ final class DriftFixture implements AutoCloseable {
                              "usr/bin/systemd-run",
                              "usr/local/sbin/seed-host",
                              "usr/local/sbin/temper-gate",
-                             "usr/local/lib/temper-gate/drift-read",
-                             "usr/local/lib/temper-gate/v1-closed")) {
+                             "usr/local/lib/temper-v2/gate/drift-read",
+                             "usr/local/lib/temper-v2/gate/v1-closed")) {
             put(f, "#!/bin/sh\n");
         }
-        put("usr/local/lib/temper-gate/user-manager-cgroup", Files.readString(GateScripts.LIB.resolve("user-manager-cgroup")));
+        put("usr/local/lib/temper-v2/gate/user-manager-cgroup", Files.readString(GateScripts.LIB.resolve("user-manager-cgroup")));
 
         put("etc/temper/host-gates.rows", "rows\n");
         put("etc/temper/terms", "terms\n");
-        put("usr/local/lib/temper-gate/ledger_form.py", Files.readString(GateScripts.LIB.resolve("ledger_form.py")));
+        put("usr/local/lib/temper-v2/gate/lib/ledger_form.py", Files.readString(GateScripts.LIB.resolve("ledger_form.py")));
         writeLedger(REV);
         put("snap/core20/2922/usr/bin/su", "su");
         chmod("4755", "snap/core20/2922/usr/bin/su");
