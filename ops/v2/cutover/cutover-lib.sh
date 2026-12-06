@@ -23,7 +23,7 @@ WAIT=${CUTOVER_WAIT:-1}
 LIVE=0 CENSUS=0 TIP=
 SYS_SET=() USER_SET=() CT_SET=()
 ROLLBACK_LINE=
-OUT= PROPS= MEM= STATE= REC_TEXT= PROCS= V1_DIRS= CT_ALL= CST=
+OUT= WANTED= PROPS= MEM= STATE= REC_TEXT= PROCS= V1_DIRS= CT_ALL= CST=
 ACTING=0 # 1 from the first act on: a read that fails after that is RED (state may have changed), before it REFUSE (nothing changed)
 
 refuse() { echo "REFUSE: $*" >&2; exit 1; }
@@ -32,10 +32,10 @@ red() { echo "RED: $*" >&2; [ -z "$ROLLBACK_LINE" ] || echo "restore with: $ROLL
 bail() { if [ $ACTING = 1 ]; then red "$*"; else refuse "$*"; fi; }
 
 # The awk programs, each on ONE line (the root-io gate reads a script line by line, and a program that spans lines looks like a file read):
-PROPS_AWK='BEGIN { RS = ""; FS = "\\n"; split(want, w, "\\n") } { u = ""; ufs = ""; as = ""; trg = ""; ex = ""; wd = ""; for (i = 1; i <= NF; i++) { p = index($i, "="); k = substr($i, 1, p - 1); v = substr($i, p + 1); if (k == "User") u = v; else if (k == "UnitFileState") ufs = v; else if (k == "ActiveState") as = v; else if (k == "Triggers") trg = v; else if (k == "WorkingDirectory") wd = v; else if (k == "ExecStart") { if (match(v, /path=[^ ;]*/)) ex = substr(v, RSTART + 5, RLENGTH - 5) } } print w[NR] "|" ufs "|" as "|" u "|" trg "|" ex "|" wd }'
-MEMBERS_AWK='function runs(u) { return u != "" && index(who, " " u " ") > 0 } { n[NR] = $1; ufs[$1] = $2; as[$1] = $3; usr[$1] = $4; trg[$1] = $5 } END { for (i = 1; i <= NR; i++) { x = n[i]; m = runs(usr[x]); if (!m && x ~ /\\.(timer|socket|path)$/) { t = trg[x]; if (t == "") { t = x; sub(/\\.[a-z]+$/, ".service", t) }; k = split(t, ts, " "); for (j = 1; j <= k; j++) if (runs(usr[ts[j]])) m = 1 }; print x "|" ufs[x] "|" as[x] "|" (m ? 1 : 0) } }'
-DIRS_AWK='function under(d) { return d != "" && index(d, h "/") == 1 } { x = $6; sub(/\\/[^\\/]*$/, "", x); if (under(x)) print x; if (under($7)) print $7 }'
-PROCS_AWK='BEGIN { n = split(dirs, d, "\\n") } { for (i = 2; i <= NF; i++) for (j = 1; j <= n; j++) if (d[j] != "" && ($i == d[j] || index($i, d[j] "/") == 1)) { print "process from a v1 directory: " $0; next } }'
+PROPS_AWK='BEGIN { RS = ""; FS = "\n"; split(want, w, "\n") } { u = ""; ufs = ""; as = ""; trg = ""; ex = ""; wd = ""; for (i = 1; i <= NF; i++) { p = index($i, "="); k = substr($i, 1, p - 1); v = substr($i, p + 1); if (k == "User") u = v; else if (k == "UnitFileState") ufs = v; else if (k == "ActiveState") as = v; else if (k == "Triggers") trg = v; else if (k == "WorkingDirectory") wd = v; else if (k == "ExecStart") { if (match(v, /path=[^ ;]*/)) ex = substr(v, RSTART + 5, RLENGTH - 5) } } print w[NR] "|" ufs "|" as "|" u "|" trg "|" ex "|" wd }'
+MEMBERS_AWK='function runs(u) { return u != "" && index(who, " " u " ") > 0 } { n[NR] = $1; ufs[$1] = $2; as[$1] = $3; usr[$1] = $4; trg[$1] = $5 } END { for (i = 1; i <= NR; i++) { x = n[i]; m = runs(usr[x]); if (!m && x ~ /\.(timer|socket|path)$/) { t = trg[x]; if (t == "") { t = x; sub(/\.[a-z]+$/, ".service", t) }; k = split(t, ts, " "); for (j = 1; j <= k; j++) if (runs(usr[ts[j]])) m = 1 }; print x "|" ufs[x] "|" as[x] "|" (m ? 1 : 0) } }'
+DIRS_AWK='function under(d) { return d != "" && index(d, h "/") == 1 } { x = $6; sub(/\/[^\/]*$/, "", x); if (under(x)) print x; if (under($7)) print $7 }'
+PROCS_AWK='BEGIN { n = split(dirs, d, "\n") } { for (i = 2; i <= NF; i++) for (j = 1; j <= n; j++) if (d[j] != "" && ($i == d[j] || index($i, d[j] "/") == 1)) { print "process from a v1 directory: " $0; next } }'
 FINAL_AWK='$1 == "unit" { if ($4 == "enabled" || $4 == "enabled-runtime" || $5 == "active" || $5 == "activating" || $5 == "reloading") print "unit still on: " $0 } $1 == "container" { if ($3 == "running" || $3 == "restarting" || $3 == "paused" || ($3 != "absent" && $4 != "no")) print "container still on: " $0 }'
 NL='
 '
@@ -145,7 +145,8 @@ props() {
   PROPS=
   [ $# -gt 0 ] || return 0
   hrs "$scope" show --no-pager -p Id -p User -p Triggers -p UnitFileState -p ActiveState -p ExecStart -p WorkingDirectory "$@" || bail "systemctl ($scope) does not answer"
-  PROPS=$(awk -v want="$(printf '%s\n' "$@")" "$PROPS_AWK" <<< "$OUT")
+  WANTED=$(printf '%s\n' "$@")
+  PROPS=$(awk -v want="$WANTED" "$PROPS_AWK" <<< "$OUT")
 }
 
 # members <scope> unit...: MEM = name|UnitFileState|ActiveState|M with M=1 when the unit runs as aether (S2). System scope: the resolved

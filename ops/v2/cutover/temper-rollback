@@ -13,8 +13,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT_IO=${HERE%/*}/lib/root-io
 SEAM=(); [ -z "${CUTOVER_ANCHOR:-}" ] || SEAM=(--seam-anchor "$CUTOVER_ANCHOR" --seam-uid "${CUTOVER_SEAM_UID:-0}")
 # the chain of this script and its lib is judged before the lib runs as root (item 5); everything the lib reads afterwards is trusted the same way
-if "$ROOT_IO" ${SEAM[@]+"${SEAM[@]}"} --root "${CUTOVER_ANCHOR:-/}" --trust "$HERE/${0##*/}" --trust "$HERE/cutover-lib.sh" canon > /dev/null 2>&1; then :
-else echo "REFUSE: root-io or the chain of ${0##*/} and cutover-lib.sh is not trusted (root-owned, not writable by others, no symlink)" >&2; exit 1; fi
+if TRUST_MSG=$("$ROOT_IO" ${SEAM[@]+"${SEAM[@]}"} --root "${CUTOVER_ANCHOR:-/}" --trust "$HERE/${0##*/}" --trust "$HERE/cutover-lib.sh" canon 2>&1); then :
+else echo "REFUSE: root-io or the chain of ${0##*/} and cutover-lib.sh is not trusted (root-owned, not writable by others, no symlink): $TRUST_MSG" >&2; exit 1; fi
 . "$HERE/cutover-lib.sh"
 parse_args "$@"
 [ $CENSUS = 0 ] || refuse "temper-rollback has no --census"
