@@ -8,7 +8,7 @@ import org.pragmatica.temper.v2.agent.seam.HostText;
 /// `git rev-parse HEAD` printed and `source-dirty` the number of lines `git status --porcelain` printed, a bare figure read through
 /// [HostText#number] (host text is parsed only by the grammar parser). Another head is a mismatch whatever the tree looks like; an
 /// empty head or an unreadable figure is a failure, never `ok`.
-public sealed interface SourceCheckReader {
+sealed interface SourceCheckReader {
     static Result<SourceOutcome> read(String expectedSha, String headText, String dirtyText) {
         return HostText.number("source-dirty", dirtyText).flatMap(dirty -> headText.isBlank()
                                                                            ? Result.<SourceOutcome> failure(org.pragmatica.lang.utils.Causes.cause("source check: no head"))

@@ -157,7 +157,7 @@ public record Sealer(CommandRunner runner,
     /// unit has `no run` to read and the source is not asked. C-SEAL-FINDINGS-A: a unit whose spec expects none (`Spec.expectsFindings`, the one
     /// rule; here its first reader, `VerdictRules` through `TicketRecord.lacksRequiredFindings` the second) seals `not expected` and the source is
     /// not asked either: reports are written only by a test goal, so there is nothing to read, and a read of the source would make its failure
-    /// the record's. FER (degrade forward) for the rest: a source that has none (`FindingsNotProduced`) is `not produced`, any other failure of it
+    /// the record's. FER (degrade forward) for the rest: a failure of the source (reports that cannot be read, a manifest nobody computed)
     /// is `unreadable: <cause>`, and the seal goes on with the empty figures and the reason in the record. What this earns: a record is durable and
     /// listed in `sealed[]` whatever the reports did, and `VerdictRules` rule 10 keeps an `exited(0)` without the findings its spec expects from
     /// being a PASS. Pinned by `SealWithoutFindingsTest`.
@@ -189,9 +189,7 @@ public record Sealer(CommandRunner runner,
     }
 
     private static RecordFindings absentBecause(Cause cause) {
-        return RecordFindings.absent(cause instanceof UnitError.FindingsNotProduced
-                                     ? FindingsAbsent.notProduced()
-                                     : FindingsAbsent.unreadable(cause.message()));
+        return RecordFindings.absent(FindingsAbsent.unreadable(cause.message()));
     }
 
     /// The record is there and not durable: the same bytes are forced and the directory synced again, then marked, then released.

@@ -8,7 +8,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 /// SEAM: the findings of one ended run, read from the reports it left (S4's `Tally` for the counts and the summary, `ManifestResults` for the manifest; production:
 /// `ReportFindings`). The spec of the ticket is given because the manifest is planned from it (`none` for a ticket whose accept states none). The seal reads them before it writes
-/// the record; a source that cannot produce them fails, and the seal records that (C-SEAL-FINDINGS): `FindingsNotProduced` is `not produced`, any other failure is
+/// the record; a source that cannot produce them fails, and the seal records that (C-SEAL-FINDINGS) as
 /// `unreadable: <cause>`, and the record is sealed with absent findings, so a record never carries counts nobody counted and a seal never waits on the reports. A unit
 /// that never ran (lost, never started) is not asked.
 public interface FindingsSource {

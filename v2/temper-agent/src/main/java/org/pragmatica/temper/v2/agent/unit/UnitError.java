@@ -137,23 +137,6 @@ public sealed interface UnitError extends Cause {
         }
     }
 
-    /// The reports' findings (counts, manifest result, summary) of a run that its source does not have: the seal records them `not produced`
-    /// (C-SEAL-FINDINGS) and goes on; it never seals them as a default zero and never fails on them.
-    record FindingsNotProduced(String ticket, String message) implements UnitError {
-        public FindingsNotProduced(String ticket, String message) {
-            this.ticket = ticket;
-            this.message = message;
-            Components.nonNull(this);
-        }
-
-        static final Fn1<FindingsNotProduced, String> FACTORY = Causes.forOneValue("No findings for ticket %s: its record is sealed with absent findings, not with made-up counts",
-                                                                                   FindingsNotProduced::new);
-
-        public static FindingsNotProduced findingsNotProduced(String ticket) {
-            return FACTORY.apply(ticket);
-        }
-    }
-
     /// A seal of a ticket that already has its `record.json`: the agent never re-seals (IB4), so nothing is read, written or stopped.
     record AlreadySealed(String ticket, String message) implements UnitError {
         public AlreadySealed(String ticket, String message) {
