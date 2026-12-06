@@ -729,7 +729,7 @@ def proven_entries(holder, alt, src, sha, subdir):
         if blobs[oid][0] != b"blob":
             refuse("%s at %s is not a blob" % (oid, path))
         entries.append((path, mode, blobs[oid][1]))
-    return sorted(entries)
+    return entries
 
 
 def cmd_host_read(c, args):
