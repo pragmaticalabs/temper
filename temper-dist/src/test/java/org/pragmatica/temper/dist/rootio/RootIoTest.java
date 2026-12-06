@@ -2110,20 +2110,22 @@ class RootIoTest {
     // ---- C-V231-R1 round 2: survivors of the mutant tally get their killers -----------------------------------------------------------
 
     @Test
-    void read_theRootPath_isAnUnreadableDirectory_existsIsPresent_listIsItsNames() throws Exception {
-        var read = fx.call().run("read", "/");
-        var exists = fx.call().run("read", "--exists", "/");
-        var list = fx.call().run("read", "--list", "/");
+    void read_theRootPathOfTheHost_isAnUnreadableDirectory_existsIsPresent_listIsItsNames() throws Exception {
+        // --root at the seam anchor makes "/" the host root: no path component is left, which is the case the empty-path branch handles
+        var atTheAnchor = fx.base.toString();
+        var read = fx.call().root(atTheAnchor).run("read", "/");
+        var exists = fx.call().root(atTheAnchor).run("read", "--exists", "/");
+        var list = fx.call().root(atTheAnchor).run("read", "--list", "/");
 
         assertThat(read.rc()).as(read.err()).isEqualTo(UNREADABLE);
         assertThat(read.err()).contains("is a directory");
         assertThat(exists.rc()).as(exists.err()).isEqualTo(OK);
-        assertThat(list.out()).isEqualTo("etc\n");
+        assertThat(list.out()).isEqualTo("decoy\nops\nroot\ntools\n");
     }
 
     @Test
-    void write_theRootPath_isFail_namingTheRoot() throws Exception {
-        var out = fx.call().stdin("x").run("write", "/");
+    void write_theRootPathOfTheHost_isFail_namingTheRoot() throws Exception {
+        var out = fx.call().root(fx.base.toString()).stdin("x").run("write", "/");
 
         assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
         assertThat(out.err()).contains("cannot write the root");
