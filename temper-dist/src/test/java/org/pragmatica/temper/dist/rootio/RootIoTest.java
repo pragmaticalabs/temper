@@ -3,6 +3,7 @@ package org.pragmatica.temper.dist.rootio;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.List;
@@ -746,7 +747,21 @@ class RootIoTest {
         var text = Files.readString(outFile);
 
         assertThat(process.exitValue()).as(String.join(" ", args) + ": " + text).isZero();
+        sealed(repo, repo.resolve(".git"), repo.resolve(".git/objects"));
         return text.strip();
+    }
+
+    /// The source walk (rule 1) refuses a group/other-writable directory, and git creates its directories with the host's umask (002 on
+    /// some hosts): the fixture's source repo is made what a root-owned one is, not writable by group or other.
+    private static void sealed(Path... dirs) throws IOException {
+        for (var dir : dirs) {
+            if (Files.isDirectory(dir)) {
+                var perms = Files.getPosixFilePermissions(dir);
+
+                perms.removeAll(List.of(PosixFilePermission.GROUP_WRITE, PosixFilePermission.OTHERS_WRITE));
+                Files.setPosixFilePermissions(dir, perms);
+            }
+        }
     }
 
     private void repoWithTree() throws Exception {
@@ -875,6 +890,7 @@ class RootIoTest {
         repoWithTree();
         opt();
         repo = Files.createDirectories(tmp.resolve("plain"));
+        sealed(repo);
 
         assertThat(install().rc()).isEqualTo(REFUSE);
     }
@@ -1734,6 +1750,7 @@ class RootIoTest {
         var bare = tmp.resolve("bare.git");
 
         git("clone", "-q", "--bare", repo.toString(), bare.toString());
+        sealed(bare, bare.resolve("objects"));
         var out = fx.call().run("install-from-commit", "--src", bare.toString(), "--commit", commit, "--dest", "/opt/ops");
 
         assertThat(out.rc()).as(out.err()).isEqualTo(OK);
@@ -1921,14 +1938,15 @@ class RootIoTest {
 
     // ---- C-V231-R1 (round 1 of PR #231): the caller is a kernel fact, root's git runs pinned, leaves open as files, refusals are one line --------
 
-    @ParameterizedTest(name = "run by {0}")
-    @ValueSource(strings = {"/usr/bin/xargs", "/usr/bin/timeout 60"})
-    void caller_aForkingWrapperThatRunsRootIoDirectly_isRefused_itsParentIsNotAnInterpreterRunningAScript(String wrapper) throws Exception {
+    /// rc of the wrapper when root-io refuses (12): timeout passes the child's status on, xargs reports any child status 1-125 as 123.
+    @ParameterizedTest(name = "run by {0}, rc {1}")
+    @CsvSource({"/usr/bin/xargs,123", "/usr/bin/timeout 60,12"})
+    void caller_aForkingWrapperThatRunsRootIoDirectly_isRefused_itsParentIsNotAnInterpreterRunningAScript(String wrapper, int wrapperRc) throws Exception {
         fx.file("/etc/f", "secret\n");
 
         var out = fx.call().prefix(wrapper.split(" ")).run("read", "/etc/f");
 
-        assertThat(out.rc()).as("the wrapper made root-io its own caller and the sibling rule passed: " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.rc()).as("the wrapper made root-io its own caller and the sibling rule passed: " + out.err()).isEqualTo(wrapperRc);
         assertThat(out.out()).as("nothing is read for a refused caller").isEmpty();
         assertThat(out.err()).contains("not an interpreter");
     }
