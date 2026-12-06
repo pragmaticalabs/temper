@@ -21,6 +21,9 @@ class RowsDroppedTest {
     static final String ENTRY = GateData.read("entry-points.rows");
 
     /// bigbang-plan.md §1: the ten rows the big-bang drops, named here independently of `RowsLint.DROPPED_IDS`.
+    /// C-134N item 6: `controller-deploy` is a root owner act (no production code issues it as uid temper), so its row is dropped too.
+    static final List<String> C134N_DROPPED = List.of("controller-deploy");
+
     static final List<String> BIGBANG_DROPPED = List.of("sockwatch-stop",
                                                         "aether-terminate",
                                                         "v1-closed-read",
@@ -63,7 +66,7 @@ class RowsDroppedTest {
     /// Each of the ten is its own named case: `<id> is absent from both files`, `<id> as a row is refused`, `<id> in entry-points.rows is refused`.
     @TestFactory
     Stream<DynamicTest> eachBigbangDroppedRow_isAbsent_andRefusedByName() {
-        return BIGBANG_DROPPED.stream()
+        return java.util.stream.Stream.concat(BIGBANG_DROPPED.stream(), C134N_DROPPED.stream())
                               .flatMap(id -> Stream.of(dynamicTest(id + ": absent from both rows files", () -> absentFromBoth(id)),
                                                        dynamicTest(id + ": a row with that id is refused", () -> assertThat(RowsLint.rows(ROWS + "\nid: " + id + "\n")).anyMatch(e -> e.contains("dropped id " + id))),
                                                        dynamicTest(id + ": a mention in entry-points.rows is refused", () -> assertThat(RowsLint.entryPoints(ENTRY + "\n# " + id + "\n")).anyMatch(e -> e.contains("dropped id " + id)))));
@@ -77,14 +80,25 @@ class RowsDroppedTest {
         assertThat(token.matcher(ENTRY).find()).as("entry-points.rows text names " + id).isFalse();
     }
 
+    /// C-V2-LAYOUT-B (CTO): `seed-host` is a root provisioning act, never a gate row; its apply writes the ledger (C-BB2-LEDGER-PATH 1). Its ROW
+    /// is absent and refused by id; the word stays where the script is named.
+    @Test
+    void seedHost_isNoLiveRow_andARowWithThatIdIsRefused() {
+        assertThat(RowsLint.DROPPED_ROW_IDS).containsExactly("seed-host");
+        assertThat(ROWS.lines().anyMatch(l -> l.equals("id: seed-host"))).as("a seed-host row in host-gates.rows").isFalse();
+        assertThat(ROWS).as("no act runs `seed-host apply`").doesNotContain("seed-host apply");
+        assertThat(RowsLint.rows(ROWS + "\nid: seed-host\n")).anyMatch(e -> e.contains("dropped row id seed-host"));
+        assertThat(RowsLint.droppedIds("act: gate /usr/local/lib/temper-v2/provision/seed-host c7-on | target: x")).isEmpty();
+    }
+
     @Test
     void theLintsDroppedList_isTheTen() {
-        assertThat(RowsLint.DROPPED_IDS).containsExactlyInAnyOrderElementsOf(BIGBANG_DROPPED);
+        assertThat(RowsLint.DROPPED_IDS).containsExactlyInAnyOrderElementsOf(java.util.stream.Stream.concat(BIGBANG_DROPPED.stream(), C134N_DROPPED.stream()).toList());
     }
 
     @Test
     void aDroppedIdInSurvivingProse_isRed() {
-        assertThat(RowsLint.rows(RowsLintTest.mutate(ROWS, "those are the first act's (C-E1)", "those are the first act's (C-E1), and `unseed` leaves them"))).anyMatch(e -> e.contains("dropped id unseed"));
+        assertThat(RowsLint.rows(RowsLintTest.mutate(ROWS, "(landed by `seed-host` before any check, RP-8)", "(landed by `seed-host` before any check, RP-8), and `unseed` leaves them"))).anyMatch(e -> e.contains("dropped id unseed"));
     }
 
     @Test

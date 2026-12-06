@@ -129,7 +129,7 @@ own: own: the test's allocators
 kind: reaching
 pre: N(a) = every process in `user.slice`, of any uid, outside the gate's own process tree (the pidfd ancestry from the gate's pid; R10-13: the caller's scope is in N(a)) and outside Standing(h); plus C2's victim-pid check after the kill
 privilege: a transient unit in `user.slice` -> manage-units (HF-5); a login session of any uid places memory there with no privilege
-act: gate /usr/bin/systemd-run --wait --collect --uid=temper --slice=user.slice /usr/local/lib/temper-gate/alloc {bytes} | target: the driver unit
+act: gate /usr/bin/systemd-run --wait --collect --uid=temper --slice=user.slice /usr/local/lib/temper-v2/gate/lib/alloc {bytes} | target: the driver unit
 bound: bytes <= memory.max(user.slice) + 1073741824, read at the call; an uncapped slice (`max`) refuses 82 (R10-10)
 enforcer: polkit for the driver unit; uid `temper`'s own sessions: the cap `user-<T>.slice` `MemoryMax=t_L` (seed-host)
 breaks: uid `temper`'s own ssh session allocating up to `t_L` (RP-7: bounded by the per-uid cap, not refused)
@@ -144,8 +144,8 @@ own: own: the test's units; named: the installed `systemd-oomd`
 kind: reaching
 pre: N(a) = every process in any `user@<uid>.service` outside its `init.scope` and outside the persistent units recorded `keep-killable`
 privilege: root writes to `/etc/systemd/…` (DAC); `systemctl` -> manage-units; the package install is the owner's
-act: gate /usr/local/sbin/seed-host c7-on | target: the drop-ins and `systemd-oomd` (fixed by `seed-host`)
-act: gate /usr/local/sbin/seed-host c7-off | target: the same
+act: gate /usr/local/lib/temper-v2/provision/oomd-dropins on | target: the drop-ins and `systemd-oomd` (fixed by `oomd-dropins`)
+act: gate /usr/local/lib/temper-v2/provision/oomd-dropins off | target: the same
 other: the owner installs the `systemd-oomd` package (root, the owner's sudo)
 enforcer: DAC on the unit directories; polkit
 breaks: the world-writable ManagedOOM varlink socket (HF-11): whether oomd refuses a cgroup outside the reporting uid's subtree is RP-9 [unverified], read at C7
@@ -160,7 +160,7 @@ own: own: the test's units
 kind: reaching
 pre: N(a) = every login-uid process in a system unit; every running system-daemon container not in Standing(h)
 privilege: a unit in `system.slice` -> manage-units or root (HF-5)
-act: gate /usr/bin/systemd-run --wait --collect --uid=temper --slice=system.slice /usr/local/lib/temper-gate/alloc {bytes} | target: the driver unit
+act: gate /usr/bin/systemd-run --wait --collect --uid=temper --slice=system.slice /usr/local/lib/temper-v2/gate/lib/alloc {bytes} | target: the driver unit
 bound: bytes <= memory.max(system.slice) + 1073741824, read at the call; an uncapped slice (`max`) refuses 82 (R10-10)
 enforcer: polkit
 breaks: group `docker` in uid `temper`'s credentials (a container in `system.slice` with no `--memory`): the drift read's D1
@@ -259,20 +259,6 @@ breaks: break-glass work in the slice: counted, never ended
 sys: -
 red: TemperGateTest foreign arm (a non-v2 child of `temper.slice`): `--check queue-oom` exits 82
 
-id: seed-host
-action: `seed-host apply` lands `Q`, `S`, `L`, `t_L`, the drop-ins, rootless `temper-docker`'s prerequisites (`/etc/subuid`/`subgid`, the rootlesskit AppArmor profile) and the rows file, `<T>`, `<A>` and `<D>` substituted, appending the md5 of each gate input it writes and the source revision to the root-owned ledger `/etc/temper/ledger` in the same act (C-G2, R12-2; M2 step 3; S2). It installs no package (R10-8): `uidmap`, `slirp4netns` and `passt` are the owner's first-act root step on every host; `seed-host` reads them with `dpkg-query` and exits 83 if one is absent. It writes no cron or at file: those are the first act's (C-E1). On cloudbb-10 at S0 the first act (S0-B) lands a provisional `temper.slice` `MemoryMax=Q0` before any check (RP-8); `seed-host` takes it over at S2
-hosts: cloudbb-10, bigboy, cloudbb-9
-reach: `temper.slice`, `system.slice`, `user.slice`
-own: -
-kind: capped
-pre: pinned(X)*(1+m) < cap at the write, for each X (IA″'s formula); `dpkg-query -W uidmap slirp4netns passt` reads each installed (else 83, R10-8)
-privilege: root (DAC on `/etc`, cgroupfs)
-act: gate /usr/local/sbin/seed-host apply | target: the root-owned terms file `/etc/temper/terms` (no argument)
-enforcer: DAC; sudoers allows only the gate
-breaks: a terms file uid `temper` can write: the drift read's D9
-sys: -
-red: SeedGateNumericTest: `user.slice` pinned above L/(1+m); the call exits 82; mutation: drop the condition: `seed-host` writes `L`: red
-
 id: rootless-recheck
 action: S8, after step 3 on each moved host: the move script runs C6 (r1) and (h1) on `temper-docker` (`docker run --rm`), records the `dockerd`/`rootlesskit` version pair, and reads `docker info .Driver` != `vfs`, stopping the move on red (C-P1's per-host re-check, restated for rootless; R10-12)
 # where: each moved host
@@ -318,20 +304,6 @@ enforcer: polkit for `temperd`; the user-manager boundary for the agent
 breaks: uid `temper` signalling `temperd`'s processes directly: kill(2) allows it; that is v2's own party (RP-6)
 sys: -
 red: TemperGateTest v2-party arm with `--check kill-matrix`
-
-id: controller-deploy
-action: S8 M3: one controller deploy and one rollback by symlink, each restarting `temperd` (R9-7)
-hosts: bigboy
-reach: `temperd.service`
-own: named: the unit; the artifact by sha256
-kind: confined
-pre: identity; the artifact's sha256 is one of `/srv/temper/releases/*`'s recorded sums
-privilege: root (the symlink under `/srv/temper`; manage-units for the restart)
-act: gate /usr/local/lib/temper-gate/controller-deploy {sha256} | target: `/srv/temper/releases/<sha256>` exists, root-owned; the fixed root script flips `/srv/temper/current` and restarts `temperd.service`
-enforcer: DAC on `/srv/temper`; polkit
-breaks: a release directory uid `temper` can write: the drift read's D9
-sys: -
-red: ControllerDeployGateTest: a sha256 with no release directory exits 85; mutation: accept any path: red
 
 # row `aether-groups` (removed: QA-1 rejected)
 
@@ -403,7 +375,7 @@ own: -
 kind: read
 pre: -
 privilege: root (it reads `sudo -l -U`, `pkcheck` for another uid, `/etc/sudoers.d`)
-act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)
+act: gate /usr/local/lib/temper-v2/gate/lib/drift-read | target: none (no hole)
 enforcer: DAC; sudoers allows only the gate
 breaks: an enumeration whose own baseline was taken another way (P-11): both run the same script, as the scratch uid `tpc`
 sys: -

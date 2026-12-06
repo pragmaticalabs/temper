@@ -53,10 +53,10 @@ class GateCheckTest {
 
     @Test
     void aNonReadRowWithNoEvaluator_is83_asARefusal() throws Exception {
-        var result = host.installed().run("--check", "seed-host");
+        var result = host.installed().run("--check", "capped-row");
 
         assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).isEqualTo("temper-gate: refuse 83 row seed-host has no check-form condition\n");
+        assertThat(result.err()).isEqualTo("temper-gate: refuse 83 row capped-row has no check-form condition\n");
         assertThat(result.out()).isEmpty();
     }
 
@@ -68,7 +68,7 @@ class GateCheckTest {
     @ParameterizedTest
     @ValueSource(strings = {"sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read",
                             "v1-controller-restart", "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop",
-                            "unseed"})
+                            "unseed", "seed-host", "controller-deploy"})
     void aDroppedRowId_is83_withNoEvaluatorReached(String id) throws Exception {
         // a read row would pass (rc 0) if it were looked up: only the dropped-id guard refuses it
         var rows = GateFixture.ROWS + "\nid: %s\nkind: read\nact: gate /usr/local/lib/temper-v2/gate/%s | target: the host\n"

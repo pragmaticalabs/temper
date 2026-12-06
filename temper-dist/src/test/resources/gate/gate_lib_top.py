@@ -1,5 +1,5 @@
 """The walk of the lib's ancestors (ruling C-V227-R1-Q): the gate's checked code reader called directly with an explicit top.
-usage: gate_lib_top.py <gate file> <fixture root> <top>; reads `lib/ledger_form.py` beside the gate; prints `state=read` or `refuse <code> <reason>`."""
+usage: gate_lib_top.py <gate file> <fixture root> <top>; reads `<prefix>/gate/lib/ledger_form.py`, the lib directory beside the gate (C-V2-LAYOUT); prints `state=read` or `refuse <code> <reason>`."""
 import importlib.machinery
 import importlib.util
 import os

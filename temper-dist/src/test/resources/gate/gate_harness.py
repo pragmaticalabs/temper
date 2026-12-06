@@ -26,6 +26,7 @@ trap.install([])  # the check form writes nothing either
 mine = os.stat(root)
 ids = (mine.st_uid, mine.st_gid) if owner in ("root-as-self", "other-lib") else (mine.st_uid + 1, mine.st_gid + 1)
 env = gate.Env(root=root, systemctl=systemctl, owner=ids, self_pid=int(self_pid))
+env.prefix = os.path.join(root, "opt", "gate-tree")  # the install prefix the gate must sit under (C-V2-LAYOUT); an attribute, like lib_top
 env.lib_top = root  # the lib's ancestors are checked up to the fixture root (a test cannot own /tmp); an attribute, so a gate that does not know it ignores it
 if owner == "other-lib":
     env.lib_owner = (mine.st_uid + 1, mine.st_gid + 1)

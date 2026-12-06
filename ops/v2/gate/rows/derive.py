@@ -7,7 +7,7 @@ the entry points without the per-host first-act staging and without the `map:` l
 file is derived for them.
 Nothing here is a hand edit: the output files are exactly this script's output, and RowsPinTest runs it and compares.
 
-  host-gates.rows  : every block whose `id:` is dropped removed (block + its blank-line separator), then PROSE applied
+  host-gates.rows  : every block whose `id:` is dropped (DROPPED, DROPPED_ROWS) removed (block + its blank-line separator), then PATH applied
   entry-points.rows: the three `first-act:` lines and the three `map:` lines (each run with the blank line after it) removed, the header
                      comment restated, and ` from <stage>` removed from every `hosts:` part (E4)
 
@@ -18,10 +18,26 @@ import re
 import sys
 
 DROPPED = ["sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read", "v1-controller-restart",
-           "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop", "unseed"]
+           "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop", "unseed",
+           "controller-deploy"]  # the last: C-134N item 6, a root owner act (no production code issues it as uid temper)
 
-# A surviving row's prose that names a dropped row: (exact text, replacement). Each must occur exactly once.
-PROSE = [(", and `unseed` leaves them", "")]
+# C-V2-LAYOUT-B: `seed-host` is a root provisioning act run by the provisioner, never by uid temper through the gate (its apply writes the ledger,
+# C-BB2-LEDGER-PATH 1): its ROW is dropped. The word stays where other rows name the script, so this list is row ids only, not a whole-token ban.
+DROPPED_ROWS = ["seed-host"]
+
+# C-V2-LAYOUT-A: the installed layout mirrors ops/v2 under ONE prefix, so a surviving gate act's script path moves from the superseded
+# /usr/local/lib/temper-v2/gate/lib/ (alloc x2, drift-read: 3 acts); `alloc` is ops/v2/gate/lib/alloc (C-V2-LAYOUT-C), drift-read lives there
+# too. frozen-r13j/ is never edited, so the move is applied here, exactly PATH_ACTS times.
+PATH = ("/usr/local/lib/temper-gate/", "/usr/local/lib/temper-v2/gate/lib/")
+PATH_ACTS = 3
+
+# C-V2-LAYOUT-B (CTO, C7): the two C7 acts run the narrow root program provision/oomd-dropins (the drop-ins and `systemd-oomd` only: no ledger,
+# no gate input) with the verb pinned in the template, not `seed-host c7-on|c7-off` (the provisioner's script, never in a live row).
+# (exact frozen act line, replacement); each occurs exactly once.
+ACTS = [("act: gate /usr/local/sbin/seed-host c7-on | target: the drop-ins and `systemd-oomd` (fixed by `seed-host`)",
+         "act: gate /usr/local/lib/temper-v2/provision/oomd-dropins on | target: the drop-ins and `systemd-oomd` (fixed by `oomd-dropins`)"),
+        ("act: gate /usr/local/sbin/seed-host c7-off | target: the same",
+         "act: gate /usr/local/lib/temper-v2/provision/oomd-dropins off | target: the same")]
 
 
 def read(path):
@@ -42,21 +58,23 @@ def host_gates(text):
     keep = []
     for chunk in chunks:
         bid = block_id(chunk)
-        if bid in DROPPED:
+        if bid in DROPPED or bid in DROPPED_ROWS:
             seen.append(bid)
         else:
             keep.append(chunk)
-    missing = [i for i in DROPPED if seen.count(i) != 1]
+    missing = [i for i in DROPPED + DROPPED_ROWS if seen.count(i) != 1]
     if missing:
         sys.exit("derive: dropped ids not found exactly once as a block: %s" % missing)
     if chunks[-1] is not keep[-1]:
         sys.exit("derive: the last block is dropped; the file's final newline would move")
     out = "\n\n".join(keep)
-    for old, new in PROSE:
+    if out.count(PATH[0]) != PATH_ACTS:
+        sys.exit("derive: %r occurs %d times, want %d" % (PATH[0], out.count(PATH[0]), PATH_ACTS))
+    for old, new in ACTS:
         if out.count(old) != 1:
-            sys.exit("derive: prose %r occurs %d times, want 1" % (old, out.count(old)))
+            sys.exit("derive: act %r occurs %d times, want 1" % (old, out.count(old)))
         out = out.replace(old, new)
-    return out
+    return out.replace(*PATH)
 
 
 ENTRY_HEAD_END = "# Entry point blocks"
@@ -112,7 +130,7 @@ def entry_points(text):
 
 def main(argv):
     if argv == ["--ids"]:
-        print("\n".join(DROPPED))
+        print("\n".join(DROPPED + DROPPED_ROWS))
         return
     if len(argv) != 2:
         sys.exit(__doc__)
