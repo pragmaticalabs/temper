@@ -136,10 +136,8 @@ public sealed interface AgentMain {
                                    seams.findings(),
                                    DiskArchiveStore.diskArchiveStore(onDisk));
         var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
-        var worker = Executors.newSingleThreadExecutor(task -> Thread.ofPlatform()
-                                                                     .daemon()
-                                                                     .name("temper-agent-worker")
-                                                                     .unstarted(task));
+        var uploads = worker("temper-agent-uploads");
+        var prepares = worker("temper-agent-prepares");
         var sources = seams.preparations()
                            .or(() -> JobSources.jobSources(HttpSourceFetch.httpSourceFetch(client,
                                                                                            config.controller(),
