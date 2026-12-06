@@ -12,6 +12,7 @@
 #   and takes its units down when linger goes off; `disable` of a user unit removes its *.wants link under ~aether, `enable`
 #   makes it; `disable` (no --runtime) leaves a /run link in place, `disable --runtime` leaves a persistent link in place;
 #   docker update --restart=NAME[:N] keeps the count; docker start of temper-pg fails while temper2-pg runs (port 55432).
+# Hooks: a container named in fake/vanish-after-ps is removed right after the first `docker ps` (a container that vanishes mid-run).
 # Faults: a line "<substring>[&<substring>...][|<message>[|<rc>]]" in $FAKE_ROOT/fake/fail/<tool> makes that tool exit <rc> (1)
 #   with <message> when its arguments contain every <substring>.
 # root-io's host-read runs a tool with a fixed environment: the fake finds its root and its log from where it lives (dir/bin/<tool>)
@@ -230,7 +231,10 @@ runuser|su)
 docker)
   c_status() { getv "$F/containers/$1" status; }
   case $1 in
-    ps) for c in "$F/containers"/*; do [ -f "$c" ] && echo "${c##*/}"; done; exit 0;;
+    ps) for c in "$F/containers"/*; do [ -f "$c" ] && echo "${c##*/}"; done
+        # fake/vanish-after-ps names a container that is removed right after this (the first) list: a container that goes away mid-run
+        if [ -s "$F/vanish-after-ps" ]; then read -r gone < "$F/vanish-after-ps"; rm -f "$F/vanish-after-ps" "$F/containers/$gone"; fi
+        exit 0;;
     inspect) shift; fmt=; names=()
              while [ $# -gt 0 ]; do case $1 in -f|--format) fmt=$2; shift 2;; --type) shift 2;; *) names+=("$1"); shift;; esac; done
              for n in "${names[@]}"; do c=$F/containers/$n; [ -f "$c" ] || { echo "Error: No such container: $n" >&2; exit 1; }
