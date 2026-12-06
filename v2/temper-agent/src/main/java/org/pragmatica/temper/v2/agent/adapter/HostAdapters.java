@@ -66,6 +66,16 @@ public sealed interface HostAdapters {
                                                        argv));
     }
 
+    /// A started process working in `directory`, its output (stderr too) appended to `log`, with a stdin pipe the caller holds: the one
+    /// place a mutant's build is spawned (`ProcessBuilder` is named by the access gate to this file only).
+    static Result<Process> spawn(List<String> argv, Path directory, Path log) {
+        return Result.lift(Causes::fromThrowable,
+                           () -> new ProcessBuilder(argv).directory(directory.toFile())
+                                                         .redirectErrorStream(true)
+                                                         .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()))
+                                                         .start());
+    }
+
     private static Result<CommandOutput> bounded(List<String> argv, Duration limit, Path file) {
         return Result.lift(notRun(argv),
                            () -> new ProcessBuilder(argv).redirectErrorStream(true)
