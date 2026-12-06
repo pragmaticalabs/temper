@@ -623,7 +623,6 @@ def cmd_install(c, args):
                     try:
                         nxt = c.walker.open_at(fd, d, label, 0, True)
                     except Gone:
-                        changing("new directory %s" % label)
                         os.mkdir(d, 0o700, dir_fd=fd)
                         nxt = c.walker.open_at(fd, d, label, 0, True)
                         os.fchmod(nxt, 0o755)
