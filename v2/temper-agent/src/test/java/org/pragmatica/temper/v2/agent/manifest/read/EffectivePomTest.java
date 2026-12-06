@@ -3,10 +3,13 @@ package org.pragmatica.temper.v2.agent.manifest.read;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.manifest.ConfigValue;
@@ -148,5 +151,16 @@ class EffectivePomTest {
         assertThat(failure("<projects><project>".getBytes(StandardCharsets.UTF_8))).isInstanceOf(ManifestError.MalformedPom.class);
         assertThat(failure(new byte[0])).isInstanceOf(ManifestError.MalformedPom.class);
         assertThat(failure("xxe.xml")).isInstanceOf(ManifestError.MalformedPom.class);
+    }
+
+    @Test
+    void parse_neverReadsTheFileAnExternalEntityNames_orExpandsAnInternalOne(@TempDir Path dir) throws IOException {
+        var secret = Files.writeString(dir.resolve("secret"), "TOP-SECRET-LINE");
+        var external = "<!DOCTYPE project [ <!ENTITY s SYSTEM \"" + secret.toUri() + "\"> ]><project><artifactId>&s;</artifactId></project>";
+        var internal = "<!DOCTYPE project [ <!ENTITY a \"lol\"> <!ENTITY b \"&a;&a;&a;&a;\"> ]><project><artifactId>&b;</artifactId></project>";
+
+        assertThat(failure(external.getBytes(StandardCharsets.UTF_8))).isInstanceOf(ManifestError.MalformedPom.class);
+        assertThat(failure(external.getBytes(StandardCharsets.UTF_8)).message()).doesNotContain("TOP-SECRET-LINE");
+        assertThat(failure(internal.getBytes(StandardCharsets.UTF_8))).isInstanceOf(ManifestError.MalformedPom.class);
     }
 }

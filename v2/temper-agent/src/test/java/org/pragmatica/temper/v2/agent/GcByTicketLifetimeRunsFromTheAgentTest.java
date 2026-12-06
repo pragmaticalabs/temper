@@ -55,6 +55,14 @@ class GcByTicketLifetimeRunsFromTheAgentTest {
         return ws.getParent();
     }
 
+    /// `out/<id>` of a ticket: the unit's out directory, with something in it.
+    private static Path out(ProductionWiringFixture wiring, String id) throws IOException {
+        var out = Files.createDirectories(wiring.state().resolve("out").resolve(id).resolve("runs").resolve("1"));
+
+        Files.writeString(out.resolve("exit"), "0\n");
+        return out.getParent().getParent();
+    }
+
     private static boolean gone(Path path) {
         return !Files.exists(path, LinkOption.NOFOLLOW_LINKS);
     }
@@ -65,12 +73,16 @@ class GcByTicketLifetimeRunsFromTheAgentTest {
             var wiring = path.wiring(state);
             var old = cleaned(wiring, "t10000000001", Duration.ofDays(30));
             var oldWs = workspace(wiring, "t10000000001");
+            var oldOut = out(wiring, "t10000000001");
             var day = cleaned(wiring, "t10000000002", Duration.ofDays(1));
             var dayWs = workspace(wiring, "t10000000002");
+            var dayOut = out(wiring, "t10000000002");
             var young = cleaned(wiring, "t10000000003", Duration.ofMinutes(1));
             var youngWs = workspace(wiring, "t10000000003");
+            var youngOut = out(wiring, "t10000000003");
             var stored = holding(wiring, "t10000000004", UploadPaths.UPLOADED, Duration.ofDays(30));
             var storedWs = workspace(wiring, "t10000000004");
+            var storedOut = out(wiring, "t10000000004");
             var archived = holding(wiring, "t10000000005", UploadPaths.ARCHIVE, Duration.ofDays(30));
             var archivedWs = workspace(wiring, "t10000000005");
             var linked = cleaned(wiring, "t10000000006", Duration.ofDays(30));
@@ -78,6 +90,7 @@ class GcByTicketLifetimeRunsFromTheAgentTest {
             var link = Files.createSymbolicLink(Files.createDirectories(wiring.state().resolve("ws")).resolve("t10000000006"), elsewhere);
             var orphanWs = workspace(wiring, "t10000000007");
             aged(orphanWs, Duration.ofDays(2));
+            var orphanOut = out(wiring, "t10000000007");
             var youngOrphanWs = workspace(wiring, "t10000000008");
             var mirror = Files.createDirectories(wiring.state().resolve("mirror").resolve("pragmaticalabs").resolve("temper.git"));
             var loop = wiring.loopSending(WiredFixture.quiet(quiet), new ArrayList<>(), Collections.nCopies(600, ProductionWiringFixture.running(List.of())));
@@ -85,6 +98,11 @@ class GcByTicketLifetimeRunsFromTheAgentTest {
             var collected = StartPathFixture.pollsUntil(loop, () -> gone(old) && gone(oldWs) && gone(dayWs) && gone(link) && gone(linked) && gone(orphanWs), SECONDS);
 
             assertThat(collected).as("the agent collected the tickets past their lifetime").isTrue();
+            assertThat(gone(oldOut)).as("out/<id> goes with its ticket, before its workspace").isTrue();
+            assertThat(gone(dayOut)).as("out/<id> goes with the workspace, six hours after the cleanup").isTrue();
+            assertThat(gone(orphanOut)).as("out/<id> of an orphan workspace goes with it").isTrue();
+            assertThat(Files.exists(youngOut)).as("a young ticket's out directory").isTrue();
+            assertThat(Files.exists(storedOut)).as("a stored record not yet acked keeps its out directory").isTrue();
             assertThat(Files.exists(day)).as("one day after the cleanup the ticket directory stays (seven days)").isTrue();
             assertThat(Files.exists(young)).as("a young ticket's directory").isTrue();
             assertThat(Files.exists(youngWs)).as("a young ticket's workspace").isTrue();

@@ -54,6 +54,11 @@ final class JobFixture {
             for a in "$@"; do case $a in -Doutput=*) o=${a#-Doutput=}; [ "${STUB_POM_FAIL:-0}" = 1 ] && exit 3; mkdir -p "$(dirname "$o")"; echo "<projects/>" > "$o";; esac; done
             [ "${STUB_TOUCH_TRACKED:-0}" = 1 ] && echo x >> a.txt
             [ -n "${STUB_TAIL_WRITE:-}" ] && { touch "$STUB_TAIL_WRITE/x" || exit 7; }
+            if [ -n "${STUB_REPORT_FAIL_RUN:-}" ]; then
+              n=$(wc -l < "$STUB_CALLS" | tr -d ' '); d=target/surefire-reports; mkdir -p "$d"; body=
+              [ "$n" = "$STUB_REPORT_FAIL_RUN" ] && body='<failure message="m" type="t">boom</failure>'
+              printf '<testsuite name="p.T" tests="1"><testcase name="a" classname="p.T">%s</testcase></testsuite>\n' "$body" > "$d/TEST-p.T.xml"
+            fi
             exit 0
             """);
         bin.resolve("mvn").toFile().setExecutable(true);
