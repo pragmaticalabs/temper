@@ -8,6 +8,7 @@ import java.util.concurrent.Callable;
 
 import org.junit.jupiter.api.Test;
 
+import static org.pragmatica.temper.v2.temperd.admin.RaceTickets.ticketOf;
 import static org.pragmatica.temper.v2.temperd.admin.Together.together;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -27,7 +28,7 @@ class UploadRacesRetireHttpTest extends AdminTestBase {
     void upload_racingTheRetireOfItsHost_isIngestedBeforeOrRefusedAfter_neverStoredOnALostTicket() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         for (var round = 0; round < ROUNDS; round++) {
-            raceRound("up" + round);
+            raceRound(String.format("up%02d", round));
         }
     }
 
@@ -60,8 +61,8 @@ class UploadRacesRetireHttpTest extends AdminTestBase {
         var ids = new ArrayList<String>();
 
         for (var index = 0; index < UPLOADS; index++) {
-            ids.add(round + "-" + index);
-            insertTicket(round + "-" + index, "RUNNING", running(HOST_A, 1), 1);
+            ids.add(ticketOf(round, index));
+            insertTicket(ticketOf(round, index), "RUNNING", running(HOST_A, 1), 1);
         }
 
         return ids;

@@ -7,7 +7,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
@@ -56,6 +58,60 @@ public sealed interface HostAdapters {
     /// the caller that needs one (every `systemctl` and `docker` call does) wraps it.
     static CommandRunner processRunner() {
         return HostAdapters::run;
+    }
+
+    /// The plain runner with a deadline: standard error and output go to one file the call reads once the process has ended, so
+    /// a grandchild that keeps a pipe open cannot hold the read past the deadline. Past `limit` the process and everything under it
+    /// is killed (a descendant started after the snapshot is not reached: a unit's own `KillMode` is what bounds a job, this
+    /// bounds the `systemctl` and `docker` calls) and the call is a failure that names the command, never a partial output.
+    static CommandRunner boundedRunner(Duration limit) {
+        return argv -> Result.lift(notRun(argv),
+                                   () -> Files.createTempFile("temper-command", ".out"))
+                             .flatMap(file -> released(file,
+                                                       bounded(argv, limit, file),
+                                                       argv));
+    }
+
+    private static Result<CommandOutput> bounded(List<String> argv, Duration limit, Path file) {
+        return Result.lift(notRun(argv),
+                           () -> new ProcessBuilder(argv).redirectErrorStream(true)
+                                                         .redirectOutput(file.toFile())
+                                                         .start())
+                     .flatMap(process -> exitWithin(process, argv, limit))
+                     .flatMap(exit -> Result.lift(notRun(argv),
+                                                  () -> Files.readString(file))
+                                            .map(text -> CommandOutput.commandOutput(exit, text)));
+    }
+
+    private static Result<Integer> exitWithin(Process process, List<String> argv, Duration limit) {
+        return Result.lift(notRun(argv),
+                           (ThrowingFn0<Boolean>)() -> process.waitFor(limit.toMillis(),
+                                                                       TimeUnit.MILLISECONDS))
+                     .flatMap(exited -> afterWait(exited, process, argv, limit));
+    }
+
+    private static Result<Integer> afterWait(boolean exited, Process process, List<String> argv, Duration limit) {
+        return exited
+               ? success(process.exitValue())
+               : expired(process, argv, limit);
+    }
+
+    private static Result<Integer> expired(Process process, List<String> argv, Duration limit) {
+        process.descendants().forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
+
+        return Result.lift(notRun(argv), (ThrowingFn0<Integer>) process::waitFor).flatMap(_ -> NotRun.notRun(String.join(" ",
+                                                                                                                         argv),
+                                                                                                             "exceeded the deadline of " + limit)
+                                                                                                     .result());
+    }
+
+    /// The command's own answer, after its output file is gone: a file that cannot be removed fails the call, so it is never
+    /// left behind unseen.
+    private static Result<CommandOutput> released(Path file, Result<CommandOutput> answer, List<String> argv) {
+        return Result.lift(notRun(argv),
+                           () -> Files.deleteIfExists(file))
+                     .flatMap(_ -> answer);
     }
 
     private static Result<Option<String>> find(Path root, String path) {
@@ -111,6 +167,13 @@ public sealed interface HostAdapters {
     /// here, in the adapter file the access gate names (`Files.read*` is refused anywhere else outside the seam).
     static Result<BasicFileAttributes> attributes(Path path, Fn1<HostError, Throwable> failure) {
         return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class));
+    }
+
+    /// The bytes of a file the agent itself wrote (a sealed record read back to be forced again), by a read that can fail, with the
+    /// caller's own failure: the file's bytes as they are, never decoded. Here, beside `attributes`, because `Files.read*` is refused
+    /// anywhere else outside the seam (the access gate names this adapter file).
+    static Result<byte[]> bytes(Path file, Fn1<Cause, Throwable> failure) {
+        return Result.lift(failure, () -> Files.readAllBytes(file));
     }
 
     private static Result<Option<String>> absentIsAnAnswer(Cause cause) {

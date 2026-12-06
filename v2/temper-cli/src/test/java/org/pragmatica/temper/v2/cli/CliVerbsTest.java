@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
 
@@ -35,7 +36,11 @@ class CliVerbsTest {
                        () -> Instant.parse("2026-12-05T10:00:00Z"),
                        _ -> Unit.unit(),
                        Option::none,
-                       (_, _) -> Result.success(Unit.unit()));
+                       (_, _) -> Result.success(Unit.unit()),
+                       (_, _) -> {
+                           throw new AssertionError("a plain verb bundles nothing");
+                       },
+                       ProtocolSubmitCodec.PROTOCOL);
     }
 
     private Cli.Answer run(String... args) {
@@ -44,11 +49,11 @@ class CliVerbsTest {
 
     @Test
     void show_namesTheTicket_readsItsRouteAndPrintsTheBody() {
-        var answer = run("show", "t-1", "--json");
+        var answer = run("show", "t10000000000", "--json");
 
         assertThat(answer.code()).isZero();
-        assertThat(answer.out()).isEqualTo("show t-1\n");
-        assertThat(calls).containsExactly("show t-1");
+        assertThat(answer.out()).isEqualTo("show t10000000000\n");
+        assertThat(calls).containsExactly("show t10000000000");
     }
 
     @Test
@@ -81,30 +86,31 @@ class CliVerbsTest {
 
     @Test
     void cancel_needsTheLane_andSendsIt() {
-        assertThat(run("cancel", "t-1").code()).isEqualTo(30);
-        assertThat(run("cancel", "t-1", "--lane", "lane-a").out()).isEqualTo("cancel t-1 lane-a\n");
+        assertThat(run("cancel", "t10000000000").code()).isEqualTo(30);
+        assertThat(run("cancel", "t10000000000", "--lane", "lane-a").out()).isEqualTo("cancel t10000000000 lane-a\n");
     }
 
     @Test
-    void buildExecAndLog_refuseWithUsageAndSayWhy() {
+    void buildAndExecWithoutASource_areUsageNamingIt_andLogRefusesSayingWhy() {
         assertThat(run("build").code()).isEqualTo(30);
-        assertThat(run("build").err()).contains("source bundle");
-        assertThat(run("exec").err()).contains("source bundle");
+        assertThat(run("build").err()).contains("--src");
+        assertThat(run("exec").err()).contains("--src");
         assertThat(run("log").err()).contains("no log route");
+        assertThat(calls).isEmpty();
     }
 
     @Test
     void wait_withoutADeadlineOrAResultFileOrWithAPrSubject_isUsage() {
-        assertThat(run("wait", "ticket:t-1", "--result", "r.json").err()).contains("--deadline");
-        assertThat(run("wait", "ticket:t-1", "--deadline", "1").err()).contains("--result");
+        assertThat(run("wait", "ticket:t10000000000", "--result", "r.json").err()).contains("--deadline");
+        assertThat(run("wait", "ticket:t10000000000", "--deadline", "1").err()).contains("--result");
         assertThat(run("wait", "pr:5", "--deadline", "1", "--result", "r.json").err()).contains("pr:5");
         assertThat(run("wait", "--deadline", "1", "--result", "r.json").code()).isEqualTo(30);
-        assertThat(run("wait", "ticket:t-1", "--deadline", "0", "--result", "r.json").code()).isEqualTo(30);
+        assertThat(run("wait", "ticket:t10000000000", "--deadline", "0", "--result", "r.json").code()).isEqualTo(30);
     }
 
     @Test
     void aVerbWithNoController_refusesWithTheConfigurationsCode() {
-        var answer = Cli.run(List.of("show", "t-1"), Refusal.auth("TEMPER_KEY is not set").<Env> result());
+        var answer = Cli.run(List.of("show", "t10000000000"), Refusal.auth("TEMPER_KEY is not set").<Env> result());
 
         assertThat(answer.code()).isEqualTo(31);
         assertThat(answer.err()).contains("TEMPER_KEY");
@@ -139,6 +145,16 @@ class CliVerbsTest {
         @Override
         public Result<String> cancel(String ticketId, String lane) {
             return said("cancel " + ticketId + " " + lane);
+        }
+
+        @Override
+        public Result<String> upload(byte[] bundle) {
+            return said("upload");
+        }
+
+        @Override
+        public Result<String> submit(String body) {
+            return said("submit");
         }
 
         private Result<String> said(String call) {

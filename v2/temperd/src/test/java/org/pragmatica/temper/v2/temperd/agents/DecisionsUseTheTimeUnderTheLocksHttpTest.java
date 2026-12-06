@@ -23,12 +23,12 @@ class DecisionsUseTheTimeUnderTheLocksHttpTest extends AgentsTestBase {
     @Test
     void poll_waitingForTheLocks_judgesTheOfferByTheTimeItGotThem() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("aging", "OFFERED", offered(HOST_A, 1, 1, OFFER_AGE_SECONDS), 1);
+        insertTicket("aging0000000", "OFFERED", offered(HOST_A, 1, 1, OFFER_AGE_SECONDS), 1);
         var expiredAfter = Instant.now().plusSeconds(OFFER_LIFE_SECONDS - OFFER_AGE_SECONDS).plusMillis(100);
         CompletableFuture<HttpResponse<String>> pending;
 
         try (var held = holdHosts()) {
-            pending = postLater(HOST_A, poll(1, List.of(accepted("aging", 1))));
+            pending = postLater(HOST_A, poll(1, List.of(accepted("aging0000000", 1))));
             queuedUntil(held, pending, expiredAfter);
             held.release();
         }
@@ -36,26 +36,26 @@ class DecisionsUseTheTimeUnderTheLocksHttpTest extends AgentsTestBase {
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(answer(response).running()).isEmpty();
-        assertThat(answer(response).revoked()).extracting(id -> id.value()).containsExactly("aging");
-        assertThat(query("SELECT state FROM tickets WHERE id = 'aging'")).isNotEqualTo("RUNNING");
+        assertThat(answer(response).revoked()).extracting(id -> id.value()).containsExactly("aging0000000");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'aging0000000'")).isNotEqualTo("RUNNING");
     }
 
     @Test
     void upload_waitingForTheLocks_isIngestedAtTheTimeItGotThem() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
         CompletableFuture<HttpResponse<String>> pending;
         Instant observed;
 
         try (var held = holdHosts()) {
-            pending = uploadLater(keyOf(HOST_A), "held", recordJson("held", HOST_A, 1, "agent-1"));
+            pending = uploadLater(keyOf(HOST_A), "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1"));
             observed = queuedUntil(held, pending, Instant.MIN);
             held.release();
         }
         var response = pending.join();
 
         assertThat(response.statusCode()).isEqualTo(201);
-        assertThat(Instant.parse(query("SELECT state_detail->>'at' FROM tickets WHERE id = 'held'"))).isAfterOrEqualTo(observed);
+        assertThat(Instant.parse(query("SELECT state_detail->>'at' FROM tickets WHERE id = 'held00000000'"))).isAfterOrEqualTo(observed);
     }
 
     /// Returns once the waiter's backend is seen blocked by `held` and the clock is past `notBefore`; the instant the wait was seen.

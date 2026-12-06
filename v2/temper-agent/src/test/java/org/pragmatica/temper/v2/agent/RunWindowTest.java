@@ -30,11 +30,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// seal gets is the row's value, so a path that drops a read, reads the wrong baseline or reads another unit's cgroup turns one
 /// of them red. The unit twins of the table stay in `WindowTableTest` and `WindowReaderTest`.
 class RunWindowTest {
-    private static final TicketId ID = FakeTickets.id("7");
+    private static final TicketId ID = FakeTickets.id("700000000000");
     private static final Exit FAILED = Exit.Exited.exited(1);
     private static final Exit OOM = Exit.Oom.oom();
-    private static final String JOB = "temper.slice/temper-job-7.service";
-    private static final String ISO = "temper.slice/temper-iso-7.slice";
+    private static final String JOB = "temper.slice/temper-job-700000000000.service";
+    private static final String ISO = "temper.slice/temper-iso-700000000000.slice";
     private static final String ENTERED = "Thu 2026-12-03 09:00:00 UTC";
     private static final String GLOBAL_LINE = "Out of memory: Killed process 4242 (java) total-vm:1kB\n";
 
@@ -45,7 +45,7 @@ class RunWindowTest {
             var tickets = FakeTickets.empty();
             var window = RunWindow.runWindow(tickets, host.reader());
 
-            tickets.file("7", BookPaths.GRANT, window.grantText(1, 3, 100).unwrap());
+            tickets.file("700000000000", BookPaths.GRANT, window.grantText(1, 3, 100).unwrap());
             return new Run(host, tickets, window);
         }
 
@@ -243,7 +243,7 @@ class RunWindowTest {
     @Test
     void aSealWithoutAGrantFileHasNoBaselineAndFails(@TempDir Path root) {
         var host = baselineHost(root, false);
-        var window = RunWindow.runWindow(FakeTickets.empty().bare("7"), host.reader());
+        var window = RunWindow.runWindow(FakeTickets.empty().bare("700000000000"), host.reader());
 
         assertThat(window.atSeal(ID, false, FAILED).isFailure()).isTrue();
     }
@@ -251,7 +251,7 @@ class RunWindowTest {
     @Test
     void aGrantFileWithoutABaselineFailsNeverReadsAsAZeroBaseline(@TempDir Path root) {
         var host = baselineHost(root, false);
-        var window = RunWindow.runWindow(FakeTickets.empty().granted("7", 100), host.reader());
+        var window = RunWindow.runWindow(FakeTickets.empty().granted("700000000000", 100), host.reader());
 
         assertThat(window.atSeal(ID, false, FAILED).isFailure()).isTrue();
     }

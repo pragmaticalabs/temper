@@ -15,8 +15,8 @@ class RetireStopsPollHttpTest extends AdminTestBase {
     @Test
     void poll_afterRetireOfAHostThatStillPolls_isGone() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
-        insertTicket("waiting", "WAITING", "{}", 0);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("waiting00000", "WAITING", "{}", 0);
         assertThat(poll(HOST_A, poll(1, List.of())).statusCode()).as("a live host polls").isEqualTo(200);
         assertThat(admin("/api/v1/hosts/" + HOST_A + "/retire?cause=ours", OPS_KEY).statusCode()).isEqualTo(200);
         var afterPollSeq = query("SELECT answer_seq FROM hosts WHERE name = '" + HOST_A + "'");
@@ -32,13 +32,13 @@ class RetireStopsPollHttpTest extends AdminTestBase {
     void retire_sealsTheHostsRunningTicketsLostAndOnlyThose() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertHost(HOST_B, "ACTIVE", 1);
-        insertTicket("runningOnA", "RUNNING", running(HOST_A, 1), 1);
-        insertTicket("runningOnB", "RUNNING", running(HOST_B, 1), 1);
-        insertTicket("offeredToA", "OFFERED", offered(HOST_A, 1, 1), 1);
-        insertTicket("waiting", "WAITING", "{}", 0);
+        insertTicket("runningona00", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("runningonb00", "RUNNING", running(HOST_B, 1), 1);
+        insertTicket("offeredtoa00", "OFFERED", offered(HOST_A, 1, 1), 1);
+        insertTicket("waiting00000", "WAITING", "{}", 0);
         assertThat(admin("/api/v1/hosts/" + HOST_A + "/retire?cause=service", OPS_KEY).statusCode()).isEqualTo(200);
-        assertThat(query("SELECT string_agg(id || '/' || state, ',' ORDER BY id) FROM tickets")).isEqualTo("offeredToA/OFFERED,runningOnA/SEALED,runningOnB/RUNNING,waiting/WAITING");
-        assertThat(query("SELECT state_detail->>'verdict' FROM tickets WHERE id = 'runningOnA'")).isEqualTo("LOST(host-retired)");
+        assertThat(query("SELECT string_agg(id || '/' || state, ',' ORDER BY id) FROM tickets")).isEqualTo("offeredtoa00/OFFERED,runningona00/SEALED,runningonb00/RUNNING,waiting00000/WAITING");
+        assertThat(query("SELECT state_detail->>'verdict' FROM tickets WHERE id = 'runningona00'")).isEqualTo("LOST(host-retired)");
         assertThat(query("SELECT state FROM hosts WHERE name = '" + HOST_B + "'")).isEqualTo("ACTIVE");
         assertThat(poll(HOST_B, poll(1, List.of())).statusCode()).as("the other host still polls").isEqualTo(200);
     }

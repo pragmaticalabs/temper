@@ -11,9 +11,9 @@ class RecordUploadIsPutHttpTest extends AgentsTestBase {
     @Test
     void put_ofAValidRecord_isStored() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
 
-        var stored = uploadRecord(keyOf(HOST_A), "held", recordJson("held", HOST_A, 1, "agent-1"));
+        var stored = uploadRecord(keyOf(HOST_A), "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1"));
 
         assertThat(stored.statusCode()).isEqualTo(201);
         assertThat(query("SELECT count(*) FROM records")).isEqualTo("1");
@@ -22,12 +22,12 @@ class RecordUploadIsPutHttpTest extends AgentsTestBase {
     @Test
     void post_ofAValidRecord_isNotServedAndWritesNothing() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
 
-        var posted = postRecord(keyOf(HOST_A), "held", recordJson("held", HOST_A, 1, "agent-1"));
+        var posted = postRecord(keyOf(HOST_A), "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1"));
 
         assertThat(posted.statusCode()).isIn(404, 405);
         assertThat(query("SELECT count(*) FROM records")).isEqualTo("0");
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("RUNNING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("RUNNING");
     }
 }

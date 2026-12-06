@@ -32,7 +32,7 @@ class UnreadableHostInputIsNotAbsentTest {
     }
 
     private static Result<Decision> decide(FakeHost host, FakeTickets tickets) {
-        return BookFixture.admission(host, tickets).decide(BookFixture.offer("t1", GIB), Option.none());
+        return BookFixture.admission(host, tickets).decide(BookFixture.offer("t00000000001", GIB), Option.none());
     }
 
     private static String message(Result<?> result) {
@@ -78,9 +78,9 @@ class UnreadableHostInputIsNotAbsentTest {
 
     @Test
     void aRunningJobsMemoryCurrentThatCannotBeReadIsUnreadableNeverAbsent(@TempDir Path root) throws IOException {
-        var path = HostPath.CGROUP_MEMORY_CURRENT.in(BookPaths.jobCgroup(TicketId.fromWire("g1"))).unwrap();
-        var host = BookFixture.host(root, BookFixture.DEFAULT_QUEUE_MAX, BookFixture.DEFAULT_MEM_TOTAL, Map.of("g1", GIB));
-        var shown = deniedMessage(onDisk(root, path), host, FakeTickets.empty().granted("g1", GIB));
+        var path = HostPath.CGROUP_MEMORY_CURRENT.in(BookPaths.jobCgroup(TicketId.fromWire("g00000000001"))).unwrap();
+        var host = BookFixture.host(root, BookFixture.DEFAULT_QUEUE_MAX, BookFixture.DEFAULT_MEM_TOTAL, Map.of("g00000000001", GIB));
+        var shown = deniedMessage(onDisk(root, path), host, FakeTickets.empty().granted("g00000000001", GIB));
 
         assertThat(shown).contains(UNREADABLE + path).doesNotContain(ABSENT);
     }

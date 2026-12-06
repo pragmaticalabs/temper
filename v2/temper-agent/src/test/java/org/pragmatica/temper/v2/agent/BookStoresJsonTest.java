@@ -18,14 +18,14 @@ class BookStoresJsonTest {
 
     @Test
     void theAcceptRecordReadsBackAsWritten() {
-        var record = AcceptRecord.acceptRecord(FakeTickets.id("t1"), 7, 8L << 30);
+        var record = AcceptRecord.acceptRecord(FakeTickets.id("t00000000001"), 7, 8L << 30);
 
         assertThat(BookStores.acceptRecord(BookStores.acceptText(record).unwrap()).unwrap()).isEqualTo(record);
     }
 
     @Test
     void theAcceptFileHasExactlyTheKeysIdSeqAndB() {
-        var text = BookStores.acceptText(AcceptRecord.acceptRecord(FakeTickets.id("t1"), 7, 5)).unwrap();
+        var text = BookStores.acceptText(AcceptRecord.acceptRecord(FakeTickets.id("t00000000001"), 7, 5)).unwrap();
 
         assertThat(MAPPER.readString(text, Map.class).unwrap().keySet()).containsExactlyInAnyOrder("id", "seq", "b");
     }
@@ -47,9 +47,9 @@ class BookStoresJsonTest {
 
     @Test
     void anAcceptFileThatIsAbsentIsNoneAndOneThatIsNotJsonIsAFailure() {
-        var store = BookStores.jsonStore(FakeTickets.empty().bare("t1").file("t2", BookPaths.ACCEPT, "oops"));
+        var store = BookStores.jsonStore(FakeTickets.empty().bare("t00000000001").file("t00000000002", BookPaths.ACCEPT, "oops"));
 
-        assertThat(store.accept(FakeTickets.id("t1")).unwrap().isEmpty()).isTrue();
-        assertThat(store.accept(FakeTickets.id("t2")).isFailure()).isTrue();
+        assertThat(store.accept(FakeTickets.id("t00000000001")).unwrap().isEmpty()).isTrue();
+        assertThat(store.accept(FakeTickets.id("t00000000002")).isFailure()).isTrue();
     }
 }

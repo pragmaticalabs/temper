@@ -15,24 +15,25 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// C-S5M-VERBS: the CLI refuses exactly four invocations, `build`, `exec`, `log` and `lane --close`, each with exit 30 and a
+/// C-S5M-VERBS, after the source bundle WP made `build` and `exec` live: the CLI refuses exactly two invocations, `log` and `lane --close`, each with exit 30 and a
 /// reason that names it, and a fifth cannot join silently. A refusal is a well-formed invocation that ends 30 without asking
 /// the controller anything; the table holds a well-formed invocation of every verb the synopsis names, so a verb added to the
 /// synopsis without a row, or a verb that starts refusing, turns this red.
 class RefusingVerbsTest {
-    private static final Set<String> REFUSED = Set.of("build", "exec", "log", "lane --close");
+    private static final Set<String> REFUSED = Set.of("log", "lane --close");
     private static final Pattern SYNOPSIS_VERBS = Pattern.compile("<([a-z|]+)>");
 
     private final List<String> asked = new ArrayList<>();
 
     @Test
-    void exactlyFourInvocationsAreRefused_andEachNamesItsReason() {
+    void exactlyTwoInvocationsAreRefused_andEachNamesItsReason() {
         var refused = new TreeSet<String>();
 
         wellFormed().forEach((label, args) -> collectRefusal(refused, label, args));
@@ -82,12 +83,12 @@ class RefusingVerbsTest {
     private static Map<String, List<String>> wellFormed() {
         var table = new LinkedHashMap<String, List<String>>();
 
-        table.put("build", List.of("build", "src", "--lane", "lane-a"));
-        table.put("exec", List.of("exec", "spec.json", "--lane", "lane-a"));
-        table.put("wait", List.of("wait", "ticket:t-1", "--deadline", "1", "--result", "r.json"));
-        table.put("show", List.of("show", "t-1"));
-        table.put("log", List.of("log", "t-1"));
-        table.put("cancel", List.of("cancel", "t-1", "--lane", "lane-a"));
+        table.put("build", List.of("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify"));
+        table.put("exec", List.of("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--mem", "4", "--", "true"));
+        table.put("wait", List.of("wait", "ticket:t10000000000", "--deadline", "1", "--result", "r.json"));
+        table.put("show", List.of("show", "t10000000000"));
+        table.put("log", List.of("log", "t10000000000"));
+        table.put("cancel", List.of("cancel", "t10000000000", "--lane", "lane-a"));
         table.put("queue", List.of("queue"));
         table.put("hosts", List.of("hosts"));
         table.put("alarms", List.of("alarms"));
@@ -120,7 +121,9 @@ class RefusingVerbsTest {
                        hourlyClock(),
                        _ -> Unit.unit(),
                        Option::none,
-                       (_, _) -> Result.success(Unit.unit()));
+                       (_, _) -> Result.success(Unit.unit()),
+                       (_, _) -> Result.success(Sources.Bundle.bundle("0".repeat(40), new byte[0])),
+                       ProtocolSubmitCodec.PROTOCOL);
     }
 
     private static InstantSource hourlyClock() {
@@ -158,6 +161,16 @@ class RefusingVerbsTest {
         @Override
         public Result<String> cancel(String ticketId, String lane) {
             return said("cancel");
+        }
+
+        @Override
+        public Result<String> upload(byte[] bundle) {
+            return said("upload");
+        }
+
+        @Override
+        public Result<String> submit(String body) {
+            return said("submit");
         }
 
         private Result<String> said(String call) {

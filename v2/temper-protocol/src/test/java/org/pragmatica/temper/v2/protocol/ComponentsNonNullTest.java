@@ -37,7 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// turn (every construction path ends there), and the JSON read, with a JSON null at every path of every sample.
 class ComponentsNonNullTest {
     private static final JsonMapper MAPPER = ProtocolJson.mapper();
-    private static final TicketId ID = TicketId.ticketId("t1").unwrap();
+    private static final TicketId ID = TicketId.ticketId("t00000000001").unwrap();
 
     /// Records exempt from the invariant, with the reason; the only one is the raw input that `Spec.parse` validates.
     private static final Map<Class<?>, String> EXEMPT = Map.of(RawSpec.class, "the unvalidated input form: Spec.parse refuses a missing part as Malformed");

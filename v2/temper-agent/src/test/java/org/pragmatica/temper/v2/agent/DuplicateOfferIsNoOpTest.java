@@ -20,8 +20,8 @@ import static org.pragmatica.temper.v2.agent.BookFixture.SEQ;
 class DuplicateOfferIsNoOpTest {
     @Test
     void theSameOfferDeliveredTwiceLeavesTheBudgetUnchanged(@TempDir Path root) {
-        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().accepted("t1", SEQ, 5 * GIB));
-        var offer = BookFixture.offer("t1", 5 * GIB);
+        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().accepted("t00000000001", SEQ, 5 * GIB));
+        var offer = BookFixture.offer("t00000000001", 5 * GIB);
         var decision = admission.decide(offer, Option.none()).unwrap();
 
         assertThat(decision).isEqualTo(Decision.accepted(offer, 5 * GIB));
@@ -31,9 +31,9 @@ class DuplicateOfferIsNoOpTest {
 
     @Test
     void aNoOpStaysListedAndStatesTheBudgetTheBookHolds(@TempDir Path root) {
-        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().accepted("t1", SEQ, 3 * GIB));
-        var id = FakeTickets.id("t1");
-        var accepted = (Decision.Accepted) admission.decide(BookFixture.offer("t1", 5 * GIB), Option.none()).unwrap();
+        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().accepted("t00000000001", SEQ, 3 * GIB));
+        var id = FakeTickets.id("t00000000001");
+        var accepted = (Decision.Accepted) admission.decide(BookFixture.offer("t00000000001", 5 * GIB), Option.none()).unwrap();
 
         assertThat(accepted.record()).isEqualTo(AcceptRecord.acceptRecord(id, SEQ, 3 * GIB));
         assertThat(accepted.listed()).isEqualTo(PollBody.Accepted.accepted(id, SEQ));
@@ -41,17 +41,17 @@ class DuplicateOfferIsNoOpTest {
 
     @Test
     void aNewSeqForAnIdWithAnAcceptIsRefusedAsIdInBook(@TempDir Path root) {
-        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().accepted("t1", SEQ, 2 * GIB));
-        var offer = BookFixture.reoffer("t1", 2 * GIB, SEQ + 1);
+        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().accepted("t00000000001", SEQ, 2 * GIB));
+        var offer = BookFixture.reoffer("t00000000001", 2 * GIB, SEQ + 1);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.refused(offer, Refusal.ID_IN_BOOK));
     }
 
     @Test
     void aNewSeqWhileGrantJsonExistsIsRefusedAsIdInBook(@TempDir Path root) {
-        var tickets = FakeTickets.empty().accepted("t1", SEQ, 2 * GIB).granted("t1", 2 * GIB);
+        var tickets = FakeTickets.empty().accepted("t00000000001", SEQ, 2 * GIB).granted("t00000000001", 2 * GIB);
         var admission = BookFixture.admission(BookFixture.host(root), tickets);
-        var offer = BookFixture.reoffer("t1", 2 * GIB, SEQ + 1);
+        var offer = BookFixture.reoffer("t00000000001", 2 * GIB, SEQ + 1);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.refused(offer, Refusal.ID_IN_BOOK));
     }
@@ -60,9 +60,9 @@ class DuplicateOfferIsNoOpTest {
     /// agent refuses both (the controller's CAS settles which offer stands).
     @Test
     void anIdWithOnlyAGrantRefusesEveryOffer(@TempDir Path root) {
-        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().granted("g1", 2 * GIB));
-        var same = BookFixture.offer("g1", 2 * GIB);
-        var newer = BookFixture.reoffer("g1", 2 * GIB, SEQ + 1);
+        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().granted("g00000000001", 2 * GIB));
+        var same = BookFixture.offer("g00000000001", 2 * GIB);
+        var newer = BookFixture.reoffer("g00000000001", 2 * GIB, SEQ + 1);
 
         assertThat(admission.decide(same, Option.none()).unwrap()).isEqualTo(Decision.refused(same, Refusal.ID_IN_BOOK));
         assertThat(admission.decide(newer, Option.none()).unwrap()).isEqualTo(Decision.refused(newer, Refusal.ID_IN_BOOK));
@@ -70,17 +70,17 @@ class DuplicateOfferIsNoOpTest {
 
     @Test
     void aRefusedReofferLeavesTheBudgetUnchanged(@TempDir Path root) {
-        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().accepted("t1", SEQ, 2 * GIB));
+        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().accepted("t00000000001", SEQ, 2 * GIB));
 
-        admission.decide(BookFixture.reoffer("t1", 2 * GIB, SEQ + 1), Option.none()).unwrap();
+        admission.decide(BookFixture.reoffer("t00000000001", 2 * GIB, SEQ + 1), Option.none()).unwrap();
 
         assertThat(admission.standing().unwrap().book()).isEqualTo(2 * GIB);
     }
 
     @Test
     void aSealedIdIsOutOfTheBookSoItsOfferIsDecidedOnItsMerits(@TempDir Path root) {
-        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().accepted("t1", SEQ, 2 * GIB).sealed("t1"));
-        var offer = BookFixture.reoffer("t1", 2 * GIB, SEQ + 1);
+        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().accepted("t00000000001", SEQ, 2 * GIB).sealed("t00000000001"));
+        var offer = BookFixture.reoffer("t00000000001", 2 * GIB, SEQ + 1);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.accepted(offer, 2 * GIB));
     }

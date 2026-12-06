@@ -18,14 +18,14 @@ import static org.pragmatica.temper.v2.agent.BookFixture.SEQ;
 /// directory's name; a file that states another ticket's id is unreadable, never a book entry counted under one id or the other.
 class AcceptFileNamesItsOwnTicketTest {
     private static FakeTickets misfiled() {
-        return FakeTickets.empty().file("a1", BookPaths.ACCEPT, BookStores.acceptText(AcceptRecord.acceptRecord(FakeTickets.id("b2"), SEQ, GIB)).unwrap());
+        return FakeTickets.empty().file("a00000000001", BookPaths.ACCEPT, BookStores.acceptText(AcceptRecord.acceptRecord(FakeTickets.id("b00000000002"), SEQ, GIB)).unwrap());
     }
 
     @Test
     void anAcceptFileThatStatesItsDirectorysIdIsRead() {
-        var tickets = FakeTickets.empty().accepted("a1", SEQ, GIB);
+        var tickets = FakeTickets.empty().accepted("a00000000001", SEQ, GIB);
 
-        assertThat(JobBook.jobBook(BookStores.jsonStore(tickets)).unwrap().find(FakeTickets.id("a1")).isPresent()).isTrue();
+        assertThat(JobBook.jobBook(BookStores.jsonStore(tickets)).unwrap().find(FakeTickets.id("a00000000001")).isPresent()).isTrue();
     }
 
     @Test
@@ -37,7 +37,7 @@ class AcceptFileNamesItsOwnTicketTest {
     void anAcceptFileThatStatesAnotherIdFailsTheDecisionAndTheStanding(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root), misfiled());
 
-        assertThat(admission.decide(BookFixture.offer("b2", GIB), Option.none()).isFailure()).isTrue();
+        assertThat(admission.decide(BookFixture.offer("b00000000002", GIB), Option.none()).isFailure()).isTrue();
         assertThat(admission.standing().isFailure()).isTrue();
     }
 }

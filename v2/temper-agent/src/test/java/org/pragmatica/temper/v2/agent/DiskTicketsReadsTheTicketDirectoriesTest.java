@@ -24,15 +24,15 @@ class DiskTicketsReadsTheTicketDirectoriesTest {
     @Test
     void listsTheIdsAndReadsFiles(@TempDir Path state) throws Exception {
         var tickets = state.resolve("tickets");
-        Files.createDirectories(tickets.resolve("b-2"));
-        Files.createDirectories(tickets.resolve("a-1"));
-        Files.writeString(tickets.resolve("a-1").resolve("accept.json"), "{\"x\":1}");
+        Files.createDirectories(tickets.resolve("b00000000002"));
+        Files.createDirectories(tickets.resolve("a00000000001"));
+        Files.writeString(tickets.resolve("a00000000001").resolve("accept.json"), "{\"x\":1}");
 
         var files = over(state, tickets.toString());
 
-        assertThat(files.tickets().unwrap()).containsExactly(TicketId.fromWire("a-1"), TicketId.fromWire("b-2"));
-        assertThat(files.find(TicketId.fromWire("a-1"), "accept.json").unwrap()).isEqualTo(Option.some("{\"x\":1}"));
-        assertThat(files.find(TicketId.fromWire("b-2"), "accept.json").unwrap()).isEqualTo(Option.none());
+        assertThat(files.tickets().unwrap()).containsExactly(TicketId.fromWire("a00000000001"), TicketId.fromWire("b00000000002"));
+        assertThat(files.find(TicketId.fromWire("a00000000001"), "accept.json").unwrap()).isEqualTo(Option.some("{\"x\":1}"));
+        assertThat(files.find(TicketId.fromWire("b00000000002"), "accept.json").unwrap()).isEqualTo(Option.none());
     }
 
     @Test

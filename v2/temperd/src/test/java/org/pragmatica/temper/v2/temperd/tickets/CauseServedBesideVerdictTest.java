@@ -45,9 +45,9 @@ class CauseServedBesideVerdictTest {
 
     @Test
     void get_cancelledTicket_isServedCauseCancelled() throws Exception {
-        harness.insertTicket("t-cancelled", "lane-a", SUBMITTED, sealed(Verdict.Cancelled.cancelled()));
+        harness.insertTicket("tcancelled00", "lane-a", SUBMITTED, sealed(Verdict.Cancelled.cancelled()));
 
-        var body = json(harness.get("/api/v1/tickets/t-cancelled", SUBMIT_KEY).body());
+        var body = json(harness.get("/api/v1/tickets/tcancelled00", SUBMIT_KEY).body());
 
         assertThat(body.get("verdict").asString()).isEqualTo("CANCELLED");
         assertThat(body.get("cause").asString()).isEqualTo("cancelled");
@@ -55,11 +55,11 @@ class CauseServedBesideVerdictTest {
 
     @Test
     void get_lostByTheControllerAndExpired_areServedTheirOwnCauses() throws Exception {
-        harness.insertTicket("t-hostless", "lane-a", SUBMITTED, sealed(Verdict.Lost.lost(LostReason.HOST_RETIRED)));
-        harness.insertTicket("t-expired", "lane-a", SUBMITTED, sealed(Verdict.Expired.expired()));
+        harness.insertTicket("thostless000", "lane-a", SUBMITTED, sealed(Verdict.Lost.lost(LostReason.HOST_RETIRED)));
+        harness.insertTicket("texpired0000", "lane-a", SUBMITTED, sealed(Verdict.Expired.expired()));
 
-        var lost = json(harness.get("/api/v1/tickets/t-hostless", SUBMIT_KEY).body());
-        var expired = json(harness.get("/api/v1/tickets/t-expired", SUBMIT_KEY).body());
+        var lost = json(harness.get("/api/v1/tickets/thostless000", SUBMIT_KEY).body());
+        var expired = json(harness.get("/api/v1/tickets/texpired0000", SUBMIT_KEY).body());
 
         assertThat(lost.get("verdict").asString()).isEqualTo("LOST(host-retired)");
         assertThat(lost.get("cause").asString()).isNotEqualTo("none");
@@ -69,13 +69,13 @@ class CauseServedBesideVerdictTest {
 
     @Test
     void get_sameRedRun_isDiskWithoutRoomAndProductWithRoom() throws Exception {
-        harness.insertTicket("t-low", "lane-a", SUBMITTED, ingested("hash-low"));
-        harness.insertRecord("t-low", "hash-low", record("t-low", Exit.Exited.exited(1), Option.some(1), Option.some(100L << 20)));
-        harness.insertTicket("t-roomy", "lane-a", SUBMITTED, ingested("hash-roomy"));
-        harness.insertRecord("t-roomy", "hash-roomy", record("t-roomy", Exit.Exited.exited(1), Option.some(1), Option.some(100L << 30)));
+        harness.insertTicket("tlow00000000", "lane-a", SUBMITTED, ingested("hash-low"));
+        harness.insertRecord("tlow00000000", "hash-low", record("tlow00000000", Exit.Exited.exited(1), Option.some(1), Option.some(100L << 20)));
+        harness.insertTicket("troomy000000", "lane-a", SUBMITTED, ingested("hash-roomy"));
+        harness.insertRecord("troomy000000", "hash-roomy", record("troomy000000", Exit.Exited.exited(1), Option.some(1), Option.some(100L << 30)));
 
-        var low = json(harness.get("/api/v1/tickets/t-low", SUBMIT_KEY).body());
-        var roomy = json(harness.get("/api/v1/tickets/t-roomy", SUBMIT_KEY).body());
+        var low = json(harness.get("/api/v1/tickets/tlow00000000", SUBMIT_KEY).body());
+        var roomy = json(harness.get("/api/v1/tickets/troomy000000", SUBMIT_KEY).body());
 
         assertThat(low.get("cause").asString()).isEqualTo("disk");
         assertThat(roomy.get("cause").asString()).isEqualTo("product");
@@ -84,13 +84,13 @@ class CauseServedBesideVerdictTest {
 
     @Test
     void get_lostUnitAndGreenRun_areServedOrphanedAndNone() throws Exception {
-        harness.insertTicket("t-vanished", "lane-a", SUBMITTED, ingested("hash-vanished"));
-        harness.insertRecord("t-vanished", "hash-vanished", record("t-vanished", Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none(), Option.none()));
-        harness.insertTicket("t-green", "lane-a", SUBMITTED, ingested("hash-green"));
-        harness.insertRecord("t-green", "hash-green", record("t-green", Exit.Exited.exited(0), Option.some(0), Option.none()));
+        harness.insertTicket("tvanished000", "lane-a", SUBMITTED, ingested("hash-vanished"));
+        harness.insertRecord("tvanished000", "hash-vanished", record("tvanished000", Exit.Lost.lost(LostReason.UNIT_VANISHED), Option.none(), Option.none()));
+        harness.insertTicket("tgreen000000", "lane-a", SUBMITTED, ingested("hash-green"));
+        harness.insertRecord("tgreen000000", "hash-green", record("tgreen000000", Exit.Exited.exited(0), Option.some(0), Option.none()));
 
-        var vanished = json(harness.get("/api/v1/tickets/t-vanished", SUBMIT_KEY).body());
-        var green = json(harness.get("/api/v1/tickets/t-green", SUBMIT_KEY).body());
+        var vanished = json(harness.get("/api/v1/tickets/tvanished000", SUBMIT_KEY).body());
+        var green = json(harness.get("/api/v1/tickets/tgreen000000", SUBMIT_KEY).body());
 
         assertThat(vanished.get("cause").asString()).isEqualTo("orphaned");
         assertThat(green.get("cause").asString()).isEqualTo("none");

@@ -21,6 +21,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.protocol.accept.Accept;
 import org.pragmatica.temper.v2.protocol.accept.AcceptAnswer;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.gate.Gate.Lookup;
 import org.pragmatica.temper.v2.temperd.gate.Gate.PostCommand;
 import org.pragmatica.temper.v2.temperd.gate.GateError.Answered;
@@ -62,10 +63,10 @@ public record GateRoutes() implements SliceRouterFactory<Gate> {
 
     @Override
     public SliceRouter create(Gate slice, JsonMapper jsonMapper, RouteMountMode mountMode) {
-        return SliceRouter.sliceRouter(RouteSource.routeSource(postRoute(slice), getRoute(slice)),
-                                       ErrorMapper.defaultMapper(),
-                                       ProtocolJson.mapper(),
-                                       mountMode);
+        return FaultLog.router(RouteSource.routeSource(postRoute(slice), getRoute(slice)),
+                               ErrorMapper.defaultMapper(),
+                               ProtocolJson.mapper(),
+                               mountMode);
     }
 
     private static Route<AcceptAnswer> postRoute(Gate slice) {

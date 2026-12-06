@@ -38,10 +38,10 @@ class CliWaitEndToEndTest {
 
     @Test
     void wait_ingestedGreenTicket_exitsZeroAndWritesTheWaitResultFile() throws Exception {
-        temperd.insertPassedTicket("e2e-1", "lane-e2e");
+        temperd.insertPassedTicket("e2e100000000", "lane-e2e");
 
         var file = directory.resolve("out/wait-result.json");
-        var answer = Main.run(List.of("wait", "ticket:e2e-1", "--deadline", "1", "--result", file.toString()),
+        var answer = Main.run(List.of("wait", "ticket:e2e100000000", "--deadline", "1", "--result", file.toString()),
                               Map.of("TEMPER_URL", temperd.url(), "TEMPER_KEY", LiveTemperd.KEY)::get);
 
         assertThat(answer.code()).as(answer.err()).isZero();
@@ -51,7 +51,7 @@ class CliWaitEndToEndTest {
         assertThat(result.code()).isZero();
         assertThat(result.outcome()).isEqualTo(WaitOutcome.OK);
         assertThat(result.subjects()).singleElement().satisfies(subject -> {
-            assertThat(subject.subject()).isEqualTo("ticket:e2e-1");
+            assertThat(subject.subject()).isEqualTo("ticket:e2e100000000");
             assertThat(subject.outcome()).isEqualTo(WaitOutcome.OK);
         });
         assertThat(Files.exists(file.resolveSibling("wait-result.json.tmp"))).isFalse();

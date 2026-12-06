@@ -18,7 +18,7 @@ class BudgetExceedsFleetRefusedCoreTest {
     private final Fleet fleet = Fleet.fleet(List.of(active("h1", 8, 1, 0), active("h2", 16, 1, 0)));
 
     private Submission of(long budget, Option<HostName> pin) {
-        return Fixtures.submission("t1", spec(1, false), 0, budget, 0, 3600, pin);
+        return Fixtures.submission("t00000000001", spec(1, false), 0, budget, 0, 3600, pin);
     }
 
     @Test

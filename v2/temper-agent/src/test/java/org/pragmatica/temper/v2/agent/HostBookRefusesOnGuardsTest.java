@@ -26,7 +26,7 @@ import static org.pragmatica.temper.v2.agent.WiredFixture.RESERVE;
 /// (`H=0` for the memory guards, the refusal `disk-low` for the disk) and, for the two alarms, raises it to the journal sink; the input
 /// one step inside the bound changes nothing.
 class HostBookRefusesOnGuardsTest {
-    private static final Refused OVER_HEADROOM = Refused.refused(TicketId.fromWire("o"), "over-headroom");
+    private static final Refused OVER_HEADROOM = Refused.refused(TicketId.fromWire("o00000000000"), "over-headroom");
 
     private record Run(List<Refused> refused, int accepted, List<Alarm> alarms) {}
 
@@ -38,7 +38,7 @@ class HostBookRefusesOnGuardsTest {
         var source = WiredFixture.source(host, FakeTickets.empty(), disk, refusals, raised);
 
         assertThat(source.snapshot(1).isSuccess()).isTrue();
-        assertThat(book.accept(BookFixture.offer("o", GIB)).isSuccess()).isTrue();
+        assertThat(book.accept(BookFixture.offer("o00000000000", GIB)).isSuccess()).isTrue();
         return new Run(refusals.listed(), writer.accepted.size(), raised);
     }
 
@@ -105,7 +105,7 @@ class HostBookRefusesOnGuardsTest {
     void diskFreeOneByteBelowTheFloor_refusesDiskLowAndRaisesNothing(@TempDir Path root) {
         var run = offerOnce(WiredFixture.quiet(root), _ -> success(DISK_FLOOR - 1));
 
-        assertThat(run.refused()).containsExactly(Refused.refused(TicketId.fromWire("o"), "disk-low"));
+        assertThat(run.refused()).containsExactly(Refused.refused(TicketId.fromWire("o00000000000"), "disk-low"));
         assertThat(run.accepted()).isZero();
         assertThat(run.alarms()).isEmpty();
     }
@@ -122,10 +122,10 @@ class HostBookRefusesOnGuardsTest {
     void diskLow_doesNotRefuseAnIdTheBookAlreadyAccepted(@TempDir Path root) {
         var writer = new WiredFixture.RecordingWriter();
         var refusals = Refusals.refusals();
-        var tickets = FakeTickets.empty().accepted("o", BookFixture.SEQ, GIB);
+        var tickets = FakeTickets.empty().accepted("o00000000000", BookFixture.SEQ, GIB);
         var book = WiredFixture.book(WiredFixture.quiet(root), tickets, _ -> success(0L), writer, refusals);
 
-        assertThat(book.accept(BookFixture.offer("o", GIB)).isSuccess()).isTrue();
+        assertThat(book.accept(BookFixture.offer("o00000000000", GIB)).isSuccess()).isTrue();
 
         assertThat(refusals.listed()).isEmpty();
     }
@@ -137,7 +137,7 @@ class HostBookRefusesOnGuardsTest {
         DiskProbe broken = _ -> Result.<Long> failure(org.pragmatica.lang.utils.Causes.cause("statfs failed"));
         var book = WiredFixture.book(WiredFixture.quiet(root), FakeTickets.empty(), broken, writer, refusals);
 
-        assertThat(book.accept(BookFixture.offer("o", GIB)).isFailure()).isTrue();
+        assertThat(book.accept(BookFixture.offer("o00000000000", GIB)).isFailure()).isTrue();
 
         assertThat(writer.accepted).isEmpty();
         assertThat(refusals.listed()).isEmpty();

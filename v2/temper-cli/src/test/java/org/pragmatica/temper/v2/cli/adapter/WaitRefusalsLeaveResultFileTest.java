@@ -33,7 +33,7 @@ class WaitRefusalsLeaveResultFileTest {
 
     @Test
     void missingKey_exits31_andTheResultFileHoldsCode31() throws Exception {
-        var answer = run(Map.of("TEMPER_URL", "http://127.0.0.1:1"), "wait", "ticket:t", "--deadline", "1", "--result", dir.resolve("r.json").toString());
+        var answer = run(Map.of("TEMPER_URL", "http://127.0.0.1:1"), "wait", "ticket:t00000000000", "--deadline", "1", "--result", dir.resolve("r.json").toString());
 
         assertThat(answer.code()).isEqualTo(31);
         assertThat(resultOf("r.json").code()).isEqualTo(31);
@@ -42,7 +42,7 @@ class WaitRefusalsLeaveResultFileTest {
 
     @Test
     void missingUrl_exits30_andTheResultFileHoldsCode30() throws Exception {
-        var answer = run(Map.of(), "wait", "ticket:t", "--deadline", "1", "--result", dir.resolve("r.json").toString());
+        var answer = run(Map.of(), "wait", "ticket:t00000000000", "--deadline", "1", "--result", dir.resolve("r.json").toString());
 
         assertThat(answer.code()).isEqualTo(30);
         assertThat(resultOf("r.json").code()).isEqualTo(30);
@@ -52,12 +52,12 @@ class WaitRefusalsLeaveResultFileTest {
     @Test
     void everyArgumentError_exits30_andLeavesAResultOfCode30() throws Exception {
         var result = dir.resolve("r.json").toString();
-        var bad = List.of(List.of("wait", "ticket:t", "--result", result),
+        var bad = List.of(List.of("wait", "ticket:t00000000000", "--result", result),
                           List.of("wait", "--deadline", "1", "--result", result),
                           List.of("wait", "pr:5", "--deadline", "1", "--result", result),
-                          List.of("wait", "ticket:t", "--deadline", "0", "--result", result),
-                          List.of("wait", "ticket:t", "--deadline", "1", "--unreach", "0", "--result", result),
-                          List.of("wait", "ticket:t", "--deadline", "1", "--bogus", "--result", result),
+                          List.of("wait", "ticket:t00000000000", "--deadline", "0", "--result", result),
+                          List.of("wait", "ticket:t00000000000", "--deadline", "1", "--unreach", "0", "--result", result),
+                          List.of("wait", "ticket:t00000000000", "--deadline", "1", "--bogus", "--result", result),
                           List.of("wait", "ticket:..", "--deadline", "1", "--result", result));
 
         for (var args : bad) {
@@ -69,7 +69,7 @@ class WaitRefusalsLeaveResultFileTest {
 
     @Test
     void withoutResult_noFileIsWritten_andTheExitIsUnchanged() throws Exception {
-        var answer = run(Map.of("TEMPER_URL", "http://127.0.0.1:1"), "wait", "ticket:t", "--deadline", "1");
+        var answer = run(Map.of("TEMPER_URL", "http://127.0.0.1:1"), "wait", "ticket:t00000000000", "--deadline", "1");
 
         assertThat(answer.code()).isEqualTo(31);
         try (var names = Files.list(dir)) {
@@ -83,7 +83,7 @@ class WaitRefusalsLeaveResultFileTest {
 
         Files.writeString(blocked, "x");
 
-        var answer = run(Map.of("TEMPER_URL", "http://127.0.0.1:1"), "wait", "ticket:t", "--deadline", "1", "--result", blocked.resolve("r.json").toString());
+        var answer = run(Map.of("TEMPER_URL", "http://127.0.0.1:1"), "wait", "ticket:t00000000000", "--deadline", "1", "--result", blocked.resolve("r.json").toString());
 
         assertThat(answer.code()).isEqualTo(31);
         assertThat(answer.err()).contains("TEMPER_KEY").contains("result file not written");
@@ -93,7 +93,7 @@ class WaitRefusalsLeaveResultFileTest {
     void aRepeatedResultFlag_isRefusedWithCode30_namingTheFlag_andLeavesAResultOfCode30AtTheLastPath() throws Exception {
         var first = dir.resolve("first.json").toString();
         var last = dir.resolve("last.json").toString();
-        var answer = Main.run(List.of("wait", "ticket:t", "--deadline", "1", "--result", first, "--result", last), BOTH::get);
+        var answer = Main.run(List.of("wait", "ticket:t00000000000", "--deadline", "1", "--result", first, "--result", last), BOTH::get);
 
         assertThat(answer.code()).isEqualTo(30);
         assertThat(answer.err()).contains("--result").contains("more than once");

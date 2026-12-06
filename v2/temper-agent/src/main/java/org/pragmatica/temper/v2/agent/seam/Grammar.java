@@ -92,9 +92,9 @@ public record Grammar(String what,
         }
     }
 
-    /// How a file lays its text out. `Lines` is every file above (keyed or bare lines, the rule of this record); the other three are
-    /// the files that are not lines of figures (C-S2-PARSE-4, C-S2-PARSE-5, and the line of words of a command's output), each
-    /// read by the same one parser.
+    /// How a file lays its text out. `Lines` is every file above (keyed or bare lines, the rule of this record); the others are
+    /// the texts that are not lines of figures (C-S2-PARSE-4, C-S2-PARSE-5, the line of words of a command's output and the opening
+    /// line of a refusal), each read by the same one parser.
     public sealed interface Form {
         /// Lines of keyed or bare figures, read against `keys`, `generic` and `required`.
         Form LINES = new Lines();
@@ -112,6 +112,13 @@ public record Grammar(String what,
             return new Records(separator, fields);
         }
 
+        /// One text that opens with the line `line`, whatever follows (the refusal of `git bundle verify` opens with the line that names the
+        /// missing prerequisite commits and then lists them): the table holds the opening line. Any other opening, an empty text included,
+        /// is unreadable.
+        static Form opening(String line) {
+            return new Opening(line);
+        }
+
         /// One line of one or more words, each pair of them at one space (`id -Gn <user>`: the names of the groups of a user). A text
         /// that is not exactly one line, and an empty word (a leading, a trailing or a doubled space) are each unreadable.
         static Form words() {
@@ -119,6 +126,13 @@ public record Grammar(String what,
         }
 
         record Lines() implements Form {}
+
+        record Opening(String line) implements Form {
+            public Opening(String line) {
+                this.line = line;
+                Components.nonNull(this);
+            }
+        }
 
         record Words() implements Form {}
 
@@ -346,6 +360,32 @@ public record Grammar(String what,
                                                                           Field.ANY_WORD,
                                                                           Field.ANY_WORD,
                                                                           Field.ANY_WORD)));
+
+    /// `git bundle list-heads <bundle> HEAD`: the one record `<sha> HEAD`, the sha of the bundle's `HEAD` ref read as `head`. No record
+    /// (a bundle without a `HEAD`), a second record or a record of another shape is unreadable.
+    public static final Grammar BUNDLE_HEAD = grammar("git bundle list-heads",
+                                                      Form.records(" ",
+                                                                   List.of(Field.field("head", Field.Kind.WORD),
+                                                                           Field.ANY_WORD)));
+
+    /// `git rev-parse HEAD`: the one line of the commit `HEAD` names, read as `sha`.
+    public static final Grammar COMMIT_ID = grammar("git rev-parse",
+                                                    Form.records(" ",
+                                                                 List.of(Field.field("sha", Field.Kind.WORD))));
+
+    /// `git status --porcelain`: a line for every changed or untracked path, so a clean tree is the text with no line, and any line is
+    /// unreadable (it names a path that is not the submitted tree).
+    public static final Grammar CLEAN_TREE = grammar("git status --porcelain",
+                                                     "",
+                                                     List.of(),
+                                                     Map.of(),
+                                                     List.of(),
+                                                     List.of());
+
+    /// The refusal of `git bundle verify` for a base the repository lacks (`LC_ALL=C`: the line is git's own wording, so a git whose
+    /// wording differs reads as another refusal, never as this one).
+    public static final Grammar PREREQUISITES_MISSING = grammar("git bundle verify",
+                                                                Form.opening("error: Repository lacks these prerequisite commits:"));
 
     /// The grammar of an entry that is not read as text (a directory the agent lists, a program it runs): it names no key and has
     /// no generic form, so any line of text read against it is malformed.

@@ -11,7 +11,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 /// row keeps the first hash; the same hash again is a `200` repeat with nothing changed, even from a later epoch's retry. The
 /// Terra IT `RecordConflictKeepsFirstTest` is a later lane's.
 class RecordConflictKeepsFirstCoreTest {
-    private final Ticket stored = running("t1", "h1", 1).uploaded(host("h1"), 1, "first", at(9)).unwrap().ticket();
+    private final Ticket stored = running("t00000000001", "h1", 1).uploaded(host("h1"), 1, "first", at(9)).unwrap().ticket();
 
     @Test
     void aDifferentHash_isAConflict_andTheFirstStays() {

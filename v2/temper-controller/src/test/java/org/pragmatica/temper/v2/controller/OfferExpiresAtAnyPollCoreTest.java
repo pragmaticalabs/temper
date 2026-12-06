@@ -17,7 +17,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 /// seals `EXPIRED` at the same read. Removing the expiry leaves the row `OFFERED` forever. The Terra IT
 /// `OfferExpiresAtAnyPollTest` is a later lane's.
 class OfferExpiresAtAnyPollCoreTest {
-    private final Ticket offer = offered("t1", "h1", 1, 1, 0);
+    private final Ticket offer = offered("t00000000001", "h1", 1, 1, 0);
 
     @Test
     void anOfferWithinK_staysOffered_theBoundIncluded() {
@@ -49,7 +49,7 @@ class OfferExpiresAtAnyPollCoreTest {
 
     @Test
     void aWaitingTicketPastItsDeadline_sealsExpired() {
-        var expiring = Ticket.waiting(Fixtures.submission("t2", 0, 1, 0, 100));
+        var expiring = Ticket.waiting(Fixtures.submission("t00000000002", 0, 1, 0, 100));
 
         assertThat(expiring.lapsed(clock(0, 100)).state()).isEqualTo(Waiting.waiting());
         assertThat(expiring.lapsed(clock(0, 101)).state()).isEqualTo(Sealed.sealed(Verdict.Expired.expired(), at(101)));
@@ -57,7 +57,7 @@ class OfferExpiresAtAnyPollCoreTest {
 
     @Test
     void aRunningTicket_isNeverExpiredByTheQueueDeadline() {
-        var running = running("t1", "h1", 1);
+        var running = running("t00000000001", "h1", 1);
 
         assertThat(running.lapsed(clock(0, 99999))).isEqualTo(running);
     }

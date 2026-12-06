@@ -111,6 +111,16 @@ final class WindowFixture {
         return this;
     }
 
+    /// The cgroup of a unit that never ran: its events file is not on the host.
+    WindowFixture ownGone(String cgroup) {
+        try {
+            Files.deleteIfExists(onDisk(HostPath.CGROUP_MEMORY_EVENTS.in(cgroup).unwrap()));
+            return this;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     WindowFixture docker(long restarts, String activeEnter, String controlGroup, long oomKill) {
         properties.put("NRestarts", Long.toString(restarts));
         properties.put("ControlGroup", controlGroup);
@@ -193,6 +203,11 @@ final class WindowFixture {
                    .findFirst()
                    .map(argument -> argument.substring("--property=".length()))
                    .orElseThrow();
+    }
+
+    /// The fixture's command answers, for a test that wraps them (to log the order of the commands asked).
+    CommandRunner runner() {
+        return this::answer;
     }
 
     WindowReader reader() {
