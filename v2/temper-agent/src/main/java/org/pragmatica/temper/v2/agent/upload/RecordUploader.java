@@ -16,15 +16,18 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
+import static org.pragmatica.lang.Result.success;
+import static org.pragmatica.lang.Unit.unit;
 
 
 /// Package RP-A item 9, the agent's half of `PUT /agent/v1/records/<id>` (design 1005, IB4): the record goes out as the bytes of
 /// `record.json` as they are on the disk (`TicketBytes`, never parsed and written again), with `archive.tar` beside it, the bytes the
 /// seal kept and the record's `archive.sha256` names (the 2 MiB log bound is the seal's, `ArchiveTars`; this class sends what it finds).
 /// `201` and `200` are the controller's storage and mark the ticket uploaded (only then may an ack delete the buffer, `AckHandler`).
-/// A failure to talk, `408`, `429` and `5xx` are tried again, `ATTEMPTS` times in all with a doubling wait; every other status
-/// (`409` included) and every upload over its bound is a refusal: it is not retried, the buffer is kept and `upload-refused` is
-/// raised. Running out of attempts on a status or a failure that heals raises nothing: the next poll cycle calls `upload` again.
+/// A failure to talk, `408`, `429` and `5xx` are tried again, `ATTEMPTS` times in all with a doubling wait. A `409` is the order
+/// PUT-before-poll (the poll has not yet stated the record's hash): the call ends without an attempt spent and without an alarm, the
+/// buffer is kept, and the next poll cycle's upload is the retry. Every other status and every upload over its bound is a refusal:
+/// it is not retried, the buffer is kept and `upload-refused` is raised. Running out of attempts on a status or a failure that heals raises nothing: the next poll cycle calls `upload` again.
 public record RecordUploader(TicketBytes files,
                              UploadBuffer buffer,
                              RecordTransport transport,
@@ -35,6 +38,7 @@ public record RecordUploader(TicketBytes files,
     private static final int REPEATED = 200;
     private static final int REQUEST_TIMEOUT = 408;
     private static final int TOO_MANY = 429;
+    private static final int CONFLICT = 409;
 
     public RecordUploader(TicketBytes files,
                           UploadBuffer buffer,
@@ -66,8 +70,24 @@ public record RecordUploader(TicketBytes files,
 
     /// Uploads the ticket's sealed record: a success is the controller's `201` or `200`, with the ticket marked uploaded.
     public Result<Unit> upload(TicketId id) {
-        return parcel(id).flatMap(parcel -> deliver(id, parcel, 1))
+        return buffer.uploaded(id)
+                     .flatMap(stored -> stored
+                                        ? storedAlready(id)
+                                        : sent(id))
                      .onFailure(cause -> alarmOf(cause).onPresent(alarms));
+    }
+
+    /// A ticket the controller has stored whose archive is gone is a cleanup the ack began (`AckHandler`): there is nothing to send and
+    /// nothing missing. With its archive still there, the record is sent again, as before (a `200`).
+    private Result<Unit> storedAlready(TicketId id) {
+        return files.findBytes(id, UploadPaths.ARCHIVE)
+                    .flatMap(found -> found.isPresent()
+                                      ? sent(id)
+                                      : success(unit()));
+    }
+
+    private Result<Unit> sent(TicketId id) {
+        return parcel(id).flatMap(parcel -> deliver(id, parcel, 1));
     }
 
     /// In sequence, never `Result.all`: its composite cause would hide which refusal it was (`NoRecord`, `TooLarge`).
@@ -106,6 +126,7 @@ public record RecordUploader(TicketBytes files,
     private Result<Unit> answered(TicketId id, Parcel parcel, int attempt, int status) {
         return switch (status) {
             case STORED, REPEATED -> buffer.markUploaded(id);
+            case CONFLICT -> UploadError.NotYetStated.notYetStated(id.value()).result();
             case REQUEST_TIMEOUT, TOO_MANY -> again(id, parcel, attempt, unreachable(id, status));
             default -> status >= 500
                        ? again(id, parcel, attempt, unreachable(id, status))

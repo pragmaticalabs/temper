@@ -57,7 +57,7 @@ class RecordUploaderTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {409, 400, 401, 404, 410, 413})
+    @ValueSource(ints = {400, 401, 403, 404, 410, 413})
     void aRefusalKeepsTheBufferRaisesTheAlarmAndIsNeverRetried(int status, @TempDir Path dir) throws Exception {
         var fixture = sealed(dir).answers(status);
         var before = fixture.onDisk(ID, "record.json");

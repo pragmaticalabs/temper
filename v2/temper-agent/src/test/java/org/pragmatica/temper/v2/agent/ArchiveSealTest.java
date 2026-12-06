@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
@@ -56,7 +57,7 @@ class ArchiveSealTest {
 
         fixture.sealer().seal(fixture.job(false)).unwrap();
         var kept = fixture.keptArchive();
-        var named = written(fixture).archive().or(() -> new ArchiveRef("", -1));
+        var named = written(fixture).archive().or(() -> new ArchiveRef("", -1, Option.none()));
 
         assertThat(named.sha256()).isEqualTo(sha256(kept));
         assertThat(named.size()).isEqualTo(kept.length);
@@ -67,7 +68,7 @@ class ArchiveSealTest {
         var fixture = SealFixture.of(root, SHOW).log("tail\n".getBytes(StandardCharsets.UTF_8));
 
         var sealed = fixture.sealer().seal(fixture.job(false)).unwrap();
-        var named = written(fixture).archive().or(() -> new ArchiveRef("", -1)).sha256();
+        var named = written(fixture).archive().or(() -> new ArchiveRef("", -1, Option.none())).sha256();
 
         assertThat(sealed.hash()).isEqualTo(sha256(fixture.written.getFirst().bytes()));
         assertThat(text(fixture)).contains(named);
@@ -78,7 +79,7 @@ class ArchiveSealTest {
         var fixture = SealFixture.of(root, SHOW).log("tail\n".getBytes(StandardCharsets.UTF_8));
 
         var sealed = fixture.sealer().seal(fixture.job(false)).unwrap();
-        var named = written(fixture).archive().or(() -> new ArchiveRef("", -1)).sha256();
+        var named = written(fixture).archive().or(() -> new ArchiveRef("", -1, Option.none())).sha256();
         var changed = text(fixture).replace(named, "0".repeat(64));
 
         assertThat(named).hasSize(64);

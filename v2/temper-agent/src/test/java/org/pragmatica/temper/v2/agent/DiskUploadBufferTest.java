@@ -70,4 +70,26 @@ class DiskUploadBufferTest {
     void removalOfAFileOfATicketThatIsNotThereIsASuccess(@TempDir Path dir) {
         assertThat(DiskUploadBuffer.diskUploadBuffer(dir).remove(ID, "record.json").isSuccess()).isTrue();
     }
+
+    @Test
+    void cleaningListsTheTicketsWithTheMarkAndWithoutTheArchive_only(@TempDir Path dir) throws Exception {
+        var half = dir.resolve("t00000000001");
+        var waiting = dir.resolve("t00000000002");
+        var fresh = dir.resolve("t00000000003");
+
+        Files.createDirectories(half);
+        Files.createDirectories(waiting);
+        Files.createDirectories(fresh);
+        Files.write(half.resolve("uploaded"), new byte[0]);
+        Files.write(waiting.resolve("uploaded"), new byte[0]);
+        Files.write(waiting.resolve("archive.tar"), new byte[1]);
+        Files.write(fresh.resolve("record.json"), new byte[1]);
+
+        assertThat(DiskUploadBuffer.diskUploadBuffer(dir).cleaning().unwrap()).containsExactly(ID);
+    }
+
+    @Test
+    void cleaningOfATicketsDirectoryThatIsNotThereIsEmpty(@TempDir Path dir) {
+        assertThat(DiskUploadBuffer.diskUploadBuffer(dir.resolve("absent")).cleaning().unwrap()).isEmpty();
+    }
 }

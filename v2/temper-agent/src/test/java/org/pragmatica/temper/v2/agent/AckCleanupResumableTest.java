@@ -49,6 +49,11 @@ class AckCleanupResumableTest {
             }
 
             @Override
+            public Result<List<TicketId>> cleaning() {
+                return inner.cleaning();
+            }
+
+            @Override
             public Result<Unit> remove(TicketId id, String file) {
                 return removed.size() >= allowed
                        ? Causes.cause("crash before " + file).result()

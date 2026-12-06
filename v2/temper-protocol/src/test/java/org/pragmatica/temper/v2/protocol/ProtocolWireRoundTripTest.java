@@ -82,7 +82,9 @@ class ProtocolWireRoundTripTest {
         samples.put(Spec.class, List.of(spec(), mutateSpec()));
         samples.put(RawSpec.class, List.of(Raw.build(List.of("verify", "-Dtest=X"))));
         samples.put(TicketRecord.class, List.of(Rec.rec().build(), Rec.rec().exited(3).build(), withSpec()));
-        samples.put(ArchiveRef.class, List.of(ArchiveRef.archiveRef("0".repeat(64), 0).unwrap(), ArchiveRef.archiveRef("ab".repeat(32), 2_097_152).unwrap()));
+        samples.put(ArchiveRef.class, List.of(ArchiveRef.archiveRef("0".repeat(64), 0).unwrap(), ArchiveRef.archiveRef("ab".repeat(32), 2_097_152).unwrap(),
+                                                       ArchiveRef.archiveRef("cd".repeat(32), 4096, List.of(ArchiveRef.Cut.cut("log", 7), ArchiveRef.Cut.cut("reports.xml", 1 << 20))).unwrap()));
+        samples.put(ArchiveRef.Cut.class, List.of(ArchiveRef.Cut.cut("log", 7), ArchiveRef.Cut.cut("reports.xml", 0)));
         samples.put(Exit.Exited.class, List.of(Exit.Exited.exited(0), Exit.Exited.exited(137)));
         samples.put(Exit.Oom.class, List.of(Exit.Oom.oom()));
         samples.put(Exit.Timeout.class, List.of(Exit.Timeout.timeout()));

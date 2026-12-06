@@ -123,7 +123,7 @@ class AckHandlerTest {
     }
 
     @Test
-    void theRecordIsRemovedLast(@TempDir Path dir) throws Exception {
+    void theRemovalsAreInTheDocumentedOrder(@TempDir Path dir) throws Exception {
         var fixture = buffered(dir).answers(201);
 
         fixture.uploader().upload(ID).unwrap();
@@ -140,6 +140,11 @@ class AckHandlerTest {
             }
 
             @Override
+            public Result<List<TicketId>> cleaning() {
+                return fixture.buffer.cleaning();
+            }
+
+            @Override
             public Result<Unit> remove(TicketId id, String file) {
                 order.add(file);
 
@@ -148,7 +153,7 @@ class AckHandlerTest {
         };
 
         AckHandler.ackHandler(spy, logged::add).acknowledge(List.of(ID)).unwrap();
-        assertThat(order).containsExactly("archive.tar", "log-tail.txt", "reports.xml", "accept.json", "grant.json", "uploaded", "record.durable", "record.json");
+        assertThat(order).containsExactly("archive.tar", "log-tail.txt", "reports.xml", "accept.json", "grant.json", "record.durable", "record.json", "uploaded");
     }
 
     @Test
@@ -166,6 +171,11 @@ class AckHandlerTest {
             @Override
             public Result<Boolean> uploaded(TicketId id) {
                 return fixture.buffer.uploaded(id);
+            }
+
+            @Override
+            public Result<List<TicketId>> cleaning() {
+                return fixture.buffer.cleaning();
             }
 
             @Override
@@ -199,6 +209,11 @@ class AckHandlerTest {
             @Override
             public Result<Boolean> uploaded(TicketId id) {
                 return fixture.buffer.uploaded(id);
+            }
+
+            @Override
+            public Result<List<TicketId>> cleaning() {
+                return fixture.buffer.cleaning();
             }
 
             @Override

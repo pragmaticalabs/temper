@@ -10,7 +10,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// Why a record upload or an acknowledgement does not complete. None names a key, a header or a response body: a ticket, a status,
 /// a reason from the JDK.
 public sealed interface UploadError extends Cause {
-    /// The controller answered with a status that is no storage (`409`, and every other refusal): the record stays in the buffer.
+    /// The controller answered with a status that is no storage (every refusal but `409`, which is `NotYetStated`): the record stays in the buffer.
     record Refused(String ticket, String status, String message) implements UploadError {
         public Refused(String ticket, String status, String message) {
             this.ticket = ticket;
@@ -56,6 +56,25 @@ public sealed interface UploadError extends Cause {
                                                                         NoRecord::new);
 
         public static NoRecord noRecord(String ticket) {
+            return FACTORY.apply(ticket);
+        }
+    }
+
+    /// A `409` for a record the poll may not have stated yet (the order PUT, then poll): the controller refuses a record whose hash H it
+    /// was not given, and the next poll gives it. Nothing the agent does before that poll changes the answer, so the call ends with this
+    /// cause (no attempt spent, no alarm: the controller raises `upload-refused` itself for a refusal that lasts) and the buffer is kept
+    /// for the next poll cycle's upload.
+    record NotYetStated(String ticket, String message) implements UploadError {
+        public NotYetStated(String ticket, String message) {
+            this.ticket = ticket;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NotYetStated, String> FACTORY = Causes.forOneValue("The controller answered 409 for the record of ticket %s: its hash may not be stated yet; it stays in the buffer for the next poll cycle",
+                                                                            NotYetStated::new);
+
+        public static NotYetStated notYetStated(String ticket) {
             return FACTORY.apply(ticket);
         }
     }
