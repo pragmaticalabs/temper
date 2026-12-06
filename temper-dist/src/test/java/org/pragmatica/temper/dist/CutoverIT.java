@@ -40,7 +40,8 @@ class CutoverIT {
                                                       "at", "atq", "atrm", "docker", "sshd");
     /// The ruling's stop list, as the shipped list names it.
     static final List<String> V1_LIST = List.of("user kiln.service", "user temper-controller.service", "user bb-co-gc.timer", "user bb-co-gc-pressure.timer",
-                                                "user temper-alarm.timer", "system bb-jdk-update.timer", "container kiln-pg", "container temper-pg");
+                                                "user temper-alarm.timer", "system bb-jdk-update.timer", "container kiln-pg", "container temper-pg",
+                                                "system aether-thing.service", "user desktop-sync.service", "crontab aether");
     static final List<String> USER_UNITS = List.of("kiln.service", "temper-controller.service", "bb-co-gc.timer", "bb-co-gc-pressure.timer", "temper-alarm.timer");
     static final List<String> V2_UNITS = List.of("temperd.service", "temper-agent.service");
     static final String RECORD = "var/lib/temper-cutover/v1-record";
