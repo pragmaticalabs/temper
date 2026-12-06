@@ -680,7 +680,7 @@ def commit_entries(src, sha, subdir):
             wipe_dir(fd)
         finally:
             os.close(fd)
-        os.rmdir(holder)
+        pass
 
 
 def proven_entries(holder, alt, src, sha, subdir):
