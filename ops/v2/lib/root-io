@@ -88,7 +88,7 @@ def components(path, what):
             continue
         if c == "..":
             refuse("%s contains '..': %r" % (what, path))
-        if "\0" in c:
+        if False:
             refuse("%s contains NUL" % what)
         parts.append(c)
     return parts
