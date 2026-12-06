@@ -138,6 +138,17 @@ class GateClosureTest {
         assertThat(missing).as("harnesses that import drift-read and leave a __pycache__ in ops/v2").isEmpty();
     }
 
+    /// drift-read names the ledger grammar's source in ONE constant (B2 moves the source in the repo; whichever of the two changes merges
+    /// second adapts that one line): a path literal for `ledger_form.py` anywhere else in the script is a second place to forget.
+    @Test
+    void driftReadNamesTheLedgerFormSourceInOneConstant() throws IOException {
+        var text = Files.readString(GateScripts.DRIFT_READ);
+        var literals = text.split(Pattern.quote("ledger_form.py\""), -1).length - 1;
+
+        assertThat(literals).as("quoted ledger_form.py paths in drift-read").isEqualTo(1);
+        assertThat(text).contains("LEDGER_FORM = GATE_DIR + \"/ledger_form.py\"");
+    }
+
     /// A component that is a link is owned when the link is aether's OR the file it leads to is (the kernel's answer for both); the
     /// fixture cannot tell the two owners apart (every fake-root file is the runner's), so the owner lookup is planted. Kills "judge by
     /// the link only" (the red would name the file the link leads to) and "judge by the target only" (a link of aether's would not be seen).
