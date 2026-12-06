@@ -1,0 +1,213 @@
+package org.pragmatica.temper.dist.provision;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+
+/// The scenarios of C-B5-LEDGER-VALUES-R, shared by [ProvisionTermsTest] (the real script) and [ProvisionMutantTest] (a mutant of it).
+final class ProvisionTermsScenarios {
+    private ProvisionTermsScenarios() {}
+
+    private static Path ledger(ProvisionFixture f) {
+        return f.root.resolve("etc/temper/ledger");
+    }
+
+    private static List<String> provisionLines(ProvisionFixture f) throws Exception {
+        return Files.readAllLines(ledger(f)).stream().filter(l -> l.split(" ")[1].equals("provision")).toList();
+    }
+
+    private static String newTipWith(ProvisionFixture f, String relative, String content) throws Exception {
+        Files.writeString(f.src.resolve(relative), content);
+        f.srcGit("add", ".");
+        f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "next");
+
+        return f.tip();
+    }
+
+    static void anAbsentHostIsAUsageError(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+        var r = f.raw(script, "--src", f.src.toString(), "--q0", ProvisionFixture.Q0, "--digest", ProvisionFixture.DIGEST, "--login-key", ProvisionFixture.KEY_ARG,
+                      "--tip", f.tip(), "--root", f.root.toString(), "--tools", f.tools.toString());
+
+        assertThat(r.rc()).as("<<R host absent>> %s", r.out()).isEqualTo(2);
+        assertThat(r.out()).as("<<R host absent names --host>>").contains("--host");
+    }
+
+    static void aHostThatIsNotAnIdTokenIsAUsageErrorAndNothingIsWritten(Path script, Path work, String host) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+        var before = f.snapshot();
+        var r = f.provisionAs(script, host, f.tip(), "--live");
+
+        assertThat(r.rc()).as("<<R host %s>> %s", host, r.out()).isEqualTo(2);
+        assertThat(f.snapshot()).as("<<R host %s root unchanged>>", host).isEqualTo(before);
+        assertThat(f.traceText()).as("<<R host %s no tool called>>", host).isEmpty();
+    }
+
+    static void aHostWithNoTermsFileAtTheTipIsRefusedNamedAndNothingIsWritten(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+        var before = f.snapshot();
+        var r = f.provisionAs(script, "no-such-host", f.tip(), "--live");
+
+        assertThat(r.rc()).as("<<R terms absent rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<R terms absent is named>>").contains("terms-absent").contains("no-such-host");
+        assertThat(f.snapshot()).as("<<R terms absent root unchanged>>").isEqualTo(before);
+        assertThat(f.traceText()).as("<<R terms absent no tool called>>").isEmpty();
+    }
+
+    static void theTermsFileInstalledIsTheCommittedBlobAtTheTipNotTheWorkingTree(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        Files.writeString(f.src.resolve("ops/v2/provision/terms/" + ProvisionFixture.HOST + ".toml"), "# working tree edit, never committed\n");
+
+        var r = f.live(script);
+        var terms = f.root.resolve("etc/temper/terms");
+
+        assertThat(r.rc()).as("<<RUN-CRASH R terms blob>> %s", r.out()).isZero();
+        assertThat(Files.readString(terms)).as("<<R terms are the blob at the tip>>").isEqualTo(ProvisionFixture.TERMS);
+        assertThat(Files.getPosixFilePermissions(terms)).as("<<R terms mode 0644>>").isEqualTo(PosixFilePermissions.fromString("rw-r--r--"));
+    }
+
+    static void aTermsFileThatReadsBackDifferentFromTheBlobIsAFailureAndNoLedgerLineIsAppended(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.tamperTermsAfterWrite();
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<R readback mismatch rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<R readback mismatch names the terms file>>").contains("/etc/temper/terms");
+        assertThat(Files.exists(ledger(f))).as("<<R readback mismatch appends no ledger line>>").isFalse();
+    }
+
+    static void aRerunWhoseEveryStepIsSkippedAppendsNoLedgerLine(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R skip first>>").isZero();
+
+        var before = Files.readString(ledger(f));
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<R skip rerun rc>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<R skip rerun ledger step>>").containsPattern("plan ledger\\s+SKIP");
+        assertThat(Files.readString(ledger(f))).as("<<R skip rerun ledger unchanged>>").isEqualTo(before);
+    }
+
+    static void aRerunWithOneInstalledTermsByteChangedRestoresTheBlobAndAppendsOneLine(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R terms byte first>>").isZero();
+
+        var before = Files.readAllLines(ledger(f));
+        var terms = f.root.resolve("etc/temper/terms");
+
+        Files.writeString(terms, ProvisionFixture.TERMS.replace("schema = 1", "schema = 2"));
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<R terms byte rc>> %s", r.out()).isZero();
+        assertThat(Files.readString(terms)).as("<<R terms byte restored to the blob>>").isEqualTo(ProvisionFixture.TERMS);
+
+        var after = Files.readAllLines(ledger(f));
+
+        assertThat(after).as("<<R terms byte one line appended>>").hasSize(before.size() + 1);
+        assertThat(after.subList(0, before.size())).as("<<R terms byte earlier lines untouched>>").isEqualTo(before);
+
+        var fields = after.get(after.size() - 1).split(" ");
+
+        assertThat(fields[1]).as("<<R terms byte act>>").isEqualTo("provision");
+        assertThat(fields[3]).as("<<R terms byte md5 terms>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
+    }
+
+    static void aRerunAtANewTipThatChangesNoHostByteAppendsNoLedgerLine(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R no byte first>>").isZero();
+
+        var before = Files.readString(ledger(f));
+        var rootBefore = f.snapshot();
+        var tip = newTipWith(f, "README-outside-ops", "not installed\n");
+        var r = f.provisionWithTip(script, tip, "--live");
+
+        assertThat(r.rc()).as("<<R no byte rc>> %s", r.out()).isZero();
+        assertThat(Files.readString(ledger(f))).as("<<R no byte ledger unchanged>>").isEqualTo(before);
+        assertThat(f.snapshot()).as("<<R no byte root unchanged>>").isEqualTo(rootBefore);
+        assertThat(provisionLines(f)).as("<<R no byte one provision line>>").hasSize(1);
+    }
+
+    static void aRerunThatHealsAMissingInstalledFileAppendsOneLine(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R heal first>>").isZero();
+        Files.delete(f.root.resolve("usr/local/lib/temper-v2/gate/lib/drift-read"));
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<R heal rc>> %s", r.out()).isZero();
+        assertThat(provisionLines(f)).as("<<R heal appends one provision line>>").hasSize(2);
+    }
+
+    static void theRequiredHostRegisterHoldsTheTermsRowOwnedByTemper(Path script, Path work) throws Exception {
+        var register = Path.of("..", "ops", "v2", "gate", "rows", "required-host.tsv").toAbsolutePath().normalize();
+
+        assertThat(Files.readAllLines(register)).as("<<R required-host terms row>>")
+                                                 .contains("terms ops/v2/provision/terms/<host>.toml\ttemper\tprovisioner REFUSE terms-absent");
+    }
+
+    static void aTipThatIsNotFortyLowercaseHexIsAUsageErrorAndNothingIsWritten(Path script, Path work, String tip) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+        var before = f.snapshot();
+        var r = f.provisionWithTip(script, tip, "--live");
+
+        assertThat(r.rc()).as("<<GAPS3 tip %s>> %s", tip, r.out()).isEqualTo(2);
+        assertThat(f.snapshot()).as("<<GAPS3 tip %s root unchanged>>", tip).isEqualTo(before);
+        assertThat(f.traceText()).as("<<GAPS3 tip %s no tool called>>", tip).isEmpty();
+    }
+
+    static void aFailedSshdCheckIsAFailureNamingTheDropInAndNoReloadHappens(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.flag("sshd.reject");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<sshd -t fails rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<sshd -t fails names the drop-in>>").contains("90-temper-login.conf");
+        assertThat(f.traceText()).as("<<sshd -t fails no reload>>").doesNotContain("systemctl reload ssh");
+        assertThat(Files.exists(f.root.resolve("etc/ssh/authorized_keys/temper"))).as("<<sshd -t fails leaves no key file>>").isFalse();
+    }
+
+    static void aDropInThatDoesNotSelectTheRootOwnedKeyFileIsAFailureAndNoReloadHappens(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.flag("sshd.nomatch");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<sshd -T mismatch rc>> %s", r.out()).isEqualTo(4);
+        assertThat(f.traceText()).as("<<sshd -T mismatch no reload>>").doesNotContain("systemctl reload ssh");
+    }
+
+    /// seed-host owns the rows after it ran (it rewrites `<A>`): restoring the terms must not write the rows again.
+    static void aTermsRestoreLeavesTheRowsSeedHostRewrittenAlone(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.flag("seed.faithful");
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R restore rows first>>").isZero();
+
+        var rows = f.root.resolve("etc/temper/host-gates.rows");
+        var seeded = Files.readString(rows);
+
+        assertThat(seeded).as("<<RUN-CRASH R restore rows seed-host rewrote>>").contains("7777");
+        Files.writeString(f.root.resolve("etc/temper/terms"), "x\n");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<R restore rows rc>> %s", r.out()).isZero();
+        assertThat(Files.readString(f.root.resolve("etc/temper/terms"))).as("<<R restore rows terms restored>>").isEqualTo(ProvisionFixture.TERMS);
+        assertThat(Files.readString(rows)).as("<<R restore rows left as seed-host wrote them>>").isEqualTo(seeded);
+    }
+}

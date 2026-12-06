@@ -43,7 +43,7 @@ final class ProvisionScenarios {
     /// The foreign-state inputs, one per guard: each must be refused with nothing written (L2 F3).
     static final List<String> FOREIGN = List.of("uid tpc not ours", "unlocked recorded temper", "unlocked recorded tpc", "cron.allow other content",
                                                 "at.allow other content", "symlinked authorized_keys", "foreign gate lib file", "foreign terms before uid temper",
-                                                "foreign ledger line 1", "foreign user slice drop-in");
+                                                "foreign ledger line 1", "foreign user slice drop-in", "rows differ after a run", "ledger terms md5 differs", "mirror is not a bare repository");
 
     private ProvisionScenarios() {}
 
@@ -286,7 +286,7 @@ final class ProvisionScenarios {
         var second = f.live(script);
 
         assertThat(second.rc()).as("<<resumes second rc>> %s", second.out()).isZero();
-        assertThat(second.out()).containsPattern("plan user-temper\\s+SKIP").containsPattern("plan login-key\\s+DO");
+        assertThat(second.out()).as("<<resumes second plan>>").containsPattern("plan user-temper\\s+SKIP").containsPattern("plan login-key\\s+DO");
         assertThat(actOrder(second.out())).doesNotContain("user-temper", "packages");
         assertThat(actOrder(second.out())).contains("login-key", "seed-host");
     }
@@ -345,7 +345,7 @@ final class ProvisionScenarios {
     static void foreignRefused(String input, Path script, Path work) throws Exception {
         var f = fresh(work);
 
-        if (input.equals("symlinked authorized_keys") || input.equals("foreign ledger line 1")) {
+        if (List.of("symlinked authorized_keys", "foreign ledger line 1", "rows differ after a run", "ledger terms md5 differs", "mirror is not a bare repository").contains(input)) {
             assertThat(f.live(script).rc()).as("<<RUN-CRASH foreign setup>>").isZero();
         }
 
@@ -370,6 +370,22 @@ final class ProvisionScenarios {
                 var ledger = f.root.resolve("etc/temper/ledger");
 
                 Files.writeString(ledger, Files.readString(ledger).replaceFirst(" provision ", " provisioX "));
+            }
+            case "rows differ after a run" -> f.plant("etc/temper/host-gates.rows", "# not the provisioner's rows\n");
+            case "ledger terms md5 differs" -> {
+                var ledger = f.root.resolve("etc/temper/ledger");
+                var lines = new ArrayList<>(Files.readAllLines(ledger));
+                var fields = lines.get(0).split(" ");
+
+                fields[3] = md5("other terms");
+                lines.set(0, String.join(" ", fields));
+                Files.write(ledger, lines);
+            }
+            case "mirror is not a bare repository" -> {
+                var mirror = f.root.resolve("home/temper/.temper/mirror/pragmaticalabs/pragmatica.git");
+
+                Files.writeString(mirror.resolve("HEAD"), "not a repository\n");
+                Files.delete(mirror.resolve("config"));
             }
             case "foreign user slice drop-in" -> f.plant("etc/systemd/system/user-1001.slice.d/90-temper.conf", "[Slice]\nMemoryMax=1G\n");
             default -> throw new IllegalArgumentException(input);

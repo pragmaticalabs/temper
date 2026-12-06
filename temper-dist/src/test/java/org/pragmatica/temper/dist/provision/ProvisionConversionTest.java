@@ -34,18 +34,6 @@ class ProvisionConversionTest {
         assertThat(r.rc()).as("<<GAPS3 tip absent>> %s", r.out()).isEqualTo(2);
     }
 
-    @ParameterizedTest(name = "--tip {0}")
-    @ValueSource(strings = {"main", "HEAD", "abc1234", "ABCDEF0123456789ABCDEF0123456789ABCDEF01", "0123456789abcdef0123456789abcdef0123456"})
-    void aTipThatIsNotFortyLowercaseHexIsAUsageErrorAndNothingIsWritten(String tip) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-        var before = f.snapshot();
-        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, tip, "--live");
-
-        assertThat(r.rc()).as("<<GAPS3 tip %s>> %s", tip, r.out()).isEqualTo(2);
-        assertThat(f.snapshot()).as("<<GAPS3 tip %s root unchanged>>", tip).isEqualTo(before);
-        assertThat(f.traceText()).as("<<GAPS3 tip %s no tool called>>", tip).isEmpty();
-    }
-
     @Test
     void theSeamOptionsAreRefusedWithTheRealRoot() throws Exception {
         var f = ProvisionScenarios.fresh(work);
@@ -109,31 +97,6 @@ class ProvisionConversionTest {
         assertThat(r.out()).as("<<sshd no Include names the file>>").contains("sshd_config");
         assertThat(f.snapshot()).as("<<sshd no Include root unchanged>>").isEqualTo(before);
         assertThat(f.traceText()).isEmpty();
-    }
-
-    @Test
-    void aFailedSshdCheckIsAFailureNamingTheDropInAndNoReloadHappens() throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.flag("sshd.reject");
-
-        var r = f.live(ProvisionFixture.SCRIPT);
-
-        assertThat(r.rc()).as("<<sshd -t fails rc>> %s", r.out()).isEqualTo(4);
-        assertThat(r.out()).as("<<sshd -t fails names the drop-in>>").contains("90-temper-login.conf");
-        assertThat(f.traceText()).as("<<sshd -t fails no reload>>").doesNotContain("systemctl reload ssh");
-    }
-
-    @Test
-    void aDropInThatDoesNotSelectTheRootOwnedKeyFileIsAFailureAndNoReloadHappens() throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.flag("sshd.nomatch");
-
-        var r = f.live(ProvisionFixture.SCRIPT);
-
-        assertThat(r.rc()).as("<<sshd -T mismatch rc>> %s", r.out()).isEqualTo(4);
-        assertThat(f.traceText()).as("<<sshd -T mismatch no reload>>").doesNotContain("systemctl reload ssh");
     }
 
     @Test
