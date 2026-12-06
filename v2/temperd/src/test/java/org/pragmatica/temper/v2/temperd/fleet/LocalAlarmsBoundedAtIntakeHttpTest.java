@@ -25,7 +25,11 @@ class LocalAlarmsBoundedAtIntakeHttpTest extends FleetTestBase {
         return Collections.nCopies(count, "a".repeat(width));
     }
 
-    private void refused(List<String> alarms) throws Exception {
+    private static String outOfBound(String what, long found, long limit) {
+        return "The poll's local alarms are out of bound: " + what + " is " + found + ", over the limit of " + limit;
+    }
+
+    private void refused(List<String> alarms, String detail) throws Exception {
         controllerStartedAgo(3600);
         insertHost(HOST_B, 5, 1000);
         var before = query(STATE);
@@ -33,27 +37,29 @@ class LocalAlarmsBoundedAtIntakeHttpTest extends FleetTestBase {
         var response = poll(HOST_B, pollWith(1000, alarms));
 
         assertThat(response.statusCode()).as("body: " + response.body()).isEqualTo(400);
+        assertThat(json(response.body()).path("detail").asString("")).as("the problem detail names the bound, body: " + response.body())
+                                                                     .isEqualTo(detail);
         assertThat(query(STATE)).as("nothing of the poll is stored").isEqualTo(before);
     }
 
     @Test
     void tenThousandKiBAlarms_areRefused_nothingStored() throws Exception {
-        refused(alarms(10_000, 1 << 10));
+        refused(alarms(10_000, 1 << 10), outOfBound("count", 10_000, COUNT_LIMIT));
     }
 
     @Test
     void anAlarmOfOneMiB_isRefused_nothingStored() throws Exception {
-        refused(alarms(3, 1 << 20));
+        refused(alarms(3, 1 << 20), outOfBound("widest alarm in characters", 1 << 20, WIDTH_LIMIT));
     }
 
     @Test
     void anAlarmOneCharacterOverTheWidth_isRefused() throws Exception {
-        refused(alarms(1, WIDTH_LIMIT + 1));
+        refused(alarms(1, WIDTH_LIMIT + 1), outOfBound("widest alarm in characters", WIDTH_LIMIT + 1, WIDTH_LIMIT));
     }
 
     @Test
     void oneAlarmOverTheCount_isRefused() throws Exception {
-        refused(alarms(COUNT_LIMIT + 1, 8));
+        refused(alarms(COUNT_LIMIT + 1, 8), outOfBound("count", COUNT_LIMIT + 1, COUNT_LIMIT));
     }
 
     @Test
