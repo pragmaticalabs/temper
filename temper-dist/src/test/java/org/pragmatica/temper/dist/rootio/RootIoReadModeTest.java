@@ -72,6 +72,18 @@ class RootIoReadModeTest {
         assertThat(out.out()).as("<<the empty-components branch>>").isEqualTo("0755 " + fx.uid + "\n");
     }
 
+    /// `--root` = the seam anchor leaves no components after the root, which is the only way to reach the empty-components branch of `read`
+    /// (the fixture's own root sits one directory below its anchor, so theRootItselfAnswers walks to a leaf and never reaches it: md-M14, md-M17).
+    @Test
+    void theAnchorTakenAsTheRootAnswersByTheEmptyComponentsBranch() throws Exception {
+        RootIoFixture.mode(fx.base, "rwxr-xr-x");
+
+        var out = fx.call().root(fx.base.toString()).run("read", "--mode", "/");
+
+        assertThat(out.rc()).as("<<the empty-components branch answers>> " + out.err()).isEqualTo(OK);
+        assertThat(out.out()).as("<<the empty-components branch prints the directory's own mode>>").isEqualTo("0755 " + fx.uid + "\n");
+    }
+
     @Test
     void anAbsentPathIsAbsentAndPrintsNothing() throws Exception {
         var out = fx.call().run("read", "--mode", "/etc/missing");
