@@ -253,7 +253,7 @@ def parent_script():
             raw = f.read()
     except OSError as e:
         refuse("the caller cannot be derived from the process tree (/proc/%d/cmdline: %s)" % (ppid, e.strerror))
-    args = [a.decode("utf-8", "surrogateescape") for a in raw.split(b"\0")[1:]]
+    args = [a.decode("utf-8", "surrogateescape") for a in raw.split(b"\0")]
     i = 0
     while i < len(args) and len(args[i]) > 1 and args[i][0] in "-+":
         if args[i] == "--":
