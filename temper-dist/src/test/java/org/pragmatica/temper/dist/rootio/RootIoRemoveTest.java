@@ -179,6 +179,18 @@ class RootIoRemoveTest {
     }
 
     @Test
+    void theChangeLedgerIsRefusedAndKept() throws Exception {
+        RootIoFixture.dir(fx.root.resolve("etc/temper"), "rwxr-xr-x");
+
+        var ledger = fx.file("/etc/temper/ledger", "2026-12-06T00:00:00Z provision x\n");
+
+        var out = fx.call().run("remove", "/etc/temper/ledger");
+
+        assertThat(out.rc()).as("<<remove never takes the change ledger>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(ledger).as("<<the ledger stays>>").hasContent("2026-12-06T00:00:00Z provision x\n");
+    }
+
+    @Test
     void aMissingArgumentOrTwoArgumentsIsAUsageError() throws Exception {
         assertThat(fx.call().run("remove").rc()).isEqualTo(USAGE);
         assertThat(fx.call().run("remove", "/a", "/b").rc()).isEqualTo(USAGE);

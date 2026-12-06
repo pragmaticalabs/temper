@@ -250,7 +250,7 @@ class RootIoShowTest {
     }
 
     @ParameterizedTest(name = "name char U+{0}")
-    @ValueSource(strings = {"000A", "000D", "2028", "2029", "000B", "0085"})
+    @ValueSource(strings = {"000A", "000D", "2028", "2029", "000B", "0085", "0001", "007F", "0090"})
     void aTreeNameWithALineBreakIsRefusedInTheListAndInShowAndNothingIsPrinted(String codePoint) throws Exception {
         Files.writeString(repo.resolve("ops/v2/x" + new String(Character.toChars(Integer.parseInt(codePoint, 16))) + "y"), "named for a second line\n");
         commitAll("a name with a line break");
@@ -283,5 +283,26 @@ class RootIoShowTest {
 
         assertThat(out.rc()).as("<<G4 a duplicate directory name is refused>> %s%n%s", out.err(), out.out()).isEqualTo(REFUSE);
         assertThat(out.out()).as("<<G4 prints nothing>>").isEmpty();
+    }
+
+    @Test
+    void aDirectoryNameTwiceAtTheTopLevelOfTheWalkedTreeIsRefused() throws Exception {
+        var ops = git("rev-parse", "HEAD:ops");
+        var raw = new java.io.ByteArrayOutputStream();
+
+        for (var i = 0; i < 2; i++) {
+            raw.write("40000 ops\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            raw.write(java.util.HexFormat.of().parseHex(ops));
+        }
+
+        var treeFile = Files.write(tmp.resolve("dup-top-tree"), raw.toByteArray());
+        var tree = git("hash-object", "-t", "tree", "-w", "--literally", treeFile.toString());
+
+        commit = git("commit-tree", tree, "-m", "ops twice at the top");
+
+        var out = show("--list");
+
+        assertThat(out.rc()).as("<<G4 a duplicate directory name at the top level is refused>> %s%n%s", out.err(), out.out()).isEqualTo(REFUSE);
+        assertThat(out.out()).as("<<G4 top level prints nothing>>").isEmpty();
     }
 }
