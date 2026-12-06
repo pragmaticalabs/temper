@@ -14,7 +14,7 @@ final class WaitResultSample {
 
     static WaitResult sample() {
         return WaitResult.waitResult(WaitEnd.ALL_TERMINAL,
-                                     List.of(Subjects.ticket("t1", WaitOutcome.LOST, Verdict.Lost.lost(LostReason.HOST_OOM)), Subjects.terminal("pr:7", WaitOutcome.OK)),
+                                     List.of(Subjects.ticket("t00000000001", WaitOutcome.LOST, Verdict.Lost.lost(LostReason.HOST_OOM)), Subjects.terminal("pr:7", WaitOutcome.OK)),
                                      List.of("disk-low"), Subjects.ENDED, Subjects.READ)
                          .unwrap();
     }

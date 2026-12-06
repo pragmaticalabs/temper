@@ -28,9 +28,9 @@ class HostBookRefusesByHeadroomTest {
         var host = WiredFixture.host(root, 40 * GIB, BookFixture.DEFAULT_MEM_TOTAL, WiredFixture.RESERVE, Option.none(), 0);
         var book = WiredFixture.book(host, FakeTickets.empty(), PLENTY, writer, refusals);
 
-        assertThat(book.accept(BookFixture.offer("over", BOUND + 1)).isSuccess()).isTrue();
+        assertThat(book.accept(BookFixture.offer("over00000000", BOUND + 1)).isSuccess()).isTrue();
 
-        assertThat(refusals.listed()).containsExactly(Refused.refused(TicketId.fromWire("over"), "budget-over-score-bound"));
+        assertThat(refusals.listed()).containsExactly(Refused.refused(TicketId.fromWire("over00000000"), "budget-over-score-bound"));
         assertThat(writer.accepted).isEmpty();
     }
 
@@ -41,9 +41,9 @@ class HostBookRefusesByHeadroomTest {
         var host = WiredFixture.host(root, 40 * GIB, BookFixture.DEFAULT_MEM_TOTAL, WiredFixture.RESERVE, Option.none(), 0);
         var book = WiredFixture.book(host, FakeTickets.empty(), PLENTY, writer, refusals);
 
-        assertThat(book.accept(BookFixture.offer("edge", BOUND)).isSuccess()).isTrue();
+        assertThat(book.accept(BookFixture.offer("edge00000000", BOUND)).isSuccess()).isTrue();
 
-        assertThat(writer.accepted).containsExactly(AcceptRecord.acceptRecord(TicketId.fromWire("edge"), SEQ, BOUND));
+        assertThat(writer.accepted).containsExactly(AcceptRecord.acceptRecord(TicketId.fromWire("edge00000000"), SEQ, BOUND));
         assertThat(refusals.listed()).isEmpty();
     }
 
@@ -51,14 +51,14 @@ class HostBookRefusesByHeadroomTest {
     void offerThatDoesNotFitTheBookPlusItself_isRefusedOverHeadroom(@TempDir Path root) {
         var writer = new WiredFixture.RecordingWriter();
         var refusals = Refusals.refusals();
-        var tickets = FakeTickets.empty().accepted("held", 3, 5 * GIB);
+        var tickets = FakeTickets.empty().accepted("held00000000", 3, 5 * GIB);
         var book = WiredFixture.book(WiredFixture.quiet(root), tickets, PLENTY, writer, refusals);
 
-        assertThat(book.accept(BookFixture.offer("tight", 3 * GIB + 1)).isSuccess()).isTrue();
-        assertThat(book.accept(BookFixture.offer("fits", 3 * GIB)).isSuccess()).isTrue();
+        assertThat(book.accept(BookFixture.offer("tight0000000", 3 * GIB + 1)).isSuccess()).isTrue();
+        assertThat(book.accept(BookFixture.offer("fits00000000", 3 * GIB)).isSuccess()).isTrue();
 
-        assertThat(refusals.listed()).containsExactly(Refused.refused(TicketId.fromWire("tight"), "over-headroom"));
-        assertThat(writer.accepted).containsExactly(AcceptRecord.acceptRecord(TicketId.fromWire("fits"), SEQ, 3 * GIB));
+        assertThat(refusals.listed()).containsExactly(Refused.refused(TicketId.fromWire("tight0000000"), "over-headroom"));
+        assertThat(writer.accepted).containsExactly(AcceptRecord.acceptRecord(TicketId.fromWire("fits00000000"), SEQ, 3 * GIB));
     }
 
     @Test
@@ -68,9 +68,9 @@ class HostBookRefusesByHeadroomTest {
         var host = BookFixture.queuePinned(WiredFixture.quiet(root), 11 * GIB);
         var book = WiredFixture.book(host, FakeTickets.empty(), PLENTY, writer, refusals);
 
-        assertThat(book.accept(BookFixture.offer("tiny", 1)).isSuccess()).isTrue();
+        assertThat(book.accept(BookFixture.offer("tiny00000000", 1)).isSuccess()).isTrue();
 
-        assertThat(refusals.listed()).containsExactly(Refused.refused(TicketId.fromWire("tiny"), "over-headroom"));
+        assertThat(refusals.listed()).containsExactly(Refused.refused(TicketId.fromWire("tiny00000000"), "over-headroom"));
         assertThat(writer.accepted).isEmpty();
     }
 
@@ -78,13 +78,13 @@ class HostBookRefusesByHeadroomTest {
     void jobCgroupsNamedByTheBook_areSubtractedFromTheResidue(@TempDir Path root) {
         var writer = new WiredFixture.RecordingWriter();
         var refusals = Refusals.refusals();
-        var tickets = FakeTickets.empty().accepted("run", 3, GIB).granted("run", GIB);
+        var tickets = FakeTickets.empty().accepted("run000000000", 3, GIB).granted("run000000000", GIB);
         var host = BookFixture.queuePinned(WiredFixture.quiet(root), 4 * GIB)
-                              .cgroup(org.pragmatica.temper.v2.agent.book.BookPaths.jobCgroup(TicketId.fromWire("run")), 2 * GIB, FakeHost.stat(0, 0, 0, 0, 0));
+                              .cgroup(org.pragmatica.temper.v2.agent.book.BookPaths.jobCgroup(TicketId.fromWire("run000000000")), 2 * GIB, FakeHost.stat(0, 0, 0, 0, 0));
         var book = WiredFixture.book(host, tickets, PLENTY, writer, refusals);
 
-        assertThat(book.accept(BookFixture.offer("next", 7 * GIB)).isSuccess()).isTrue();
+        assertThat(book.accept(BookFixture.offer("next00000000", 7 * GIB)).isSuccess()).isTrue();
 
-        assertThat(writer.accepted).containsExactly(AcceptRecord.acceptRecord(TicketId.fromWire("next"), SEQ, 7 * GIB));
+        assertThat(writer.accepted).containsExactly(AcceptRecord.acceptRecord(TicketId.fromWire("next00000000"), SEQ, 7 * GIB));
     }
 }

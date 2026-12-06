@@ -1,7 +1,6 @@
 package org.pragmatica.temper.v2.temperd.tickets;
 
 import org.junit.jupiter.api.Test;
-import org.pragmatica.lang.Option;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.json;
@@ -52,18 +51,5 @@ class DedupIsLoudHttpTest extends SubmitTestBase {
         assertThat(isDedup(again)).isFalse();
         assertThat(idOf(again)).isNotEqualTo(first);
         assertThat(tickets()).isEqualTo(2);
-    }
-
-    @Test
-    void submit_samePlainSpecFromAnotherAgentVersion_isNotADedup() throws Exception {
-        host("h1", "ACTIVE", 64, "now()");
-        var first = idOf(submit(raw(4)));
-
-        passed(first);
-
-        var other = submit(raw(4), Option.none(), "v2");
-
-        assertThat(isDedup(other)).isFalse();
-        assertThat(idOf(other)).isNotEqualTo(first);
     }
 }

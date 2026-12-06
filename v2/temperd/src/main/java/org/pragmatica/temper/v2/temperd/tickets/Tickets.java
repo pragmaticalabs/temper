@@ -2,7 +2,6 @@ package org.pragmatica.temper.v2.temperd.tickets;
 
 import java.time.Duration;
 import java.util.List;
-import java.util.UUID;
 import java.util.stream.Collectors;
 
 import org.pragmatica.aether.resource.db.Sql;
@@ -71,8 +70,13 @@ public interface Tickets {
     }
 
     /// The command of [#submit]: the lane, the spec as the CLI wrote it (parsed by `Spec.parse`, the only reader), the sha256 of the
-    /// source bundle the blob store holds, an optional pin to one host and the agent version VR8's key carries.
-    record SubmitCommand(String lane, RawSpec spec, String source, Option<String> pin, String agentVersion) {
+    /// source bundle the blob store holds and an optional pin to one host. The agent version VR8's key carries is not the submitter's to
+    /// say: the controller stamps the fleet's (`FLEET_AGENT_VERSION`).
+    record SubmitCommand(String lane, RawSpec spec, String source, Option<String> pin) {
+        /// MARKED GUESS: the version of the agent that produced the records, one version fleet-wide under the big bang (C-V226-GUESSES);
+        /// it is the agent's own `HostPollSource.AGENT_VERSION`, which `SubmitStampsFleetAgentVersionHttpTest` pins. A poll reports the
+        /// agent's version too, but nothing stores it yet; the day fleets mix versions the stamp reads the host row instead.
+        static final String FLEET_AGENT_VERSION = "v2-s2wp9";
         /// A spec above `0.75 * MemTotal` is `Spec.parse`'s refusal, but no row of `hosts` carries `MemTotal` (MARKED GUESS: the
         /// F14 guard, `b <= H_nominal`, bounds `b` by `Q`, which is below `MemTotal`, so the bound is the guard's and this is
         /// one pebibyte, a value no host reaches).
@@ -83,12 +87,8 @@ public interface Tickets {
         /// MARKED GUESS: the queue deadline (AD8) is a day after the submit; S0 measures the real number (design 4.3).
         private static final Duration QUEUE_DEADLINE = Duration.ofDays(1);
 
-        public static SubmitCommand submitCommand(String lane,
-                                                  RawSpec spec,
-                                                  String source,
-                                                  Option<String> pin,
-                                                  String agentVersion) {
-            return new SubmitCommand(lane, spec, source, pin, agentVersion);
+        public static SubmitCommand submitCommand(String lane, RawSpec spec, String source, Option<String> pin) {
+            return new SubmitCommand(lane, spec, source, pin);
         }
 
         /// The request body, read as the protocol's JSON; anything else is a `400` naming the body.
@@ -103,20 +103,19 @@ public interface Tickets {
         /// from `--mem`, VR8's key (none for `--fresh`, `--repeat`, `mutate`, `exec`).
         Result<Submission> submission(int priority, ReadClock clock) {
             return Result.all(Spec.parse(spec, UNKNOWN_MEM_TOTAL),
-                              TicketId.ticketId(UUID.randomUUID().toString()),
                               Parsing.optionally(pin, this::pinName),
                               UtcInstant.utcInstant(clock.now().value().plus(QUEUE_DEADLINE)))
-                         .map((parsed, id, pinned, deadline) -> Submission.submission(id,
-                                                                                      parsed,
-                                                                                      priority,
-                                                                                      clock.now(),
-                                                                                      deadline,
-                                                                                      parsed.memGiB()
-                                                                                            .map(SubmitCommand::bytes)
-                                                                                            .or(DEFAULT_BUDGET),
-                                                                                      pinned,
-                                                                                      source,
-                                                                                      parsed.dedupKey(agentVersion)));
+                         .map((parsed, pinned, deadline) -> Submission.submission(TicketId.fresh(),
+                                                                                  parsed,
+                                                                                  priority,
+                                                                                  clock.now(),
+                                                                                  deadline,
+                                                                                  parsed.memGiB()
+                                                                                        .map(SubmitCommand::bytes)
+                                                                                        .or(DEFAULT_BUDGET),
+                                                                                  pinned,
+                                                                                  source,
+                                                                                  parsed.dedupKey(FLEET_AGENT_VERSION)));
         }
 
         private Result<HostName> pinName(String raw) {

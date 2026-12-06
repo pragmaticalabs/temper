@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -12,12 +13,12 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
-import org.pragmatica.temper.v2.agent.book.TicketFiles;
+import org.pragmatica.temper.v2.agent.book.TicketBytes;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 /// An in-memory ticket directory listing (`TicketFiles`): the files of each ticket directory by name, and the reads that cannot be answered.
-final class FakeTickets implements TicketFiles {
+final class FakeTickets implements TicketBytes {
     private final Map<TicketId, Map<String, String>> dirs = new LinkedHashMap<>();
     private final Set<String> unreadable = new TreeSet<>();
     private boolean listingUnreadable;
@@ -39,7 +40,7 @@ final class FakeTickets implements TicketFiles {
     }
 
     FakeTickets sealed(String id) {
-        return file(id, BookPaths.SEALED, "{}");
+        return file(id, BookPaths.SEALED, "{}").file(id, BookPaths.DURABLE, "");
     }
 
     FakeTickets bare(String id) {
@@ -76,5 +77,10 @@ final class FakeTickets implements TicketFiles {
         return unreadable.contains(id.value() + "/" + file)
                ? HostError.Unreadable.unreadable(id.value() + "/" + file, "denied").result()
                : Result.success(Option.option(dirs.getOrDefault(id, Map.of()).get(file)));
+    }
+
+    @Override
+    public Result<Option<byte[]>> findBytes(TicketId id, String file) {
+        return find(id, file).map(text -> text.map(body -> body.getBytes(StandardCharsets.UTF_8)));
     }
 }

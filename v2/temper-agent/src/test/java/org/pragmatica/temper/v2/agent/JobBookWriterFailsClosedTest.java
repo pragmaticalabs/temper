@@ -49,7 +49,7 @@ class JobBookWriterFailsClosedTest {
 
     @Test
     void grantOfAnAcceptedJob_failsPending(@TempDir Path dir) {
-        var result = writer(FakeTickets.empty().accepted("t1", 7, 1L << 30), dir).grant(ID, 1, 3);
+        var result = writer(FakeTickets.empty().accepted("t00000000001", 7, 1L << 30), dir).grant(ID, 1, 3);
 
         assertThat(message(result)).contains("pending", "grant");
     }
@@ -65,6 +65,6 @@ class JobBookWriterFailsClosedTest {
     @Test
     void discardOlderThan_succeedsOnAnEmptyBook_andFailsPendingOtherwise(@TempDir Path dir) {
         assertThat(writer(FakeTickets.empty(), dir).discardOlderThan(2).isSuccess()).as("empty book").isTrue();
-        assertThat(message(writer(FakeTickets.empty().accepted("t1", 7, 1L << 30), dir).discardOlderThan(2))).as("book with a ticket").contains("pending", "discard");
+        assertThat(message(writer(FakeTickets.empty().accepted("t00000000001", 7, 1L << 30), dir).discardOlderThan(2))).as("book with a ticket").contains("pending", "discard");
     }
 }

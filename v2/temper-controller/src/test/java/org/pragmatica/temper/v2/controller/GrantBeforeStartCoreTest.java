@@ -17,10 +17,10 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 class GrantBeforeStartCoreTest {
     private final Host h1 = active("h1", 10, 1, 0);
     private final Fleet fleet = Fleet.fleet(List.of(h1));
-    private final Ticket offer = offered("t1", "h1", 1, 1, 0);
+    private final Ticket offer = offered("t00000000001", "h1", 1, 1, 0);
 
     private Answered answer(Ticket row, long nowAfterT0) {
-        var body = poll(1, 10, 10, List.of(Accepted.accepted(id("t1"), 1)), List.of(), List.of(), List.of());
+        var body = poll(1, 10, 10, List.of(Accepted.accepted(id("t00000000001"), 1)), List.of(), List.of(), List.of());
         return (Answered) PollRound.round(h1, body, List.of(row), fleet, clock(0, nowAfterT0));
     }
 
@@ -29,7 +29,7 @@ class GrantBeforeStartCoreTest {
         var first = answer(offer, 5);
 
         assertThat(first.changed()).containsExactly(offer.accepted(host("h1"), 1, 1));
-        assertThat(first.statement().running()).containsExactly(id("t1"));
+        assertThat(first.statement().running()).containsExactly(id("t00000000001"));
         assertThat(first.statement().revoked()).isEmpty();
     }
 
@@ -39,7 +39,7 @@ class GrantBeforeStartCoreTest {
         var again = answer(running, 10);
 
         assertThat(again.changed()).isEmpty();
-        assertThat(again.statement().running()).containsExactly(id("t1"));
+        assertThat(again.statement().running()).containsExactly(id("t00000000001"));
         assertThat(running.state()).isEqualTo(Running.running(host("h1"), 1, false));
         assertThat(again.admission().offers()).isEmpty();
     }

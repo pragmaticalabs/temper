@@ -1,0 +1,60 @@
+# entry-points.rows: uid `temper`'s entry points per host
+# (design-v2-r13 §13.4.7; C-E1, C-R2), as C-V2-TIERS §13.4 narrows it (E4): no first-act lines and no `from <stage>` on a `hosts:` part;
+# a host's install act precedes every v2 act on it, and the gate's ledger read refuses otherwise. `hosts.map` is dropped (E3), and
+# with it the `map:` lines (C-V224-GUESSES): nothing reads them.
+# Entry point blocks (blank-line separated). Keys: id, what, hosts ("<host>" separated by "; "), steps
+#   (yes: v2 steps run from it; no: it runs no step), gate (yes|no: may it reach `sudo temper-gate`), fence, enforcer, read.
+
+id: temper-login
+what: the temper session's login: an `authorized_keys` line of uid `temper` with no forced command, and a shell
+hosts: cloudbb-10; bigboy; cloudbb-9
+steps: yes
+gate: yes
+fence: uid `temper`'s groups (D1); its sessions land in `user-<T>.slice` under `MemoryMax=t_L`; no end: M5's rollback and the drift read run from it, so it stays until the first act's own rollback removes it
+enforcer: sshd (key only; `passwd -S` locked); the kernel's DAC
+read: D1, D7 and D12 at each boundary
+
+id: temper-manager
+what: uid `temper`'s user manager `user@<T>.service`: `temper-agent`, job units, `temper-docker`, and the host tests' `systemd-run --user --wait` units
+hosts: cloudbb-10; bigboy; cloudbb-9
+steps: yes
+gate: yes
+fence: the manager's credentials (no `docker`; `systemd-journal` on bigboy only); host tests reach the gate from here; `temper-agent` holds no gate step (its rows are confined)
+enforcer: the kernel's DAC; sudoers allows only the gate
+read: D1 (running) at every poll; D12
+
+id: temperd
+what: `temperd.service`, a system unit with `User=temper`, `NoNewPrivileges=yes`
+hosts: bigboy
+steps: no
+gate: no
+fence: `NoNewPrivileges=yes`: sudo's setuid bit does not apply, so no `sudo temper-gate` from it
+enforcer: the kernel (no_new_privs); systemd
+read: D12 (its pids sit in `temperd.service`); D9 (the unit file)
+
+id: temper-tunnel
+what: `temper-tunnel@<host>.service`, a system unit with `User=temper`, `NoNewPrivileges=yes`, running `ssh -N -R`
+hosts: bigboy
+steps: no
+gate: no
+fence: `NoNewPrivileges=yes`; `-N` executes no remote command
+enforcer: the kernel (no_new_privs); systemd
+read: D12; D9
+
+id: tunnel-login
+what: the tunnel's login on a cloud host: `authorized_keys` `restrict,port-forwarding,permitlisten="127.0.0.1:8443",command="/usr/sbin/nologin"`, and the sshd `Match User temper` block
+hosts: cloudbb-10; cloudbb-9
+steps: no
+gate: no
+fence: `command="/usr/sbin/nologin"`: any requested command runs nologin, which exits 1 (R10-9); `restrict` drops PTY, agent and X11
+enforcer: sshd
+read: C4's refusal arm (`ssh -i tunnel-key temper@<h> true` exits non-zero); D7
+
+id: cron-at
+what: `crontab` and `at` as uid `temper`
+hosts: cloudbb-10; bigboy; cloudbb-9
+steps: no
+gate: no
+fence: `/etc/cron.allow` and (where `at` is installed) `/etc/at.allow`, written by the first act before uid `temper` owns any process; `temper` is not listed; each lists the users that own a crontab at the act, plus `aether`
+enforcer: `crontab(1)` and `at(1)`; the drift read's root read of `/var/spool/cron/crontabs/temper` and `atq` (both empty) and D12
+read: the drift read; the refusal text at every poll (AD0)

@@ -28,8 +28,8 @@ import static org.pragmatica.lang.Unit.unit;
 /// The fakes of the agent's entry point: every seam the loop calls is a recording stub on one shared call list, so a test reads
 /// the order in which the loop used the seams (IB1's order is the thing under test).
 final class EntryFixtures {
-    static final TicketId ID = TicketId.ticketId("t1").unwrap();
-    static final TicketId OTHER = TicketId.ticketId("t2").unwrap();
+    static final TicketId ID = TicketId.ticketId("t00000000001").unwrap();
+    static final TicketId OTHER = TicketId.ticketId("t00000000002").unwrap();
     static final String KEY_VALUE = "k-not-for-logs-7f3a91";
 
     /// Thrown by a halting hook: stands for the kill, so the flow stops exactly where the agent would have died.

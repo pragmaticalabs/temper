@@ -20,7 +20,7 @@ class NoRunDeadlineOfferRefusedTest {
     void anOfferWhoseSpecHasNoRunDeadlineIsRefusedOnAHostWithRoomAndNoHostFilesAreRead(@TempDir Path root) {
         // the root holds no files: a decision that read the host would fail, not refuse
         var admission = Admission.admission(FakeHost.under(root).files(), BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT, BookFixture.A).unwrap();
-        var offer = BookFixture.offer("t1", GIB, false, Option.none());
+        var offer = BookFixture.offer("t00000000001", GIB, false, Option.none());
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.refused(offer, Refusal.NO_RUN_DEADLINE));
     }
@@ -28,7 +28,7 @@ class NoRunDeadlineOfferRefusedTest {
     @Test
     void theSameOfferWithARunDeadlineIsAcceptedOnTheSameHost(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
-        var offer = BookFixture.offer("t1", GIB, false, Option.some(600));
+        var offer = BookFixture.offer("t00000000001", GIB, false, Option.some(600));
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.accepted(offer, GIB));
     }
@@ -36,7 +36,7 @@ class NoRunDeadlineOfferRefusedTest {
     @Test
     void anExclusiveOfferWithoutARunDeadlineIsRefusedToo(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
-        var offer = BookFixture.offer("t1", GIB, true, Option.none());
+        var offer = BookFixture.offer("t00000000001", GIB, true, Option.none());
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.refused(offer, Refusal.NO_RUN_DEADLINE));
     }

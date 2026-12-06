@@ -14,15 +14,15 @@ class MissingRowStatesNothingHttpTest extends AgentsTestBase {
     @Test
     void poll_heldIdWithNoRow_isStatedInNeitherListBesideAnIdThatHasOne() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("has-row", "RUNNING", "{\"host\":\"" + HOST_A + "\",\"epoch\":1,\"cancel_requested\":false}", 1);
+        insertTicket("hasrow000000", "RUNNING", "{\"host\":\"" + HOST_A + "\",\"epoch\":1,\"cancel_requested\":false}", 1);
 
-        var response = post(HOST_A, holding(1, "has-row", "no-row"));
+        var response = post(HOST_A, holding(1, "hasrow000000", "norow0000000"));
         var stated = answer(response);
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(stated.running()).extracting(id -> id.value()).containsExactly("has-row");
+        assertThat(stated.running()).extracting(id -> id.value()).containsExactly("hasrow000000");
         assertThat(stated.revoked()).isEmpty();
         assertThat(query("SELECT jsonb_array_length(report->'revoked_held') FROM hosts WHERE name = '" + HOST_A + "'")).isEqualTo("0");
-        assertThat(query("SELECT count(*) FROM tickets WHERE id = 'no-row'")).isEqualTo("0");
+        assertThat(query("SELECT count(*) FROM tickets WHERE id = 'norow0000000'")).isEqualTo("0");
     }
 }
