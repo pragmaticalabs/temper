@@ -546,7 +546,7 @@ def prune_dir(fd, rel, files, dirs):
     (with everything in it); a symlink is unlinked, never followed."""
     for name in os.listdir(fd):
         path = rel + name
-        if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+        if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=True).st_mode):
             sub = open_dir_at(fd, name)
             try:
                 if path in dirs:
