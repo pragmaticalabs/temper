@@ -2,6 +2,8 @@ package org.pragmatica.temper.v2.agent;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-S4H-WIRING item 1-2, through the production wiring with the PRODUCTION findings seam (`AgentSeams.production()`): a unit that has ended seals the findings of the reports it left
 /// in its own workspace `<state>/ws/<id>` (S4's tally), never `not produced`. A MUTATE spec is used so the manifest is not planned (no effective POM is asked of Maven): the counts and the
-/// summary are what this pins.
+/// summary are what this pins. The unit's launch marker is in its out directory, a minute before the report was written (C-V213-R1).
 class EndedUnitSealsItsReportsTest {
     private static final String ENDED = UnitShowFixture.ended("success", "exited", 0);
 
@@ -39,6 +41,10 @@ class EndedUnitSealsItsReportsTest {
         wiring.started(StartPathFixture.ID, host.windows().baseline().unwrap());
         java.nio.file.Files.writeString(wiring.ticket(StartPathFixture.ID).resolve(BookPaths.ACCEPT),
                                         BookStores.acceptText(AcceptRecord.acceptRecord(StartPathFixture.ID, 7, ProductionWiringFixture.B).withSpec(mutate())).unwrap());
+        var out = wiring.state().resolve("out").resolve(StartPathFixture.ID.value());
+
+        ReportFixture.text(out.resolve("runs").resolve("1").resolve("exit"), "0\n");
+        ReportFixture.text(out.resolve("marker"), Instant.now().minus(Duration.ofMinutes(1)).getEpochSecond() + "000000000\n");
         ReportFixture.report(wiring.state().resolve("ws").resolve(StartPathFixture.ID.value()), "m", "surefire", "ATest", 3,
                              ReportFixture.ok("ATest", "first"), ReportFixture.ok("ATest", "second"), ReportFixture.failure("ATest", "third", "boom"));
         var loop = wiring.loopSending(WiredFixture.quiet(hostRoot), sent, ProductionWiringFixture.running(List.of(StartPathFixture.ID)), ProductionWiringFixture.running(List.of(StartPathFixture.ID)));
