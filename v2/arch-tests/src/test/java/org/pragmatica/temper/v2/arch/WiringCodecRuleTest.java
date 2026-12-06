@@ -20,7 +20,8 @@ class WiringCodecRuleTest {
                                                             CodecFixture.Orphan.class,
                                                             CodecFixture.Decoded.class,
                                                             CodecFixture.Hidden.class,
-                                                            CodecFixture.Plain.class);
+                                                            CodecFixture.Plain.class,
+                                                            CodecFixture.Bystander.class);
 
         return AgentWiring.unwired(control, CodecFixture.Root.class.getName(), "main", Set.of())
                           .stream()
@@ -41,5 +42,10 @@ class WiringCodecRuleTest {
     @Test
     void aRecordNamedInAClassLiteralOfNoCodecCall_staysUnreached() {
         assertThat(unreached()).contains(CodecFixture.Plain.class.getName() + "#<init>(long)");
+    }
+
+    @Test
+    void aClassLiteralInTheUnitOfAReachedDecode_butPassedToNoCodecCall_staysUnreached() {
+        assertThat(unreached()).contains(CodecFixture.Bystander.class.getName() + "#<init>(long)");
     }
 }
