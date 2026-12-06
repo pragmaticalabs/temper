@@ -180,7 +180,7 @@ class RootIoLedgerTest {
         var dir = append(UTC, "provision", MD5_A, MD5_B, "rev-1", SHA);
         var noParent = fx.call().run("ledger-append", "/nodir/ledger", UTC, "provision", MD5_A, MD5_B, "rev-1", SHA);
 
-        assertThat(dir.rc()).as(dir.err()).isNotEqualTo(OK);
+        assertThat(dir.rc()).as("<<a directory is no ledger: REFUSE>> " + dir.err()).isEqualTo(REFUSE);
         assertThat(noParent.rc()).as(noParent.err()).isNotEqualTo(OK);
         assertThat(fx.root.resolve("nodir")).doesNotExist();
     }
@@ -193,6 +193,8 @@ class RootIoLedgerTest {
         assertThat(fx.call().run("ledger-append", "--utc").rc()).as("<<--utc wants a value>>").isEqualTo(USAGE);
         assertThat(fx.call().run("ledger-append", "--nope", LEDGER, "x").rc()).as("<<unknown option>>").isEqualTo(USAGE);
         assertThat(fx.call().run("ledger-append", "etc/ledger", "x").rc()).as("<<relative ledger path>>").isNotEqualTo(OK);
+        assertThat(append(UTC, "provision", MD5_A, MD5_B, "rev-1", SHA, "x").rc()).as("<<the line itself is checked, not the argument count>>").isEqualTo(REFUSE);
+        assertThat(fx.call().run("ledger-append", "--utc", UTC, LEDGER + "/", "provision", MD5_A, MD5_B, "rev-1", SHA).rc()).as("<<a trailing slash names a directory>>").isEqualTo(REFUSE);
         assertThat(fx.text(ledgerPath())).isEqualTo(FIRST + "\n");
     }
 
@@ -221,6 +223,7 @@ class RootIoLedgerTest {
                               FIRST.replace("rev-1", ".rev"),
                               FIRST + " ",
                               " " + FIRST,
+                              FIRST.substring(FIRST.indexOf(' ')),
                               "",
                               "provision");
 
