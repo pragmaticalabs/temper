@@ -304,6 +304,22 @@ final class ProvisionFixture {
     void tighten() throws IOException {
         tightenDirectories(root);
         tightenDirectories(src);
+        stripGroupAndOtherWrite(root);
+    }
+
+    /// A file the host's umask made 0664 is a refusal for root-io's walk (every component, the leaf included, must not be group/other-writable).
+    private static void stripGroupAndOtherWrite(Path top) throws IOException {
+        try (var s = Files.walk(top)) {
+            for (var p : (Iterable<Path>) s::iterator) {
+                if (Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.isReadable(p)) {
+                    var perms = Files.getPosixFilePermissions(p);
+
+                    perms.remove(java.nio.file.attribute.PosixFilePermission.GROUP_WRITE);
+                    perms.remove(java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE);
+                    Files.setPosixFilePermissions(p, perms);
+                }
+            }
+        }
     }
 
     private static void tightenDirectories(Path top) throws IOException {
