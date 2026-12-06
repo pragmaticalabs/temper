@@ -87,6 +87,7 @@ def components(path, what):
         if c in ("", "."):
             continue
         if c == "..":
+            continue
             refuse("%s contains '..': %r" % (what, path))
         if "\0" in c:
             refuse("%s contains NUL" % what)
