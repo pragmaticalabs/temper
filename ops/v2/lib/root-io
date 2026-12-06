@@ -590,7 +590,6 @@ def prune_dir(walker, fd, base, rel, files, dirs):
             if path not in dirs:
                 os.rmdir(name, dir_fd=fd)
         elif path not in files:
-            changing("removed %s/%s" % (base, path))
             os.unlink(name, dir_fd=fd)
 
 
