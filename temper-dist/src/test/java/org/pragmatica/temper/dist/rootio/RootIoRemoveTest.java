@@ -116,6 +116,66 @@ class RootIoRemoveTest {
         assertThat(file).exists();
     }
 
+    /// C-V247-G2 (6): `remove` unlinks ONE fixed list of paths (today: the sshd drop-in), whatever else is a root-owned regular file.
+    @Test
+    void aRootOwnedRegularFileNotOnTheListIsRefusedAndKept() throws Exception {
+        sshdDirectory();
+
+        var other = fx.file("/etc/ssh/sshd_config.d/10-other.conf", "# other\n");
+
+        var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/10-other.conf");
+
+        assertThat(out.rc()).as("<<remove refuses a path that is not on its list>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(other).as("<<a path off the list stays>>").hasContent("# other\n");
+    }
+
+    @Test
+    void theSudoersFileOfTheGateIsRefusedAndKept() throws Exception {
+        RootIoFixture.dir(fx.root.resolve("etc/sudoers.d"), "rwxr-xr-x");
+
+        var sudoers = fx.file("/etc/sudoers.d/temper-gate", "temper ALL=(root) NOPASSWD: /usr/local/sbin/temper-gate\n");
+
+        var out = fx.call().run("remove", "/etc/sudoers.d/temper-gate");
+
+        assertThat(out.rc()).as("<<remove never takes the gate's sudoers file>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(sudoers).as("<<the sudoers file stays>>").exists();
+    }
+
+    @Test
+    void aPathOffTheListIsRefusedBeforeAnyWalk() throws Exception {
+        var out = fx.call().run("remove", "/etc/nothing/there.conf");
+
+        assertThat(out.rc()).as("<<the list check comes before the walk: REFUSE, not ABSENT>> " + out.err()).isEqualTo(REFUSE);
+    }
+
+    /// [guess] the list is compared on the normalized path (`//` and `/./` collapse as they do for the walk, `..` and a trailing `/` stay refused):
+    /// the same file is opened either way. A CTO ruling for "refuse any other spelling" turns these into REFUSE.
+    @Test
+    void theDropInThroughAnotherSpellingIsTheSameFileAndIsRemoved() throws Exception {
+        for (var spelling : new String[] {"/etc/ssh//sshd_config.d/90-temper-login.conf", "/etc/ssh/./sshd_config.d/90-temper-login.conf"}) {
+            sshdDirectory();
+
+            var file = fx.file("/etc/ssh/sshd_config.d/90-temper-login.conf", "Match User temper\n");
+
+            var out = fx.call().run("remove", spelling);
+
+            assertThat(out.rc()).as("<<the normalized path decides: " + spelling + ">> " + out.err()).isEqualTo(OK);
+            assertThat(file).as("<<the drop-in is gone through " + spelling + ">>").doesNotExist();
+        }
+    }
+
+    @Test
+    void aDotDotSpellingOfTheDropInIsRefused() throws Exception {
+        sshdDirectory();
+
+        var file = fx.file("/etc/ssh/sshd_config.d/90-temper-login.conf", "Match User temper\n");
+
+        var out = fx.call().run("remove", "/etc/ssh/x/../sshd_config.d/90-temper-login.conf");
+
+        assertThat(out.rc()).as("<<remove refuses a path with '..'>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(file).exists();
+    }
+
     @Test
     void aMissingArgumentOrTwoArgumentsIsAUsageError() throws Exception {
         assertThat(fx.call().run("remove").rc()).isEqualTo(USAGE);
