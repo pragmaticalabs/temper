@@ -503,7 +503,7 @@ def cmd_read(c, args):
 
 
 def cmd_write(c, args):
-    mode, append, rest, explicit = 0o644, False, [], False
+    mode, append, rest, explicit = 0o600, False, [], False
     i = 0
     while i < len(args):
         if args[i] == "--mode" and i + 1 < len(args):
