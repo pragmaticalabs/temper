@@ -29,7 +29,7 @@ class ProvisionConversionTest {
     void anAbsentTipIsAUsageError() throws Exception {
         var f = ProvisionScenarios.fresh(work);
         var r = f.raw(ProvisionFixture.SCRIPT, "--src", f.src.toString(), "--q0", ProvisionFixture.Q0, "--digest", ProvisionFixture.DIGEST, "--login-key", ProvisionFixture.KEY_ARG,
-                      "--root", f.root.toString(), "--tools", f.tools.toString());
+                      "--host", ProvisionFixture.HOST, "--root", f.root.toString(), "--tools", f.tools.toString());
 
         assertThat(r.rc()).as("<<GAPS3 tip absent>> %s", r.out()).isEqualTo(2);
     }
@@ -50,7 +50,7 @@ class ProvisionConversionTest {
     void theSeamOptionsAreRefusedWithTheRealRoot() throws Exception {
         var f = ProvisionScenarios.fresh(work);
         var r = f.raw(ProvisionFixture.SCRIPT, "--src", f.src.toString(), "--q0", ProvisionFixture.Q0, "--digest", ProvisionFixture.DIGEST, "--login-key", ProvisionFixture.KEY_ARG,
-                      "--tip", f.tip(), "--seam-anchor", work.toString(), "--seam-uid", ProvisionFixture.uid());
+                      "--host", ProvisionFixture.HOST, "--tip", f.tip(), "--seam-anchor", work.toString(), "--seam-uid", ProvisionFixture.uid());
 
         assertThat(r.rc()).as("<<seam with the real root>> %s", r.out()).isEqualTo(3);
         assertThat(r.out()).as("<<seam with the real root names the seam>>").contains("--seam");

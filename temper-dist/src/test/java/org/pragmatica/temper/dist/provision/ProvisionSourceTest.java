@@ -79,7 +79,7 @@ class ProvisionSourceTest {
 
         var line1 = Files.readString(f.root.resolve("etc/temper/ledger")).lines().findFirst().orElseThrow().split(" ");
 
-        assertThat(line1[2]).as("<<S2 %s ledger md5 of the unsubstituted rows is the commit's>>", input).isEqualTo(ProvisionScenarios.md5(committedRows));
+        assertThat(line1[4]).as("<<S2 %s ledger rev is the md5 of the unsubstituted rows of the commit>>", input).isEqualTo(ProvisionScenarios.md5(committedRows));
     }
 
     @Test

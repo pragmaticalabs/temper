@@ -26,6 +26,8 @@ final class ProvisionFixture {
     static final String Q0 = "8G";
     /// the login key file as the script names it: a path inside the root, read through root-io
     static final String KEY_ARG = "/login.pub";
+    static final String HOST = "cloudbb-11";
+    static final String TERMS = "# fixture terms (test only)\nschema = 1\nhost = \"cloudbb-11\"\n";
     static final String KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItemperlogin temper-session";
 
     record Out(int rc, String out) {}
@@ -84,6 +86,8 @@ final class ProvisionFixture {
         Files.createDirectories(src.resolve("ops/v2/provision"));
         Files.copy(ROOT_IO, src.resolve("ops/v2/lib/root-io"));
         Files.writeString(src.resolve("ops/v2/provision/temper-provision"), "#!/usr/bin/python3 -IS\n# the provisioner, stand-in\n");
+        Files.createDirectories(src.resolve("ops/v2/provision/terms"));
+        Files.writeString(src.resolve("ops/v2/provision/terms/" + HOST + ".toml"), TERMS);
         Files.writeString(src.resolve("ops/v2/provision/mirrors.txt"), "pragmaticalabs/pragmatica\npragmaticalabs/temper\n");
         writeSeedHost();
 
@@ -486,6 +490,46 @@ final class ProvisionFixture {
     /// Installs `script` (the real one, or a mutant of it) as <work>/ops/v2/provision/temper-provision and the real root-io as
     /// <work>/ops/v2/lib/root-io, both 0755: the layout the script derives root-io's path from, and the seam anchor.
     Path install(Path script) throws IOException {
+        var installed = installPlain(script);
+
+        if (tamperTerms) {
+            wrapRootIo();
+        }
+
+        return installed;
+    }
+
+    boolean tamperTerms;
+
+    /// Test hook: root-io is replaced by a wrapper that runs the real one and then appends a byte to the terms file when the call was a `write` of it,
+    /// so the readback the provisioner makes afterwards sees bytes that are not the commit blob (a host-side tamper between write and read).
+    void tamperTermsAfterWrite() {
+        tamperTerms = true;
+    }
+
+    private void wrapRootIo() throws IOException {
+        var rootIo = work.resolve("ops/v2/lib/root-io");
+        var real = work.resolve("ops/v2/lib/root-io.real");
+
+        Files.move(rootIo, real, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.writeString(rootIo, """
+                #!/bin/bash
+                "$(dirname "$0")/root-io.real" "$@"
+                rc=$?
+                prev=""; root=/; write=0
+                for a in "$@"; do
+                  [ "$prev" = "--root" ] && root="$a"
+                  [ "$a" = "write" ] && write=1
+                  prev="$a"
+                done
+                if [ "$write" = 1 ] && [ "$rc" = 0 ] && [ "${prev##*/}" = "terms" ]; then printf 'X' >> "$root/etc/temper/terms"; fi
+                exit $rc
+                """);
+        Files.setPosixFilePermissions(rootIo, PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.setPosixFilePermissions(real, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
+    private Path installPlain(Path script) throws IOException {
         var provisionDir = Files.createDirectories(work.resolve("ops/v2/provision"));
         var libDir = Files.createDirectories(work.resolve("ops/v2/lib"));
         var installed = provisionDir.resolve("temper-provision");
@@ -520,8 +564,12 @@ final class ProvisionFixture {
     }
 
     Out provisionWithTip(Path script, String tip, String... extra) throws IOException, InterruptedException {
+        return provisionAs(script, HOST, tip, extra);
+    }
+
+    Out provisionAs(Path script, String host, String tip, String... extra) throws IOException, InterruptedException {
         var command = new ArrayList<String>(List.of(install(script).toString(), "--src", src.toString(), "--q0", Q0, "--digest", DIGEST, "--login-key",
-                                                    KEY_ARG, "--tip", tip, "--root", root.toString(), "--tools", tools.toString()));
+                                                    KEY_ARG, "--host", host, "--tip", tip, "--root", root.toString(), "--tools", tools.toString()));
 
         command.addAll(seam());
         command.addAll(List.of(extra));

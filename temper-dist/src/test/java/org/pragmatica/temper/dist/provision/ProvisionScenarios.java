@@ -106,7 +106,7 @@ final class ProvisionScenarios {
         assertThat(cron).as("<<result allow lists>>").isEqualTo("backup\nroot\n");
         assertThat(at).isEqualTo("backup\nroot\n");
         assertThat(rows).contains("uid " + temperUid).contains("sha256:" + ProvisionFixture.DIGEST).doesNotContain("<T>").doesNotContain("<D>");
-        assertThat(Files.readString(root.resolve("etc/temper/terms"))).as("<<result terms file>>").isEmpty();
+        assertThat(Files.readString(root.resolve("etc/temper/terms"))).as("<<result terms file is the commit's blob for the host>>").isEqualTo(ProvisionFixture.TERMS);
         assertThat(Files.exists(root.resolve("etc/temper/standing"))).as("<<result no standing file>>").isFalse();
         assertThat(Files.exists(root.resolve("etc/temper/hosts.map"))).as("<<result hosts.map is dropped (C-134N 2)>>").isFalse();
         assertThat(Files.readString(root.resolve("etc/temper/admins"))).as("<<result admins is empty on a cloud host>>").isEmpty();
@@ -129,9 +129,10 @@ final class ProvisionScenarios {
         assertThat(fields).as("<<result ledger line is the 6-field form>>").hasSize(6);
         assertThat(fields[0]).as("<<result ledger UTC>>").matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z");
         assertThat(fields[1]).isEqualTo("provision");
-        assertThat(fields[2]).as("<<result ledger md5 rows (unsubstituted, as read from the commit)>>").isEqualTo(md5(Files.readString(f.src.resolve("ops/v2/gate/rows/host-gates.rows"))));
-        assertThat(fields[3]).as("<<result ledger md5 terms>>").isEqualTo(md5(Files.readString(root.resolve("etc/temper/terms"))));
-        assertThat(fields[4]).as("<<result ledger rev [guess: r1]>>").isEqualTo("r1");
+        assertThat(fields[2]).as("<<result ledger md5 rows (the substituted bytes as installed)>>").isEqualTo(md5(rows));
+        assertThat(fields[3]).as("<<result ledger md5 terms (the blob's)>>").isEqualTo(md5(ProvisionFixture.TERMS));
+        assertThat(fields[4]).as("<<result ledger rev (md5 of the unsubstituted rows at the tip)>>").isEqualTo(md5(Files.readString(f.src.resolve("ops/v2/gate/rows/host-gates.rows"))));
+        assertThat(fields[2]).as("<<result substituted and unsubstituted rows differ>>").isNotEqualTo(fields[4]);
         assertThat(fields[5]).as("<<result ledger sha is --tip>>").isEqualTo(f.tip());
 
         for (var rel : List.of("etc/cron.allow", "etc/at.allow", "etc/sudoers.d/temper-gate", "etc/subuid", "etc/subgid", "etc/ssh/authorized_keys/temper", "etc/ssh/sshd_config.d/90-temper-login.conf",
