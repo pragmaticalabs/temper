@@ -394,6 +394,41 @@ class CutoverIT {
     }
 
     @Test
+    void anUnreadableRecord_makesASecondV1StopRefuse_itIsNotNoRecord(@TempDir Path dir) throws Exception {
+        var h = fresh(dir);
+        assertThat(h.script("v1-stop", "--live", TIP).rc()).isZero();
+        var record = h.root().resolve(RECORD);
+        var body = Files.readString(record);
+        Files.setPosixFilePermissions(record, java.util.Set.of());
+
+        var out = h.script("v1-stop", "--live", TIP);
+
+        Files.setPosixFilePermissions(record, PosixFilePermissions.fromString("rw-------"));
+        assertThat(out.rc()).as("an unreadable record is not an absent one: " + out.output()).isEqualTo(1);
+        assertThat(Files.readString(record)).as("the true prior state is not overwritten").isEqualTo(body);
+    }
+
+    /// The chain of a script and its lib is judged BEFORE the lib runs as root: a lib that others can write must not get to run at all.
+    @Test
+    void aLibOthersCanWrite_neverRuns(@TempDir Path dir) throws Exception {
+        var marker = dir.resolve("lib-ran");
+        var control = fresh(Files.createDirectories(dir.resolve("ok")));
+        Files.writeString(control.cut().resolve("cutover-lib.sh"), Files.readString(control.cut().resolve("cutover-lib.sh")) + "\n: > \"" + marker + "\"\n");
+        control.script("v1-stop");
+        assertThat(marker).as("control: a trusted lib runs, so the marker proves what the test can see").exists();
+        Files.delete(marker);
+
+        var h = fresh(Files.createDirectories(dir.resolve("bad")));
+        Files.writeString(h.cut().resolve("cutover-lib.sh"), Files.readString(h.cut().resolve("cutover-lib.sh")) + "\n: > \"" + marker + "\"\n");
+        Files.setPosixFilePermissions(h.cut().resolve("cutover-lib.sh"), PosixFilePermissions.fromString("rwxrwxr-x"));
+
+        var out = h.script("v1-stop", "--live", TIP);
+
+        assertThat(out.rc()).as(out.output()).isEqualTo(1);
+        assertThat(marker).as("the group-writable lib never ran").doesNotExist();
+    }
+
+    @Test
     void theShippedList_isExactlyTheRulingsEightEntries_withNoGlobAndNoUnverifiedLine() throws Exception {
         var entries = Files.readAllLines(CUT.resolve("v1-units")).stream().filter(l -> !l.isBlank() && !l.startsWith("#")).toList();
 
