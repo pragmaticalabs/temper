@@ -80,9 +80,22 @@ final class ProductionWiringFixture {
 
     /// The same wiring with the findings seam the test gives (the production one is `FindingsSource.unproduced()`).
     ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, FindingsSource findings) {
+        this(dir, runner, windowHost, findings, null);
+    }
+
+    /// The same wiring whose controller is at `controller` (a loopback address: the source fetch and the record `PUT` of the production wiring go there).
+    ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, String controller) {
+        this(dir, runner, windowHost, id -> Result.success(SealFixture.FINDINGS), controller);
+    }
+
+    private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, FindingsSource findings, String controller) {
         var held = new PollLoop[1];
-        var env = Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "cloudbb-9", "TEMPER_AGENT_DIR", STATE,
-                         "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh");
+        var env = new java.util.HashMap<>(Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "cloudbb-9", "TEMPER_AGENT_DIR", STATE,
+                                                 "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh"));
+
+        if (controller != null) {
+            env.put("TEMPER_AGENT_CONTROLLER_URL", controller);
+        }
 
         this.root = MountFixture.clean(windowHost);
         AgentMain.run(env, root, AgentSeams.agentSeams(runner, real -> stop, alarms::add, findings), duration -> Result.success(unit()), () -> false, loop -> {
@@ -165,6 +178,19 @@ final class ProductionWiringFixture {
     /// sends is appended to `sent`, and the transport answers `first`, then `next`.
     PollLoop loopSending(FakeHost host, List<PollBody> sent, PollReply first, PollReply next) {
         var replies = new ArrayDeque<>(List.of(first, next));
+        var calls = new EntryFixtures.Calls();
+
+        return PollLoop.pollLoop(WiredFixture.source(host, productionSource().tickets(), productionSource().bytes(), productionSource().refusals(), productionSource().unknowns(), productionSource().failures()),
+                                 body -> sent(sent, body, replies),
+                                 production().book(),
+                                 production().extras(),
+                                 new EntryFixtures.MemoryEpochs(calls, 4),
+                                 FaultHook.none());
+    }
+
+    /// The same, answering the given replies one per poll.
+    PollLoop loopSending(FakeHost host, List<PollBody> sent, List<PollReply> given) {
+        var replies = new ArrayDeque<>(given);
         var calls = new EntryFixtures.Calls();
 
         return PollLoop.pollLoop(WiredFixture.source(host, productionSource().tickets(), productionSource().bytes(), productionSource().refusals(), productionSource().unknowns(), productionSource().failures()),
