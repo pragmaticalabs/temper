@@ -58,6 +58,8 @@ class ManifestRecordTest {
                                                Counts.counts(Counts.PluginCount.pluginCount(2, 0), Counts.PluginCount.pluginCount(0, 0)),
                                                ManifestResults.manifestResult(entries, reported),
                                                Summary.empty(),
+                                               none(),
+                                               none(),
                                                none()).unwrap();
 
         return VerdictRules.verdict(record).unwrap().text();
