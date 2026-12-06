@@ -570,6 +570,20 @@ class DriftReadTest {
         box.subject(DriftFixture.TEMPER);
     }
 
+    /// C-V2-LAYOUT-B: seed-host's home is `<prefix>/provision/seed-host`, a root program the D9 chain covers like the gate's own.
+    @Test
+    void d9_theProvisioningSeedHost_writableByTheUid_isRed() throws Exception {
+        var rel = "usr/local/lib/temper-v2/provision/seed-host";
+
+        box.subject(DriftFixture.TEMPER);
+        box.chmodOnlyFor(DriftFixture.TEMPER, "666", rel);
+        var out = box.compare();
+
+        assertOnly(out, 82, "D9");
+        assertThat(out.out()).contains("path /" + rel);
+        box.subject(DriftFixture.TEMPER);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"host-gates.rows", "terms"})
     void d9_anInstalledInputWhoseMd5IsNotTheLedgers_isRefused_83_notRed(String input) throws Exception {

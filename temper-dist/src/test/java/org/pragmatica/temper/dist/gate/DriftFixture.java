@@ -66,7 +66,7 @@ final class DriftFixture implements AutoCloseable {
         for (var f : List.of("usr/bin/docker",
                              "usr/bin/systemctl",
                              "usr/bin/systemd-run",
-                             "usr/local/lib/temper-v2/gate/seed-host",
+                             "usr/local/lib/temper-v2/provision/seed-host",
                              "usr/local/lib/temper-v2/gate/temper-gate",
                              "usr/local/lib/temper-v2/gate/lib/drift-read",
                              "usr/local/lib/temper-v2/gate/v1-closed")) {
