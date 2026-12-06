@@ -40,7 +40,31 @@ class CgroupBuildTest {
     Path workspace;
 
     private final RecordingCgroupFs fs = new RecordingCgroupFs().process(77, "", -800);
-    private final CgroupTree tree = CgroupTree.cgroupTree(fs, 8 * GIB, GIB / 2).unwrap();
+    private boolean killRefused;
+    private final CgroupFs refusingKill = new CgroupFs() {
+        @Override
+        public Result<Unit> create(String cgroup) {
+            return fs.create(cgroup);
+        }
+
+        @Override
+        public Result<Unit> write(String cgroup, String file, String text) {
+            return killRefused && "cgroup.kill".equals(file)
+                   ? Causes.cause("kill refused").result()
+                   : fs.write(cgroup, file, text);
+        }
+
+        @Override
+        public Result<Option<String>> find(String cgroup, String file) {
+            return fs.find(cgroup, file);
+        }
+
+        @Override
+        public Result<Unit> writeProc(long pid, String file, String text) {
+            return fs.writeProc(pid, file, text);
+        }
+    };
+    private final CgroupTree tree = CgroupTree.cgroupTree(refusingKill, 8 * GIB, GIB / 2).unwrap();
     private final Clock clock = Clock.fixed(Instant.EPOCH, ZoneOffset.UTC);
 
     /// A build that ends after `endsAfter` polls; `atPoll` runs on each poll with its number.
@@ -201,6 +225,26 @@ class CgroupBuildTest {
 
         assertThat(ended.isFailure()).isTrue();
         assertThat(kills()).as("kills of m-m1 after the watch threw").isEqualTo(1);
+    }
+
+    @Test
+    void aKillThatFailsAfterARunThatSucceeded_isTheFailure_sinceADaemonMayStillRun() {
+        killRefused = true;
+
+        var ended = build(plain(2, _ -> {}), clean(), "m1", Option.none());
+
+        assertThat(ended.isFailure()).isTrue();
+        ended.onFailure(cause -> assertThat(cause.message()).contains("kill refused"));
+    }
+
+    @Test
+    void aKillThatFailsAfterARunThatFailed_isAbsorbed_theRunsOwnCauseIsReturned() {
+        killRefused = true;
+
+        var ended = build(plain(2, _ -> {}), reports(Causes.cause("reports unreadable").result()), "m1", Option.none());
+
+        assertThat(ended.isFailure()).isTrue();
+        ended.onFailure(cause -> assertThat(cause.message()).isEqualTo("reports unreadable"));
     }
 
     @Test
