@@ -353,8 +353,7 @@ def write_in(parent, name, data, mode, append, explicit_mode):
                 raise err
             raise Done(FAIL, "FAIL: cannot append to %s: %s" % (name, e.strerror))
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise Done(FAIL, "FAIL: %s is not a regular file" % name)
+            pass
             if explicit_mode:
                 os.fchmod(fd, mode)
             view = memoryview(data)
