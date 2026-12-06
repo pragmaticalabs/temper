@@ -16,11 +16,18 @@ place where a fake stands in for a host tool.
 5. getent: passwd absent is rc 2; a bad database name is rc 1; an NSS backend that is down answers rc 2 or 3 (the script reads only rc 0 and rc 2
    without a fail: confirm what an unreachable backend returns here). `getent shadow temper` as root returns the `!` locked field.
 6. useradd on an existing /home/temper (a re-image that kept the home): the exit code and message, and that the script refuses before it.
-7. visudo: `visudo --check --file /etc/sudoers.d/.temper-gate.new` accepts the one line and rejects a malformed one, with no write to /etc/sudoers.
+7. visudo: `visudo --check --file /run/temper-provision/temper-gate` (the check copy, root-owned dir 0700) accepts the one line and rejects a malformed one; after the final write `visudo --check` on the whole configuration passes, and a failure there is reported naming /etc/sudoers.d/temper-gate.
 8. loginctl enable-linger temper creates /var/lib/systemd/linger/temper.
 9. seed-host (S2, another lane): (a) the ledger line it appends has the word `seed-host` as its SECOND field (the provisioner's done-marker; a guess until
    S2 lands), (b) it rewrites `<A>` in /etc/temper/host-gates.rows (the script accepts any non-space token at each `<A>`, nothing else), (c) it
    writes /etc/systemd/system/temper.slice with MemoryMax and `Delegate=yes`, and the provisioner never does.
-10. S1 owner half (needs root to chown): a component owned by another uid (/etc/temper owned by uid 1001, an old owner of /home/temper) is refused
-    once the shared root-io helper lands (phase 2).
+10. root-io owner rule: a component owned by another uid (/etc/temper owned by uid 1001) is refused by root-io's walk (rc 12) before any write.
 11. The provisioner record /etc/temper/provisioned (root, 0644) holds `temper <uid>` and `tpc <uid>` after a fresh run, and a second run leaves it unchanged.
+12. sshd (C-B5-KEYS-MODE 1): `sshd -t` passes with /etc/ssh/sshd_config.d/90-temper-login.conf in place; `sshd -T -C user=temper,host=x,addr=127.0.0.1` prints
+    `authorizedkeysfile /etc/ssh/authorized_keys/temper`; after `systemctl reload ssh` a login as temper with the provisioned key succeeds and a key line placed
+    in ~temper/.ssh/authorized_keys is NOT honoured. A host whose sshd_config has no `Include /etc/ssh/sshd_config.d/*.conf` line is refused (never edited).
+13. mirror (C-B5-GAPS2 Q1b): `setpriv --reuid=temper --regid=temper --init-groups /usr/bin/git clone --mirror https://github.com/<repo>.git` works with the fixed
+    environment on the host (setpriv present, HOME=~temper), the result is owned by temper, and a rerun prints `plan mirror SKIP`. A path that exists and is not a
+    bare repository is refused and left as it is.
+14. admins: /etc/temper/admins is root-only (0600) and empty on a cloud host.
+15. `--tip` names a commit present in `--src`; a working-tree edit of `--src` changes nothing that is installed (root-io reads git objects only).
