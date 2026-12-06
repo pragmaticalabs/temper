@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -166,11 +167,20 @@ final class ProductionWiringFixture {
 
     /// A ticket granted now whose accept carries a spec (run deadline one hour) and the sha256 of the source bundle its start prepares from.
     void grantedFrom(TicketId id, String source) throws IOException {
+        accepting(id, accept -> accept.withSource(source));
+    }
+
+    /// A ticket granted now whose accept carries a spec (run deadline one hour) and names no source bundle: a sha source.
+    void grantedFromSha(TicketId id) throws IOException {
+        accepting(id, accept -> accept);
+    }
+
+    private void accepting(TicketId id, Fn1<AcceptRecord, AcceptRecord> source) throws IOException {
         var spec = BookFixture.offer(id.value(), B, false, Option.some(3600)).spec();
         var now = WindowSample.windowSample(UtcInstant.utcInstant(Instant.now()).unwrap(), BASELINE.vmstat(), BASELINE.roots(), BASELINE.queueOomLocal(), BASELINE.docker());
 
         Files.createDirectories(ticket(id));
-        Files.writeString(ticket(id).resolve(BookPaths.ACCEPT), BookStores.acceptText(AcceptRecord.acceptRecord(id, 7, B).withSpec(spec).withSource(source)).unwrap());
+        Files.writeString(ticket(id).resolve(BookPaths.ACCEPT), BookStores.acceptText(source.apply(AcceptRecord.acceptRecord(id, 7, B).withSpec(spec))).unwrap());
         Files.writeString(ticket(id).resolve(BookPaths.GRANT), BookStores.grantText(GrantRecord.grantRecord(4, 3, B, now)).unwrap());
     }
 

@@ -17,7 +17,11 @@ class ManifestPlannerTest {
     private static final TicketId ID = TicketId.fromWire("t00000000001");
 
     private static Spec spec(String... args) {
-        return Spec.spec("pragmaticalabs/temper", "a".repeat(40), JobKind.BUILD, List.of(args), List.of(), List.of(), Option.none(), 1, false, List.of(), false, NetMode.HOST, Option.some(3600)).unwrap();
+        return selecting(List.of(), List.of(), args);
+    }
+
+    private static Spec selecting(List<String> tests, List<String> its, String... args) {
+        return Spec.spec("pragmaticalabs/temper", "a".repeat(40), JobKind.BUILD, List.of(args), tests, its, Option.none(), 1, false, List.of(), false, NetMode.HOST, Option.some(3600)).unwrap();
     }
 
     @Test
@@ -32,7 +36,7 @@ class ManifestPlannerTest {
 
     @Test
     void verify_reachesTheIntegrationTests_andItsSelectionIsKept() {
-        var planned = ManifestPlanner.plan(spec("verify", "-Dit.test=XIT"), ID).unwrap();
+        var planned = ManifestPlanner.plan(selecting(List.of(), List.of("XIT"), "verify"), ID).unwrap();
 
         assertThat(planned.reach()).isEqualTo(Reach.INTEGRATION_TEST);
         assertThat(planned.itTest()).isEqualTo(Option.some("XIT"));
