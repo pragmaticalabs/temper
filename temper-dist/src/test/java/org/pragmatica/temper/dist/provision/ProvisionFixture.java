@@ -81,7 +81,7 @@ final class ProvisionFixture {
         Files.writeString(gate.resolve("lib/drift-read"), "#!/usr/bin/python3 -IS\n# drift-read, stand-in\n");
         Files.writeString(gate.resolve("lib/controller-hosts"), "#!/usr/bin/python3 -IS\n# controller-hosts, stand-in\n");
         Files.writeString(gate.resolve("rows/host-gates.rows"),
-                          "# rows <T> <A> <D>\nid: c1\nact: gate /usr/bin/docker run busybox@sha256:<D> | target: uid <T>\n");
+                          "# rows <T> <A> <D>\nid: c1\nkind: read\nact: gate /usr/local/lib/temper-v2/gate/drift-read | target: uid <T> sha256:<D>\n");
         Files.createDirectories(src.resolve("ops/v2/lib"));
         Files.createDirectories(src.resolve("ops/v2/provision"));
         Files.copy(ROOT_IO, src.resolve("ops/v2/lib/root-io"));

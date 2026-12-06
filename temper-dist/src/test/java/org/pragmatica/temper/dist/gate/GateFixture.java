@@ -19,7 +19,7 @@ import org.pragmatica.temper.testsupport.HermeticProcess;
 /// `GateCheckTest` calls the evaluator in-process with fixture inputs): `gate_harness.py` imports the installed file by path
 /// and calls its `main` with an `Env` naming this root, this `systemctl`, the owner the files must have (the test's own
 /// uid when `ownedByRoot` holds, any other uid when not: a test cannot chown to root) and the gate's own pid.
-final class GateFixture {
+public final class GateFixture {
     static final Path GATE = Path.of("..", "ops", "v2", "gate", "temper-gate").toAbsolutePath().normalize();
     /// The lib source the gate loads (C-V2-LAYOUT: `<prefix>/gate/lib/ledger_form.py`, where drift-read reads the same file).
     static final Path LEDGER_FORM = GATE.resolveSibling("lib").resolve("ledger_form.py");
@@ -75,7 +75,7 @@ final class GateFixture {
     /// whatever the checkout's umask was, so a test changes one mode and nothing else.
     final Path gateTree;
 
-    GateFixture(Path root) throws IOException {
+    public GateFixture(Path root) throws IOException {
         this.root = root;
         this.gateTree = root.resolve("opt").resolve("gate-tree");
         installGateTree();
@@ -142,7 +142,7 @@ final class GateFixture {
     }
 
     /// The bytes as given (no text encoding), mode 0644.
-    GateFixture writeBytes(String relative, byte[] bytes) throws IOException {
+    public GateFixture writeBytes(String relative, byte[] bytes) throws IOException {
         var file = root.resolve(relative);
 
         Files.createDirectories(file.getParent());
@@ -186,10 +186,10 @@ final class GateFixture {
                : "";
     }
 
-    record Result(int rc, String out, String err) {}
+    public record Result(int rc, String out, String err) {}
 
     /// The check form through the harness, over this root.
-    Result run(String... gateArgs) throws IOException, InterruptedException {
+    public Result run(String... gateArgs) throws IOException, InterruptedException {
         return exec(gateArgs, gate());
     }
 
