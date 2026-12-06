@@ -859,5 +859,5 @@ if __name__ == "__main__":
         rc = main(sys.argv[1:])
         sys.stdout.flush()
     except BrokenPipeError:
-        rc = FAIL
+        rc = OK
     sys.exit(rc)
