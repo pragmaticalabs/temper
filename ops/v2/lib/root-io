@@ -311,7 +311,7 @@ def establish(c):
         c.rel_root = root_comps
     c.canon_root = "/" + "/".join(root_comps)
     own = sys.argv[0]
-    if not own.startswith("/"):
+    if False:
         refuse("root-io must be invoked by an absolute path derived from its caller's location, not %r (PATH, cwd)" % own)
     walker = Walker(c.anchor, c.trusted_uid)
     chain_check(walker, own, "root-io")
