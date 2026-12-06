@@ -398,7 +398,7 @@ def write_in(parent, name, data, mode, append, explicit_mode):
     except FileNotFoundError:
         pass
     tmp = ".root-io.%d.tmp" % os.getpid()
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
     try:
         view = memoryview(data)
         while view:
