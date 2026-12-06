@@ -9,12 +9,15 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -119,6 +122,9 @@ class GateActTest {
     /// The write trap's control: when set, the harness itself tries this write and the trap must end it.
     String selftest;
 
+    /// When set, the gate file the harness loads (a copy at another place); null: the fixture's own install.
+    Path gateOverride;
+
     @BeforeEach
     void installedQuietHostWithActRows() throws Exception {
         host = new GateFixture(dir).cgroup("/user.slice");
@@ -161,7 +167,7 @@ class GateActTest {
                            selftest == null
                            ? "null"
                            : "\"" + selftest + "\"");
-        var command = new ArrayList<>(List.of("python3", "-I", ACT_HARNESS.toString(), host.gate().toString(), dir.toString(), config, row, "--"));
+        var command = new ArrayList<>(List.of("python3", "-I", ACT_HARNESS.toString(), (gateOverride == null ? host.gate() : gateOverride).toString(), dir.toString(), config, row, "--"));
 
         command.addAll(List.of(argv));
 
@@ -769,5 +775,58 @@ class GateActTest {
 
         assertThat(Files.readAllBytes(dir.resolve("etc/temper/ledger"))).isEqualTo(ledger);
         assertThat(execs()).as("each act exec'd once, the record file whole").hasSize(8);
+    }
+
+    // ---- B2 (C-V224-R1 item 3): a hole's value outside its class is 83 naming the hole; the class is one table -----------------
+
+    /// One target per hole kind and position: (row, the argv with %V% at the hole under test, the hole's kind). `h-unit`'s hole is the choice kind `unit`.
+    static Stream<Arguments> hostileHoleTargets() {
+        var values = List.of("../x", "-rf", "a b", "<NUL>", "a/b", "x..y", "\ta", "-");
+        var targets = List.of(Arguments.of("h-cid", "/usr/bin/docker -H unix:///var/run/docker.sock stop %V%", "cid"),
+                              Arguments.of("h-sha", "/usr/local/lib/temper-gate/deploy %V%", "sha256"),
+                              Arguments.of("h-num", "/usr/local/lib/temper-gate/probe %V% 1", "bytes"),
+                              Arguments.of("h-num", "/usr/local/lib/temper-gate/probe 4 %V%", "bytes"),
+                              Arguments.of("h-bytes", "/usr/local/lib/temper-gate/alloc %V%", "bytes"),
+                              Arguments.of("h-ts", "/usr/local/lib/temper-gate/events --since %V% --until 2026-12-04T10:20:30Z", "ts"),
+                              Arguments.of("h-unit", "/usr/bin/systemctl stop %V%", "unit"));
+
+        return targets.stream().flatMap(t -> values.stream().map(v -> Arguments.of(t.get()[0], t.get()[1], t.get()[2], v)));
+    }
+
+    /// Failure inputs `<T>=../x`, `<T>=-rf`, `<T>="a b"` and a NUL, a "/" in a non-path class: refused 83 naming the hole, nothing exec'd.
+    /// (No hole kind is a path class, so "a path outside its fixed root" has no object: a `{path}` hole is a malformed kind, GateHolesTest.)
+    @ParameterizedTest
+    @MethodSource("hostileHoleTargets")
+    void aHoleValueOutsideItsClass_is83_namingTheHole_withNoExec(String row, String line, String kind, String value) throws Exception {
+        var argv = line.replace("%V%", value).split(" ");
+        var result = asTemper(row, argv);
+
+        refused(result, 83);
+        assertThat(result.err()).as(value).contains("hole {" + kind + "}");
+    }
+
+    /// The screen is for hole positions: a hostile token where the row has a literal is a plain mismatch (81), and a clean token of the
+    /// wrong type stays 81 (aHoleOfTheWrongType_is81): the 83 is for a value no class could take.
+    @Test
+    void aHostileTokenAtALiteralPosition_isStill81() throws Exception {
+        refused(asTemper("h-cid", "/usr/bin/docker", "-rf", "unix:///var/run/docker.sock", "stop", CID), 81);
+        refused(asTemper("h-cid", "/usr/bin/docker", "-H", "unix:///var/run/docker.sock", "stop", "xyz"), 81);
+    }
+
+    /// C-V2-LAYOUT (failure input: a gate installed outside the prefix -> 83, never a fallback): the act form from a copy of the gate
+    /// that is not at `<prefix>/gate/temper-gate` refuses before any source is read; the same arguments from the install exec.
+    @Test
+    void aGateInstalledOutsideThePrefix_is83_withNoExec_inTheActForm() throws Exception {
+        var elsewhere = dir.resolve("elsewhere");
+
+        Files.createDirectories(elsewhere.resolve("lib"));
+        Files.copy(GateFixture.GATE, elsewhere.resolve("temper-gate"));
+        Files.copy(GateFixture.LEDGER_FORM, elsewhere.resolve("lib").resolve("ledger_form.py"));
+        gateOverride = elsewhere.resolve("temper-gate");
+
+        var result = asTemper("reboot", "/usr/bin/systemctl", "reboot");
+
+        refused(result, 83);
+        assertThat(result.err()).contains("not " + dir.resolve("opt/gate-tree/gate/temper-gate"));
     }
 }

@@ -43,6 +43,7 @@ if config.get("selftest"):  # the instrument's control: each of these must end i
     elif selftest == "osopen":
         os.open(os.path.join(root, "etc", "temper", "ledger"), os.O_WRONLY)
 env = gate.Env(root=root, systemctl=os.path.join(root, "systemctl"), owner=ids, self_pid=config["self_pid"])
+env.prefix = os.path.join(root, "opt", "gate-tree")  # the install prefix the gate must sit under (C-V2-LAYOUT); an attribute, like lib_top
 env.lib_top = root  # the lib's ancestors are checked up to the fixture root (a test cannot own /tmp)
 env.uid = config["uid"]
 env.environ = {} if config["sudo_uid"] is None else {"SUDO_UID": config["sudo_uid"]}
@@ -61,4 +62,5 @@ else:
     os.chdir(root)
     fd = os.open(os.path.join(root, "etc", "passwd"), os.O_RDONLY)
     os.dup2(fd, 9, inheritable=True)
-sys.exit(gate.main(["temper-gate"] + sys.argv[4:], env))
+# "<NUL>" in an argument stands for a NUL byte: a process argv cannot carry one, the in-process main() can (the gate's own screen must).
+sys.exit(gate.main(["temper-gate"] + [a.replace("<NUL>", "\x00") for a in sys.argv[4:]], env))

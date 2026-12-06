@@ -21,6 +21,8 @@ import org.pragmatica.temper.testsupport.HermeticProcess;
 /// uid when `ownedByRoot` holds, any other uid when not: a test cannot chown to root) and the gate's own pid.
 final class GateFixture {
     static final Path GATE = Path.of("..", "ops", "v2", "gate", "temper-gate").toAbsolutePath().normalize();
+    /// The lib source the gate loads (C-V2-LAYOUT: `<prefix>/lib/ledger_form.py`).
+    static final Path LEDGER_FORM = GATE.resolveSibling("lib").resolve("ledger_form.py");
 
     static final Path HARNESS = Path.of("src", "test", "resources", "gate", "gate_harness.py").toAbsolutePath();
 

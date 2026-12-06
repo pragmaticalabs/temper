@@ -157,4 +157,50 @@ class GateHolesTest {
         assertThat(table).contains("\"cid\"", "\"sha256\"", "\"ts\"", "\"bytes\"", "\"unit\"");
         assertThat(List.copyOf(lines)).noneMatch(l -> l.contains("HOLE_ALPHABET") || l.contains("HOLE_DECIMAL"));
     }
+
+    // ---- B2 (C-V224-R1 item 3): placeholder values (<T>, <A> uid, <D> digest) as the install act substituted them into the rows ----------
+
+    private static String placeholderAct(String token) {
+        return "act: gate /usr/bin/docker " + token + " | target: the host";
+    }
+
+    private void assertEveryForm(String token, boolean accepted) throws Exception {
+        var rows = GateFixture.ROWS + "\nid: h-ph\nkind: read\n" + placeholderAct(token) + "\n";
+
+        host.write("etc/temper/host-gates.rows", rows).installed();
+        var check = host.run("--check", "drift-read");
+        var parse = GateFixture.runInstalledWithStdin(rows.getBytes(StandardCharsets.UTF_8), "--parse", "rows");
+
+        if (accepted) {
+            assertThat(check.rc()).as(token + ": " + check.err()).isZero();
+            assertThat(parse.rc()).as(token + ": " + parse.err()).isZero();
+        } else {
+            for (var result : List.of(check, parse)) {
+                assertThat(result.rc()).as(token + ": " + result.out() + result.err()).isEqualTo(83);
+                assertThat(result.err()).as(token).contains("row h-ph has a malformed ").contains(token.length() > 40 ? token.substring(0, 40) : token);
+                assertThat(result.out()).isEmpty();
+            }
+        }
+    }
+
+    /// `<T>=../x`, `<T>=-rf`, `<T>="a b"`, a "/", a NUL (a NUL byte is GateStrictTest's printable-ASCII refusal, before any parse): a value the
+    /// install act substituted into a `{unit:...}` choice or a template literal, outside the class of its placeholder, is refused by every form
+    /// naming the row, never a choice the argv could later equal.
+    @ParameterizedTest
+    @ValueSource(strings = {"{unit:user@../x.service}", "{unit:user@-rf.service}", "{unit:user@a.service}", "{unit:a.service|user@../x.service}",
+                            "{unit:a/b.service}", "{unit:--now}", "{unit:a..b.service}", "{unit:user@1001..service}", "{unit:user@a", "{unit:user@}",
+                            "/usr/local/lib/temper-gate/../x", "busybox@sha256:zz", "busybox@sha256:../x", "busybox@sha256:0123456789abcdef"})
+    void aPlaceholderValueOutsideItsClass_isRefusedByEveryForm_namingTheRow(String token) throws Exception {
+        assertEveryForm(token, false);
+    }
+
+    /// The controls: the source form (`<T>`, `<A>`, `<D>` unsubstituted, what the lint pipes in), a substituted uid, a substituted digest, and the
+    /// literals every row has today.
+    @ParameterizedTest
+    @ValueSource(strings = {"{unit:user@<T>.service}", "{unit:user@<A>.service}", "{unit:user@1001.service|user@0.service}", "{unit:temper-tunnel@cloudbb-9.service}",
+                            "busybox@sha256:<D>", "busybox@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "unix:///var/run/docker.sock",
+                            "temper.gate-fixture=1", "--cgroup-parent=system.slice", "/usr/local/lib/temper-gate/alloc"})
+    void aPlaceholderInItsSourceFormOrAClassValue_isAcceptedByEveryForm(String token) throws Exception {
+        assertEveryForm(token, true);
+    }
 }
