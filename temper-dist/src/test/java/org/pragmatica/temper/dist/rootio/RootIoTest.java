@@ -2060,6 +2060,7 @@ class RootIoTest {
     void install_aStaleDirectorySwappedForASymlinkBeforeItIsOpenedForRemoval_isFail_theLinkTargetIsUntouched(String swapped) throws Exception {
         repoWithTree();
         opt();
+        RootIoFixture.dir(fx.root.resolve("opt/ops"), "rwxr-xr-x");
         var stale = RootIoFixture.dir(fx.root.resolve("opt/ops/stale"), "rwxr-xr-x");
         var inner = RootIoFixture.dir(stale.resolve("inner"), "rwxr-xr-x");
 
@@ -2083,6 +2084,8 @@ class RootIoTest {
         git("commit", "-q", "-m", "c1");
         commit = git("rev-parse", "HEAD");
         opt();
+        RootIoFixture.dir(fx.root.resolve("opt/ops"), "rwxr-xr-x");
+        RootIoFixture.dir(fx.root.resolve("opt/ops/a"), "rwxr-xr-x");
         var inDest = RootIoFixture.dir(fx.root.resolve("opt/ops/a/z"), "rwxr-xr-x");
 
         Files.writeString(inDest.resolve("keep"), "keep\n");
