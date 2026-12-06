@@ -93,20 +93,17 @@ if [ $LIVE = 1 ]; then
   bad=
   for n in ${V2_SYS[@]+"${V2_SYS[@]}"}; do
     props system "$n"; IFS='|' read -r _ ufs as _ <<< "$PROPS"
-    if is_on "$ufs" "$as"; then bad="$bad
-v2 unit still on: $n ($ufs $as)"; fi
+    if is_on "$ufs" "$as"; then bad="$bad${NL}v2 unit still on: $n ($ufs $as)"; fi
   done
   for c in ${V2_CT[@]+"${V2_CT[@]}"}; do
     cstate "$c" || continue
     read -r st _ <<< "$CST"
-    if ct_up "$st"; then bad="$bad
-v2 container still on: $c ($st)"; fi
+    if ct_up "$st"; then bad="$bad${NL}v2 container still on: $c ($st)"; fi
   done
   read_state
   if [ "$(state_norm "$STATE")" != "$(state_norm "$WANT")" ]; then
-    bad="$bad
-the state differs from the record (< record, > now):
-$(diff <(state_norm "$WANT") <(state_norm "$STATE") | grep '^[<>]')"
+    diffs=$(diff <(state_norm "$WANT") <(state_norm "$STATE") | grep '^[<>]')
+    bad="$bad${NL}the state differs from the record (record first, then now):${NL}$diffs"
   fi
   [ -z "$bad" ] || { echo "$bad" >&2; red "the rollback did not restore the record"; }
   STAMP=$(date -u +%Y%m%dT%H%M%SZ)

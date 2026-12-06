@@ -109,12 +109,9 @@ done
 # --- the check: every v1 unit off, every container down with no restart policy, no process running from v1's directories ---
 if [ $LIVE = 1 ]; then
   read_state
-  bad=$(awk '
-      $1=="unit"{ if ($4=="enabled"||$4=="enabled-runtime"||$5=="active"||$5=="activating"||$5=="reloading") print "unit still on: "$0 }
-      $1=="container"{ if ($3=="running"||$3=="restarting"||$3=="paused"||($3!="absent"&&$4!="no")) print "container still on: "$0 }' <<< "$STATE")
+  bad=$(awk "$FINAL_AWK" <<< "$STATE")
   v1_procs
-  [ -z "$PROCS" ] || bad="$bad${bad:+
-}$PROCS"
+  [ -z "$PROCS" ] || bad="$bad${bad:+$NL}$PROCS"
   [ -z "$bad" ] || { echo "$bad" >&2; red "v1 is not fully stopped"; }
   echo "v1-stop: done; v1 units off, v1 containers down, no process runs from v1's directories (tip $TIP); $AETHER and its processes are untouched"
 fi
