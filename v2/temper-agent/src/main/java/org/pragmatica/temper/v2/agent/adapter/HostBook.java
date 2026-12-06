@@ -157,8 +157,8 @@ public record HostBook(HostFiles files,
             case Decision.Accepted accepted -> isolated("accept",
                                                         offer.id(),
                                                         listedRefused(offer.id(),
-                                                                      writer.accept(accepted.record().withSpec(offer.spec()))).map(done -> refusals.forget(accepted.record()
-                                                                                                                                                                   .id())),
+                                                                      writer.accept(accepted.record().withSpec(offer.spec()).withSource(offer.source()))).map(done -> refusals.forget(accepted.record()
+                                                                                                                                                                                              .id())),
                                                         unit());
             case Decision.Refused refused -> success(refusals.record(refused.listed()));
         };

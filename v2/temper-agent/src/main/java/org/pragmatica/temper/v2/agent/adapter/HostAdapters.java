@@ -81,7 +81,8 @@ public sealed interface HostAdapters {
         return Result.lift(notRun(argv),
                            (ThrowingFn0<Boolean>)() -> process.waitFor(limit.toMillis(),
                                                                        TimeUnit.MILLISECONDS))
-                     .flatMap(exited -> afterWait(exited, process, argv, limit));
+                     .fold(cause -> interrupted(process, cause),
+                           exited -> afterWait(exited, process, argv, limit));
     }
 
     private static Result<Integer> afterWait(boolean exited, Process process, List<String> argv, Duration limit) {
@@ -90,9 +91,21 @@ public sealed interface HostAdapters {
                : expired(process, argv, limit);
     }
 
-    private static Result<Integer> expired(Process process, List<String> argv, Duration limit) {
+    /// The caller that waits was interrupted (its preparation was cancelled): the process and everything under it is killed, as at the deadline, and the call is the failure.
+    private static Result<Integer> interrupted(Process process, Cause cause) {
+        killed(process);
+
+        return cause.result();
+    }
+
+    private static Process killed(Process process) {
         process.descendants().forEach(ProcessHandle::destroyForcibly);
-        process.destroyForcibly();
+
+        return process.destroyForcibly();
+    }
+
+    private static Result<Integer> expired(Process process, List<String> argv, Duration limit) {
+        killed(process);
 
         return Result.lift(notRun(argv), (ThrowingFn0<Integer>) process::waitFor).flatMap(_ -> NotRun.notRun(String.join(" ",
                                                                                                                          argv),

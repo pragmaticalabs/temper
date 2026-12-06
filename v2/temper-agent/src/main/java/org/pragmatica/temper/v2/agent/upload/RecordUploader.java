@@ -1,10 +1,8 @@
 package org.pragmatica.temper.v2.agent.upload;
 
-import java.time.Duration;
 import java.util.function.Consumer;
 
 import org.pragmatica.lang.Cause;
-import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -24,41 +22,34 @@ import static org.pragmatica.lang.Unit.unit;
 /// `record.json` as they are on the disk (`TicketBytes`, never parsed and written again), with `archive.tar` beside it, the bytes the
 /// seal kept and the record's `archive.sha256` names (the 2 MiB log bound is the seal's, `ArchiveTars`; this class sends what it finds).
 /// `201` and `200` are the controller's storage and mark the ticket uploaded (only then may an ack delete the buffer, `AckHandler`).
-/// A failure to talk, `408`, `429` and `5xx` are tried again, `ATTEMPTS` times in all with a doubling wait. A `409` is the order
+/// ONE bounded attempt per call (C-V241-R1 item 1: the transport's timeout is `HttpRecordTransport.TIMEOUT`, 30 s, so the upload worker's queue drains): a failure to talk, `408`, `429` and `5xx` end the call as `Unreachable`, with no wait and no retry in it,
+/// and the next poll's upload is the retry. A `409` is the order
 /// PUT-before-poll (the poll has not yet stated the record's hash): the call ends without an attempt spent and without an alarm, the
 /// buffer is kept, and the next poll cycle's upload is the retry. Every other status and every upload over its bound is a refusal:
-/// it is not retried, the buffer is kept and `upload-refused` is raised. Running out of attempts on a status or a failure that heals raises nothing: the next poll cycle calls `upload` again.
+/// it is not retried, the buffer is kept and `upload-refused` is raised. The next poll cycle calls `upload` again.
 public record RecordUploader(TicketBytes files,
                              UploadBuffer buffer,
                              RecordTransport transport,
-                             Consumer<Alarm> alarms,
-                             Fn1<Result<Unit>, Duration> sleeper) {
-    public static final int ATTEMPTS = 3;
+                             Consumer<Alarm> alarms) {
     private static final int STORED = 201;
     private static final int REPEATED = 200;
     private static final int REQUEST_TIMEOUT = 408;
     private static final int TOO_MANY = 429;
     private static final int CONFLICT = 409;
 
-    public RecordUploader(TicketBytes files,
-                          UploadBuffer buffer,
-                          RecordTransport transport,
-                          Consumer<Alarm> alarms,
-                          Fn1<Result<Unit>, Duration> sleeper) {
+    public RecordUploader(TicketBytes files, UploadBuffer buffer, RecordTransport transport, Consumer<Alarm> alarms) {
         this.files = files;
         this.buffer = buffer;
         this.transport = transport;
         this.alarms = alarms;
-        this.sleeper = sleeper;
         Components.nonNull(this);
     }
 
     public static RecordUploader recordUploader(TicketBytes files,
                                                 UploadBuffer buffer,
                                                 RecordTransport transport,
-                                                Consumer<Alarm> alarms,
-                                                Fn1<Result<Unit>, Duration> sleeper) {
-        return new RecordUploader(files, buffer, transport, alarms, sleeper);
+                                                Consumer<Alarm> alarms) {
+        return new RecordUploader(files, buffer, transport, alarms);
     }
 
     /// The bytes of the record and its archive, read once: every attempt puts the same ones.
@@ -87,7 +78,7 @@ public record RecordUploader(TicketBytes files,
     }
 
     private Result<Unit> sent(TicketId id) {
-        return parcel(id).flatMap(parcel -> deliver(id, parcel, 1));
+        return parcel(id).flatMap(parcel -> deliver(id, parcel));
     }
 
     /// In sequence, never `Result.all`: its composite cause would hide which refusal it was (`NoRecord`, `TooLarge`).
@@ -109,40 +100,22 @@ public record RecordUploader(TicketBytes files,
                     .flatMap(found -> found.toResult(UploadError.NoArchive.noArchive(id.value())));
     }
 
-    private Result<Unit> deliver(TicketId id, Parcel parcel, int attempt) {
+    private Result<Unit> deliver(TicketId id, Parcel parcel) {
         return transport.put(id,
                              parcel.record(),
                              parcel.archive())
-                        .fold(cause -> failed(id, parcel, attempt, cause),
-                              status -> answered(id, parcel, attempt, status));
+                        .flatMap(status -> answered(id, status));
     }
 
-    private Result<Unit> failed(TicketId id, Parcel parcel, int attempt, Cause cause) {
-        return cause instanceof UploadError.Unreachable
-               ? again(id, parcel, attempt, cause)
-               : cause.result();
-    }
-
-    private Result<Unit> answered(TicketId id, Parcel parcel, int attempt, int status) {
+    private Result<Unit> answered(TicketId id, int status) {
         return switch (status) {
             case STORED, REPEATED -> buffer.markUploaded(id);
             case CONFLICT -> UploadError.NotYetStated.notYetStated(id.value()).result();
-            case REQUEST_TIMEOUT, TOO_MANY -> again(id, parcel, attempt, unreachable(id, status));
+            case REQUEST_TIMEOUT, TOO_MANY -> unreachable(id, status).result();
             default -> status >= 500
-                       ? again(id, parcel, attempt, unreachable(id, status))
+                       ? unreachable(id, status).result()
                        : UploadError.Refused.refused(id.value(), status).result();
         };
-    }
-
-    private Result<Unit> again(TicketId id, Parcel parcel, int attempt, Cause last) {
-        return attempt >= ATTEMPTS
-               ? last.result()
-               : sleeper.apply(waitBefore(attempt + 1))
-                        .flatMap(slept -> deliver(id, parcel, attempt + 1));
-    }
-
-    private static Duration waitBefore(int attempt) {
-        return Duration.ofSeconds(1L << (attempt - 2));
     }
 
     private static Cause unreachable(TicketId id, int status) {

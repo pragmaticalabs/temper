@@ -43,7 +43,7 @@ class HostBookRefusesByHeadroomTest {
 
         assertThat(book.accept(BookFixture.offer("edge00000000", BOUND)).isSuccess()).isTrue();
 
-        assertThat(writer.accepted).containsExactly(AcceptRecord.acceptRecord(TicketId.fromWire("edge00000000"), SEQ, BOUND).withSpec(BookFixture.offer("edge00000000", BOUND).spec()));
+        assertThat(writer.accepted).containsExactly(AcceptRecord.acceptRecord(TicketId.fromWire("edge00000000"), SEQ, BOUND).withSpec(BookFixture.offer("edge00000000", BOUND).spec()).withSource(BookFixture.offer("edge00000000", BOUND).source()));
         assertThat(refusals.listed()).isEmpty();
     }
 
@@ -58,7 +58,7 @@ class HostBookRefusesByHeadroomTest {
         assertThat(book.accept(BookFixture.offer("fits00000000", 3 * GIB)).isSuccess()).isTrue();
 
         assertThat(refusals.listed()).containsExactly(Refused.refused(TicketId.fromWire("tight0000000"), "over-headroom"));
-        assertThat(writer.accepted).containsExactly(AcceptRecord.acceptRecord(TicketId.fromWire("fits00000000"), SEQ, 3 * GIB).withSpec(BookFixture.offer("fits00000000", 3 * GIB).spec()));
+        assertThat(writer.accepted).containsExactly(AcceptRecord.acceptRecord(TicketId.fromWire("fits00000000"), SEQ, 3 * GIB).withSpec(BookFixture.offer("fits00000000", 3 * GIB).spec()).withSource(BookFixture.offer("fits00000000", 3 * GIB).source()));
     }
 
     @Test
@@ -85,6 +85,6 @@ class HostBookRefusesByHeadroomTest {
 
         assertThat(book.accept(BookFixture.offer("next00000000", 7 * GIB)).isSuccess()).isTrue();
 
-        assertThat(writer.accepted).containsExactly(AcceptRecord.acceptRecord(TicketId.fromWire("next00000000"), SEQ, 7 * GIB).withSpec(BookFixture.offer("next00000000", 7 * GIB).spec()));
+        assertThat(writer.accepted).containsExactly(AcceptRecord.acceptRecord(TicketId.fromWire("next00000000"), SEQ, 7 * GIB).withSpec(BookFixture.offer("next00000000", 7 * GIB).spec()).withSource(BookFixture.offer("next00000000", 7 * GIB).source()));
     }
 }

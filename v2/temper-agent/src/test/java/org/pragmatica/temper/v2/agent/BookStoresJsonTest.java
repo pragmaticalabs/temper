@@ -4,6 +4,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.json.JsonMapper;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
@@ -24,10 +25,18 @@ class BookStoresJsonTest {
     }
 
     @Test
-    void theAcceptFileHasExactlyTheKeysIdSeqBAndSpec() {
+    void theAcceptFileHasExactlyTheKeysIdSeqBSpecAndSource() {
         var text = BookStores.acceptText(AcceptRecord.acceptRecord(FakeTickets.id("t00000000001"), 7, 5)).unwrap();
 
-        assertThat(MAPPER.readString(text, Map.class).unwrap().keySet()).containsExactlyInAnyOrder("id", "seq", "b", "spec");
+        assertThat(MAPPER.readString(text, Map.class).unwrap().keySet()).containsExactlyInAnyOrder("id", "seq", "b", "spec", "source");
+    }
+
+    @Test
+    void theSourceOfAnAcceptReadsBackAsWritten_andAnAcceptWrittenWithoutOneHasNone() {
+        var record = AcceptRecord.acceptRecord(FakeTickets.id("t00000000001"), 7, 8L << 30).withSource("c".repeat(64));
+
+        assertThat(BookStores.acceptRecord(BookStores.acceptText(record).unwrap()).unwrap().source()).isEqualTo(Option.some("c".repeat(64)));
+        assertThat(BookStores.acceptRecord(BookStores.acceptText(AcceptRecord.acceptRecord(FakeTickets.id("t00000000001"), 7, 5)).unwrap()).unwrap().source()).isEqualTo(Option.none());
     }
 
     @Test
