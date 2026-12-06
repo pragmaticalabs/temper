@@ -455,7 +455,7 @@ def cmd_read(c, args):
             fd = c.walker.open_dirs(comps)
             try:
                 if kind == "list":
-                    sys.stdout.write("".join(n + "\n" for n in sorted(os.listdir(fd))))
+                    sys.stdout.write("".join(n + "\n" for n in os.listdir(fd)))
                     return OK
             finally:
                 os.close(fd)
