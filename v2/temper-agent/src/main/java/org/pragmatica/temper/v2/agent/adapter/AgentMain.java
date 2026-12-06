@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Contract;
 import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.TerminalOperation;
 import org.pragmatica.lang.Unit;
@@ -26,6 +27,7 @@ import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.memory.CgroupMount;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.mutate.adapter.MutateProcess;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
 import org.pragmatica.temper.v2.agent.unit.SealSweep;
@@ -53,10 +55,26 @@ public sealed interface AgentMain {
     Duration COMMAND_LIMIT = Duration.ofSeconds(30);
     /// The host's root: the production agent reads the machine it runs on.
     Path HOST = Path.of("/");
+    /// The argument that makes the agent's jar the mutate driver instead of the agent.
+    String MUTATE = "mutate";
 
     @Contract
     static void main(String[] args) {
-        runAgent(System.getenv());
+        mutating(args).fold(() -> runAgent(System.getenv()), rest -> exit(MutateProcess.start(rest)));
+    }
+
+    /// `temper-agent mutate <job.json>` is the mutate unit's main process (MU1, G2: `job.sh` execs it); the arguments after `mutate`.
+    private static Option<List<String>> mutating(String[] args) {
+        return Option.option(args)
+                     .filter(given -> given.length > 0 && given[0].equals(MUTATE))
+                     .map(given -> List.of(given).subList(1, given.length));
+    }
+
+    @TerminalOperation
+    private static Unit exit(int code) {
+        System.exit(code);
+
+        return unit();
     }
 
     @TerminalOperation

@@ -7,6 +7,10 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -24,8 +28,10 @@ import static org.pragmatica.lang.Option.some;
 public sealed interface VerdictRules {
     /// A3 L1: the version of this table; a verdict is stored with it. Version 3 (C-SEAL-FINDINGS-A): rule 9 and rule 10 read whether the spec expects findings,
     /// so an `exited(0)` with findings absent is `PASSED` for a spec that expects none; a verdict stored at version 2 read it `LOST(findings-absent)`. A change
+    /// Version 4 (L2, C-S6-SPLIT G6): rule 7 reads a mutate record that exited 16 (control-red) and holds no kill verdict as `FAILED(control-red)`, and one that exited 12
+    /// (a job refused before the control) as `REFUSED(preflight-undecided)`, not `FAILED(rc)`; the corpus below holds records of both (`controlRedRecords`), so the digest moved and is pinned under 4. A change
     /// of what any rule decides changes the digest `VerdictRulesDigestTest` pins, and fails it until this number is bumped and the new digest pinned.
-    int VERDICT_RULES_VERSION = 3;
+    int VERDICT_RULES_VERSION = 4;
 
     /// One rule: its number in VR1 and its match, `none` when it does not apply.
     record Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
@@ -189,7 +195,35 @@ public sealed interface VerdictRules {
     }
 
     private static Option<Verdict> failedRc(TicketRecord record) {
-        return matching(record.rcIsNonZero(), Verdict.Failed.failed(FailureKind.RC));
+        return matching(record.rcIsNonZero(), rcVerdict(record));
+    }
+
+    /// A non-zero rc reads by what the unit is: a mutate unit that refused its job (MU2, rc 12) is `REFUSED(preflight-undecided)`, one whose control
+    /// was red (G6, rc 16) is `FAILED(control-red)`; any other is `FAILED(rc)`.
+    private static Verdict rcVerdict(TicketRecord record) {
+        if (mutateExit(record, MutateBlock.PREFLIGHT_REFUSED_RC)) {
+            return Verdict.Refused.refused(RefusalReason.PREFLIGHT_UNDECIDED);
+        }
+
+        return Verdict.Failed.failed(mutateExit(record, MutateBlock.CONTROL_RED_RC)
+                                     ? FailureKind.CONTROL_RED
+                                     : FailureKind.RC);
+    }
+
+    /// A mutate unit that exited with `code` and recorded no kill verdict: a record that carries one is read as the ordinary `FAILED(rc)`.
+    private static boolean mutateExit(TicketRecord record, int code) {
+        return record.spec()
+                     .map(spec -> spec.kind() == JobKind.MUTATE)
+                     .or(false)
+               && record.rc()
+                        .map(rc -> rc == code)
+                        .or(false)
+               && record.mutate()
+                        .map(block -> block.rows()
+                                           .values()
+                                           .stream()
+                                           .noneMatch(MutantOutcome::carriesVerdict))
+                        .or(true);
     }
 
     private static Option<Verdict> missingClasses(TicketRecord record) {

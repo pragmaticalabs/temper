@@ -117,7 +117,7 @@ public record CgroupTree(CgroupFs fs, long budget, long driverNeed) {
 
     /// A plain ASCII name: a letter or digit first, then letters, digits, `_`, `.` or `-`; so `..`, `.`, a slash or a space can
     /// never take a mutant's cgroup out of the unit's directory.
-    private static boolean plainName(String id) {
+    static boolean plainName(String id) {
         return ! id.isEmpty()
                && asciiAlphanumeric(id.charAt(0))
                && id.chars()

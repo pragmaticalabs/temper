@@ -14,7 +14,7 @@ import org.pragmatica.temper.v2.protocol.wait.WaitOutcome;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// §10.2: one exit code per meaning. Every WaitOutcome has the table's code, no two share one, every verdict maps to the
-/// table's code for its class, and HOST-SILENT is 24.
+/// table's code for its class (`FAILED(control-red)` is a failed reason with its own code, 16: C-S6-SPLIT G6, L2), and HOST-SILENT is 24.
 class ExitTableTest {
     private static final Map<WaitOutcome, Integer> TABLE = Map.ofEntries(Map.entry(WaitOutcome.OK, 0),
                                                                           Map.entry(WaitOutcome.FAILED, 10),
@@ -23,6 +23,7 @@ class ExitTableTest {
                                                                           Map.entry(WaitOutcome.CANCELLED, 13),
                                                                           Map.entry(WaitOutcome.LOST, 14),
                                                                           Map.entry(WaitOutcome.INCOMPLETE, 15),
+                                                                          Map.entry(WaitOutcome.CONTROL_RED, 16),
                                                                           Map.entry(WaitOutcome.DEADLINE, 20),
                                                                           Map.entry(WaitOutcome.UNREACH, 21),
                                                                           Map.entry(WaitOutcome.ORPHANED, 22),
@@ -61,8 +62,9 @@ class ExitTableTest {
     @Test
     void everyVerdict_mapsToItsClassCode() {
         assertThat(ExitCodes.exitCode(Verdict.Passed.passed())).isEqualTo(0);
+        // control-red is a FAILED reason with its own code (C-S6-SPLIT G6, L2): the wait table must tell it from every other failure.
         for (var kind : FailureKind.values()) {
-            assertThat(ExitCodes.exitCode(Verdict.Failed.failed(kind))).as(kind.text()).isEqualTo(10);
+            assertThat(ExitCodes.exitCode(Verdict.Failed.failed(kind))).as(kind.text()).isEqualTo(kind == FailureKind.CONTROL_RED ? 16 : 10);
         }
         assertThat(ExitCodes.exitCode(Verdict.Empty.empty())).isEqualTo(11);
         for (var reason : RefusalReason.values()) {
