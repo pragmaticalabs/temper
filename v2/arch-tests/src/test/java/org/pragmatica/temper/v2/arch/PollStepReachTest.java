@@ -29,6 +29,11 @@ class PollStepReachTest {
     }
 
     @Test
+    void aPollStepThatHandsTheCallFromInsideALambda_isNotRed() {
+        assertThat(reached(PollStepFixtures.HandsFromInsideALambda.class)).isEmpty();
+    }
+
+    @Test
     void aDirectCallBesideAHandedOne_isStillRed() {
         assertThat(reached(PollStepFixtures.HandsOneAndCallsOneItself.class)).containsExactly("UploadTransport#put(String)");
     }

@@ -14,7 +14,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.Executor;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -64,7 +63,7 @@ final class AgentWiring {
     /// `pending` holds the register's `Class.method` names, which are allowed to stay unreached.
     static List<String> unwired(JavaClasses classes, String rootClass, String rootMethod, Set<String> pending) {
         var units = classes.stream().flatMap(type -> type.getCodeUnits().stream()).toList();
-        var reached = reach(units, edgesOf(classes, false), rootClass, rootMethod);
+        var reached = reach(units, edgesOf(classes, false), rootClass, rootMethod, false);
 
         return units.stream()
                     .filter(unit -> isEntry(unit, classes))
@@ -76,12 +75,12 @@ final class AgentWiring {
     }
 
     /// C-V241-R1 item 1: the classes (by simple name) of `forbidden` that a unit reachable from `rootClass.rootMethod` belongs to, each as `Class#method(ParameterTypes)`, sorted. The reach is the one of
-    /// `unwired`, with ONE difference: the body of a lambda handed to an executor (`submit`/`execute` called by the method that holds the lambda) belongs to the worker's thread, not to its holder, so a
+    /// `unwired`, with TWO differences: every class counts as built (the poll step runs on objects `AgentMain` made, which the poll's own reach never constructs), and the body of a lambda handed to an executor (`submit`/`execute` called by the method that holds the lambda) belongs to the worker's thread, not to its holder, so a
     /// step that hands a call off is not a step that makes it.
     static List<String> reachedOf(JavaClasses classes, String rootClass, String rootMethod, Set<String> forbidden) {
         var units = classes.stream().flatMap(type -> type.getCodeUnits().stream()).toList();
 
-        return reach(units, edgesOf(classes, true), rootClass, rootMethod).stream()
+        return reach(units, edgesOf(classes, true), rootClass, rootMethod, true).stream()
                                                                          .filter(unit -> forbidden.contains(unit.getOwner().getSimpleName()))
                                                                          .map(unit -> unit.getOwner().getSimpleName() + "#" + unit.getName() + "(" + String.join(",", unit.getRawParameterTypes().stream().map(JavaClass::getSimpleName).toList()) + ")")
                                                                          .sorted()
@@ -164,11 +163,21 @@ final class AgentWiring {
                : List.of(unit);
     }
 
-    /// MARKED GUESS: a method that calls `submit` or `execute` on an executor hands its lambdas to it (a lambda it uses synchronously would be missed; the rule's failure input is a direct call).
+    /// MARKED GUESS: a method that calls `submit` or `execute` on an executor (itself, or in a lambda it holds: `map.computeIfAbsent(id, key -> worker.submit(() -> ...))`) hands its lambdas to it; a lambda it uses synchronously
+    /// would be missed, the rule's failure input is a direct call. The executor is told by its type's name (a `java.util.concurrent` type), not by its supertypes, which the importer need not resolve.
     private static boolean handsToAnExecutor(JavaCodeUnit holder) {
-        return holder.getMethodCallsFromSelf()
+        return holder.getOwner()
+                     .getCodeUnits()
                      .stream()
-                     .anyMatch(call -> call.getTargetOwner().isAssignableTo(Executor.class) && Set.of("submit", "execute").contains(call.getName()));
+                     .filter(unit -> sourceName(unit.getName()).equals(holder.getName()))
+                     .flatMap(unit -> unit.getMethodCallsFromSelf().stream())
+                     .anyMatch(call -> call.getTargetOwner().getName().startsWith("java.util.concurrent.") && Set.of("submit", "execute").contains(call.getName()));
+    }
+
+    private static String sourceName(String name) {
+        return name.startsWith("lambda$")
+               ? holderName(name)
+               : name;
     }
 
     private static String holderName(String name) {
@@ -187,8 +196,12 @@ final class AgentWiring {
         };
     }
 
-    private static Set<JavaCodeUnit> reach(List<JavaCodeUnit> units, Map<JavaCodeUnit, List<Edge>> edges, String rootClass, String rootMethod) {
+    private static Set<JavaCodeUnit> reach(List<JavaCodeUnit> units, Map<JavaCodeUnit, List<Edge>> edges, String rootClass, String rootMethod, boolean everyClassBuilt) {
         var state = new Reach();
+
+        if (everyClassBuilt) {
+            units.forEach(unit -> state.instantiated.add(unit.getOwner()));
+        }
         var changed = true;
 
         while (changed) {
