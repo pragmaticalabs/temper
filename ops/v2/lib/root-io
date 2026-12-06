@@ -715,7 +715,6 @@ def commit_entries(walker, src, sha, subdir):
     alt = os.path.abspath(gitdir + "/objects")
     if ":" in alt or "\n" in alt:
         refuse("the source path %r cannot be handed to git" % src)
-    chain_check(walker, alt, "source")
     holder = "/tmp/root-io-" + os.urandom(8).hex()
     os.mkdir(holder, 0o700)
     try:
