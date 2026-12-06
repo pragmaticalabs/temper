@@ -361,7 +361,7 @@ def write_in(parent, name, label, data, mode, append, explicit_mode):
             if isinstance(err, Done):
                 raise err
             if e.errno == errno.ENXIO:
-                raise Done(REFUSE, "REFUSE: %s is not a regular file (a FIFO with no reader)" % label)
+                raise Done(FAIL, "FAIL: %s is not a regular file (a FIFO with no reader)" % label)
             raise Done(FAIL, "FAIL: cannot append to %s: %s" % (name, e.strerror))
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
