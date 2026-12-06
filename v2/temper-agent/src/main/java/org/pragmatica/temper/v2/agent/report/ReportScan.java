@@ -3,6 +3,8 @@ package org.pragmatica.temper.v2.agent.report;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.mutate.TestId;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Counts.PluginCount;
 
@@ -14,7 +16,7 @@ public final class ReportScan {
     /// Enough characters that the 4 KiB cut of the first error always falls inside the kept text, so a cut never leaves half a line.
     static final int ERROR_CHARS = 8192;
 
-    private final List<String> failures = new ArrayList<>();
+    private final List<TestId> failures = new ArrayList<>();
     private final StringBuilder text = new StringBuilder();
     private String classname = "";
     private String name = "";
@@ -84,7 +86,7 @@ public final class ReportScan {
     private ReportScan failure(String message) {
         if (!failedNow) {
             failedNow = true;
-            failures.add(classname + "#" + name);
+            failures.add(TestId.testId(classname, Option.some(name)));
             capturing = failures.size() == 1;
             this.message = message;
             text.setLength(0);

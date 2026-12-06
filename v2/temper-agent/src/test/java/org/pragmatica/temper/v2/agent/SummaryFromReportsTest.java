@@ -6,7 +6,9 @@ import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.adapter.ReportCounter;
+import org.pragmatica.temper.v2.agent.mutate.TestId;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.ReportFixture.failure;
@@ -55,5 +57,13 @@ class SummaryFromReportsTest {
 
         assertThat(summary.failures()).isEmpty();
         assertThat(summary.firstError()).isEmpty();
+    }
+
+    @Test
+    void theTalliedFailuresAreNamedThroughTestIdAsTheReportSpellsThem(@TempDir Path workspace) {
+        report(workspace, "m", "surefire", "A", 2, ok("p.A", "fine()"), failure("p.A$Nested", "bad(int)[2]", "boom"));
+
+        assertThat(ReportCounter.tally(workspace).unwrap().failures())
+                .containsExactly(TestId.testId("p.A$Nested", Option.some("bad(int)[2]")));
     }
 }
