@@ -26,7 +26,7 @@ import static org.pragmatica.lang.Option.some;
 /// refuses a record where they do not.
 ///
 /// `archive` is the pointer to the agent's archive, written before the record's hash is taken (delta-log-laneclose §1.1); a refused
-/// record has none (nothing ran). `findingsAbsent` says the three findings components are not the run's (C-SEAL-FINDINGS); it is none when they
+/// record has none (nothing ran). `findingsAbsent` says the three findings components are not the run's (C-SEAL-FINDINGS; MARKED GUESS: the wire name `findings_absent`); it is none when they
 /// were read.
 public record TicketRecord(TicketId id,
                            Option<Spec> spec,
