@@ -30,10 +30,6 @@ public record AcceptRecord(TicketId id, long seq, long b, Option<Spec> spec, Opt
         return new AcceptRecord(id, seq, b, Option.none(), Option.none());
     }
 
-    public static AcceptRecord acceptRecord(TicketId id, long seq, long b, Spec spec) {
-        return new AcceptRecord(id, seq, b, Option.some(spec), Option.none());
-    }
-
     /// The same accept stating the offer's spec.
     public AcceptRecord withSpec(Spec spec) {
         return new AcceptRecord(id, seq, b, Option.some(spec), source);

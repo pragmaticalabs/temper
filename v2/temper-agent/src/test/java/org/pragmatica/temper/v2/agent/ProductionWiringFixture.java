@@ -118,11 +118,13 @@ final class ProductionWiringFixture {
     /// Every workspace is already made unless the test gives a controller: a test that fills none is about something other than the source of a job, and the
     /// source step (`JobSources`, driven by `SourceIsPreparedAtStartTest`) is the production one only where a controller can serve the bundle.
     private AgentSeams seamsOver(CommandRunner runner, FindingsSource findings, String controller, Duration prepareDeadline) {
-        var seams = AgentSeams.agentSeams(runner, real -> stop, alarms::add, findings).withPrepareDeadline(prepareDeadline);
-
-        return controller == null
-               ? seams.withPreparations(new ReadyPreparations())
-               : seams;
+        return AgentSeams.agentSeams(runner,
+                                     runner,
+                                     real -> stop,
+                                     alarms::add,
+                                     findings,
+                                     prepareDeadline,
+                                     controller == null ? Option.some(new ReadyPreparations()) : Option.none());
     }
 
     private static final String STATE = "/state";

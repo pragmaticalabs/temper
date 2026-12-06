@@ -48,30 +48,15 @@ public record AgentSeams(CommandRunner runner,
         Components.nonNull(this);
     }
 
+    /// A test fills the seams it is about: the git seam (one runner scripts both with `runner, runner`), the deadline of a preparation and the workspace step itself.
     public static AgentSeams agentSeams(CommandRunner runner,
                                         CommandRunner git,
                                         Fn1<UnitStop, UnitStop> stopping,
                                         Consumer<TicketAlarm> alarms,
-                                        FindingsSource findings) {
-        return new AgentSeams(runner, git, stopping, alarms, findings, PREPARE_DEADLINE, Option.none());
-    }
-
-    /// The same seams whose preparation of a workspace is given up after `deadline`.
-    public AgentSeams withPrepareDeadline(Duration deadline) {
-        return new AgentSeams(runner, git, stopping, alarms, findings, deadline, preparations);
-    }
-
-    /// The same seams whose workspaces are made by `made` instead of `JobSources`.
-    public AgentSeams withPreparations(Preparations made) {
-        return new AgentSeams(runner, git, stopping, alarms, findings, prepareDeadline, Option.some(made));
-    }
-
-    /// The seams whose git runs through the same command seam as everything else (a test scripts both with one runner).
-    public static AgentSeams agentSeams(CommandRunner runner,
-                                        Fn1<UnitStop, UnitStop> stopping,
-                                        Consumer<TicketAlarm> alarms,
-                                        FindingsSource findings) {
-        return agentSeams(runner, runner, stopping, alarms, findings);
+                                        FindingsSource findings,
+                                        Duration prepareDeadline,
+                                        Option<Preparations> preparations) {
+        return new AgentSeams(runner, git, stopping, alarms, findings, prepareDeadline, preparations);
     }
 
     /// The production seams: the bounded host runner, the bounded git runner (`SourceWorkspace.GIT_DEADLINE`: a fetch of a bundle outlasts a `systemctl`), the stop undecorated, the alarm on stderr (the unit's journal), no findings yet.
@@ -80,6 +65,8 @@ public record AgentSeams(CommandRunner runner,
                           HostAdapters.boundedRunner(SourceWorkspace.GIT_DEADLINE),
                           stop -> stop,
                           alarm -> System.err.println("temper-agent alarm raised: " + alarm.line()),
-                          FindingsSource.unproduced());
+                          FindingsSource.unproduced(),
+                          PREPARE_DEADLINE,
+                          Option.none());
     }
 }
