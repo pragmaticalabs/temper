@@ -1,0 +1,156 @@
+package org.pragmatica.temper.v2.controller;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.stream.Stream;
+
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.controller.TicketState.Waiting;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+
+
+/// §9, the alarm list as a pure function of state: each alarm is computed on read and open while its condition holds.
+///
+/// | Alarm | Open while |
+/// |---|---|
+/// | `offer-refused(<id>)` | the ticket is `WAITING` after a `refused[]` (AD10), until its next offer |
+/// | `budget-exceeds-fleet(<id>)` | a `WAITING` ticket has `b` above every ACTIVE host's `H_nominal` (AD4) |
+/// | `host-stale(<h>)` | h is `STALE` (IB5) |
+/// | the agent's local alarms (`foreign-unit`, `container-leaked`, `partition-drift`, `arc-uncapped`, `reserve-low`, `upload-refused`, `v1-present`, and any other it reports), `<name>(<h>)` | h's latest poll lists it, h live |
+/// | `window-unreadable(<h>)` | the agent's latest poll lists it (an unreadable kill window); the host is also refused offers, see `HostSilence.offerable` |
+/// | `revoked-held(<id>)` | the answer to h's latest poll revoked an id that poll held (§5.1), h live |
+/// | `upload-refused(<id>)` | a `PUT records` of the ticket was refused (IB4: not the sealed hash, or no statement of it) and the ticket is not `INGESTED` |
+/// | `side-by-side-overdue` | `now - cutover_started_at > 24 h` and a host of the terms list has not moved (no epoch, or `v1-present`) |
+///
+/// `owner-gate-open` is local to the Mac and printed by the CLI, not here. MARKED GUESS: a local alarm carries its host as
+/// the subject (§9 writes only `v1-present(h)` so), and a retired host's last report opens nothing.
+public sealed interface Alarms {
+    String OFFER_REFUSED = "offer-refused";
+    String BUDGET_EXCEEDS_FLEET = "budget-exceeds-fleet";
+    String HOST_STALE = "host-stale";
+    String REVOKED_HELD = "revoked-held";
+    /// The name an agent lists in `local_alarms[]` when its OOM-window read failed (C-S2-ALARM-INTEG, MARKED GUESS: the protocol
+    /// has no dedicated field and S2 names no alarm for it, so the name is the controller's).
+    String WINDOW_UNREADABLE = "window-unreadable";
+    String V1_PRESENT = "v1-present";
+    /// The agent's local alarm of that name has a host as its subject; the controller's own is about the ticket (RP-B).
+    String UPLOAD_REFUSED = "upload-refused";
+    /// RP-B (delta-log-laneclose 1.1): a later `sealed[]` named a hash other than the ticket's `sealed_hash`; the first one stays.
+    String SEALED_HASH_CONFLICT = "sealed-hash-conflict";
+    String SIDE_BY_SIDE_OVERDUE = "side-by-side-overdue";
+    /// Q12's bound (M3).
+    Duration SIDE_BY_SIDE_BOUND = Duration.ofHours(24);
+
+    /// `tickets` are the queue's rows (the lazy rows are applied here first); `termsHosts` the hosts of the terms list.
+    static List<Alarm> list(List<Ticket> tickets,
+                            Fleet fleet,
+                            Option<UtcInstant> cutoverStartedAt,
+                            List<HostName> termsHosts,
+                            ReadClock clock) {
+        var waiting = tickets.stream().map(ticket -> ticket.lapsed(clock)).filter(Ticket::isWaiting).toList();
+
+        return Stream.of(offerRefused(waiting),
+                         budgetExceedsFleet(waiting, fleet),
+                         hostStale(fleet, clock),
+                         local(fleet),
+                         revokedHeld(fleet),
+                         sideBySideOverdue(fleet, cutoverStartedAt, termsHosts, clock))
+                     .flatMap(List::stream)
+                     .distinct()
+                     .toList();
+    }
+
+    /// `refused` are the tickets whose last upload was refused and that are not `INGESTED` (the slice reads them; a stored record closes the alarm).
+    static List<Alarm> uploadRefused(List<TicketId> refused) {
+        return refused.stream()
+                      .map(id -> Alarm.about(UPLOAD_REFUSED,
+                                             id.text()))
+                      .toList();
+    }
+
+    /// `conflicted` are the tickets with a recorded conflicting statement (the slice reads them).
+    static List<Alarm> sealedHashConflict(List<TicketId> conflicted) {
+        return conflicted.stream()
+                         .map(id -> Alarm.about(SEALED_HASH_CONFLICT,
+                                                id.text()))
+                         .toList();
+    }
+
+    private static List<Alarm> offerRefused(List<Ticket> waiting) {
+        return waiting.stream()
+                      .filter(ticket -> ticket.state() instanceof Waiting(var refusal) && refusal.isPresent())
+                      .map(ticket -> Alarm.about(OFFER_REFUSED,
+                                                 ticket.id().text()))
+                      .toList();
+    }
+
+    private static List<Alarm> budgetExceedsFleet(List<Ticket> waiting, Fleet fleet) {
+        return waiting.stream()
+                      .filter(ticket -> Admission.exceedsFleet(ticket, fleet))
+                      .map(ticket -> Alarm.about(BUDGET_EXCEEDS_FLEET,
+                                                 ticket.id().text()))
+                      .toList();
+    }
+
+    private static List<Alarm> hostStale(Fleet fleet, ReadClock clock) {
+        return fleet.hosts()
+                    .stream()
+                    .filter(host -> HostSilence.stale(host, clock))
+                    .map(host -> Alarm.about(HOST_STALE,
+                                             host.name().text()))
+                    .toList();
+    }
+
+    private static List<Alarm> local(Fleet fleet) {
+        return liveReports(fleet).flatMap(host -> host.report()
+                                                      .stream()
+                                                      .flatMap(report -> report.localAlarms()
+                                                                               .stream())
+                                                      .map(name -> Alarm.about(name,
+                                                                               host.name().text())))
+                          .toList();
+    }
+
+    private static List<Alarm> revokedHeld(Fleet fleet) {
+        return liveReports(fleet).flatMap(host -> host.report()
+                                                      .stream())
+                          .flatMap(report -> report.revokedHeld()
+                                                   .stream())
+                          .map(id -> Alarm.about(REVOKED_HELD,
+                                                 id.text()))
+                          .toList();
+    }
+
+    private static List<Alarm> sideBySideOverdue(Fleet fleet,
+                                                 Option<UtcInstant> cutoverStartedAt,
+                                                 List<HostName> termsHosts,
+                                                 ReadClock clock) {
+        return cutoverStartedAt.filter(started -> clock.pastBy(started, SIDE_BY_SIDE_BOUND))
+                               .filter(_ -> termsHosts.stream()
+                                                      .anyMatch(name -> unmoved(name, fleet)))
+                               .map(_ -> List.of(Alarm.fleetWide(SIDE_BY_SIDE_OVERDUE)))
+                               .or(List.of());
+    }
+
+    /// A host of the terms list has completed its move when it has an epoch and its agent reports no `v1-present`.
+    private static boolean unmoved(HostName name, Fleet fleet) {
+        return fleet.host(name)
+                    .filter(host -> host.epoch()
+                                        .isPresent())
+                    .filter(host -> host.report()
+                                        .filter(report -> report.localAlarms()
+                                                                .contains(V1_PRESENT))
+                                        .isEmpty())
+                    .isEmpty();
+    }
+
+    private static Stream<Host> liveReports(Fleet fleet) {
+        return fleet.hosts()
+                    .stream()
+                    .filter(host -> host.state()
+                                        .live());
+    }
+
+    record unused() implements Alarms {}
+}

@@ -1,0 +1,159 @@
+package org.pragmatica.temper.v2.agent.adapter;
+
+import java.net.http.HttpClient;
+import java.time.Duration;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.BooleanSupplier;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Contract;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.TerminalOperation;
+import org.pragmatica.lang.Unit;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.book.Retirement;
+import org.pragmatica.temper.v2.agent.book.Revocation;
+import org.pragmatica.temper.v2.agent.entry.FaultHook;
+import org.pragmatica.temper.v2.agent.entry.PollLoop;
+import org.pragmatica.temper.v2.agent.guard.Alarm;
+import org.pragmatica.temper.v2.agent.memory.CgroupMount;
+import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.unit.IdentityStop;
+import org.pragmatica.temper.v2.agent.unit.JobStart;
+import org.pragmatica.temper.v2.agent.unit.UnitArgv;
+import org.pragmatica.temper.v2.agent.unit.UnitStarter;
+
+import static org.pragmatica.lang.Unit.unit;
+
+
+/// The agent's entry point (design 5.1): read the environment, refuse to start without a key or on a controller that is not
+/// local, wire the loop and run it. `assemble` is the whole of it but the run, so the refusals are tested without a process.
+/// The poll source and the job book's decisions are the host's (`HostPollSource`, `HostBook`: the guards, `H`, the `b` bound, the drift
+/// guard read at every poll: `HostDrift`); what is still pending is the answer's extras (window, `H_ctl_override`, acks, self-update:
+/// `HostExtras` fails on one it is given). The job book's starting writes (`accept.json`, `grant.json`, the unit start, the discard of older
+/// epochs: `JobBookWriter`) and the unit stop (`IdentityStop`) are wired (S-START); `revoked[]`, `cancels[]` and `410` are wired:
+/// `Revocation` and `Retirement`.
+public sealed interface AgentMain {
+    /// The deadline of one `systemctl`, `systemd-run` or window read: a hung command fails the poll, never holds it.
+    Duration COMMAND_LIMIT = Duration.ofSeconds(30);
+    /// The host's root: the production agent reads the machine it runs on.
+    Path HOST = Path.of("/");
+
+    @Contract
+    static void main(String[] args) {
+        runAgent(System.getenv());
+    }
+
+    @TerminalOperation
+    private static Unit runAgent(Map<String, String> env) {
+        return run(env, HOST, AgentMain::sleep, () -> true, built -> built).fold(AgentMain::refuse, done -> done);
+    }
+
+    /// The entry path: assemble, hand the built loop through `adjust`, then run it while `running` holds, waiting with `sleeper` between
+    /// polls. A refusal is the failure and no poll was made; `main` turns it into exit 2 (`refuse`). The sleeper, the stop signal and
+    /// `adjust` are parameters so a test drives the real start of the loop without a clock and swaps the loop's snapshot source and
+    /// transport for counting fakes; production passes the identity.
+    @TerminalOperation
+    static Result<Unit> run(Map<String, String> env,
+                            Path host,
+                            Fn1<Result<Unit>, Duration> sleeper,
+                            BooleanSupplier running,
+                            Fn1<PollLoop, PollLoop> adjust) {
+        return assemble(env, host).map(adjust::apply)
+                       .map(loop -> serve(loop, sleeper, running));
+    }
+
+    /// The production wiring over the host rooted at `host` (production: `/`): the cgroup2 mount is checked first (N1: a mount carrying
+    /// `memory_localevents` refuses the start, so no loop exists to poll), then units start, stop and are read through the host's
+    /// `systemctl` and `systemd-run` under the user manager of the job uid (`TEMPER_AGENT_UID`), and the stop checks a unit's recorded
+    /// identity before it stops anything (`IdentityStop`).
+    static Result<PollLoop> assemble(Map<String, String> env, Path host) {
+        return CgroupMount.checked(HostAdapters.rootedFiles(host)).flatMap(_ -> assembled(env, host));
+    }
+
+    private static Result<PollLoop> assembled(Map<String, String> env, Path host) {
+        return Result.all(AgentEnvironment.read(env),
+                          AgentEnvironment.stateDir(env),
+                          AgentEnvironment.unitArgv(env))
+                     .map((config, dir, argv) -> loop(config, dir, argv, host));
+    }
+
+    private static PollLoop loop(AgentConfig config, Path dir, UnitArgv argv, Path host) {
+        var runner = HostAdapters.boundedRunner(COMMAND_LIMIT);
+        var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
+        var files = HostAdapters.rootedFiles(host);
+        var ticketsDir = dir.resolve("tickets");
+        var ticketFiles = DiskTickets.diskTickets(HostDirectories.rootedDirectories(host), files, ticketsDir.toString());
+        var tickets = BookStores.jsonStore(ticketFiles);
+        var terms = TermsProgram.installed(dir.toString(),
+                                           WriteRoots.roots(dir.toString()));
+        var disk = HostAdapters.fileStoreDisk();
+        var refusals = Refusals.refusals();
+        var identities = UnitIdentityFile.unitIdentityFile(ticketsDir);
+        var stop = IdentityStop.identityStop(runner, argv.manager(), identities);
+        var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(ticketsDir));
+        var window = RunWindow.runWindow(ticketFiles,
+                                         WindowAdapters.reader(host, runner, HostClock.system()));
+        var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop);
+        var writer = JobBookWriter.jobBookWriter(tickets,
+                                                 DiskTicketCreation.diskTicketCreation(ticketsDir),
+                                                 window,
+                                                 JobStart.jobStart(tickets, identities, starter),
+                                                 EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
+                                                 revocation,
+                                                 Retirement.retirement(tickets, revocation));
+
+        return PollLoop.pollLoop(HostPollSource.hostPollSource(files,
+                                                               tickets,
+                                                               Cgroups.AGENT,
+                                                               disk,
+                                                               terms,
+                                                               refusals,
+                                                               HostDrift.hostDrift(files,
+                                                                                   TreeAdapters.rootedTree(host),
+                                                                                   runner,
+                                                                                   terms),
+                                                               alarm -> System.err.println(alarmLine(alarm))),
+                                 HttpPollTransport.httpPollTransport(HttpClient.newHttpClient(),
+                                                                     config.controller(),
+                                                                     config.key(),
+                                                                     hooks),
+                                 HostBook.hostBook(files, tickets, Cgroups.AGENT, disk, terms, writer, refusals),
+                                 HostExtras.hostExtras(revocation),
+                                 FileEpochStore.fileEpochStore(dir),
+                                 hooks);
+    }
+
+    @TerminalOperation
+    private static Unit refuse(Cause cause) {
+        System.err.println("temper-agent refuses to start: " + cause.message());
+        System.exit(2);
+
+        return unit();
+    }
+
+    @TerminalOperation
+    private static Unit serve(PollLoop loop, Fn1<Result<Unit>, Duration> sleeper, BooleanSupplier running) {
+        return LoopRunner.run(loop,
+                              sleeper,
+                              () -> ThreadLocalRandom.current().nextDouble(),
+                              System.err::println,
+                              alarm -> System.err.println(alarmLine(alarm)),
+                              running);
+    }
+
+    /// The journal line of a raised local alarm: the unit's stderr is the journal, so this is how an operator finds it.
+    static String alarmLine(Alarm alarm) {
+        return "temper-agent alarm raised: " + alarm.text();
+    }
+
+    private static Result<Unit> sleep(Duration duration) {
+        return Result.lift(Causes::fromThrowable, () -> Thread.sleep(duration));
+    }
+
+    record unused() implements AgentMain {}
+}

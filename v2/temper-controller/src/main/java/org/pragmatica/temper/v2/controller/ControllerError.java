@@ -1,0 +1,133 @@
+package org.pragmatica.temper.v2.controller;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Functions.Fn2;
+import org.pragmatica.lang.Functions.Fn3;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+
+
+/// The controller core's refusals. Each is a positive answer of the controller's own state, never a guess about a host.
+public sealed interface ControllerError extends Cause {
+    /// IB4: an upload from an epoch that does not hold the ticket's lease (`409`).
+    record NotLeaseHolder(TicketId id, String message) implements ControllerError {
+        static final Fn1<NotLeaseHolder, TicketId> FACTORY = Causes.forOneValue("Not the lease holder of %s",
+                                                                                NotLeaseHolder::new);
+
+        public static NotLeaseHolder notLeaseHolder(TicketId id) {
+            return FACTORY.apply(id);
+        }
+    }
+
+    /// IB4: a second, different hash for a record already stored (`409`); the first one is kept.
+    record RecordConflict(TicketId id, String message) implements ControllerError {
+        static final Fn1<RecordConflict, TicketId> FACTORY = Causes.forOneValue("A different record is stored for %s",
+                                                                                RecordConflict::new);
+
+        public static RecordConflict recordConflict(TicketId id) {
+            return FACTORY.apply(id);
+        }
+    }
+
+    /// C-S3-ARCHIVE: an upload over a bound of the archive (`413`); nothing of it is stored.
+    record ArchiveTooLarge(String part, long bytes, long limit, String message) implements ControllerError {
+        static final Fn3<ArchiveTooLarge, String, Long, Long> FACTORY = Causes.forThreeValues("The %s is %s bytes, over the limit of %s",
+                                                                                              ArchiveTooLarge::new);
+
+        public static ArchiveTooLarge archiveTooLarge(String part, long bytes, long limit) {
+            return FACTORY.apply(part, bytes, limit);
+        }
+    }
+
+    /// C-S3-CANCEL: a cancel naming a lane other than the ticket's recorded lane (`409`); the row stays as it was.
+    record LaneMismatch(TicketId id, String lane, String message) implements ControllerError {
+        static final Fn2<LaneMismatch, TicketId, String> FACTORY = Causes.forTwoValues("Ticket %s is not of lane %s: only its own lane cancels it",
+                                                                                       LaneMismatch::new);
+
+        public static LaneMismatch laneMismatch(TicketId id, String lane) {
+            return FACTORY.apply(id, lane);
+        }
+    }
+
+    /// The ticket table has no `cancel` row for a sealed ticket.
+    record TicketAlreadySealed(TicketId id, String message) implements ControllerError {
+        static final Fn1<TicketAlreadySealed, TicketId> FACTORY = Causes.forOneValue("Ticket %s is already sealed",
+                                                                                     TicketAlreadySealed::new);
+
+        public static TicketAlreadySealed ticketAlreadySealed(TicketId id) {
+            return FACTORY.apply(id);
+        }
+    }
+
+    /// §3.2: an admin verb with no row from the host's state (`undrain` of an ACTIVE host, `readmit` of a live one).
+    record HostTransitionRefused(HostName host, String verb, String message) implements ControllerError {
+        static final Fn2<HostTransitionRefused, HostName, String> FACTORY = Causes.forTwoValues("Host %s: no %s from its state",
+                                                                                                HostTransitionRefused::new);
+
+        public static HostTransitionRefused hostTransitionRefused(HostName host, String verb) {
+            return FACTORY.apply(host, verb);
+        }
+    }
+
+    /// §5.3: a tunnel post that is neither `starting` nor `down(<result>)` (`up` is derived from a poll, never posted); nothing is stored.
+    record TunnelEventRefused(String text, String message) implements ControllerError {
+        static final Fn1<TunnelEventRefused, String> FACTORY = Causes.forOneValue("Not a tunnel event: [%s]; only starting or down(<result>)",
+                                                                                  TunnelEventRefused::new);
+
+        public static TunnelEventRefused tunnelEventRefused(String text) {
+            return FACTORY.apply(text);
+        }
+    }
+
+    /// F14, the submit's guard: `b` above every ACTIVE, non-draining host's `H_nominal`.
+    record BudgetExceedsFleet(Long budget, String message) implements ControllerError {
+        static final Fn1<BudgetExceedsFleet, Long> FACTORY = Causes.forOneValue("Budget %d exceeds every ACTIVE host's H_nominal",
+                                                                                BudgetExceedsFleet::new);
+
+        public static BudgetExceedsFleet budgetExceedsFleet(long budget) {
+            return FACTORY.apply(budget);
+        }
+    }
+
+    /// F14 for a pinned ticket: `b` above the pinned host's `H_nominal`.
+    record BudgetExceedsHost(HostName host, Long budget, String message) implements ControllerError {
+        static final Fn2<BudgetExceedsHost, HostName, Long> FACTORY = Causes.forTwoValues("Budget on %s exceeds its H_nominal: %d",
+                                                                                          BudgetExceedsHost::new);
+
+        public static BudgetExceedsHost budgetExceedsHost(HostName host, long budget) {
+            return FACTORY.apply(host, budget);
+        }
+    }
+
+    /// A pin names a host the fleet does not have.
+    record PinnedHostUnknown(HostName host, String message) implements ControllerError {
+        static final Fn1<PinnedHostUnknown, HostName> FACTORY = Causes.forOneValue("No host %s", PinnedHostUnknown::new);
+
+        public static PinnedHostUnknown pinnedHostUnknown(HostName host) {
+            return FACTORY.apply(host);
+        }
+    }
+
+    /// An `INGESTED` row whose record the `records` table does not hold: the verdict has nothing to be computed from (IB4 writes
+    /// the record and the row in one transaction, so this is a broken database, not a request).
+    record RecordMissing(TicketId id, String message) implements ControllerError {
+        static final Fn1<RecordMissing, TicketId> FACTORY = Causes.forOneValue("No record is stored for the ingested ticket %s",
+                                                                               RecordMissing::new);
+
+        public static RecordMissing recordMissing(TicketId id) {
+            return FACTORY.apply(id);
+        }
+    }
+
+    /// C-V228-R2: a poll whose `local_alarms[]` is over a bound of the intake (`400`); nothing of the poll is stored. `what` names the
+    /// measure (the count, or the widest alarm in characters).
+    record LocalAlarmsOutOfBound(String what, long found, long limit, String message) implements ControllerError {
+        static final Fn3<LocalAlarmsOutOfBound, String, Long, Long> FACTORY = Causes.forThreeValues("The poll's local alarms are out of bound: %s is %s, over the limit of %s",
+                                                                                                    LocalAlarmsOutOfBound::new);
+
+        public static LocalAlarmsOutOfBound localAlarmsOutOfBound(String what, long found, long limit) {
+            return FACTORY.apply(what, found, limit);
+        }
+    }
+}

@@ -1,0 +1,28 @@
+package org.pragmatica.temper.v2.agent.entry;
+
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+
+
+/// SEAM (job book, WP3): the files and units IB1 and IB2 act on. The loop owns the order of the steps and the fault points
+/// between them; the book owns what each step writes. Every step is idempotent for the same `(id, seq, epoch)`: a crash at any
+/// step leaves a state the next answer states again, so no step needs a timer.
+public interface JobBook {
+    /// IB1 step 1: checks the offer (AD3) and writes `accept.json`, which counts in the job book at once.
+    Result<Unit> accept(Offer offer);
+    /// IB1 step 4, first half: on `running[]`, writes `grant.json` (the epoch, the answer's `answer_seq`, the window baseline of
+    /// AD5a) for an id that has `accept.json`; the id comes back, or `none` when it has no `accept.json` (IB2 handles that id).
+    Result<Option<TicketId>> grant(TicketId id, long epoch, long answerSeq);
+    /// IB1 step 4, second half: `systemd-run --unit=temper-job-<id>`.
+    Result<Unit> start(TicketId id);
+    /// IB1 step 4 and IB2, `revoked[]`: deletes `accept.json` and releases the budget, or stops the unit, discards, never seals.
+    Result<Unit> revoke(TicketId id);
+    /// On a new epoch: discards every directory of an older epoch (design 3.2).
+    Result<Unit> discardOlderThan(long epoch);
+    /// On `410` (design 3.2): stops every `temper-job-*` unit, discards their directories without sealing, reports `H=0` from now
+    /// on and raises a local alarm.
+    Result<Unit> retire();
+}

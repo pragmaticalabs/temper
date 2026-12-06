@@ -1,0 +1,10 @@
+# JBCT lint layering for the terms client (T1b). The terms package is one adapter as a whole: it runs a process and reads its
+# output, and Result.lift is the defining operation of that boundary. Everything the rest of v2 sees is the typed
+# TermsClient surface and the value types, none of which names a process. Fail closed, as v2/jbct.toml does: a package listed
+# nowhere is judged as domain, the strictest layer (this file replaces the parent's for this module, so it repeats that line).
+[lint.layers]
+domain = ["org.pragmatica.temper.v2.**"]
+adapter = ["org.pragmatica.temper.v2.terms.**"]
+
+[lint.rules]
+JBCT-ARCH-02 = "error"
