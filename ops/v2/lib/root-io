@@ -256,9 +256,6 @@ def parent_script():
     args = [a.decode("utf-8", "surrogateescape") for a in raw.split(b"\0")[1:]]
     i = 0
     while i < len(args) and len(args[i]) > 1 and args[i][0] in "-+":
-        if args[i] == "--":
-            i += 1
-            break
         if not args[i].startswith("--") and "c" in args[i][1:]:
             refuse("the caller is a command string (-c), not a script")
         i += 2 if args[i] in VALUE_OPTIONS else 1
