@@ -10,6 +10,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.Host;
 import org.pragmatica.temper.v2.controller.HostName;
+import org.pragmatica.temper.v2.controller.LocalAlarms;
 import org.pragmatica.temper.v2.controller.PollRound;
 import org.pragmatica.temper.v2.controller.PollRound.Answered;
 import org.pragmatica.temper.v2.controller.PollRound.Gone;
@@ -39,7 +40,7 @@ sealed interface PollTransaction {
     String ROWS_WHERE = " WHERE id = ANY (string_to_array(?, ',')) OR state IN ('WAITING', 'OFFERED')"
                       + " OR (state = 'RUNNING' AND state_detail->>'host' = ?) ORDER BY id FOR UPDATE";
 
-    /// The poll as read: who and what.
+    /// The poll as read: who and what. The poll is admitted only when its local alarms are inside the intake's bounds ([LocalAlarms]).
     record Parsed(HostName host, PollBody poll) {
         static Parsed parsed(HostName host, PollBody poll) {
             return new Parsed(host, poll);
@@ -86,7 +87,7 @@ sealed interface PollTransaction {
     private static Result<Parsed> parsed(PollRequest request) {
         return Result.all(HostName.hostName(request.host()),
                           Wire.MAPPER.readString(request.body(),
-                                                 PollBody.class))
+                                                 PollBody.class).flatMap(LocalAlarms::bounded))
                      .map(Parsed::parsed);
     }
 
