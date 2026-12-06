@@ -51,6 +51,7 @@ final class JobFixture {
             #!/usr/bin/env bash
             echo "MAVEN_ARGS=$MAVEN_ARGS ARGS=$* CWD=$(pwd)" >> "$STUB_CALLS"
             case " $* " in *license:check*) [ "${STUB_LICENSE_FAIL:-0}" = 1 ] && exit 1;; esac
+            for a in "$@"; do case $a in -Doutput=*) o=${a#-Doutput=}; [ "${STUB_POM_FAIL:-0}" = 1 ] && exit 3; mkdir -p "$(dirname "$o")"; echo "<projects/>" > "$o";; esac; done
             [ "${STUB_TOUCH_TRACKED:-0}" = 1 ] && echo x >> a.txt
             [ -n "${STUB_TAIL_WRITE:-}" ] && { touch "$STUB_TAIL_WRITE/x" || exit 7; }
             exit 0

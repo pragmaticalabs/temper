@@ -60,4 +60,19 @@ class UnitStartsInTheRunPhaseTest {
             assertThat(line).as("the Maven arguments of the spec follow --").endsWith(" -- verify");
         }
     }
+
+    @Test
+    void theRunPhase_carriesTheEffectivePomStep_soTheUnitProducesIt(@TempDir Path root, @TempDir Path state, @TempDir Path quiet) throws Exception {
+        try (var path = new StartPathFixture(root)) {
+            var wiring = path.wiring(state);
+
+            wiring.grantedFrom(StartPathFixture.ID, StartPathFixture.SOURCE);
+            var line = started(path, wiring, quiet);
+            var ws = "/state/ws/" + ID;
+
+            assertThat(line).as("the effective-POM step, as tokens of the unit's mvn call, before the Maven arguments of the spec")
+                            .contains("--pom-arg -B --pom-arg org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom --pom-arg -Doutput=" + ws + "/.home/.temper/effective-pom-" + ID
+                                      + ".xml --pom-arg -Dmaven.repo.local=" + ws + "/.m2-local --pom-arg -Dmaven.repo.local.tail=/srv/temper/m2-seed -- verify");
+        }
+    }
 }
