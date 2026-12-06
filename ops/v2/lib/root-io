@@ -602,7 +602,7 @@ def cmd_install(c, args):
         prune_dir(root_fd, "", keep_files, keep_dirs)
     finally:
         os.close(root_fd)
-    sys.stdout.write("installed %d files from %s\n" % (len(entries), opts["--commit"]))
+    sys.stdout.write("installed %d files from %s\n" % (len(entries) + 1, opts["--commit"]))
     return OK
 
 
