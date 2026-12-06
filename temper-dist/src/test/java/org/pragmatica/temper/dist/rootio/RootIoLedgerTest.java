@@ -160,8 +160,9 @@ class RootIoLedgerTest {
         assertThat(ledgerPath()).as("<<nothing was created>>").doesNotExist();
     }
 
+    /// No NUL case: an argv cannot carry one (the JVM refuses it before root-io runs), so root-io is never handed one.
     @ParameterizedTest(name = "a field holding {0} is refused")
-    @ValueSource(strings = {"x\n2026", "a\tb", "a\u0000b", "café"})
+    @ValueSource(strings = {"x\n2026", "a\tb", "a\u007fb", "café"})
     void aFieldWithAControlOrNonAsciiCharacterIsRefused(String act) throws Exception {
         ledger(FIRST + "\n");
 
