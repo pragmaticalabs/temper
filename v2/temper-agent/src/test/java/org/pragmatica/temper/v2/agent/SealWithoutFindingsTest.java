@@ -111,7 +111,8 @@ class SealWithoutFindingsTest {
     }
 
     /// The production seams carry no findings yet: through `AgentMain` an ended unit seals `not produced`, is released, and is listed under
-    /// `sealed[]` of the next poll.
+    /// `sealed[]` of the next poll, once. (The fake host's unit never leaves, so the second poll's release retry of a durable record, `SealSweep.released`,
+    /// stops it again: that retry is the sweep's design for a unit still loaded, which is why the stop is counted after the first poll only.)
     @Test
     void throughTheProductionWiring_anEndedUnitSealsNotProduced_andTheNextPollListsIt(@TempDir Path root, @TempDir Path state, @TempDir Path hostRoot) throws IOException {
         var host = SealFixture.of(root, ENDED);
@@ -121,11 +122,13 @@ class SealWithoutFindingsTest {
         wiring.started(ID, host.windows().baseline().unwrap());
         var loop = wiring.loopSending(WiredFixture.quiet(hostRoot), sent, ProductionWiringFixture.running(List.of(ID)), ProductionWiringFixture.running(List.of(ID)));
         loop.pollOnce().unwrap();
-        loop.pollOnce().unwrap();
 
         assertThat(wiring.has(ID, BookPaths.SEALED)).as("record.json").isTrue();
         assertThat(wiring.has(ID, BookPaths.DURABLE)).as("record.durable").isTrue();
-        assertThat(wiring.stop.stopped).containsExactly(ID);
+        assertThat(wiring.stop.stopped).as("released by the seal's poll").containsExactly(ID);
+
+        loop.pollOnce().unwrap();
+
         assertThat(sent.getLast().sealed()).extracting(Sealed::id).containsExactly(ID);
     }
 
