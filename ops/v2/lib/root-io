@@ -173,7 +173,7 @@ def chain_check(walker, path, what):
         for i, c in enumerate(comps):
             label = label + "/" + c
             try:
-                nxt = walker.open_at(fd, c, label, os.O_NONBLOCK if i == len(comps) - 1 else 0, i < len(comps) - 1)
+                nxt = walker.open_at(fd, c, label, 0, i < len(comps) - 1)
             except Gone:
                 refuse("%s %s does not exist" % (what, path))
             except Unread as e:
