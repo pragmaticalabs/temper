@@ -64,11 +64,28 @@ public record DiskRowSink(Path rows) implements RowSink {
                                                   StandardOpenOption.CREATE,
                                                   StandardOpenOption.TRUNCATE_EXISTING,
                                                   StandardOpenOption.WRITE))
-                     .flatMap(channel -> Result.lift(Causes::fromThrowable,
-                                                     () -> channel.write(ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8))))
-                                               .flatMap(_ -> Result.lift(Causes::fromThrowable,
-                                                                         () -> channel.force(true)))
-                                               .flatMap(_ -> Result.lift(Causes::fromThrowable, channel::close)));
+                     .flatMap(channel -> closed(channel,
+                                                written(channel,
+                                                        ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8))).flatMap(_ -> Result.lift(Causes::fromThrowable,
+                                                                                                                                         () -> channel.force(true)))));
+    }
+
+    /// Every byte is written: a channel write may take fewer than it was given, so the write repeats until the buffer is empty.
+    private static Result<Unit> written(FileChannel channel, ByteBuffer buffer) {
+        var done = Result.unitResult();
+
+        while (done.isSuccess() && buffer.hasRemaining()) {
+            done = Result.lift(Causes::fromThrowable, () -> channel.write(buffer)).map(_ -> Unit.unit());
+        }
+
+        return done;
+    }
+
+    /// The channel is closed on every way out of the write: the failure of the write is the one returned, a close that fails after
+    /// a good write is the failure.
+    private static Result<Unit> closed(FileChannel channel, Result<Unit> outcome) {
+        return Result.lift(Causes::fromThrowable, channel::close).fold(closeFailure -> outcome.flatMap(_ -> closeFailure.<Unit> result()),
+                                                                       _ -> outcome);
     }
 
     /// The row's file shape.

@@ -124,4 +124,11 @@ class MutateDriverTest {
     void aJobWithTheSameIdTwice_isRefused() {
         assertThat(MutateJob.mutateJob(List.of(mutant("m1"), mutant("m1")), List.of("mvn"), "").isFailure()).isTrue();
     }
+
+    @Test
+    void aJobWithAnIdThatIsNotAPlainName_isRefusedBeforeAnythingIsEdited() {
+        assertThat(MutateJob.mutateJob(List.of(mutant("a/b")), List.of("mvn"), "").isFailure()).isTrue();
+        assertThat(MutateJob.mutateJob(List.of(mutant("..")), List.of("mvn"), "").isFailure()).isTrue();
+        assertThat(MutateJob.mutateJob(List.of(mutant("")), List.of("mvn"), "").isFailure()).isTrue();
+    }
 }

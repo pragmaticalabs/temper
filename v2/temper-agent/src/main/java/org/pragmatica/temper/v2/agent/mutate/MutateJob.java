@@ -12,9 +12,12 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 
 
 /// What the driver runs: the mutant definitions in order, the Maven argv of every build, and the spec's `pl` (MU5 reads it). A job
-/// has at least one mutant and names each id once, so no mutant has two rows.
+/// has at least one mutant and names each id once, so no mutant has two rows; each id is a plain name (the name of its cgroup and
+/// of its row file), so a bad id is refused before any file is edited.
 public record MutateJob(List<MutantDef> definitions, List<String> argv, String pl) {
     private static final Cause NO_MUTANTS = Causes.cause("A mutate job lists at least one mutant");
+
+    private static final Fn1<Cause, String> NOT_PLAIN = Causes.forOneValue("A mutate job's mutant id must be a plain name, not '%s'");
 
     private static final Fn1<Cause, String> DUPLICATE = Causes.forOneValue("A mutate job names mutant id %s twice");
 
@@ -29,6 +32,9 @@ public record MutateJob(List<MutantDef> definitions, List<String> argv, String p
         return Verify.ensure(definitions,
                              list -> !list.isEmpty(),
                              _ -> NO_MUTANTS)
+                     .flatMap(list -> Verify.ensure(list,
+                                                    MutateJob::plainIds,
+                                                    _ -> NOT_PLAIN.apply(firstUnplain(list))))
                      .flatMap(list -> Verify.ensure(list,
                                                     MutateJob::distinctIds,
                                                     _ -> DUPLICATE.apply(firstDuplicate(list))))
@@ -49,6 +55,20 @@ public record MutateJob(List<MutantDef> definitions, List<String> argv, String p
         return Stream.concat(argv.stream(),
                              MutateArgs.failureIgnore(pl, argv).stream())
                      .toList();
+    }
+
+    private static boolean plainIds(List<MutantDef> list) {
+        return list.stream()
+                   .map(MutantDef::id)
+                   .allMatch(CgroupTree::plainName);
+    }
+
+    private static String firstUnplain(List<MutantDef> list) {
+        return list.stream()
+                   .map(MutantDef::id)
+                   .filter(id -> !CgroupTree.plainName(id))
+                   .findFirst()
+                   .orElse("");
     }
 
     private static boolean distinctIds(List<MutantDef> list) {
