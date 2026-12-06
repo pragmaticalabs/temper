@@ -497,6 +497,12 @@ class CutoverIT {
                     var out = h.script("temper-rollback", "--live", TIP);
                     return out.rc() == 1 && mutatingCalls(h).isEmpty() ? List.of() : List.of("rollback ran without a record: rc " + out.rc());
                 }
+                if (id.equals("act:a1b-stop-triggered")) {
+                    var h = counter.fresh(V1_LIST);
+                    h.put("fake/units/user/bb-co-gc.service", CutoverCensusIT.unit("static", "active", "aether", "/home/aether/bin/gc", "", ""));
+                    var out = h.script("v1-stop", "--live", TIP);
+                    return out.rc() == 0 && h.get("fake/units/user/bb-co-gc.service").contains("active=inactive") ? List.of() : List.of("a timer's service was left running: rc " + out.rc() + " " + out.output().lines().filter(l -> l.contains("triggered")).toList());
+                }
                 if (id.equals("act:a2b-disable-runtime")) {
                     var h = counter.fresh(V1_LIST);
                     h.put("fake/units/system/bb-jdk-update.timer", "enabled=enabled-runtime\nactive=active\nuser=root\nexec=/usr/bin/true\nwd=\ntriggers=bb-jdk-update.service\n");
@@ -532,7 +538,7 @@ class CutoverIT {
                 if (m.find()) { tags.add(script + "|" + m.group(1) + ":" + m.group(2)); }
             }
         }
-        assertThat(tags).as("the tagged acts and guards").hasSizeGreaterThanOrEqualTo(14);
+        assertThat(tags).as("the tagged acts and guards").hasSizeGreaterThanOrEqualTo(15);
 
         for (var id : tags.stream().map(t -> t.substring(t.indexOf('|') + 1)).distinct().toList()) {
             assertThat(scenarios.apply(id)).as("original, scenario " + id).isEmpty();

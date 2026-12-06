@@ -3,7 +3,9 @@
 # Stops and disables exactly v1: aether's user units kiln.service, temper-controller.service, bb-co-gc.timer, bb-co-gc-pressure.timer and
 # temper-alarm.timer, the system bb-jdk-update.timer, and stops the containers kiln-pg and temper-pg (restart policy no). Nothing else: aether is the
 # owner's own login account, so no lock, shell, expiry, linger, group, crontab or process is touched. The one write under ~aether is the enable
-# links of the five user units, made by aether's own user manager (the rollback restores them).
+# links of the five user units, made by aether's own user manager (the rollback restores them). The services those timers start (bb-co-gc.service,
+# bb-co-gc-pressure.service, temper-alarm.service, bb-jdk-update.service) are STOPPED when active, never disabled or recorded; the final check proves
+# them inactive (C-V246-R1: step 2 stops v1, a run the timers started must not outlive it).
 # DRY unless --live <tip>. Before acting it records the prior state (var/lib/temper-cutover/v1-record, root-only) and prints the rollback line.
 # --census only reads and prints the units that run as aether, in v1-units' format. Units that run as aether and are not in the stop list are
 # reported and left alone [guess: the owner's desktop user manager holds many units]. The final check proves that no v1 unit is active or enabled
@@ -54,6 +56,7 @@ for scope in system user; do
   if [ $scope = system ]; then SYS_SET=(${ordered[@]+"${ordered[@]}"}); else USER_SET=(${ordered[@]+"${ordered[@]}"}); fi
   # shellcheck disable=SC2086
   members $scope $UN
+  triggered $scope ${matched[@]+"${matched[@]}"}
   while IFS='|' read -r n ufs as mem; do
     [ "$mem" = 1 ] && is_on "$ufs" "$as" || continue
     SEEN+=("$scope $n  # enabled=$ufs active=$as")
@@ -100,6 +103,11 @@ for scope in user system; do
     fi
   done
 done
+# the services the listed timers start (bb-co-gc.service...): stopped so that no run outlives step 2, never disabled, not recorded (the timers fire them again)
+trig_active
+while read -r scope n <&3; do # fd 3: the act (systemctl) must not read the list
+  [ -z "$n" ] || act a1b-stop-triggered sc "$scope" stop "$n" # act:a1b-stop-triggered
+done 3<<< "$TRIG_ACT"
 for c in ${CT_SET[@]+"${CT_SET[@]}"}; do
   read -r st rp <<< "$(awk -v n="$c" '$1=="container"&&$2==n{print $3" "$4; exit}' <<< "$STATE")"
   ! ct_up "${st:-}" || act a3-stop-container docker stop "$c" # act:a3-stop-container
@@ -112,6 +120,8 @@ if [ $LIVE = 1 ]; then
   bad=$(awk "$FINAL_AWK" <<< "$STATE")
   v1_procs
   [ -z "$PROCS" ] || bad="$bad${bad:+$NL}$PROCS"
+  trig_active
+  [ -z "$TRIG_ACT" ] || bad="$bad${bad:+$NL}$(awk '{print "triggered service still active: " $0}' <<< "$TRIG_ACT")"
   [ -z "$bad" ] || { echo "$bad" >&2; red "v1 is not fully stopped"; }
   echo "v1-stop: done; v1 units off, v1 containers down, no process runs from v1's directories (tip $TIP); $AETHER and its processes are untouched"
 fi

@@ -7,7 +7,8 @@
 # DRY unless --live <tip>. No record (or a rolled-back one), or a record that others can write or that root does not own -> REFUSE (root-io's
 # walk of the record's chain). The final check reads the state again and diffs it against the record: any difference is RED (exit 2). The
 # record is archived by writing a copy (v1-record.rolled-back.<time>) and replacing v1-record with a one-line tombstone: root-io has no rename or
-# delete [guess]. Honest limit: rollback restores v1 on bigboy only; rebuilt cloud hosts carry no v1.
+# delete [guess]. The services the listed timers start are not restarted here: v1-stop stopped them without recording them (the inverse-pair
+# asymmetry is deliberate: a timer restored by r8 fires its service again; a one-shot run that was in progress at step 2 is not resumed). Honest limit: rollback restores v1 on bigboy only; rebuilt cloud hosts carry no v1.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT_IO=${HERE%/*}/lib/root-io
