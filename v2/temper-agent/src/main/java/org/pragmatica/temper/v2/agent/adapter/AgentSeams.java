@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.time.Duration;
 import java.util.function.Consumer;
 
 import org.pragmatica.lang.Functions.Fn1;
@@ -35,6 +36,13 @@ public record AgentSeams(CommandRunner runner,
                                         Consumer<TicketAlarm> alarms,
                                         FindingsSource findings) {
         return new AgentSeams(runner, stopping, alarms, findings);
+    }
+
+    /// STUB SEAM (red only): how long a source may take to prepare before the start gives it up.
+    public static final Duration PREPARE_DEADLINE = Duration.ofMinutes(10);
+
+    public AgentSeams withPrepareDeadline(Duration deadline) {
+        return this;
     }
 
     /// The production seams: the bounded host runner, the stop undecorated, the alarm on stderr (the unit's journal), no findings yet.

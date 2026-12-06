@@ -34,4 +34,9 @@ public record AcceptRecord(TicketId id, long seq, long b, Option<Spec> spec) {
     public AcceptRecord withSpec(Spec spec) {
         return acceptRecord(id, seq, b, spec);
     }
+
+    /// STUB SEAM (red only): the sha256 of the source bundle the start prepares from; the red tree states no field for it.
+    public AcceptRecord withSource(String source) {
+        return this;
+    }
 }
