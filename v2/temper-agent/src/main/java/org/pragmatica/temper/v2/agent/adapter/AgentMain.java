@@ -88,12 +88,8 @@ public sealed interface AgentMain {
     /// The production wiring over the host rooted at `host` (production: `/`): the cgroup2 mount is checked first (N1: a mount carrying
     /// `memory_localevents` refuses the start, so no loop exists to poll), then units start, stop and are read through the host's
     /// `systemctl` and `systemd-run` under the user manager of the job uid (`TEMPER_AGENT_UID`), and the stop checks a unit's recorded
-    /// identity before it stops anything (`IdentityStop`).
-    static Result<PollLoop> assemble(Map<String, String> env, Path host) {
-        return assemble(env, host, AgentSeams.production());
-    }
-
-    /// The production wiring over the given seams.
+    /// identity before it stops anything (`IdentityStop`). The command seam, the stop's decoration and the alarm sink are the given `AgentSeams`
+    /// (production: `AgentSeams.production()`).
     static Result<PollLoop> assemble(Map<String, String> env, Path host, AgentSeams seams) {
         return CgroupMount.checked(HostAdapters.rootedFiles(host)).flatMap(_ -> assembled(env, host, seams));
     }
