@@ -63,7 +63,8 @@ class ProtocolWireRoundTripTest {
                                                                       Map.entry("Components", "the one non-null check, no value"),
                                                                       Map.entry("Arguments", "the parsed Maven argument model of a spec, in-process"),
                                                                       Map.entry("WireMixins", "the mapper's mixins"),
-                                                                      Map.entry("WireName", "the enum contract, no value"));
+                                                                      Map.entry("WireName", "the enum contract, no value"),
+                                                                      Map.entry("RecordBound", "the upload's size bound and field names, constants with no value"));
 
     private static Spec spec() {
         return Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", List.of("verify"), List.of("FooTest#bar"), List.of(), some(8), 1, false, List.of(), true, "isolated", some(900)),
