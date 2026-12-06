@@ -713,7 +713,7 @@ def commit_entries(walker, src, sha, subdir):
         refuse("the source path %r cannot be handed to git" % src)
     chain_check(walker, alt, "source")
     if os.path.lexists(alt + "/info/alternates"):
-        refuse("the source has %s: a chain to other object stores is not accepted" % (alt + "/info/alternates"))
+        refuse("the source has a chain to other object stores, which is not accepted")
     holder = "/tmp/root-io-" + os.urandom(8).hex()
     os.mkdir(holder, 0o700)
     try:
