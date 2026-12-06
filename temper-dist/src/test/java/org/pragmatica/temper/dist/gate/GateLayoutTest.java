@@ -94,14 +94,30 @@ class GateLayoutTest {
 
         Files.createSymbolicLink(link, dir);
         try {
-            var result = GateFixture.launch(java.util.List.of("python3", "-I", GateFixture.HARNESS.toString(), host.gate().toString(), link.toString(),
-                                                              link.resolve("systemctl").toString(), Integer.toString(host.selfPid), "root-as-self", "--check", "drift-read"));
-
-            assertThat(result.rc()).as(result.err()).isEqualTo(83);
-            assertThat(result.err()).doesNotContain("gate is at").contains("gate/lib/ledger_form.py unreadable");
+            assertThat(throughTheLink(link).rc()).isEqualTo(83);
         } finally {
             Files.delete(link);
         }
+    }
+
+    /// The outcome that tells "the same prefix" from "not the prefix" (C-V245-R1 item 5, by exit code, not by message): past the install check the gate reads
+    /// its inputs next, so a group-writable `terms` is 86; a gate that refused at the install check (an unresolved prefix) would exit 83 before reading any.
+    @Test
+    void aPrefixReachedThroughASymlink_passesTheInstallCheck_soTheInputsAreReadBeforeTheLibIsRefused() throws Exception {
+        var link = dir.resolveSibling(dir.getFileName() + "-link");
+
+        Files.createSymbolicLink(link, dir);
+        Files.setPosixFilePermissions(dir.resolve("etc/temper/terms"), PosixFilePermissions.fromString("rw-rw-r--"));
+        try {
+            assertThat(throughTheLink(link).rc()).isEqualTo(86);
+        } finally {
+            Files.delete(link);
+        }
+    }
+
+    private GateFixture.Result throughTheLink(Path link) throws Exception {
+        return GateFixture.launch(java.util.List.of("python3", "-I", GateFixture.HARNESS.toString(), host.gate().toString(), link.toString(),
+                                                    link.resolve("systemctl").toString(), Integer.toString(host.selfPid), "root-as-self", "--check", "drift-read"));
     }
 
     @Test
