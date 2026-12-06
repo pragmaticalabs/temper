@@ -26,6 +26,7 @@ import static org.pragmatica.temper.v2.agent.WiredFixture.RESERVE;
 /// (`H=0` for the memory guards, the refusal `disk-low` for the disk) and, for the two alarms, raises it to the journal sink; the input
 /// one step inside the bound changes nothing.
 class HostBookRefusesOnGuardsTest {
+    private static final long PLENTY_BYTES = DISK_FLOOR * 100;
     private static final Refused OVER_HEADROOM = Refused.refused(TicketId.fromWire("o00000000000"), "over-headroom");
 
     private record Run(List<Refused> refused, int accepted, List<Alarm> alarms) {}
@@ -103,7 +104,7 @@ class HostBookRefusesOnGuardsTest {
 
     @Test
     void diskFreeOneByteBelowTheFloor_refusesDiskLowAndRaisesNothing(@TempDir Path root) {
-        var run = offerOnce(WiredFixture.quiet(root), _ -> success(DISK_FLOOR - 1));
+        var run = offerOnce(WiredFixture.quiet(root), FakeDisk.uniform(DISK_FLOOR - 1));
 
         assertThat(run.refused()).containsExactly(Refused.refused(TicketId.fromWire("o00000000000"), "disk-low"));
         assertThat(run.accepted()).isZero();
@@ -112,7 +113,7 @@ class HostBookRefusesOnGuardsTest {
 
     @Test
     void diskFreeExactlyAtTheFloor_accepts(@TempDir Path root) {
-        var run = offerOnce(WiredFixture.quiet(root), _ -> success(DISK_FLOOR));
+        var run = offerOnce(WiredFixture.quiet(root), FakeDisk.uniform(DISK_FLOOR));
 
         assertThat(run.refused()).isEmpty();
         assertThat(run.accepted()).isEqualTo(1);
@@ -123,7 +124,7 @@ class HostBookRefusesOnGuardsTest {
         var writer = new WiredFixture.RecordingWriter();
         var refusals = Refusals.refusals();
         var tickets = FakeTickets.empty().accepted("o00000000000", BookFixture.SEQ, GIB);
-        var book = WiredFixture.book(WiredFixture.quiet(root), tickets, _ -> success(0L), writer, refusals);
+        var book = WiredFixture.book(WiredFixture.quiet(root), tickets, FakeDisk.uniform(0L), writer, refusals);
 
         assertThat(book.accept(BookFixture.offer("o00000000000", GIB)).isSuccess()).isTrue();
 
@@ -131,15 +132,14 @@ class HostBookRefusesOnGuardsTest {
     }
 
     @Test
-    void unreadableDiskProbe_decidesNothing(@TempDir Path root) {
+    void unreadableDiskProbe_refusesDiskLow_failClosed(@TempDir Path root) {
         var writer = new WiredFixture.RecordingWriter();
         var refusals = Refusals.refusals();
-        DiskProbe broken = _ -> Result.<Long> failure(org.pragmatica.lang.utils.Causes.cause("statfs failed"));
-        var book = WiredFixture.book(WiredFixture.quiet(root), FakeTickets.empty(), broken, writer, refusals);
+        var book = WiredFixture.book(WiredFixture.quiet(root), FakeTickets.empty(), FakeDisk.uniform(PLENTY_BYTES).freeFails(WiredFixture.WORKSPACE), writer, refusals);
 
-        assertThat(book.accept(BookFixture.offer("o00000000000", GIB)).isFailure()).isTrue();
+        assertThat(book.accept(BookFixture.offer("o00000000000", GIB)).isSuccess()).isTrue();
 
         assertThat(writer.accepted).isEmpty();
-        assertThat(refusals.listed()).isEmpty();
+        assertThat(refusals.listed()).containsExactly(Refused.refused(TicketId.fromWire("o00000000000"), "disk-low"));
     }
 }

@@ -13,6 +13,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.adapter.RunWindow;
+import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.adapter.HostClock;
 import org.pragmatica.temper.v2.agent.adapter.WindowAdapters;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
@@ -293,7 +295,7 @@ class RunWindowTest {
 
     @Test
     void theProductionRunWindowReadsTheHostFromTheRootAndTheSystemClock() {
-        var reader = WindowAdapters.production(FakeTickets.empty()).reader();
+        var reader = RunWindow.runWindow(FakeTickets.empty(), WindowAdapters.reader(java.nio.file.Path.of("/"), HostAdapters.boundedRunner(java.time.Duration.ofSeconds(30)), HostClock.system())).reader();
 
         assertThat(reader.files().present("/etc/hosts").unwrap()).isTrue();
         assertThat(Duration.between(reader.clock().instant(), Instant.now()).abs()).isLessThan(Duration.ofMinutes(1));

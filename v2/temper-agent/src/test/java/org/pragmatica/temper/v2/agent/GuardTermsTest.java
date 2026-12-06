@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent;
 
 import java.lang.reflect.Constructor;
+import java.util.List;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
@@ -22,37 +23,37 @@ class GuardTermsTest {
 
     @Test
     void aNegativeArcCapIsRefused() {
-        assertThat(GuardTerms.guardTerms(-1, RESERVE, Option.some(0L), FLOOR, "/work").isFailure()).isTrue();
+        assertThat(GuardTerms.guardTerms(-1, RESERVE, Option.some(0L), FLOOR, "/work", List.of()).isFailure()).isTrue();
     }
 
     @Test
     void aNegativeReserveIsRefused() {
-        assertThat(GuardTerms.guardTerms(CAP, -1, Option.some(0L), FLOOR, "/work").isFailure()).isTrue();
+        assertThat(GuardTerms.guardTerms(CAP, -1, Option.some(0L), FLOOR, "/work", List.of()).isFailure()).isTrue();
     }
 
     @Test
     void aNegativeOverlapIsRefused() {
-        assertThat(GuardTerms.guardTerms(CAP, RESERVE, Option.some(-1L), FLOOR, "/work").isFailure()).isTrue();
+        assertThat(GuardTerms.guardTerms(CAP, RESERVE, Option.some(-1L), FLOOR, "/work", List.of()).isFailure()).isTrue();
     }
 
     @Test
     void aNegativeDiskFloorIsRefused() {
-        assertThat(GuardTerms.guardTerms(CAP, RESERVE, Option.some(0L), -1, "/work").isFailure()).isTrue();
+        assertThat(GuardTerms.guardTerms(CAP, RESERVE, Option.some(0L), -1, "/work", List.of()).isFailure()).isTrue();
     }
 
     @Test
     void zeroInEveryByteFieldIsAccepted() {
-        assertThat(GuardTerms.guardTerms(0, 0, Option.some(0L), 0, "/work").isSuccess()).isTrue();
+        assertThat(GuardTerms.guardTerms(0, 0, Option.some(0L), 0, "/work", List.of()).isSuccess()).isTrue();
     }
 
     @Test
     void anUnknownOverlapIsAccepted() {
-        assertThat(GuardTerms.guardTerms(CAP, RESERVE, Option.none(), FLOOR, "/work").isSuccess()).isTrue();
+        assertThat(GuardTerms.guardTerms(CAP, RESERVE, Option.none(), FLOOR, "/work", List.of()).isSuccess()).isTrue();
     }
 
     @Test
     void theRefusalNamesTheField() {
-        var refused = GuardTerms.guardTerms(CAP, RESERVE, Option.some(-1L), FLOOR, "/work");
+        var refused = GuardTerms.guardTerms(CAP, RESERVE, Option.some(-1L), FLOOR, "/work", List.of());
 
         String message = refused.fold(cause -> cause.message(), _ -> "accepted");
 
@@ -63,12 +64,12 @@ class GuardTermsTest {
 
     @Test
     void aNegativeOverlapIsRefusedAtTheConstructorToo() {
-        assertThatThrownBy(() -> new GuardTerms(CAP, RESERVE, Option.some(-1L), FLOOR, "/work")).hasMessageContaining("overlap");
+        assertThatThrownBy(() -> new GuardTerms(CAP, RESERVE, Option.some(-1L), FLOOR, "/work", List.of())).hasMessageContaining("overlap");
     }
 
     @Test
     void aNegativeArcCapIsRefusedAtTheConstructorToo() {
-        assertThatThrownBy(() -> new GuardTerms(-1, RESERVE, Option.some(0L), FLOOR, "/work")).hasMessageContaining("arcCap");
+        assertThatThrownBy(() -> new GuardTerms(-1, RESERVE, Option.some(0L), FLOOR, "/work", List.of())).hasMessageContaining("arcCap");
     }
 
     @Test
@@ -93,7 +94,7 @@ class GuardTermsTest {
 
     @Test
     void theConstructorStillTakesTheBaseline() {
-        assertThat(new GuardTerms(CAP, RESERVE, Option.some(0L), FLOOR, "/work").arcCap()).isEqualTo(CAP);
+        assertThat(new GuardTerms(CAP, RESERVE, Option.some(0L), FLOOR, "/work", List.of()).arcCap()).isEqualTo(CAP);
     }
 
     private static boolean isByteCount(RecordComponent component) {
@@ -101,7 +102,7 @@ class GuardTermsTest {
     }
 
     private static Object[] baseline(RecordComponent[] components, int negative) {
-        var args = new Object[]{CAP, RESERVE, Option.some(0L), FLOOR, "/work"};
+        var args = new Object[]{CAP, RESERVE, Option.some(0L), FLOOR, "/work", List.of()};
 
         args[negative] = components[negative].getType() == Option.class ? Option.some(-1L) : (Object) (-1L);
         return args;

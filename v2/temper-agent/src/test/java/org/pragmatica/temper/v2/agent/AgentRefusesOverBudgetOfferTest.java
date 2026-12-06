@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent;
 import java.nio.file.Path;
 import java.util.Map;
 
+import org.pragmatica.temper.v2.agent.memory.Headroom;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
@@ -79,6 +80,6 @@ class AgentRefusesOverBudgetOfferTest {
         assertThat(standing.h()).isEqualTo(8 * GIB);
         assertThat(standing.residue()).isEqualTo(BookFixture.HOLDER);
         assertThat(standing.book()).isEqualTo(5 * GIB);
-        assertThat(standing.free()).isEqualTo(3 * GIB);
+        assertThat(Headroom.free(standing.h(), standing.book())).isEqualTo(3 * GIB);
     }
 }

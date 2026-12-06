@@ -9,6 +9,7 @@ import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
 
+import static org.pragmatica.temper.v2.temperd.admin.RaceTickets.ticketOf;
 import static org.pragmatica.temper.v2.temperd.admin.Together.together;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -81,10 +82,5 @@ class PollRacesCancelOfOneOfferHttpTest extends AdminTestBase {
         return query("SELECT state || '/' || coalesce(state_detail->>'verdict', state_detail->>'cancel_requested', '')"
                     + " FROM tickets WHERE id = '" + id
                     + "'");
-    }
-
-    /// A ticket id is exactly 12 of 0-9a-z: the round label (fixed width), the index, zero padding.
-    private static String ticketOf(String round, int index) {
-        return (round + index + "000000000000").substring(0, 12);
     }
 }

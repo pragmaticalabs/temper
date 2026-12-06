@@ -9,6 +9,10 @@ After=network-online.target
 EnvironmentFile=%h/.temper/agent.env
 # The host's name is the machine's own (%H); TEMPER_AGENT_HOST is required by the agent.
 Environment=TEMPER_AGENT_HOST=%H
+# The job units start under this uid's own user manager (S-START, O-1205-FAST (a)): %U is the numeric uid the agent runs as, so the unit and
+# the manager the agent addresses cannot disagree. GUESS: job.sh sits beside the jar; the installer puts it there, a drop-in may move it.
+Environment=TEMPER_AGENT_UID=%U
+Environment=TEMPER_AGENT_JOB_SCRIPT=%h/.temper/agent/job.sh
 # No memory figure lives in this file (D1065-1066, C-AG4): MemoryMax and -Xmx come only from `temper-terms derive agent memory_max|xmx`,
 # which the installer (a writer role) runs and writes, as bytes, into two files this unit names. GUESS: the file names and the variable.
 #   %h/.config/systemd/user/temper-agent.service.d/10-limits.conf   [Service] MemoryMax=<derive agent memory_max>   (a drop-in)

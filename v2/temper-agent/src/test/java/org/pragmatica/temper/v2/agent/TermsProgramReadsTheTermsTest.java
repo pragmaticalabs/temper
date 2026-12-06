@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.nio.file.attribute.PosixFilePermissions;
 
 import org.junit.jupiter.api.AfterEach;
@@ -52,14 +53,19 @@ class TermsProgramReadsTheTermsTest {
     }
 
     private static TermsProgram installed(Path root, Path terms) throws IOException {
+        return installed(root, terms, "");
+    }
+
+    /// `prefix` is shell run before the real program: the one place a test answers a call itself.
+    private static TermsProgram installed(Path root, Path terms, String prefix) throws IOException {
         var program = root.resolve(".temper/agent/temper-terms");
         var script = System.getProperty("temper.terms.script");
 
         Files.createDirectories(program.getParent());
-        Files.writeString(program, "#!/bin/sh\nexec python3 -I '" + script + "' \"$@\" --terms-file '" + terms + "'\n");
+        Files.writeString(program, "#!/bin/sh\n" + prefix + "exec python3 -I '" + script + "' \"$@\" --terms-file '" + terms + "'\n");
         Files.setPosixFilePermissions(program, PosixFilePermissions.fromString("rwxr-xr-x"));
         System.setProperty("user.home", root.toString());
-        return TermsProgram.termsProgram(TermsClient.installed(), "/work");
+        return TermsProgram.termsProgram(TermsClient.installed(), "/work", List.of("/state", "/docker"));
     }
 
     @Test
@@ -76,7 +82,30 @@ class TermsProgramReadsTheTermsTest {
         assertThat(terms.guard().diskFloor()).isEqualTo(53687091200L);
         assertThat(terms.guard().overlap()).isEqualTo(Option.none());
         assertThat(terms.guard().workspace()).isEqualTo("/work");
+        assertThat(terms.guard().extraRoots()).containsExactly("/state", "/docker");
         assertThat(terms.sha256()).isEqualTo(DIGEST);
+    }
+
+    /// `derive q` reads the live MemTotal and refuses (82) on a host smaller than the fixture's, so this one call is answered by the
+    /// launcher with a fixed figure; `get L`, `get S` and the two sysctl terms are the real program's.
+    @Test
+    void theRealProgramAnswersTheDriftTerms_throughTheClient(@TempDir Path root) throws Exception {
+        var read = installed(root, fixture(root), "[ \"$1 $2\" = 'derive q' ] && { echo 40000000000; exit 0; }\n").drift();
+
+        assertThat(read.isSuccess()).as("the drift terms, read through the client: %s", read).isTrue();
+
+        var terms = read.unwrap();
+
+        assertThat(terms.queueMax()).isEqualTo(40000000000L);
+        assertThat(terms.loginMax()).isEqualTo(8589934592L);
+        assertThat(terms.standingMax()).isEqualTo(5368709120L);
+        assertThat(terms.minFreeKbytes()).isEqualTo(67584L);
+        assertThat(terms.watermarkScaleFactor()).isEqualTo(10L);
+    }
+
+    @Test
+    void driftTermsFromAnAbsentTermsFile_areAFailure(@TempDir Path root) throws Exception {
+        assertThat(installed(root, root.resolve("no-such-terms"), "[ \"$1 $2\" = 'derive q' ] && { echo 1; exit 0; }\n").drift().isFailure()).isTrue();
     }
 
     @Test
@@ -95,6 +124,6 @@ class TermsProgramReadsTheTermsTest {
     void anAbsentProgram_isAFailure(@TempDir Path root) {
         System.setProperty("user.home", root.toString());
 
-        assertThat(TermsProgram.termsProgram(TermsClient.installed(), "/work").read().isFailure()).isTrue();
+        assertThat(TermsProgram.termsProgram(TermsClient.installed(), "/work", List.of("/state", "/docker")).read().isFailure()).isTrue();
     }
 }

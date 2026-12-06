@@ -11,6 +11,7 @@ import org.pragmatica.temper.v2.agent.adapter.AgentConfig.Remote;
 import org.pragmatica.temper.v2.agent.entry.AgentKey;
 import org.pragmatica.temper.v2.agent.entry.ConfigError;
 import org.pragmatica.temper.v2.agent.entry.FaultPoint;
+import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 
 import static org.pragmatica.lang.Result.success;
 
@@ -27,6 +28,8 @@ import static org.pragmatica.lang.Result.success;
 /// | `TEMPER_AGENT_ALLOW_REMOTE` | `1` lets a non-loopback controller be named, over https only |
 /// | `TEMPER_AGENT_FAULT` | a fault point's name, for the S3A kill matrix |
 /// | `TEMPER_AGENT_DIR` | the state directory, default `$HOME/.temper` |
+/// | `TEMPER_AGENT_UID` | the numeric uid the agent and its job units run as, whose user manager starts them (required; S-START) |
+/// | `TEMPER_AGENT_JOB_SCRIPT` | the absolute, normalised path of `job.sh`, the unit's command (required; S-START) |
 public sealed interface AgentEnvironment {
     String KEY = "TEMPER_AGENT_KEY";
     String HOST = "TEMPER_AGENT_HOST";
@@ -34,6 +37,8 @@ public sealed interface AgentEnvironment {
     String ALLOW_REMOTE = "TEMPER_AGENT_ALLOW_REMOTE";
     String FAULT = "TEMPER_AGENT_FAULT";
     String DIR = "TEMPER_AGENT_DIR";
+    String UID = "TEMPER_AGENT_UID";
+    String JOB_SCRIPT = "TEMPER_AGENT_JOB_SCRIPT";
 
     static Result<AgentConfig> read(Map<String, String> env) {
         return Result.all(AgentKey.agentKey(env.get(KEY)),
@@ -44,6 +49,13 @@ public sealed interface AgentEnvironment {
                                                                            key,
                                                                            env.get(HOST),
                                                                            point));
+    }
+
+    /// The argument vector builder of the job units: the uid and the job script the environment names, each checked by `UnitArgv`.
+    static Result<UnitArgv> unitArgv(Map<String, String> env) {
+        return Result.all(present(env, UID).toResult(ConfigError.General.MISSING_UID),
+                          present(env, JOB_SCRIPT).toResult(ConfigError.General.MISSING_JOB_SCRIPT))
+                     .flatMap(UnitArgv::unitArgv);
     }
 
     /// The state directory: `TEMPER_AGENT_DIR`, or `.temper` under `HOME` (design 5.1: `~/.temper`).
