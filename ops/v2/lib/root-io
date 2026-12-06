@@ -474,8 +474,6 @@ def cmd_read(c, args):
                     raise Done(ABSENT, "ABSENT: %s" % shown)
                 except OSError as e:
                     raise Done(UNREADABLE, "UNREADABLE: %s: %s" % (shown, e.strerror))
-                if stat.S_ISLNK(st.st_mode):
-                    raise Done(REFUSE, "REFUSE: symlink at %s" % shown)
                 return OK
             fd = c.walker.open_at(parent, name, shown, os.O_NONBLOCK, False)
             try:
