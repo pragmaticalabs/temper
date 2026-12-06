@@ -234,6 +234,8 @@ class ProvisionMutantTest {
                      ProvisionTermsScenarios::aDropInThatChangesTheOwnersLoginUsersSettingsIsAFailureAndIsRestored, "the owner's settings change rc"),
                 edit("md-P30 an absent terms file reads as empty terms (both terms-absent refusals out of the way)", "    if rel not in listing:\n        raise Refuse(\"terms-absent: the commit holds no ops/v2/%s\" % rel)\n    return source_bytes(ctx, rel)",
                      "    return source_bytes(ctx, rel) if rel in listing else b\"\"", ProvisionTermsScenarios::aHostWithNoTermsFileAtTheTipIsRefusedNamedAndNothingIsWritten, "R terms absent root unchanged"),
+                edit("md-P36 a rerun appends a line when the last line already describes the installed bytes", "    return \"SKIP\", \"no host byte changes: no ledger line\", \"\"", "    return \"DO\", \"append\", \"\"",
+                     ProvisionTermsScenarios::aRestoreStoppedBeforeItsAppendRerunsToSkipAndTheLastLineStillDescribesTheInstalledBytes, "R restore stop rerun skips the ledger step"),
                 edit("md-P34 a last line that is not the provisioner's is not appended after", "    if lines[-1].split()[1:2] != [\"provision\"]:", "    if False:",
                      ProvisionTermsScenarios::aSeedHostLineAfterTheLastProvisionLineGetsAProvisionLineAfterIt, "R after seed the last line is the provisioner's"),
                 foreign("a foreign ledger line 1 is accepted", "        return \"REFUSE\", \"ledger line 1 is not this provisioner's or seed-host's\", \"\"",

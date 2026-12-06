@@ -154,4 +154,9 @@ class ProvisionTermsTest {
     void aRunWhoseSeedHostRewroteTheRowsStillSucceeds() throws Exception {
         ProvisionTermsScenarios.aRunWhoseSeedHostRewroteTheRowsStillSucceeds(ProvisionFixture.SCRIPT, work);
     }
+
+    @Test
+    void aRestoreStoppedBeforeItsAppendRerunsToSkipAndTheLastLineStillDescribesTheInstalledBytes() throws Exception {
+        ProvisionTermsScenarios.aRestoreStoppedBeforeItsAppendRerunsToSkipAndTheLastLineStillDescribesTheInstalledBytes(ProvisionFixture.SCRIPT, work);
+    }
 }

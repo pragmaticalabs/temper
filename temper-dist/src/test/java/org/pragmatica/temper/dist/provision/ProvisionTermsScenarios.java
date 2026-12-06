@@ -339,6 +339,29 @@ final class ProvisionTermsScenarios {
         assertThat(lastProvisionField(f, 3)).as("<<R stop rerun line carries the installed terms md5>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
     }
 
+    /// CTO-confirmed limit (C-V247-R1): a terms restore that is stopped before its ledger append leaves NO record of itself; the rerun sees the installed bytes equal the
+    /// last line's md5s and SKIPs, and the gate (which reads the last line's md5s against the installed files) reads 0.
+    static void aRestoreStoppedBeforeItsAppendRerunsToSkipAndTheLastLineStillDescribesTheInstalledBytes(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.failLedgerAppendWhileFlagged();
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R restore stop first>>").isZero();
+        Files.writeString(f.root.resolve("etc/temper/terms"), "x\n");
+        f.flag("ledger.fail");
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R restore stop interrupted>>").isEqualTo(4);
+        f.unflag("ledger.fail");
+
+        var before = Files.readString(ledger(f));
+        var r = f.live(script);
+        var last = provisionLines(f).get(provisionLines(f).size() - 1).split(" ");
+
+        assertThat(r.rc()).as("<<R restore stop rerun rc>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<R restore stop rerun skips the ledger step>>").containsPattern("plan ledger\\s+SKIP");
+        assertThat(Files.readString(ledger(f))).as("<<R restore stop rerun appends nothing>>").isEqualTo(before);
+        assertThat(last[2]).as("<<R restore stop the last line's rows md5 is the installed rows'>>").isEqualTo(ProvisionScenarios.md5(Files.readString(f.root.resolve("etc/temper/host-gates.rows"))));
+        assertThat(last[3]).as("<<R restore stop the last line's terms md5 is the installed terms'>>").isEqualTo(ProvisionScenarios.md5(Files.readString(f.root.resolve("etc/temper/terms"))));
+    }
+
     /// (c) second clause: the rows were rewritten again after the last provision line (a second seed-host apply); the rerun records them with one line.
     static void aRowsRewriteAfterTheLastLineIsRecordedByTheRerun(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
