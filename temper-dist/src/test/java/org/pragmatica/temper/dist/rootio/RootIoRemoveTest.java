@@ -1,0 +1,94 @@
+package org.pragmatica.temper.dist.rootio;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// `root-io remove PATH` (C-V247-R1 item 2: the provisioner takes a drop-in it wrote back out when sshd rejects it): one regular file, unlinked
+/// through the same walk as every other verb. Every test is one input.
+class RootIoRemoveTest {
+    static final int OK = 0;
+    static final int USAGE = 2;
+    static final int ABSENT = 10;
+    static final int REFUSE = 12;
+
+    @TempDir
+    Path tmp;
+
+    RootIoFixture fx;
+
+    @BeforeEach
+    void fixture() throws Exception {
+        fx = new RootIoFixture(tmp);
+    }
+
+    @Test
+    void aRegularFileIsRemovedAndTheDirectoryKeepsItsOtherFiles() throws Exception {
+        var gone = fx.file("/etc/ssh/sshd_config.d/90-temper-login.conf", "Match User temper\n");
+        var kept = fx.file("/etc/ssh/sshd_config.d/10-other.conf", "# other\n");
+
+        var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(gone).as("<<remove unlinks the file>>").doesNotExist();
+        assertThat(kept).as("<<remove touches nothing else>>").hasContent("# other\n");
+    }
+
+    @Test
+    void aFileThatIsNotThereIsAbsentAndNothingChanges() throws Exception {
+        fx.file("/etc/ssh/sshd_config.d/10-other.conf", "# other\n");
+
+        var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
+
+        assertThat(out.rc()).as("<<remove of an absent file is ABSENT>> " + out.err()).isEqualTo(ABSENT);
+        assertThat(fx.root.resolve("etc/ssh/sshd_config.d/10-other.conf")).hasContent("# other\n");
+    }
+
+    @Test
+    void aDirectoryIsRefusedAndKept() throws Exception {
+        var dir = RootIoFixture.dir(fx.root.resolve("etc/ssh/sshd_config.d"), "rwxr-xr-x");
+
+        var out = fx.call().run("remove", "/etc/ssh/sshd_config.d");
+
+        assertThat(out.rc()).as("<<remove never removes a directory>> " + out.err()).isNotEqualTo(OK);
+        assertThat(dir).as("<<the directory stays>>").isDirectory();
+    }
+
+    @Test
+    void aSymlinkAtTheLeafIsRefusedAndItsTargetIsKept() throws Exception {
+        var target = fx.decoy.resolve("data");
+
+        Files.writeString(target, "KEEP\n");
+        Files.createDirectories(fx.root.resolve("etc/ssh/sshd_config.d"));
+        Files.createSymbolicLink(fx.root.resolve("etc/ssh/sshd_config.d/90-temper-login.conf"), target);
+
+        var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
+
+        assertThat(out.rc()).as("<<remove never follows a link>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(target).hasContent("KEEP\n");
+        assertThat(fx.root.resolve("etc/ssh/sshd_config.d/90-temper-login.conf")).isSymbolicLink();
+    }
+
+    @Test
+    void aGroupWritableFileIsRefusedAndKept() throws Exception {
+        var file = fx.file("/etc/ssh/sshd_config.d/90-temper-login.conf", "x\n");
+
+        RootIoFixture.mode(file, "rw-rw-r--");
+
+        var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
+
+        assertThat(out.rc()).as("<<a file temper could write is not root's to remove blind>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(file).exists();
+    }
+
+    @Test
+    void aMissingArgumentOrTwoArgumentsIsAUsageError() throws Exception {
+        assertThat(fx.call().run("remove").rc()).isEqualTo(USAGE);
+        assertThat(fx.call().run("remove", "/a", "/b").rc()).isEqualTo(USAGE);
+    }
+}

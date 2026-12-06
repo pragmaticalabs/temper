@@ -12,6 +12,7 @@ subprocess and never imports it.
                                               the tree of one commit, from git objects, never the working tree
   show-from-commit --src DIR --commit SHA [--subdir P] (--list | PATH)
                                               one file of the tree of one commit, or `MODE PATH` per file: read-only, never the working tree
+  remove PATH                                 one regular file, unlinked (ABSENT when it is not there; a link, a directory or a foreign owner is REFUSED)
   ledger-append [--utc STAMP] LEDGER FIELD...  one line `<UTC> FIELD...` (single spaces, UTC from root-io's clock unless --utc) appended to the change
                                               ledger; the line and the ledger's last line must fit the ledger grammar or nothing is written (REFUSE)
   host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
@@ -66,6 +67,10 @@ LEDGER_MD5 = rb"[0-9a-f]{32}"
 LEDGER_LINE = re.compile(rb"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z " + LEDGER_ID + b" " + LEDGER_MD5 + b" " + LEDGER_MD5 + b" "
                          + LEDGER_ID + rb" [0-9a-f]{40}")
 
+
+# A tree name that str.splitlines() or a reader of the `--list` text would cut into two lines: C0 and C1 controls (\n, \r, \x0b, \x0c, \x85 ...),
+# DEL, U+2028 and U+2029. Such a name could forge a `MODE PATH` line, so the tree holding one is refused whole.
+LINE_BREAK = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 # What root-io has changed on the host, or may have: each entry is noted BEFORE its change is made, so a stop between the note and the change
 # (a signal included) over-reports and never under-reports. The one exit rule (`report`): once an entry exists, nothing is REFUSE any more.
@@ -549,6 +554,36 @@ def cmd_write(c, args):
     return OK
 
 
+def cmd_remove(c, args):
+    if len(args) != 1:
+        usage("remove PATH")
+    comps = file_target(c, args[0])
+    if not comps:
+        raise Done(FAIL, "FAIL: cannot remove the root")
+    shown = args[0]
+    try:
+        parent = c.walker.open_dirs(comps[:-1])
+        try:
+            fd = c.walker.open_at(parent, comps[-1], shown, os.O_NONBLOCK, False)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise Done(REFUSE, "REFUSE: %s is not a regular file" % shown)
+            finally:
+                os.close(fd)
+            changing("removed %s" % shown)
+            os.unlink(comps[-1], dir_fd=parent)
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+    except Gone:
+        raise Done(ABSENT, "ABSENT: %s" % shown)
+    except Unread as e:
+        raise Done(UNREADABLE, "UNREADABLE: %s" % e)
+    except OSError as e:
+        raise Done(FAIL, "FAIL: cannot remove %s: %s" % (shown, e.strerror))
+    return OK
+
+
 def ledger_text(c, comps, shown):
     """The bytes of the ledger as it is now (b"" when absent): walked like every read, a link or a non-regular file is REFUSED."""
     parent = open_parent(c, comps)
@@ -871,7 +906,10 @@ def proven_entries(holder, alt, src, sha, subdir):
     if subdir:
         for part in components("/" + subdir, "--subdir"):
             kind, data = read_objects(holder, alt, [root])[root]
-            below = [oid for mode, name, oid in parse_tree(data, root) if name == part and mode == "40000"] if kind == b"tree" else []
+            same = [(mode, oid) for mode, name, oid in parse_tree(data, root) if name == part] if kind == b"tree" else []
+            if len(same) > 1:
+                refuse("the tree names %r more than once: which one holds %s is not decided" % (part, subdir))
+            below = [oid for mode, oid in same if mode == "40000"]
             if not below:
                 refuse("the commit has no files under %s" % subdir)
             root = below[0]
@@ -886,7 +924,7 @@ def proven_entries(holder, alt, src, sha, subdir):
             names = set()
             for mode, name, entry in parse_tree(data, oid):
                 path = prefix + name
-                if name in ("", ".", "..", ".git") or "/" in name or name in names:
+                if name in ("", ".", "..", ".git") or "/" in name or name in names or LINE_BREAK.search(name):
                     refuse("the tree has an unsafe path %r" % path)
                 names.add(name)
                 if mode == "40000":
@@ -945,7 +983,7 @@ def cmd_host_read(c, args):
 
 
 COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install, "show-from-commit": cmd_show,
-            "host-read": cmd_host_read, "ledger-append": cmd_ledger_append}
+            "host-read": cmd_host_read, "ledger-append": cmd_ledger_append, "remove": cmd_remove}
 
 
 def one_line(message):

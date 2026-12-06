@@ -518,7 +518,7 @@ final class ProvisionFixture {
     Path install(Path script) throws IOException {
         var installed = installPlain(script);
 
-        if (tamperTerms || hooked) {
+        if (tamperTerms || tamperRows || hooked) {
             wrapRootIo();
         }
 
@@ -526,8 +526,14 @@ final class ProvisionFixture {
     }
 
     boolean tamperTerms;
+    boolean tamperRows;
     boolean hooked;
     String sudoUser;
+
+    /// Test hook: like [#tamperTermsAfterWrite], for the rows (a host-side change between the etc write and the ledger step).
+    void tamperRowsAfterWrite() {
+        tamperRows = true;
+    }
 
     /// Test hook: root-io is wrapped so that, while the flag file `ledger.fail` exists in the work directory, `ledger-append` fails (rc 13) and writes nothing:
     /// the disk-full or killed-before-the-append case. Taken per run, so a test can fail one run and let the next pass.
@@ -565,8 +571,9 @@ final class ProvisionFixture {
                   prev="$a"
                 done
                 if [ "%s" = true ] && [ "$write" = 1 ] && [ "$rc" = 0 ] && [ "${prev##*/}" = "terms" ]; then printf 'X' >> "$root/etc/temper/terms"; fi
+                if [ "%s" = true ] && [ "$write" = 1 ] && [ "$rc" = 0 ] && [ "${prev##*/}" = "host-gates.rows" ]; then printf 'X' >> "$root/etc/temper/host-gates.rows"; fi
                 exit $rc
-                """.formatted(tamperTerms));
+                """.formatted(tamperTerms, tamperRows));
         Files.setPosixFilePermissions(rootIo, PosixFilePermissions.fromString("rwxr-xr-x"));
         Files.setPosixFilePermissions(real, PosixFilePermissions.fromString("rwxr-xr-x"));
     }

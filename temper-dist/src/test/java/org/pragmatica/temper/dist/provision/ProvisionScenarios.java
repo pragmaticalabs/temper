@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 final class ProvisionScenarios {
     /// The steps in the order the script runs them.
     static final List<String> STEPS = List.of("packages", "allow-lists", "user-temper", "linger", "user-tpc", "login-key", "mirror", "gate-files",
-                                              "sudoers", "etc-temper", "ledger", "slices", "seed-host");
+                                              "sudoers", "etc-temper", "slices", "ledger", "seed-host");
     /// `a` must run before `b`, with the reason. Every step is named in at least one pair, so moving any step past its partner is a violation.
     static final List<String[]> BEFORE = List.of(
             new String[] {"packages", "user-temper", "newuidmap and newgidmap exist before the first subuid user"},
@@ -33,6 +33,7 @@ final class ProvisionScenarios {
             new String[] {"gate-files", "ledger", "the ledger pins installed bytes, the gate's among them"},
             new String[] {"etc-temper", "ledger", "the ledger pins the installed inputs"},
             new String[] {"user-temper", "slices", "user-<T>.slice names the uid"},
+            new String[] {"slices", "ledger", "the ledger is the LAST host write of the provisioner's own steps: a slices-only change gets its line (C-V247-R1 1a)"},
             new String[] {"ledger", "seed-host", "line 1 is the host's first act, before seed-host appends"},
             new String[] {"slices", "seed-host", "seed-host's t_L lands on top of the infinity drop-in"},
             new String[] {"sudoers", "seed-host", "the gate is usable before seed-host acts"},
@@ -43,7 +44,7 @@ final class ProvisionScenarios {
     /// The foreign-state inputs, one per guard: each must be refused with nothing written (L2 F3).
     static final List<String> FOREIGN = List.of("uid tpc not ours", "unlocked recorded temper", "unlocked recorded tpc", "cron.allow other content",
                                                 "at.allow other content", "symlinked authorized_keys", "foreign gate lib file", "foreign terms before uid temper",
-                                                "foreign ledger line 1", "foreign user slice drop-in", "rows differ after a run", "ledger terms md5 differs", "mirror is not a bare repository");
+                                                "foreign ledger line 1", "foreign user slice drop-in", "rows differ after a run", "mirror is not a bare repository");
 
     private ProvisionScenarios() {}
 
@@ -345,7 +346,7 @@ final class ProvisionScenarios {
     static void foreignRefused(String input, Path script, Path work) throws Exception {
         var f = fresh(work);
 
-        if (List.of("symlinked authorized_keys", "foreign ledger line 1", "rows differ after a run", "ledger terms md5 differs", "mirror is not a bare repository").contains(input)) {
+        if (List.of("symlinked authorized_keys", "foreign ledger line 1", "rows differ after a run", "mirror is not a bare repository").contains(input)) {
             assertThat(f.live(script).rc()).as("<<RUN-CRASH foreign setup>>").isZero();
         }
 
@@ -372,15 +373,6 @@ final class ProvisionScenarios {
                 Files.writeString(ledger, Files.readString(ledger).replaceFirst(" provision ", " provisioX "));
             }
             case "rows differ after a run" -> f.plant("etc/temper/host-gates.rows", "# not the provisioner's rows\n");
-            case "ledger terms md5 differs" -> {
-                var ledger = f.root.resolve("etc/temper/ledger");
-                var lines = new ArrayList<>(Files.readAllLines(ledger));
-                var fields = lines.get(0).split(" ");
-
-                fields[3] = md5("other terms");
-                lines.set(0, String.join(" ", fields));
-                Files.write(ledger, lines);
-            }
             case "mirror is not a bare repository" -> {
                 var mirror = f.root.resolve("home/temper/.temper/mirror/pragmaticalabs/pragmatica.git");
 

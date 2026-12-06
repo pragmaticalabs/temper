@@ -287,6 +287,19 @@ final class ProvisionTermsScenarios {
         assertThat(lastProvisionField(f, 3)).as("<<R kill rerun line carries the installed terms md5>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
     }
 
+    /// (d): the line is appended only when the installed bytes are what the tip installs; rows that read back as other bytes are a Failed and no line.
+    static void rowsThatReadBackAsOtherBytesThanTheTipInstallsAreAFailureAndNoLedgerLineIsAppended(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.tamperRowsAfterWrite();
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<R rows readback mismatch rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<R rows readback mismatch names the cause>>").contains("not what");
+        assertThat(Files.exists(ledger(f))).as("<<R rows readback mismatch appends no ledger line>>").isFalse();
+    }
+
     /// G1: a ledger-append that fails fails the run, nonzero, and the run does not print DONE.
     static void aLedgerAppendThatFailsFailsTheRun(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);

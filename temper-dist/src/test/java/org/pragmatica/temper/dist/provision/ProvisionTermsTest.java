@@ -114,4 +114,9 @@ class ProvisionTermsTest {
     void aLedgerAppendThatFailsFailsTheRun() throws Exception {
         ProvisionTermsScenarios.aLedgerAppendThatFailsFailsTheRun(ProvisionFixture.SCRIPT, work);
     }
+
+    @Test
+    void rowsThatReadBackAsOtherBytesThanTheTipInstallsAreAFailureAndNoLedgerLineIsAppended() throws Exception {
+        ProvisionTermsScenarios.rowsThatReadBackAsOtherBytesThanTheTipInstallsAreAFailureAndNoLedgerLineIsAppended(ProvisionFixture.SCRIPT, work);
+    }
 }
