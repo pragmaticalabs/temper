@@ -31,6 +31,7 @@ import org.pragmatica.temper.v2.protocol.wait.WaitOutcome;
 public sealed interface MutateProcess {
     JsonMapper MAPPER = ProtocolJson.mapper();
     Path ROOT = Path.of("/");
+    Cause ABSENT_JOB = Causes.cause("The job file is not there");
     Cause ONE_ARGUMENT = Causes.cause("temper-mutate takes one argument: the job file");
 
     static int start(List<String> args) {
@@ -56,12 +57,16 @@ public sealed interface MutateProcess {
     }
 
     private static Result<Assembly> assembled(String jobPath) {
-        return HostAdapters.rootedFiles(ROOT)
-                           .read(jobPath)
-                           .flatMap(text -> MAPPER.readString(text, JobFile.class))
+        return HostAdapters.findIn(ROOT, jobPath)
+                           .flatMap(found -> found.toResult(ABSENT_JOB))
+                           .flatMap(MutateProcess::jobFile)
                            .flatMap(job -> definitions(job).flatMap(definitions -> driver(job).map(driver -> Assembly.assembly(definitions,
                                                                                                                                job,
                                                                                                                                driver))));
+    }
+
+    private static Result<JobFile> jobFile(String text) {
+        return MAPPER.readString(text, JobFile.class);
     }
 
     private static Result<List<MutantDef>> definitions(JobFile job) {
@@ -72,7 +77,7 @@ public sealed interface MutateProcess {
     private static Result<MutateDriver> driver(JobFile job) {
         var unit = Path.of(job.cgroup());
         var workspace = Path.of(job.workspace());
-        CgroupFs cgroups = DirCgroupFs.dirCgroupFs(unit, HostAdapters.rootedFiles(unit), ROOT.resolve("proc"));
+        CgroupFs cgroups = DirCgroupFs.dirCgroupFs(unit, ROOT.resolve("proc"));
 
         return CgroupTree.cgroupTree(cgroups,
                                      job.budget(),

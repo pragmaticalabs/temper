@@ -118,6 +118,17 @@ public sealed interface HostAdapters {
                      .flatMap(_ -> answer);
     }
 
+    /// The three-way text read of a file below `root` (`/a/b` is `<root>/a/b`; a path that leaves the root is refused), the read `rootedFiles(root).find`
+    /// makes, for an adapter that reads a file of its own (a workspace file, a job file, a cgroup control file) and holds no `HostFiles`.
+    static Result<Option<String>> findIn(Path root, String path) {
+        return find(root, path);
+    }
+
+    /// The three-way presence of a file below `root`, as `rootedFiles(root).present`.
+    static Result<Boolean> presentIn(Path root, String path) {
+        return present(root, path);
+    }
+
     private static Result<Option<String>> find(Path root, String path) {
         return confined(root, path).flatMap(file -> readIfPresent(file, path));
     }

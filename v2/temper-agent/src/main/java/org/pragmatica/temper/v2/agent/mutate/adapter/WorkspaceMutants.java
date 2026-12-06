@@ -47,21 +47,24 @@ public sealed interface WorkspaceMutants {
     }
 
     private static Result<List<MutantDef>> definitions(Path base, String relative, Path target) {
-        var files = HostAdapters.rootedFiles(base);
+        return HostAdapters.presentIn(base, "/" + relative)
+                           .flatMap(there -> Verify.ensure(there,
+                                                           Boolean::booleanValue,
+                                                           _ -> Refused.refused("absent: " + relative)))
+                           .flatMap(_ -> Result.lift(_ -> Refused.refused("cannot be resolved: " + relative),
+                                                     (ThrowingFn0<Path>)() -> target.toRealPath()))
+                           .flatMap(real -> Verify.ensure(real,
+                                                          found -> found.startsWith(base),
+                                                          _ -> Refused.refused("a link leaves the workspace: " + relative)))
+                           .flatMap(_ -> HostAdapters.findIn(base, "/" + relative))
+                           .flatMap(found -> found.toResult(Refused.refused("absent: " + relative)))
+                           .flatMap(WorkspaceMutants::document)
+                           .map(WorkspaceMutants::rebuilt)
+                           .mapError(WorkspaceMutants::refused);
+    }
 
-        return files.present("/" + relative)
-                    .flatMap(there -> Verify.ensure(there,
-                                                    Boolean::booleanValue,
-                                                    _ -> Refused.refused("absent: " + relative)))
-                    .flatMap(_ -> Result.lift(_ -> Refused.refused("cannot be resolved: " + relative),
-                                              (ThrowingFn0<Path>)() -> target.toRealPath()))
-                    .flatMap(real -> Verify.ensure(real,
-                                                   found -> found.startsWith(base),
-                                                   _ -> Refused.refused("a link leaves the workspace: " + relative)))
-                    .flatMap(_ -> files.read("/" + relative))
-                    .flatMap(text -> MAPPER.readString(text, Document.class))
-                    .map(WorkspaceMutants::rebuilt)
-                    .mapError(WorkspaceMutants::refused);
+    private static Result<Document> document(String text) {
+        return MAPPER.readString(text, Document.class);
     }
 
     private static Cause refused(Cause cause) {
@@ -81,7 +84,7 @@ public sealed interface WorkspaceMutants {
                        .toList();
     }
 
-    /// The file's shape: `{"mutants": [{id, file, oldText, newText, expect}]}`.
+    /// The file's shape, in the protocol mapper's snake_case: `{"mutants": [{id, file, old_text, new_text, expect}]}`.
     record Document(List<MutantDef> mutants) {
         public Document(List<MutantDef> mutants) {
             this.mutants = List.copyOf(mutants);

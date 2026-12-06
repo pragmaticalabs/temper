@@ -2,16 +2,24 @@ package org.pragmatica.temper.v2.agent.mutate.adapter;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.agent.mutate.MutantDef;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-S6-DEFS: the driver reads the mutant definitions ONLY from the prepared workspace. Failure inputs: a path that escapes it (`..`,
 /// absolute, a symlink pointing out) and a file that is not there are each `REFUSED(preflight-undecided)`; the outside file is never read.
 class WorkspaceMutantsTest {
-    private static final String JSON = "{\"mutants\":[{\"id\":\"m1\",\"file\":\"a/B.java\",\"oldText\":\"x\",\"newText\":\"y\",\"expect\":[\"BTest\"]}]}";
+    /// The file as the one mapper writes it (snake_case): the wire names have one source.
+    private static final String JSON = WorkspaceMutants.MAPPER.writeAsString(new WorkspaceMutants.Document(List.of(MutantDef.mutantDef("m1",
+                                                                                                                                  "a/B.java",
+                                                                                                                                  "x",
+                                                                                                                                  "y",
+                                                                                                                                  List.of("BTest")))))
+                                                              .unwrap();
 
     @TempDir
     Path root;
