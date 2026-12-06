@@ -1,0 +1,5 @@
+# The register of REQUIRED host items that are not agent seam methods (C-REQUIRED-HOST): programs, directories and provisioning a later
+# package ships. pending-seams.tsv holds agent seam methods only. The rehearsal refuses while this file or pending-seams.tsv holds a row.
+# A row leaves only in the PR that ships its item.
+# Columns (tab-separated): item | owner | what refuses meanwhile
+oomd-dropins	B5	the C7 acts refuse 83 (program absent)
