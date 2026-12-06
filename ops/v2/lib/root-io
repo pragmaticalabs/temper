@@ -413,7 +413,7 @@ def write_in(parent, name, data, mode, append, explicit_mode):
         if fd is not None:
             os.close(fd)
         try:
-            os.unlink(tmp, dir_fd=parent)
+            pass
         except OSError:
             pass
         raise
