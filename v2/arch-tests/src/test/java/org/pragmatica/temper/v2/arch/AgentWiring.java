@@ -163,7 +163,11 @@ final class AgentWiring {
 
         /// The codec builds the record through its canonical constructor: one parameter per component.
         private void decoded(JavaClass record) {
-            follow(new Edge(record, INIT, record.getRecordComponents().size()));
+            follow(new Edge(record, INIT, components(record)));
+        }
+
+        private static int components(JavaClass record) {
+            return (int) record.getFields().stream().filter(field -> !field.getModifiers().contains(JavaModifier.STATIC)).count();
         }
 
         private void follow(Edge edge) {
