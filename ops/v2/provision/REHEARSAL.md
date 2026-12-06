@@ -47,3 +47,4 @@ place where a fake stands in for a host tool.
     that user's settings with and without the drop-in.
 17. seed-host (item 5 of C-V247-R1): there is no ops/v2/provision/seed-host in the tree yet (S2's); the provisioner REFUSES a commit without an executable one and runs it before the ledger
     step, so the order of a rebuilt host is: provisioner steps, seed-host, the provisioner's ledger line (last).
+18. fs.protected_hardlinks (C-V245-G2): on each host `sysctl fs.protected_hardlinks` prints `fs.protected_hardlinks = 1`; record the value. Reason: /etc/temper inputs are read by a leaf-only reader, which is safe only because uid temper cannot hardlink a root-owned file there.
