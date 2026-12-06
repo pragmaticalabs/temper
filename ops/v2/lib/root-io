@@ -666,7 +666,7 @@ def commit_entries(src, sha, subdir):
     if ":" in alt or "\n" in alt:
         refuse("the source path %r cannot be handed to git" % src)
     holder = "/tmp/root-io-" + os.urandom(8).hex()
-    os.mkdir(holder, 0o700)
+    os.mkdir(holder, 0o777)
     try:
         hfd = os.open(holder + "/HEAD", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         os.write(hfd, b"ref: refs/heads/main\n")
