@@ -59,7 +59,7 @@ ABSENT_CODES = {"getent": {None: {2}}, "dpkg-query": {None: {1}}, "systemctl": {
 CHANGES = []
 # the test seam's [K, notes so far]: SIGTERM to root-io after the K-th note; [0, 0] is off
 TERM_AFTER = [0, 0]
-SHOWN_CHANGES = 8
+SHOWN_CHANGES = 800
 
 
 def changing(what):
