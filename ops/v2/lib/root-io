@@ -5,7 +5,7 @@ subprocess and never imports it.
   root-io [--root DIR] [--trust PATH]... [seam options] SUBCOMMAND ARGS
 
   canon                                       print the canonical root
-  read [--exists|--list] PATH                 the file's bytes | present? | sorted names
+  read [--exists|--list|--mode] PATH          the file's bytes | present? | sorted names | `MODE UID` of the file or directory (fstat of the walked fd)
   write [--mode OCT] [--append] PATH          stdin to PATH, atomically (rename), or appended
   mkdir [--mode OCT] [-p] PATH                a directory, its mode exact whatever the umask
   install-from-commit --src DIR --commit SHA --dest PATH [--subdir P]
@@ -428,6 +428,15 @@ def cmd_canon(c, args):
     return OK
 
 
+def print_mode(st, shown):
+    """`MODE UID` of the fd the walk opened (fstat on that one fd: no second resolution, no follow). Only a regular file or a directory has
+    an answer; a FIFO or a device is never opened for this either."""
+    if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+        raise Done(REFUSE, "REFUSE: %s is not a regular file or a directory" % shown)
+    sys.stdout.write("%04o %d\n" % (st.st_mode & 0o7777, st.st_uid))
+    return OK
+
+
 def cmd_read(c, args):
     kind, rest = "file", []
     for a in args:
@@ -435,10 +444,12 @@ def cmd_read(c, args):
             kind = "exists"
         elif a == "--list":
             kind = "list"
+        elif a == "--mode":
+            kind = "mode"
         else:
             rest.append(a)
     if len(rest) != 1:
-        usage("read [--exists|--list] PATH")
+        usage("read [--exists|--list|--mode] PATH")
     comps = target(c, rest[0]) if kind == "list" else file_target(c, rest[0])
     shown = rest[0]
     try:
@@ -448,6 +459,8 @@ def cmd_read(c, args):
                 if kind == "list":
                     sys.stdout.write("".join(n + "\n" for n in sorted(os.listdir(fd))))
                     return OK
+                if kind == "mode":
+                    return print_mode(os.fstat(fd), shown)
             finally:
                 os.close(fd)
             if kind == "exists":
@@ -468,7 +481,10 @@ def cmd_read(c, args):
                 return OK
             fd = c.walker.open_at(parent, name, shown, os.O_NONBLOCK, False)
             try:
-                leaf = os.fstat(fd).st_mode
+                st = os.fstat(fd)
+                leaf = st.st_mode
+                if kind == "mode":
+                    return print_mode(st, shown)
                 if stat.S_ISDIR(leaf):
                     raise Done(UNREADABLE, "UNREADABLE: %s is not a regular file" % shown)
                 if not stat.S_ISREG(leaf):
