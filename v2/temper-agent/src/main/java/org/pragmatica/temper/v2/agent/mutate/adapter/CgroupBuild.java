@@ -6,6 +6,7 @@ import java.util.List;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -22,8 +23,8 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 
 /// One build in its own sub-cgroup (MU1, MU7): opened with its memory limit, started held and released only once inside it, watched
 /// until it exits. A bounded build (a mutant) whose CPU or wall time crosses the control's bound is ended by `cgroup.kill` of ITS
-/// cgroup. Whatever way it ended, the cgroup is killed once more at the end so a daemon the build left (a `setsid` child) dies with
-/// it, after its CPU and OOM counters are read. The control (no bound) is never killed by this watch. The watch polls once a second
+/// cgroup. Whatever way it ended, the cgroup is killed once more at the end (see `killedAfter`) so a daemon the build left (a
+/// `setsid` child) dies with it, after its CPU and OOM counters are read. The control (no bound) is never killed by this watch. The watch polls once a second
 /// in a loop.
 public record CgroupBuild(CgroupTree tree,
                           Launcher launcher,
@@ -60,10 +61,25 @@ public record CgroupBuild(CgroupTree tree,
 
         return tree.open(mid)
                    .flatMap(_ -> tree.start(mid, argv, launcher))
-                   .flatMap(held -> watched(mid, held, bound, started))
-                   .flatMap(exit -> ended(mid,
-                                          exit,
-                                          clock.millis() - started));
+                   .flatMap(held -> killedAfter(mid,
+                                                () -> ran(mid, held, bound, started)));
+    }
+
+    private Result<BuildEnd> ran(String mid, Held held, Option<Bound> bound, long started) {
+        return watched(mid, held, bound, started).flatMap(exit -> ended(mid, exit, clock.millis() - started));
+    }
+
+    /// The one place that owns the final kill: the sub-cgroup is killed exactly once on EVERY way out of a started build (it ended,
+    /// any step of it failed, or it threw), after the run's own counters were read, and the failure is returned after the kill.
+    /// BER (compensate by inverse): the kill undoes the start. A kill that fails after a run that already failed is absorbed: the
+    /// run's own failure is the cause returned (the same failure either way reads as `NOT-RUN`, which carries no verdict); a kill that
+    /// fails after a run that succeeded is the failure, since a daemon may still be running. Pinned by `CgroupBuildTest`.
+    private Result<BuildEnd> killedAfter(String mid, ThrowingFn0<Result<BuildEnd>> run) {
+        var outcome = Result.lift(Causes::fromThrowable, run).flatMap(result -> result);
+
+        return tree.kill(mid)
+                   .fold(killFailure -> outcome.flatMap(_ -> killFailure.<BuildEnd> result()),
+                         _ -> outcome);
     }
 
     /// The watch is a loop, one poll per iteration, so a build of any length runs in constant stack. A poll that fails ends the watch
@@ -104,7 +120,6 @@ public record CgroupBuild(CgroupTree tree,
         return Result.all(tree.cpuUsec(mid),
                           tree.oomed(mid),
                           reports.collect(exit))
-                     .flatMap((cpu, oom, run) -> tree.kill(mid)
-                                                     .map(_ -> BuildEnd.buildEnd(run, oom, cpu, wallMillis)));
+                     .map((cpu, oom, run) -> BuildEnd.buildEnd(run, oom, cpu, wallMillis));
     }
 }
