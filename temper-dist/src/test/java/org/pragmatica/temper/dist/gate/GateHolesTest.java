@@ -210,7 +210,8 @@ class GateHolesTest {
     @ParameterizedTest
     @ValueSource(strings = {"{unit:user@../x.service}", "{unit:user@-rf.service}", "{unit:user@a.service}", "{unit:a.service|user@../x.service}",
                             "{unit:a/b.service}", "{unit:--now}", "{unit:a..b.service}", "{unit:user@1001..service}", "{unit:user@a", "{unit:user@}", "{unit:foo}", "{unit:user@1001.timer}", "{unit:user@01.service}", "{unit:user@10x.service}",
-                            "{unit:user@<T>.service}", "{unit:user@<A>.service}", "busybox@sha256:<D>", "/usr/local/lib/temper-gate/../x", "busybox@sha256:zz", "busybox@sha256:../x", "busybox@sha256:0123456789abcdef"})
+                            "{unit:user@<T>.service}", "{unit:user@<A>.service}", "busybox@sha256:<D>", "/usr/local/lib/temper-gate/../x", "busybox@sha256:zz", "busybox@sha256:../x", "busybox@sha256:0123456789abcdef",
+                            "<T>", "<A>", "<D>", "--uid=<T>", "--uid=<A>", "--image=<D>", "x<T>y", "--uid=../x", "--uid=..", "--x=a/../b", "--x=../", "--path=/a/../b"})
     void aPlaceholderValueOutsideItsClass_isRefusedByEveryForm_namingTheRow(String token) throws Exception {
         assertEveryForm(token, false);
     }
@@ -220,7 +221,7 @@ class GateHolesTest {
     @ParameterizedTest
     @ValueSource(strings = {"{unit:user@1001.service|user@0.service}", "{unit:temper-tunnel@cloudbb-9.service}",
                             "busybox@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "unix:///var/run/docker.sock",
-                            "temper.gate-fixture=1", "--cgroup-parent=system.slice", "/usr/local/lib/temper-gate/alloc"})
+                            "temper.gate-fixture=1", "--cgroup-parent=system.slice", "/usr/local/lib/temper-gate/alloc", "--uid=temper", "--uid=1001", "--x=a..b", "--x=.hidden"})
     void aPlaceholderValueInItsClass_isAcceptedByEveryForm(String token) throws Exception {
         assertEveryForm(token, true);
     }

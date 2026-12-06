@@ -82,6 +82,38 @@ class RowsLintTest {
         assertThat(RowsLint.paths(mutateAct(ROWS, "/usr/bin/systemctl reboot", path + " reboot"))).isEmpty();
     }
 
+    /// C-V245-R1 F3: every path a live act names is checked, wherever it sits in the token: after an `=` (`--opt=/x`), in a `confined` act's body,
+    /// behind a backtick or a parenthesis. A socket URL (`unix:///...`) is not a path.
+    @ParameterizedTest
+    @ValueSource(strings = {"--opt=/x", "--opt=/usr/local/lib/temper-v2/../x", "--opt=/usr/local/sbin/other", "--a=--b=/x"})
+    void aPathBehindAnEquals_isRed(String token) {
+        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/bin/systemctl reboot", "/usr/bin/systemctl " + token + " reboot"))).anyMatch(e -> e.startsWith("paths: ") && e.contains(token.substring(token.lastIndexOf('=') + 1)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"--opt=/usr/local/lib/temper-v2/gate/lib/x", "--opt=unix:///var/run/docker.sock", "--opt=a/b", "--opt=/usr/bin/docker"})
+    void aPathBehindAnEqualsUnderThePrefixOrAllowed_isClean(String token) {
+        assertThat(RowsLint.paths(mutateAct(ROWS, "/usr/bin/systemctl reboot", "/usr/bin/systemctl " + token + " reboot"))).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"write /etc/shadow", "write `/etc/shadow`", "run (/opt/x) now", "write --to=/etc/x", "write /usr/local/lib/temper-v2/../x"})
+    void aPathInAConfinedActsBody_outsideThePrefix_isRed(String body) {
+        var rows = ROWS.replace("act: confined `systemd-run --user -p MemoryMax=256M …` and its OOM / `RuntimeMaxSec` end | boundary:", "act: confined " + body + " | boundary:");
+
+        assertThat(rows).as("the mutation took").isNotEqualTo(ROWS);
+        assertThat(RowsLint.paths(rows)).as(body).isNotEmpty().allMatch(e -> e.startsWith("paths: "));
+    }
+
+    @Test
+    void aConfinedActsBodyUnderThePrefix_andItsBoundaryProse_areClean() {
+        var rows = ROWS.replace("act: confined `systemd-run --user -p MemoryMax=256M …` and its OOM / `RuntimeMaxSec` end | boundary:",
+                                "act: confined write `/usr/local/lib/temper-v2/x` and (/usr/bin/docker) | boundary: reads /etc/subuid and /etc/shadow;");
+
+        assertThat(rows).as("the mutation took").isNotEqualTo(ROWS);
+        assertThat(RowsLint.paths(rows)).isEmpty();
+    }
+
     // ---- mutations: one field corrupted ----
     @Test
     void anUnknownKind_isRed() {

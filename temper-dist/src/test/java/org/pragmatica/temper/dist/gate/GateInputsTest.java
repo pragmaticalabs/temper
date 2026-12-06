@@ -127,6 +127,45 @@ class GateInputsTest {
         assertThat(result.err()).contains("ledger has no well-formed last line");
     }
 
+    /// C-V245-R1 F4 (C-LEDGER-FORM): the WHOLE ledger is read by the one total reader, not its last line: any bad line, in the middle or the torn
+    /// last one, is 83 even when the last line is well formed. The control (every line well formed) is green: aReinstallAppendsALine_andOnlyTheLastGoverns.
+    @ParameterizedTest
+    @CsvSource({"garbage", "blank", "five-fields", "seven-fields", "uppercase-md5", "double-space", "bad-utc", "two-word-act"})
+    void aBadMiddleLedgerLine_is83(String defect) throws Exception {
+        var file = dir.resolve("etc/temper/ledger");
+        var good = Files.readString(file);
+        var f = good.stripTrailing().split(" ");
+        var bad = switch (defect) {
+            case "garbage" -> "garbage\n";
+            case "blank" -> "\n";
+            case "five-fields" -> String.join(" ", f[0], f[1], f[2], f[3], f[5]) + "\n";
+            case "seven-fields" -> good.stripTrailing() + " extra\n";
+            case "uppercase-md5" -> good.replace(f[2], f[2].toUpperCase());
+            case "double-space" -> good.replace(f[1] + " ", f[1] + "  ");
+            case "bad-utc" -> good.replace(f[0], "yesterday");
+            default -> good.replace(f[1], "seed host");
+        };
+
+        Files.writeString(file, good + bad + good);
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).startsWith("temper-gate: refuse 83 ");
+    }
+
+    /// A last line that is well formed but has no newline (a torn append that happened to cut at the end of the text): 83. A pin, green before.
+    @Test
+    void aWellFormedLastLineWithoutItsNewline_is83() throws Exception {
+        var file = dir.resolve("etc/temper/ledger");
+        var good = Files.readString(file);
+
+        Files.writeString(file, good + good.stripTrailing());
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+
+        assertThat(host.run("--check", "reboot").rc()).isEqualTo(83);
+    }
+
     /// One mutation per gap: a ledger field separator that is anything but one space (a longer run, or a tab) is 83, in each of
     /// the five gaps (the md5 gap, the rev gap and the sha gap are separate positions of the one pattern).
     @ParameterizedTest
