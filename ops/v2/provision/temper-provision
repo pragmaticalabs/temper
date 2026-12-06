@@ -9,10 +9,11 @@ Every read of the host, every write and every commit read goes through root-io (
 no file operation is made here. The one exception is what git does AS uid temper for the mirror (C-B5-GAPS2: a temper-owned path is
 written only by uid temper, never by root).
 
-  temper-provision --src DIR --tip SHA --q0 SIZE --digest SHA256 --login-key FILE [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+  temper-provision --src DIR --tip SHA --host NAME --q0 SIZE --digest SHA256 --login-key FILE [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
 
   --src        a git checkout of temper: the commit --tip is read from its git objects, never its working tree
   --tip        the 40-lowercase-hex commit to provision from (required, also for a dry run; root never resolves a ref). The ledger records it
+  --host       the host's name (an id token): its terms file is ops/v2/provision/terms/NAME.toml at --tip, installed as /etc/temper/terms
   --q0         the owner's temper.slice MemoryMax: bytes or K/M/G/T suffix, validated here. An argument, never computed from the host
                (C-S0-CODE (3)). temper.slice itself is written by seed-host only, never by this script
   --digest     the pinned fixture image digest, 64 hex: substituted for <D> in the rows
@@ -47,7 +48,8 @@ SSHD_DROPIN = SSHD_DROPIN_DIR + "/90-temper-login.conf"
 KEY_DIR = "/etc/ssh/authorized_keys"  # root-owned: a key file the unprivileged account could write would be a way to grant itself access
 KEY_FILE = KEY_DIR + "/" + TEMPER
 DROPIN_TEXT = "Match User %s\nAuthorizedKeysFile %s/%%u\n" % (TEMPER, KEY_DIR)
-REV = "r1"  # [guess] the rows revision has no source yet: a constant until the CTO names one (C-B5-LEDGER-VALUES)
+HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # the ledger id grammar (C-LEDGER-FORM)
+TERMS_PATH = INPUT_DIR + "/terms"
 SUBID_START, SUBID_COUNT = 100000, 65536  # the first block of this size that no existing /etc/subuid or /etc/subgid range touches
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "apt-get": "/usr/bin/apt-get", "dpkg-query": "/usr/bin/dpkg-query",
@@ -79,6 +81,7 @@ class Ctx:
         self.uid_t = None
         self.acting = False  # set when the first write is about to be made: a refused read is a REFUSE before it, a FAIL after
         self.mirrors = []
+        self.changing = []  # the steps planned DO so far: the ledger line is appended iff the act changes a host byte (C-B5-LEDGER-VALUES-R addendum)
 
     def p(self, path):
         """the host path a real tool is given (fake root: inside it). root-io is given the logical path and its own --root."""
@@ -172,8 +175,9 @@ def source_bytes(ctx, path):
     return check(ctx, r, "commit file " + path).stdout
 
 
-def file_state(ctx, path, data, mode, same=None):
-    """absent -> DO; same bytes and mode, owned by the trusted uid -> SKIP; anything else is foreign -> REFUSE. `same(have, want)` overrides byte equality."""
+def file_state(ctx, path, data, mode, same=None, restore=False):
+    """absent -> DO; same bytes and mode, owned by the trusted uid -> SKIP; anything else is foreign -> REFUSE. `same(have, want)` overrides byte
+    equality. `restore`: different bytes under the right owner and mode are DO (the file is the provisioner's to rewrite), never a REFUSE."""
     have = read_bytes(ctx, path)
     if have is None:
         return "DO", path
@@ -182,6 +186,8 @@ def file_state(ctx, path, data, mode, same=None):
         return "REFUSE", "%s is owned by uid %d" % (path, uid)
     if (same(have, data) if same else have == data) and got == mode:
         return "SKIP", path
+    if restore and got == mode:
+        return "DO", path
     return "REFUSE", "%s exists and differs (bytes or mode %o)" % (path, got)
 
 
@@ -238,10 +244,29 @@ TIP = re.compile(r"^[0-9a-f]{40}$")
 KEY = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9]+|sk-[a-z0-9@.-]+) [A-Za-z0-9+/=]+( [^\n]*)?$")
 
 
+def terms_bytes(ctx, listing):
+    """the host's terms: the commit's ops/v2/provision/terms/<host>.toml at --tip (C-B5-LEDGER-VALUES-R 1); absent is a REFUSE, never a stub."""
+    rel = "provision/terms/%s.toml" % ctx.args.host
+    if rel not in listing:
+        raise Refuse("terms-absent: the commit holds no ops/v2/%s" % rel)
+    return source_bytes(ctx, rel)
+
+
+def terms_readback_ok(ctx, s):
+    """after the write, the installed terms read back through root-io must be the commit's blob byte for byte (terms-not-repo): md5 compared."""
+    return md5(read_bytes(ctx, TERMS_PATH) or b"") == md5(s["terms"])
+
+
+def rows_revision(s):
+    """the rows revision: md5 of the UNSUBSTITUTED host-gates.rows at --tip (host-gates.rows:17-19)."""
+    return md5(s["rows"])
+
+
 def load_sources(ctx):
     a = ctx.args
     listing = source_list(ctx)
     srcs = {"gate": source_bytes(ctx, "gate/temper-gate"), "rows": source_bytes(ctx, "gate/rows/host-gates.rows"), "files": listing}
+    srcs["terms"] = terms_bytes(ctx, listing)
     if listing.get("provision/seed-host", 0) & 0o111 == 0:
         raise Refuse("the commit holds no executable ops/v2/provision/seed-host: S2's seed-host ships in it (never a stub)")
     if "lib/root-io" not in listing:
@@ -520,31 +545,42 @@ def rows_same(have, want):
 
 
 def etc_targets(ctx, s):
-    """(path, bytes or None before uid temper exists, mode): the rows with <T>/<D> substituted, the empty terms file, the root-only empty admins list."""
-    return [(INPUT_DIR + "/host-gates.rows", substitute(ctx, s["rows"]), 0o644), (INPUT_DIR + "/terms", b"", 0o644), (INPUT_DIR + "/admins", b"", 0o600)]
+    """(path, bytes or None before uid temper exists, mode): the rows with <T>/<D> substituted, the host's terms blob, the root-only empty admins list."""
+    return [(INPUT_DIR + "/host-gates.rows", substitute(ctx, s["rows"]), 0o644), (TERMS_PATH, s["terms"], 0o644), (INPUT_DIR + "/admins", b"", 0o600)]
+
+
+def etc_states(ctx, s):
+    """[(path, bytes, mode, state, detail)] per /etc/temper input. Only the terms file is restored when its bytes differ: the rows are seed-host's to rewrite
+    (<A>) and the admins list is the owner's."""
+    out = []
+    for p, d, m in etc_targets(ctx, s):
+        if d is None:  # uid temper does not exist yet: only an absent file is not foreign
+            st = ("DO", p) if read_bytes(ctx, p) is None else ("REFUSE", "%s exists but uid temper does not" % p)
+        else:
+            st = file_state(ctx, p, d, m, rows_same if p.endswith("/host-gates.rows") else None, restore=p == TERMS_PATH)
+        out.append((p, d, m) + st)
+    return out
 
 
 def plan_etc(ctx, s):
-    sts = []
-    for p, d, m in etc_targets(ctx, s):
-        if d is None:  # uid temper does not exist yet: only an absent file is not foreign
-            sts.append(("DO", p) if read_bytes(ctx, p) is None else ("REFUSE", "%s exists but uid temper does not" % p))
-        else:
-            sts.append(file_state(ctx, p, d, m, rows_same if p.endswith("/host-gates.rows") else None))
-    st, d = all_states(sts)
+    st, d = all_states([(x[3], x[4]) for x in etc_states(ctx, s)])
     if st != "DO":
         return st, d or "/etc/temper inputs", ""
-    return "DO", "write %s: rows (<T>,<D> substituted), terms (empty), admins (empty, root-only)" % INPUT_DIR, "rm -r " + INPUT_DIR
+    return "DO", "write %s: rows (<T>,<D> substituted), terms (the commit's blob for %s), admins (empty, root-only)" % (INPUT_DIR, ctx.args.host), "rm -r " + INPUT_DIR
 
 
 def act_etc(ctx, s):
-    for p, d, m in etc_targets(ctx, s):
+    for p, d, m, st, _ in etc_states(ctx, s):
+        if st == "SKIP":
+            continue
         put_file(ctx, p, d, m)
+        if p == TERMS_PATH and not terms_readback_ok(ctx, s):
+            raise Failed("terms-not-repo: %s reads back as other bytes than the commit's ops/v2/provision/terms/%s.toml" % (TERMS_PATH, ctx.args.host))
 
 
 def ledger_fields(ctx, s):
-    """[act, md5 rows as the commit holds them (unsubstituted), md5 terms, rev, tip]: root-io composes the UTC and the line (C-B5-GAPS3)."""
-    return ["provision", md5(s["rows"]), md5(etc_targets(ctx, s)[1][1]), REV, ctx.args.tip]
+    """[act, md5 of the SUBSTITUTED rows as installed, md5 terms (the blob's), rev (md5 of the unsubstituted rows), tip]: root-io composes the UTC and the line."""
+    return ["provision", md5(etc_targets(ctx, s)[0][1]), md5(s["terms"]), rows_revision(s), ctx.args.tip]
 
 
 def ledger_lines(ctx):
@@ -556,13 +592,20 @@ def plan_ledger(ctx, s):
     inv = "truncate the ledger (line 1 is the host's first act)"
     raw = read_bytes(ctx, INPUT_DIR + "/ledger")
     if raw is None:
-        return "DO", "append ledger line 1: provision, md5 of rows, terms, rev, tip", inv
+        return "DO", "append ledger line 1: provision, md5 of the installed rows, terms, rows revision, tip", inv
     lines = ledger_lines(ctx)
     if not lines or not raw.endswith(b"\n"):
         return "REFUSE", "the ledger is empty or its last line is torn", ""
-    if lines[0].split()[1:] != ledger_fields(ctx, s):
+    ours = [l.split()[1:] for l in lines if l.split()[1:2] == ["provision"]]
+    if lines[0].split()[1:2] != ["provision"]:
         return "REFUSE", "ledger line 1 is not this provisioner's", ""
-    return "SKIP", "ledger line 1", ""
+    if ctx.changing:
+        return "DO", "append a provision line: %s changes the host" % ", ".join(ctx.changing), ""
+    if ctx.uid_t is None:
+        return "REFUSE", "the ledger exists but uid %s does not" % TEMPER, ""
+    if ours[-1][1:3] != ledger_fields(ctx, s)[1:3]:
+        return "REFUSE", "the last provision line does not describe the installed rows and terms", ""
+    return "SKIP", "no host byte changes: no ledger line", ""
 
 
 def act_ledger(ctx, s):
@@ -639,6 +682,7 @@ def parse(argv):
     ap = argparse.ArgumentParser(prog="temper-provision", add_help=True)
     ap.add_argument("--src", required=True)
     ap.add_argument("--tip", required=True)
+    ap.add_argument("--host", required=True)
     ap.add_argument("--q0", required=True)
     ap.add_argument("--digest", required=True)
     ap.add_argument("--login-key", required=True)
@@ -651,6 +695,9 @@ def parse(argv):
         args = ap.parse_args(argv)
     except SystemExit as e:
         return None if e.code else 0
+    if not HOST_ID.fullmatch(args.host):
+        print("usage: --host is an id token ([A-Za-z0-9][A-Za-z0-9._-]*)", file=sys.stderr)
+        return None
     if not TIP.match(args.tip) or (args.seam_anchor is None) != (args.seam_uid is None) or (args.seam_uid is not None and not args.seam_uid.isdigit()):
         print("usage: --tip is 40 lowercase hex; --seam-anchor and --seam-uid (a number) go together", file=sys.stderr)
         return None
@@ -675,6 +722,8 @@ def main(argv):
             except Refuse as e:
                 st, detail, inverse = "REFUSE", str(e), ""
             plans.append((name, st, act))
+            if st == "DO":
+                ctx.changing.append(name)
             print("plan %-12s %-6s %s" % (name, st, detail))
             if inverse and st != "SKIP":
                 print("     undo: " + inverse)

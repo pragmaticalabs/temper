@@ -31,3 +31,7 @@ place where a fake stands in for a host tool.
     bare repository is refused and left as it is.
 14. admins: /etc/temper/admins is root-only (0600) and empty on a cloud host.
 15. `--tip` names a commit present in `--src`; a working-tree edit of `--src` changes nothing that is installed (root-io reads git objects only).
+16. terms (C-B5-LEDGER-VALUES-R): `--host NAME` names a file `ops/v2/provision/terms/NAME.toml` at `--tip`; it is installed as /etc/temper/terms (0644) and read back through
+    root-io, which must give the blob's bytes. A commit without the file is refused `terms-absent` before any write (the register row `terms` in
+    gate/rows/required-host.tsv holds the rehearsal until each cutover host's file is committed). The ledger line is `<UTC> provision <md5 of the installed (substituted)
+    rows> <md5 terms> <md5 of the unsubstituted rows at --tip> <tip>`, appended iff the run changes a host byte: a rerun whose steps are all SKIP appends nothing.
