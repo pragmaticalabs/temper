@@ -36,6 +36,21 @@ final class PollStepFixtures {
         }
     }
 
+    static final class HandsFromInsideALambda {
+        private final UploadTransport transport;
+        private final ExecutorService worker;
+        private final java.util.Map<String, java.util.concurrent.Future<?>> flying = new java.util.concurrent.ConcurrentHashMap<>();
+
+        HandsFromInsideALambda(UploadTransport transport, ExecutorService worker) {
+            this.transport = transport;
+            this.worker = worker;
+        }
+
+        void pollOnce() {
+            flying.computeIfAbsent("id", key -> worker.submit(() -> transport.put(key)));
+        }
+    }
+
     static final class HandsOneAndCallsOneItself {
         private final UploadTransport transport;
         private final ExecutorService worker;
