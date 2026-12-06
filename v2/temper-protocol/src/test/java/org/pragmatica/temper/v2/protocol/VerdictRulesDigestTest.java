@@ -32,6 +32,8 @@ class VerdictRulesDigestTest {
     private static final Map<Integer, String> PINNED = Map.of(2,
                                                          "5d6428eb240ed520ba613fd589e4ef2b18340839e3a7de8756be8cd959d815fb",
                                                          3,
+                                                         "f7f387c4a9196d25b6dc020a87dac9b920062ab2d6e84d5532616e4c0aed280a",
+                                                         4,
                                                          "f7f387c4a9196d25b6dc020a87dac9b920062ab2d6e84d5532616e4c0aed280a");
 
     @Test
