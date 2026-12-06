@@ -845,7 +845,7 @@ def main(argv):
         return d.rc
     except Gone as g:
         sys.stderr.write(one_line("ABSENT: %s" % g) + "\n")
-        return FAIL
+        return ABSENT
     except Unread as u:
         sys.stderr.write(one_line("UNREADABLE: %s" % u) + "\n")
         return FAIL
