@@ -1,0 +1,1590 @@
+#!/usr/bin/python3 -IS
+"""drift-read: the drift read of design §13.4.6 (P-11 to P-13), a fixed root script behind row `read-drift`.
+
+Run as root through `sudo temper-gate read-drift -- /usr/local/lib/temper-v2/gate/lib/drift-read`. It claims only the classes it
+reads: each class compares a fresh enumeration with the baseline, and the baseline is taken by THIS script as the scratch
+uid `tpc` (`drift-read take <user> [<rev-md5>]` prints it). Every "as the uid" read runs under
+`setpriv --reuid=<uid> --regid=<gid> --init-groups`. The run prints the mount list it walked and the ones it excluded, each
+class green, red or unread (an unreadable class is never green), and the classes not read.
+
+Arguments: none (compare), or `take <user> [<rev-md5>]`. Anything else is refused (83) with nothing on stdout.
+Exit: 0 every class green; 82 a class red; 83 a class unread, the baseline unusable, or the call refused.
+
+Baseline /etc/temper/drift-baseline.json: {"classes": {"<class>": [{"key": ..., "reason": ...}]},
+"stage": {"rev": {"value": <md5 of the unsubstituted rows file>, "reason": ...}}}. An entry without a reason refuses the run.
+`take` also writes the MOUNTS pattern entries of the /run/user login mounts (R11-9; `<U>` is any uid; never gone). D4 accepts the
+user manager's cgroup subtree named by the data file `user-manager-cgroup` (installed beside this script; `{uid}` once).
+
+Test seam: DRIFT_ROOT (a directory holding the marker file `.fake-root`; every path this script reads is read under it) and
+DRIFT_BIN (the only tool directory then searched). Both are honoured only as a pair and only with the marker; the gate execs
+this script with a cleared environment, and a root caller that sets them has no marker to point at.
+"""
+import collections
+import datetime
+import errno
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+
+# the gate's own PATH (design :3028): a tool is never looked up in /usr/local, where a lesser uid may be able to write
+DEFAULT_BIN = ("/usr/sbin", "/usr/bin")
+MARKER = ".fake-root"
+BASELINE = "/etc/temper/drift-baseline.json"
+LEDGER = "/etc/temper/ledger"
+ADMINS = "/etc/temper/admins"
+RUN_DIR = "/run/temper"
+INPUTS = ("/etc/temper/host-gates.rows", "/etc/temper/terms")  # the two md5s the ledger's last line records, in its order (C-134N 3); standing and hosts.map are dropped with the old layout [guess: C-134N names no third input]
+PREFIX = "/usr/local/lib/temper-v2"  # the one root-owned prefix of the installed tree, which mirrors ops/v2 (C-V2-LAYOUT 2026-12-04)
+GATE_DIR = PREFIX + "/gate"
+PROVISION_DIR = PREFIX + "/provision"  # root provisioning acts (C-V2-LAYOUT-B)
+LIB_DIR = GATE_DIR + "/lib"  # where this script and its data files sit (ops/v2/gate/lib, mirrored; C-V2-LAYOUT-A)
+LEDGER_FORM = LIB_DIR + "/ledger_form.py"  # the ledger grammar's one definition (ops/v2/gate/lib/ledger_form.py); the ONE place its path is named (C-LEDGER-FORM)
+PROGRAMS = ("/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run", GATE_DIR + "/controller-deploy",
+            LIB_DIR + "/drift-read", GATE_DIR + "/temper-pg-recreate", GATE_DIR + "/v1-closed", PROVISION_DIR + "/seed-host")
+GATE = GATE_DIR + "/temper-gate"  # the gate is installed at this one path (C-BB2-LEDGER-PATH 2): no PATH fallback, no second location
+USER_MANAGER = LIB_DIR + "/user-manager-cgroup"  # the ONE definition of the user manager's cgroup location (a data file, A1)
+# pseudo-filesystems named by fstype (§13.4.6 C-D1); `overlay` only under a container data root (CONTAINER_ROOTS)
+PSEUDO = frozenset(("proc", "sysfs", "cgroup2", "devpts", "mqueue", "debugfs", "tracefs", "securityfs", "pstore", "bpf",
+                    "configfs", "fusectl", "hugetlbfs", "autofs", "binfmt_misc", "efivarfs", "nsfs"))
+CONTAINER_ROOTS = ("/var/lib/docker/", "/var/lib/containers/", "/var/lib/containerd/", "/run/docker/", "/run/containerd/")
+CONTAINER_MARKS = ("/.local/share/containers/", "/.local/share/docker/")
+# R11-9: the login mounts follow logins, so they are baselined as patterns (`<U>` stands for any uid) with a reason, written by `take`
+# and never reported gone; any other mount under /run/user is a new key.
+RUN_USER_PATTERNS = ("mount /run/user/<U> tmpfs", "mount /run/user/<U>/doc fuse.portal")
+RUN_USER_REASON = "R11-9: the login mounts (tmpfs at /run/user/<uid>, the portal under it) follow logins; a pattern, never new, never gone"
+NOT_READ = ("credentials uid temper could read that carry another party's authority (bearer tokens, ssh keys, database "
+            "passwords), beyond D11's holders",
+            "device nodes (/dev/net/tun, /dev/fuse, /dev/vfio/vfio)",
+            "D-Bus methods that do not go through polkit",
+            "authorized_keys of root and of temper (honest limit: an owner's key sits legitimately in root's; threat model is a buggy lane, not a key thief)",
+            "exec chains of units that run as a user other than aether, and of root's cron jobs (honest limit: only aether's own chains are walked)")
+POLKIT_WITHOUT_AUTH = 0
+POLKIT_ANSWERS = (0, 1, 2, 3)
+FIND_BOUND = 900
+AETHER = "aether"
+# The groups whose members act as root (B4 R): the table of the reach closure and of `take`. OPEN: the gate's own group is named
+# nowhere in ops/v2 or in the design (the gate socket is group temper's), so none is listed.
+ROOT_EQUIVALENT_GROUPS = ("docker", "disk", "lxd", "sudo", "adm", "temper", "libvirt", "incus-admin")
+# The gate's own group: temper holds it by design, so it is the one table group that temper's PRIMARY group may be (any other table
+# group as temper's primary group is a finding: D1 names it instead of masking it as `<primary>`).
+GATE_GROUP = "temper"
+UNIT_EXEC = ("ExecStart", "ExecStartPre", "ExecStartPost", "ExecStop", "ExecStopPost", "ExecReload", "ExecCondition")
+UNIT_PROPS = (("Id", "User", "ActiveState", "UnitFileState", "FragmentPath", "DropInPaths", "EnvironmentFiles", "WorkingDirectory",
+               "TriggeredBy", "Triggers", "Unit") + UNIT_EXEC)
+CLASSES = ("MOUNTS", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D11", "D12", "AETHER")
+TWO_WAY = frozenset(("MOUNTS", "D5", "D7"))
+ENV = {}
+ROOT = ""
+BIN = DEFAULT_BIN
+
+
+class Unread(Exception):
+    """A read that could not be made: the class is unread, never green."""
+
+
+class Refused(Exception):
+    """The call or one of its trusted inputs is refused: nothing is claimed."""
+
+
+class Obs:
+    """What one class read: `keys` (compared with the baseline), `rules` (red without a baseline), `unread` reasons."""
+
+    def __init__(self):
+        self.keys = set()
+        self.rules = []
+        self.unread = []
+        self.notes = []
+        self.refused = set()
+
+
+def refuse(text):
+    raise Refused(text)
+
+
+def p(path):
+    return ROOT + path
+
+
+def unp(path):
+    return path[len(ROOT):] if ROOT and path.startswith(ROOT) else path
+
+
+READ, ABSENT, UNREADABLE = "read", "absent", "unreadable"
+GONE = (errno.ENOENT, errno.ENOTDIR, errno.ESRCH)
+Got = collections.namedtuple("Got", "state data st why")
+
+
+def host_read(path, kind="file"):
+    """THE host read of this script (G4 fix round 1: one reader, enforced by OneReaderGateTest). `path` is a host path (ROOT is
+    applied here); the answer is `Got(state, data, st, why)` with state READ, ABSENT (the path or its pid is gone: ENOENT, ENOTDIR,
+    ESRCH) or UNREADABLE (any other error: never read as absent). `kind`: file (bytes of a regular file), nofollow (the same, a
+    final link refused), list (sorted names), link (the link's target), stat / lstat (st only), exec (an executable regular file,
+    `path` taken as is: tools are looked up in BIN, outside ROOT).
+    """
+    real = path if kind == "exec" else p(path)  # a tool is an executable of the running host, not of the fake root
+    try:
+        if kind == "list":
+            return Got(READ, sorted(os.listdir(real)), None, "")
+        if kind == "link":
+            return Got(READ, os.readlink(real), None, "")
+        if kind in ("stat", "lstat"):
+            return Got(READ, None, os.stat(real) if kind == "stat" else os.lstat(real), "")
+        if kind == "exec":
+            st = os.stat(real)
+            if stat.S_ISREG(st.st_mode) and os.access(real, os.X_OK):
+                return Got(READ, real, st, "")
+            return Got(ABSENT, None, st, "not an executable file")
+        before = os.lstat(real) if kind == "nofollow" else os.stat(real)
+        if not stat.S_ISREG(before.st_mode):  # refused BEFORE the open: a FIFO's open blocks until a writer comes; O_NONBLOCK covers a swap in between
+            return Got(UNREADABLE, None, before, "not a regular file")
+        fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | (os.O_NOFOLLOW if kind == "nofollow" else 0))
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                return Got(UNREADABLE, None, st, "not a regular file")
+            with os.fdopen(fd, "rb", closefd=False) as f:
+                return Got(READ, f.read(), st, "")
+        finally:
+            os.close(fd)
+    except OSError as e:
+        return Got(ABSENT if e.errno in GONE else UNREADABLE, None, None, e.strerror or str(e))
+
+
+def need(path, kind="file"):
+    """The read, or Unread: for a host path the class cannot go on without (absent and unreadable both)."""
+    got = host_read(path, kind)
+    if got.state != READ:
+        raise Unread("cannot read %s: %s" % (path, got.why))
+    return got
+
+
+def need_unless_gone(path, kind="file"):
+    """The read, None where the path is gone meanwhile (a pid or a file that exited), Unread where it cannot be read."""
+    got = host_read(path, kind)
+    if got.state == UNREADABLE:
+        raise Unread("cannot read %s: %s" % (path, got.why))
+    return got if got.state == READ else None
+
+
+def present(path, kind="stat"):
+    """Whether `path` exists (stat follows a link, lstat does not); an unreadable answer is Unread, never `absent`."""
+    got = host_read(path, kind)
+    if got.state == UNREADABLE:
+        raise Unread("cannot tell whether %s exists: %s" % (path, got.why))
+    return got.state == READ
+
+
+def is_dir(path):
+    got = host_read(path, "stat")
+    if got.state == UNREADABLE:
+        raise Unread("cannot tell whether %s is a directory: %s" % (path, got.why))
+    return got.state == READ and stat.S_ISDIR(got.st.st_mode)
+
+
+def tool(name):
+    for d in BIN:
+        got = host_read(os.path.join(d, name), "exec")
+        if got.state == UNREADABLE:
+            raise Unread("tool %s unreadable: %s" % (name, got.why))
+        if got.state == READ:
+            return os.path.join(d, name)
+    raise Unread("tool absent: " + name)
+
+
+def run(argv, stdin=None):
+    try:
+        return subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=FIND_BOUND, env=ENV)
+    except subprocess.SubprocessError as e:  # a timeout; a tool that cannot be started surfaces to collect(): the class reads unread
+        raise Unread("%s: %s" % (os.path.basename(argv[0]), e))
+
+
+def read_text(path):
+    return need(path).data.decode("utf-8", "replace")
+
+
+def trusted(path):
+    """A root-owned input opened without following a link; owner and mode checked on the open fd (not group/other-writable)."""
+    got = host_read(path, "nofollow")
+    if got.state != READ and got.st is None:
+        raise Refused("cannot open %s: %s" % (path, got.why))
+    owner = os.geteuid() if ROOT else 0
+    if got.state != READ or got.st.st_uid != owner or got.st.st_mode & 0o022:
+        raise Refused("%s is not a regular file owned by root and not group- or other-writable" % path)
+    return got.data.decode("utf-8", "replace")
+
+
+# ---- identity, /proc ----------------------------------------------------------------------------------------------
+
+# glibc reads an id with strtoul: leading blanks and one `+` are part of the number; nothing else but digits is
+ID_FIELD = re.compile(r"[ \t]*\+?[0-9]+\Z")
+
+
+def id_field(path, number, text):
+    if ID_FIELD.match(text) is None:
+        raise Unread("%s line %d: id field %r is not a number" % (path, number, text[:12]))
+    return int(text.strip().lstrip("+"))
+
+
+def entries(path, text):
+    """[(line number, fields)] of a passwd or group file: blank and `#` lines are skipped (as glibc does); a NIS compat entry (`+`, `-`)
+    is a form this script does not interpret, so the read is Unread, never skipped."""
+    out = []
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped[0] in "+-":
+            raise Unread("%s line %d: a NIS compat entry (%s) is not read" % (path, number, stripped.split(":")[0][:20]))
+        out.append((number, line.split(":")))
+    return out
+
+
+def entries_named(path, name):
+    """[(line number, fields)] of the lines of passwd whose first field is `name` (other lines, a compat entry among them, are not read)."""
+    return [(n, line.split(":")) for n, line in enumerate(read_text(path).splitlines(), 1) if line.split(":")[0] == name]
+
+
+def passwd_line(number, f, path="/etc/passwd"):
+    """(name, uid, gid) of one passwd line: seven fields, numeric ids; any other form is Unread."""
+    if len(f) != 7 or not f[0].strip():
+        raise Unread("%s line %d: not an account line" % (path, number))
+    return f[0], id_field(path, number, f[2]), id_field(path, number, f[3])
+
+
+def passwd_records():
+    """[(name, uid, gid)] of /etc/passwd in file order; a name twice is Unread (glibc answers the first, the second is skipped)."""
+    out, seen = [], set()
+    for number, f in entries("/etc/passwd", read_text("/etc/passwd")):
+        rec = passwd_line(number, f)
+        if rec[0] in seen:
+            raise Unread("/etc/passwd line %d: the name %s is a second account" % (number, rec[0]))
+        seen.add(rec[0])
+        out.append(rec)
+    return out
+
+
+def group_records():
+    """[(name, gid, [members])] of /etc/group in file order; a malformed line, a compat entry or a name twice is Unread."""
+    out, seen = [], set()
+    for number, f in entries("/etc/group", read_text("/etc/group")):
+        if len(f) < 3 or not f[0].strip():
+            raise Unread("/etc/group line %d: not a group line" % number)
+        if f[0] in seen:
+            raise Unread("/etc/group line %d: the name %s is a second group" % (number, f[0]))
+        seen.add(f[0])
+        out.append((f[0], id_field("/etc/group", number, f[2]), [m for m in (f[3].split(",") if len(f) > 3 else []) if m]))
+    return out
+
+
+class Subject:
+    def __init__(self, role, user, ids=None):
+        self.role = role
+        self.user = user
+        self.uid = None
+        self.gid = None
+        if ids is not None:  # an account of another NSS source: its ids are given
+            self.uid, self.gid = ids
+            return
+        for number, f in entries_named("/etc/passwd", user):  # the first line of the name, as glibc answers it
+            try:
+                _, self.uid, self.gid = passwd_line(number, f)
+            except Unread as e:
+                raise Refused("passwd line of %s has no numeric uid and gid: %s" % (user, e))
+            break
+        if self.uid is None:
+            raise Unread("no such user: " + user)
+
+    def drop(self, *argv):
+        """`argv` as the uid: setpriv --reuid --regid --init-groups (the groups the uid's login would carry)."""
+        return [tool("setpriv"), "--reuid=%d" % self.uid, "--regid=%d" % self.gid, "--init-groups"] + list(argv)
+
+
+def groups_map():
+    """{gid: name}: the first group of a gid, as glibc answers it."""
+    out = {}
+    for name, gid, _ in group_records():
+        out.setdefault(gid, name)
+    return out
+
+
+def danger_gids():
+    """The gids of the root-equivalent groups other than the gate's own: temper's primary group is never one of them."""
+    return {gid for name, gid, _ in group_records() if name in ROOT_EQUIVALENT_GROUPS and name != GATE_GROUP}
+
+
+def proc_status(pid):
+    got = host_read("/proc/%s/status" % pid)
+    if got.state == ABSENT:  # the pid exited meanwhile
+        return None
+    if got.state != READ:
+        raise Unread("cannot read /proc/%s/status: %s" % (pid, got.why))
+    fields = {}
+    for line in got.data.decode("utf-8", "replace").splitlines():
+        k, _, v = line.partition(":")
+        fields[k] = v.split()
+    return fields
+
+
+def pids_of(subject):
+    """{pid: status fields} for every pid whose real or effective uid is the subject's (a pid that exits meanwhile is skipped)."""
+    names = need("/proc", "list").data
+    found = {}
+    for n in sorted(names, key=lambda s: (len(s), s)):
+        if n.isdigit():
+            st = proc_status(n)
+            if st and str(subject.uid) in st.get("Uid", [])[:2]:
+                found[n] = st
+    return found
+
+
+def norm_run_user(path, uid):
+    return path.replace("/run/user/%d/" % uid, "/run/user/<U>/", 1)
+
+
+# ---- the search space (C-D1) -------------------------------------------------------------------------------------
+
+def mountinfo():
+    """[(mountpoint, fstype)] in mountinfo order; a stacked mountpoint keeps its last entry."""
+    seen = {}
+    for line in read_text("/proc/self/mountinfo").splitlines():
+        head, sep, tail = line.partition(" - ")
+        h, t = head.split(), tail.split()
+        if not sep or len(h) < 5 or not t:
+            raise Unread("malformed mountinfo line")
+        mp = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), h[4])
+        seen[mp] = t[0]
+    return sorted(seen.items())
+
+
+def excluded(mp, fstype):
+    if fstype in PSEUDO:
+        return True
+    return fstype == "overlay" and (mp.startswith(CONTAINER_ROOTS) or any(m in mp + "/" for m in CONTAINER_MARKS)
+                                    or re.match(r"/run/user/\d+/(containers|docker)/", mp + "/") is not None)
+
+
+def search_space():
+    walked, skipped = [], []
+    for mp, t in mountinfo():
+        (skipped if excluded(mp, t) else walked).append((mp, t))
+    return walked, skipped
+
+
+def snap_key(path):
+    m = re.match(r"/snap/([^/]+)/[^/]+(/.*)?$", path)
+    return ("snap:%s:%s" % (m.group(1), (m.group(2) or "/")[1:])) if m else None
+
+
+def run_user_key(path):
+    m = re.match(r"/run/user/(\d+)(/.*)?$", path)
+    return ("runuser:%s:%s" % (m.group(1), (m.group(2) or "/")[1:])) if m else None
+
+
+def normalise(path):
+    """R12-6: a pattern class is a path normalisation every class that reads the mount applies."""
+    return snap_key(path) or run_user_key(path) or path
+
+
+def mount_key(mp, fstype):
+    if fstype == "squashfs" and snap_key(mp) is not None:
+        return "mount " + snap_key(mp) + " squashfs"
+    return "mount %s %s" % (re.sub(r"^/run/user/\d+(?=/|$)", "/run/user/<U>", mp), fstype)
+
+
+# ---- the classes -----------------------------------------------------------------------------------------------
+
+def read_mounts(ctx):
+    o = Obs()
+    for mp, t in ctx["walked"]:
+        o.keys.add(mount_key(mp, t))
+    return o
+
+
+def role_group(subject, gid, names, danger):
+    """The key name of a group: temper's primary group is `<primary>` (the baseline's uid has its own), unless its gid is a root-equivalent
+    group (F3: primary docker or disk is named, so it is `new` against the baseline)."""
+    return "<primary>" if gid == subject.gid and gid not in danger else names.get(gid, "gid:%d" % gid)
+
+
+def read_groups_of(subject, names, danger, o):
+    r = run([tool("id"), "-Gn", subject.user])
+    if r.returncode != 0:
+        raise Unread("id -Gn %s failed" % subject.user)
+    primary = None if subject.gid in danger else names.get(subject.gid)
+    for g in r.stdout.split():
+        o.keys.add("%s:%s" % (subject.role, "<primary>" if g == primary else g))
+    for st in pids_of(subject).values():
+        for gid in {int(x) for x in st.get("Gid", []) + st.get("Groups", [])}:
+            o.keys.add("%s:%s" % (subject.role, role_group(subject, gid, names, danger)))
+
+
+def read_d1(ctx):
+    o = Obs()
+    read_groups_of(ctx["subject"], groups_map(), danger_gids(), o)
+    return o
+
+
+SUDO_HEADINGS = re.compile(r"(Matching Defaults entries for \S+ on \S+:|Runas and Command-specific defaults for \S+:"
+                           r"|User \S+ may run the following commands on \S+:|User \S+ is not allowed to run sudo on \S+\.?)\Z")
+
+
+def sudo_lines(text):
+    """Every line of `sudo -l` in every section (Defaults included), whitespace-collapsed, but the headings of the sections the
+    script knows: a line of a section it does not know is a key as well, so it cannot be skipped."""
+    return [" ".join(line.split()) for line in text.splitlines() if line.strip() and not SUDO_HEADINGS.match(line.strip())]
+
+
+def read_d2(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    for argv in ([tool("sudo"), "-l", "-U", s.user], s.drop(tool("sudo"), "-n", "-l")):
+        r = run(argv)
+        text = r.stdout + r.stderr
+        if r.returncode != 0 and "not allowed" not in text and "password is required" not in text:
+            raise Unread("sudo -l failed: " + text.strip()[:80])
+        o.keys.update(sudo_lines(r.stdout))
+    return o
+
+
+REFUSAL = re.compile(r"(?:/\S*/)?find: ['\u2018](.*)['\u2019]: Permission denied\Z")
+
+
+def find_complaints(stderr):
+    """The stderr lines that are not the uid's own refusal of a directory it may not enter (find names itself by argv[0])."""
+    return [x for x in stderr.splitlines() if x.strip() and REFUSAL.match(x) is None]
+
+
+def find_as(o, subject, path, *test):
+    """`find <path> <test>` as the uid; only its own "Permission denied" lines are the uid's refusals: they are counted by path in
+    `o` (never named: a directory the uid may not enter has a name only root sees). Any other complaint, or a failure with no
+    refusal behind it, is Unread."""
+    r = run(subject.drop(tool("find"), p(path), *test))
+    bad = find_complaints(r.stderr)
+    refused = [os.path.normpath(m.group(1)) for m in map(REFUSAL.match, r.stderr.splitlines()) if m]
+    if r.returncode > 1 or bad or (r.returncode != 0 and not refused):
+        raise Unread("find %s as the uid failed (rc %d, %d complaint line(s))" % (path, r.returncode, len(bad)))
+    o.refused.update(refused)
+    return [unp(x) for x in r.stdout.splitlines() if x]
+
+
+def counted_refusals(o):
+    if o.refused:
+        o.notes.append("find as the uid refused %d path(s)" % len(o.refused))
+    return o
+
+
+def abstract_sockets():
+    r = run([tool("ss"), "-xl"])
+    if r.returncode != 0:
+        raise Unread("ss -xl failed")
+    out = set()
+    for line in r.stdout.splitlines()[1:]:
+        c = line.split()
+        if len(c) > 4 and c[4].startswith("@"):
+            out.add("abstract " + c[4])
+    return out
+
+
+def read_d3(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    for mp, _ in ctx["walked"]:
+        for path in find_as(o, s, mp, "-xdev", "-type", "s", "-writable"):
+            o.keys.add("socket " + (snap_key(path) or norm_run_user(path, s.uid)))
+    o.keys.update(abstract_sockets())
+    return counted_refusals(o)
+
+
+def manager_location(uid):
+    """The cgroup directory of `uid`'s user manager, from the data file `user-manager-cgroup` (installed beside this script, read
+    as a root-owned input): one absolute /sys/fs/cgroup path holding `{uid}` once. Any other content refuses (83)."""
+    text = trusted(USER_MANAGER).strip()
+    if text.count("{uid}") != 1 or "\n" in text or not text.startswith("/sys/fs/cgroup/") or "/.." in text:
+        refuse("%s is not one /sys/fs/cgroup path holding {uid} once" % USER_MANAGER)
+    return text.replace("{uid}", str(uid))
+
+
+def read_d4(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    own = re.compile("^" + re.escape(manager_location(s.uid)) + "(/|$)")
+    for path in find_as(o, s, "/sys/fs/cgroup", "-writable"):
+        if not own.match(path):
+            o.rules.append("cgroup " + path)
+    return counted_refusals(o)
+
+
+def caps_of(path_prefix):
+    r = run([tool("getcap"), "-r", p(path_prefix)])
+    if r.returncode != 0 or r.stderr.strip():
+        raise Unread("getcap -r %s failed (rc %d, %d error line(s))" % (path_prefix, r.returncode, len(r.stderr.splitlines())))
+    out = {}
+    for line in r.stdout.splitlines():
+        line = line.rstrip()
+        if " = " in line:
+            path, caps = line.split(" = ", 1)
+        elif " " in line:
+            path, caps = line.rsplit(" ", 1)
+        else:
+            continue
+        out[unp(path)] = caps.strip()
+    return out
+
+
+def owner_mount(path, all_mounts):
+    best = ("", "")
+    for mp, t in all_mounts:
+        if (path == mp or path.startswith(mp.rstrip("/") + "/")) and len(mp) >= len(best[0]):
+            best = (mp, t)
+    return best
+
+
+def read_d5(ctx):
+    o = Obs()
+    skipped = {mp for mp, _ in ctx["skipped"]}
+    for mp, _ in ctx["walked"]:
+        r = run([tool("find"), p(mp), "-xdev", "-perm", "/6000", "-type", "f"])
+        if r.returncode != 0 or r.stderr.strip():  # root's find: any error is a hole in the read, never a refusal to allow
+            raise Unread("find %s as root failed (rc %d, %d error line(s))" % (mp, r.returncode, len(r.stderr.splitlines())))
+        paths = {unp(x): "-" for x in r.stdout.splitlines() if x}
+        for cp, caps in caps_of(mp).items():
+            if owner_mount(cp, ctx["walked"] + ctx["skipped"])[0] not in skipped:
+                paths[cp] = caps
+        for path, caps in paths.items():
+            got = need_unless_gone(path, "lstat")
+            if got is None:  # the file went away between find and now
+                continue
+            mode = got.st.st_mode & 0o7777
+            o.keys.add("%s mode=%04o caps=%s" % (normalise(path), mode, caps))
+    return o
+
+
+def read_d6(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    mine = sorted(pids_of(s), key=int)
+    if not mine:
+        raise Unread("D6: no pid of uid %s to ask pkcheck about" % s.user)
+    r = run([tool("pkaction")])
+    if r.returncode != 0:
+        raise Unread("pkaction failed")
+    for action in r.stdout.split():
+        c = run([tool("pkcheck"), "--action-id", action, "--process", mine[0]])
+        if c.returncode not in POLKIT_ANSWERS:
+            raise Unread("pkcheck %s answered %d" % (action, c.returncode))
+        if c.returncode == POLKIT_WITHOUT_AUTH:
+            o.keys.add("polkit " + action)
+    return o
+
+
+def read_d7(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    r = run([tool("passwd"), "-S", s.user])
+    f = r.stdout.split()
+    if r.returncode != 0 or len(f) < 2:
+        raise Unread("passwd -S %s failed" % s.user)
+    if f[1] not in ("L", "LK"):
+        o.rules.append("login: passwd status %s, not locked" % f[1])
+    o.keys.add("linger=" + ("yes" if present("/var/lib/systemd/linger/" + s.user) else "no"))
+    r = run([tool("loginctl"), "list-sessions", "--no-legend"])
+    if r.returncode != 0:
+        raise Unread("loginctl list-sessions failed")
+    for line in r.stdout.splitlines():
+        c = line.split()
+        if len(c) >= 4 and c[1] == str(s.uid) and c[3].startswith("seat"):
+            o.rules.append("login: seat session %s on %s" % (c[0], c[3]))
+    return o
+
+
+def read_d8(ctx):
+    o = Obs()
+    init_ns = need("/proc/1/ns/user", "link").data
+    for pid, st in pids_of(ctx["subject"]).items():
+        got = host_read("/proc/%s/ns/user" % pid, "link")
+        if got.state == ABSENT:  # the pid exited meanwhile
+            continue
+        if got.state != READ:
+            o.unread.append("pid %s user namespace: %s" % (pid, got.why))
+            continue
+        ns = got.data
+        if ns != init_ns:
+            o.notes.append("pid %s: own namespace" % pid)
+            continue
+        for cap in ("CapEff", "CapPrm", "CapAmb"):
+            if any(int(x, 16) for x in st.get(cap, ["0"])):
+                o.rules.append("capabilities: pid %s %s %s" % (pid, cap, st[cap][0]))
+    return o
+
+
+def components(path):
+    parts = [x for x in path.split("/") if x]
+    return ["/"] + ["/" + "/".join(parts[:i + 1]) for i in range(len(parts))]
+
+
+def resolve(path, hops=40):
+    """The path with every symlink followed, inside ROOT."""
+    done = []
+    todo = [x for x in path.split("/") if x]
+    while todo:
+        part = todo.pop(0)
+        if part == ".":
+            continue
+        if part == "..":
+            done = done[:-1]
+            continue
+        here = "/" + "/".join(done + [part])
+        got = host_read(here, "lstat")
+        if got.state == UNREADABLE:
+            raise Unread("cannot read %s: %s" % (here, got.why))
+        if got.state == READ and stat.S_ISLNK(got.st.st_mode):
+            hops -= 1
+            if hops < 0:
+                raise Unread("symlink loop at " + path)
+            target = need(here, "link").data
+            todo = [x for x in target.split("/") if x] + todo
+            done = [] if target.startswith("/") else done
+        else:
+            done.append(part)
+    return "/" + "/".join(done)
+
+
+HELPER = ("import json,os,sys\nq=json.load(sys.stdin)\nr=q['root']\n"
+          "json.dump({'w':[x for x in q['w'] if os.access(r+x,os.W_OK)],'x':[x for x in q['x'] if os.access(r+x,os.X_OK)]},sys.stdout)\n")
+
+
+def as_uid_access(subject, w, x):
+    r = run(subject.drop(sys.executable, "-I", "-c", HELPER), json.dumps({"root": ROOT, "w": w, "x": x}))
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        out = None
+    if r.returncode != 0 or r.stderr.strip() or out is None:
+        raise Unread("access probe as the uid failed: " + r.stderr.strip()[:80])
+    return set(out["w"]), set(out["x"])
+
+
+UNIT_CACHE = {}
+
+
+def units():
+    """[{property: value}] for every system unit of every type: ONE `systemctl list-units` and ONE `systemctl show` per run, shared by D9
+    and the AETHER class (an Unread is kept and raised again)."""
+    if "answer" not in UNIT_CACHE:
+        try:
+            r = run([tool("systemctl"), "list-units", "--all", "--no-legend", "--plain", "--no-pager"])
+            if r.returncode != 0:
+                raise Unread("systemctl list-units failed")
+            names = [line.split()[0] for line in r.stdout.splitlines() if line.strip()]
+            blocks = []
+            if names:
+                r = run([tool("systemctl"), "show", "--no-pager"] + [x for q in UNIT_PROPS for x in ("-p", q)] + ["--"] + names)
+                if r.returncode != 0:
+                    raise Unread("systemctl show failed")
+                for block in r.stdout.split("\n\n"):
+                    d = {}
+                    for line in block.splitlines():
+                        k, _, v = line.partition("=")
+                        d.setdefault(k, v)
+                    if d:
+                        blocks.append(d)
+            UNIT_CACHE["answer"] = blocks
+        except Unread as e:
+            UNIT_CACHE["answer"] = e
+    if isinstance(UNIT_CACHE["answer"], Unread):
+        raise UNIT_CACHE["answer"]
+    return UNIT_CACHE["answer"]
+
+
+def unit_files(d):
+    """Every path a unit names: fragment, drop-ins, every exec path (ExecStart*, ExecStop*, ExecReload, ExecCondition), the
+    environment files and the working directory."""
+    out = set(d.get("DropInPaths", "").split()) | set(x for x in d.get("EnvironmentFiles", "").split() if x.startswith("/"))
+    for prop in UNIT_EXEC:
+        out.update(re.findall(r"path=([^ ;]+)", d.get(prop, "")))
+    out.add(d.get("FragmentPath", ""))
+    out.add(d.get("WorkingDirectory", "").lstrip("!"))
+    return {x for x in out if x.startswith("/") and x != "/dev/null"}
+
+
+def unit_paths():
+    out = set()
+    for d in units():
+        out |= unit_files(d)
+    return out
+
+
+def gate_paths(o):
+    found = [GATE] if present(GATE, "lstat") else []
+    if not found:
+        o.unread.append("the gate (temper-gate) is not installed at " + GATE)
+    out = set(PROGRAMS) | set(found) | {LEDGER} | set(INPUTS)
+    for directory in (GATE_DIR, LIB_DIR):
+        listing = host_read(directory, "list")
+        if listing.state == UNREADABLE:
+            raise Unread("cannot list %s: %s" % (directory, listing.why))
+        out.update(directory + "/" + n for n in (listing.data or ()))
+    return out
+
+
+def md5_nofollow(path):
+    return hashlib.md5(need(path, "nofollow").data).hexdigest()
+
+
+def load_ledger_form():
+    """`ledger_last_line`, from the source of LEDGER_FORM that `trusted` returned (root-owned, a regular file, not group- or other-writable),
+    run from those bytes: the import system is never used, so no bytecode cache is read or written (the way temper-gate loads it). A source
+    that does not compile or lacks the function is an unforeseen exception: collect() reports the class unread."""
+    source = trusted(LEDGER_FORM)
+    namespace = {"__name__": "ledger_form"}
+    exec(compile(source, LEDGER_FORM, "exec", dont_inherit=True), namespace)
+    return namespace["ledger_last_line"]
+
+
+def ledger_rules(o, pin, take):
+    last = load_ledger_form()(need(LEDGER).data)
+    if last is None:
+        raise Unread("ledger has no well-formed last line")
+    md5_rows, md5_terms, rev = last
+    for path, want in zip(INPUTS, (md5_rows, md5_terms)):
+        if md5_nofollow(path) != want:
+            raise Refused("installed input %s: md5 is not the ledger's last line" % path)
+    if take:
+        return
+    if pin is None:
+        o.unread.append("the stage pins no source revision (baseline stage.rev)")
+    elif rev != pin:
+        raise Refused("ledger revision %s is not the stage's pin %s" % (rev, pin))
+
+
+def chain_hits(subject, paths, search=(), owner_uid=None):
+    """THE whole-path-chain check (D9's; the AETHER class runs the same): ({path: (component, "writable" | "owned")}, the `search`
+    paths the uid may search). A chain is the components of the path and of the path with every link followed; a component is a hit
+    when the uid may write it (the kernel's answer, asked as the uid) or, with `owner_uid`, owns it (followed or not)."""
+    chains = {path: components(path)[::-1] + components(resolve(path))[::-1] for path in paths}  # each nearest the file first: the red names the most specific component
+    writable, searchable = as_uid_access(subject, sorted({c for chain in chains.values() for c in chain}), list(search))
+    hits = {}
+    for path in sorted(chains):
+        for c in chains[path]:
+            if c in writable:
+                hits[path] = (c, "writable")
+                break
+            if owner_uid is not None and any(got is not None and got.st.st_uid == owner_uid
+                                             for got in (need_unless_gone(c, k) for k in ("lstat", "stat"))):
+                hits[path] = (c, "owned")
+                break
+    return hits, searchable
+
+
+def read_d9(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    paths = gate_paths(o)
+    try:
+        paths |= unit_paths()
+    except Unread as e:
+        o.unread.append(str(e))
+    hits, searchable = chain_hits(s, paths, ["/home/aether"])
+    for path in sorted(hits):
+        o.rules.append("path %s: component %s writable by the uid" % (path, hits[path][0]))
+    if "/home/aether" in searchable:
+        o.rules.append("/home/aether is searchable by the uid")
+    ledger_rules(o, ctx["pin"], ctx["take"])
+    return o
+
+
+def read_d11(ctx):
+    o = Obs()
+    for argv, col, kind in (([tool("ss"), "-ltnp"], 3, "tcp"), ([tool("ss"), "-lxp"], 4, "unix")):
+        r = run(argv)
+        if r.returncode != 0:
+            raise Unread("%s failed" % " ".join(argv[1:]))
+        for line in r.stdout.splitlines():
+            c = line.split()
+            if len(c) > col and c[0] not in ("State", "Netid"):
+                o.keys.add("%s %s" % (kind, c[col]))
+    return o
+
+
+def manager_slice(uid):
+    """The slice that holds the uid's user manager, as a cgroup path: the parent of the data file's location (A1, the one definition)."""
+    return manager_location(uid)[len("/sys/fs/cgroup"):].rsplit("/", 1)[0]
+
+
+def cgroup_ok(path, uid, units):
+    if re.match(r"(%s|/user\.slice/user-%d\.slice)(/|$)" % (re.escape(manager_slice(uid)), uid), path):
+        return True
+    m = re.match(r"/system\.slice/([^/]+)", path)
+    return m is not None and any(fnmatch.fnmatchcase(m.group(1), u) for u in units)
+
+
+def read_d12(ctx):
+    o = Obs()
+    s = ctx["subject"]
+    units = [k[5:] for k in ctx["baseline"].get("D12", ()) if k.startswith("unit ")]
+    for pid in pids_of(s):
+        got = need_unless_gone("/proc/%s/cgroup" % pid)
+        if got is None:  # the pid exited meanwhile
+            continue
+        lines = got.data.decode("utf-8", "replace").splitlines()
+        for line in lines:
+            path = line.split(":", 2)[-1]
+            if not cgroup_ok(path, s.uid, units):
+                o.rules.append("placement: pid %s in %s" % (pid, path))
+    o.rules.extend(timer_findings(s.user))
+    return o
+
+
+# ---- reach: ONE transitive closure over ONE table of edges (B4 R) ---------------------------------------------------
+# The invariant (C-BB-AETHER-HUMAN): the principals that can act as root, as temper (or as the scratch uid, which carries temper's
+# grants), or hold a group of ROOT_EQUIVALENT_GROUPS, are exactly {root, temper, the scratch uid} plus the owner's admin accounts named
+# in the root-only list ADMINS. aether is one of them only where the list names it (bigboy: the owner's own login, never locked or
+# flagged); otherwise it is an account like any other. Every edge below is read three-way (an unreadable source is Unread, an absent
+# one is no edge).
+
+ANYONE = "anyone"
+# The directories polkitd reads rules from, as polkit's own search order: /etc, /run, /usr/local/share, /usr/share.
+POLKIT_RULE_DIRS = ("/etc/polkit-1/rules.d", "/run/polkit-1/rules.d", "/usr/local/share/polkit-1/rules.d", "/usr/share/polkit-1/rules.d")
+POLKIT_GRANTS = ("YES", "AUTH_SELF", "AUTH_SELF_KEEP")
+POLKIT_NOT_GRANTS = ("NO", "AUTH_ADMIN", "AUTH_ADMIN_KEEP", "NOT_HANDLED")
+CRON_FILES = ("/etc/crontab",)
+CRON_DIRS = ("/etc/cron.d",)
+CRON_SPOOLS = ("/var/spool/cron/crontabs/", "/var/spool/cron/")
+
+
+def node(kind, name):
+    return "%s:%s" % (kind, name)
+
+
+def shown(n):
+    return "anyone" if n == ANYONE else ("group " + n[2:] if n.startswith("g:") else n[2:])
+
+
+class Edges:
+    """principal -> [(target, text of the edge when it reaches power)]."""
+
+    def __init__(self):
+        self.table = collections.defaultdict(list)
+
+    def add(self, src, dst, power):
+        if src != dst and (dst, power) not in self.table[src]:
+            self.table[src].append((dst, power))
+
+    def reached(self, targets):
+        """{source: (target, text)}: every source with a chain of edges ending in `targets` (a source that is one is not listed)."""
+        found, grown = {}, True
+        while grown:
+            grown = False
+            for src in sorted(self.table):
+                if src in found or src in targets:
+                    continue
+                for dst, power in self.table[src]:
+                    if dst in targets or dst in found:
+                        found[src] = (dst, power)
+                        grown = True
+                        break
+        return found
+
+    def path(self, src, found):
+        out = [src]
+        while out[-1] in found:
+            out.append(found[out[-1]][0])
+        return out
+
+
+class View:
+    """THE canonical view of the principals and groups the closure reads (C-V223-R1), built once from the passwd and group files (every
+    form glibc accepts is parsed or Unread, none is skipped), completed by getent where the files do not hold a group (NSS answers in the
+    order of nsswitch, so the file's record wins). Identity is the UID: every name of a uid is one principal, named by `canonical`; the
+    membership of a gid is the accounts whose primary gid it is plus the members the group lists. Every check reads only this view."""
+
+    def __init__(self, account, privileged=None):
+        """`account`: the passwd fields of aether, None where no source knows it (the closure then runs without aether).
+        `privileged`: {uid: name} of the identities that are power by themselves (root's uid, temper's): a name of such a uid other than
+        the given one is an alias, which `aliases` lists."""
+        self.privileged = dict(privileged or {})
+        self.users, self.groups, self.listed = {}, {}, collections.defaultdict(set)
+        for name, uid, gid in passwd_records():
+            self.users[name] = (uid, gid)
+        for name, gid, members in group_records():
+            self.groups[name] = (gid, members)
+            for m in members:
+                self.listed[m].add(gid)
+        self.uid = self.gid = None
+        self.aether = set()
+        if account is None:
+            return
+        self.uid, self.gid = id_field("aether", 0, account[2]), id_field("aether", 0, account[3])
+        self.users.setdefault(AETHER, (self.uid, self.gid))
+        record = getent("passwd", str(self.uid))  # by uid: another name of the same uid is aether as well
+        if record is not None:
+            name, uid, gid = passwd_line(0, record.split(":"), "getent passwd")
+            self.users.setdefault(name, (uid, gid))
+        self.aether = {n for n, (u, _) in self.users.items() if u == self.uid} | {AETHER}
+
+    def uid_of(self, name):
+        return self.users[name][0] if name in self.users else None
+
+    def canonical(self, uid):
+        """The one name of a uid: the privileged name, aether for aether's uid, else its first name in the file that no privileged
+        identity uses (a name `root` of another uid is `uid:N`, never root)."""
+        if uid in self.privileged:
+            return self.privileged[uid]
+        if uid == self.uid:
+            return AETHER
+        taken = set(self.privileged.values())
+        return next((n for n, (u, _) in self.users.items() if u == uid and n not in taken), "uid:%d" % uid)
+
+    def canon(self, name):
+        return self.canonical(self.users[name][0]) if name in self.users else name
+
+    def aliases(self):
+        """[(name, uid, canonical name)]: the names other than the privileged one that hold a privileged uid (F1)."""
+        return sorted((n, u, self.privileged[u]) for n, (u, _) in self.users.items() if u in self.privileged and n != self.privileged[u])
+
+    def principal(self, token):
+        """The principal a sudo runas token stands for: a `#id` or a name, resolved to its uid first."""
+        if re.match(r"#[0-9]+\Z", token):
+            uid = int(token[1:])
+            known = uid in self.privileged or uid == self.uid or any(u == uid for u, _ in self.users.values())
+            return self.canonical(uid) if known else token
+        return self.canon(token)
+
+    def group(self, name):
+        """(gid, [members]) of a group by name: the file's record, else getent's; None when no source has it."""
+        if name not in self.groups:
+            record = getent("group", name)
+            f = record.split(":") if record is not None else None
+            if f is not None and (len(f) < 3 or not f[2].isdigit()):
+                raise Unread("getent group %s answered a malformed record" % name)
+            self.groups[name] = None if f is None else (int(f[2]), [m for m in (f[3].split(",") if len(f) > 3 else []) if m])
+            for m in ([] if f is None else self.groups[name][1]):
+                self.listed[m].add(self.groups[name][0])
+        return self.groups[name]
+
+    def gids_of(self, name):
+        """Every gid an account holds: its primary gid and the gids of the groups that list it."""
+        return ({self.users[name][1]} if name in self.users else set()) | self.listed.get(name, set())
+
+    def holders(self, gid):
+        """Every principal of a gid: the accounts whose primary gid it is and the names the groups of that gid list."""
+        return sorted({self.canon(n) for n in set(self.users) | set(self.listed) if gid in self.gids_of(n)})
+
+    def members(self, name):
+        """Every principal of the group `name` (none where no source has the group)."""
+        got = self.group(name)
+        return [] if got is None else self.holders(got[0])
+
+    def gid_of(self, token):
+        """The gid a sudo runas group token stands for (`#id`, or a name resolved to its gid); None where no source has the group."""
+        if re.match(r"#[0-9]+\Z", token):
+            return int(token[1:])
+        got = self.group(token)
+        return None if got is None else got[0]
+
+    def gid_name(self, gid):
+        return next((n for n, v in sorted(self.groups.items()) if v is not None and v[0] == gid), None)
+
+
+def getent(db, key):
+    """The first record `getent <db> <key>` answers, None when no source has the key (status 2); any other failure is Unread."""
+    r = run([tool("getent"), db, key])
+    if r.returncode == 2:
+        return None
+    if r.returncode != 0 or not r.stdout.strip():
+        raise Unread("getent %s %s failed: %s" % (db, key, (r.stderr or r.stdout).strip()[:60]))
+    return r.stdout.strip().splitlines()[0]
+
+
+def find_account():
+    """The passwd fields of aether, or None when no source knows aether by name: the file, else getent."""
+    for line in read_text("/etc/passwd").splitlines():
+        f = line.split(":")
+        if f[0] == AETHER:
+            return f
+    record = getent("passwd", AETHER)
+    return record.split(":") if record is not None else None
+
+
+def table_gids(view, subject):
+    """{gid: name} of the root-equivalent groups: the named table, and the subject's primary group."""
+    out = {}
+    for name in ROOT_EQUIVALENT_GROUPS:
+        got = view.group(name)
+        if got is not None:
+            out[got[0]] = name
+    out.setdefault(subject.gid, view.gid_name(subject.gid) or "gid:%d" % subject.gid)
+    return out
+
+
+def reach_aliases(edges, view):
+    """Edges of the names other than root and temper that hold root's or temper's uid: such a name IS that identity (F1)."""
+    for name, uid, canon in view.aliases():
+        edges.add(node("u", name), node("u", canon), "account %s has uid %d, the uid of %s" % (name, uid, canon))
+
+
+def reach_groups(edges, view, subject, gids, exempt):
+    """Edges of every group membership; what aether's own processes hold is read only where aether is no admin and exists (`exempt`)."""
+    held_by = collections.defaultdict(set)  # principal -> gids
+    for gid in gids:
+        for member in view.holders(gid):
+            held_by[member].add(gid)
+    if AETHER not in exempt:
+        r = run([tool("id"), "-G", AETHER])
+        if r.returncode != 0 or not r.stdout.split() or not all(x.isdigit() for x in r.stdout.split()):
+            raise Unread("id -G %s failed" % AETHER)
+        held = {int(x) for x in r.stdout.split()}
+        for st in pids_of(Subject(AETHER, AETHER, (view.uid, view.gid))).values():
+            held.update(int(x) for x in st.get("Gid", []) + st.get("Groups", []))
+        held_by[AETHER] |= held & set(gids)
+    for who, mine in held_by.items():
+        for gid in sorted(mine):
+            edges.add(node("u", who), node("g", gids[gid]),
+                      "holds group %s (gid %d), which reaches temper or root" % (gids[gid], gid))
+
+
+def sudo_rules(name):
+    """[(runas text, the rule line)] of `sudo -l -U name`; no sudo rule at all is the answer "not allowed" (status 0 or not)."""
+    r = run([tool("sudo"), "-l", "-U", name])
+    text = r.stdout + r.stderr
+    if r.returncode != 0 and "not allowed" not in text:  # root is never asked for a password: only "not allowed" is an answer
+        raise Unread("sudo -l -U %s failed: %s" % (name, text.strip()[:80]))
+    rules, in_rules, open_rule = [], False, False
+    for raw in r.stdout.splitlines():
+        line = " ".join(raw.split())
+        if not line:
+            continue
+        if re.match(r"User \S+ may run the following commands on \S+:\Z", line):
+            in_rules = True
+        elif SUDO_HEADINGS.match(line):
+            in_rules = False
+        elif line.startswith("("):
+            m = re.match(r"\(([^)]*)\)", line)
+            if m is None:
+                raise Unread("sudo -l -U %s: a rule line with an unclosed runas list: %s" % (name, line[:40]))
+            rules.append((m.group(1).strip(), line))
+            open_rule = line.endswith(",")
+        elif in_rules and not open_rule:
+            raise Unread("sudo -l -U %s: a rule line with no runas list: %s" % (name, line[:40]))
+        else:
+            open_rule = in_rules and line.endswith(",")
+    return rules
+
+
+def reach_sudo(o, edges, view, subject, gids, exempt):
+    """Edges of every sudo rule of every principal outside `exempt` (the admins): to a user (runas), to a group (runas group), to anyone
+    (ALL, a negation list, a `%group` or `+netgroup` set: whoever is outside the named exclusions is not bounded)."""
+    for who in sorted(view.users):
+        if view.uid_of(who) == 0 or view.canon(who) in exempt:  # uid 0 is root, whatever its name (a second name of it is an alias, red unless listed)
+            continue
+        try:
+            rules = sudo_rules(who)
+        except Unread as e:
+            o.unread.append("aether: %s" % e)
+            continue
+        src = node("u", view.canon(who))
+        for runas, line in rules:
+            users, _, groups = runas.partition(":")
+            utoks = [t.strip() for t in users.split(",") if t.strip()]
+            gtoks = [t.strip() for t in groups.split(",") if t.strip()]
+            power = "sudo runas (%s) reaches temper or root: %s" % (runas, line[:60])
+            if any(t == "ALL" or t[:1] in ("%", "+") for t in utoks) or "ALL" in gtoks:
+                edges.add(src, ANYONE, power)  # anyone outside the excluded set (a `%group` / `+netgroup` is not resolved)
+                continue
+            for token in utoks:
+                if not token.startswith("!"):
+                    edges.add(src, node("u", view.principal(token)), power)
+            for token in gtoks:
+                if not token.startswith("!"):
+                    gid = view.gid_of(token)
+                    edges.add(src, node("g", gids.get(gid, view.gid_name(gid) if gid is not None else token)), power)
+
+
+# polkit: a rule file grants through `return polkit.Result.YES` (or AUTH_SELF*) under conditions; the conditions are read as a
+# conjunction of `subject.user == "n"`, `subject.isInGroup("g")` and terms that do not name a subject (`action.id == ...`,
+# `subject.local`, `subject.active`); a rule it cannot read that way is Unread, never green.
+POLKIT_STRING = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
+POLKIT_USER = re.compile(r'\s*(?:subject\.user\s*===?\s*("[^"]*")|("[^"]*")\s*===?\s*subject\.user)\s*\Z')
+POLKIT_GROUP = re.compile(r'\s*subject\.isInGroup\(\s*("[^"]*")\s*\)\s*\Z')
+POLKIT_NEUTRAL = re.compile(r'\s*(?:action\.id\s*===?\s*"[^"]*"|action\.id\.indexOf\(\s*"[^"]*"\s*\)\s*===?\s*0'
+                            r'|subject\.(?:local|active|system_unit)(?:\s*===?\s*(?:true|"[^"]*"))?)\s*\Z')
+ELSE = object()
+
+
+def polkit_split(text, op):
+    parts, depth, start, i, quote = [], 0, 0, 0, None
+    while i < len(text):
+        c = text[i]
+        if quote:
+            quote = None if c == quote else quote
+            i += 2 if c == "\\" else 1
+            continue
+        if c in "\"'":
+            quote = c
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif depth == 0 and text.startswith(op, i):
+            parts.append(text[start:i])
+            start = i + len(op)
+            i += len(op)
+            continue
+        i += 1
+    return parts + [text[start:]]
+
+
+def polkit_wrapped(term):
+    """Whether the first parenthesis of `term` closes at its last character."""
+    if not term.startswith("("):
+        return False
+    term, depth, quote = re.sub(r"\\.", "__", term), 0, None  # an escaped character is no quote and no parenthesis
+    for i, c in enumerate(term):
+        if quote:
+            quote = None if c == quote else quote
+        elif c in "\"'":
+            quote = c
+        elif c in "()":
+            depth += 1 if c == "(" else -1
+            if depth == 0:
+                return i == len(term) - 1
+    return False
+
+
+def polkit_who(cond):
+    """The subjects a condition admits: None (everyone) or a frozenset of ("u", name) / ("g", name); Unread for a form it cannot read."""
+    alts = polkit_split(cond, "||")
+    if len(alts) > 1:
+        parts = [polkit_who(a) for a in alts]
+        return None if any(x is None for x in parts) else frozenset().union(*parts)
+    terms = polkit_split(cond, "&&")
+    if len(terms) > 1:
+        users, groups = [], []
+        for t in terms:
+            w = polkit_who(t)
+            if w is not None:
+                (users if all(x[0] == "u" for x in w) else groups).append(w)
+        pick = users or groups  # a conjunction admits at most what its narrowest user term admits
+        return None if not pick else (frozenset.intersection(*pick) if users else pick[0])
+    term = cond.strip()
+    if polkit_wrapped(term):
+        return polkit_who(term[1:-1])
+    m = POLKIT_USER.match(term)
+    if m:
+        return frozenset([("u", (m.group(1) or m.group(2)).strip('"'))])
+    m = POLKIT_GROUP.match(term)
+    if m:
+        return frozenset([("g", m.group(1).strip('"'))])
+    if POLKIT_NEUTRAL.match(term):
+        return None
+    raise Unread("polkit condition not read: %s" % term[:50])
+
+
+def polkit_returns(path, text):
+    """[(result, [conditions])] of every `return polkit.Result.X` of a rule file."""
+    code = re.sub(r'("(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\')|//[^\n]*|/\*.*?\*/', lambda m: m.group(1) or " ", text, flags=re.S)
+    stack, found, pending, i = [], [], None, 0  # stack of [condition or None, a single statement]
+    while i < len(code):
+        c = code[i]
+        if pending is not None and not c.isspace() and c != "{":  # a statement without braces after `if (...)` / `else`
+            stack.append([pending, True])
+            pending = None
+        m = POLKIT_STRING.match(code, i) if c in "\"'" else None
+        if m:
+            i = m.end()
+            continue
+        m = re.compile(r"(?<![\w.])if\s*\(").match(code, i)
+        if m:
+            depth, j = 1, m.end()
+            while j < len(code) and depth:
+                q = POLKIT_STRING.match(code, j) if code[j] in "\"'" else None  # a parenthesis inside a string does not count
+                depth, j = depth + (code[j] == "(") - (code[j] == ")"), q.end() if q else j + 1
+            pending = code[m.end():j - 1]
+            i = j
+            continue
+        if re.compile(r"(?<![\w.])else\b").match(code, i):
+            if stack and stack[-1][1]: stack.pop()  # an `else` ends the statement before it that has no `;`
+            pending, i = (ELSE if pending is None else pending), i + 4
+            continue
+        m = re.compile(r"(?<![\w.])return\s+polkit\.Result\.(\w+)").match(code, i)
+        if m:
+            found.append((m.group(1), [e[0] for e in stack if e[0] is not None and e[0] is not ELSE]))
+            i = m.end()
+            continue
+        if c == "{":
+            if stack and stack[-1][1]: raise Unread("polkit rule %s: a block or object literal as the body of a statement without braces" % path)
+            stack.append([pending, False])
+            pending = None
+        elif c == "}":  # the brace ends the single statements still open inside its block (no `;` before it), then the block
+            while stack and stack.pop()[1]: pass
+        elif c == ";":
+            while stack and stack[-1][1]:
+                stack.pop()
+        i += 1
+    if len(re.findall(r"polkit\.Result\b", code)) != len(found) or "`" in code:  # a template literal is not read
+        raise Unread("polkit rule %s uses polkit.Result in a form it cannot follow" % path)
+    return found
+
+
+def reach_polkit(edges, view):
+    """Edges of the polkit rule files of POLKIT_RULE_DIRS (/etc, /run, /usr/local/share, /usr/share): a rule that grants (YES, AUTH_SELF) to a principal other than root gives
+    it root (an `addAdminRule` names the identities that approve as administrators: they act as root)."""
+    everyone = [node("u", c) for c in sorted({view.canon(n) for n in view.users}) if c != view.canonical(0)]
+    for d in POLKIT_RULE_DIRS:
+        listing = host_read(d, "list")
+        if listing.state == UNREADABLE:
+            raise Unread("cannot list %s: %s" % (d, listing.why))
+        for name in listing.data or ():
+            if not name.endswith(".rules"):
+                continue
+            path = d + "/" + name
+            text = need(path).data.decode("utf-8", "replace")
+            who = set()
+            for result, conds in polkit_returns(path, text):
+                if result not in POLKIT_GRANTS and result not in POLKIT_NOT_GRANTS:
+                    raise Unread("polkit rule %s returns polkit.Result.%s: not known" % (path, result))
+                if result in POLKIT_GRANTS:
+                    admitted = polkit_who(" && ".join("(%s)" % c for c in conds)) if conds else None
+                    who |= {("*", "")} if admitted is None else set(admitted)
+            if "addAdminRule" in text:
+                who |= {({"user": "u", "group": "g"}[k], n) for k, n in re.findall(r"unix-(user|group):([\w.-]+)", text)}
+            for kind, n in sorted(who):
+                members = everyone if kind == "*" else ([node("u", view.canon(n))] if kind == "u" else [node("u", m) for m in view.members(n)])
+                for m in members:
+                    edges.add(m, node("u", view.canonical(0)), "polkit rule %s grants it root (%s)" % (path, "everyone" if kind == "*" else ("user " if kind == "u" else "group ") + n))
+
+
+def reach_units(edges, view):
+    """Units: every exec / environment path of any unit with a component aether may write or owns (the whole-chain check of D9): aether
+    then runs as the unit's user (root where none). Read only for an aether that exists and is no admin."""
+    uid = view.uid
+    blocks = units()
+    paths = set()
+    for d in blocks:
+        paths |= unit_files(d)
+    if not paths:
+        return
+    hits, _ = chain_hits(Subject(AETHER, AETHER, (uid, view.gid)), paths, (), uid)
+    for d in blocks:
+        user = d.get("User") or "0"  # a unit without a User runs as uid 0
+        user = view.principal("#" + user) if user.isdigit() else view.canon(user)
+        for path in sorted(unit_files(d) & set(hits)):
+            comp, how = hits[path]
+            text = ("unit %s: %s is owned by aether" % (d.get("Id", "?"), comp) if how == "owned" else
+                    "unit %s: path %s: component %s writable by aether" % (d.get("Id", "?"), path, comp))
+            edges.add(node("u", AETHER), node("u", user), text + ", so aether runs as " + user)
+
+
+def timer_findings(user):
+    """Cron and at jobs of `user`: its crontab (the Debian and the Red Hat spool), the lines naming it in /etc/crontab and /etc/cron.d,
+    its `atq` lines (no atq with no at spool is no at job)."""
+    out = []
+    for spool in CRON_SPOOLS:
+        if present(spool + user):
+            out.append("timers: crontab of " + user)
+    files = list(CRON_FILES)
+    for d in CRON_DIRS:
+        listing = host_read(d, "list")
+        if listing.state == UNREADABLE:
+            raise Unread("cannot list %s: %s" % (d, listing.why))
+        files += [d + "/" + n for n in listing.data or ()]
+    for path in files:
+        got = host_read(path)
+        if got.state == UNREADABLE:
+            raise Unread("cannot read %s: %s" % (path, got.why))
+        for line in (got.data.decode("utf-8", "replace").splitlines() if got.state == READ else ()):
+            w = line.split()
+            if w and not w[0].startswith("#") and "=" not in w[0]:
+                who = w[1] if w[0].startswith("@") and len(w) > 1 else (w[5] if len(w) > 5 else None)
+                if who == user:
+                    out.append("timers: crontab line of %s in %s" % (user, path))
+    try:
+        r = run([tool("atq")])
+    except Unread:
+        if is_dir("/var/spool/cron/atjobs") or is_dir("/var/spool/at"):
+            raise
+        return out
+    if r.returncode != 0:
+        raise Unread("atq failed")
+    for line in r.stdout.splitlines():
+        c = line.split()
+        if c and c[-1] == user:
+            out.append("timers: at job %s of %s" % (c[0], user))
+    return out
+
+
+def closure_red(edges, allowed, targets):
+    """The red lines: every principal outside `allowed` that reaches a target (with its path)."""
+    found = edges.reached(targets | {node("u", a) for a in allowed})
+    out = []
+    targets = targets | {node("u", a) for a in allowed}
+    for src in sorted(found, key=lambda x: (x != node("u", AETHER), x)):
+        who = src[2:]
+        if src.startswith("u:") and who not in allowed:
+            for dst, power in edges.table[src]:  # every edge that reaches, each with its path
+                if dst in targets or dst in found:
+                    out.append("aether: %s%s (path: %s)" % ("" if who == AETHER else "principal %s: " % who, power,
+                                                            " -> ".join(shown(x) for x in [src] + edges.path(dst, found))))
+    return out
+
+
+ACCOUNT_NAME = re.compile(r"[a-z_][a-z0-9_.-]*\$?\Z")
+
+
+def untrusted_directory(owner):
+    """(path, owner uid, mode) of the first directory on the way to ADMINS, "/" included, that is a link, not owned by `owner`, or group- or
+    other-writable (whoever writes it replaces the list), else None; a directory that cannot be read is Unread."""
+    path = os.path.dirname(ADMINS)
+    while True:
+        got = host_read(path, "lstat")
+        if got.state != READ:
+            raise Unread("cannot read %s: %s" % (path, got.why))
+        if not stat.S_ISDIR(got.st.st_mode) or got.st.st_uid != owner or got.st.st_mode & 0o022:
+            return path, got.st.st_uid, got.st.st_mode & 0o7777
+        if path == "/":  # the walk ends AT the root directory, which is checked like every other
+            return None
+        path = os.path.dirname(path)
+
+
+def read_admins(o):
+    """The account names of ADMINS (one per line; blank lines and `#` comments skipped), the owner's admin accounts that the reach
+    closure allows (C-BB-AETHER-HUMAN). An absent list is an empty one (a cloud host); a list that is not a regular file of root's that
+    nobody else writes, in directories of root's that nobody else writes, is red and is not believed (the names it holds may be anyone's); a line that is not an account name is Unread."""
+    got = host_read(ADMINS, "nofollow")
+    if got.state == ABSENT:
+        return frozenset()
+    if got.state != READ:
+        raise Unread("cannot read %s: %s" % (ADMINS, got.why))
+    owner = os.geteuid() if ROOT else 0
+    if got.st.st_uid != owner or got.st.st_mode & 0o022:
+        o.rules.append("aether: %s is not root-only (owner uid %d, mode %o)" % (ADMINS, got.st.st_uid, got.st.st_mode & 0o7777))
+        return frozenset()
+    spoiled = untrusted_directory(owner)
+    if spoiled:
+        o.rules.append("aether: %s is not root-only (directory %s: owner uid %d, mode %o)" % ((ADMINS,) + spoiled))
+        return frozenset()
+    names = set()
+    for number, line in enumerate(got.data.decode("utf-8", "replace").splitlines(), 1):
+        name = line.split("#", 1)[0].strip()
+        if name and not ACCOUNT_NAME.match(name):
+            raise Unread("%s line %d is not an account name" % (ADMINS, number))
+        if name:
+            names.add(name)
+    return frozenset(names)
+
+
+def read_aether(ctx):
+    """C-BB-AETHER-HUMAN and B4 R: v2 admits only if the closure of the principals that reach root, temper or a root-equivalent group
+    is {root, temper, the scratch uid} plus the accounts of the root-only list ADMINS. aether (the owner's login on bigboy, where the
+    list names it) is read no further; on a host whose list does not name it, it is an account like any other. ONE check, no baseline.
+    The list is read first and on every host, and the closure runs with or without an aether account (a rebuilt cloud host has none:
+    no source knows it by name or uid); an unreadable source is unread."""
+    o = Obs()
+    if ctx["take"]:  # the baseline is the scratch uid's; this check has none
+        return o
+    try:
+        listed = read_admins(o)
+        account = find_account()
+    except Unread as e:
+        o.unread.append("aether: %s" % e)
+        return o
+    try:
+        if account is not None:
+            passwd_line(0, account, "the passwd line of aether")
+    except Unread:
+        o.unread.append("aether: passwd line of aether is malformed")
+        return o
+    subject = ctx["subject"]
+    edges = Edges()
+    try:
+        view = View(account, {0: "root", subject.uid: subject.user})
+        gids = table_gids(view, subject)
+    except Unread as e:
+        o.unread.append("aether: %s" % e)
+        return o
+    admins = frozenset(view.canon(n) for n in listed)
+    allowed = {"root", subject.user, view.canon(ctx["taken_as"])} | admins | set(listed)  # raw listed names too: an alias is a name, not its uid
+    exempt = admins if account is not None else admins | {AETHER}  # aether is read (as a subject of its own) only where it exists and is no admin
+    reach_aliases(edges, view)
+    steps = [lambda: reach_groups(edges, view, subject, gids, exempt), lambda: reach_sudo(o, edges, view, subject, gids, exempt),
+             lambda: reach_polkit(edges, view)]
+    if AETHER not in exempt:
+        steps.append(lambda: reach_units(edges, view))
+    for step in steps:
+        try:
+            step()
+        except Unread as e:
+            o.unread.append("aether: %s" % e)
+    o.rules.extend(closure_red(edges, allowed, {node("g", n) for n in gids.values()} | {ANYONE}))
+    return o
+
+
+READERS = {"MOUNTS": read_mounts, "D1": read_d1, "D2": read_d2, "D3": read_d3, "D4": read_d4, "D5": read_d5,
+           "D6": read_d6, "D7": read_d7, "D8": read_d8, "D9": read_d9, "D11": read_d11, "D12": read_d12, "AETHER": read_aether}
+
+
+# ---- baseline, judgement, output ---------------------------------------------------------------------------------
+
+def load_baseline():
+    text = trusted(BASELINE)
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise Refused("baseline is not JSON: %s" % e)
+    classes, stage = data.get("classes"), data.get("stage", {})
+    if not isinstance(classes, dict) or not isinstance(stage, dict):
+        raise Refused("baseline has no classes object")
+    keys = {}
+    for cls, entries in classes.items():
+        if cls not in CLASSES or not isinstance(entries, list):
+            raise Refused("baseline class %s is unknown or not a list" % cls)
+        for e in entries:
+            if not isinstance(e, dict) or not isinstance(e.get("key"), str) or not e["key"].strip() or not str(e.get("reason", "")).strip():
+                raise Refused("baseline %s has an entry without its key or its reason: %s" % (cls, json.dumps(e)[:80]))
+            keys.setdefault(cls, set()).add(e["key"])
+    pin = stage.get("rev")
+    if pin is not None and (not isinstance(pin, dict) or not str(pin.get("value", "")).strip() or not str(pin.get("reason", "")).strip()):
+        raise Refused("baseline stage.rev has no value or no reason")
+    return keys, (pin["value"] if pin else None), data.get("taken_as")
+
+
+def collect(subject, take, baseline, pin, taken_as):
+    walked, skipped = search_space()
+    ctx = {"subject": subject, "take": take, "walked": walked, "skipped": skipped, "baseline": baseline, "pin": pin, "taken_as": taken_as}
+    results = {}
+    for cls in CLASSES:
+        try:
+            results[cls] = READERS[cls](ctx)
+        except Refused:  # an integrity mismatch is a refusal of the whole call (83), never one class's verdict
+            raise
+        except Unread as e:
+            o = Obs()
+            o.unread.append(str(e))
+            results[cls] = o
+        except Exception as e:
+            o = Obs()
+            o.unread.append("%s: %s" % (type(e).__name__, e))
+            results[cls] = o
+    return walked, skipped, results
+
+
+# Names that only root sees never reach stdout (uid temper reads it): D5's setuid/capability paths and D11's unix socket paths.
+ROOT_ONLY = {"D5": lambda key: True, "D11": lambda key: key.startswith("unix ")}
+
+
+def hold_back(cls, red):
+    """(the red lines that may be printed, the root-only ones): a `new:` / `gone:` line whose key names something only root sees."""
+    held = [x for x in red if cls in ROOT_ONLY and x.split(": ", 1)[0] in ("new", "gone") and ROOT_ONLY[cls](x.split(": ", 1)[1])]
+    return [x for x in red if x not in held], held
+
+
+def root_only_file(cls, held):
+    """The held-back lines in /run/temper/drift-read.<cls> (0600, root:root, written to a temporary file and renamed); its path."""
+    d = ROOT + RUN_DIR
+    got = host_read(RUN_DIR, "lstat")
+    if got.state == UNREADABLE:
+        raise Refused("cannot read %s: %s" % (RUN_DIR, got.why))
+    if got.state == ABSENT:
+        os.makedirs(d, mode=0o755, exist_ok=True)
+    elif not stat.S_ISDIR(got.st.st_mode) or got.st.st_uid != (os.geteuid() if ROOT else 0) or got.st.st_mode & 0o022:
+        raise Refused("%s is not a directory of root's, not group- or other-writable" % RUN_DIR)
+    tmp = os.path.join(d, ".drift-read.%s.%d" % (cls, os.getpid()))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("\n".join(held) + "\n")
+    os.rename(tmp, os.path.join(d, "drift-read." + cls))
+    return RUN_DIR + "/drift-read." + cls
+
+
+def judge(cls, o, baseline):
+    red = list(o.rules)
+    base = baseline.get(cls, set())
+    red += ["new: " + k for k in sorted(o.keys - base)]
+    if cls in TWO_WAY and not o.unread:  # an incomplete read cannot claim that a baselined key is gone
+        red += ["gone: " + k for k in sorted(base - o.keys) if k not in RUN_USER_PATTERNS]
+    return "red" if red else ("unread" if o.unread else "green"), red
+
+
+def take(user, rev):
+    subject = Subject("temper", user)
+    when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    walked, skipped, results = collect(subject, True, {}, None, user)
+    unread = [c for c in CLASSES if results[c].unread]
+    if unread:
+        refuse("no baseline from a partial read; unread: " + "; ".join("%s (%s)" % (c, " | ".join(results[c].unread)) for c in unread)[:600])
+    broken = [c + ": " + r for c in CLASSES for r in results[c].rules]
+    if broken:
+        refuse("the scratch uid breaks a rule class: " + "; ".join(broken)[:300])
+    primary = groups_map().get(subject.gid)
+    held = {k.split(":", 1)[1] for k in results["D1"].keys} | ({primary} if primary else set())
+    reach = [g for g in ROOT_EQUIVALENT_GROUPS if g in held and not (g == primary == GATE_GROUP)]  # (B4 F6) a group of the table the uid is in or holds
+    if reach:
+        refuse("the scratch uid %s reaches a root-equivalent group: %s" % (user, ", ".join(reach)))
+    reason = "taken as scratch uid %s (uid temper's grants) %s" % (user, when)
+    classes = {c: [{"key": k, "reason": reason} for k in sorted(results[c].keys)] for c in CLASSES if results[c].keys}
+    classes["MOUNTS"] = [e for e in classes.get("MOUNTS", []) if e["key"] not in RUN_USER_PATTERNS] + [
+        {"key": k, "reason": RUN_USER_REASON} for k in RUN_USER_PATTERNS]
+    out = {"version": 1, "taken_as": user, "taken": when, "classes": classes, "stage": {}}
+    if rev:
+        out["stage"]["rev"] = {"value": rev, "reason": "the revision the stage pins, given at take"}
+    sys.stdout.write(json.dumps(out, indent=1, sort_keys=True) + "\n")
+    return 0
+
+
+def compare():
+    baseline, pin, taken_as = load_baseline()
+    subject = Subject("temper", "temper")
+    walked, skipped, results = collect(subject, False, baseline, pin, taken_as)
+    lines = ["drift-read subject=%s uid=%d baseline=%s" % (subject.user, subject.uid, BASELINE)]
+    lines += ["mount %s %s walked" % m for m in walked] + ["mount %s %s excluded" % m for m in skipped]
+    verdicts = {}
+    for cls in CLASSES:
+        status, red = judge(cls, results[cls], baseline)
+        verdicts[cls] = status
+        lines.append("%s %s" % (cls, status))
+        red, held = hold_back(cls, red)
+        lines += ["  red: " + x for x in red]
+        if held:
+            lines.append("  red: %d new, %d gone name(s) held back; root-only file %s" % (
+                sum(x.startswith("new: ") for x in held), sum(x.startswith("gone: ") for x in held), root_only_file(cls, held)))
+        lines += ["  unread: " + x for x in results[cls].unread]
+        lines += ["  note: " + x for x in results[cls].notes]
+    lines += ["not-read: " + x for x in NOT_READ]
+    lines.append("unread-classes: " + (" ".join(c for c in CLASSES if verdicts[c] == "unread") or "-"))
+    word = "red" if "red" in verdicts.values() else ("unread" if "unread" in verdicts.values() else "green")
+    lines.append("result: " + word)
+    sys.stdout.write("\n".join(lines) + "\n")
+    return {"green": 0, "red": 82, "unread": 83}[word]
+
+
+def main(argv):
+    global ROOT, BIN, ENV
+    root = os.environ.get("DRIFT_ROOT")
+    if root is not None:
+        marker = host_read(os.path.join(root, MARKER))
+        if marker.state != READ:
+            refuse("DRIFT_ROOT holds no " + MARKER)
+        ROOT = root.rstrip("/")
+        BIN = tuple(x for x in os.environ.get("DRIFT_BIN", "").split(":") if x)
+    ENV = {"PATH": ":".join(BIN), "LC_ALL": "C", "HOME": "/nonexistent"}
+    if len(argv) == 1:
+        return compare()
+    if argv[1] == "take" and len(argv) in (3, 4):
+        return take(argv[2], argv[3] if len(argv) == 4 else None)
+    refuse("takes no argument, or `take <user> [<rev-md5>]`")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except (Refused, Unread) as e:
+        sys.stderr.write("drift-read: refused: %s\n" % e)
+        sys.exit(83)
+    except Exception as e:  # a write that failed or a state the script did not foresee refuses too: never an uncaught exit 1
+        sys.stderr.write("drift-read: refused: %s: %s\n" % (type(e).__name__, e))
+        sys.exit(83)
