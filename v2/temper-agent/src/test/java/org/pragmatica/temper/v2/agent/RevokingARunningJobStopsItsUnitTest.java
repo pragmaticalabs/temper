@@ -39,7 +39,7 @@ class RevokingARunningJobStopsItsUnitTest {
         var polled = host.loopReplying(revoking(ID)).pollOnce();
 
         assertThat(polled.isSuccess()).as("the poll goes on (C-POLL-ISOLATE)").isTrue();
-        assertThat(host.alarms.stream().filter(alarm -> alarm.step().equals("revoke")).map(alarm -> alarm.ticket()).toList()).as("the ticket named").containsExactly(Option.some(ID));
+        assertThat(host.alarms.stream().map(alarm -> alarm.ticket()).toList()).as("the ticket named").containsExactly(Option.some(ID));
         assertThat(host.has(ID, BookPaths.GRANT)).as("grant.json").isTrue();
         assertThat(host.has(ID, BookPaths.ACCEPT)).as("accept.json").isTrue();
     }

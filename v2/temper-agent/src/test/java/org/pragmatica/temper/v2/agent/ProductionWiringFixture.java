@@ -24,7 +24,9 @@ import org.pragmatica.temper.v2.agent.book.UnitIdentity;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.window.DockerMark;
 import org.pragmatica.temper.v2.agent.window.WindowSample;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.entry.PollReply;
@@ -39,6 +41,8 @@ import static org.pragmatica.lang.Unit.unit;
 /// the wiring is re-assembled here, so a wrong part in `AgentMain` is seen by every test that uses this fixture.
 final class ProductionWiringFixture {
     static final long B = 1L << 30;
+    /// The window baseline production writes into every `grant.json` (`RunWindow.grantText`, the one writer: a baseline that cannot be read fails the grant).
+    static final WindowSample BASELINE = WindowSample.windowSample(UtcInstant.fromWire("2026-12-03T09:00:00Z"), 0, Map.of(), 0, DockerMark.dockerMark(0, 0, "Thu 2026-12-03 09:00:00 UTC"));
 
     /// Every unit the production wiring stopped, and what the stop is scripted to answer.
     static final class Stop implements UnitStop {
@@ -102,8 +106,7 @@ final class ProductionWiringFixture {
     }
 
     void running(TicketId id) throws IOException {
-        accepted(id);
-        Files.writeString(ticket(id).resolve(BookPaths.GRANT), "{\"epoch\":1,\"answer_seq\":3,\"b\":" + B + "}");
+        granted(id, BASELINE);
     }
 
     /// A granted ticket whose accept carries a spec with the run deadline `seconds`: the grant is the baseline's.
