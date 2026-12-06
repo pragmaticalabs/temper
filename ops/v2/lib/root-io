@@ -10,6 +10,8 @@ subprocess and never imports it.
   mkdir [--mode OCT] [-p] PATH                a directory, its mode exact whatever the umask
   install-from-commit --src DIR --commit SHA --dest PATH [--subdir P]
                                               the tree of one commit, from git objects, never the working tree
+  show-from-commit --src DIR --commit SHA [--subdir P] (--list | PATH)
+                                              one file of the tree of one commit, or `MODE PATH` per file: read-only, never the working tree
   host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
 
 Exit: 0 ok/READ  2 usage  10 ABSENT  11 UNREADABLE  12 REFUSE (nothing was changed)  13 FAIL (something may have been changed: the
@@ -272,7 +274,7 @@ def parse_global(argv):
     TERM_AFTER[0] = c.term
     c.rest = argv[i:]
     if not c.rest:
-        usage("no subcommand (canon read write mkdir install-from-commit host-read)")
+        usage("no subcommand (canon read write mkdir install-from-commit show-from-commit host-read)")
     return c
 
 
@@ -657,6 +659,42 @@ def cmd_install(c, args):
     return OK
 
 
+def cmd_show(c, args):
+    opts = {"--src": None, "--commit": None, "--subdir": None}
+    listing, rest, i = False, [], 0
+    while i < len(args):
+        if args[i] in opts and i + 1 < len(args):
+            opts[args[i]] = args[i + 1]
+            i += 2
+        elif args[i] == "--list":
+            listing = True
+            i += 1
+        elif args[i].startswith("--"):
+            usage("show-from-commit --src DIR --commit FULLSHA [--subdir P] (--list | PATH)")
+        else:
+            rest.append(args[i])
+            i += 1
+    if not (opts["--src"] and opts["--commit"]) or len(rest) != (0 if listing else 1):
+        usage("show-from-commit needs --src, --commit and exactly one of --list or PATH")
+    if not re.fullmatch(r"[0-9a-f]{40}", opts["--commit"]):
+        usage("--commit must be a full lowercase 40-hex sha, not a ref or an abbreviation")
+    if not c.seam:
+        chain_check(c.chain, GIT, "tool")
+    entries = commit_entries(c.chain, opts["--src"], opts["--commit"], opts["--subdir"])
+    if listing:
+        sys.stdout.write("".join("%04o %s\n" % (mode, rel) for rel, mode, _ in entries))
+        return OK
+    if rest[0].endswith("/"):
+        refuse("path %r ends with '/', it names a directory, not a file" % rest[0])
+    want = "/".join(components("/" + rest[0], "path"))
+    for rel, _, data in entries:
+        if rel == want:
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+            return OK
+    raise Done(ABSENT, "ABSENT: %s is not in commit %s" % (rest[0], opts["--commit"]))
+
+
 def git_command(holder, alt, *verb):
     """THE one (argv, env) of every git call root-io makes. argv: git never reads repo-supplied code or config (hooks and fsmonitor off, no
     transport); env: the complete environment (nothing inherited), no system or global config, no replace refs, no prompt, no lazy fetch,
@@ -830,7 +868,7 @@ def cmd_host_read(c, args):
     raise Done(UNREADABLE, "UNREADABLE: %s exited %d%s" % (base, r.returncode, (": " + text) if text else ""))
 
 
-COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install,
+COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install, "show-from-commit": cmd_show,
             "host-read": cmd_host_read}
 
 
