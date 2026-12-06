@@ -182,6 +182,7 @@ class RootIoShowTest {
         assertThat(show("--list", "a.txt").rc()).as("<<both>>").isEqualTo(USAGE);
         assertThat(show("a.txt", "b.txt").rc()).as("<<two paths>>").isEqualTo(USAGE);
         assertThat(show("--nope", "a.txt").rc()).as("<<unknown option>>").isEqualTo(USAGE);
+        assertThat(show("--nope").rc()).as("<<an unknown option alone is not taken for the path>>").isEqualTo(USAGE);
     }
 
     @Test
