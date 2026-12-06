@@ -81,7 +81,8 @@ class JobBookWriterStartsTheJobTest {
                                                                                        stop),
                                                                          "cloudbb-9",
                                                                          "v2-test",
-                                                                         Clock.systemUTC()));
+                                                                         Clock.systemUTC(),
+                                                                         alarm -> {}));
 
             return new Book(tickets, writer, host, stop);
         }

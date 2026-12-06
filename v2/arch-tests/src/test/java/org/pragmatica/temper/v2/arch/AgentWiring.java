@@ -1,5 +1,13 @@
 package org.pragmatica.temper.v2.arch;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.lang.classfile.ClassFile;
+import java.net.URI;
+import java.lang.classfile.Instruction;
+import java.lang.classfile.constantpool.ClassEntry;
+import java.lang.classfile.instruction.ConstantInstruction;
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -33,9 +41,9 @@ import com.tngtech.archunit.core.domain.JavaModifier;
 ///   public) that is not: a method that overrides one of a supertype outside the analysed classes (a JDK or library contract: the
 ///   framework calls it), a record accessor, an enum `values`/`valueOf`, a member of the JBCT marker record `unused`, or synthetic.
 /// - THE CODEC CRITERION (C-SSTART-REFLECT): a record that the one JSON codec decodes is built by reflection, which no call edge shows. So a
-///   reached unit that calls the codec (`org.pragmatica.json.JsonMapper`, a method named `read...`) and holds the class literal of a record
-///   reaches that record's canonical constructor. Both halves are needed: a decode call nothing reaches reaches nothing, and a class literal
-///   passed to any other call reaches nothing.
+///   reached unit that calls the codec (`org.pragmatica.json.JsonMapper`, a method named `read...`) with the class literal of a record AS
+///   THE ARGUMENT of that call reaches that record's canonical constructor (C-V234-R1: a literal elsewhere in the same unit is no argument of it).
+///   Both halves are needed: a decode call nothing reaches reaches nothing, and a class literal passed to any other call reaches nothing.
 ///   An entry is UNWIRED when no reached unit reaches it and the register of pending seams does not name it.
 final class AgentWiring {
     private static final Pattern LAMBDA_OF = Pattern.compile("lambda\\$(.+)\\$\\d+");
@@ -83,8 +91,45 @@ final class AgentWiring {
                                                ? ANY_ARITY
                                                : access.getTarget().getRawParameterTypes().size())));
         type.getFieldAccessesFromSelf().forEach(access -> add(edges, access.getOrigin(), new Edge(access.getTargetOwner(), TOUCH, 0)));
+        var arguments = argumentLiterals(type);
+
         type.getCodeUnits()
-            .forEach(unit -> unit.getReferencedClassObjects().forEach(literal -> add(edges, unit, new Edge(literal.getValue(), LITERAL, 0))));
+            .forEach(unit -> unit.getReferencedClassObjects()
+                                 .stream()
+                                 .filter(literal -> arguments.getOrDefault(unit.getName() + unit.getDescriptor(), Set.of()).contains(literal.getValue().getName()))
+                                 .forEach(literal -> add(edges, unit, new Edge(literal.getValue(), LITERAL, 0))));
+    }
+
+    /// The class literals of each method of `type` (keyed by name and descriptor) that are the ARGUMENT of a codec call: the instruction that
+    /// loads the literal is immediately followed by the call, so nothing else consumes it first (`Objects.requireNonNull(Foo.class)` is a call of
+    /// its own in between, a literal that is stored or mapped is followed by no codec call). The class file is read, because the call graph
+    /// ArchUnit builds has no arguments (MARKED GUESS: the codec's `read...` methods take the target class last, as `readString(text, Foo.class)`).
+    private static Map<String, Set<String>> argumentLiterals(JavaClass type) {
+        var arguments = new HashMap<String, Set<String>>();
+
+        type.getSource().ifPresent(source -> ClassFile.of().parse(bytes(source.getUri())).methods().forEach(method -> method.code().ifPresent(code -> {
+            var instructions = code.elementList().stream().filter(Instruction.class::isInstance).map(Instruction.class::cast).toList();
+
+            for (var index = 0; index + 1 < instructions.size(); index++) {
+                if (instructions.get(index) instanceof ConstantInstruction.LoadConstantInstruction load
+                    && load.constantEntry() instanceof ClassEntry literal
+                    && instructions.get(index + 1) instanceof InvokeInstruction call
+                    && call.owner().asInternalName().equals(JSON_CODEC.replace('.', '/'))
+                    && call.name().stringValue().startsWith("read")) {
+                    arguments.computeIfAbsent(method.methodName().stringValue() + method.methodType().stringValue(), key -> new HashSet<>())
+                             .add(literal.asInternalName().replace('/', '.'));
+                }
+            }
+        })));
+        return arguments;
+    }
+
+    private static byte[] bytes(URI uri) {
+        try (var in = uri.toURL().openStream()) {
+            return in.readAllBytes();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     private static void add(Map<JavaCodeUnit, List<Edge>> edges, JavaCodeUnit origin, Edge edge) {
@@ -152,13 +197,7 @@ final class AgentWiring {
                 instantiated.add(unit.getOwner());
             }
             edges.forEach(this::follow);
-            if (decodes(edges)) {
-                edges.stream().filter(edge -> edge.name().equals(LITERAL)).map(Edge::owner).filter(JavaClass::isRecord).forEach(this::decoded);
-            }
-        }
-
-        private static boolean decodes(List<Edge> edges) {
-            return edges.stream().anyMatch(edge -> edge.owner().getName().equals(JSON_CODEC) && edge.name().startsWith("read"));
+            edges.stream().filter(edge -> edge.name().equals(LITERAL)).map(Edge::owner).filter(JavaClass::isRecord).forEach(this::decoded);
         }
 
         /// The codec builds the record through its canonical constructor: one parameter per component.

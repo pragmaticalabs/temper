@@ -18,6 +18,8 @@ public interface TicketStore {
     Result<Boolean> sealed(TicketId id);
     /// Whether the ticket has a `record.json`, durable or not (`BookPaths.SEALED` is there).
     Result<Boolean> recorded(TicketId id);
+    /// Whether the agent recorded a cancel of the ticket (`BookPaths.CANCEL` is there).
+    Result<Boolean> cancelRequested(TicketId id);
     /// The ticket's `accept.json`, or `none` when the file is proven absent.
     Result<Option<AcceptRecord>> accept(TicketId id);
     /// The budget of the ticket's `grant.json`, or `none` when the file is proven absent.

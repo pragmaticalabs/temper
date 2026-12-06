@@ -2,9 +2,9 @@ package org.pragmatica.temper.v2.agent.unit;
 
 import java.time.Clock;
 import java.util.List;
+import java.util.function.Consumer;
 
 import org.pragmatica.lang.Cause;
-import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -32,8 +32,15 @@ import static org.pragmatica.lang.Unit.unit;
 ///
 /// `AlreadySealed` is DONE, not an error (the poll before this one sealed it): the record is durable, so nothing is written, and the
 /// unit is released again only when it is still loaded (a stop that failed after the record was durable is retried by the next poll,
-/// `Sealer.release`; a unit that is gone needs no stop). MARKED GUESSES: `cancelRequested` is false (a cancel revokes the job and never
-/// seals it, `HostExtras`); `submittedAt` is the unit's own start, else this clock (the offer carries no submission time and the
+/// `Sealer.release`; a unit that is gone needs no stop). A ticket with no `grant.json` is not in the book (revoked, IB1 step 4) and is not
+/// read: it has no baseline to seal against. `cancelRequested` is the agent's own record of a cancel it received (`cancel.json`, written by
+/// `Cancellation` before the revoke), so a cancelled job whose revoke failed after the stop seals as cancelled, not as a lost signal.
+///
+/// ISOLATION (C-V234-R1 item 1): the sweep is per ticket and never fails. A ticket whose read or seal fails raises a local alarm that names it
+/// (`SealAlarm`) and the sweep goes on to the next ticket; the poll's other steps (extras, `cancels[]`) never depend on the sweep. Recovery:
+/// FER (degrade forward). The guarantee is that one ticket's persistent failure holds back only that ticket's record, and the mechanism is the
+/// per-ticket `fold`; the failed ticket keeps its unit and its files, so the next poll reads and seals it again. Pinned by
+/// `SealOfOneTicketNeverBlocksTheOthersTest`. MARKED GUESSES: `submittedAt` is the unit's own start, else this clock (the offer carries no submission time and the
 /// controller reads none back from the record); `epoch` is the epoch the agent owns now (a ticket of an older epoch was discarded when
 /// this one was adopted).
 public record SealSweep(TicketStore tickets,
@@ -43,7 +50,8 @@ public record SealSweep(TicketStore tickets,
                         Sealer sealer,
                         String host,
                         String agentVersion,
-                        Clock clock) {
+                        Clock clock,
+                        Consumer<SealAlarm> alarms) {
     public SealSweep(TicketStore tickets,
                      UnitIdentities identities,
                      CommandRunner runner,
@@ -51,7 +59,8 @@ public record SealSweep(TicketStore tickets,
                      Sealer sealer,
                      String host,
                      String agentVersion,
-                     Clock clock) {
+                     Clock clock,
+                     Consumer<SealAlarm> alarms) {
         this.tickets = tickets;
         this.identities = identities;
         this.runner = runner;
@@ -60,6 +69,7 @@ public record SealSweep(TicketStore tickets,
         this.host = host;
         this.agentVersion = agentVersion;
         this.clock = clock;
+        this.alarms = alarms;
         Components.nonNull(this);
     }
 
@@ -70,22 +80,39 @@ public record SealSweep(TicketStore tickets,
                                       Sealer sealer,
                                       String host,
                                       String agentVersion,
-                                      Clock clock) {
-        return new SealSweep(tickets, identities, runner, manager, sealer, host, agentVersion, clock);
+                                      Clock clock,
+                                      Consumer<SealAlarm> alarms) {
+        return new SealSweep(tickets, identities, runner, manager, sealer, host, agentVersion, clock, alarms);
     }
 
-    /// One pass: every started ticket's unit is read, and an ended one is sealed. A failure ends the pass; the next poll runs it again.
+    /// One pass: every started ticket's unit is read, and an ended one is sealed, each ticket on its own. A failure is the ticket's alarm and
+    /// never the pass's (FER, see the type's text); the next poll runs the pass again.
     public Result<Unit> sweep(long epoch) {
         return tickets.tickets()
-                      .flatMap(ids -> sequence(ids,
-                                               id -> started(id, epoch)));
+                      .onFailure(cause -> alarms.accept(SealAlarm.ofSweep(cause)))
+                      .fold(cause -> success(unit()),
+                            ids -> each(ids, epoch));
+    }
+
+    private Result<Unit> each(List<TicketId> ids, long epoch) {
+        return ids.stream()
+                  .map(id -> isolated(id, epoch))
+                  .reduce(success(unit()),
+                          (left, right) -> left);
+    }
+
+    private Result<Unit> isolated(TicketId id, long epoch) {
+        return started(id, epoch).onFailure(cause -> alarms.accept(SealAlarm.ofTicket(id, cause)))
+                      .fold(cause -> success(unit()),
+                            done -> success(unit()));
     }
 
     private Result<Unit> started(TicketId id, long epoch) {
-        return identities.find(id)
-                         .flatMap(found -> found.isPresent()
-                                           ? read(id, epoch)
-                                           : success(unit()));
+        return Result.all(identities.find(id),
+                          tickets.grant(id))
+                     .flatMap((found, granted) -> found.isPresent() && granted.isPresent()
+                                                  ? read(id, epoch)
+                                                  : success(unit()));
     }
 
     private Result<Unit> read(TicketId id, long epoch) {
@@ -125,15 +152,23 @@ public record SealSweep(TicketStore tickets,
 
     private Result<SealJob> job(TicketId id, long epoch, UnitStatus status) {
         return Result.all(tickets.accept(id),
-                          submittedAt(status))
-                     .map((accept, submitted) -> jobOf(id,
-                                                       epoch,
-                                                       submitted,
-                                                       accept.flatMap(AcceptRecord::spec)));
+                          submittedAt(status),
+                          tickets.cancelRequested(id))
+                     .map((accept, submitted, cancelled) -> jobOf(id,
+                                                                  epoch,
+                                                                  submitted,
+                                                                  accept.flatMap(AcceptRecord::spec),
+                                                                  cancelled));
     }
 
-    private SealJob jobOf(TicketId id, long epoch, UtcInstant submittedAt, Option<Spec> spec) {
-        return SealJob.sealJob(RecordBuilder.recordBuilder(id, host, epoch, agentVersion, submittedAt, spec, false),
+    private SealJob jobOf(TicketId id, long epoch, UtcInstant submittedAt, Option<Spec> spec, boolean cancelRequested) {
+        return SealJob.sealJob(RecordBuilder.recordBuilder(id,
+                                                           host,
+                                                           epoch,
+                                                           agentVersion,
+                                                           submittedAt,
+                                                           spec,
+                                                           cancelRequested),
                                spec.map(stated -> stated.net() == NetMode.ISOLATED).or(false));
     }
 
@@ -146,12 +181,5 @@ public record SealSweep(TicketStore tickets,
         return status instanceof Loaded loaded
                ? loaded.execMainStart()
                : none();
-    }
-
-    private static Result<Unit> sequence(List<TicketId> items, Fn1<Result<Unit>, TicketId> step) {
-        return items.stream()
-                    .reduce(success(unit()),
-                            (done, item) -> done.flatMap(finished -> step.apply(item)),
-                            (left, right) -> left);
     }
 }
