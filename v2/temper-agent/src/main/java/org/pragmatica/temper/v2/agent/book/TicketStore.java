@@ -5,6 +5,7 @@ import java.util.List;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 
 /// What the job book reads of the ticket directories, already typed: the parsing of `accept.json` and `grant.json` is the
@@ -20,6 +21,8 @@ public interface TicketStore {
     Result<Boolean> recorded(TicketId id);
     /// Whether the agent recorded a cancel of the ticket (`BookPaths.CANCEL` is there).
     Result<Boolean> cancelRequested(TicketId id);
+    /// The instant of the ticket's grant (the window baseline's `at` in its `grant.json`), or `none` when the file is proven absent.
+    Result<Option<UtcInstant>> grantedAt(TicketId id);
     /// The ticket's `accept.json`, or `none` when the file is proven absent.
     Result<Option<AcceptRecord>> accept(TicketId id);
     /// The budget of the ticket's `grant.json`, or `none` when the file is proven absent.

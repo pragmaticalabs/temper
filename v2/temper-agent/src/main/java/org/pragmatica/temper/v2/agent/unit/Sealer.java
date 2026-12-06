@@ -17,6 +17,7 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.Exit.Lost;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
@@ -85,7 +86,7 @@ public record Sealer(CommandRunner runner,
 
         return refuseSealed(id).flatMap(free -> tickets.recorded(id))
                            .flatMap(recorded -> recorded
-                                                ? confirmed(id)
+                                                ? confirmed(job)
                                                 : fresh(job));
     }
 
@@ -113,28 +114,47 @@ public record Sealer(CommandRunner runner,
                          .flatMap(status -> factsOf(job, status))
                          .flatMap(job.builder()::record)
                          .flatMap(codec::encode)
-                         .flatMap(bytes -> written(id, bytes));
+                         .flatMap(bytes -> written(job, bytes));
     }
 
     /// The record is there and not durable: the same bytes are forced and the directory synced again, then marked, then released.
-    private Result<Sealed> confirmed(TicketId id) {
+    private Result<Sealed> confirmed(SealJob job) {
+        var id = job.builder().id();
+
         return writer.confirm(id)
-                     .flatMap(hash -> released(id, hash));
+                     .flatMap(hash -> released(job, hash));
     }
 
-    private Result<Sealed> released(TicketId id, String hash) {
-        return release(id).map(released -> Sealed.sealed(id, hash));
+    private Result<Sealed> released(SealJob job, String hash) {
+        var id = job.builder().id();
+
+        return releasedUnit(job).map(released -> Sealed.sealed(id, hash));
     }
 
-    private Result<Sealed> written(TicketId id, RecordBytes bytes) {
+    private Result<Sealed> written(SealJob job, RecordBytes bytes) {
+        var id = job.builder().id();
+
         return writer.write(id, bytes)
-                     .flatMap(wrote -> release(id))
+                     .flatMap(wrote -> releasedUnit(job))
                      .map(released -> Sealed.sealed(id,
                                                     bytes.hash()));
     }
 
+    /// A ticket whose unit never started has no unit to stop (`IdentityStop` would refuse it: no recorded identity); every other seal releases.
+    private Result<Unit> releasedUnit(SealJob job) {
+        return job.startFailed()
+               ? success(unit())
+               : release(job.builder().id());
+    }
+
     private Result<SealFacts> factsOf(SealJob job, UnitStatus status) {
-        return ExitTable.exit(status).flatMap(exit -> closed(job, status, exit));
+        return exitOf(job, status).flatMap(exit -> closed(job, status, exit));
+    }
+
+    private static Result<Exit> exitOf(SealJob job, UnitStatus status) {
+        return job.startFailed()
+               ? success(Lost.lost(LostReason.START_FAILED))
+               : ExitTable.exit(status);
     }
 
     private Result<SealFacts> closed(SealJob job, UnitStatus status, Exit exit) {

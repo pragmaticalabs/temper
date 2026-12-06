@@ -15,6 +15,7 @@ import org.pragmatica.temper.v2.agent.adapter.DriftSource;
 import org.pragmatica.temper.v2.agent.adapter.HostBook;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
 import org.pragmatica.temper.v2.agent.adapter.Refusals;
+import org.pragmatica.temper.v2.agent.adapter.Failures;
 import org.pragmatica.temper.v2.agent.adapter.Unknowns;
 import org.pragmatica.temper.v2.agent.adapter.TermsSource;
 import org.pragmatica.temper.v2.agent.book.TicketBytes;
@@ -79,7 +80,7 @@ final class WiredFixture {
 
     /// The production poll source over a store the caller built (a real ticket directory), quiet guards and drift.
     static HostPollSource source(FakeHost host, TicketStore store, TicketBytes bytes, Refusals refusals, Unknowns unknowns) {
-        return HostPollSource.hostPollSource(host.files(), store, bytes, BookFixture.AGENT, PLENTY, terms(), refusals, unknowns, quietDrift(), alarm -> {});
+        return HostPollSource.hostPollSource(host.files(), store, bytes, BookFixture.AGENT, PLENTY, terms(), refusals, unknowns, Failures.failures(), quietDrift(), alarm -> {});
     }
 
     static HostPollSource source(FakeHost host, FakeTickets tickets, DiskProbe disk, Refusals refusals, List<Alarm> raised) {
@@ -87,7 +88,7 @@ final class WiredFixture {
     }
 
     static HostPollSource source(FakeHost host, FakeTickets tickets, DiskProbe disk, Refusals refusals, DriftSource drift, List<Alarm> raised) {
-        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT, disk, terms(), refusals, Unknowns.unknowns(), drift, raised::add);
+        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), tickets, BookFixture.AGENT, disk, terms(), refusals, Unknowns.unknowns(), Failures.failures(), drift, raised::add);
     }
 
     /// A drift guard that finds the host as its terms say.

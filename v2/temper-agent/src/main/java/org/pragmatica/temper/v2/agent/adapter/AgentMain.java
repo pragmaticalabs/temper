@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Contract;
@@ -26,6 +27,7 @@ import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
 import org.pragmatica.temper.v2.agent.unit.SealSweep;
+import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitStarter;
@@ -122,6 +124,8 @@ public sealed interface AgentMain {
                                          WindowAdapters.reader(host, runner, HostClock.system()));
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop);
         var unknowns = Unknowns.unknowns();
+        var failures = Failures.failures();
+        Consumer<TicketAlarm> alarms = ((Consumer<TicketAlarm>) failures::record).andThen(seams.alarms());
         var sealer = Sealer.sealer(runner,
                                    argv.manager(),
                                    window,
@@ -137,7 +141,7 @@ public sealed interface AgentMain {
                                         config.host(),
                                         HostPollSource.AGENT_VERSION,
                                         HostClock.system(),
-                                        seams.alarms());
+                                        alarms);
         var creation = DiskTicketCreation.diskTicketCreation(onDisk);
         var writer = JobBookWriter.jobBookWriter(tickets,
                                                  creation,
@@ -159,6 +163,7 @@ public sealed interface AgentMain {
                                                                terms,
                                                                refusals,
                                                                unknowns,
+                                                               failures,
                                                                HostDrift.hostDrift(files,
                                                                                    TreeAdapters.rootedTree(host),
                                                                                    runner,
@@ -176,9 +181,8 @@ public sealed interface AgentMain {
                                                    writer,
                                                    refusals,
                                                    unknowns,
-                                                   seams.alarms()),
-                                 HostExtras.hostExtras(Cancellation.cancellation(tickets, creation, revocation),
-                                                       seams.alarms()),
+                                                   alarms),
+                                 HostExtras.hostExtras(Cancellation.cancellation(tickets, creation, revocation), alarms),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);
     }

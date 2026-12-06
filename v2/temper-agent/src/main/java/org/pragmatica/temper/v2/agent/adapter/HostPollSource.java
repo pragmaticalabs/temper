@@ -46,6 +46,7 @@ public record HostPollSource(HostFiles files,
                              TermsSource terms,
                              Refusals refusals,
                              Unknowns unknowns,
+                             Failures failures,
                              DriftSource drift,
                              Consumer<Alarm> alarms) implements PollSource {
     public static final String AGENT_VERSION = "v2-s2wp9";
@@ -58,6 +59,7 @@ public record HostPollSource(HostFiles files,
                           TermsSource terms,
                           Refusals refusals,
                           Unknowns unknowns,
+                          Failures failures,
                           DriftSource drift,
                           Consumer<Alarm> alarms) {
         this.files = files;
@@ -68,6 +70,7 @@ public record HostPollSource(HostFiles files,
         this.terms = terms;
         this.refusals = refusals;
         this.unknowns = unknowns;
+        this.failures = failures;
         this.drift = drift;
         this.alarms = alarms;
         Components.nonNull(this);
@@ -81,9 +84,20 @@ public record HostPollSource(HostFiles files,
                                                 TermsSource terms,
                                                 Refusals refusals,
                                                 Unknowns unknowns,
+                                                Failures failures,
                                                 DriftSource drift,
                                                 Consumer<Alarm> alarms) {
-        return new HostPollSource(files, tickets, bytes, agentCgroup, disk, terms, refusals, unknowns, drift, alarms);
+        return new HostPollSource(files,
+                                  tickets,
+                                  bytes,
+                                  agentCgroup,
+                                  disk,
+                                  terms,
+                                  refusals,
+                                  unknowns,
+                                  failures,
+                                  drift,
+                                  alarms);
     }
 
     @Override
@@ -150,7 +164,8 @@ public record HostPollSource(HostFiles files,
                             refusals.listed(),
                             unknowns.listed(),
                             sealed,
-                            alarmTexts(guards, drifted));
+                            Stream.concat(alarmTexts(guards, drifted).stream(),
+                                          failures.listed().stream()).toList());
     }
 
     private static List<String> alarmTexts(GuardReading guards, DriftReading drifted) {

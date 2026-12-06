@@ -33,7 +33,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// `AlreadySealed` is DONE, not an error (the poll before this one sealed it): the record is durable, so nothing is written, and the
 /// unit is released again only when it is still loaded (a stop that failed after the record was durable is retried by the next poll,
 /// `Sealer.release`; a unit that is gone needs no stop). A ticket with no `grant.json` is not in the book (revoked, IB1 step 4) and is not
-/// read: it has no baseline to seal against. `cancelRequested` is the agent's own record of a cancel it received (`cancel.json`, written by
+/// read: it has no baseline to seal against. A granted ticket with no `unit.json` is sealed LOST(`start-failed`) once past its run deadline. `cancelRequested` is the agent's own record of a cancel it received (`cancel.json`, written by
 /// `Cancellation` before the revoke), so a cancelled job whose revoke failed after the stop seals as cancelled, not as a lost signal.
 ///
 /// ISOLATION (C-V234-R1 item 1): the sweep is per ticket and never fails. A ticket whose read or seal fails raises a local alarm that names it
@@ -109,10 +109,56 @@ public record SealSweep(TicketStore tickets,
 
     private Result<Unit> started(TicketId id, long epoch) {
         return Result.all(identities.find(id),
-                          tickets.grant(id))
-                     .flatMap((found, granted) -> found.isPresent() && granted.isPresent()
-                                                  ? read(id, epoch)
-                                                  : success(unit()));
+                          tickets.grantedAt(id))
+                     .flatMap((found, granted) -> granted.map(at -> found.isPresent()
+                                                                    ? read(id, epoch)
+                                                                    : unstarted(id, epoch, at))
+                                                         .or(success(unit())));
+    }
+
+    /// A granted ticket with no `unit.json` never had its unit started (a start that fails on every poll, alarmed per poll by the book). Nothing
+    /// else moves such a RUNNING ticket to a terminal state, so past its run deadline, counted from the grant, it is sealed LOST(`start-failed`)
+    /// (C-POLL-ISOLATE-A). A spec without a run deadline has none to pass and is left to the next poll's start [guess]. The seal releases no unit:
+    /// there is none.
+    private Result<Unit> unstarted(TicketId id, long epoch, UtcInstant grantedAt) {
+        return tickets.accept(id)
+                      .flatMap(accept -> overdue(accept, grantedAt)
+                                         ? sealUnstarted(id,
+                                                         epoch,
+                                                         accept.flatMap(AcceptRecord::spec))
+                                         : success(unit()));
+    }
+
+    private boolean overdue(Option<AcceptRecord> accept, UtcInstant grantedAt) {
+        return accept.flatMap(AcceptRecord::spec)
+                     .flatMap(Spec::runDeadlineSeconds)
+                     .map(seconds -> grantedAt.value()
+                                              .plusSeconds(seconds)
+                                              .isBefore(clock.instant()))
+                     .or(false);
+    }
+
+    private Result<Unit> sealUnstarted(TicketId id, long epoch, Option<Spec> spec) {
+        return Result.all(UtcInstant.utcInstant(clock.instant()),
+                          tickets.cancelRequested(id))
+                     .map((now, cancelled) -> SealJob.startFailed(RecordBuilder.recordBuilder(id,
+                                                                                              host,
+                                                                                              epoch,
+                                                                                              agentVersion,
+                                                                                              now,
+                                                                                              spec,
+                                                                                              cancelled),
+                                                                  isolated(spec)))
+                     .flatMap(sealer::seal)
+                     .fold(cause -> cause instanceof UnitError.AlreadySealed
+                                    ? success(unit())
+                                    : cause.<Unit> result(),
+                           done -> success(unit()));
+    }
+
+    private static boolean isolated(Option<Spec> spec) {
+        return spec.map(stated -> stated.net() == NetMode.ISOLATED)
+                   .or(false);
     }
 
     private Result<Unit> read(TicketId id, long epoch) {
@@ -169,7 +215,7 @@ public record SealSweep(TicketStore tickets,
                                                            submittedAt,
                                                            spec,
                                                            cancelRequested),
-                               spec.map(stated -> stated.net() == NetMode.ISOLATED).or(false));
+                               isolated(spec));
     }
 
     private Result<UtcInstant> submittedAt(UnitStatus status) {
