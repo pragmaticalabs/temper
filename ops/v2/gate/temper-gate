@@ -89,7 +89,7 @@ ACT_FORMS = ("gate ", "confined ")
 # one is refused before any source is read, so a stale caller can never reach an evaluator through a row that lingers in a file.
 DROPPED = frozenset(("sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read", "v1-controller-restart",
                      "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop", "unseed",
-                     "seed-host"))  # seed-host (C-V2-LAYOUT-B): a root provisioning act, its apply writes the ledger; never a gate row
+                     "seed-host", "controller-deploy"))  # seed-host (C-V2-LAYOUT-B): a root provisioning act, its apply writes the ledger; controller-deploy (C-134N 6): a root owner act; neither is a gate row
 
 
 class Refusal(Exception):
@@ -675,15 +675,24 @@ def read_limits(env):
     return limits
 
 
+def check_program(env, program):
+    """Step 7's last look (C-V2-LAYOUT-B): a program under PREFIX is installed (root-owned, not group- or other-writable, no symlink: the input
+    checks) or the act refuses 83 naming it, never a fallback to another path or to PATH. A system program (/usr/bin/...) is the system's."""
+    if program.startswith(PREFIX + "/"):
+        if host_read(INPUT, env.path(program), env.owner)[0] == ABSENT:
+            raise Refusal(83, "program %s absent: not installed" % program)
+
+
 def act_form(env, row_id, argv):
     """Steps 1-7: the caller, then the one evaluator (sources, row, argv match, target, condition), then the one exec of
-    the template's vector. Nothing is exec'd unless every step passed for this row and this argv."""
+    the template's vector (its program under PREFIX installed, check_program). Nothing is exec'd unless every step passed for this row and this argv."""
     check_caller(env)
     act = Act(argv)
     evaluate(env, row_id, act)
     limits = read_limits(env)
     if act.vector[0].startswith("@"):
         raise Refusal(USAGE, "builtin %s is not in this build" % act.vector[0])
+    check_program(env, act.vector[0])
     env.execve(env.systemd_run,
                [env.systemd_run, "--scope", "--quiet", "--collect", "--slice=system.slice",
                 "--unit=temper-gate-%s-%d" % (row_id, env.self_pid), "--"] + act.vector,

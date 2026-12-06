@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
 
 /// `derive.py` refuses a frozen input that is not the frozen shape: its counts (a dropped id exactly once, three `first-act:` lines,
-/// three `map:` lines, thirteen `from <stage>` parts, the four moved script paths) are the guard that keeps the derivation from
+/// three `map:` lines, thirteen `from <stage>` parts, the three moved script paths and the two C7 acts) are the guard that keeps the derivation from
 /// silently dropping the wrong thing (C-V224-R1 4: the mutants that loosened each count survived until these cases).
 class RowsDeriveGuardsTest {
     static final String FROZEN_GATES = GateData.read("frozen-r13j/host-gates.rows");

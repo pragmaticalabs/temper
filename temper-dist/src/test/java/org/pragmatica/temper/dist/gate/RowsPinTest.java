@@ -29,11 +29,11 @@ class RowsPinTest {
     static final String FROZEN_ENTRY_POINTS_MD5 = "e4ee9c38adbbb7567fabc250874aa1ed";
     static final String FROZEN_HOST_STEPS_MD5 = "51a0d2046621c6c7f50942260848afc6";
 
-    static final String HOST_GATES_ROWS_MD5 = "06368350e4aca754c9191f5d02d162a9";
+    static final String HOST_GATES_ROWS_MD5 = "f177101a30d71415c5e8d97e6253bcb6";
     static final String ENTRY_POINTS_ROWS_MD5 = "45727d8057e257fa98be7b313e0be3fd";
 
     static final String PROSE_CLAUSE = ", and `unseed` leaves them";
-    /// C-V2-LAYOUT-A: the four surviving script paths move under the one v2 prefix (derive.py PATH); the frozen copies keep the old one.
+    /// C-V2-LAYOUT-A: the three surviving script paths move under the one v2 prefix (derive.py PATH); the frozen copies keep the old one.
     static final String SUPERSEDED_DIR = "/usr/local/lib/temper-gate/";
     static final String V2_GATE_LIB = "/usr/local/lib/temper-v2/gate/lib/";
 
@@ -55,10 +55,10 @@ class RowsPinTest {
     }
 
     @Test
-    void theFrozenCopies_keepTheSupersededPath_andTheLiveRowsHoldTheNewOneFourTimes() {
+    void theFrozenCopies_keepTheSupersededPath_andTheLiveRowsHoldTheNewOneThreeTimes() {
         assertThat(GateData.read("frozen-r13j/host-gates.rows")).contains(SUPERSEDED_DIR);
         assertThat(GateData.read("host-gates.rows")).doesNotContain(SUPERSEDED_DIR);
-        assertThat(GateData.read("host-gates.rows").split(java.util.regex.Pattern.quote(V2_GATE_LIB), -1)).hasSize(5);
+        assertThat(GateData.read("host-gates.rows").split(java.util.regex.Pattern.quote(V2_GATE_LIB), -1)).hasSize(4);
     }
 
     @Test

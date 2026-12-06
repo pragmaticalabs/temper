@@ -41,7 +41,6 @@ class RowsLintTest {
     @Test
     void theLiveRows_runEachScriptAtItsMirroredPathUnderThePrefix() {
         assertThat(ROWS).contains("act: gate /usr/local/lib/temper-v2/gate/lib/drift-read | target:",
-                                  "act: gate /usr/local/lib/temper-v2/gate/lib/controller-deploy {sha256} | target:",
                                   "--slice=user.slice /usr/local/lib/temper-v2/gate/lib/alloc {bytes} | target:",
                                   "--slice=system.slice /usr/local/lib/temper-v2/gate/lib/alloc {bytes} | target:");
         assertThat(ROWS).doesNotContain(RowsLint.SUPERSEDED);

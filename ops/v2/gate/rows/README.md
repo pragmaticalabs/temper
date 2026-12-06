@@ -6,6 +6,8 @@ They are derived, never hand-edited: `python3 -I derive.py frozen-r13j .` writes
 
 C-V2-LAYOUT-B: the `seed-host` row is dropped too (a root provisioning act, home `/usr/local/lib/temper-v2/provision/seed-host`, run by the provisioner, never by uid temper through the gate: its `apply` writes the ledger, C-BB2-LEDGER-PATH 1); the lint refuses a row with that id, not the word, and the one prose clause that named `unseed` went with the row, so `derive.py` carries no prose edit any more.
 
-C-V2-LAYOUT-A: the derivation also moves the four surviving script paths (`alloc` x2, `controller-deploy`, `drift-read`) from the superseded `/usr/local/lib/temper-gate/` to `/usr/local/lib/temper-v2/gate/lib/` (the installed layout mirrors `ops/v2` under one prefix); `frozen-r13j/` keeps the old path, `RowsLint.paths` refuses any other temper-owned path in a live row.
+C-134N 6 / C-V2-LAYOUT-B: the `controller-deploy` row is dropped too (a root owner act; no production code issues it as uid temper), and the two C7 acts run `/usr/local/lib/temper-v2/provision/oomd-dropins on|off` (the drop-ins and `systemd-oomd` only; B5 installs it, until then the gate refuses 83: an absent program under the prefix is never exec'd). `alloc` (the two OOM-test acts) has no ops/v2 file yet: its path under `gate/lib/` is a placeholder [guess].
+
+C-V2-LAYOUT-A: the derivation also moves the four surviving script paths (`alloc` x2, `drift-read`) from the superseded `/usr/local/lib/temper-gate/` to `/usr/local/lib/temper-v2/gate/lib/` (the installed layout mirrors `ops/v2` under one prefix); `frozen-r13j/` keeps the old path, `RowsLint.paths` refuses any other temper-owned path in a live row.
 
 Path deviation (F9): the frozen design places these files in `ops/host-gates/` (host-gates.rows:24, design-v2-r13.md:2820); this repository keeps them in `ops/v2/gate/rows/`, next to G1's gate and G4's drift-read under `ops/v2/gate/`; no design change.

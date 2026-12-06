@@ -121,7 +121,8 @@ class GateSurfaceTest {
                                           "state, data = host_read(FILE, env.path(\"/etc/passwd\"))",
                                           "state, data = host_read(FILE, memory_max_path(env, m.group(1)))",
                                           "state, out = host_read(COMMAND, (\"systemctl show %s\" % unit, command))",
-                                          "state, data = host_read(FILE, env.path(\"/proc/1/limits\"))");
+                                          "state, data = host_read(FILE, env.path(\"/proc/1/limits\"))",
+                                          "if host_read(INPUT, env.path(program), env.owner)[0] == ABSENT:");
         assertThat(lines).as("--parse is given its input as bytes, never a path").contains("def parse_form(stdin):");
     }
 }
