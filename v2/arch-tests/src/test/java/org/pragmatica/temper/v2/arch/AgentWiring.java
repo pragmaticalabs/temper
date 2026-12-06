@@ -32,12 +32,18 @@ import com.tngtech.archunit.core.domain.JavaModifier;
 /// - An ENTRY is a public method or constructor of a public type (every enclosing type public too; the members of an interface are
 ///   public) that is not: a method that overrides one of a supertype outside the analysed classes (a JDK or library contract: the
 ///   framework calls it), a record accessor, an enum `values`/`valueOf`, a member of the JBCT marker record `unused`, or synthetic.
+/// - THE CODEC CRITERION (C-SSTART-REFLECT): a record that the one JSON codec decodes is built by reflection, which no call edge shows. So a
+///   reached unit that calls the codec (`org.pragmatica.json.JsonMapper`, a method named `read...`) and holds the class literal of a record
+///   reaches that record's canonical constructor. Both halves are needed: a decode call nothing reaches reaches nothing, and a class literal
+///   passed to any other call reaches nothing.
 ///   An entry is UNWIRED when no reached unit reaches it and the register of pending seams does not name it.
 final class AgentWiring {
     private static final Pattern LAMBDA_OF = Pattern.compile("lambda\\$(.+)\\$\\d+");
     private static final String TOUCH = "<touch>";
     private static final String INIT = "<init>";
     private static final String CLINIT = "<clinit>";
+    private static final String LITERAL = "<literal>";
+    private static final String JSON_CODEC = "org.pragmatica.json.JsonMapper";
     private static final int ANY_ARITY = -1;
 
     private AgentWiring() {}
@@ -77,6 +83,8 @@ final class AgentWiring {
                                                ? ANY_ARITY
                                                : access.getTarget().getRawParameterTypes().size())));
         type.getFieldAccessesFromSelf().forEach(access -> add(edges, access.getOrigin(), new Edge(access.getTargetOwner(), TOUCH, 0)));
+        type.getCodeUnits()
+            .forEach(unit -> unit.getReferencedClassObjects().forEach(literal -> add(edges, unit, new Edge(literal.getValue(), LITERAL, 0))));
     }
 
     private static void add(Map<JavaCodeUnit, List<Edge>> edges, JavaCodeUnit origin, Edge edge) {
@@ -144,9 +152,24 @@ final class AgentWiring {
                 instantiated.add(unit.getOwner());
             }
             edges.forEach(this::follow);
+            if (decodes(edges)) {
+                edges.stream().filter(edge -> edge.name().equals(LITERAL)).map(Edge::owner).filter(JavaClass::isRecord).forEach(this::decoded);
+            }
+        }
+
+        private static boolean decodes(List<Edge> edges) {
+            return edges.stream().anyMatch(edge -> edge.owner().getName().equals(JSON_CODEC) && edge.name().startsWith("read"));
+        }
+
+        /// The codec builds the record through its canonical constructor: one parameter per component.
+        private void decoded(JavaClass record) {
+            follow(new Edge(record, INIT, record.getRecordComponents().size()));
         }
 
         private void follow(Edge edge) {
+            if (edge.name().equals(LITERAL)) {
+                return;
+            }
             touched.add(edge.owner());
             if (!edge.name().equals(TOUCH)) {
                 called.computeIfAbsent(edge.name() + "/" + edge.arity(), key -> new ArrayList<>()).add(edge.owner());
