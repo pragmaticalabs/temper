@@ -321,8 +321,6 @@ def ensure_dirs(c, comps, final_mode, parents, create=True):
             last = i == len(comps) - 1
             try:
                 nxt = c.walker.open_at(fd, name, label, 0, True)
-                if last and final_mode is not None:
-                    os.fchmod(nxt, final_mode)
             except Gone as g:
                 if isinstance(g, NotDir):
                     raise Done(FAIL, "FAIL: not a directory: %s" % label)
