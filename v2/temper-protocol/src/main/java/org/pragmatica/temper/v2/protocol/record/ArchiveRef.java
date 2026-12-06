@@ -16,7 +16,8 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 public record ArchiveRef(String sha256, long size, Option<List<Cut>> cuts) {
     private static final int HEX_LENGTH = 64;
 
-    /// One cut: the archive member it was made on and how many bytes of that member were left out.
+    /// One cut: the archive member it was made on and how many bytes of that member were left out. The record names no end: a log member
+    /// (`log`) is cut from its front and keeps its last bytes, a structured member (`reports.xml`) is cut from its back and keeps its first.
     public record Cut(String member, long bytes) {
         public Cut(String member, long bytes) {
             this.member = member;
