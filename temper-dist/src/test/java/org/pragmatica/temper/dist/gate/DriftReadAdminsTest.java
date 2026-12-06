@@ -374,6 +374,17 @@ class DriftReadAdminsTest {
         aetherRed(out, "/etc/temper/admins is not root-only", "directory /etc/temper", "mode 777", "holds group docker (gid 998)");
     }
 
+    /// C-V223-R2: the walk covers every directory on the path INCLUDING "/": a root directory 0777 is red, names "/", and its list is not believed.
+    @Test
+    void notRootOnly_theNamesOfAListUnderAWorldWritableRootDirectory_areNotBelieved() throws Exception {
+        aetherAsTheOwnersLogin();
+        admins("aether\n", "644");
+        box.chmod("777", ".");
+        var out = box.compare();
+
+        aetherRed(out, "/etc/temper/admins is not root-only", "directory /:", "mode 777", "holds group docker (gid 998)");
+    }
+
     /// F7: a FIFO at the list path is refused BEFORE it is opened (opening it for reading blocks until a writer comes): the read is
     /// unread in seconds, not a hang.
     @Test
