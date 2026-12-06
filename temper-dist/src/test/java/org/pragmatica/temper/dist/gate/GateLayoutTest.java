@@ -61,6 +61,15 @@ class GateLayoutTest {
         assertThat(result.out()).isEqualTo("temper-gate: check drift-read ok\n");
     }
 
+    /// The installed file itself (its own `Env()`, no seam) names the real prefix: run from the repo, it is outside it.
+    @Test
+    void theInstalledFileOwnEnv_namesTheRealPrefix() throws Exception {
+        var result = GateFixture.runInstalled("--check", "drift-read");
+
+        assertThat(result.rc()).as(result.err()).isEqualTo(83);
+        assertThat(result.err()).isEqualTo("temper-gate: refuse 83 gate is at %s, not /usr/local/lib/temper-v2/gate/temper-gate\n".formatted(GateFixture.GATE.toRealPath()));
+    }
+
     @Test
     void aGateInstalledOutsideThePrefix_is83_namingWhereItIs_evenWithALibBesideIt() throws Exception {
         gateInPrefix();

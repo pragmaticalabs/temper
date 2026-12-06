@@ -783,7 +783,7 @@ class GateActTest {
 
     /// One target per hole kind and position: (row, the argv with %V% at the hole under test, the hole's kind). `h-unit`'s hole is the choice kind `unit`.
     static Stream<Arguments> hostileHoleTargets() {
-        var values = List.of("../x", "-rf", "a b", "<NUL>", "a/b", "x..y", "\ta", "-");
+        var values = List.of("../x", "-rf", "a b", "<NUL>", "a/b", "x..y", "\ta", "-", "");
         var targets = List.of(Arguments.of("h-cid", "/usr/bin/docker -H unix:///var/run/docker.sock stop %V%", "cid"),
                               Arguments.of("h-sha", "/usr/local/lib/temper-gate/deploy %V%", "sha256"),
                               Arguments.of("h-num", "/usr/local/lib/temper-gate/probe %V% 1", "bytes"),

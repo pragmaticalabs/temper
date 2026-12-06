@@ -188,7 +188,7 @@ class GateHolesTest {
     /// naming the row, never a choice the argv could later equal.
     @ParameterizedTest
     @ValueSource(strings = {"{unit:user@../x.service}", "{unit:user@-rf.service}", "{unit:user@a.service}", "{unit:a.service|user@../x.service}",
-                            "{unit:a/b.service}", "{unit:--now}", "{unit:a..b.service}", "{unit:user@1001..service}", "{unit:user@a", "{unit:user@}",
+                            "{unit:a/b.service}", "{unit:--now}", "{unit:a..b.service}", "{unit:user@1001..service}", "{unit:user@a", "{unit:user@}", "{unit:foo}", "{unit:user@1001.timer}", "{unit:user@01.service}", "{unit:user@10x.service}",
                             "{unit:user@<T>.service}", "{unit:user@<A>.service}", "busybox@sha256:<D>", "/usr/local/lib/temper-gate/../x", "busybox@sha256:zz", "busybox@sha256:../x", "busybox@sha256:0123456789abcdef"})
     void aPlaceholderValueOutsideItsClass_isRefusedByEveryForm_namingTheRow(String token) throws Exception {
         assertEveryForm(token, false);
