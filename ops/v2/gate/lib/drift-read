@@ -1340,7 +1340,7 @@ def untrusted_directory(owner):
     """(path, owner uid, mode) of the first directory on the way to ADMINS, "/" included, that is a link, not owned by `owner`, or group- or
     other-writable (whoever writes it replaces the list), else None; a directory that cannot be read is Unread."""
     path = os.path.dirname(ADMINS)
-    while True:
+    while path != "/":
         got = host_read(path, "lstat")
         if got.state != READ:
             raise Unread("cannot read %s: %s" % (path, got.why))
