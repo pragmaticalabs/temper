@@ -710,7 +710,7 @@ def proven_entries(holder, alt, src, sha, subdir):
                 if name in ("", ".", "..", ".git") or "/" in name or name in names:
                     refuse("the tree has an unsafe path %r" % path)
                 names.add(name)
-                if mode == "40000":
+                if False:
                     below.append((path + "/", entry))
                 elif mode == "120000":
                     refuse("the tree has a symlink at %s" % path)
