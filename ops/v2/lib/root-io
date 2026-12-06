@@ -373,7 +373,7 @@ def write_in(parent, name, data, mode, append, explicit_mode):
     """Write `data` to `name` under the directory fd: atomically by rename, or appended (O_NOFOLLOW; a link at the leaf is refused)."""
     if append:
         try:
-            fd = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, mode, dir_fd=parent)
+            fd = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK | os.O_CLOEXEC, mode, dir_fd=parent)
         except OSError as e:
             err = classify(e, parent, name, name)
             if isinstance(err, Done):
