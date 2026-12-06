@@ -441,7 +441,7 @@ def cmd_read(c, args):
                 except OSError as e:
                     raise Done(UNREADABLE, "UNREADABLE: %s: %s" % (shown, e.strerror))
                 return OK
-            fd = c.walker.open_at(parent, name, shown, os.O_NONBLOCK, False)
+            fd = c.walker.open_at(parent, name, shown, 0, False)
             try:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     raise Done(UNREADABLE, "UNREADABLE: %s is not a regular file" % shown)
