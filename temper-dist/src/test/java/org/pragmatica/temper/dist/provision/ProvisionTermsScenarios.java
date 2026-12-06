@@ -282,6 +282,13 @@ final class ProvisionTermsScenarios {
         aMissingOwnerIsRefusedBeforeAnyWrite(f, script, "SUDO_USER absent");
     }
 
+    static void aSudoUserThatIsTemperIsRefusedBeforeAnyWrite(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.ownerLoginUser("temper");
+        aMissingOwnerIsRefusedBeforeAnyWrite(f, script, "SUDO_USER temper");
+    }
+
     static void aSudoUserThatIsRootIsRefusedBeforeAnyWrite(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 

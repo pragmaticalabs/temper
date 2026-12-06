@@ -242,6 +242,8 @@ class ProvisionMutantTest {
                         "        return \"SKIP\", \"ledger line 1\", \"\"", "foreign ledger line 1"),
                 edit("md-k-b4 a drop-in that cannot be removed again is reported as the check's failure alone", "            if removed.returncode not in (0, 10):", "            if False:",
                      ProvisionTermsScenarios::aDropInThatCannotBeRemovedAgainIsAFailureThatSaysSo, "remove failure is named"),
+                edit("md-k-b2a the owner check lets SUDO_USER temper through", "or owner in (\"root\", TEMPER):", "or owner in (\"root\",):",
+                     ProvisionTermsScenarios::aSudoUserThatIsTemperIsRefusedBeforeAnyWrite, "SUDO_USER temper rc"),
                 foreign("md-k-m3 line 1 accepts any act id: gate", "    if lines[0].split()[1:2] not in ([\"provision\"], [\"seed-host\"]):", "    if False:",
                         "ledger line 1 is gate"),
                 foreign("md-k-m3 line 1 accepts any act id: restore", "    if lines[0].split()[1:2] not in ([\"provision\"], [\"seed-host\"]):", "    if False:",

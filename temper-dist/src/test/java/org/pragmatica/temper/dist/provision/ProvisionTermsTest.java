@@ -141,6 +141,11 @@ class ProvisionTermsTest {
     }
 
     @Test
+    void aSudoUserThatIsTemperIsRefusedBeforeAnyWrite() throws Exception {
+        ProvisionTermsScenarios.aSudoUserThatIsTemperIsRefusedBeforeAnyWrite(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
     void aSudoUserThatIsRootIsRefusedBeforeAnyWrite() throws Exception {
         ProvisionTermsScenarios.aSudoUserThatIsRootIsRefusedBeforeAnyWrite(ProvisionFixture.SCRIPT, work);
     }
