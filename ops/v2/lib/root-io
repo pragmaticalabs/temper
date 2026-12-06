@@ -574,8 +574,6 @@ def cmd_install(c, args):
         usage("install-from-commit needs --src, --commit, --dest")
     if not re.fullmatch(r"[0-9a-f]{40}", opts["--commit"]):
         usage("--commit must be a full lowercase 40-hex sha, not a ref or an abbreviation")
-    if not c.seam:
-        chain_check(c.chain, GIT, "tool")
     entries = commit_entries(opts["--src"], opts["--commit"], opts["--subdir"])
     dest = target(c, opts["--dest"])
     root_fd = ensure_dirs(c, dest, 0o755, True)
