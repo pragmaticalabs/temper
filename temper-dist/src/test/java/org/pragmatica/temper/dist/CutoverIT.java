@@ -199,7 +199,7 @@ class CutoverIT {
                         || k.equals("fake/units/system/cron.service") || k.equals("fake/containers/grafana") || k.endsWith("default.target.wants/desktop-sync.service");
             if (stays && !before.get(k).equals(now.get(k))) { bad.add("changed: " + k); }
         }
-        if (!h.get("fake/procs").contains("4001 aether /usr/bin/bash --login")) { bad.add("the owner's shell process is gone"); }
+        if (!h.has("fake/procs") || !h.get("fake/procs").contains("4001 aether /usr/bin/bash --login")) { bad.add("the owner's shell process is gone"); }
         mutatingCalls(h).stream().filter(l -> l.startsWith("usermod") || l.startsWith("passwd") || l.startsWith("gpasswd") || l.startsWith("pkill") || l.startsWith("loginctl")
                                               || l.startsWith("crontab") || l.startsWith("atrm") || l.startsWith("chage")).forEach(l -> bad.add("an account act ran: " + l));
         h.calls().stream().filter(l -> l.startsWith("usermod") || l.startsWith("gpasswd") || l.startsWith("pkill") || l.startsWith("loginctl") || l.startsWith("crontab")).forEach(l -> bad.add("an account tool was called: " + l));
