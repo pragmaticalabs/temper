@@ -29,7 +29,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// Failure inputs, by test: an argv not in the row ([#anArgvNotInTheRow_is81_withNoExec]), a prefix of the row's argv
 /// ([#aPrefixOfTheRowsArgv_is81_withNoExec], [#noArgv_is81]), a hole of the wrong type or starting with a dash
-/// ([#aHoleOfTheWrongType_is81], [#aHoleStartingWithADash_is81]), an argv of another row ([#anArgvOfAnotherRow_is81_orIs87]),
+/// ([#aHoleOfTheWrongType_is81], a value outside the one token class: [#aHoleStartingWithADash_is83_namingTheHole],
+/// [#aHoleValueOutsideItsClass_is83_namingTheHole_withNoExec]; a gate outside the install prefix:
+/// [#aGateInstalledOutsideThePrefix_is83_withNoExec_inTheActForm]), an argv of another row ([#anArgvOfAnotherRow_is81_orIs87]),
 /// a dropped row id ([#aDroppedRowId_is83_withNoExec]), a caller that is not uid temper ([#aCallerThatIsNotUidTemper_is84],
 /// [#aMissingTemperLogin_is84], [#theCallerIsRefusedBeforeAnySourceIsRead]), a flipped byte of an installed input
 /// ([#aFlippedByteOfAnInstalledInput_is83_beforeTheAct]), the check re-run through the one evaluator
@@ -324,7 +326,6 @@ class GateActTest {
             h-cid  | /usr/bin/docker -H unix:///var/run/docker.sock stop --all
             h-num  | /usr/local/lib/temper-gate/probe -1 5
             h-num  | /usr/local/lib/temper-gate/probe 5 -1
-            h-ts   | /usr/local/lib/temper-gate/events --since --until --until
             h-unit | /usr/bin/systemctl stop -a.service
             """)
     void aHoleStartingWithADash_is83_namingTheHole(String row, String line) throws Exception {
@@ -555,7 +556,7 @@ class GateActTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"0", "01", "-5", "+5", "1_0", "\u0664", "1e3", "10000000000000", "x"})
+    @ValueSource(strings = {"0", "01", "+5", "1_0", "\u0664", "1e3", "10000000000000", "x"})
     void aBytesHoleOfTheWrongType_is81(String bytes) throws Exception {
         refused(asTemper("h-bytes", "/usr/local/lib/temper-gate/alloc", bytes), 81);
     }
@@ -799,7 +800,7 @@ class GateActTest {
     @ParameterizedTest
     @MethodSource("hostileHoleTargets")
     void aHoleValueOutsideItsClass_is83_namingTheHole_withNoExec(String row, String line, String kind, String value) throws Exception {
-        var argv = line.replace("%V%", value).split(" ");
+        var argv = Stream.of(line.split(" ")).map(t -> t.equals("%V%") ? value : t).toArray(String[]::new);
         var result = asTemper(row, argv);
 
         refused(result, 83);
@@ -810,6 +811,7 @@ class GateActTest {
     /// wrong type stays 81 (aHoleOfTheWrongType_is81): the 83 is for a value no class could take.
     @Test
     void aHostileTokenAtALiteralPosition_isStill81() throws Exception {
+        refused(asTemper("h-ts", "/usr/local/lib/temper-gate/events", "--since", "--until", "--until"), 81);
         refused(asTemper("h-cid", "/usr/bin/docker", "-rf", "unix:///var/run/docker.sock", "stop", CID), 81);
         refused(asTemper("h-cid", "/usr/bin/docker", "-H", "unix:///var/run/docker.sock", "stop", "xyz"), 81);
     }

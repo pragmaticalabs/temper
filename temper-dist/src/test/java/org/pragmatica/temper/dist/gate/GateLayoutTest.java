@@ -84,6 +84,7 @@ class GateLayoutTest {
         Files.createDirectories(real);
         Files.copy(GateFixture.GATE, real.resolve("temper-gate"));
         Files.createDirectories(prefix.resolve("gate"));
+        Files.deleteIfExists(prefix.resolve("gate").resolve("temper-gate"));
         Files.createSymbolicLink(prefix.resolve("gate").resolve("temper-gate"), real.resolve("temper-gate"));
         var result = host.exec(new String[] {"--check", "drift-read"}, prefix.resolve("gate").resolve("temper-gate"));
 
