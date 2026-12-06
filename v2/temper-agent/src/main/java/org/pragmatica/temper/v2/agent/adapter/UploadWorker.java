@@ -25,8 +25,8 @@ import static org.pragmatica.lang.Unit.unit;
 /// (`collect`), so every alarm is raised there, one consumer thread. FER (degrade forward): a failed upload is that ticket's local alarm and the record stays in the buffer (`AckHandler` deletes only a record marked
 /// uploaded), so the guarantee is a record never deleted unsent, delivered by a later poll. A `409` is the order PUT-before-poll and heals by itself, so it is retried with no alarm, up to the bound: every
 /// `UNSTATED_EVERY`th consecutive `409` of a ticket raises the local alarm `upload-unstated`, the retry going on; any other outcome ends the run. The counts are in memory (a restart starts again).
-/// MARKED GUESS: the worker is the one executor the agent shares with the source preparations (a virtual thread per task, at most one upload and one prepare per ticket), not one sequential thread, so a hung upload cannot
-/// starve a prepare; what would settle it is the CTO's reading of "ONE background worker".
+/// The worker is ONE thread (the CTO's reading of "ONE background worker"), shared with the source preparations: uploads and prepares are serialised, and a hung upload shows as one stuck worker. KNOWN CASE: a prepare queued behind uploads
+/// waits for them (an upload is up to ~183 s) while its deadline (`AgentSeams.PREPARE_DEADLINE`, 10 min) runs from `begin`, so enough hung uploads ahead of it expire it as `LOST(start-failed)`; the pool that would remove the case is not used.
 public final class UploadWorker {
     public static final int UNSTATED_EVERY = 10;
 
