@@ -152,6 +152,13 @@ final class RootIoFixture {
             return this;
         }
 
+        /// The test seam delivers SIGTERM to root-io itself right after the `n`th host change is noted and before it is made: a
+        /// signal at a place the test chooses, no sleeping, no racing.
+        Call termAfter(int n) {
+            seam.addAll(List.of("--seam-term-after", Integer.toString(n)));
+            return this;
+        }
+
         Call env(String name, String value) {
             env.put(name, value);
             return this;
