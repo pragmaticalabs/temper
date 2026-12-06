@@ -47,7 +47,7 @@ for scope in system user; do
   if [ $scope = system ]; then pats=(${LIST_SYS[@]+"${LIST_SYS[@]}"}); else pats=(${LIST_USER[@]+"${LIST_USER[@]}"}); fi
   matched=()
   for p in ${pats[@]+"${pats[@]}"}; do
-    if grep -qx -- "$p" <<< "$UN"; then matched+=("$p"); else echo "note: $scope $p is not on this host (nothing to stop)" >&2; fi
+    if grep -Fqx -- "$p" <<< "$UN"; then matched+=("$p"); else echo "note: $scope $p is not on this host (nothing to stop)" >&2; fi
   done
   # stop order: timers, sockets and paths before the services they start
   ordered=($(printf '%s\n' ${matched[@]+"${matched[@]}"} | awk '/\.(timer|socket|path)$/{print "0 "$0; next} NF{print "1 "$0}' | sort | awk '{print $2}'))
@@ -72,7 +72,7 @@ if [ ${#OTHERS[@]} -gt 0 ]; then
     printf '  %s\n' "${OTHERS[@]}"; } >&2
 fi
 containers
-CT_SET=(); for c in ${LIST_CT[@]+"${LIST_CT[@]}"}; do if grep -qx -- "$c" <<< "$CT_ALL"; then CT_SET+=("$c"); else echo "note: container $c is not on this host (nothing to stop)" >&2; fi; done
+CT_SET=(); for c in ${LIST_CT[@]+"${LIST_CT[@]}"}; do if grep -Fqx -- "$c" <<< "$CT_ALL"; then CT_SET+=("$c"); else echo "note: container $c is not on this host (nothing to stop)" >&2; fi; done
 [ $((${#SYS_SET[@]} + ${#USER_SET[@]} + ${#CT_SET[@]})) -gt 0 ] || refuse "none of the v1 units or containers of v1-units is on this host: nothing to stop"
 
 # --- record the prior state, print the rollback line ---

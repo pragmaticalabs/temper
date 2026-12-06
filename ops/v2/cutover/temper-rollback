@@ -43,7 +43,7 @@ while read -r kind pat; do
       done <<< "$UN"
       [ $hit = 1 ] || echo "note: v2 unit $pat is not on this host (nothing to stop)" >&2;;
     container)
-      if grep -qx -- "$pat" <<< "$CT_ALL"; then V2_CT+=("$pat"); else echo "note: v2 container $pat is not on this host (nothing to stop)" >&2; fi;;
+      if grep -Fqx -- "$pat" <<< "$CT_ALL"; then V2_CT+=("$pat"); else echo "note: v2 container $pat is not on this host (nothing to stop)" >&2; fi;;
     *) refuse "v2-units: cannot read the line '$kind $pat'";;
   esac
 done < <(sed 's/[[:space:]]*#.*//' <<< "$V2_LIST" | awk 'NF')
