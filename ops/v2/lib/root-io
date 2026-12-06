@@ -733,9 +733,9 @@ def proven_entries(holder, alt, src, sha, subdir):
 
 
 def cmd_host_read(c, args):
-    if len(args) < 2 or args[0] != "--":
+    if len(args) < 1:
         usage("host-read -- /abs/cmd ARGS")
-    cmd = args[1:]
+    cmd = args[1:] if args[0] == "--" else args
     if not cmd[0].startswith("/"):
         usage("host-read wants the command by absolute path, not %r" % cmd[0])
     base = cmd[0].rsplit("/", 1)[-1]
