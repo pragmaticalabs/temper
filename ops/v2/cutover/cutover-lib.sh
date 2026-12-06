@@ -38,7 +38,7 @@ MEMBERS_AWK='function runs(u) { return u != "" && index(who, " " u " ") > 0 } { 
 DIRS_AWK='function under(d) { return d != "" && index(d, h "/") == 1 } { x = $6; sub(/\/[^\/]*$/, "", x); if (under(x)) print x; if (under($7)) print $7 }'
 PROCS_AWK='BEGIN { n = split(dirs, d, "\n") } { for (i = 2; i <= NF; i++) for (j = 1; j <= n; j++) if (d[j] != "" && ($i == d[j] || index($i, d[j] "/") == 1)) { print "process from a v1 directory: " $0; next } }'
 FINAL_AWK='$1 == "unit" { if ($4 == "enabled" || $4 == "enabled-runtime" || $5 == "active" || $5 == "activating" || $5 == "reloading") print "unit still on: " $0 } $1 == "container" { if ($3 == "running" || $3 == "restarting" || $3 == "paused" || ($3 != "absent" && $4 != "no")) print "container still on: " $0 }'
-TRIG_AWK='BEGIN { n = split(m, a, "\n"); for (i = 1; i <= n; i++) if (a[i] ~ /\.timer$/) want[a[i]] = 1 } ($1 in want) { t = $5; if (t == "") { t = $1; sub(/\.timer$/, ".service", t) }; k = split(t, ts, " "); for (j = 1; j <= k; j++) print ts[j] }'
+TRIG_AWK='BEGIN { n = split(m, a, "\n"); for (i = 1; i <= n; i++) if (a[i] ~ /\.timer$/) want[a[i]] = 1 } ($1 in want) { k = split($5, ts, " "); for (j = 1; j <= k; j++) print ts[j] }'
 NL='
 '
 
@@ -164,7 +164,7 @@ members() {
   MEM=$(awk -F'|' -v who="$WHO" "$MEMBERS_AWK" <<< "$PROPS")
 }
 
-# triggered <scope> unit...: TRIG_SYS or TRIG_USER = the services the timers among the units start (a timer's Triggers=, else its namesake .service),
+# triggered <scope> unit...: TRIG_SYS or TRIG_USER = the services the timers among the units start (a timer's Triggers=),
 # less the units themselves (they are stopped as listed). Reads the PROPS of the last `members`/`props` call, which must have asked for the timers.
 triggered() {
   local scope=$1 t names list=(); shift
