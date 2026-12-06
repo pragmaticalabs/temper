@@ -477,9 +477,9 @@ class RootIoTest {
     }
 
     @Test
-    void rootIo_foundThroughPath_isRefused_whenAnEarlierOneShadowsIt() throws Exception {
+    void rootIo_aShadowCopyFoundThroughPathInAWritableDirectory_isRefused_itsOwnChainIsJudged() throws Exception {
         fx.file("/etc/passwd", "x\n");
-        var shadow = RootIoFixture.dir(fx.base.resolve("shadow"), "rwxr-xr-x").resolve("root-io");
+        var shadow = RootIoFixture.dir(fx.base.resolve("shadow"), "rwxrwxr-x").resolve("root-io");
 
         Files.copy(fx.rootIo, shadow);
         RootIoFixture.mode(shadow, "rwxr-xr-x");
@@ -487,6 +487,7 @@ class RootIoTest {
                                 "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid), "read", "/etc/passwd");
 
         assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("root-io").contains("writable");
     }
 
     @Test
