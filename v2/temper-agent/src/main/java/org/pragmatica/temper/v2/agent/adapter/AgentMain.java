@@ -31,6 +31,8 @@ import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitStarter;
+import org.pragmatica.temper.v2.agent.upload.AckHandler;
+import org.pragmatica.temper.v2.agent.upload.RecordUploader;
 
 import static org.pragmatica.lang.Unit.unit;
 
@@ -142,6 +144,10 @@ public sealed interface AgentMain {
                                         HostClock.system(),
                                         alarms);
         var creation = DiskTicketCreation.diskTicketCreation(onDisk);
+        var bytes = DiskTicketBytes.diskTicketBytes(ticketFiles, files, host, ticketsDir.toString());
+        var buffer = DiskUploadBuffer.diskUploadBuffer(onDisk);
+        var client = HttpClient.newHttpClient();
+        Consumer<Alarm> raised = alarm -> System.err.println(alarmLine(alarm));
         var writer = JobBookWriter.jobBookWriter(tickets,
                                                  creation,
                                                  window,
@@ -153,10 +159,7 @@ public sealed interface AgentMain {
 
         return PollLoop.pollLoop(HostPollSource.hostPollSource(files,
                                                                tickets,
-                                                               DiskTicketBytes.diskTicketBytes(ticketFiles,
-                                                                                               files,
-                                                                                               host,
-                                                                                               ticketsDir.toString()),
+                                                               bytes,
                                                                Cgroups.AGENT,
                                                                disk,
                                                                terms,
@@ -167,11 +170,8 @@ public sealed interface AgentMain {
                                                                                    TreeAdapters.rootedTree(host),
                                                                                    runner,
                                                                                    terms),
-                                                               alarm -> System.err.println(alarmLine(alarm))),
-                                 HttpPollTransport.httpPollTransport(HttpClient.newHttpClient(),
-                                                                     config.controller(),
-                                                                     config.key(),
-                                                                     hooks),
+                                                               raised),
+                                 HttpPollTransport.httpPollTransport(client, config.controller(), config.key(), hooks),
                                  HostBook.hostBook(files,
                                                    tickets,
                                                    Cgroups.AGENT,
@@ -181,14 +181,24 @@ public sealed interface AgentMain {
                                                    refusals,
                                                    unknowns,
                                                    JobSources.jobSources(tickets,
-                                                                         HttpSourceFetch.httpSourceFetch(HttpClient.newHttpClient(),
+                                                                         HttpSourceFetch.httpSourceFetch(client,
                                                                                                          config.controller(),
                                                                                                          config.key()),
                                                                          seams.git(),
                                                                          onHost(host, dir.resolve("mirror")),
                                                                          onHost(host, dir.resolve("ws"))),
                                                    alarms),
-                                 HostExtras.hostExtras(Cancellation.cancellation(tickets, creation, revocation), alarms),
+                                 HostExtras.hostExtras(Cancellation.cancellation(tickets, creation, revocation),
+                                                       AckHandler.ackHandler(buffer, System.err::println),
+                                                       RecordUploader.recordUploader(bytes,
+                                                                                     buffer,
+                                                                                     HttpRecordTransport.httpRecordTransport(client,
+                                                                                                                             config.controller(),
+                                                                                                                             config.key()),
+                                                                                     raised,
+                                                                                     AgentMain::sleep),
+                                                       bytes,
+                                                       alarms),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);
     }
