@@ -17,6 +17,7 @@ public enum WaitOutcome implements WireName {
     CANCELLED("cancelled"),
     LOST("lost"),
     INCOMPLETE("incomplete"),
+    CONTROL_RED("control-red"),
     DEADLINE("deadline"),
     UNREACH("unreach"),
     ORPHANED("orphaned"),

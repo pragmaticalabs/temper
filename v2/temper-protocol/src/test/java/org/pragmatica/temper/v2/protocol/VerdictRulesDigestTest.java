@@ -13,6 +13,8 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
@@ -32,7 +34,9 @@ class VerdictRulesDigestTest {
     private static final Map<Integer, String> PINNED = Map.of(2,
                                                          "5d6428eb240ed520ba613fd589e4ef2b18340839e3a7de8756be8cd959d815fb",
                                                          3,
-                                                         "f7f387c4a9196d25b6dc020a87dac9b920062ab2d6e84d5532616e4c0aed280a");
+                                                         "f7f387c4a9196d25b6dc020a87dac9b920062ab2d6e84d5532616e4c0aed280a",
+                                                         4,
+                                                         "fa83ce03d9afe7b587df2c2ec688b1c93cf12305f8803a51f38b3742e71cf219");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
@@ -90,7 +94,24 @@ class VerdictRulesDigestTest {
                 }
             }
         }
+        records.addAll(controlRedRecords());
         return records;
+    }
+
+    /// L2 (version 4): a mutate unit that exited 16 (control-red) or 12 (a job refused before the control), with no kill verdict recorded (rule 7 reads
+    /// `FAILED(control-red)` and `REFUSED(preflight-undecided)`), and the same exits with a kill row, with no block, and of a build unit (`FAILED(rc)`), so a change of that decision moves the digest.
+    private static List<TicketRecord> controlRedRecords() {
+        var noRows = MutateBlock.mutateBlock(List.of()).unwrap();
+        var oneKill = MutateBlock.mutateBlock(List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED))).unwrap();
+
+        return List.of(Rec.rec().spec(Specs.mutate()).exited(16).mutate(noRows).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(16).mutate(oneKill).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(16).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(12).mutate(noRows).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(12).mutate(oneKill).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(12).build(),
+                       Rec.rec().spec(Specs.buildVerify()).exited(12).build(),
+                       Rec.rec().spec(Specs.buildVerify()).exited(16).build());
     }
 
     private enum Shape {

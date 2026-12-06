@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.protocol.wait;
 
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
+import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 
@@ -18,10 +20,11 @@ public sealed interface ExitCodes {
             case OK -> 0;
             case FAILED -> 10;
             case EMPTY -> 11;
-            case REFUSED -> 12;
+            case REFUSED -> MutateBlock.PREFLIGHT_REFUSED_RC;
             case CANCELLED -> 13;
             case LOST -> 14;
             case INCOMPLETE -> 15;
+            case CONTROL_RED -> MutateBlock.CONTROL_RED_RC;
             case DEADLINE -> 20;
             case UNREACH -> 21;
             case ORPHANED -> 22;
@@ -40,7 +43,9 @@ public sealed interface ExitCodes {
     static WaitOutcome outcomeOf(Verdict verdict) {
         return switch (verdict) {
             case Verdict.Passed _ -> WaitOutcome.OK;
-            case Verdict.Failed _ -> WaitOutcome.FAILED;
+            case Verdict.Failed failed -> failed.kind() == FailureKind.CONTROL_RED
+                                          ? WaitOutcome.CONTROL_RED
+                                          : WaitOutcome.FAILED;
             case Verdict.Empty _ -> WaitOutcome.EMPTY;
             case Verdict.Refused _ -> WaitOutcome.REFUSED;
             case Verdict.Cancelled _, Verdict.Expired _ -> WaitOutcome.CANCELLED;

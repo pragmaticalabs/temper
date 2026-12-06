@@ -6,6 +6,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.Summary;
@@ -34,6 +35,7 @@ final class Rec {
     Summary summary = Summary.empty();
     Option<FindingsAbsent> findingsAbsent = none();
     Option<Spec> spec = none();
+    Option<MutateBlock> mutate = none();
 
     static Rec rec() {
         return new Rec();
@@ -100,6 +102,12 @@ final class Rec {
         return this;
     }
 
+    /// The record's typed `mutate` block (a mutate ticket only).
+    Rec mutate(MutateBlock value) {
+        mutate = some(value);
+        return this;
+    }
+
     Rec disk(long free) {
         disk = some(free);
         return this;
@@ -129,7 +137,7 @@ final class Rec {
                                          counts,
                                          manifest,
                                          summary,
-                                         none(),
+                                         mutate,
                                          none(),
                                          findingsAbsent);
     }

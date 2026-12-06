@@ -68,28 +68,36 @@ class RecordUploaderTest {
         assertThat(fixture.alarms).containsExactly(Alarm.UPLOAD_REFUSED);
         assertThat(fixture.buffer.uploaded(ID).unwrap()).isFalse();
         assertThat(fixture.onDisk(ID, "record.json")).isEqualTo(before);
-        assertThat(fixture.sleeps).isEmpty();
     }
 
     @ParameterizedTest
     @ValueSource(ints = {408, 429, 500, 502, 503})
-    void aHealingStatusIsRetriedUntilTheRecordIsStored(int status, @TempDir Path dir) throws Exception {
-        var fixture = sealed(dir).answers(status, status, STORED);
-        var uploaded = fixture.uploader().upload(ID);
+    void aHealingStatusIsOneAttemptPerCall_andTheNextCallStoresTheRecord(int status, @TempDir Path dir) throws Exception {
+        var fixture = sealed(dir).answers(status, STORED);
+        var first = fixture.uploader().upload(ID);
 
-        assertThat(uploaded.isSuccess()).isTrue();
-        assertThat(fixture.puts).hasSize(3);
-        assertThat(fixture.sleeps).hasSize(2);
+        assertThat(FixtureCauses.of(first)).as("one bounded attempt, no retry inside the call").isInstanceOf(UploadError.Unreachable.class);
+        assertThat(fixture.puts).hasSize(1);
+        assertThat(fixture.buffer.uploaded(ID).unwrap()).isFalse();
+        assertThat(fixture.uploader().upload(ID).isSuccess()).as("the next poll's call").isTrue();
+        assertThat(fixture.puts).hasSize(2);
         assertThat(fixture.buffer.uploaded(ID).unwrap()).isTrue();
         assertThat(fixture.alarms).isEmpty();
     }
 
+    /// C-V241-R1 ruling: an upload is ONE bounded attempt of at most 30 s, so a hung upload delays the next one on the upload worker by at most that bound.
     @Test
-    void everyRetryPutsTheSameBytes(@TempDir Path dir) throws Exception {
-        var fixture = sealed(dir).answers(503, 503, STORED);
+    void theTransportBoundOfOneAttemptIsAtMostThirtySeconds() {
+        assertThat(org.pragmatica.temper.v2.agent.adapter.HttpRecordTransport.TIMEOUT).isLessThanOrEqualTo(java.time.Duration.ofSeconds(30));
+    }
 
+    @Test
+    void everyCallPutsTheSameBytes(@TempDir Path dir) throws Exception {
+        var fixture = sealed(dir).answers(503, STORED);
+
+        fixture.uploader().upload(ID);
         fixture.uploader().upload(ID).unwrap();
-        assertThat(fixture.puts).allSatisfy(put -> assertThat(put.record()).isEqualTo(fixture.onDisk(ID, "record.json")));
+        assertThat(fixture.puts).hasSize(2).allSatisfy(put -> assertThat(put.record()).isEqualTo(fixture.onDisk(ID, "record.json")));
     }
 
     @Test
@@ -98,18 +106,19 @@ class RecordUploaderTest {
         var failed = fixture.uploader().upload(ID);
 
         assertThat(FixtureCauses.of(failed)).isInstanceOf(UploadError.Unreachable.class);
-        assertThat(fixture.puts).hasSize(RecordUploader.ATTEMPTS);
+        assertThat(fixture.puts).as("one attempt").hasSize(1);
         assertThat(fixture.buffer.uploaded(ID).unwrap()).isFalse();
         assertThat(fixture.has(ID, "record.json")).isTrue();
         assertThat(fixture.alarms).isEmpty();
     }
 
     @Test
-    void aFailureToTalkIsRetried(@TempDir Path dir) throws Exception {
+    void aFailureToTalkIsOneAttemptPerCall(@TempDir Path dir) throws Exception {
         var fixture = sealed(dir).answers(UploadError.Unreachable.unreachable("t00000000001", "connection refused"), STORED);
-        var uploaded = fixture.uploader().upload(ID);
 
-        assertThat(uploaded.isSuccess()).isTrue();
+        assertThat(fixture.uploader().upload(ID).isFailure()).isTrue();
+        assertThat(fixture.puts).hasSize(1);
+        assertThat(fixture.uploader().upload(ID).isSuccess()).isTrue();
         assertThat(fixture.puts).hasSize(2);
     }
 

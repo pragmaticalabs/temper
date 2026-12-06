@@ -109,7 +109,7 @@ public sealed interface CauseTable {
                ? switch (failed.kind()) {
             case TIMEOUT -> some(TicketCause.TIMEOUT);
             case OOM -> some(TicketCause.OOM_OWN);
-            case TESTS, RC, MISSING_CLASSES -> none();
+            case TESTS, RC, MISSING_CLASSES, CONTROL_RED -> none();
         }
                : none();
     }
@@ -121,7 +121,7 @@ public sealed interface CauseTable {
 
     private static boolean isProductRed(Verdict verdict) {
         return switch (verdict) {
-            case Verdict.Failed failed -> failed.kind() == FailureKind.TESTS || failed.kind() == FailureKind.RC || failed.kind() == FailureKind.MISSING_CLASSES;
+            case Verdict.Failed failed -> failed.kind() == FailureKind.TESTS || failed.kind() == FailureKind.RC || failed.kind() == FailureKind.MISSING_CLASSES || failed.kind() == FailureKind.CONTROL_RED;
             case Verdict.Empty _ -> true;
             case Verdict.Refused _, Verdict.Cancelled _, Verdict.Expired _, Verdict.Lost _, Verdict.Passed _, Verdict.Running _ -> false;
         };

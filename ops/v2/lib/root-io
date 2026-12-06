@@ -1,0 +1,868 @@
+#!/usr/bin/python3 -IS
+"""root-io: the one place a root-run v2 ops script reads as trusted, or writes (C-ROOT-IO). Bash calls it; python runs it as a
+subprocess and never imports it.
+
+  root-io [--root DIR] [--trust PATH]... [seam options] SUBCOMMAND ARGS
+
+  canon                                       print the canonical root
+  read [--exists|--list] PATH                 the file's bytes | present? | sorted names
+  write [--mode OCT] [--append] PATH          stdin to PATH, atomically (rename), or appended
+  mkdir [--mode OCT] [-p] PATH                a directory, its mode exact whatever the umask
+  install-from-commit --src DIR --commit SHA --dest PATH [--subdir P]
+                                              the tree of one commit, from git objects, never the working tree
+  host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
+
+Exit: 0 ok/READ  2 usage  10 ABSENT  11 UNREADABLE  12 REFUSE (nothing was changed)  13 FAIL (something may have been changed: the
+message names it, "may have changed: ..."). A REFUSE or a signal after the first change is therefore FAIL, never REFUSE. stderr starts
+with the state word.
+
+THREAT MODEL: root-io keeps what an unprivileged user can write (temper's files, links, directories) from steering what root reads or
+writes. It does not authenticate its caller: only a root process can run it as root, and a root process can do everything root-io does
+without it.
+
+Trust (one check, applied to every path): walked from `/` one component at a time with O_NOFOLLOW dirfds, fstat on each fd, every
+component owned by uid 0 and not group/other-writable, no check-then-open. root-io applies it to its own path (invoked by an absolute
+path, never found by PATH or env), to the source of install-from-commit and to every --trust path, then to the operation. The environment
+is never read: this file is run with -I, children get a fixed environment.
+
+TEST SEAM (--seam-anchor DIR --seam-uid N [--seam-swap NAME=TARGET] [--seam-term-after K]), for tests that cannot be uid 0: walks start
+at DIR instead of `/`, N counts as the trusted owner, the swap hook replaces the first component NAME (or the first directory NAME that
+install's prune or wipe is about to open) by a symlink to TARGET just before it is opened, and the term hook sends root-io SIGTERM right
+after its K-th host change is noted and before it is made. Refused with the real root `/`, and when the effective uid is 0. It
+bypasses: the chain `/` -> DIR, the uid-0 requirement, the check of /usr/bin/git. Nothing else.
+"""
+import sys
+
+# FIRST, before any other import: root-io refuses unless it runs isolated (-I) and without site (-S); a stdlib module of the caller's
+# PYTHONPATH, cwd or user site would otherwise run as root. `sys` is built in, so this check imports nothing that could be planted.
+if not (sys.flags.isolated and sys.flags.no_site):
+    sys.stderr.write("REFUSE: root-io must run as python3 -I -S (isolated, no site)\n")
+    sys.exit(12)
+
+import errno
+import os
+import re
+import signal
+import stat
+
+OK, USAGE, ABSENT, UNREADABLE, REFUSE, FAIL = 0, 2, 10, 11, 12, 13
+GIT = "/usr/bin/git"
+TOOL_TIMEOUT = 120  # seconds a host command or git may take: one bound for every tool root-io runs
+FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+# THE one table of absent exit codes: tool -> {subcommand -> codes}, None = any subcommand. A command not listed has none (every
+# non-zero exit is UNREADABLE). No call site names a code: `host-read` has no --absent option.
+ABSENT_CODES = {"getent": {None: {2}}, "dpkg-query": {None: {1}}, "systemctl": {"is-active": {3}}}
+
+
+# What root-io has changed on the host, or may have: each entry is noted BEFORE its change is made, so a stop between the note and the change
+# (a signal included) over-reports and never under-reports. The one exit rule (`report`): once an entry exists, nothing is REFUSE any more.
+CHANGES = []
+# the test seam's [K, notes so far]: SIGTERM to root-io after the K-th note; [0, 0] is off
+TERM_AFTER = [0, 0]
+SHOWN_CHANGES = 8
+
+
+def changing(what):
+    CHANGES.append(what)
+    TERM_AFTER[1] += 1
+    if TERM_AFTER[1] == TERM_AFTER[0]:
+        os.kill(os.getpid(), signal.SIGTERM)
+    return what
+
+
+def unchanged(what):
+    """The change `what` was refused before it was made (an open that created nothing): it is not reported."""
+    CHANGES.remove(what)
+
+
+def changes_text():
+    shown = CHANGES[:SHOWN_CHANGES]
+    return "; ".join(shown) + ("; and %d more" % (len(CHANGES) - len(shown)) if len(CHANGES) > len(shown) else "")
+
+
+class Done(Exception):
+    def __init__(self, rc, message):
+        Exception.__init__(self, message)
+        self.rc = rc
+        self.message = message
+
+
+class Gone(Exception):
+    pass
+
+
+class NotDir(Gone):
+    pass
+
+
+class Unread(Exception):
+    pass
+
+
+def refuse(message):
+    raise Done(REFUSE, "REFUSE: " + message)
+
+
+def usage(message):
+    raise Done(USAGE, "usage: " + message)
+
+
+def components(path, what):
+    if not path.startswith("/"):
+        refuse("%s is not absolute: %r" % (what, path))
+    parts = []
+    for c in path.split("/"):
+        if c in ("", "."):
+            continue
+        if c == "..":
+            refuse("%s contains '..': %r" % (what, path))
+        parts.append(c)
+    return parts
+
+
+def classify(e, parent, name, label):
+    """The exception for a failed open of `name` under `parent`: Gone (ENOENT), NotDir, Done(REFUSE) for a symlink, else Unread."""
+    if e.errno == errno.ENOENT:
+        return Gone(label)
+    if e.errno in (errno.ELOOP, errno.ENOTDIR):
+        try:
+            st = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        except OSError as e2:
+            return Gone(label) if e2.errno == errno.ENOENT else Unread("%s: %s" % (label, e2.strerror))
+        if stat.S_ISLNK(st.st_mode):
+            return Done(REFUSE, "REFUSE: symlink at %s" % label)
+        return NotDir(label)
+    return Unread("%s: %s" % (label, e.strerror))
+
+
+class Walker:
+    """Walks from the anchor by dirfd. `swap` is the test hook; `uid` is the owner that counts as root."""
+
+    def __init__(self, anchor, uid, swap=None):
+        self.anchor, self.uid, self.swap = anchor, uid, swap
+
+    def check(self, st, label):
+        if st.st_uid != self.uid:
+            refuse("%s: owner uid %d is not the trusted uid %d" % (label, st.st_uid, self.uid))
+        if st.st_mode & 0o022:
+            refuse("%s: group/other-writable (mode %o)" % (label, st.st_mode & 0o7777))
+
+    def hook(self, parent, name):
+        if self.swap and not self.swap[2] and name == self.swap[0]:
+            self.swap[2] = True
+            os.rename(name, name + ".swapped", src_dir_fd=parent, dst_dir_fd=parent)
+            os.symlink(self.swap[1], name, dir_fd=parent)
+
+    def open_at(self, parent, name, label, flags, directory):
+        self.hook(parent, name)
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | flags | (os.O_DIRECTORY if directory else 0), dir_fd=parent)
+        except OSError as e:
+            raise classify(e, parent, name, label)
+        try:
+            self.check(os.fstat(fd), label)
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
+    def open_root(self):
+        fd = os.open(self.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            self.check(os.fstat(fd), self.anchor)
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
+    def open_dirs(self, comps):
+        """The fd of the directory `comps` (from the anchor), every directory on the way checked."""
+        fd = self.open_root()
+        label = self.anchor.rstrip("/")
+        try:
+            for c in comps:
+                label = label + "/" + c
+                nxt = self.open_at(fd, c, label, 0, True)
+                os.close(fd)
+                fd = nxt
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
+
+def chain_check(walker, path, what):
+    """REFUSE unless every component of `path` (and the leaf) is trusted; the path is a real host path, not under --root."""
+    comps = components(path, what)
+    if walker.anchor != "/":
+        base = components(walker.anchor, "seam anchor")
+        if comps[:len(base)] != base:
+            refuse("%s %s is outside the seam anchor" % (what, path))
+        comps = comps[len(base):]
+    fd = walker.open_root()
+    label = walker.anchor.rstrip("/")
+    try:
+        for i, c in enumerate(comps):
+            label = label + "/" + c
+            try:
+                nxt = walker.open_at(fd, c, label, os.O_NONBLOCK if i == len(comps) - 1 else 0, i < len(comps) - 1)
+            except Gone:
+                refuse("%s %s does not exist" % (what, path))
+            except Unread as e:
+                refuse("%s %s cannot be examined (%s)" % (what, path, e))
+            os.close(fd)
+            fd = nxt
+    except Done as d:
+        if d.rc == REFUSE and not d.message.startswith("REFUSE: " + what):
+            d.message = "REFUSE: %s %s: %s" % (what, path, d.message[len("REFUSE: "):])
+        raise
+    finally:
+        os.close(fd)
+    return comps
+
+
+class Ctx:
+    pass
+
+
+def parse_mode(text):
+    try:
+        mode = int(text, 8)
+    except ValueError:
+        usage("--mode wants an octal number: %r" % text)
+    if mode & 0o022 or mode & ~0o7777:
+        usage("--mode %s: group/other-writable or out of range" % text)
+    return mode
+
+
+def parse_global(argv):
+    c = Ctx()
+    c.root, c.trust, c.anchor, c.uid, c.swap, c.term = "/", [], None, None, None, 0
+    i = 0
+    wants = {"--root", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap", "--seam-term-after"}
+    while i < len(argv) and argv[i].startswith("--") and argv[i] in wants:
+        if i + 1 >= len(argv):
+            usage("%s wants a value" % argv[i])
+        key, val = argv[i], argv[i + 1]
+        i += 2
+        if key == "--root":
+            c.root = val
+        elif key == "--trust":
+            c.trust.append(val)
+        elif key == "--seam-anchor":
+            c.anchor = val
+        elif key == "--seam-uid":
+            try:
+                c.uid = int(val)
+            except ValueError:
+                usage("--seam-uid wants an integer")
+        elif key == "--seam-term-after":
+            if not re.fullmatch("[1-9][0-9]*", val):
+                usage("--seam-term-after wants a positive integer")
+            c.term = int(val)
+        else:
+            if "=" not in val:
+                usage("--seam-swap wants NAME=TARGET")
+            name, target = val.split("=", 1)
+            c.swap = [name, target, False]
+    if (c.anchor is None) != (c.uid is None):
+        usage("--seam-anchor and --seam-uid go together")
+    if (c.swap or c.term) and c.anchor is None:
+        usage("--seam-swap and --seam-term-after need the seam")
+    TERM_AFTER[0] = c.term
+    c.rest = argv[i:]
+    if not c.rest:
+        usage("no subcommand (canon read write mkdir install-from-commit host-read)")
+    return c
+
+
+def establish(c):
+    """The trust anchor: seam rules, the canonical root, root-io's own chain, the --trust paths."""
+    root_comps = components(c.root, "--root")
+    c.seam = c.anchor is not None
+    if c.seam:
+        if os.geteuid() == 0:
+            refuse("the test seam is refused for uid 0")
+        if not root_comps:
+            refuse("the test seam is refused with the real root")
+        c.anchor = "/" + "/".join(components(c.anchor, "seam anchor"))
+        c.trusted_uid = c.uid
+    else:
+        c.anchor, c.trusted_uid = "/", 0
+    if c.seam:
+        base = components(c.anchor, "seam anchor")
+        if root_comps[:len(base)] != base:
+            refuse("--root is not under the seam anchor")
+        c.rel_root = root_comps[len(base):]
+    else:
+        c.rel_root = root_comps
+    c.canon_root = "/" + "/".join(root_comps)
+    own = sys.argv[0]
+    if not own.startswith("/"):
+        refuse("root-io must be invoked by an absolute path, not %r (PATH, cwd)" % own)
+    walker = Walker(c.anchor, c.trusted_uid)
+    chain_check(walker, own, "root-io")
+    for t in c.trust:
+        chain_check(walker, t, "trusted path")
+    c.walker = Walker(c.anchor, c.trusted_uid, c.swap)
+    c.chain = walker
+
+
+def fixed_env():
+    return {"PATH": FIXED_PATH, "LC_ALL": "C"}
+
+
+# ---- operations on a directory fd: the only places that create ------------------------------------------------------------------
+
+def ensure_dirs(c, comps, final_mode, parents):
+    """Open `comps` from the anchor, creating missing directories (0755; the last one `final_mode`). Returns the last fd."""
+    fd = c.walker.open_root()
+    label = c.anchor.rstrip("/")
+    try:
+        for i, name in enumerate(comps):
+            label = label + "/" + name
+            last = i == len(comps) - 1
+            try:
+                nxt = c.walker.open_at(fd, name, label, 0, True)
+                if last and final_mode is not None and stat.S_IMODE(os.fstat(nxt).st_mode) != final_mode:
+                    changing("mode of %s" % label)
+                    os.fchmod(nxt, final_mode)
+            except Gone as g:
+                if isinstance(g, NotDir):
+                    raise Done(FAIL, "FAIL: not a directory: %s" % label)
+                if not parents and not last:
+                    raise Done(FAIL, "FAIL: missing directory %s" % label)
+                changing("new directory %s" % label)
+                try:
+                    os.mkdir(name, 0o700, dir_fd=fd)
+                except FileExistsError:
+                    pass
+                nxt = c.walker.open_at(fd, name, label, 0, True)
+                os.fchmod(nxt, final_mode if last and final_mode is not None else 0o755)
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def write_in(parent, name, label, data, mode, append, explicit_mode):
+    """Write `data` to `name` (host path `label`) under the directory fd: atomically by rename, or appended (O_NOFOLLOW; a link at the leaf
+    is refused, so is anything that is not a regular file: a FIFO is never opened for writing). The change is noted before it is made; the
+    temp file is no change: it is removed again on every exit, so a stop before the rename leaves the old file."""
+    if append:
+        what = changing("appended to %s" % label)
+        try:
+            fd = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, mode, dir_fd=parent)
+        except OSError as e:
+            unchanged(what)
+            err = classify(e, parent, name, name)
+            if isinstance(err, Done):
+                raise err
+            if e.errno == errno.ENXIO:
+                raise Done(REFUSE, "REFUSE: %s is not a regular file (a FIFO with no reader)" % label)
+            raise Done(FAIL, "FAIL: cannot append to %s: %s" % (name, e.strerror))
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                unchanged(what)
+                raise Done(REFUSE, "REFUSE: %s is not a regular file" % label)
+            if explicit_mode:
+                os.fchmod(fd, mode)
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return
+    try:
+        st = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if stat.S_ISDIR(st.st_mode):
+            raise Done(FAIL, "FAIL: %s is a directory" % name)
+    except FileNotFoundError:
+        pass
+    tmp = ".root-io.%d.tmp" % os.getpid()
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
+    except FileExistsError:
+        refuse("%s/%s already exists (left by an earlier killed run?); root-io never writes through or over it" % (label.rsplit("/", 1)[0], tmp))
+    try:
+        view = memoryview(data)
+        while view:
+            view = view[os.write(fd, view):]
+        os.fchmod(fd, mode)
+        os.fsync(fd)
+        os.close(fd)
+        fd = None
+        changing("replaced %s" % label)
+        os.rename(tmp, name, src_dir_fd=parent, dst_dir_fd=parent)
+        os.fsync(parent)
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        try:
+            os.unlink(tmp, dir_fd=parent)
+        except OSError:
+            pass
+        raise
+
+
+# ---- subcommands ----------------------------------------------------------------------------------------------------------------
+
+def target(c, path):
+    return c.rel_root + components(path, "path")
+
+
+def file_target(c, path):
+    """`target` for a path that names a file: a trailing `/` asks for a directory, so it is REFUSED rather than dropped."""
+    if path.endswith("/") and path.strip("/"):
+        refuse("path %r ends with '/', it names a directory, not a file" % path)
+    return target(c, path)
+
+
+def cmd_canon(c, args):
+    if args:
+        usage("canon takes no arguments")
+    sys.stdout.write(c.canon_root + "\n")
+    return OK
+
+
+def cmd_read(c, args):
+    kind, rest = "file", []
+    for a in args:
+        if a == "--exists":
+            kind = "exists"
+        elif a == "--list":
+            kind = "list"
+        else:
+            rest.append(a)
+    if len(rest) != 1:
+        usage("read [--exists|--list] PATH")
+    comps = target(c, rest[0]) if kind == "list" else file_target(c, rest[0])
+    shown = rest[0]
+    try:
+        if kind == "list" or not comps:
+            fd = c.walker.open_dirs(comps)
+            try:
+                if kind == "list":
+                    sys.stdout.write("".join(n + "\n" for n in sorted(os.listdir(fd))))
+                    return OK
+            finally:
+                os.close(fd)
+            if kind == "exists":
+                return OK
+            raise Done(UNREADABLE, "UNREADABLE: %s is a directory" % shown)
+        parent = c.walker.open_dirs(comps[:-1])
+        try:
+            name = comps[-1]
+            if kind == "exists":
+                try:
+                    st = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    raise Done(ABSENT, "ABSENT: %s" % shown)
+                except OSError as e:
+                    raise Done(UNREADABLE, "UNREADABLE: %s: %s" % (shown, e.strerror))
+                if stat.S_ISLNK(st.st_mode):
+                    raise Done(REFUSE, "REFUSE: symlink at %s" % shown)
+                return OK
+            fd = c.walker.open_at(parent, name, shown, os.O_NONBLOCK, False)
+            try:
+                leaf = os.fstat(fd).st_mode
+                if stat.S_ISDIR(leaf):
+                    raise Done(UNREADABLE, "UNREADABLE: %s is not a regular file" % shown)
+                if not stat.S_ISREG(leaf):
+                    raise Done(REFUSE, "REFUSE: %s is not a regular file (a FIFO or a device is never read)" % shown)
+                chunks = []
+                while True:
+                    chunk = os.read(fd, 1 << 20)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(parent)
+    except Gone:
+        raise Done(ABSENT, "ABSENT: %s" % shown)
+    except Unread as e:
+        raise Done(UNREADABLE, "UNREADABLE: %s" % e)
+    except OSError as e:
+        raise Done(UNREADABLE, "UNREADABLE: %s: %s" % (shown, e.strerror))
+    sys.stdout.buffer.write(b"".join(chunks))
+    sys.stdout.buffer.flush()
+    return OK
+
+
+def cmd_write(c, args):
+    mode, append, rest, explicit = 0o644, False, [], False
+    i = 0
+    while i < len(args):
+        if args[i] == "--mode" and i + 1 < len(args):
+            mode, explicit = parse_mode(args[i + 1]), True
+            i += 2
+        elif args[i] == "--append":
+            append = True
+            i += 1
+        else:
+            rest.append(args[i])
+            i += 1
+    if len(rest) != 1:
+        usage("write [--mode OCT] [--append] PATH   (data on stdin)")
+    comps = file_target(c, rest[0])
+    if not comps:
+        raise Done(FAIL, "FAIL: cannot write the root")
+    parent = open_parent(c, comps)
+    try:
+        write_in(parent, comps[-1], rest[0], sys.stdin.buffer.read(), mode, append, explicit)
+    finally:
+        os.close(parent)
+    return OK
+
+
+def open_parent(c, comps):
+    try:
+        return c.walker.open_dirs(comps[:-1])
+    except Gone as g:
+        raise Done(FAIL, "FAIL: missing directory: %s" % g)
+    except Unread as e:
+        raise Done(FAIL, "FAIL: cannot open directory: %s" % e)
+
+
+def cmd_mkdir(c, args):
+    mode, parents, rest = None, False, []
+    i = 0
+    while i < len(args):
+        if args[i] == "--mode" and i + 1 < len(args):
+            mode = parse_mode(args[i + 1])
+            i += 2
+        elif args[i] == "-p":
+            parents = True
+            i += 1
+        else:
+            rest.append(args[i])
+            i += 1
+    if len(rest) != 1:
+        usage("mkdir [--mode OCT] [-p] PATH")
+    try:
+        os.close(ensure_dirs(c, target(c, rest[0]), mode, parents))
+    except Unread as e:
+        raise Done(FAIL, "FAIL: %s" % e)
+    return OK
+
+
+def open_dir_at(walker, fd, name):
+    """The directory `name` under `fd`, never through a symlink. `walker.hook` is the test seam's swap, run just before the open, so the
+    gap between the caller's lstat and this open can be made deterministic."""
+    walker.hook(fd, name)
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+
+
+def wipe_dir(walker, fd):
+    """Remove everything inside the directory `fd`, by fd, never following a symlink."""
+    for name in os.listdir(fd):
+        if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+            sub = open_dir_at(walker, fd, name)
+            try:
+                wipe_dir(walker, sub)
+            finally:
+                os.close(sub)
+            os.rmdir(name, dir_fd=fd)
+        else:
+            os.unlink(name, dir_fd=fd)
+
+
+def prune_dir(walker, fd, base, rel, files, dirs):
+    """Remove from the directory `fd` (path `rel` below dest, the host path of dest `base`) what the tree does not hold: a file not in
+    `files`, a directory not in `dirs` (with everything in it); a symlink is unlinked, never followed."""
+    for name in os.listdir(fd):
+        path = rel + name
+        if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+            sub = open_dir_at(walker, fd, name)
+            try:
+                if path in dirs:
+                    prune_dir(walker, sub, base, path + "/", files, dirs)
+                else:
+                    changing("removed %s/%s and what is in it" % (base, path))
+                    wipe_dir(walker, sub)
+            finally:
+                os.close(sub)
+            if path not in dirs:
+                os.rmdir(name, dir_fd=fd)
+        elif path not in files:
+            changing("removed %s/%s" % (base, path))
+            os.unlink(name, dir_fd=fd)
+
+
+def cmd_install(c, args):
+    opts = {"--src": None, "--commit": None, "--dest": None, "--subdir": None}
+    i = 0
+    while i < len(args):
+        if args[i] in opts and i + 1 < len(args):
+            opts[args[i]] = args[i + 1]
+            i += 2
+        else:
+            usage("install-from-commit --src DIR --commit FULLSHA --dest PATH [--subdir P]")
+    if not (opts["--src"] and opts["--commit"] and opts["--dest"]):
+        usage("install-from-commit needs --src, --commit, --dest")
+    if not re.fullmatch(r"[0-9a-f]{40}", opts["--commit"]):
+        usage("--commit must be a full lowercase 40-hex sha, not a ref or an abbreviation")
+    if not c.seam:
+        chain_check(c.chain, GIT, "tool")
+    entries = commit_entries(c.chain, opts["--src"], opts["--commit"], opts["--subdir"])
+    dest = target(c, opts["--dest"])
+    base = opts["--dest"].rstrip("/")
+    root_fd = ensure_dirs(c, dest, 0o755, True)
+    try:
+        for rel, mode, data in entries:
+            parts = rel.split("/")
+            fd = os.dup(root_fd)
+            try:
+                for j, d in enumerate(parts[:-1]):
+                    label = base + "/" + "/".join(parts[:j + 1])
+                    try:
+                        nxt = c.walker.open_at(fd, d, label, 0, True)
+                    except Gone:
+                        changing("new directory %s" % label)
+                        os.mkdir(d, 0o700, dir_fd=fd)
+                        nxt = c.walker.open_at(fd, d, label, 0, True)
+                        os.fchmod(nxt, 0o755)
+                    os.close(fd)
+                    fd = nxt
+                write_in(fd, parts[-1], base + "/" + rel, data, mode, False, True)
+            finally:
+                os.close(fd)
+        keep_files = {rel for rel, _, _ in entries}
+        keep_dirs = {rel.rsplit("/", j)[0] for rel in keep_files for j in range(1, rel.count("/") + 1)}
+        prune_dir(c.walker, root_fd, base, "", keep_files, keep_dirs)
+    finally:
+        os.close(root_fd)
+    sys.stdout.write("installed %d files from %s\n" % (len(entries), opts["--commit"]))
+    return OK
+
+
+def git_command(holder, alt, *verb):
+    """THE one (argv, env) of every git call root-io makes. argv: git never reads repo-supplied code or config (hooks and fsmonitor off, no
+    transport); env: the complete environment (nothing inherited), no system or global config, no replace refs, no prompt, no lazy fetch,
+    no optional lock, the source's objects attached only as alternates."""
+    argv = [GIT, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never", "--git-dir=" + holder, *verb]
+    env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_NO_REPLACE_OBJECTS": "1",
+           "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALTERNATE_OBJECT_DIRECTORIES": alt}
+    return argv, env
+
+
+def read_objects(holder, alt, oids):
+    """{oid: (type, bytes)} for full object ids, fetched from the source's object store by `git cat-file --batch` and hashed HERE: git is
+    only the way the bytes reach root-io, its word on what an object is, or is named, is never taken. REFUSE on any object that is
+    missing, mistyped or does not hash to its id."""
+    import hashlib
+    import subprocess
+    argv, env = git_command(holder, alt, "cat-file", "--batch")
+    try:
+        r = subprocess.run(argv, input="".join(o + "\n" for o in oids).encode(), stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, env=env, cwd=holder, check=False, timeout=TOOL_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        refuse("git did not answer in %d s" % TOOL_TIMEOUT)
+    if r.returncode != 0:
+        refuse("cannot read the objects: %s" % r.stderr.decode("utf-8", "replace").strip())
+    out, pos, got = r.stdout, 0, {}
+    for oid in oids:
+        nl = out.find(b"\n", pos)
+        head = out[pos:nl].split() if nl >= 0 else []
+        if len(head) == 2 and head[1] == b"missing":
+            refuse("the object %s is not in the source" % oid)
+        if len(head) != 3 or head[0].decode("ascii", "replace") != oid or not head[2].isdigit():
+            refuse("git answered %r for %s" % (out[pos:nl], oid))
+        size = int(head[2])
+        data = out[nl + 1:nl + 1 + size]
+        if len(data) != size or out[nl + 1 + size:nl + 2 + size] != b"\n":
+            refuse("git's answer for %s is cut short" % oid)
+        pos = nl + 2 + size
+        if hashlib.sha1(head[1] + b" %d\0" % size + data).hexdigest() != oid:
+            refuse("the object %s does not hash to its id" % oid)
+        got[oid] = (head[1], data)
+    return got
+
+
+def parse_tree(data, oid):
+    """[(mode, name, oid)] of a raw tree object: `mode SP name NUL` and the 20 raw bytes of the entry's id."""
+    entries, pos = [], 0
+    while pos < len(data):
+        sp = data.find(b" ", pos)
+        nul = data.find(b"\0", sp + 1) if sp >= 0 else -1
+        if sp < 0 or nul < 0 or nul + 21 > len(data):
+            refuse("the tree %s is malformed" % oid)
+        entries.append((data[pos:sp].decode("ascii", "replace"), data[sp + 1:nul].decode("utf-8", "surrogateescape"), data[nul + 1:nul + 21].hex()))
+        pos = nul + 21
+    return entries
+
+
+def commit_entries(walker, src, sha, subdir):
+    """[(relative path, mode, bytes)] of the tree of commit `sha`, none written. Nothing but the sha is trusted: root-io reads the commit,
+    its tree and every subtree and blob as raw objects and hashes each one itself, so the names, the modes and the bytes it returns are
+    the ones the sha commits to. The source's objects directory is walked first under the one trust rule (root-owned chain, nothing group/
+    other-writable: a directory temper can write is never handed to root's git). A source with objects/info/alternates is REFUSED before
+    git runs: the stores it would chain to are not walked, so root's git must never be pointed at them. REFUSE on anything but plain files. git runs as a retriever only: its --git-dir is a fresh empty
+    directory root-io makes (no config, no hooks), the source's objects are attached by GIT_ALTERNATE_OBJECT_DIRECTORIES, so nothing
+    from the source repo's config, hooks or remotes is ever read or run."""
+    gitdir = src.rstrip("/") + "/.git"
+    if not os.path.isdir(gitdir):
+        gitdir = src
+    alt = os.path.abspath(gitdir + "/objects")
+    if ":" in alt or "\n" in alt:
+        refuse("the source path %r cannot be handed to git" % src)
+    chain_check(walker, alt, "source")
+    if os.path.lexists(alt + "/info/alternates"):
+        refuse("the source has %s: a chain to other object stores is not accepted" % (alt + "/info/alternates"))
+    holder = "/tmp/root-io-" + os.urandom(8).hex()
+    os.mkdir(holder, 0o700)
+    try:
+        hfd = os.open(holder + "/HEAD", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.write(hfd, b"ref: refs/heads/main\n")
+        os.close(hfd)
+        os.mkdir(holder + "/objects", 0o700)
+        os.mkdir(holder + "/refs", 0o700)
+        return proven_entries(holder, alt, src, sha, subdir)
+    finally:
+        fd = os.open(holder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            wipe_dir(walker, fd)
+        finally:
+            os.close(fd)
+        os.rmdir(holder)
+
+
+def proven_entries(holder, alt, src, sha, subdir):
+    kind, data = read_objects(holder, alt, [sha])[sha]
+    tree = re.match(rb"tree ([0-9a-f]{40})\n", data)
+    if kind != b"commit" or not tree:
+        refuse("%s is not a commit of %s" % (sha, src))
+    root = tree.group(1).decode()
+    if subdir:
+        for part in components("/" + subdir, "--subdir"):
+            kind, data = read_objects(holder, alt, [root])[root]
+            below = [oid for mode, name, oid in parse_tree(data, root) if name == part and mode == "40000"] if kind == b"tree" else []
+            if not below:
+                refuse("the commit has no files under %s" % subdir)
+            root = below[0]
+    wanted, level = [], [("", root)]
+    while level:
+        got = read_objects(holder, alt, [oid for _, oid in level])
+        below = []
+        for prefix, oid in level:
+            kind, data = got[oid]
+            if kind != b"tree":
+                refuse("%s is not a tree" % oid)
+            names = set()
+            for mode, name, entry in parse_tree(data, oid):
+                path = prefix + name
+                if name in ("", ".", "..", ".git") or "/" in name or name in names:
+                    refuse("the tree has an unsafe path %r" % path)
+                names.add(name)
+                if mode == "40000":
+                    below.append((path + "/", entry))
+                elif mode == "120000":
+                    refuse("the tree has a symlink at %s" % path)
+                elif mode == "160000":
+                    refuse("the tree has a submodule or non-file entry at %s" % path)
+                elif mode in ("100644", "100755"):
+                    wanted.append((path, 0o755 if mode == "100755" else 0o644, entry))
+                else:
+                    refuse("the tree has an unsupported mode %s at %s" % (mode, path))
+        level = below
+    if subdir and not wanted:
+        refuse("the commit has no files under %s" % subdir)
+    blobs = read_objects(holder, alt, [oid for _, _, oid in wanted])
+    entries = []
+    for path, mode, oid in wanted:
+        if blobs[oid][0] != b"blob":
+            refuse("%s at %s is not a blob" % (oid, path))
+        entries.append((path, mode, blobs[oid][1]))
+    return sorted(entries)
+
+
+def cmd_host_read(c, args):
+    if len(args) < 2 or args[0] != "--":
+        usage("host-read -- /abs/cmd ARGS")
+    cmd = args[1:]
+    if not cmd[0].startswith("/"):
+        usage("host-read wants the command by absolute path, not %r" % cmd[0])
+    base = cmd[0].rsplit("/", 1)[-1]
+    codes = ABSENT_CODES.get(base, {})
+    absent = codes.get(cmd[1] if len(cmd) > 1 else None, codes.get(None, set()))
+    try:
+        chain_check(c.chain, cmd[0], "tool")
+    except Done as d:
+        if d.rc == REFUSE and "does not exist" in d.message:
+            raise Done(UNREADABLE, "UNREADABLE: tool %s does not exist" % cmd[0])
+        raise
+    import subprocess
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=fixed_env(), check=False, timeout=TOOL_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Done(UNREADABLE, "UNREADABLE: %s: %s" % (cmd[0], e))
+    text = r.stderr.decode("utf-8", "replace").strip()
+    if r.returncode == 0 and not r.stdout and text:
+        raise Done(UNREADABLE, "UNREADABLE: %s exited 0 with no output but: %s" % (base, text))
+    if r.returncode == 0:
+        sys.stderr.write(text + "\n" if text else "")
+        sys.stdout.buffer.write(r.stdout)
+        sys.stdout.buffer.flush()
+        return OK
+    if r.returncode in absent:
+        raise Done(ABSENT, "ABSENT: %s exited %d" % (base, r.returncode))
+    raise Done(UNREADABLE, "UNREADABLE: %s exited %d%s" % (base, r.returncode, (": " + text) if text else ""))
+
+
+COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install,
+            "host-read": cmd_host_read}
+
+
+def one_line(message):
+    """A message on stderr is one line whatever it embeds (a tool's stderr, a path): newlines are written as \\n."""
+    return message.replace("\r", "\\r").replace("\n", "\\n")
+
+
+def interrupted(number, frame):
+    raise Done(REFUSE, "REFUSE: interrupted by %s" % signal.Signals(number).name)
+
+
+def report(rc, message):
+    """Write the one-line message of a failed exit and return its code. The one place the state is decided: REFUSE means nothing was
+    changed, so once a change is noted every failure, a signal included, is FAIL and names what may have changed."""
+    if CHANGES:
+        rc, message = FAIL, "FAIL: %s; may have changed: %s" % (message.partition(": ")[2], changes_text())
+    sys.stderr.write(one_line(message) + "\n")
+    return rc
+
+
+def main(argv):
+    os.umask(0o077)
+    try:
+        signal.signal(signal.SIGINT, interrupted)
+        signal.signal(signal.SIGTERM, interrupted)
+        c = parse_global(argv)
+        sub = c.rest[0]
+        if sub not in COMMANDS:
+            usage("unknown subcommand %r" % sub)
+        establish(c)
+        return COMMANDS[sub](c, c.rest[1:])
+    except Done as d:
+        return report(d.rc, d.message)
+    except (Gone, Unread) as e:
+        # a lookup that no operation turned into its own answer (an install into a directory root-io cannot open): the state word of
+        # the exit code it gets, FAIL, not the word of the lookup
+        return report(FAIL, "FAIL: %s" % e)
+    except Exception as e:
+        return report(FAIL, "FAIL: unexpected %s: %s" % (type(e).__name__, e))
+
+
+if __name__ == "__main__":
+    try:
+        rc = main(sys.argv[1:])
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # the reader of stdout is gone: point stdout at /dev/null, or the interpreter's own flush at exit fails again and exits 120
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        rc = report(FAIL, "FAIL: stdout was closed before the answer was written")
+    sys.exit(rc)

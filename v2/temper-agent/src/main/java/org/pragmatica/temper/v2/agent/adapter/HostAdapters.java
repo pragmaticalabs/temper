@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileStore;
 import java.nio.file.Files;
@@ -66,6 +68,16 @@ public sealed interface HostAdapters {
                                                        argv));
     }
 
+    /// A started process working in `directory`, its output (stderr too) appended to `log`, with a stdin pipe the caller holds: the one
+    /// place a mutant's build is spawned (`ProcessBuilder` is named by the access gate to this file only).
+    static Result<Process> spawn(List<String> argv, Path directory, Path log) {
+        return Result.lift(Causes::fromThrowable,
+                           () -> new ProcessBuilder(argv).directory(directory.toFile())
+                                                         .redirectErrorStream(true)
+                                                         .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()))
+                                                         .start());
+    }
+
     private static Result<CommandOutput> bounded(List<String> argv, Duration limit, Path file) {
         return Result.lift(notRun(argv),
                            () -> new ProcessBuilder(argv).redirectErrorStream(true)
@@ -81,7 +93,8 @@ public sealed interface HostAdapters {
         return Result.lift(notRun(argv),
                            (ThrowingFn0<Boolean>)() -> process.waitFor(limit.toMillis(),
                                                                        TimeUnit.MILLISECONDS))
-                     .flatMap(exited -> afterWait(exited, process, argv, limit));
+                     .fold(cause -> interrupted(process, cause),
+                           exited -> afterWait(exited, process, argv, limit));
     }
 
     private static Result<Integer> afterWait(boolean exited, Process process, List<String> argv, Duration limit) {
@@ -90,9 +103,21 @@ public sealed interface HostAdapters {
                : expired(process, argv, limit);
     }
 
-    private static Result<Integer> expired(Process process, List<String> argv, Duration limit) {
+    /// The caller that waits was interrupted (its preparation was cancelled): the process and everything under it is killed, as at the deadline, and the call is the failure.
+    private static Result<Integer> interrupted(Process process, Cause cause) {
+        killed(process);
+
+        return cause.result();
+    }
+
+    private static Process killed(Process process) {
         process.descendants().forEach(ProcessHandle::destroyForcibly);
-        process.destroyForcibly();
+
+        return process.destroyForcibly();
+    }
+
+    private static Result<Integer> expired(Process process, List<String> argv, Duration limit) {
+        killed(process);
 
         return Result.lift(notRun(argv), (ThrowingFn0<Integer>) process::waitFor).flatMap(_ -> NotRun.notRun(String.join(" ",
                                                                                                                          argv),
@@ -106,6 +131,35 @@ public sealed interface HostAdapters {
         return Result.lift(notRun(argv),
                            () -> Files.deleteIfExists(file))
                      .flatMap(_ -> answer);
+    }
+
+    /// The three-way text read of a file below `root` (`/a/b` is `<root>/a/b`; a path that leaves the root is refused), the read `rootedFiles(root).find`
+    /// makes, for an adapter that reads a file of its own (a workspace file, a job file, a cgroup control file) and holds no `HostFiles`.
+    static Result<Option<String>> findIn(Path root, String path) {
+        return find(root, path);
+    }
+
+    /// The three-way text read of ONE file by an open that does not follow a link in its last name (a symlink there is `Unreadable`,
+    /// never read), for a caller that has already confined the file's real parent (`WorkspaceFiles`).
+    static Result<Option<String>> findNoFollow(Path file, String path) {
+        return decodedNoFollow(file, readFailure(path)).fold(HostAdapters::absentIsAnAnswer, text -> success(some(text)));
+    }
+
+    private static Result<String> decodedNoFollow(Path file, Fn1<HostError, Throwable> failure) {
+        return Result.lift(failure,
+                           (ThrowingFn0<InputStream>)() -> Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS))
+                     .flatMap(in -> closed(in,
+                                           Result.lift(failure,
+                                                       (ThrowingFn0<String>)() -> StandardCharsets.UTF_8.newDecoder()
+                                                                                                        .decode(ByteBuffer.wrap(in.readAllBytes()))
+                                                                                                        .toString()),
+                                           failure));
+    }
+
+    /// The stream is closed on every way out of its read; a read that failed is the failure returned, a close that failed after a good read is.
+    private static Result<String> closed(InputStream in, Result<String> read, Fn1<HostError, Throwable> failure) {
+        return Result.lift(failure, in::close).fold(closeFailure -> read.flatMap(_ -> closeFailure.<String> result()),
+                                                    _ -> read);
     }
 
     private static Result<Option<String>> find(Path root, String path) {

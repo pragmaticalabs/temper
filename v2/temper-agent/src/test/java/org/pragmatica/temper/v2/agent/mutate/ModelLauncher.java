@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.mutate;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
@@ -63,6 +64,11 @@ final class ModelLauncher implements Launcher {
 
         Process(long pid) {
             this.pid = pid;
+        }
+
+        @Override
+        public Option<Integer> exitCode() {
+            return Option.none();
         }
 
         @Override
