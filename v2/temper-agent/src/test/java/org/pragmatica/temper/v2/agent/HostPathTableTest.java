@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.agent;
 
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 
+import org.pragmatica.temper.v2.agent.seam.HostPathFlags;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -48,7 +49,7 @@ class HostPathTableTest {
     @ValueSource(strings = {"/../../etc", "../x", "x/../../../proc/meminfo", "", "/", ".", "..", "a/./b", "a//b", "a/", "//a", "a\u0000b"})
     void aNameThatIsNotAPathOfNamesIsUnreadableForEveryPerCgroupEntry(String name) {
         for (var entry : HostPath.values()) {
-            if (entry.perCgroup()) {
+            if (HostPathFlags.perCgroup(entry)) {
                 assertThat(FakeHost.isUnreadable(entry.in(name))).as(entry + " in " + name).isTrue();
             }
         }
@@ -56,8 +57,8 @@ class HostPathTableTest {
 
     @Test
     void onlyTheZfsEntriesAreZfsOnlyAndOnlyTheCgroupEntriesArePerCgroup() {
-        assertThat(HostPath.values()).filteredOn(HostPath::zfsOnly).containsExactly(HostPath.ARC_MAX, HostPath.ARCSTATS);
-        assertThat(HostPath.values()).filteredOn(HostPath::perCgroup)
+        assertThat(HostPath.values()).filteredOn(HostPathFlags::zfsOnly).containsExactly(HostPath.ARC_MAX, HostPath.ARCSTATS);
+        assertThat(HostPath.values()).filteredOn(HostPathFlags::perCgroup)
                   .containsExactly(HostPath.CGROUP_MEMORY_CURRENT,
                                    HostPath.CGROUP_MEMORY_STAT,
                                    HostPath.CGROUP_MEMORY_MAX,
@@ -93,12 +94,12 @@ class HostPathTableTest {
     @Test
     void atqIsTheAbsolutePathOfTheOnlyProgram() {
         assertThat(HostPath.ATQ.path()).isEqualTo("/usr/bin/atq");
-        assertThat(HostPath.values()).filteredOn(HostPath::program).containsExactly(HostPath.ATQ);
+        assertThat(HostPath.values()).filteredOn(HostPathFlags::program).containsExactly(HostPath.ATQ);
     }
 
     @Test
     void onlyThePidEntriesArePerPidAndOnlyTheDirectoriesAreListed() {
-        assertThat(HostPath.values()).filteredOn(HostPath::perPid).containsExactly(HostPath.PROC_STATUS, HostPath.PROC_CGROUP);
-        assertThat(HostPath.values()).filteredOn(HostPath::listed).containsExactly(HostPath.CGROUP_ROOT, HostPath.CGROUP_DIR);
+        assertThat(HostPath.values()).filteredOn(HostPathFlags::perPid).containsExactly(HostPath.PROC_STATUS, HostPath.PROC_CGROUP);
+        assertThat(HostPath.values()).filteredOn(HostPathFlags::listed).containsExactly(HostPath.CGROUP_ROOT, HostPath.CGROUP_DIR);
     }
 }

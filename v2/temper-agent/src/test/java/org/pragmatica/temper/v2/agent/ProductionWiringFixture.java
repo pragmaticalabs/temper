@@ -6,16 +6,39 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+import java.time.Duration;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
-import org.pragmatica.temper.v2.agent.adapter.AgentMain;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
+import org.pragmatica.temper.v2.agent.adapter.DiskTicketCreation;
+import org.pragmatica.temper.v2.agent.adapter.DiskTickets;
+import org.pragmatica.temper.v2.agent.adapter.EpochDiscard;
+import org.pragmatica.temper.v2.agent.adapter.FileTicketWrites;
+import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+import org.pragmatica.temper.v2.agent.adapter.HostBook;
+import org.pragmatica.temper.v2.agent.adapter.HostClock;
+import org.pragmatica.temper.v2.agent.adapter.HostDirectories;
+import org.pragmatica.temper.v2.agent.adapter.HostExtras;
+import org.pragmatica.temper.v2.agent.adapter.JobBookWriter;
+import org.pragmatica.temper.v2.agent.adapter.Refusals;
+import org.pragmatica.temper.v2.agent.adapter.RunWindow;
+import org.pragmatica.temper.v2.agent.adapter.TermsProgram;
+import org.pragmatica.temper.v2.agent.adapter.UnitIdentityFile;
+import org.pragmatica.temper.v2.agent.adapter.WindowAdapters;
+import org.pragmatica.temper.v2.agent.adapter.WriteRoots;
+import org.pragmatica.temper.v2.agent.book.Retirement;
+import org.pragmatica.temper.v2.agent.book.Revocation;
+import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.unit.IdentityStop;
+import org.pragmatica.temper.v2.agent.unit.JobStart;
+import org.pragmatica.temper.v2.agent.unit.UnitArgv;
+import org.pragmatica.temper.v2.agent.unit.UnitStarter;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
+import org.pragmatica.temper.v2.agent.entry.AnswerExtras;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.entry.PollReply;
@@ -25,10 +48,10 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
 
-/// The production wiring of `AgentMain` with one seam swapped, the unit stop: it is a recording stop, because the production one
-/// fails until WP8's identity-checked stop (`AgentMain.assemble(env)`). The book and the extras of the loop are the ones
-/// `AgentMain.assemble` builds (no test-local subclass of either); the poll source and the transport are the fixtures' (what the
-/// controller says is the test's input, not the wiring under test).
+/// The production wiring of `AgentMain.loop` with one seam swapped, the unit stop: it is a recording stop, so a test sees which units the
+/// wiring stopped without a host manager behind them (the production stop is `IdentityStop`). This fixture builds the book and the extras the
+/// way `AgentMain.loop` does, from the same public parts (S-START-a moved the assembly seam here: `AgentMain` keeps no seam for a test);
+/// the poll source and the transport are the fixtures' (what the controller says is the test's input, not the wiring under test).
 final class ProductionWiringFixture {
     static final long B = 1L << 30;
 
@@ -46,9 +69,36 @@ final class ProductionWiringFixture {
 
     private final Path dir;
     final Stop stop = new Stop();
+    private final HostBook book;
+    private final AnswerExtras extras;
 
     ProductionWiringFixture(Path dir) {
         this.dir = dir;
+        var host = Path.of("/");
+        var runner = HostAdapters.boundedRunner(Duration.ofSeconds(30));
+        var argv = UnitArgv.unitArgv("1001", "/home/temper/.temper/agent/job.sh").unwrap();
+        var files = HostAdapters.rootedFiles(host);
+        var ticketsDir = dir.resolve("tickets");
+        var ticketFiles = DiskTickets.diskTickets(HostDirectories.rootedDirectories(host), files, ticketsDir.toString());
+        var tickets = BookStores.jsonStore(ticketFiles);
+        var identities = UnitIdentityFile.unitIdentityFile(ticketsDir);
+        var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(ticketsDir));
+        var writer = JobBookWriter.jobBookWriter(tickets,
+                                                 DiskTicketCreation.diskTicketCreation(ticketsDir),
+                                                 RunWindow.runWindow(ticketFiles, WindowAdapters.reader(host, runner, HostClock.system())),
+                                                 JobStart.jobStart(tickets, identities, UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop)),
+                                                 EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
+                                                 revocation,
+                                                 Retirement.retirement(tickets, revocation));
+
+        this.book = HostBook.hostBook(files,
+                                      tickets,
+                                      Cgroups.AGENT,
+                                      HostAdapters.fileStoreDisk(),
+                                      TermsProgram.installed(dir.toString(), WriteRoots.roots(dir.toString())),
+                                      writer,
+                                      Refusals.refusals());
+        this.extras = HostExtras.hostExtras(revocation);
     }
 
     Path ticket(TicketId id) {
@@ -71,39 +121,29 @@ final class ProductionWiringFixture {
 
     /// The loop over the production wiring with the recording stop.
     PollLoop loopReplying(PollReply reply) {
-        return over(AgentMain.assemble(environment(), stop).unwrap(), reply);
-    }
-
-    /// The loop over the production wiring as `main` builds it: the unit stop is the production one.
-    PollLoop productionLoopReplying(PollReply reply) {
-        return over(AgentMain.assemble(environment()).unwrap(), reply);
-    }
-
-    private Map<String, String> environment() {
-        return Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "h", "TEMPER_AGENT_DIR", dir.toString());
+        return over(reply);
     }
 
     /// The loop over the production wiring that answers `first`, then `next`, one per poll.
     PollLoop loopReplying(PollReply first, PollReply next) {
         var replies = new ArrayDeque<>(List.of(first, next));
-        var production = AgentMain.assemble(environment(), stop).unwrap();
         var calls = new EntryFixtures.Calls();
 
         return PollLoop.pollLoop(EntryFixtures.source(calls),
                                  body -> success(replies.remove()),
-                                 production.book(),
-                                 production.extras(),
+                                 book,
+                                 extras,
                                  new EntryFixtures.MemoryEpochs(calls, 4),
                                  FaultHook.none());
     }
 
-    private static PollLoop over(PollLoop production, PollReply reply) {
+    private PollLoop over(PollReply reply) {
         var calls = new EntryFixtures.Calls();
 
         return PollLoop.pollLoop(EntryFixtures.source(calls),
                                  EntryFixtures.answering(calls, reply),
-                                 production.book(),
-                                 production.extras(),
+                                 book,
+                                 extras,
                                  new EntryFixtures.MemoryEpochs(calls, 4),
                                  FaultHook.none());
     }

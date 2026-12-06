@@ -11,11 +11,13 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.adapter.AgentTerms;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.adapter.BookWriter;
+import org.pragmatica.temper.v2.agent.adapter.DriftSource;
 import org.pragmatica.temper.v2.agent.adapter.HostBook;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
 import org.pragmatica.temper.v2.agent.adapter.Refusals;
 import org.pragmatica.temper.v2.agent.adapter.TermsSource;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
+import org.pragmatica.temper.v2.agent.drift.DriftReading;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.guard.GuardTerms;
 import org.pragmatica.temper.v2.agent.seam.DiskProbe;
@@ -38,7 +40,7 @@ final class WiredFixture {
     static final long SLAB = 1_048_576L;
     static final String WORKSPACE = "/work";
     static final String SHA256 = "f".repeat(64);
-    static final DiskProbe PLENTY = _ -> success(DISK_FLOOR * 100);
+    static final DiskProbe PLENTY = FakeDisk.uniform(DISK_FLOOR * 100);
 
     private WiredFixture() {}
 
@@ -64,7 +66,7 @@ final class WiredFixture {
 
     static TermsSource terms() {
         return () -> success(AgentTerms.agentTerms(BookFixture.A,
-                                                   GuardTerms.guardTerms(ARC_CAP, RESERVE, Option.some(0L), DISK_FLOOR, WORKSPACE).unwrap(),
+                                                   GuardTerms.guardTerms(ARC_CAP, RESERVE, Option.some(0L), DISK_FLOOR, WORKSPACE, GuardFixture.EXTRA_ROOTS).unwrap(),
                                                    SHA256));
     }
 
@@ -73,7 +75,16 @@ final class WiredFixture {
     }
 
     static HostPollSource source(FakeHost host, FakeTickets tickets, DiskProbe disk, Refusals refusals, List<Alarm> raised) {
-        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), BookFixture.AGENT, disk, terms(), refusals, raised::add);
+        return source(host, tickets, disk, refusals, quietDrift(), raised);
+    }
+
+    static HostPollSource source(FakeHost host, FakeTickets tickets, DiskProbe disk, Refusals refusals, DriftSource drift, List<Alarm> raised) {
+        return HostPollSource.hostPollSource(host.files(), BookStores.jsonStore(tickets), BookFixture.AGENT, disk, terms(), refusals, drift, raised::add);
+    }
+
+    /// A drift guard that finds the host as its terms say.
+    static DriftSource quietDrift() {
+        return () -> success(DriftReading.driftReading(List.of(), List.of()));
     }
 
     /// The `accept.json` records the book handed to its writer.

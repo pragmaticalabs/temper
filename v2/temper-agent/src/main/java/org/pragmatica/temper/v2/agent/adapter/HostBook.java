@@ -63,7 +63,7 @@ public record HostBook(HostFiles files,
     public Result<Unit> accept(Offer offer) {
         return terms.read()
                     .flatMap(read -> decided(offer, read))
-                    .flatMap(this::recorded);
+                    .flatMap(decision -> recorded(offer, decision));
     }
 
     @Override
@@ -121,10 +121,10 @@ public record HostBook(HostFiles files,
         };
     }
 
-    private Result<Unit> recorded(Decision decision) {
+    private Result<Unit> recorded(Offer offer, Decision decision) {
         return switch (decision) {
-            case Decision.Accepted accepted -> writer.accept(accepted.record()).map(done -> refusals.forget(accepted.record()
-                                                                                                                    .id()));
+            case Decision.Accepted accepted -> writer.accept(accepted.record().withSpec(offer.spec())).map(done -> refusals.forget(accepted.record()
+                                                                                                                                           .id()));
             case Decision.Refused refused -> success(refusals.record(refused.listed()));
         };
     }

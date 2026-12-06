@@ -27,10 +27,6 @@ public record DriftReading(List<String> differences, List<String> foreign) {
         return ! differences.isEmpty();
     }
 
-    public int foreignCount() {
-        return foreign.size();
-    }
-
     public List<DriftAlarm> alarms() {
         return Stream.concat(differences.isEmpty()
                              ? Stream.<DriftAlarm> empty()

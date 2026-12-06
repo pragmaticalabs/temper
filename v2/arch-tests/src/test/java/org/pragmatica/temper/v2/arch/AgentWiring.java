@@ -1,0 +1,238 @@
+package org.pragmatica.temper.v2.arch;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaCodeUnit;
+import com.tngtech.archunit.core.domain.JavaCodeUnitReference;
+import com.tngtech.archunit.core.domain.JavaMethod;
+import com.tngtech.archunit.core.domain.JavaModifier;
+
+/// The reachability of the agent's public entries from its entry point (C-FAST-WIRING): the answer to "which public production entry
+/// does `AgentMain` never reach". The analysis is over compiled classes, so what it sees is exactly what the JVM can run:
+///
+/// - A unit is a method, a constructor or a static initializer. The root is the entry point's method (by name). A unit is reached when
+///   the root, or a reached unit, calls it (a call, a method reference or a constructor reference), or - for a static initializer -
+///   when its class is touched (a reached unit of it, or a field access to it).
+/// - A call names the receiver's static type, so it reaches the units of that name and parameter count in every class related to that
+///   type (the type itself, a subtype, a supertype). An instance method of a class is reached through such a call only when the class
+///   is instantiated (one of its constructors is reached); an interface method, a static method and a constructor need no instance.
+/// - The body of a lambda belongs to the method that holds it (`lambda$grant$0` is `grant`); a method reference is a call by its holder.
+///   A lambda handed out as a seam is not a class, so the seam's own units are judged by their callers.
+/// - Overloads are told apart by parameter count, not by parameter types; a method reference carries no parameter count here, so it
+///   reaches every overload of its name.
+/// - An ENTRY is a public method or constructor of a public type (every enclosing type public too; the members of an interface are
+///   public) that is not: a method that overrides one of a supertype outside the analysed classes (a JDK or library contract: the
+///   framework calls it), a record accessor, an enum `values`/`valueOf`, a member of the JBCT marker record `unused`, or synthetic.
+///   An entry is UNWIRED when no reached unit reaches it and the register of pending seams does not name it.
+final class AgentWiring {
+    private static final Pattern LAMBDA_OF = Pattern.compile("lambda\\$(.+)\\$\\d+");
+    private static final String TOUCH = "<touch>";
+    private static final String INIT = "<init>";
+    private static final String CLINIT = "<clinit>";
+    private static final int ANY_ARITY = -1;
+
+    private AgentWiring() {}
+
+    /// What a unit reaches: the owner's type, a member name and a parameter count (`ANY_ARITY` for a method reference), or `TOUCH`.
+    private record Edge(JavaClass owner, String name, int arity) {}
+
+    /// The unwired entries of `classes` from `rootClass.rootMethod`, each as `Class#method(ParameterTypes) (File.java:line)`, sorted;
+    /// `pending` holds the register's `Class.method` names, which are allowed to stay unreached.
+    static List<String> unwired(JavaClasses classes, String rootClass, String rootMethod, Set<String> pending) {
+        var units = classes.stream().flatMap(type -> type.getCodeUnits().stream()).toList();
+        var reached = reach(units, edgesOf(classes), rootClass, rootMethod);
+
+        return units.stream()
+                    .filter(unit -> isEntry(unit, classes))
+                    .filter(unit -> !reached.contains(unit))
+                    .filter(unit -> !pending.contains(unit.getOwner().getSimpleName() + "." + unit.getName()))
+                    .map(AgentWiring::describe)
+                    .sorted()
+                    .toList();
+    }
+
+    private static Map<JavaCodeUnit, List<Edge>> edgesOf(JavaClasses classes) {
+        var edges = new HashMap<JavaCodeUnit, List<Edge>>();
+
+        classes.forEach(type -> collect(type, edges));
+        return edges;
+    }
+
+    private static void collect(JavaClass type, Map<JavaCodeUnit, List<Edge>> edges) {
+        type.getCodeUnitAccessesFromSelf()
+            .forEach(access -> add(edges,
+                                      access.getOrigin(),
+                                      new Edge(access.getTargetOwner(),
+                                               access.getTarget().getName(),
+                                               access instanceof JavaCodeUnitReference<?>
+                                               ? ANY_ARITY
+                                               : access.getTarget().getRawParameterTypes().size())));
+        type.getFieldAccessesFromSelf().forEach(access -> add(edges, access.getOrigin(), new Edge(access.getTargetOwner(), TOUCH, 0)));
+    }
+
+    private static void add(Map<JavaCodeUnit, List<Edge>> edges, JavaCodeUnit origin, Edge edge) {
+        holders(origin).forEach(holder -> edges.computeIfAbsent(holder, key -> new ArrayList<>()).add(edge));
+    }
+
+    /// The source-level units that hold `unit`: itself, or for a lambda the units of its owner that hold it (`lambda$new$0` is a
+    /// constructor, `lambda$static$0` the static initializer).
+    private static List<JavaCodeUnit> holders(JavaCodeUnit unit) {
+        return unit.getName().startsWith("lambda$")
+               ? unit.getOwner().getCodeUnits().stream().filter(candidate -> candidate.getName().equals(holderName(unit.getName()))).toList()
+               : List.of(unit);
+    }
+
+    private static String holderName(String name) {
+        var lambda = LAMBDA_OF.matcher(name);
+
+        return lambda.matches()
+               ? holderName(lambdaTarget(lambda.group(1)))
+               : name;
+    }
+
+    private static String lambdaTarget(String held) {
+        return switch (held) {
+            case "new" -> INIT;
+            case "static" -> CLINIT;
+            default -> held;
+        };
+    }
+
+    private static Set<JavaCodeUnit> reach(List<JavaCodeUnit> units, Map<JavaCodeUnit, List<Edge>> edges, String rootClass, String rootMethod) {
+        var state = new Reach();
+        var changed = true;
+
+        while (changed) {
+            changed = false;
+            for (var unit : units) {
+                if (!state.reached.contains(unit) && state.eligible(unit, rootClass, rootMethod)) {
+                    state.absorb(unit, edges.getOrDefault(unit, List.of()));
+                    changed = true;
+                }
+            }
+        }
+        return state.reached;
+    }
+
+    /// The fixed point's state: the reached units, what they call, the touched classes and the instantiated ones.
+    private static final class Reach {
+        final Set<JavaCodeUnit> reached = new HashSet<>();
+        final Map<String, List<JavaClass>> called = new HashMap<>();
+        final Set<JavaClass> touched = new HashSet<>();
+        final Set<JavaClass> instantiated = new HashSet<>();
+
+        boolean eligible(JavaCodeUnit unit, String rootClass, String rootMethod) {
+            return isRoot(unit, rootClass, rootMethod)
+                   || (unit.getName().equals(CLINIT)
+                       ? touched.contains(unit.getOwner())
+                       : calledBySomeone(unit) && dispatchable(unit));
+        }
+
+        void absorb(JavaCodeUnit unit, List<Edge> edges) {
+            reached.add(unit);
+            touched.add(unit.getOwner());
+            if (unit.getName().equals(INIT)) {
+                instantiated.add(unit.getOwner());
+            }
+            edges.forEach(this::follow);
+        }
+
+        private void follow(Edge edge) {
+            touched.add(edge.owner());
+            if (!edge.name().equals(TOUCH)) {
+                called.computeIfAbsent(edge.name() + "/" + edge.arity(), key -> new ArrayList<>()).add(edge.owner());
+            }
+        }
+
+        private boolean calledBySomeone(JavaCodeUnit unit) {
+            return Stream.of(unit.getRawParameterTypes().size(), ANY_ARITY)
+                         .flatMap(arity -> called.getOrDefault(unit.getName() + "/" + arity, List.of()).stream())
+                         .anyMatch(target -> related(target, unit.getOwner(), unit.getName()));
+        }
+
+        private boolean dispatchable(JavaCodeUnit unit) {
+            var owner = unit.getOwner();
+
+            return unit.getName().equals(INIT)
+                   || unit.getModifiers().contains(JavaModifier.STATIC)
+                   || owner.isInterface()
+                   || owner.isEnum()
+                   || instantiated.contains(owner);
+        }
+    }
+
+    private static boolean isRoot(JavaCodeUnit unit, String rootClass, String rootMethod) {
+        return unit.getOwner().getName().equals(rootClass) && unit.getName().equals(rootMethod);
+    }
+
+    private static boolean related(JavaClass target, JavaClass owner, String name) {
+        return name.equals(INIT)
+               ? target.equals(owner)
+               : target.isAssignableTo(owner.getName()) || owner.isAssignableTo(target.getName());
+    }
+
+    private static boolean isEntry(JavaCodeUnit unit, JavaClasses classes) {
+        var owner = unit.getOwner();
+
+        return unit.getModifiers().contains(JavaModifier.PUBLIC)
+               && !unit.getModifiers().contains(JavaModifier.SYNTHETIC)
+               && !unit.getModifiers().contains(JavaModifier.BRIDGE)
+               && !unit.getName().equals(CLINIT)
+               && publicChain(owner)
+               && !owner.getSimpleName().equals("unused")
+               && !generated(unit)
+               && !overridesOutside(unit, classes);
+    }
+
+    private static boolean publicChain(JavaClass type) {
+        return type.getModifiers().contains(JavaModifier.PUBLIC) && type.getEnclosingClass().map(AgentWiring::publicChain).orElse(true);
+    }
+
+    private static boolean generated(JavaCodeUnit unit) {
+        var owner = unit.getOwner();
+
+        return (owner.isEnum() && Set.of("values", "valueOf").contains(unit.getName()))
+               || (owner.isAssignableTo(Record.class) && unit.getRawParameterTypes().isEmpty() && owner.tryGetField(unit.getName()).isPresent());
+    }
+
+    private static boolean overridesOutside(JavaCodeUnit unit, JavaClasses classes) {
+        return unit instanceof JavaMethod method
+               && !method.getModifiers().contains(JavaModifier.STATIC)
+               && Stream.concat(method.getOwner().getAllRawSuperclasses().stream(), method.getOwner().getAllRawInterfaces().stream())
+                        .filter(supertype -> !classes.contain(supertype.getName()))
+                        .flatMap(supertype -> supertype.getMethods().stream())
+                        .anyMatch(declared -> declared.getName().equals(method.getName())
+                                              && declared.getRawParameterTypes().size() == method.getRawParameterTypes().size()
+                                              && !declared.getModifiers().contains(JavaModifier.STATIC));
+    }
+
+    private static String describe(JavaCodeUnit unit) {
+        var owner = unit.getOwner();
+        var parameters = String.join(",", unit.getRawParameterTypes().stream().map(JavaClass::getSimpleName).toList());
+        var top = outermost(owner).getSimpleName();
+
+        return owner.getName().replace("org.pragmatica.temper.v2.agent.", "")
+               + "#"
+               + unit.getName()
+               + "("
+               + parameters
+               + ") ("
+               + top
+               + ".java:"
+               + unit.getSourceCodeLocation().getLineNumber()
+               + ")";
+    }
+
+    private static JavaClass outermost(JavaClass type) {
+        return type.getEnclosingClass().map(AgentWiring::outermost).orElse(type);
+    }
+}
