@@ -857,7 +857,7 @@ class GateActTest {
         var result = asTemper("h-prov", "/usr/local/lib/temper-v2/provision/oomd-dropins", verb);
 
         refused(result, 83);
-        assertThat(result.err()).contains("/usr/local/lib/temper-v2/provision/oomd-dropins").contains("absent");
+        assertThat(result.err()).contains("/usr/local/lib/temper-v2/provision/oomd-dropins").contains("unreadable");
     }
 
     /// C-V245-R1 F1/F2: a program is reached by the lib's one per-component no-follow walk, so every refusal of it is 83 (the leaf's own mode included).
@@ -1013,7 +1013,7 @@ class GateActTest {
         var result = asTemper("alloc-login-cap-oom", allocArgv("user.slice", "1000"));
 
         refused(result, 83);
-        assertThat(result.err()).contains(ALLOC).contains("absent");
+        assertThat(result.err()).contains(ALLOC).contains("unreadable");
     }
 
     // ---- B2 (C-V224-R1 item 3): a hole's value outside its class is 83 naming the hole; the class is one table -----------------

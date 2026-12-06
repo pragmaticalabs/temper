@@ -124,7 +124,7 @@ class GateInputsTest {
         var result = host.run("--check", "reboot");
 
         assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains("ledger has no well-formed last line");
+        assertThat(result.err()).contains("ledger is not well formed (a line, or the ending newline)");
     }
 
     /// C-V245-R1 F4 (C-LEDGER-FORM): the WHOLE ledger is read by the one total reader, not its last line: any bad line, in the middle or the torn

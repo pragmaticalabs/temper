@@ -217,10 +217,10 @@ final class RowsLint {
                 errs.add("paths: line " + (i + 1) + " names the superseded " + SUPERSEDED);
             }
 
-            if (line.startsWith("act: gate ")) {
-                for (var token : Act.parse(line.substring("act: ".length())).body().split("\\s+")) {
-                    if (token.startsWith("/") && !ownedPath(token)) {
-                        errs.add("paths: line " + (i + 1) + " " + token + " is not under " + TEMPER_PREFIX + " and not a system program");
+            if (line.startsWith("act: ")) {
+                for (var path : pathsOf(Act.parse(line.substring("act: ".length())).body())) {
+                    if (!ownedPath(path)) {
+                        errs.add("paths: line " + (i + 1) + " " + path + " is not under " + TEMPER_PREFIX + " and not a system program");
                     }
                 }
             }
@@ -228,6 +228,27 @@ final class RowsLint {
 
         return errs;
     }
+
+    /// C-V245-R1 F3: every path an act's body names, in any act mode (a `confined` act's prose included), wherever it sits in a token: the token itself
+    /// or the part after any `=` (`--opt=/x`), behind backticks, quotes or a parenthesis, before a trailing mark (not a `.`: a trailing `..` is a path segment). A path is a `/` followed
+    /// by a name (a lone `/` is prose), and not a URL's (`unix:///...` does not start with it).
+    static List<String> pathsOf(String body) {
+        var out = new ArrayList<String>();
+
+        for (var token : body.split("\\s+")) {
+            for (var part : token.split("=", -1)) {
+                var path = PATH_EDGE.matcher(part).replaceAll("");
+
+                if (path.startsWith("/") && path.length() > 1) {
+                    out.add(path);
+                }
+            }
+        }
+
+        return out;
+    }
+
+    private static final Pattern PATH_EDGE = Pattern.compile("^[`'\"(\\[]+|[`'\")\\],;:]+$");
 
     private static boolean ownedPath(String path) {
         return SYSTEM_PROGRAMS.contains(path) || path.startsWith(TEMPER_PREFIX) && path.length() > TEMPER_PREFIX.length() && !path.contains("..");

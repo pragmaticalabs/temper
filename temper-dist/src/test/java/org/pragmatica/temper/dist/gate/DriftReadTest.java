@@ -605,7 +605,7 @@ class DriftReadTest {
 
         assertThat(out.rc()).as(out.out() + out.err()).isEqualTo(83);
         assertThat(verdict(out, "D9")).as(out.out()).isEqualTo("unread");
-        assertThat(out.out() + out.err()).contains("ledger has no well-formed last line");
+        assertThat(out.out() + out.err()).contains("ledger is not well formed (a line, or the ending newline)");
     }
 
     /// C-V245-R1 F4: drift-read reads the ledger with the same total reader as the gate: a bad MIDDLE line, the last one well formed, is unread (83).
@@ -620,7 +620,7 @@ class DriftReadTest {
 
         assertThat(out.rc()).as(out.out() + out.err()).isEqualTo(83);
         assertThat(verdict(out, "D9")).as(out.out()).isEqualTo("unread");
-        assertThat(out.out() + out.err()).contains("ledger has no well-formed last line");
+        assertThat(out.out() + out.err()).contains("ledger is not well formed (a line, or the ending newline)");
     }
 
     @Test

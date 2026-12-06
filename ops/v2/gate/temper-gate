@@ -53,6 +53,7 @@ USAGE = 64  # not in the design: usage refusals sit outside 80-87 and apart from
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 DECIMAL = re.compile(r"0|[1-9][0-9]*")
 ROW_LINE = re.compile(r"([a-z]+): (\S.*)")
+PLACEHOLDER = re.compile(r"<[A-Z][A-Za-z0-9]*>")  # an install act's placeholder (`<T>`, `<A>`, `<D>`) that nothing substituted
 # The act form's own grammar, built on the pieces above: a numeric hole is DECIMAL within a least value and a digit count, a bound's
 # slice name is ID and its margin DECIMAL. The ledger's grammar is ledger_form's, defined once.
 HOLE = re.compile(r"^\{([a-z0-9]+)(?::([^{}]+))?\}$")
@@ -104,8 +105,8 @@ class Env:
     def __init__(self, root="/", systemctl="/usr/bin/systemctl", owner=(0, 0), self_pid=None):
         self.root, self.systemctl, self.owner = root, systemctl, owner
         self.prefix = PREFIX  # the install prefix this file must sit under; a plain attribute, so a test sets its fixture's
-        self.lib_owner = owner  # the uid the lib's source and every directory above it must have: root (a plain attribute, so a test can model another)
-        self.lib_top = "/"  # the walk of those directories ends here, inclusive; a test sets its fixture root (it cannot own /tmp)
+        self.lib_owner = owner  # the uid the lib's source, every program under the prefix and every directory above them must have: root (a plain attribute, so a test can model another)
+        self.lib_top = "/"  # the per-component walk of those directories starts here, inclusive; a test sets its fixture root (it cannot own /tmp)
         self.self_pid = os.getpid() if self_pid is None else self_pid
         self.uid, self.environ = os.getuid(), os.environ  # step 1 reads these two and nothing else the caller controls
         self.systemd_run = SYSTEMD_RUN
@@ -309,13 +310,14 @@ def check_install(env):
 
 
 def read_sources(env):
-    """The rows, each equal to the ledger's last line (read by `ledger_form.ledger_last_line`), and the terms, hashed and never parsed
-    (B2). Returns the rows parsed: through strict_text, the one strict reader."""
+    """The rows and the terms, each equal to the ledger's last line, after the whole ledger (every line, ending in a newline) was read by the one
+    total reader `ledger_form.ledger_last_line` (C-V245-R1 F4); the terms are hashed and never parsed (B2). Returns the rows parsed: through
+    strict_text, the one strict reader."""
     check_install(env)
     rows, terms, ledger = (read_checked(env, n) for n in (ROWS, TERMS, LEDGER))
     recorded_md5s = load_ledger_form(env)(ledger)
     if recorded_md5s is None:
-        raise Refusal(83, "ledger has no well-formed last line")
+        raise Refusal(83, "ledger is not well formed (a line, or the ending newline)")
     for name, data, recorded in zip((ROWS, TERMS), (rows, terms), recorded_md5s):
         if hashlib.md5(data).hexdigest() != recorded:
             raise Refusal(83, "%s differs from the ledger's last line" % name)
@@ -533,10 +535,12 @@ def choice_fits(choice):
 
 
 def literal_fits(token):
-    """A template literal, as the install act wrote it (`<D>` already an image digest): no `..` path segment, and what follows a `sha256:`
-    is a digest (HOLES' sha256 form)."""
+    """A template literal, as the install act wrote it (`<D>` already an image digest): no `..` path segment (a segment ends at `/` or `=`, so
+    `--uid=../x` is one), no placeholder left unsubstituted anywhere in it (`<T>`, `--uid=<T>`), and what follows a `sha256:` is a digest
+    (HOLES' sha256 form)."""
     digest = token.partition("sha256:")
-    return ".." not in token.split("/") and (digest[1] == "" or re.fullmatch(HOLES["sha256"][1], digest[2]) is not None)
+    return (".." not in token.replace("=", "/").split("/") and PLACEHOLDER.search(token) is None
+            and (digest[1] == "" or re.fullmatch(HOLES["sha256"][1], digest[2]) is not None))
 
 
 def hole_fits(hole, token):
@@ -676,12 +680,13 @@ def read_limits(env):
 
 
 def check_programs(env, vector):
-    """Step 7's last look (C-V2-LAYOUT-B, -C): every token of the vector under PREFIX is an installed program (root-owned, not group- or other-writable,
-    no symlink: the input checks) or the act refuses 83 naming it, never a fallback to another path or to PATH. A program may be a later token (the
-    OOM rows hand `alloc` to systemd-run). A system program (/usr/bin/...) is the system's."""
+    """Step 7's last look (C-V2-LAYOUT-B, -C; C-V245-R1 F1): every token of the vector under PREFIX is an installed program, reached as the lib is, by the
+    one per-component no-follow walk (`_read_code`: every directory above it and the file itself root-owned, not group- or other-writable, no
+    symlink), or the act refuses 83 naming it (absent, unreadable or any check failing: every refusal is 83), never a fallback to another path or
+    to PATH. A program may be a later token (the OOM rows hand `alloc` to systemd-run). A system program (/usr/bin/...) is the system's."""
     for token in vector:
-        if token.startswith(PREFIX + "/") and host_read(INPUT, env.path(token), env.owner)[0] == ABSENT:
-            raise Refusal(83, "program %s absent: not installed" % token)
+        if token.startswith(PREFIX + "/"):
+            host_read(CODE, (env.path(token), env.lib_top), env.lib_owner)
 
 
 def act_form(env, row_id, argv):
