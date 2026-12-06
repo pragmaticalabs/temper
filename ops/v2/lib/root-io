@@ -618,7 +618,7 @@ def read_objects(holder, alt, oids):
         r = subprocess.run([GIT, "--git-dir=" + holder, "cat-file", "--batch"], input="".join(o + "\n" for o in oids).encode(), stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, env=env, cwd=holder, check=False, timeout=TOOL_TIMEOUT)
     except subprocess.TimeoutExpired:
-        refuse("git did not answer in %d s" % TOOL_TIMEOUT)
+        raise Done(FAIL, "FAIL: git did not answer")
     if r.returncode != 0:
         refuse("cannot read the objects: %s" % r.stderr.decode("utf-8", "replace").strip())
     out, pos, got = r.stdout, 0, {}
