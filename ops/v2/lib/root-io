@@ -686,7 +686,7 @@ def commit_entries(src, sha, subdir):
 def proven_entries(holder, alt, src, sha, subdir):
     kind, data = read_objects(holder, alt, [sha])[sha]
     tree = re.match(rb"tree ([0-9a-f]{40})\n", data)
-    if kind != b"commit" or not tree:
+    if not tree:
         refuse("%s is not a commit of %s" % (sha, src))
     root = tree.group(1).decode()
     if subdir:
