@@ -272,19 +272,19 @@ class SourceWorkspaceTest {
     }
 
     /// The real runner, except that the call whose argv holds `verb` answers `lie` after it ran for real (so a worktree add still adds).
-    private CommandRunner lying(String verb, CommandOutput lie) {
+    private SeenEnvironment lying(String verb, CommandOutput lie) {
         var real = counting();
 
-        return argv -> {
-            var answer = real.run(argv);
+        return (argv, environment) -> {
+            var answer = real.run(argv, environment);
 
             return argv.contains(verb) ? Result.success(lie) : answer;
         };
     }
 
     /// `inner`, except that the call whose argv holds `verb` is never run and fails (exit 1).
-    private static CommandRunner refusing(CommandRunner inner, String verb) {
-        return argv -> argv.contains(verb) ? Result.success(CommandOutput.commandOutput(1, "fatal: simulated refusal\n")) : inner.run(argv);
+    private static SeenEnvironment refusing(CommandRunner inner, String verb) {
+        return (argv, environment) -> argv.contains(verb) ? Result.success(CommandOutput.commandOutput(1, "fatal: simulated refusal\n")) : inner.run(argv, environment);
     }
 
     private void assertNothingLeft(Path workspace) throws Exception {
@@ -310,13 +310,13 @@ class SourceWorkspaceTest {
         };
     }
 
-    private CommandRunner counting() {
+    private SeenEnvironment counting() {
         var real = HostAdapters.boundedRunner(Duration.ofMinutes(2));
 
-        return argv -> {
-            gitCalls.add(String.join(" ", argv));
+        return (argv, environment) -> {
+            gitCalls.add(String.join(" ", RendersEnvironment.shown(argv, environment)));
 
-            return real.run(argv);
+            return real.run(argv, environment);
         };
     }
 

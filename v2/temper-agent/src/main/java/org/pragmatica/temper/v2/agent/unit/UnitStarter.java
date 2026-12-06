@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.agent.unit;
 
 import java.util.List;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
@@ -60,27 +61,27 @@ public record UnitStarter(CommandRunner runner,
         return new UnitStarter(runner, manager, argv, identities, stop);
     }
 
-    /// The identity of the unit of ticket `id` started with the budget and spec the ticket's `accept.json` holds, recorded.
-    public Result<UnitIdentity> start(TicketId id, long budget, Spec spec) {
+    /// The identity of the unit of ticket `id` started with the budget, spec and source bundle (none: a sha source) the ticket's `accept.json` holds, recorded.
+    public Result<UnitIdentity> start(TicketId id, long budget, Spec spec, Option<String> bundle) {
         return argv.manager()
                    .equals(manager)
-               ? recordedBefore(id, budget, spec)
+               ? recordedBefore(id, budget, spec, bundle)
                : UnitError.ManagerMismatch.managerMismatch(manager.uid(),
                                                            argv.manager().uid())
                                           .result();
     }
 
-    private Result<UnitIdentity> recordedBefore(TicketId id, long budget, Spec spec) {
+    private Result<UnitIdentity> recordedBefore(TicketId id, long budget, Spec spec, Option<String> bundle) {
         return identities.find(id)
                          .flatMap(found -> found.isPresent()
                                            ? UnitError.AlreadyRecorded.alreadyRecorded(id.value(),
                                                                                        BookPaths.UNIT)
                                                                       .result()
-                                           : launched(id, budget, spec));
+                                           : launched(id, budget, spec, bundle));
     }
 
-    private Result<UnitIdentity> launched(TicketId id, long budget, Spec spec) {
-        return argv.start(id, budget, spec)
+    private Result<UnitIdentity> launched(TicketId id, long budget, Spec spec, Option<String> bundle) {
+        return argv.start(id, budget, spec, bundle)
                    .flatMap(this::ran)
                    .flatMap(done -> UnitStatus.read(runner,
                                                     manager,
@@ -90,7 +91,8 @@ public record UnitStarter(CommandRunner runner,
     }
 
     private Result<Unit> ran(List<String> command) {
-        return runner.run(command)
+        return runner.run(command,
+                          manager.environment())
                      .flatMap(output -> output.stdout(command))
                      .map(text -> unit());
     }

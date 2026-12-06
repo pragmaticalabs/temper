@@ -59,6 +59,8 @@ final class StartPathFixture implements AutoCloseable {
     private volatile org.pragmatica.lang.Cause brokenCause;
     /// How many `bundle verify` calls answer that the mirror lacks the base, before one succeeds.
     private volatile int verifyMisses;
+    /// `git cat-file` answers that the commit is not in the mirror (a sha source must then fetch it).
+    private volatile boolean commitAbsent;
     private volatile byte[] served = BUNDLE;
     private volatile int status = 200;
     private final HttpServer controller;
@@ -107,6 +109,12 @@ final class StartPathFixture implements AutoCloseable {
     /// The controller serves other bytes under the name (a blob that is not the one named).
     StartPathFixture serving(byte[] other) {
         served = other;
+        return this;
+    }
+
+    /// The mirror does not hold the commit the spec names: `git cat-file -e` exits 1.
+    StartPathFixture withoutTheCommit() {
+        commitAbsent = true;
         return this;
     }
 
@@ -205,6 +213,7 @@ final class StartPathFixture implements AutoCloseable {
         return switch (call.split(" ")[0]) {
             case "bundle" -> bundle(call);
             case "rev-parse" -> CommandOutput.commandOutput(0, HEAD + "\n");
+            case "cat-file" -> CommandOutput.commandOutput(commitAbsent ? 1 : 0, "");
             default -> CommandOutput.commandOutput(0, "");
         };
     }

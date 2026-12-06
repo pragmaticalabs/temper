@@ -21,7 +21,7 @@ import static org.pragmatica.lang.Unit.unit;
 
 /// A unit on a fake host that answers `systemctl --user show`, `stop` and `reset-failed`, keeps every command in the order it
 /// was asked, and the identities the agent recorded in memory: the identity-checked stop and the start are driven over it.
-final class StopFixture implements CommandRunner {
+final class StopFixture implements RendersEnvironment {
     static final TicketId TICKET = TicketId.fromWire("t00000000001");
     static final String NAME = "temper-job-t00000000001";
     static final String FRAGMENT = "/run/user/1001/systemd/transient/temper-job-t00000000001.service";

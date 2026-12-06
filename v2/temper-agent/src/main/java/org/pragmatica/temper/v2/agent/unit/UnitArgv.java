@@ -6,6 +6,8 @@ import java.util.stream.Stream;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
+import org.pragmatica.temper.v2.agent.manifest.ManifestPlanner;
+import org.pragmatica.temper.v2.agent.source.MavenArgs;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -28,7 +30,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// MARKED GUESSES: a budget of whole GiB is written `<n>G` as the design does, any other in exact bytes; `RuntimeMaxSec` is the
 /// spec's run deadline in whole seconds; `MAVEN_ARGS` carries the spec's Maven arguments for every kind (the design shows no
 /// other channel to `job.sh`).
-public record UnitArgv(String uid, String jobScript, Option<String> workspaces) {
+public record UnitArgv(String uid, String jobScript, Option<Layout> layout) {
     /// The job's temp dir, the unit's `TMPDIR`. `WriteRoots.JOB_TEMP` is this value: one constant, two readers (the unit's argv and the
     /// disk guard's roots). It is defined here because the unit layer sits below the adapters, which are the only importers of it.
     public static final String JOB_TEMP = "/tmp";
@@ -38,12 +40,12 @@ public record UnitArgv(String uid, String jobScript, Option<String> workspaces) 
     /// Every way in is checked by the type itself, as `TicketId`'s is: the canonical constructor refuses what `unitArgv` refuses,
     /// so no vector exists with an empty uid (`DOCKER_HOST=unix:///run/user//docker.sock`) or a script that is not a normalised
     /// absolute path. A constructor has no failure channel but an exception.
-    public UnitArgv(String uid, String jobScript, Option<String> workspaces) {
+    public UnitArgv(String uid, String jobScript, Option<Layout> layout) {
         var checked = checked(uid, jobScript).unwrap();
 
         this.uid = checked.uid();
         this.jobScript = checked.jobScript();
-        this.workspaces = workspaces;
+        this.layout = layout;
         Components.nonNull(this);
     }
 
@@ -52,10 +54,25 @@ public record UnitArgv(String uid, String jobScript, Option<String> workspaces) 
         return checked(uid, jobScript).map(checked -> new UnitArgv(checked.uid(), checked.jobScript(), Option.none()));
     }
 
-    /// The same vector whose units start in the workspace of their ticket, `<root>/<id>` (`WorkingDirectory=`): the one the workspace maker made
-    /// before the offer was accepted (`JobSources`), so a job never runs in a directory nothing prepared.
-    public UnitArgv withWorkspaces(String root) {
-        return new UnitArgv(uid, jobScript, Option.some(root));
+    /// Where the unit of a ticket works on the host: `<workspaces>/<id>` is its workspace (`WorkingDirectory=`), the one the workspace maker made before the unit starts
+    /// (`JobSources`), so a job never runs in a directory nothing prepared; `<mirrors>/<repo>.git` is its repository's mirror; `<out>/<id>` is where `job.sh` writes its facts,
+    /// outside the workspace (a file in the tree would be a change of it).
+    public record Layout(String workspaces, String mirrors, String out) {
+        public Layout(String workspaces, String mirrors, String out) {
+            this.workspaces = workspaces;
+            this.mirrors = mirrors;
+            this.out = out;
+            Components.nonNull(this);
+        }
+
+        public static Layout layout(String workspaces, String mirrors, String out) {
+            return new Layout(workspaces, mirrors, out);
+        }
+    }
+
+    /// The same vector whose units start in the workspace of their ticket and run `job.sh --phase run` there (see `Layout`).
+    public UnitArgv withLayout(Layout layout) {
+        return new UnitArgv(uid, jobScript, Option.some(layout));
     }
 
     private static Result<Checked> checked(String uid, String jobScript) {
@@ -75,15 +92,15 @@ public record UnitArgv(String uid, String jobScript, Option<String> workspaces) 
         return new UnitManager(uid);
     }
 
-    /// The `systemd-run` vector of the unit of ticket `id` with the budget `budget` the book holds and the spec `accept.json` holds:
+    /// The `systemd-run` vector of the unit of ticket `id` with the budget `budget` the book holds, the spec and the source bundle `accept.json` holds (none: a sha source):
     /// what the start has after an `accept.json` is written, when the offer is no longer in hand.
-    public Result<List<String>> start(TicketId id, long budget, Spec spec) {
+    public Result<List<String>> start(TicketId id, long budget, Spec spec, Option<String> bundle) {
         return Result.all(Verify.ensure(budget, Verify.Is::positive, UnitError.NoBudget::noBudget),
                           spec.runDeadlineSeconds().toResult(UnitError.NoRunDeadline.noRunDeadline(id.text())))
-                     .map((bytes, seconds) -> argv(id, spec, bytes, seconds));
+                     .map((bytes, seconds) -> argv(id, spec, bundle, bytes, seconds));
     }
 
-    private List<String> argv(TicketId id, Spec spec, long budget, int seconds) {
+    private List<String> argv(TicketId id, Spec spec, Option<String> bundle, long budget, int seconds) {
         return Stream.of(manager().command(PROGRAM,
                                            List.of("--unit=" + UnitStatus.unitName(id.text()))).stream(),
                          Stream.concat(properties(spec.kind(),
@@ -92,9 +109,49 @@ public record UnitArgv(String uid, String jobScript, Option<String> workspaces) 
                                        workingDirectory(id))
                                .flatMap(UnitArgv::property),
                          environment(id, spec).map(UnitArgv::setenv),
-                         Stream.of(jobScript))
+                         Stream.of(jobScript),
+                         runPhase(id, spec, bundle))
                      .flatMap(parts -> parts)
                      .toList();
+    }
+
+    /// The arguments of `job.sh --phase run` (the agent prepared the workspace in Java, so `job.sh` runs only the run phase: the gate, the Maven runs, the final status), when the
+    /// vector knows the layout: the ticket's workspace, out directory, head and mirror; the forced Maven repository (`MavenArgs`); `--bundle` only for a bundle source, which is
+    /// what turns the gate on (a sha source has none: `gate=none`); the repeat count; the effective-POM step (`--pom-arg`, one token each: the planner's step, whose program `mvn` is the unit's own, run by `job.sh` in the unit so the
+    /// agent never runs the build tool; none when the spec reaches no test phase); and, after `--`, the Maven arguments of the spec. No `--no-gate`: nothing in a spec carries it yet.
+    private Stream<String> runPhase(TicketId id, Spec spec, Option<String> bundle) {
+        return layout.stream()
+                     .flatMap(where -> Stream.of(Stream.of("--phase", "run"),
+                                                 Stream.of("--ws",
+                                                           where.workspaces() + "/" + id.text()),
+                                                 Stream.of("--out",
+                                                           where.out() + "/" + id.text()),
+                                                 Stream.of("--sha",
+                                                           spec.sha()),
+                                                 Stream.of("--mirror",
+                                                           where.mirrors() + "/" + spec.repo() + ".git"),
+                                                 Stream.of("--maven-args",
+                                                           MavenArgs.forWorkspace(where.workspaces() + "/" + id.text(),
+                                                                                  Option.none())),
+                                                 bundle.stream().flatMap(sha256 -> Stream.of("--bundle", sha256)),
+                                                 Stream.of("--runs",
+                                                           Integer.toString(spec.repeat())),
+                                                 pomStep(id,
+                                                         spec,
+                                                         where.workspaces() + "/" + id.text()),
+                                                 Stream.of("--"),
+                                                 spec.mavenArguments().stream())
+                                             .flatMap(part -> part));
+    }
+
+    /// The effective-POM step as `--pom-arg <token>` pairs, `${ws}` replaced by the ticket's workspace; the program, `mvn`, is the unit's own call (`job.sh`).
+    private static Stream<String> pomStep(TicketId id, Spec spec, String workspace) {
+        return ManifestPlanner.plan(spec, id)
+                              .stream()
+                              .flatMap(planned -> planned.pomArgs()
+                                                         .stream())
+                              .flatMap(token -> Stream.of("--pom-arg",
+                                                          token.replace(ManifestPlanner.WORKSPACE, workspace)));
     }
 
     private static Stream<String> properties(JobKind kind, long budget, int seconds) {
@@ -110,8 +167,8 @@ public record UnitArgv(String uid, String jobScript, Option<String> workspaces) 
     }
 
     private Stream<String> workingDirectory(TicketId id) {
-        return workspaces.stream()
-                         .map(root -> "WorkingDirectory=" + root + "/" + id.text());
+        return layout.stream()
+                     .map(where -> "WorkingDirectory=" + where.workspaces() + "/" + id.text());
     }
 
     private static Stream<String> delegation(JobKind kind) {
