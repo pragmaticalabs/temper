@@ -44,7 +44,8 @@ final class ProvisionScenarios {
     /// The foreign-state inputs, one per guard: each must be refused with nothing written (L2 F3).
     static final List<String> FOREIGN = List.of("uid tpc not ours", "unlocked recorded temper", "unlocked recorded tpc", "cron.allow other content",
                                                 "at.allow other content", "symlinked authorized_keys", "foreign gate lib file", "foreign terms before uid temper",
-                                                "foreign ledger line 1", "foreign user slice drop-in", "rows differ after a run", "mirror is not a bare repository");
+                                                "foreign ledger line 1", "ledger line 1 is gate", "ledger line 1 is restore", "ledger line 1 is an unknown word",
+                                                "foreign user slice drop-in", "rows differ after a run", "mirror is not a bare repository");
 
     private ProvisionScenarios() {}
 
@@ -347,7 +348,7 @@ final class ProvisionScenarios {
     static void foreignRefused(String input, Path script, Path work) throws Exception {
         var f = fresh(work);
 
-        if (List.of("symlinked authorized_keys", "foreign ledger line 1", "rows differ after a run", "mirror is not a bare repository").contains(input)) {
+        if (List.of("symlinked authorized_keys", "foreign ledger line 1", "ledger line 1 is gate", "ledger line 1 is restore", "ledger line 1 is an unknown word", "rows differ after a run", "mirror is not a bare repository").contains(input)) {
             assertThat(f.live(script).rc()).as("<<RUN-CRASH foreign setup>>").isZero();
         }
 
@@ -368,14 +369,11 @@ final class ProvisionScenarios {
             case "symlinked authorized_keys" -> f.symlink("etc/ssh/authorized_keys/temper", f.root.resolve("etc/passwd"));
             case "foreign gate lib file" -> f.plant("usr/local/lib/temper-v2/gate/lib/drift-read", "#!/bin/sh\n# not ours\n");
             case "foreign terms before uid temper" -> f.plant("etc/temper/terms", "x y z\n");
-            case "foreign ledger line 1" -> {
-                var ledger = f.root.resolve("etc/temper/ledger");
-
-                var lines = new ArrayList<>(Files.readAllLines(ledger));
-
-                lines.set(0, lines.get(0).replaceFirst(" [^ ]+ ", " provisioX "));
-                Files.write(ledger, lines);
-            }
+            case "foreign ledger line 1" -> lineOneAct(f, "provisioX");
+            // C-V247-G2 (3): line 1 is a `provision` or a `seed-host` line and no other act id
+            case "ledger line 1 is gate" -> lineOneAct(f, "gate");
+            case "ledger line 1 is restore" -> lineOneAct(f, "restore");
+            case "ledger line 1 is an unknown word" -> lineOneAct(f, "frobnicate");
             case "rows differ after a run" -> f.plant("etc/temper/host-gates.rows", "# not the provisioner's rows\n");
             case "mirror is not a bare repository" -> {
                 var mirror = f.root.resolve("home/temper/.temper/mirror/pragmaticalabs/pragmatica.git");
@@ -394,6 +392,15 @@ final class ProvisionScenarios {
         assertThat(r.rc()).as("<<foreign %s rc>> %s", input, r.out()).isEqualTo(3);
         assertThat(f.snapshot()).as("<<foreign %s root unchanged>>", input).isEqualTo(before);
         assertThat(f.traceText()).as("<<foreign %s no tool called>>", input).isEqualTo(traceBefore);
+    }
+
+    private static void lineOneAct(ProvisionFixture f, String act) throws IOException {
+        var ledger = f.root.resolve("etc/temper/ledger");
+
+        var lines = new ArrayList<>(Files.readAllLines(ledger));
+
+        lines.set(0, lines.get(0).replaceFirst(" [^ ]+ ", " " + act + " "));
+        Files.write(ledger, lines);
     }
 
     /// The ledger holds line 1 only (seed-host never ran, or left nothing): seed-host runs. Checked on the ledger text, independent of what the fake

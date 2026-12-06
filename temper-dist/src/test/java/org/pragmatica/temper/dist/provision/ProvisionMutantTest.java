@@ -239,7 +239,13 @@ class ProvisionMutantTest {
                 edit("md-P34 a last line that is not the provisioner's is not appended after", "    if lines[-1].split()[1:2] != [\"provision\"]:", "    if False:",
                      ProvisionTermsScenarios::aSeedHostLineAfterTheLastProvisionLineGetsAProvisionLineAfterIt, "R after seed the last line is the provisioner's"),
                 foreign("a foreign ledger line 1 is accepted", "        return \"REFUSE\", \"ledger line 1 is not this provisioner's or seed-host's\", \"\"",
-                        "        return \"SKIP\", \"ledger line 1\", \"\"", "foreign ledger line 1")));
+                        "        return \"SKIP\", \"ledger line 1\", \"\"", "foreign ledger line 1"),
+                foreign("md-k-m3 line 1 accepts any act id: gate", "    if lines[0].split()[1:2] not in ([\"provision\"], [\"seed-host\"]):", "    if False:",
+                        "ledger line 1 is gate"),
+                foreign("md-k-m3 line 1 accepts any act id: restore", "    if lines[0].split()[1:2] not in ([\"provision\"], [\"seed-host\"]):", "    if False:",
+                        "ledger line 1 is restore"),
+                foreign("md-k-m3 line 1 accepts any act id: unknown word", "    if lines[0].split()[1:2] not in ([\"provision\"], [\"seed-host\"]):", "    if False:",
+                        "ledger line 1 is an unknown word")));
 
         return rows.stream();
     }

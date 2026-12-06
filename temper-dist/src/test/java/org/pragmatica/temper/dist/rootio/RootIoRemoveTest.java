@@ -63,9 +63,11 @@ class RootIoRemoveTest {
     void aDirectoryIsRefusedAndKept() throws Exception {
         sshdDirectory();
 
-        var dir = fx.root.resolve("etc/ssh/sshd_config.d");
+        var dir = fx.root.resolve("etc/ssh/sshd_config.d/90-temper-login.conf");
 
-        var out = fx.call().run("remove", "/etc/ssh/sshd_config.d");
+        RootIoFixture.dir(dir, "rwxr-xr-x");
+
+        var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
 
         assertThat(out.rc()).as("<<remove never removes a directory>> " + out.err()).isEqualTo(REFUSE);
         assertThat(dir).as("<<the directory stays>>").isDirectory();
