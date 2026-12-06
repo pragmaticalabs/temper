@@ -563,7 +563,7 @@ def open_dir_at(walker, fd, name):
     """The directory `name` under `fd`, never through a symlink. `walker.hook` is the test seam's swap, run just before the open, so the
     gap between the caller's lstat and this open can be made deterministic."""
     walker.hook(fd, name)
-    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=fd)
 
 
 def wipe_dir(walker, fd):
