@@ -3,7 +3,7 @@
 # judged as domain, the strictest layer.
 [lint.layers]
 domain = ["org.pragmatica.temper.v2.**"]
-adapter = ["org.pragmatica.temper.v2.protocol.json.**", "org.pragmatica.temper.v2.agent.adapter.**", "org.pragmatica.temper.v2.agent.mutate.adapter.**", "org.pragmatica.temper.v2.cli.adapter.**"]
+adapter = ["org.pragmatica.temper.v2.protocol.json.**", "org.pragmatica.temper.v2.agent.adapter.**", "org.pragmatica.temper.v2.agent.manifest.read.**", "org.pragmatica.temper.v2.agent.mutate.adapter.**", "org.pragmatica.temper.v2.cli.adapter.**"]
 
 [lint.rules]
 JBCT-ARCH-02 = "error"

@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.unit.PrepareState;
@@ -13,7 +14,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// The workspaces of a test that is about something else than the source step: every ticket's workspace is already made, so the start goes straight to the unit.
 final class ReadyPreparations implements Preparations {
     @Override
-    public Result<Unit> begin(TicketId id, Spec spec, String bundleSha256) {
+    public Result<Unit> begin(TicketId id, Spec spec, Option<String> bundleSha256) {
         return success(unit());
     }
 

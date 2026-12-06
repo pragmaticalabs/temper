@@ -13,9 +13,11 @@ on:
 permissions:
   contents: read
 
+# main: one group per commit and never cancelled, so every merge's run completes and a red names its merge (owner O-1206-VERIFY 1);
+# other refs: a newer push still cancels the superseded run.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || 'latest' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:

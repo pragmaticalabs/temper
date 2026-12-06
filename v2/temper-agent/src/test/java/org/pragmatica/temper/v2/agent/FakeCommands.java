@@ -13,7 +13,7 @@ import org.pragmatica.temper.v2.agent.seam.HostError;
 
 /// A fake command seam: answers are scripted by the command line (the argv joined by spaces); a command that is not scripted
 /// is a loud failure, never a quiet empty answer. Every call is recorded, in order.
-final class FakeCommands implements CommandRunner {
+final class FakeCommands implements RendersEnvironment {
     private final Map<String, CommandOutput> scripted = new HashMap<>();
     private final Map<String, String> notStarted = new HashMap<>();
     private final Map<String, Supplier<Result<CommandOutput>>> delegated = new HashMap<>();

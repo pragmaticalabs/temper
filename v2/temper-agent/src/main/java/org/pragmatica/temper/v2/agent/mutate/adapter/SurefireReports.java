@@ -18,6 +18,7 @@ import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.mutate.OwnRun;
 import org.pragmatica.temper.v2.agent.mutate.Reports;
+import org.pragmatica.temper.v2.agent.mutate.TestId;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
 import org.w3c.dom.Element;
@@ -156,7 +157,9 @@ public record SurefireReports(Path workspace) implements Reports {
         }
 
         String id() {
-            return className + "#" + name;
+            return TestId.testId(className,
+                                 Option.some(name))
+                         .text();
         }
     }
 }
