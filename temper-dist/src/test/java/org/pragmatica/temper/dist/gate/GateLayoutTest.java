@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// B2, C-V2-LAYOUT: the installed layout mirrors the repo's `ops/v2` under ONE prefix (`/usr/local/lib/temper-v2`): the gate at
-/// `<prefix>/gate/temper-gate`, its lib at `<prefix>/lib` (`../lib` from the gate's directory). Failure input: a gate installed outside the
+/// `<prefix>/gate/temper-gate`, its lib at `<prefix>/gate/lib` (the one directory drift-read also reads `ledger_form.py` from). Failure input: a gate installed outside the
 /// prefix, or a missing `../lib` -> 83, never a fallback to PATH. The harness sets the fixture's prefix (`<root>/opt/gate-tree`) as an Env
 /// attribute; the installed file's own `Env()` has the real one.
 ///
@@ -36,18 +36,18 @@ class GateLayoutTest {
         prefix = dir.resolve("opt/gate-tree");
     }
 
-    /// The layout of the repo under the prefix: `gate/temper-gate`, `lib/ledger_form.py`; modes 0755 / 0644, nothing else.
+    /// The layout of the repo under the prefix: `gate/temper-gate`, `gate/lib/ledger_form.py`; modes 0755 / 0644, nothing else.
     private Path gateInPrefix() throws IOException {
         var gate = prefix.resolve("gate").resolve("temper-gate");
 
         Files.createDirectories(gate.getParent());
-        Files.createDirectories(prefix.resolve("lib"));
+        Files.createDirectories(prefix.resolve("gate/lib"));
         Files.copy(GateFixture.GATE, gate, StandardCopyOption.REPLACE_EXISTING);
-        Files.copy(GateFixture.LEDGER_FORM, prefix.resolve("lib").resolve("ledger_form.py"), StandardCopyOption.REPLACE_EXISTING);
+        Files.copy(GateFixture.LEDGER_FORM, prefix.resolve("gate/lib").resolve("ledger_form.py"), StandardCopyOption.REPLACE_EXISTING);
         Files.setPosixFilePermissions(gate.getParent(), PosixFilePermissions.fromString("rwxr-xr-x"));
         Files.setPosixFilePermissions(gate, PosixFilePermissions.fromString("rwxr-xr-x"));
-        Files.setPosixFilePermissions(prefix.resolve("lib"), PosixFilePermissions.fromString("rwxr-xr-x"));
-        Files.setPosixFilePermissions(prefix.resolve("lib").resolve("ledger_form.py"), PosixFilePermissions.fromString("rw-r--r--"));
+        Files.setPosixFilePermissions(prefix.resolve("gate/lib"), PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.setPosixFilePermissions(prefix.resolve("gate/lib").resolve("ledger_form.py"), PosixFilePermissions.fromString("rw-r--r--"));
         Files.setPosixFilePermissions(prefix, PosixFilePermissions.fromString("rwxr-xr-x"));
 
         return gate;
@@ -121,28 +121,28 @@ class GateLayoutTest {
     void aMissingPrefixLib_is83_namingIt_neverAFallback() throws Exception {
         var gate = gateInPrefix();
 
-        try (var tree = Files.walk(prefix.resolve("lib"))) {
+        try (var tree = Files.walk(prefix.resolve("gate/lib"))) {
             for (var path : tree.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
         }
 
         var result = host.exec(new String[] {"--check", "drift-read"}, gate);
 
         assertThat(result.rc()).as(result.err()).isEqualTo(83);
-        assertThat(result.err()).startsWith("temper-gate: refuse 83 " + prefix.resolve("lib/ledger_form.py") + " unreadable");
+        assertThat(result.err()).startsWith("temper-gate: refuse 83 " + prefix.resolve("gate/lib/ledger_form.py") + " unreadable");
         assertThat(result.out()).isEmpty();
     }
 
-    /// The lib is `<prefix>/lib` and nowhere else: a lib beside the gate (the old guess) is not read when `<prefix>/lib` has none.
+    /// The lib is `<prefix>/gate/lib` and nowhere else: a lib at `<prefix>/lib` (where root-io lives) is not read when `<prefix>/gate/lib` has none.
     @Test
-    void aLibBesideTheGate_isNotTheLib() throws Exception {
+    void aLibAtThePrefixRoot_isNotTheLib() throws Exception {
         var gate = gateInPrefix();
 
-        Files.createDirectories(gate.resolveSibling("lib"));
-        Files.copy(GateFixture.LEDGER_FORM, gate.resolveSibling("lib").resolve("ledger_form.py"));
-        Files.delete(prefix.resolve("lib").resolve("ledger_form.py"));
+        Files.createDirectories(prefix.resolve("lib"));
+        Files.copy(GateFixture.LEDGER_FORM, prefix.resolve("lib").resolve("ledger_form.py"));
+        Files.delete(prefix.resolve("gate/lib").resolve("ledger_form.py"));
         var result = host.exec(new String[] {"--check", "drift-read"}, gate);
 
         assertThat(result.rc()).as(result.err()).isEqualTo(83);
-        assertThat(result.err()).contains(prefix.resolve("lib/ledger_form.py").toString());
+        assertThat(result.err()).contains(prefix.resolve("gate/lib/ledger_form.py").toString());
     }
 }

@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// Part b of the section 13.4 refactor (the gate's kept set): the ledger grammar is C-LEDGER-FORM's 6-field E3b line, defined once
-/// in `ops/v2/lib/ledger_form.py`, and a row with no evaluator refuses 83.
+/// in `ops/v2/gate/lib/ledger_form.py`, and a row with no evaluator refuses 83.
 ///
 /// Mutations: bytecode written by loading the lib ([#loadingTheLib_writesNoBytecode_underTheInstalledInterpreterFlags]); the ledger read as the 8-field form ([#aSixFieldE3bLedgerLine_isReadByTheGate]); a second definition of the ledger
 /// grammar under `ops/v2` ([#ledgerFormPy_isTheOnlyDefinitionOfTheLedgerGrammar]); `condition` raising anything but a
@@ -68,11 +68,11 @@ class GateLedgerFormTest {
         assertThat(result.rc()).isZero();
     }
 
-    /// The ledger grammar is defined once, in `ops/v2/lib/ledger_form.py`, which the gate loads (and drift-read will): no
+    /// The ledger grammar is defined once, in `ops/v2/gate/lib/ledger_form.py`, which the gate loads (and drift-read will): no
     /// other file under `ops/v2` holds the md5 field pattern, the line pattern or the last-line reader.
     @Test
     void ledgerFormPy_isTheOnlyDefinitionOfTheLedgerGrammar() throws Exception {
-        var form = OPS_V2.resolve("lib/ledger_form.py");
+        var form = OPS_V2.resolve("gate/lib/ledger_form.py");
 
         assertThat(form).as("the one definition").isRegularFile();
         var markers = List.of("[0-9a-f]{32}", "LEDGER_LINE", "def ledger_last_line");
@@ -114,7 +114,7 @@ class GateLedgerFormTest {
 
         Files.createDirectories(copy.resolve("lib"));
         Files.copy(GateFixture.GATE, copy.resolve("temper-gate"));
-        Files.copy(OPS_V2.resolve("lib/ledger_form.py"), copy.resolve("lib/ledger_form.py"));
+        Files.copy(OPS_V2.resolve("gate/lib/ledger_form.py"), copy.resolve("lib/ledger_form.py"));
 
         return copy;
     }

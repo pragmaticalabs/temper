@@ -21,8 +21,8 @@ import org.pragmatica.temper.testsupport.HermeticProcess;
 /// uid when `ownedByRoot` holds, any other uid when not: a test cannot chown to root) and the gate's own pid.
 final class GateFixture {
     static final Path GATE = Path.of("..", "ops", "v2", "gate", "temper-gate").toAbsolutePath().normalize();
-    /// The lib source the gate loads (C-V2-LAYOUT: `<prefix>/lib/ledger_form.py`).
-    static final Path LEDGER_FORM = GATE.resolveSibling("..").resolve("lib").resolve("ledger_form.py").normalize();
+    /// The lib source the gate loads (C-V2-LAYOUT: `<prefix>/gate/lib/ledger_form.py`, where drift-read reads the same file).
+    static final Path LEDGER_FORM = GATE.resolveSibling("lib").resolve("ledger_form.py");
 
     static final Path HARNESS = Path.of("src", "test", "resources", "gate", "gate_harness.py").toAbsolutePath();
 
@@ -71,7 +71,7 @@ final class GateFixture {
     boolean libOwnedByRoot = true;
     int selfPid = GATE_PID;
 
-    /// The gate tree this fixture runs: the install prefix `<root>/opt/gate-tree` holding `gate/temper-gate` and `lib/ledger_form.py` (the repo's ops/v2 layout, C-V2-LAYOUT), modes 0755 / 0644
+    /// The gate tree this fixture runs: the install prefix `<root>/opt/gate-tree` holding `gate/temper-gate` and `gate/lib/ledger_form.py` (the repo's ops/v2 layout, C-V2-LAYOUT), modes 0755 / 0644
     /// whatever the checkout's umask was, so a test changes one mode and nothing else.
     final Path gateTree;
 
@@ -86,7 +86,7 @@ final class GateFixture {
     }
 
     private void installGateTree() throws IOException {
-        var lib = gateTree.resolve("lib");
+        var lib = gateTree.resolve("gate").resolve("lib");
 
         Files.createDirectories(lib);
         Files.createDirectories(gateTree.resolve("gate"));
@@ -105,9 +105,9 @@ final class GateFixture {
         return gateTree.resolve("gate").resolve("temper-gate");
     }
 
-    /// The `lib/` directory of this fixture's prefix (`../lib` from its gate).
+    /// The `gate/lib/` directory of this fixture's prefix (beside its gate).
     Path lib() {
-        return gateTree.resolve("lib");
+        return gateTree.resolve("gate").resolve("lib");
     }
 
     GateFixture installed() throws IOException {

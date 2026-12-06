@@ -9,8 +9,8 @@ rows file it is given on stdin (bounded; it opens no file, so no byte of a calle
 the one grammar below. The gate writes nothing: the ledger is appended by root install acts, not here.
 
 Layout (C-V2-LAYOUT): the installed tree mirrors the repo's ops/v2 under ONE root-owned prefix, PREFIX. This file is
-PREFIX/gate/temper-gate (the sudo target) and its one lib file is PREFIX/lib/ledger_form.py (`../lib` from this file's directory). A gate
-that sits anywhere else, or whose lib is not at PREFIX/lib, refuses 83 before it reads a source: there is no search path and no fallback.
+PREFIX/gate/temper-gate (the sudo target) and its one lib file is PREFIX/gate/lib/ledger_form.py (the gate's own lib directory, where drift-read
+reads the same file: ONE definition of the ledger grammar). A gate that sits anywhere else, or whose lib is not at PREFIX/gate/lib, refuses 83 before it reads a source: there is no search path and no fallback.
 
 Test seam (not part of the installed interface): `main(argv, env)` takes an `Env`. The installed file calls it with
 `Env()` (root "/", /usr/bin/systemctl, owner root:root, this process's pid) and takes no file, path or variable from the
@@ -27,11 +27,11 @@ import sys
 
 # The one lib file (the ledger grammar, ledger_form.py) is not imported: the import system would read a bytecode cache and trust the
 # layout. load_ledger_form below reads the source through the checked reader (root-owned, not group- or other-writable, no symlink) and
-# runs exactly those bytes, so root runs no code from a cache or from a file another user can write. lib/ is PREFIX/lib (C-V2-LAYOUT);
+# runs exactly those bytes, so root runs no code from a cache or from a file another user can write. lib/ is PREFIX/gate/lib (C-V2-LAYOUT);
 # what is above it (root-owned directories) is the install's, and root-io's condition 2 holds the chain.
 
 PREFIX = "/usr/local/lib/temper-v2"  # C-V2-LAYOUT: the one root-owned install prefix
-GATE_AT, LIB_AT = "gate/temper-gate", "lib"  # relative to the prefix, as in the repo's ops/v2
+GATE_AT, LIB_AT = "gate/temper-gate", "gate/lib"  # the ONE place the lib directory is named (drift-read names the same directory: LIB_DIR)  # relative to the prefix, as in the repo's ops/v2
 INPUT_DIR = "/etc/temper"
 ROWS, TERMS, LEDGER = "host-gates.rows", "terms", "ledger"
 CGROUP_ROOT = "/sys/fs/cgroup"
