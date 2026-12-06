@@ -36,8 +36,8 @@ unit user temper-alarm.service static inactive aether "/home/aether/bin/alarm"
 unit user desktop-sync.service enabled active aether "/home/aether/bin/watch"
 for u in kiln.service temper-controller.service desktop-sync.service; do : > "$U/default.target.wants/$u"; done
 for u in bb-co-gc.timer bb-co-gc-pressure.timer temper-alarm.timer; do : > "$U/timers.target.wants/$u"; done
-unit system bb-jdk-update.timer enabled active root "/usr/bin/true" bb-jdk-update.service
-unit system bb-jdk-update.service static inactive root "/usr/local/bin/bb-jdk-update"
+unit system bb-jdk-update.timer enabled active aether "/usr/bin/true" bb-jdk-update.service
+unit system bb-jdk-update.service static inactive aether "/usr/local/bin/bb-jdk-update"
 unit system aether-thing.service enabled active aether "/home/aether/bin/watch"
 unit system ssh.service enabled active root "/usr/sbin/sshd"
 unit system cron.service enabled active root "/usr/sbin/cron"
