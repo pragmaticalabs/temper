@@ -366,7 +366,7 @@ def write_in(parent, name, label, data, mode, append, explicit_mode):
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 unchanged(what)
-                raise Done(REFUSE, "REFUSE: %s is not a regular file" % label)
+                raise Done(FAIL, "FAIL: %s is not a regular file" % label)
             if explicit_mode:
                 os.fchmod(fd, mode)
             view = memoryview(data)
