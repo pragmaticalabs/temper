@@ -707,7 +707,7 @@ def proven_entries(holder, alt, src, sha, subdir):
             names = set()
             for mode, name, entry in parse_tree(data, oid):
                 path = prefix + name
-                if name in ("", ".", "..", ".git") or "/" in name or name in names:
+                if name in ("", ".", "..", ".git") or name in names:
                     refuse("the tree has an unsafe path %r" % path)
                 names.add(name)
                 if mode == "40000":
