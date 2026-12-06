@@ -43,7 +43,7 @@ import re
 import signal
 import stat
 
-OK, USAGE, ABSENT, UNREADABLE, REFUSE, FAIL = 0, 2, 10, 11, 12, 13
+OK, USAGE, ABSENT, UNREADABLE, REFUSE, FAIL = 0, 2, 12, 11, 12, 13
 GIT = "/usr/bin/git"
 TOOL_TIMEOUT = 120  # seconds a host command or git may take: one bound for every tool root-io runs
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
