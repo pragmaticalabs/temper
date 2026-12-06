@@ -87,6 +87,31 @@ class RootIoLedgerTest {
     }
 
     @Test
+    void theLastLineOfALongerLedgerGoverns() throws Exception {
+        ledger(FIRST + "\n" + FIRST + "\n");
+
+        var out = append("2026-12-06T14:00:00Z", "seed-host", MD5_B, MD5_A, "rev-2", SHA);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(fx.text(ledgerPath())).as("<<a ledger of two lines takes a third: only the last line is judged>>")
+                                         .isEqualTo(FIRST + "\n" + FIRST + "\n2026-12-06T14:00:00Z seed-host " + MD5_B + " " + MD5_A + " rev-2 " + SHA + "\n");
+    }
+
+    @Test
+    void aLedgerLargerThanOneReadChunkIsReadWhole() throws Exception {
+        var lines = new StringBuilder();
+
+        for (var i = 0; i < 20000; i++) {
+            lines.append(FIRST).append('\n');
+        }
+        ledger(lines.toString());
+        var out = append("2026-12-06T14:00:00Z", "seed-host", MD5_B, MD5_A, "rev-2", SHA);
+
+        assertThat(out.rc()).as("<<more than 1 MiB: the last line is the one judged>> " + out.err()).isEqualTo(OK);
+        assertThat(fx.text(ledgerPath())).endsWith("2026-12-06T14:00:00Z seed-host " + MD5_B + " " + MD5_A + " rev-2 " + SHA + "\n");
+    }
+
+    @Test
     void anAbsentLedgerIsCreatedWithItsFirstLineAtMode0644() throws Exception {
         var out = append(UTC, "provision", MD5_A, MD5_B, "rev-1", SHA);
 
@@ -165,13 +190,15 @@ class RootIoLedgerTest {
 
     @Test
     void aLedgerThatIsALinkIsRefusedAndItsTargetIsUntouched() throws Exception {
-        var target = fx.file("/etc/elsewhere", FIRST + "\n");
+        var torn = FIRST + "\n" + FIRST.substring(0, 50);
+        var target = fx.file("/etc/elsewhere", torn);
 
         Files.createSymbolicLink(ledgerPath(), target);
         var out = append("2026-12-06T14:00:00Z", "seed-host", MD5_B, MD5_A, "rev-2", SHA);
 
         assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
-        assertThat(fx.text(target)).isEqualTo(FIRST + "\n");
+        assertThat(out.err()).as("<<refused as a link, never read through it (the target's last line is torn)>>").contains("symlink");
+        assertThat(fx.text(target)).isEqualTo(torn);
     }
 
     @Test
@@ -224,6 +251,8 @@ class RootIoLedgerTest {
                               FIRST + " ",
                               " " + FIRST,
                               FIRST.substring(FIRST.indexOf(' ')),
+                              FIRST.replace("Z provision", "Z\tprovision"),
+                              FIRST.replace("rev-1 ", "rev-1\t"),
                               "",
                               "provision");
 
