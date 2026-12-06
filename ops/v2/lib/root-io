@@ -673,7 +673,7 @@ def commit_entries(src, sha, subdir):
         os.close(hfd)
         os.mkdir(holder + "/objects", 0o700)
         os.mkdir(holder + "/refs", 0o700)
-        return proven_entries(holder, alt, src, sha, subdir)
+        return proven_entries(gitdir, alt, src, sha, subdir)
     finally:
         fd = os.open(holder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
