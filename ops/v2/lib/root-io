@@ -332,7 +332,6 @@ def ensure_dirs(c, comps, final_mode, parents):
                     raise Done(FAIL, "FAIL: not a directory: %s" % label)
                 if not parents and not last:
                     raise Done(FAIL, "FAIL: missing directory %s" % label)
-                changing("new directory %s" % label)
                 try:
                     os.mkdir(name, 0o700, dir_fd=fd)
                 except FileExistsError:
