@@ -1,0 +1,13 @@
+# v1 units that v1-stop stops and disables (C-BB-AETHER-HUMAN: exactly this list, nothing else). One entry per line, an exact name (no glob):
+#   user <unit>       a unit of aether's user manager (stopped and disabled through it: the one write under ~aether is its enable link)
+#   system <unit>     a unit of the system manager
+#   container <name>  a docker container (stopped, restart policy set to no)
+# A line marked "# unverified" is a guess, not a host fact: v1-stop REFUSES while any exists.
+user kiln.service
+user temper-controller.service
+user bb-co-gc.timer
+user bb-co-gc-pressure.timer
+user temper-alarm.timer
+system bb-jdk-update.timer
+container kiln-pg
+container temper-pg

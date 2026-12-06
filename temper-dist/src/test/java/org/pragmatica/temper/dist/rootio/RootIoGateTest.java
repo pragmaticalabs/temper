@@ -342,13 +342,13 @@ class RootIoGateTest {
     }
 
     @Test
-    void theRealGateList_isInTheRepo_namesRootIo_andTheRealTreeIsNoEvidenceBecauseNothingCallsRootIoYet() throws IOException {
+    void theRealGateList_isInTheRepo_namesRootIoAndTheCutoverScripts_andTheRealTreeIsClean() throws IOException {
         var list = OPS.resolve(LIST);
 
         assertThat(list).as("ops/v2/" + LIST + ": the named file set the gate reads").exists();
-        assertThat(Files.readAllLines(list)).as("the list names the helper itself").contains("lib/root-io");
-        assertThat(RootIoGate.scanOps(OPS)).as("honest state of this branch: no script calls root-io; the first one to be listed flips this to green")
-            .hasSize(1).first().asString().startsWith("NO-EVIDENCE");
+        assertThat(Files.readAllLines(list)).as("the list names the helper itself and the three cutover scripts, the first callers of root-io")
+            .contains("lib/root-io", "cutover/cutover-lib.sh", "cutover/v1-stop", "cutover/temper-rollback");
+        assertThat(RootIoGate.scanOps(OPS)).as("evidence now: the cutover scripts are scanned, and no site outside root-io is left").isEmpty();
     }
 
     static Stream<String> failureDroppingForms() {
