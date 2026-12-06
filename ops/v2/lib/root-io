@@ -77,7 +77,7 @@ def unchanged(what):
 
 def changes_text():
     shown = CHANGES[:SHOWN_CHANGES]
-    return "; ".join(shown) + ("; and %d more" % (len(CHANGES) - len(shown)) if len(CHANGES) > len(shown) else "")
+    return "; ".join(shown) + ""
 
 
 class Done(Exception):
