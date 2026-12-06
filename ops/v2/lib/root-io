@@ -578,7 +578,7 @@ def cmd_install(c, args):
         chain_check(c.chain, GIT, "tool")
     entries = commit_entries(opts["--src"], opts["--commit"], opts["--subdir"])
     dest = target(c, opts["--dest"])
-    root_fd = ensure_dirs(c, dest, 0o755, True)
+    root_fd = ensure_dirs(c, dest, None, True)
     try:
         for rel, mode, data in entries:
             parts = rel.split("/")
