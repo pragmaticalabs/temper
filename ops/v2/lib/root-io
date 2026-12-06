@@ -12,6 +12,8 @@ subprocess and never imports it.
                                               the tree of one commit, from git objects, never the working tree
   show-from-commit --src DIR --commit SHA [--subdir P] (--list | PATH)
                                               one file of the tree of one commit, or `MODE PATH` per file: read-only, never the working tree
+  ledger-append [--utc STAMP] LEDGER FIELD...  one line `<UTC> FIELD...` (single spaces, UTC from root-io's clock unless --utc) appended to the change
+                                              ledger; the line and the ledger's last line must fit the ledger grammar or nothing is written (REFUSE)
   host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
 
 Exit: 0 ok/READ  2 usage  10 ABSENT  11 UNREADABLE  12 REFUSE (nothing was changed)  13 FAIL (something may have been changed: the
@@ -46,6 +48,7 @@ import os
 import re
 import signal
 import stat
+import time
 
 OK, USAGE, ABSENT, UNREADABLE, REFUSE, FAIL = 0, 2, 10, 11, 12, 13
 GIT = "/usr/bin/git"
@@ -54,6 +57,14 @@ FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 # THE one table of absent exit codes: tool -> {subcommand -> codes}, None = any subcommand. A command not listed has none (every
 # non-zero exit is UNREADABLE). No call site names a code: `host-read` has no --absent option.
 ABSENT_CODES = {"getent": {None: {2}}, "dpkg-query": {None: {1}}, "systemctl": {"is-active": {3}}}
+
+# The change-ledger line (C-LEDGER-FORM as amended by C-134N 3, C-B5-GAPS3): `<UTC> <act> <md5 rows> <md5 terms> <rev> <sha>`, single spaces. The
+# grammar is a constant HERE and is never imported from ops/v2/gate/lib/ledger_form.py (root-io runs -I; a sibling import would be a second,
+# unwalked trust path). RootIoLedgerTest pins this constant against that reader on one corpus of lines: identical accept/refuse.
+LEDGER_ID = rb"[A-Za-z0-9][A-Za-z0-9._-]*"
+LEDGER_MD5 = rb"[0-9a-f]{32}"
+LEDGER_LINE = re.compile(rb"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z " + LEDGER_ID + b" " + LEDGER_MD5 + b" " + LEDGER_MD5 + b" "
+                         + LEDGER_ID + rb" [0-9a-f]{40}")
 
 
 # What root-io has changed on the host, or may have: each entry is noted BEFORE its change is made, so a stop between the note and the change
@@ -274,7 +285,7 @@ def parse_global(argv):
     TERM_AFTER[0] = c.term
     c.rest = argv[i:]
     if not c.rest:
-        usage("no subcommand (canon read write mkdir install-from-commit show-from-commit host-read)")
+        usage("no subcommand (canon read write mkdir install-from-commit show-from-commit host-read ledger-append)")
     return c
 
 
@@ -533,6 +544,71 @@ def cmd_write(c, args):
     parent = open_parent(c, comps)
     try:
         write_in(parent, comps[-1], rest[0], sys.stdin.buffer.read(), mode, append, explicit)
+    finally:
+        os.close(parent)
+    return OK
+
+
+def ledger_text(c, comps, shown):
+    """The bytes of the ledger as it is now (b"" when absent): walked like every read, a link or a non-regular file is REFUSED."""
+    parent = open_parent(c, comps)
+    try:
+        try:
+            fd = c.walker.open_at(parent, comps[-1], shown, os.O_NONBLOCK, False)
+        except Gone:
+            return b""
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                refuse("%s is not a regular file" % shown)
+            chunks = []
+            while True:
+                chunk = os.read(fd, 1 << 20)
+                if not chunk:
+                    return b"".join(chunks)
+                chunks.append(chunk)
+        finally:
+            os.close(fd)
+    except Unread as e:
+        raise Done(UNREADABLE, "UNREADABLE: %s" % e)
+    finally:
+        os.close(parent)
+
+
+def ledger_ends_well(text):
+    """True when the ledger is empty or its last line is a well-formed ledger line ended by a newline (the reader's rule: the last line governs)."""
+    if not text:
+        return True
+    last = text[:-1].rsplit(b"\n", 1)[-1] if text.endswith(b"\n") else b""
+    return LEDGER_LINE.fullmatch(last) is not None
+
+
+def cmd_ledger_append(c, args):
+    stamp, rest, i = None, [], 0
+    while i < len(args):
+        if args[i] == "--utc" and stamp is None and not rest:
+            if i + 1 >= len(args):
+                usage("--utc wants a value")
+            stamp = args[i + 1]
+            i += 2
+        elif args[i].startswith("--") and not rest:
+            usage("ledger-append [--utc STAMP] LEDGER FIELD...  (unknown option %r)" % args[i])
+        else:
+            rest.append(args[i])
+            i += 1
+    if not rest:
+        usage("ledger-append [--utc STAMP] LEDGER FIELD...")
+    comps = file_target(c, rest[0])
+    if not comps:
+        raise Done(FAIL, "FAIL: cannot write the root")
+    shown = rest[0]
+    line = " ".join([stamp if stamp is not None else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())] + rest[1:]).encode("utf-8", "surrogateescape")
+    if LEDGER_LINE.fullmatch(line) is None:
+        refuse("not a ledger line (<UTC> <act> <md5 rows> <md5 terms> <rev> <sha>, single spaces): %r" % line.decode("ascii", "replace"))
+    if not ledger_ends_well(ledger_text(c, comps, shown)):
+        refuse("the last line of %s is not a well-formed ledger line (torn or malformed): nothing is appended" % shown)
+    parent = open_parent(c, comps)
+    try:
+        write_in(parent, comps[-1], shown, line + b"\n", 0o644, True, True)
     finally:
         os.close(parent)
     return OK
@@ -869,7 +945,7 @@ def cmd_host_read(c, args):
 
 
 COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install, "show-from-commit": cmd_show,
-            "host-read": cmd_host_read}
+            "host-read": cmd_host_read, "ledger-append": cmd_ledger_append}
 
 
 def one_line(message):

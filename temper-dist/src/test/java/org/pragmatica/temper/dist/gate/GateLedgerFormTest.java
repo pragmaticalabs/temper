@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// Refusal for a row with no evaluator ([#aNonReadRowWithNoEvaluator_is83_asARefusal]).
 class GateLedgerFormTest {
     static final Path OPS_V2 = GateFixture.GATE.getParent().getParent();
+    static final Path ROOT_IO = OPS_V2.resolve("lib/root-io");
 
     @TempDir
     Path dir;
@@ -69,7 +70,10 @@ class GateLedgerFormTest {
     }
 
     /// The ledger grammar is defined once, in `ops/v2/gate/lib/ledger_form.py`, which the gate loads (and drift-read will): no
-    /// other file under `ops/v2` holds the md5 field pattern, the line pattern or the last-line reader.
+    /// other file under `ops/v2` holds the md5 field pattern, the line pattern or the last-line reader, EXCEPT `lib/root-io`, whose
+    /// `ledger-append` carries the grammar as its own constant (C-B5-GAPS3 amended: root-io runs -I and never imports a sibling, so the
+    /// second definition is deliberate). `RootIoLedgerTest#theCorpus_isAcceptedAndRefusedIdenticallyByRootIoAndTheGateReader` is what keeps
+    /// the two equal.
     @Test
     void ledgerFormPy_isTheOnlyDefinitionOfTheLedgerGrammar() throws Exception {
         var form = OPS_V2.resolve("gate/lib/ledger_form.py");
@@ -79,7 +83,8 @@ class GateLedgerFormTest {
         var others = new ArrayList<String>();
 
         try (var files = Files.walk(OPS_V2)) {
-            for (var file : files.filter(Files::isRegularFile).filter(f -> !f.equals(form)).collect(Collectors.toList())) {
+            for (var file : files.filter(Files::isRegularFile).filter(f -> !f.equals(form))
+                                                                                 .filter(f -> !f.equals(ROOT_IO)).collect(Collectors.toList())) {
                 var text = Files.readString(file);
 
                 for (var marker : markers) {
@@ -88,6 +93,7 @@ class GateLedgerFormTest {
             }
         }
         assertThat(others).as("a second definition of the ledger grammar").isEmpty();
+        assertThat(Files.readString(ROOT_IO)).as("the one deliberate second definition, pinned by the corpus test").contains("LEDGER_LINE");
         assertThat(Files.readString(form)).contains(markers);
         assertThat(Files.readString(GateFixture.GATE)).as("the gate loads it").contains("ledger_form.py").contains("def load_ledger_form(env):");
     }
