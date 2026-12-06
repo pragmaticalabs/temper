@@ -16,7 +16,9 @@ import org.pragmatica.temper.v2.agent.adapter.AgentSeams;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
+import org.pragmatica.temper.v2.agent.adapter.HostBook;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
+import org.pragmatica.temper.v2.agent.entry.JobBook;
 import org.pragmatica.temper.v2.agent.adapter.UnitIdentityFile;
 import org.pragmatica.temper.v2.agent.book.AcceptRecord;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
@@ -199,6 +201,42 @@ final class ProductionWiringFixture {
                                  production().extras(),
                                  new EntryFixtures.MemoryEpochs(calls, 4),
                                  FaultHook.none());
+    }
+
+    /// The production book with only what the host's own tools decide swapped for the AD3 fixture's: the admission's files, disk and terms (the real
+    /// `temper-terms` program and the real disk are not on this machine). The writer, the source step, the refusals and the alarms are the ones
+    /// `AgentMain` built, so an accept goes the production path.
+    HostBook acceptingBook(FakeHost admissionHost) {
+        var production = (HostBook) production().book();
+
+        return HostBook.hostBook(admissionHost.files(),
+                                 production.tickets(),
+                                 BookFixture.AGENT,
+                                 WiredFixture.PLENTY,
+                                 WiredFixture.terms(),
+                                 production.writer(),
+                                 production.refusals(),
+                                 production.unknowns(),
+                                 production.sources(),
+                                 production.alarms());
+    }
+
+    /// The loop over `book` answering `first`, then `next`.
+    PollLoop loopOver(JobBook book, PollReply first, PollReply next) {
+        var replies = new ArrayDeque<>(List.of(first, next));
+        var calls = new EntryFixtures.Calls();
+
+        return PollLoop.pollLoop(EntryFixtures.source(calls), body -> success(replies.remove()), book, production().extras(), new EntryFixtures.MemoryEpochs(calls, 4), FaultHook.none());
+    }
+
+    /// The state directory the production wiring uses (`<host root>/state`).
+    Path state() {
+        return ticket(TicketId.fromWire("t00000000000")).getParent().getParent();
+    }
+
+    /// The grant the book writes at `running[]` (its window baseline is the baseline fixture's): the poll under test is about the accept and the start.
+    void grant(TicketId id) throws IOException {
+        Files.writeString(ticket(id).resolve(BookPaths.GRANT), BookStores.grantText(GrantRecord.grantRecord(4, 3, B, BASELINE)).unwrap());
     }
 
     private static Result<PollReply> sent(List<PollBody> sent, PollBody body, ArrayDeque<PollReply> replies) {
