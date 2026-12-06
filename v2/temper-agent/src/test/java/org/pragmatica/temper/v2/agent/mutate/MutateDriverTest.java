@@ -1,0 +1,127 @@
+package org.pragmatica.temper.v2.agent.mutate;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.pragmatica.temper.v2.agent.mutate.MutateEnd.ControlRed;
+import org.pragmatica.temper.v2.agent.mutate.MutateEnd.Finished;
+import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
+import org.pragmatica.temper.v2.protocol.wait.WaitOutcome;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.pragmatica.temper.v2.agent.mutate.MutateDriverFixtures.mutant;
+
+/// The driver's sequence (MU1, MU4-MU6, C-S6-SPLIT G6) over fake seams: what it applies, builds, restores and seals, in order.
+class MutateDriverTest {
+    private final MutateDriverFixtures world = new MutateDriverFixtures();
+
+    private MutateJob job(String pl, String... ids) {
+        return MutateJob.mutateJob(List.of(ids).stream().map(MutateDriverFixtures::mutant).toList(), List.of("mvn", "verify"), pl).unwrap();
+    }
+
+    @Test
+    void aRedControl_buildsNothingElse_sealsNoRow_andEndsControlRed() {
+        world.ends.put("control", MutateDriverFixtures.red());
+
+        var end = world.driver().run(job("", "m1", "m2")).unwrap();
+
+        assertThat(end).isInstanceOf(ControlRed.class);
+        assertThat(world.log).containsExactly("build control");
+        assertThat(world.sealed()).isEmpty();
+    }
+
+    @Test
+    void controlRed_hasItsOwnCode_distinctFromEveryOtherEnding() {
+        var code = ControlRed.controlRed().exitCode();
+
+        assertThat(code).isEqualTo(ExitCodes.exitCode(WaitOutcome.CONTROL_RED));
+        assertThat(code).isNotIn(ExitCodes.exitCode(WaitOutcome.OK),
+                                 ExitCodes.exitCode(WaitOutcome.FAILED),
+                                 ExitCodes.exitCode(WaitOutcome.INCOMPLETE),
+                                 ExitCodes.exitCode(WaitOutcome.LOST),
+                                 ExitCodes.USAGE);
+    }
+
+    @Test
+    void mutantsRunOneAtATime_eachRestoredBeforeTheNextIsApplied() {
+        world.ends.put("m1", MutateDriverFixtures.killed());
+
+        world.driver().run(job("", "m1", "m2")).unwrap();
+
+        assertThat(world.log).containsExactly("build control",
+                                              "apply m1", "build m1", "restore src/m1.java", "row m1 RED",
+                                              "apply m2", "build m2", "restore src/m2.java", "row m2 SURVIVED");
+    }
+
+    @Test
+    void everyMutantGetsExactlyOneRow() {
+        world.driver().run(job("", "m1", "m2", "m3")).unwrap();
+
+        assertThat(world.sealed()).extracting(row -> row.id()).containsExactly("m1", "m2", "m3");
+    }
+
+    @Test
+    void theRestoreRunsWhenTheBuildCannotStart_andTheRowCarriesNoVerdict() {
+        world.failBuilding = true;
+
+        var end = (Finished) world.driver().run(job("", "m1")).unwrap();
+
+        assertThat(world.log).containsSubsequence("apply m1", "build m1", "restore src/m1.java");
+        assertThat(end.rows()).singleElement().satisfies(row -> assertThat(row.outcome().carriesVerdict()).isFalse());
+    }
+
+    @Test
+    void aFailedRestoreAbortsTheTicket_andNoLaterMutantIsApplied() {
+        world.failRestore = true;
+
+        var end = world.driver().run(job("", "m1", "m2"));
+
+        assertThat(end.isFailure()).isTrue();
+        assertThat(world.log).doesNotContain("apply m2");
+        assertThat(world.sealed()).isEmpty();
+    }
+
+    @Test
+    void aDefinitionThatDoesNotApply_isApplyInvalid_andNothingIsBuilt() {
+        world.failApply = true;
+
+        var end = (Finished) world.driver().run(job("", "m1")).unwrap();
+
+        assertThat(world.log).doesNotContain("build m1");
+        assertThat(world.sealed()).singleElement().extracting(row -> row.outcome().text()).isEqualTo("APPLY-INVALID");
+        assertThat(end.exitCode()).isEqualTo(ExitCodes.exitCode(WaitOutcome.INCOMPLETE));
+    }
+
+    @Test
+    void everyRowWithAVerdict_endsExitZero_aSurvivorIncluded() {
+        var end = (Finished) world.driver().run(job("", "m1")).unwrap();
+
+        assertThat(end.rows()).singleElement().extracting(row -> row.outcome().text()).isEqualTo("SURVIVED");
+        assertThat(end.exitCode()).isZero();
+    }
+
+    @Test
+    void mutantBuildsAreBoundedByTheControl_theControlIsNot() {
+        world.driver().run(job("", "m1")).unwrap();
+
+        assertThat(world.builtWithBound).containsExactly("m1");
+    }
+
+    @Test
+    void aMultiModuleSpecRunsItsMutantBuildsWithFailureIgnore_notItsControl() {
+        world.driver().run(job("a,b", "m1")).unwrap();
+
+        assertThat(world.argvOf.get("control")).doesNotContain(MutateArgs.FAILURE_IGNORE);
+        assertThat(world.argvOf.get("m1")).contains(MutateArgs.FAILURE_IGNORE);
+    }
+
+    @Test
+    void aJobWithNoMutants_isRefused() {
+        assertThat(MutateJob.mutateJob(List.of(), List.of("mvn"), "").isFailure()).isTrue();
+    }
+
+    @Test
+    void aJobWithTheSameIdTwice_isRefused() {
+        assertThat(MutateJob.mutateJob(List.of(mutant("m1"), mutant("m1")), List.of("mvn"), "").isFailure()).isTrue();
+    }
+}

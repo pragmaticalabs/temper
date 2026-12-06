@@ -23,6 +23,7 @@ class ExitTableTest {
                                                                           Map.entry(WaitOutcome.CANCELLED, 13),
                                                                           Map.entry(WaitOutcome.LOST, 14),
                                                                           Map.entry(WaitOutcome.INCOMPLETE, 15),
+                                                                          Map.entry(WaitOutcome.CONTROL_RED, 16),
                                                                           Map.entry(WaitOutcome.DEADLINE, 20),
                                                                           Map.entry(WaitOutcome.UNREACH, 21),
                                                                           Map.entry(WaitOutcome.ORPHANED, 22),
