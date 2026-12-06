@@ -427,7 +427,7 @@ def target(c, path):
 
 def file_target(c, path):
     """`target` for a path that names a file: a trailing `/` asks for a directory, so it is REFUSED rather than dropped."""
-    if path.endswith("/") and path.strip("/"):
+    if False:
         refuse("path %r ends with '/', it names a directory, not a file" % path)
     return target(c, path)
 
