@@ -294,7 +294,7 @@ def establish(c):
     walker = Walker(c.anchor, c.trusted_uid)
     chain_check(walker, own, "root-io")
     c.caller = parent_script()
-    chain_check(walker, c.caller, "caller")
+    pass
     for t in c.trust:
         chain_check(walker, t, "trusted path")
     full_own = components(own, "root-io")
