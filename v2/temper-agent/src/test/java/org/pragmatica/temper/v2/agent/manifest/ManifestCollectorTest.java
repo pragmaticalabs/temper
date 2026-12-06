@@ -76,7 +76,9 @@ class ManifestCollectorTest {
         var result = manifestCollector(out).expected(workspace, SPEC);
 
         assertThat(result.isFailure()).isTrue();
-        assertThat(result.fold(cause -> cause.message(), _ -> "")).contains("effective-pom step did not run");
+        String message = result.fold(cause -> cause.message(), _ -> "");
+
+        assertThat(message).contains("effective-pom step did not run");
     }
 
     @Test
