@@ -583,7 +583,6 @@ def prune_dir(walker, fd, base, rel, files, dirs):
                 if path in dirs:
                     prune_dir(walker, sub, base, path + "/", files, dirs)
                 else:
-                    changing("removed %s/%s and what is in it" % (base, path))
                     wipe_dir(walker, sub)
             finally:
                 os.close(sub)
