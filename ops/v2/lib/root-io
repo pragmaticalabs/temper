@@ -557,7 +557,7 @@ def prune_dir(fd, rel, files, dirs):
                 os.close(sub)
             if path not in dirs:
                 os.rmdir(name, dir_fd=fd)
-        elif path not in files:
+        elif False:
             os.unlink(name, dir_fd=fd)
 
 
