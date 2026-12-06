@@ -20,7 +20,7 @@ final class GuardFixture {
     static final String WORKSPACE = "/work";
     static final String STATE = "/state";
     static final String DOCKER = Rootless.ROOT_DIR;
-    static final String TMP = "/tmp";
+    static final String TMP = WriteRoots.JOB_TEMP;
     static final List<String> EXTRA_ROOTS = WriteRoots.roots(STATE);
     static final DiskProbe PLENTY = FakeDisk.uniform(50_000L);
 

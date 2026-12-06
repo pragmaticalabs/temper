@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.adapter.WriteRoots;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitError;
 
@@ -132,6 +133,15 @@ class UnitArgvTest {
             var named = tokensNaming(started(shape, 2 * GIB), "DOCKER_HOST");
 
             assertThat(named).as(shape.toString()).containsExactly("--setenv=DOCKER_HOST=unix:///run/user/" + UID + "/docker.sock");
+        }
+    }
+
+    // ---- C-V229-R1 item 3: one temp dir for the job and the disk guard
+
+    @Test
+    void everyUnitCarriesOneTmpdirAtTheRootTheDiskGuardMeasures() {
+        for (var shape : UnitFixture.shapes()) {
+            assertThat(tokensNaming(started(shape, 2 * GIB), "TMPDIR")).as(shape.toString()).containsExactly("--setenv=TMPDIR=" + WriteRoots.JOB_TEMP);
         }
     }
 
