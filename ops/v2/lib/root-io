@@ -395,7 +395,6 @@ def write_in(parent, name, label, data, mode, append, explicit_mode):
         os.fsync(fd)
         os.close(fd)
         fd = None
-        changing("replaced %s" % label)
         os.rename(tmp, name, src_dir_fd=parent, dst_dir_fd=parent)
         os.fsync(parent)
     except BaseException:
