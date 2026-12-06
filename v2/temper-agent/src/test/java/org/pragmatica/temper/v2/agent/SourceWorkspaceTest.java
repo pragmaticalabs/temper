@@ -96,6 +96,21 @@ class SourceWorkspaceTest {
     }
 
     @Test
+    void aBaseTheMirrorLacksButItsOriginHas_isFetchedOnce_andTheWorkspaceIsMade() throws Exception {
+        var behind = directory.resolve("behind-mirror");
+
+        git(directory, "init", "-q", "--bare", behind.toString());
+        git(behind, "remote", "add", "origin", work.toString());
+        var workspace = directory.resolve("ws/t-3b");
+        var counted = counting();
+        var made = SourceWorkspace.sourceWorkspace(fetching(bundle), counted, behind).prepare(sha256(bundle), head, workspace);
+
+        assertThat(made.isSuccess()).as(describe(made)).isTrue();
+        assertThat(git(workspace, "rev-parse", "HEAD").strip()).isEqualTo(head);
+        assertThat(gitCalls.stream().filter(call -> call.contains(" fetch ") && call.endsWith(" origin")).count()).as("the mirror is fetched once").isEqualTo(1);
+    }
+
+    @Test
     void aBundleOf64MiBPlusOne_isRefusedBeforeGitOrTheHashRuns() {
         var oversized = new byte[(64 << 20) + 1];
         var refused = prepare(oversized, "0".repeat(64), head, directory.resolve("ws/t-4"));

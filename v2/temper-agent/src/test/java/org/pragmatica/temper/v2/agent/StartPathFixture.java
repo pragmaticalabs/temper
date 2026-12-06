@@ -107,12 +107,18 @@ final class StartPathFixture implements AutoCloseable {
         return host.root();
     }
 
-    ProductionWiringFixture wiring(Path state) {
-        return new ProductionWiringFixture(state, this::run, host.root(), controllerUrl());
+    ProductionWiringFixture wiring(Path state) throws IOException {
+        return mirrored(new ProductionWiringFixture(state, this::run, host.root(), controllerUrl()));
     }
 
-    ProductionWiringFixture wiring(Path state, Duration prepareDeadline) {
-        return new ProductionWiringFixture(state, this::run, host.root(), controllerUrl(), prepareDeadline);
+    ProductionWiringFixture wiring(Path state, Duration prepareDeadline) throws IOException {
+        return mirrored(new ProductionWiringFixture(state, this::run, host.root(), controllerUrl(), prepareDeadline));
+    }
+
+    /// The host's mirror of the spec's repo is there (the REQUIRED row `SourceMirror.provisioned`: the host's seed step makes it; git itself is the script).
+    private static ProductionWiringFixture mirrored(ProductionWiringFixture wiring) throws IOException {
+        Files.createDirectories(wiring.state().resolve("mirror").resolve("pragmaticalabs").resolve("temper.git"));
+        return wiring;
     }
 
     long calls(String verb) {

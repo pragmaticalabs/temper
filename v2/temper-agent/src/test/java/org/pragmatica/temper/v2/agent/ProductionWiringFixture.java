@@ -105,9 +105,7 @@ final class ProductionWiringFixture {
         var env = new java.util.HashMap<>(Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "cloudbb-9", "TEMPER_AGENT_DIR", STATE,
                                                  "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh"));
 
-        if (controller != null) {
-            env.put("TEMPER_AGENT_CONTROLLER_URL", controller);
-        }
+        env.put("TEMPER_AGENT_CONTROLLER_URL", controller == null ? QuietController.url() : controller);
 
         this.root = MountFixture.clean(windowHost);
         AgentMain.run(env, root, seamsOver(runner, findings, controller, prepareDeadline), duration -> Result.success(unit()), () -> false, loop -> {

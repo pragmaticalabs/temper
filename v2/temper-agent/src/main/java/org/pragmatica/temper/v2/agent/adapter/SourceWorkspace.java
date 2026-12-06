@@ -130,9 +130,13 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
         return run(mirror, SourceWorkspace::verifyRefusal, "bundle", "verify", file.toString()).map(_ -> Unit.unit());
     }
 
+    /// FER (degrade forward): a fetch that fails (no `origin`, no network) leaves the base as missing as it was, so the refusal is the `BaseMissing` the first
+    /// verification gave, named, and not the fetch's own failure: the guarantee is that a base the host cannot supply is one refusal whatever the reason, the
+    /// mechanism is that the fetch's failure is dropped for the first verification's cause. `SourceWorkspaceTest` pins it with a mirror that has no remote.
     private Result<Unit> refetched(Cause cause, Path file) {
         return cause instanceof SourceError.BaseMissing
-               ? updated().flatMap(_ -> verification(file))
+               ? updated().fold(failure -> cause.<Unit> result(),
+                                done -> verification(file))
                : cause.<Unit> result();
     }
 
