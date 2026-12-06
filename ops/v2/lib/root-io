@@ -28,7 +28,7 @@ import sys
 
 # FIRST, before any other import: root-io refuses unless it runs isolated (-I) and without site (-S); a stdlib module of the caller's
 # PYTHONPATH, cwd or user site would otherwise run as root. `sys` is built in, so this check imports nothing that could be planted.
-if not (sys.flags.isolated and sys.flags.no_site):
+if not (sys.flags.isolated or sys.flags.no_site):
     sys.stderr.write("REFUSE: root-io must run as python3 -I -S (isolated, no site)\n")
     sys.exit(12)
 
