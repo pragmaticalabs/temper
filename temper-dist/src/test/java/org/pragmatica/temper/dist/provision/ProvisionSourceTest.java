@@ -24,7 +24,7 @@ class ProvisionSourceTest {
     Path work;
 
     static Stream<String> workingTreeOnly() {
-        return Stream.of("edited broker", "edited lib file", "edited rows", "edited hosts.map", "edit staged but not committed", "untracked lib file", "untracked file in the gate directory",
+        return Stream.of("edited broker", "edited lib file", "edited rows", "edited seed-host", "edit staged but not committed", "untracked lib file", "untracked file in the gate directory",
                          "untracked link in lib", "untracked link in rows");
     }
 
@@ -37,7 +37,7 @@ class ProvisionSourceTest {
             case "edited broker" -> append(f, GATE);
             case "edited lib file" -> append(f, "ops/v2/gate/lib/drift-read");
             case "edited rows" -> append(f, ROWS);
-            case "edited hosts.map" -> append(f, "ops/v2/gate/rows/hosts.map");
+            case "edited seed-host" -> append(f, "ops/v2/provision/seed-host");
             case "edit staged but not committed" -> {
                 append(f, GATE);
                 f.srcGit("add", GATE);
@@ -79,7 +79,7 @@ class ProvisionSourceTest {
 
         var line1 = Files.readString(f.root.resolve("etc/temper/ledger")).lines().findFirst().orElseThrow().split(" ");
 
-        assertThat(line1[5]).as("<<S2 %s ledger md5 of the unsubstituted rows is the commit's>>", input).isEqualTo(ProvisionScenarios.md5(committedRows));
+        assertThat(line1[2]).as("<<S2 %s ledger md5 of the unsubstituted rows is the commit's>>", input).isEqualTo(ProvisionScenarios.md5(committedRows));
     }
 
     @Test
@@ -108,10 +108,15 @@ class ProvisionSourceTest {
         assertThat(r.rc()).as("<<RUN-CRASH S2 clean rc>> %s", r.out()).isZero();
 
         for (var lib : f.srcGit("ls-tree", "--name-only", "HEAD:ops/v2/gate/lib/").out().split("\\s+")) {
-            assertThat(Files.readString(f.root.resolve("usr/local/lib/temper-gate/" + lib))).as("<<S2 lib %s is the commit's>>", lib).isEqualTo(f.srcGit("show", "HEAD:ops/v2/gate/lib/" + lib).out());
+            assertThat(Files.readString(f.root.resolve("usr/local/lib/temper-v2/gate/lib/" + lib))).as("<<S2 lib %s is the commit's>>", lib).isEqualTo(f.srcGit("show", "HEAD:ops/v2/gate/lib/" + lib).out());
         }
 
         assertThat(f.filesHolding(f.srcGit("show", "HEAD:" + GATE).out())).as("<<S2 the broker is the commit's>>").isNotEmpty();
-        assertThat(Files.list(f.root.resolve("usr/local/lib/temper-gate")).filter(p -> !Files.isDirectory(p)).count()).as("<<S2 no file beyond the commit's lib and the broker>>").isLessThanOrEqualTo(4);
+        try (var installed = Files.walk(f.root.resolve("usr/local/lib/temper-v2"))) {
+            var have = installed.filter(Files::isRegularFile).map(p -> f.root.resolve("usr/local/lib/temper-v2").relativize(p).toString()).sorted().toList();
+            var want = f.srcGit("ls-tree", "-r", "--name-only", "HEAD:ops/v2").out().lines().sorted().toList();
+
+            assertThat(have).as("<<S2 exactly the commit's ops/v2 tree, no file beyond it (C-V2-LAYOUT)>>").isEqualTo(want);
+        }
     }
 }

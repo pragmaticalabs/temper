@@ -26,25 +26,25 @@ class ProvisionTrustTest {
     Path work;
 
     static Stream<String> afterARun() {
-        return Stream.of("link: ~temper/.ssh -> /usr/local/sbin", "link: /usr/local/lib/temper-gate", "link: /etc/temper", "link: /usr/local/sbin", "link: /home/temper",
-                         "link: /etc/sudoers.d", "link: /etc/systemd/system", "writable: /usr/local/sbin", "writable: /usr/local/lib/temper-gate", "writable: /etc/temper",
-                         "writable: ~temper/.ssh", "writable: /home/temper", "writable: /etc/sudoers.d");
+        return Stream.of("link: /etc/ssh/authorized_keys", "link: /etc/ssh/sshd_config.d", "link: /usr/local/lib/temper-v2", "link: /etc/temper", "link: /usr/local/lib",
+                         "link: /etc/sudoers.d", "link: /etc/systemd/system", "writable: /usr/local/lib/temper-v2", "writable: /usr/local/lib/temper-v2/gate/lib",
+                         "writable: /etc/temper", "writable: /etc/ssh/authorized_keys", "writable: /etc/ssh/sshd_config.d", "writable: /etc/sudoers.d");
     }
 
     private void breakIt(ProvisionFixture f, String input) throws Exception {
         switch (input) {
-            case "link: ~temper/.ssh -> /usr/local/sbin" -> f.symlink("home/temper/.ssh", f.root.resolve("usr/local/sbin"));
-            case "link: /usr/local/lib/temper-gate" -> f.moveAndLink("usr/local/lib/temper-gate");
+            case "link: /etc/ssh/authorized_keys" -> f.moveAndLink("etc/ssh/authorized_keys");
+            case "link: /etc/ssh/sshd_config.d" -> f.moveAndLink("etc/ssh/sshd_config.d");
+            case "link: /usr/local/lib/temper-v2" -> f.moveAndLink("usr/local/lib/temper-v2");
             case "link: /etc/temper" -> f.moveAndLink("etc/temper");
-            case "link: /usr/local/sbin" -> f.moveAndLink("usr/local/sbin");
-            case "link: /home/temper" -> f.moveAndLink("home/temper");
+            case "link: /usr/local/lib" -> f.moveAndLink("usr/local/lib");
             case "link: /etc/sudoers.d" -> f.moveAndLink("etc/sudoers.d");
             case "link: /etc/systemd/system" -> f.moveAndLink("etc/systemd/system");
-            case "writable: /usr/local/sbin" -> f.chmod("usr/local/sbin", "rwxrwxrwx");
-            case "writable: /usr/local/lib/temper-gate" -> f.chmod("usr/local/lib/temper-gate", "rwxrwxrwx");
+            case "writable: /usr/local/lib/temper-v2" -> f.chmod("usr/local/lib/temper-v2", "rwxrwxrwx");
+            case "writable: /usr/local/lib/temper-v2/gate/lib" -> f.chmod("usr/local/lib/temper-v2/gate/lib", "rwxrwxrwx");
             case "writable: /etc/temper" -> f.chmod("etc/temper", "rwxrwxr-x");
-            case "writable: ~temper/.ssh" -> f.chmod("home/temper/.ssh", "rwxrwx---");
-            case "writable: /home/temper" -> f.chmod("home/temper", "rwxrwxrwx");
+            case "writable: /etc/ssh/authorized_keys" -> f.chmod("etc/ssh/authorized_keys", "rwxrwx---");
+            case "writable: /etc/ssh/sshd_config.d" -> f.chmod("etc/ssh/sshd_config.d", "rwxrwxrwx");
             case "writable: /etc/sudoers.d" -> f.chmod("etc/sudoers.d", "rwxrwxrwx");
             default -> throw new IllegalArgumentException(input);
         }
@@ -68,8 +68,7 @@ class ProvisionTrustTest {
     }
 
     static Stream<String> beforeTheFirstRun() {
-        return Stream.of("a /home/temper that exists with no uid temper", "a /home/temper that is a link to /usr/local/sbin with no uid temper", "writable: /usr/local/sbin",
-                         "writable: /etc", "link: /usr/local/sbin");
+        return Stream.of("writable: /usr/local/lib", "writable: /etc", "link: /usr/local/lib", "writable: /etc/ssh");
     }
 
     @ParameterizedTest(name = "{0}")
@@ -78,11 +77,10 @@ class ProvisionTrustTest {
         var f = ProvisionScenarios.fresh(work);
 
         switch (input) {
-            case "a /home/temper that exists with no uid temper" -> Files.createDirectories(f.root.resolve("home/temper"));
-            case "a /home/temper that is a link to /usr/local/sbin with no uid temper" -> f.symlink("home/temper", f.root.resolve("usr/local/sbin"));
-            case "writable: /usr/local/sbin" -> f.chmod("usr/local/sbin", "rwxrwxrwx");
+            case "writable: /usr/local/lib" -> f.chmod("usr/local/lib", "rwxrwxrwx");
             case "writable: /etc" -> f.chmod("etc", "rwxrwxrwx");
-            case "link: /usr/local/sbin" -> f.moveAndLink("usr/local/sbin");
+            case "writable: /etc/ssh" -> f.chmod("etc/ssh", "rwxrwxrwx");
+            case "link: /usr/local/lib" -> f.moveAndLink("usr/local/lib");
             default -> throw new IllegalArgumentException(input);
         }
 
@@ -123,7 +121,7 @@ class ProvisionTrustTest {
             case "work//root" -> f.work + "//root";
             default -> throw new IllegalArgumentException(spelling);
         };
-        var r = f.provision(ProvisionFixture.SCRIPT, "--root", spelled, "--live", f.tip());
+        var r = f.provision(ProvisionFixture.SCRIPT, "--root", spelled, "--live");
 
         assertThat(r.rc()).as("<<S1 fake root %s rc>> %s", spelling, r.out()).isZero();
         assertThat(Files.readString(f.root.resolve("etc/temper/ledger"))).as("the ledger is in the fake root").contains(" provision ");

@@ -21,6 +21,7 @@ import org.pragmatica.temper.testsupport.HermeticProcess;
 /// Every fake tool prints the flags the real one has under `--help`; `without(tool, flag)` removes one, to test the preflight.
 final class ProvisionFixture {
     static final Path SCRIPT = Path.of("..", "ops", "v2", "provision", "temper-provision").toAbsolutePath().normalize();
+    static final Path ROOT_IO = Path.of("..", "ops", "v2", "lib", "root-io").toAbsolutePath().normalize();
     static final String DIGEST = "ab".repeat(32);
     static final String Q0 = "8G";
     static final String KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItemperlogin temper-session";
@@ -49,14 +50,15 @@ final class ProvisionFixture {
         this.key = work.resolve("login.pub");
         this.trace = work.resolve("trace.log");
         Files.createDirectories(root.resolve("etc"));
-        Files.createDirectories(root.resolve("usr/local/sbin"));
+        Files.createDirectories(root.resolve("usr/local/lib"));
+        Files.createDirectories(root.resolve("etc/ssh"));
         Files.createDirectories(tools);
         Files.writeString(root.resolve("etc/passwd"), "root:x:0:0:root:/root:/bin/bash\n");
         Files.writeString(root.resolve("etc/shadow"), "root:*:19000:0:99999:7:::\n");
+        Files.writeString(root.resolve("etc/ssh/sshd_config"), "# stock\nInclude /etc/ssh/sshd_config.d/*.conf\nPermitRootLogin no\n");
         Files.writeString(key, KEY + "\n");
         Files.writeString(trace, "");
         writeSource();
-        writeSeedHost();
         tighten();
     }
 
@@ -76,7 +78,18 @@ final class ProvisionFixture {
         Files.writeString(gate.resolve("lib/controller-hosts"), "#!/usr/bin/python3 -IS\n# controller-hosts, stand-in\n");
         Files.writeString(gate.resolve("rows/host-gates.rows"),
                           "# rows <T> <A> <D>\nid: c1\nact: gate /usr/bin/docker run busybox@sha256:<D> | target: uid <T>\n");
-        Files.writeString(gate.resolve("rows/hosts.map"), "cloudbb-11 cloudbb-11 temper-login cloudbb-11-temper temper\n");
+        Files.createDirectories(src.resolve("ops/v2/lib"));
+        Files.createDirectories(src.resolve("ops/v2/provision"));
+        Files.copy(ROOT_IO, src.resolve("ops/v2/lib/root-io"));
+        Files.writeString(src.resolve("ops/v2/provision/temper-provision"), "#!/usr/bin/python3 -IS\n# the provisioner, stand-in\n");
+        Files.writeString(src.resolve("ops/v2/provision/mirrors.txt"), "pragmaticalabs/pragmatica\npragmaticalabs/temper\n");
+        writeSeedHost();
+
+        for (var exe : List.of(gate.resolve("temper-gate"), gate.resolve("lib/drift-read"), gate.resolve("lib/controller-hosts"), src.resolve("ops/v2/lib/root-io"),
+                               src.resolve("ops/v2/provision/temper-provision"))) {
+            Files.setPosixFilePermissions(exe, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+
         git("init", "-q", "-b", "main");
         git("add", ".");
         git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "fixture");
@@ -99,7 +112,7 @@ final class ProvisionFixture {
     }
 
     private void writeSeedHost() throws IOException {
-        var seed = root.resolve("usr/local/sbin/seed-host");
+        var seed = src.resolve("ops/v2/provision/seed-host");
 
         // `seed.faithful` makes it do what rows:16 and rows:263 say seed-host does: rewrite the rows (<A>), take over temper.slice.
         // It records what temper.slice held when it started, so a test can tell WHO wrote the slice first. `seed.noop` exits 0 without
@@ -117,19 +130,47 @@ final class ProvisionFixture {
                   printf '[Unit]\\nDescription=temper party\\n\\n[Slice]\\nMemoryMax=seed\\nDelegate=yes\\n' > "$S"
                 fi
                 [ -e "$W/seed.fail" ] && { echo "seed-host: partial write" >&2; exit 1; }
-                echo "2026-01-01T00:00:00Z seed-host x y z r s" >> "$PROVISION_ROOT/etc/temper/ledger"
+                echo "2026-01-01T00:00:00Z seed-host 00000000000000000000000000000000 00000000000000000000000000000000 r1 0000000000000000000000000000000000000000" >> "$PROVISION_ROOT/etc/temper/ledger"
                 """);
         Files.setPosixFilePermissions(seed, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
-    void removeSeedHost() throws IOException {
-        Files.delete(root.resolve("usr/local/sbin/seed-host"));
+    /// The commit no longer holds provision/seed-host (a new commit; tip() moves).
+    void removeSeedHost() throws IOException, InterruptedException {
+        git("rm", "-q", "ops/v2/provision/seed-host");
+        git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "no seed-host");
     }
 
     void writeTools() throws IOException {
         var realGit = Stream.of("/usr/bin/git", "/bin/git", "/usr/local/bin/git").filter(p -> Files.isExecutable(Path.of(p))).findFirst().orElse("/usr/bin/git");
 
-        tool("git", "exec " + realGit + " \"$@\"\n");
+        tool("git", """
+                if [ "$1" = clone ] && [ "$2" = --mirror ]; then
+                  echo "git clone $2 $3 $4" >> "$TRACE"
+                  [ -e "$WORK/clone.fail" ] && { echo "fatal: unable to access" >&2; exit 128; }
+                  exec %s init -q --bare "$4"
+                fi
+                exec %s "$@"
+                """.formatted(realGit, realGit));
+        // runs the rest as itself: the test cannot change uid. What it records is the drop, and the environment the dropped command gets.
+        tool("setpriv", """
+                echo "setpriv $*" >> "$TRACE"
+                echo "setpriv-env HOME=$HOME GIT_CONFIG_NOSYSTEM=$GIT_CONFIG_NOSYSTEM GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT LC_ALL=$LC_ALL" >> "$TRACE"
+                [ "$1" = --reuid=temper ] && [ "$2" = --regid=temper ] && [ "$3" = --init-groups ] || { echo "setpriv: bad drop" >&2; exit 1; }
+                shift 3
+                exec "$@"
+                """);
+        tool("mv", "exec /bin/mv \"$@\"\n");
+        tool("mkdir", "exec /bin/mkdir \"$@\"\n");
+        tool("sshd", """
+                case $1 in
+                  -t) echo "sshd -t" >> "$TRACE"; [ -e "$WORK/sshd.reject" ] && { echo "sshd: bad config" >&2; exit 255; }; exit 0;;
+                  -T) echo "sshd $*" >> "$TRACE"
+                      [ -e "$WORK/sshd.nomatch" ] && { echo "authorizedkeysfile .ssh/authorized_keys"; exit 0; }
+                      echo "authorizedkeysfile /etc/ssh/authorized_keys/temper"; exit 0;;
+                  *) echo "sshd: bad flag" >&2; exit 2;;
+                esac
+                """);
         tool("getent", """
                 db=$1; name=$2
                 case $db in passwd|shadow) ;; *) exit 1;; esac
@@ -216,7 +257,7 @@ final class ProvisionFixture {
         tool("visudo", helpCase("visudo") + """
                 f=$3
                 if [ -e "$PROVISION_ROOT/etc/sudoers.d/temper-gate" ]; then fin=final-present; else fin=final-absent; fi
-                echo "visudo $fin" >> "$TRACE"
+                if [ $# -ge 3 ]; then echo "visudo copy $fin $f" >> "$TRACE"; else echo "visudo whole $fin" >> "$TRACE"; [ -e "$WORK/visudo.rejectwhole" ] && exit 1; exit 0; fi
                 [ -e "$WORK/visudo.reject" ] && exit 1
                 [ -f "$f" ] || exit 1
                 grep -q aether "$f" && exit 1
@@ -224,12 +265,6 @@ final class ProvisionFixture {
                 """);
         tool("systemctl", helpCase("systemctl") + """
                 echo "systemctl $*" >> "$TRACE"
-                """);
-        tool("chown", """
-                u=${1%%:*}
-                [ -e "$WORK/chown.reject" ] && { echo "chown refused" >&2; exit 1; }
-                grep -q "^$u:" "$PROVISION_ROOT/etc/passwd" || { echo "no user $u" >&2; exit 1; }
-                echo "chown $*" >> "$TRACE"
                 """);
     }
 
@@ -240,7 +275,7 @@ final class ProvisionFixture {
     private void tool(String name, String body) throws IOException {
         var p = tools.resolve(name);
 
-        Files.writeString(p, "#!/bin/bash\nTRACE=\"$(dirname \"$PROVISION_ROOT\")/trace.log\"; WORK=\"$(dirname \"$PROVISION_ROOT\")\"\n" + body);
+        Files.writeString(p, "#!/bin/bash\nWORK=\"$(cd \"$(dirname \"$0\")/..\" && pwd)\"; PROVISION_ROOT=\"$WORK/root\"; TRACE=\"$WORK/trace.log\"\n" + body);
         Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
@@ -428,17 +463,54 @@ final class ProvisionFixture {
         return found;
     }
 
-    Out provision(Path script, String... extra) throws IOException, InterruptedException {
-        var command = new ArrayList<String>(List.of(script.toString(), "--src", src.toString(), "--q0", Q0, "--digest", DIGEST, "--login-key",
-                                                    key.toString(), "--root", root.toString(), "--tools", tools.toString()));
+    /// Installs `script` (the real one, or a mutant of it) as <work>/ops/v2/provision/temper-provision and the real root-io as
+    /// <work>/ops/v2/lib/root-io, both 0755: the layout the script derives root-io's path from, and the seam anchor.
+    Path install(Path script) throws IOException {
+        var provisionDir = Files.createDirectories(work.resolve("ops/v2/provision"));
+        var libDir = Files.createDirectories(work.resolve("ops/v2/lib"));
+        var installed = provisionDir.resolve("temper-provision");
 
+        Files.copy(script, installed, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.copy(ROOT_IO, libDir.resolve("root-io"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+
+        for (var p : List.of(installed, libDir.resolve("root-io"))) {
+            Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+
+        for (var d : List.of(work.resolve("ops"), work.resolve("ops/v2"), provisionDir, libDir, tools)) {
+            Files.setPosixFilePermissions(d, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+
+        Files.setPosixFilePermissions(work, PosixFilePermissions.fromString("rwxr-xr-x"));
+
+        return installed;
+    }
+
+    static String uid() throws IOException, InterruptedException {
+        return run(List.of("id", "-u"), Map.of()).out().trim();
+    }
+
+    /// The seam options every run carries: the layout's anchor and the uid that counts as root.
+    List<String> seam() throws IOException, InterruptedException {
+        return List.of("--seam-anchor", work.toString(), "--seam-uid", uid());
+    }
+
+    Out provision(Path script, String... extra) throws IOException, InterruptedException {
+        return provisionWithTip(script, tip(), extra);
+    }
+
+    Out provisionWithTip(Path script, String tip, String... extra) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of(install(script).toString(), "--src", src.toString(), "--q0", Q0, "--digest", DIGEST, "--login-key",
+                                                    key.toString(), "--tip", tip, "--root", root.toString(), "--tools", tools.toString()));
+
+        command.addAll(seam());
         command.addAll(List.of(extra));
 
         return run(command, Map.of());
     }
 
     Out raw(Path script, String... args) throws IOException, InterruptedException {
-        var command = new ArrayList<String>(List.of(script.toString()));
+        var command = new ArrayList<String>(List.of(install(script).toString()));
 
         command.addAll(List.of(args));
 
@@ -450,10 +522,10 @@ final class ProvisionFixture {
     }
 
     Out live(Path script) throws IOException, InterruptedException {
-        return provision(script, "--live", tip());
+        return provision(script, "--live");
     }
 
-    private static Out run(List<String> command, Map<String, String> env) throws IOException, InterruptedException {
+    static Out run(List<String> command, Map<String, String> env) throws IOException, InterruptedException {
         var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
         var out = Files.createTempFile("provision-out", ".txt");
 

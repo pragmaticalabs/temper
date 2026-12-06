@@ -40,7 +40,7 @@ final class ProvisionScenarios {
     static final Pattern PLAN = Pattern.compile("^plan (\\S+)\\s", Pattern.MULTILINE);
     /// The foreign-state inputs, one per guard: each must be refused with nothing written (L2 F3).
     static final List<String> FOREIGN = List.of("uid tpc not ours", "unlocked recorded temper", "unlocked recorded tpc", "cron.allow other content",
-                                                "at.allow other content", "symlinked authorized_keys", "foreign gate lib file", "foreign hosts.map before uid temper",
+                                                "at.allow other content", "symlinked authorized_keys", "foreign gate lib file", "foreign terms before uid temper",
                                                 "foreign ledger line 1", "foreign user slice drop-in");
 
     private ProvisionScenarios() {}
@@ -104,9 +104,18 @@ final class ProvisionScenarios {
         assertThat(cron).as("<<result allow lists>>").isEqualTo("backup\nroot\n");
         assertThat(at).isEqualTo("backup\nroot\n");
         assertThat(rows).contains("uid " + temperUid).contains("sha256:" + ProvisionFixture.DIGEST).doesNotContain("<T>").doesNotContain("<D>");
-        assertThat(Files.readString(root.resolve("etc/temper/standing"))).isEmpty();
+        assertThat(Files.readString(root.resolve("etc/temper/terms"))).as("<<result terms file>>").isEmpty();
+        assertThat(Files.exists(root.resolve("etc/temper/standing"))).as("<<result no standing file>>").isFalse();
+        assertThat(Files.exists(root.resolve("etc/temper/hosts.map"))).as("<<result hosts.map is dropped (C-134N 2)>>").isFalse();
+        assertThat(Files.readString(root.resolve("etc/temper/admins"))).as("<<result admins is empty on a cloud host>>").isEmpty();
+        assertThat(java.nio.file.Files.getPosixFilePermissions(root.resolve("etc/temper/admins"))).as("<<result admins is root-only>>")
+                                                                                                       .isEqualTo(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
         assertThat(Files.readString(root.resolve("etc/systemd/system/user-" + temperUid + ".slice.d/90-temper.conf"))).contains("MemoryMax=infinity");
-        assertThat(Files.readString(root.resolve("home/temper/.ssh/authorized_keys"))).isEqualTo(ProvisionFixture.KEY + "\n");
+        assertThat(Files.readString(root.resolve("etc/ssh/authorized_keys/temper"))).as("<<result login key at the root-owned path>>").isEqualTo(ProvisionFixture.KEY + "\n");
+        assertThat(Files.exists(root.resolve("home/temper/.ssh"))).as("<<result nothing under ~temper/.ssh>>").isFalse();
+        assertThat(Files.readString(root.resolve("etc/ssh/sshd_config.d/90-temper-login.conf"))).as("<<result sshd drop-in>>")
+                                                                                              .isEqualTo("Match User temper\nAuthorizedKeysFile /etc/ssh/authorized_keys/%u\n");
+        assertThat(Files.readString(root.resolve("etc/ssh/sshd_config"))).as("<<result sshd_config is never edited>>").doesNotContain("temper");
         assertThat(Files.readString(root.resolve("etc/subuid"))).startsWith("temper:");
 
         var ledger = Files.readString(root.resolve("etc/temper/ledger")).lines().toList();
@@ -115,15 +124,15 @@ final class ProvisionScenarios {
 
         var fields = ledger.get(0).split(" ");
 
-        assertThat(fields).hasSize(7);
+        assertThat(fields).as("<<result ledger line is the 6-field form>>").hasSize(6);
+        assertThat(fields[0]).as("<<result ledger UTC>>").matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z");
         assertThat(fields[1]).isEqualTo("provision");
-        assertThat(fields[2]).as("<<result ledger md5 rows>>").isEqualTo(md5(rows));
-        assertThat(fields[3]).as("<<result ledger md5 standing>>").isEqualTo(md5(""));
-        assertThat(fields[4]).as("<<result ledger md5 hosts.map>>").isEqualTo(md5(Files.readString(root.resolve("etc/temper/hosts.map"))));
-        assertThat(fields[5]).isEqualTo(md5(Files.readString(f.src.resolve("ops/v2/gate/rows/host-gates.rows"))));
-        assertThat(fields[6]).isEqualTo(f.tip());
+        assertThat(fields[2]).as("<<result ledger md5 rows (unsubstituted, as read from the commit)>>").isEqualTo(md5(Files.readString(f.src.resolve("ops/v2/gate/rows/host-gates.rows"))));
+        assertThat(fields[3]).as("<<result ledger md5 terms>>").isEqualTo(md5(Files.readString(root.resolve("etc/temper/terms"))));
+        assertThat(fields[4]).as("<<result ledger rev [guess: r1]>>").isEqualTo("r1");
+        assertThat(fields[5]).as("<<result ledger sha is --tip>>").isEqualTo(f.tip());
 
-        for (var rel : List.of("etc/cron.allow", "etc/at.allow", "etc/sudoers.d/temper-gate", "etc/subuid", "etc/subgid", "home/temper/.ssh/authorized_keys",
+        for (var rel : List.of("etc/cron.allow", "etc/at.allow", "etc/sudoers.d/temper-gate", "etc/subuid", "etc/subgid", "etc/ssh/authorized_keys/temper", "etc/ssh/sshd_config.d/90-temper-login.conf",
                                "etc/temper/ledger")) {
             assertThat(Files.readString(root.resolve(rel)).toLowerCase()).as(rel).doesNotContain(V1);
         }
@@ -226,7 +235,7 @@ final class ProvisionScenarios {
         assertThat(r.rc()).as("<<seedHostAbsentRefused r rc>> %s", r.out()).isEqualTo(3);
         assertThat(r.out()).contains("seed-host");
         assertThat(f.snapshot()).as("<<seedHostAbsentRefused root unchanged>>").isEqualTo(before);
-        assertThat(Files.exists(f.root.resolve("usr/local/sbin/seed-host"))).isFalse();
+        assertThat(Files.exists(f.root.resolve("usr/local/lib/temper-v2/provision/seed-host"))).as("<<seedHostAbsentRefused nothing installed>>").isFalse();
         assertThat(f.traceText()).as("<<seedHostAbsentRefused no tool called>>").isEmpty();
     }
 
@@ -244,7 +253,7 @@ final class ProvisionScenarios {
         assertThat(f.snapshot()).as("<<flagAbsentRefused root unchanged>>").isEqualTo(before);
     }
 
-    /// `visudo -cf` runs on the aside file, before the sudoers file exists; a rejection leaves no sudoers file and no aside.
+    /// `visudo --check --file` runs on the check copy under /run/temper-provision, before the sudoers file exists; a rejection leaves no sudoers file.
     static void visudoGuardsTheLine(Path script, Path work) throws Exception {
         var f = fresh(work);
 
@@ -254,22 +263,22 @@ final class ProvisionScenarios {
 
         assertThat(r.rc()).as("<<visudoGuardsTheLine r rc>> %s", r.out()).isEqualTo(4);
         assertThat(Files.exists(f.root.resolve("etc/sudoers.d/temper-gate"))).isFalse();
-        assertThat(Files.exists(f.root.resolve("etc/sudoers.d/.temper-gate.new"))).isFalse();
-        assertThat(f.traceText()).as("<<visudo runs before the final file exists>>").contains("visudo final-absent").doesNotContain("final-present");
+        assertThat(f.traceText()).as("<<visudo runs before the final file exists>>").contains("visudo copy final-absent " + f.root.resolve("run/temper-provision/")).doesNotContain("final-present");
+        assertThat(f.traceText()).as("<<the whole configuration is never checked after a rejected copy>>").doesNotContain("visudo whole");
     }
 
-    /// A step that fails (chown) ends the run with exit 4; after the cause is gone the next run SKIPs what was done and finishes the rest.
+    /// A step that fails (sshd -t) ends the run with exit 4; after the cause is gone the next run SKIPs what was done and finishes the rest.
     static void resumes(Path script, Path work) throws Exception {
         var f = fresh(work);
 
-        f.flag("chown.reject");
+        f.flag("sshd.reject");
 
         var first = f.live(script);
 
         assertThat(first.rc()).as("<<resumes first rc>> %s", first.out()).isEqualTo(4);
         assertThat(actOrder(first.out())).contains("user-temper").doesNotContain("login-key", "seed-host");
 
-        f.unflag("chown.reject");
+        f.unflag("sshd.reject");
 
         var second = f.live(script);
 
@@ -279,11 +288,11 @@ final class ProvisionScenarios {
         assertThat(actOrder(second.out())).contains("login-key", "seed-host");
     }
 
-    /// `--live` with a tip that is not the source's HEAD: refused, nothing written.
+    /// `--tip` naming a commit the source does not hold: REFUSE (root-io show-from-commit hashes the commit), nothing written.
     static void wrongTipRefused(Path script, Path work) throws Exception {
         var f = fresh(work);
         var before = f.snapshot();
-        var r = f.provision(script, "--live", "0".repeat(40));
+        var r = f.provisionWithTip(script, "0".repeat(40), "--live");
 
         assertThat(r.rc()).as("<<wrongTipRefused r rc>> %s", r.out()).isEqualTo(3);
         assertThat(f.snapshot()).as("<<wrongTipRefused root unchanged>>").isEqualTo(before);
@@ -351,9 +360,9 @@ final class ProvisionScenarios {
             }
             case "cron.allow other content" -> f.plant("etc/cron.allow", "somebody\n");
             case "at.allow other content" -> f.plant("etc/at.allow", "somebody\n");
-            case "symlinked authorized_keys" -> f.symlink("home/temper/.ssh/authorized_keys", f.root.resolve("usr/local/sbin/seed-host"));
-            case "foreign gate lib file" -> f.plant("usr/local/lib/temper-gate/drift-read", "#!/bin/sh\n# not ours\n");
-            case "foreign hosts.map before uid temper" -> f.plant("etc/temper/hosts.map", "x y z\n");
+            case "symlinked authorized_keys" -> f.symlink("etc/ssh/authorized_keys/temper", f.root.resolve("etc/passwd"));
+            case "foreign gate lib file" -> f.plant("usr/local/lib/temper-v2/gate/lib/drift-read", "#!/bin/sh\n# not ours\n");
+            case "foreign terms before uid temper" -> f.plant("etc/temper/terms", "x y z\n");
             case "foreign ledger line 1" -> {
                 var ledger = f.root.resolve("etc/temper/ledger");
 
@@ -560,7 +569,6 @@ final class ProvisionScenarios {
     static void openConflictRefused(String input, Path script, Path work) throws Exception {
         var f = fresh(work);
         var rows = "ops/v2/gate/rows/host-gates.rows";
-        var map = "ops/v2/gate/rows/hosts.map";
 
         switch (input) {
             case "rows: pre row carries <A>" -> appendAndCommit(f, rows, "pre: test -d /home/<A> | target: uid <T>\n");
@@ -570,8 +578,6 @@ final class ProvisionScenarios {
             case "rows: red row names aether" -> appendAndCommit(f, rows, "red: TemperGateTest arm: no uid-`aether` process runs on a closed host\n");
             case "rows: action row names aether" -> appendAndCommit(f, rows, "action: `seed-host apply` for uid aether\n");
             case "rows: breaks row names AETHER" -> appendAndCommit(f, rows, "breaks: group AETHER\n");
-            case "hosts.map: names aether" -> appendAndCommit(f, map, "cloudbb-9 cloudbb-9 aether\n");
-            case "hosts.map: names AETHER" -> appendAndCommit(f, map, "cloudbb-9 cloudbb-9 AETHER\n");
             default -> throw new IllegalArgumentException(input);
         }
 
@@ -630,10 +636,10 @@ final class ProvisionScenarios {
 
         assertThat(r.rc()).as("<<RUN-CRASH item5 rc>> %s", r.out()).isZero();
         assertThat(Files.readString(f.root.resolve("etc/sudoers.d/temper-gate"))).as("<<item5 sudoers line>>")
-                                                                                  .isEqualTo("temper ALL=(root) NOPASSWD: /usr/local/lib/temper-gate/temper-gate\n");
-        assertThat(Files.readString(f.root.resolve("usr/local/lib/temper-gate/temper-gate"))).as("<<item5 the broker is at the sudo target>>")
+                                                                                  .isEqualTo("temper ALL=(root) NOPASSWD: /usr/local/lib/temper-v2/gate/temper-gate\n");
+        assertThat(Files.readString(f.root.resolve("usr/local/lib/temper-v2/gate/temper-gate"))).as("<<item5 the broker is at the sudo target>>")
                                                                                              .isEqualTo(f.srcGit("show", "HEAD:ops/v2/gate/temper-gate").out());
-        assertThat(Files.isExecutable(f.root.resolve("usr/local/lib/temper-gate/temper-gate"))).as("<<item5 the broker is executable>>").isTrue();
+        assertThat(Files.isExecutable(f.root.resolve("usr/local/lib/temper-v2/gate/temper-gate"))).as("<<item5 the broker is executable>>").isTrue();
     }
 
     static void otherAppenderIsNotSeedHostDone(Path script, Path work) throws Exception {

@@ -50,7 +50,7 @@ class ProvisionItemsTest {
 
     static Stream<String> openConflicts() {
         return Stream.of("rows: pre row carries <A>", "rows: own row carries <A>", "rows: indented act carries <A>", "rows: act row names aether", "rows: red row names aether",
-                         "rows: action row names aether", "rows: breaks row names AETHER", "hosts.map: names aether", "hosts.map: names AETHER");
+                         "rows: action row names aether", "rows: breaks row names AETHER");
     }
 
     @ParameterizedTest(name = "{0}")

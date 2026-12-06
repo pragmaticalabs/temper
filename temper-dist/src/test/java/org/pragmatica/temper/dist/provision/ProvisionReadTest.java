@@ -68,8 +68,9 @@ class ProvisionReadTest {
     }
 
     static Stream<String> unreadable() {
-        return Stream.of("etc/cron.allow", "etc/at.allow", "etc/sudoers.d/temper-gate", "usr/local/lib/temper-gate/drift-read", "etc/temper/ledger", "etc/temper/hosts.map",
-                         "etc/temper/host-gates.rows", "home/temper/.ssh/authorized_keys", "etc/systemd/system/user-1001.slice.d/90-temper.conf");
+        return Stream.of("etc/cron.allow", "etc/at.allow", "etc/sudoers.d/temper-gate", "usr/local/lib/temper-v2/gate/lib/drift-read", "etc/temper/ledger", "etc/temper/terms",
+                         "etc/temper/admins", "etc/temper/host-gates.rows", "etc/ssh/authorized_keys/temper", "etc/ssh/sshd_config.d/90-temper-login.conf", "etc/ssh/sshd_config",
+                         "etc/systemd/system/user-1001.slice.d/90-temper.conf");
     }
 
     @ParameterizedTest(name = "{0} cannot be read")
