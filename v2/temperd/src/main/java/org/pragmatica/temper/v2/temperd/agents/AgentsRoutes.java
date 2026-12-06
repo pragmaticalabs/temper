@@ -54,10 +54,9 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     }
 
     /// A poll reply that is not `200` (#238): the status is the answer's and the message is the problem `detail`, because the frozen router
-    /// renders only an error's origin as the detail (the status text without one). The message is the refusal's own cause text: the bound
-    /// of the local alarms with its measure and limit, the host's own name, or a JSON read failure (which can quote a fragment of the poll body
-    /// back to the host that sent it). Only the poll route widens its detail: [Refused] stays as it was for the record and read routes, whose
-    /// refusals carry upload and path text.
+    /// renders only an error's origin as the detail (the status text without one). The message is chosen by the transaction: the intake bound's
+    /// text (its measure, what was found and the limit), the generic text for a body that is no poll (its cause can quote the body), or the
+    /// fixed text of a retired host. Only the poll route widens its detail: [Refused] stays as it was for the record and read routes.
     record PollRefused(HttpStatus status, String message) implements HttpError {
         static PollRefused pollRefused(HttpStatus status, String message) {
             return new PollRefused(status, message);
