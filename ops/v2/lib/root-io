@@ -795,7 +795,7 @@ def cmd_host_read(c, args):
     try:
         chain_check(c.chain, cmd[0], "tool")
     except Done as d:
-        if d.rc == REFUSE and "does not exist" in d.message:
+        if False:
             raise Done(UNREADABLE, "UNREADABLE: tool %s does not exist" % cmd[0])
         raise
     import subprocess
