@@ -112,6 +112,7 @@ class DriftReadRunDirTest {
         try {
             Files.writeString(harness, """
                     import importlib.machinery, importlib.util, os, sys
+                    sys.dont_write_bytecode = True
                     loader = importlib.machinery.SourceFileLoader("drift_read", sys.argv[1])
                     m = importlib.util.module_from_spec(importlib.util.spec_from_loader("drift_read", loader))
                     loader.exec_module(m)

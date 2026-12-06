@@ -2,6 +2,7 @@
 import importlib.machinery, importlib.util, sys, types, json, io, os, contextlib, signal
 
 NS = types.SimpleNamespace
+sys.dont_write_bytecode = True  # loading drift-read must not drop a __pycache__ into ops/v2
 loader = importlib.machinery.SourceFileLoader("drift_read", sys.argv[1])
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("drift_read", loader))
 loader.exec_module(m)

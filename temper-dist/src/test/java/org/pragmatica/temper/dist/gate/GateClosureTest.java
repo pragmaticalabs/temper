@@ -54,6 +54,7 @@ class GateClosureTest {
 
         Files.writeString(harness, """
                 import importlib.machinery, importlib.util, sys
+                sys.dont_write_bytecode = True
                 loader = importlib.machinery.SourceFileLoader("drift_read", sys.argv[1])
                 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("drift_read", loader))
                 loader.exec_module(m)
@@ -147,6 +148,7 @@ class GateClosureTest {
 
         Files.writeString(harness, """
                 import importlib.machinery, importlib.util, sys, types
+                sys.dont_write_bytecode = True
                 loader = importlib.machinery.SourceFileLoader("drift_read", sys.argv[1])
                 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("drift_read", loader))
                 loader.exec_module(m)
