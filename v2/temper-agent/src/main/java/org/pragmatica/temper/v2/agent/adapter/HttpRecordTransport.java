@@ -37,10 +37,16 @@ public sealed interface HttpRecordTransport {
     Duration TIMEOUT = Duration.ofSeconds(30);
 
     static RecordTransport httpRecordTransport(HttpClient client, URI controller, AgentKey key) {
+        return httpRecordTransport(client, controller, key, TIMEOUT);
+    }
+
+    /// The transport whose one call is bounded by `timeout` (production: `TIMEOUT`; a test of the upload worker's bound gives a short one).
+    static RecordTransport httpRecordTransport(HttpClient client, URI controller, AgentKey key, Duration timeout) {
         return (id, record, archive) -> body(id, record, archive).flatMap(body -> request(controller.resolve(ROUTE + id.value()),
                                                                                           key,
                                                                                           body,
-                                                                                          id))
+                                                                                          id,
+                                                                                          timeout))
                                             .flatMap(request -> send(client, request, id));
     }
 
@@ -68,10 +74,10 @@ public sealed interface HttpRecordTransport {
         return text.getBytes(StandardCharsets.UTF_8);
     }
 
-    private static Result<HttpRequest> request(URI route, AgentKey key, byte[] body, TicketId id) {
+    private static Result<HttpRequest> request(URI route, AgentKey key, byte[] body, TicketId id, Duration timeout) {
         return Result.lift(unreachable(id),
                            (ThrowingFn0<HttpRequest>)() -> HttpRequest.newBuilder(route)
-                                                                      .timeout(TIMEOUT)
+                                                                      .timeout(timeout)
                                                                       .header("Content-Type", "application/json")
                                                                       .header(KEY_HEADER,
                                                                               key.value())
