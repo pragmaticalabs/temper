@@ -2271,7 +2271,7 @@ class RootIoTest {
     }
 
     @ParameterizedTest(name = "--seam-term-after {0}")
-    @ValueSource(strings = {"0", "-1", "x", ""})
+    @ValueSource(strings = {"0", "-1", "--1", "x", "", "01", "\u00b2"})
     void seam_aTermHookThatIsNoPositiveInteger_isAUsageError(String value) throws Exception {
         var out = fx.call().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-anchor", fx.base.toString(), "--seam-uid", Integer.toString(fx.uid),
                                 "--seam-term-after", value, "canon");
@@ -2284,5 +2284,23 @@ class RootIoTest {
         var out = fx.call().noSeam().raw(fx.rootIo.toString(), "--root", fx.root.toString(), "--seam-term-after", "1", "canon");
 
         assertThat(out.rc()).as(out.err()).isEqualTo(USAGE);
+    }
+
+    @Test
+    void install_aDestinationParentRootIoCannotOpen_isFail_withNothingChanged() throws Exception {
+        assumeUnprivileged();
+        repoWithTree();
+        opt();
+        var opt = fx.root.resolve("opt");
+
+        RootIoFixture.mode(opt, "---------");
+        try {
+            var out = install();
+
+            assertThat(out.rc()).as("a lookup that fails before any change is a FAIL, not an ABSENT: " + out.err()).isEqualTo(FAIL);
+            assertThat(out.err()).startsWith("FAIL:").doesNotContain("may have changed");
+        } finally {
+            RootIoFixture.mode(opt, "rwxr-xr-x");
+        }
     }
 }
