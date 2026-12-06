@@ -75,7 +75,7 @@ final class WiredFixture {
     }
 
     static HostBook book(FakeHost host, FakeTickets tickets, DiskProbe disk, RecordingWriter writer, Refusals refusals) {
-        return HostBook.hostBook(host.files(), BookStores.jsonStore(tickets), BookFixture.AGENT, disk, terms(), writer, refusals, Unknowns.unknowns(), alarm -> {});
+        return HostBook.hostBook(host.files(), BookStores.jsonStore(tickets), BookFixture.AGENT, disk, terms(), writer, refusals, Unknowns.unknowns(), offer -> success(unit()), alarm -> {});
     }
 
     /// The production poll source over a store the caller built (a real ticket directory), quiet guards and drift.

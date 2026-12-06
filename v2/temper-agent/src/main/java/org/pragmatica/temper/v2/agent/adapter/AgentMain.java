@@ -179,6 +179,7 @@ public sealed interface AgentMain {
                                                    writer,
                                                    refusals,
                                                    unknowns,
+                                                   offer -> Result.success(unit()),
                                                    alarms),
                                  HostExtras.hostExtras(Cancellation.cancellation(tickets, creation, revocation), alarms),
                                  FileEpochStore.fileEpochStore(dir),

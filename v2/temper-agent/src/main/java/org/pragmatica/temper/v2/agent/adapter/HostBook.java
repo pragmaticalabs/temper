@@ -14,6 +14,7 @@ import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.guard.Guards;
 import org.pragmatica.temper.v2.agent.seam.DiskProbe;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.agent.source.SourcePreparation;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -39,6 +40,7 @@ public record HostBook(HostFiles files,
                        BookWriter writer,
                        Refusals refusals,
                        Unknowns unknowns,
+                       SourcePreparation sources,
                        Consumer<TicketAlarm> alarms) implements JobBook {
     public HostBook(HostFiles files,
                     TicketStore tickets,
@@ -48,6 +50,7 @@ public record HostBook(HostFiles files,
                     BookWriter writer,
                     Refusals refusals,
                     Unknowns unknowns,
+                    SourcePreparation sources,
                     Consumer<TicketAlarm> alarms) {
         this.files = files;
         this.tickets = tickets;
@@ -57,6 +60,7 @@ public record HostBook(HostFiles files,
         this.writer = writer;
         this.refusals = refusals;
         this.unknowns = unknowns;
+        this.sources = sources;
         this.alarms = alarms;
         Components.nonNull(this);
     }
@@ -69,8 +73,9 @@ public record HostBook(HostFiles files,
                                     BookWriter writer,
                                     Refusals refusals,
                                     Unknowns unknowns,
+                                    SourcePreparation sources,
                                     Consumer<TicketAlarm> alarms) {
-        return new HostBook(files, tickets, agentCgroup, disk, terms, writer, refusals, unknowns, alarms);
+        return new HostBook(files, tickets, agentCgroup, disk, terms, writer, refusals, unknowns, sources, alarms);
     }
 
     @Override
