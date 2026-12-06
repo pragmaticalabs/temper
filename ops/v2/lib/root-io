@@ -333,7 +333,7 @@ def establish(c):
 
 
 def fixed_env():
-    return {"PATH": FIXED_PATH, "LC_ALL": "C"}
+    return {"PATH": FIXED_PATH}
 
 
 # ---- operations on a directory fd: the only places that create ------------------------------------------------------------------
