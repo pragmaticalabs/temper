@@ -8,7 +8,7 @@ import org.pragmatica.temper.v2.protocol.wire.WireName;
 
 
 /// The reason of `LOST(reason)`: the kill windows AD5a attributes to something other than the run's own limit, the signal of
-/// a stop no cancel asked for (C-V1), and the ways a ticket is orphaned (VR9 row 5). `start-failed` (C-POLL-ISOLATE-A): the agent never started the ticket's unit before its run deadline; MARKED GUESS: the spelling and the row.
+/// a stop no cancel asked for (C-V1), and the ways a ticket is orphaned (VR9 row 5). `start-failed` (C-POLL-ISOLATE-A): the agent never started the ticket's unit before its run deadline; MARKED GUESS: the spelling and the row. `findings-absent` (C-SEAL-FINDINGS): the unit exited 0 and its findings were not read, so neither a pass nor a failure can be stated; MARKED GUESS: the spelling and the row.
 public enum LostReason implements WireName {
     DOCKER_RESTART("docker-restart"),
     HOST_OOM("host-oom"),
@@ -19,7 +19,8 @@ public enum LostReason implements WireName {
     UNIT_VANISHED("unit-vanished"),
     AGENT_UNKNOWN("agent-unknown"),
     HOST_RETIRED("host-retired"),
-    START_FAILED("start-failed");
+    START_FAILED("start-failed"),
+    FINDINGS_ABSENT("findings-absent");
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown lost reason: %s");
     private final String text;
     LostReason(String text) {

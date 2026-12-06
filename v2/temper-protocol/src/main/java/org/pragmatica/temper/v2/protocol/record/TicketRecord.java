@@ -26,7 +26,8 @@ import static org.pragmatica.lang.Option.some;
 /// refuses a record where they do not.
 ///
 /// `archive` is the pointer to the agent's archive, written before the record's hash is taken (delta-log-laneclose §1.1); a refused
-/// record has none (nothing ran).
+/// record has none (nothing ran). `findingsAbsent` says the three findings components are not the run's (C-SEAL-FINDINGS); it is none when they
+/// were read.
 public record TicketRecord(TicketId id,
                            Option<Spec> spec,
                            String host,
@@ -46,7 +47,8 @@ public record TicketRecord(TicketId id,
                            ManifestResult manifest,
                            Summary summary,
                            Option<MutateBlock> mutate,
-                           Option<ArchiveRef> archive) {
+                           Option<ArchiveRef> archive,
+                           Option<FindingsAbsent> findingsAbsent) {
     private static final Fn1<Cause, Exit> EXIT_AND_RC_DISAGREE = Causes.forOneValue("The exit and the build's return code disagree: %s");
 
     /// Every way in is checked by the type itself: the canonical constructor refuses what `ticketRecord` refuses (no exit, or
@@ -71,7 +73,8 @@ public record TicketRecord(TicketId id,
                         ManifestResult manifest,
                         Summary summary,
                         Option<MutateBlock> mutate,
-                        Option<ArchiveRef> archive) {
+                        Option<ArchiveRef> archive,
+                        Option<FindingsAbsent> findingsAbsent) {
         exit = checked(exit, rc).unwrap();
         this.id = id;
         this.spec = spec;
@@ -93,6 +96,7 @@ public record TicketRecord(TicketId id,
         this.summary = summary;
         this.mutate = mutate;
         this.archive = archive;
+        this.findingsAbsent = findingsAbsent;
         Components.nonNull(this);
     }
 
@@ -115,7 +119,8 @@ public record TicketRecord(TicketId id,
                                                     ManifestResult manifest,
                                                     Summary summary,
                                                     Option<MutateBlock> mutate,
-                                                    Option<ArchiveRef> archive) {
+                                                    Option<ArchiveRef> archive,
+                                                    Option<FindingsAbsent> findingsAbsent) {
         return checked(exit, rc).map(agreed -> new TicketRecord(id,
                                                                 spec,
                                                                 host,
@@ -135,7 +140,8 @@ public record TicketRecord(TicketId id,
                                                                 manifest,
                                                                 summary,
                                                                 mutate,
-                                                                archive));
+                                                                archive,
+                                                                findingsAbsent));
     }
 
     /// A submit that VR4 refused is a record like any other (VR7: every exit seals): `exit = refused(reason)`, no spec, no
@@ -162,6 +168,7 @@ public record TicketRecord(TicketId id,
                                 Counts.none(),
                                 ManifestResult.unspecified(),
                                 Summary.empty(),
+                                none(),
                                 none(),
                                 none());
     }

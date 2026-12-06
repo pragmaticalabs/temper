@@ -14,6 +14,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.adapter.AgentMain;
 import org.pragmatica.temper.v2.agent.adapter.AgentSeams;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
+import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
 import org.pragmatica.temper.v2.agent.adapter.UnitIdentityFile;
@@ -74,12 +75,17 @@ final class ProductionWiringFixture {
     /// loop `AgentMain` builds is kept at the `adjust` seam; each `loopReplying` swaps in the fixtures' poll source, transport and epoch (what the
     /// controller says is the test's input, not the wiring under test) and keeps the book and the extras `AgentMain` built.
     ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost) {
+        this(dir, runner, windowHost, id -> Result.success(SealFixture.FINDINGS));
+    }
+
+    /// The same wiring with the findings seam the test gives (the production one is `FindingsSource.unproduced()`).
+    ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, FindingsSource findings) {
         var held = new PollLoop[1];
         var env = Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "cloudbb-9", "TEMPER_AGENT_DIR", STATE,
                          "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh");
 
         this.root = MountFixture.clean(windowHost);
-        AgentMain.run(env, root, AgentSeams.agentSeams(runner, real -> stop, alarms::add, id -> Result.success(SealFixture.FINDINGS)), duration -> Result.success(unit()), () -> false, loop -> {
+        AgentMain.run(env, root, AgentSeams.agentSeams(runner, real -> stop, alarms::add, findings), duration -> Result.success(unit()), () -> false, loop -> {
             held[0] = loop;
             return loop;
         }).unwrap();

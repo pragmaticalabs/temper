@@ -95,7 +95,8 @@ public sealed interface CauseTable {
                                 Set.of(LostReason.UNIT_VANISHED,
                                        LostReason.AGENT_UNKNOWN,
                                        LostReason.HOST_RETIRED,
-                                       LostReason.START_FAILED)),
+                                       LostReason.START_FAILED,
+                                       LostReason.FINDINGS_ABSENT)),
                         TicketCause.ORPHANED);
     }
 

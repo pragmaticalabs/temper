@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.unit;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -16,6 +17,7 @@ import org.pragmatica.temper.v2.agent.window.SealWindow;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
 import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
 import org.pragmatica.temper.v2.protocol.record.Exit.Lost;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -30,8 +32,8 @@ import static org.pragmatica.lang.Unit.unit;
 
 
 /// Seal, then release (D801-802): one read of the unit (under `manager`, the user manager of the job uid that started it), the exit by `ExitTable`, the end read of the window (IK, through `SealWindow`: the baseline is the run's own `grant.json`'s), the record built
-/// from those and the run's findings (`FindingsSource`: counts, manifest result, summary; a source that has none fails the seal, so no
-/// record carries a made-up zero) and carrying the pointer of its archive (`ArchiveStore`: assembled before the record, kept before it
+/// from those and the run's findings (`FindingsSource`: counts, manifest result, summary; a source that has none, or a unit that never ran, gives
+/// absent findings with their reason, never a made-up zero and never a failed seal, C-SEAL-FINDINGS) and carrying the pointer of its archive (`ArchiveStore`: assembled before the record, kept before it
 /// is written) and serialised ONCE (`RecordCodec`), written by `RecordWriter` (fsync, then link, once, then the directory sync, then
 /// the durable marker), and only then the unit stopped through the `UnitStop` seam, whose identity check is WP3's. A ticket whose
 /// record is durable is never sealed again and nothing is read, written or stopped for it (IB4); a stop is never issued for a
@@ -145,11 +147,29 @@ public record Sealer(CommandRunner runner,
     }
 
     private Result<TicketRecord> assembled(SealJob job, SealFacts facts, Archive archive) {
-        return findings.findings(job.builder().id())
-                       .flatMap(found -> job.builder()
-                                            .record(facts,
-                                                    found,
-                                                    Option.some(archive.ref())));
+        return job.builder()
+                  .record(facts,
+                          findingsOf(job.builder().id(),
+                                     facts),
+                          Option.some(archive.ref()));
+    }
+
+    /// C-SEAL-FINDINGS: the seal always reaches a record, so the findings are `read` or `absent` and never a failure. A lost or never-started
+    /// unit has `no run` to read and the source is not asked. FER (degrade forward) for the rest: a source that has none (`FindingsNotProduced`)
+    /// is `not produced`, any other failure of it is `unreadable: <cause>`, and the seal goes on with the empty figures and the reason in the
+    /// record. What this earns: a record is durable and listed in `sealed[]` whatever the reports did, and `VerdictRules` rule 10 keeps an
+    /// `exited(0)` without findings from being a PASS. Pinned by `SealWithoutFindingsTest`.
+    private RecordFindings findingsOf(TicketId id, SealFacts facts) {
+        return facts.exit() instanceof Lost
+               ? RecordFindings.absent(FindingsAbsent.noRun())
+               : findings.findings(id)
+                         .fold(Sealer::absentBecause, found -> found);
+    }
+
+    private static RecordFindings absentBecause(Cause cause) {
+        return RecordFindings.absent(cause instanceof UnitError.FindingsNotProduced
+                                     ? FindingsAbsent.notProduced()
+                                     : FindingsAbsent.unreadable(cause.message()));
     }
 
     /// The record is there and not durable: the same bytes are forced and the directory synced again, then marked, then released.

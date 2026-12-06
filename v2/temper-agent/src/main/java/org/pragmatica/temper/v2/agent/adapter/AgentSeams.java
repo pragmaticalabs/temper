@@ -12,8 +12,8 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 
 /// What `AgentMain.assemble` takes from outside instead of making it: the command seam every `systemctl`, `systemd-run` and window read goes
 /// through, the decoration of the unit stop (production: the identity stop as it is), the sink of the seal sweep's alarms (production: the
-/// journal line) and the findings of an ended run (production: `FindingsSource.unproduced()`, S4's reports are not wired, so a seal fails
-/// naming it and no record carries a made-up zero). A test builds the production wiring through `AgentMain` and fills the four with its own,
+/// journal line) and the findings of an ended run (production: `FindingsSource.unproduced()`, S4's reports are not wired, so an ended unit seals with
+/// its findings `not produced` and no record carries a made-up zero, C-SEAL-FINDINGS). A test builds the production wiring through `AgentMain` and fills the four with its own,
 /// so no part of the wiring is re-assembled by hand (C-V234-R1 item 4).
 public record AgentSeams(CommandRunner runner,
                          Fn1<UnitStop, UnitStop> stopping,

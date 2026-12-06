@@ -6,6 +6,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -30,6 +31,7 @@ final class Rec {
     Option<Long> disk = none();
     String id = "t00000000001";
     Summary summary = Summary.empty();
+    Option<FindingsAbsent> findingsAbsent = none();
 
     static Rec rec() {
         return new Rec();
@@ -81,6 +83,15 @@ final class Rec {
         return this;
     }
 
+    /// The record says its findings were not read, and carries the empty ones.
+    Rec findingsAbsent(String reason) {
+        findingsAbsent = some(FindingsAbsent.findingsAbsent(reason).unwrap());
+        counts = Counts.none();
+        manifest = ManifestResult.unspecified();
+        summary = Summary.empty();
+        return this;
+    }
+
     Rec disk(long free) {
         disk = some(free);
         return this;
@@ -111,6 +122,7 @@ final class Rec {
                                          manifest,
                                          summary,
                                          none(),
-                                         none());
+                                         none(),
+                                         findingsAbsent);
     }
 }

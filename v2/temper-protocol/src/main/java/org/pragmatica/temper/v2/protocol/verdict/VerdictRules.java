@@ -15,8 +15,11 @@ import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
 
 
-/// VR1: nine rules, in this order, first match wins (design §7). `RULES` is the one ordered list, `verdict` the only reader
-/// of it. A record no rule matches is an error, never `PASSED` (C-V1): rule 9 names `exited(0)`.
+/// VR1: ten rules, in this order, first match wins (design §7). `RULES` is the one ordered list, `verdict` the only reader
+/// of it. A record no rule matches is an error, never `PASSED` (C-V1): rule 9 names `exited(0)` with the findings read. Rule 10
+/// (C-SEAL-FINDINGS): an `exited(0)` whose findings were not read (`FindingsAbsent`) is `LOST(findings-absent)`, never `PASSED` and never
+/// an error: the seal always reaches a record, and what the missing findings mean is decided here, once. Every other exit and every
+/// non-zero `rc` reads the same with or without findings (rules 1-4 and 7 do not read them).
 public sealed interface VerdictRules {
     /// A3 L1: the version of this table; a verdict is stored with it.
     int VERDICT_RULES_VERSION = 2;
@@ -55,7 +58,8 @@ public sealed interface VerdictRules {
                                Rule.rule(6, VerdictRules::failedTests),
                                Rule.rule(7, VerdictRules::failedRc),
                                Rule.rule(8, VerdictRules::missingClasses),
-                               Rule.rule(9, VerdictRules::passed));
+                               Rule.rule(9, VerdictRules::passed),
+                               Rule.rule(10, VerdictRules::findingsAbsent));
 
     /// The first rule that matches the record.
     static Option<Match> firstMatch(TicketRecord record) {
@@ -77,9 +81,16 @@ public sealed interface VerdictRules {
         return verdict(record).map(found -> StoredVerdict.storedVerdict(found, VERDICT_RULES_VERSION));
     }
 
-    /// Rule 9's predicate alone: only `exited(0)` earns `PASSED`.
+    /// Rule 9's predicate alone: only `exited(0)` with the findings read earns `PASSED`.
     static boolean passedRule(TicketRecord record) {
-        return record.exitedZero();
+        return record.exitedZero() && record.findingsAbsent()
+                                            .isEmpty();
+    }
+
+    /// Rule 10's predicate alone: an `exited(0)` whose findings were not read.
+    static boolean findingsAbsentRule(TicketRecord record) {
+        return record.exitedZero() && record.findingsAbsent()
+                                            .isPresent();
     }
 
     /// VR1 rule 5's predicate: `rc = 0` with a non-empty manifest and no testcase at all.
@@ -186,6 +197,10 @@ public sealed interface VerdictRules {
 
     private static Option<Verdict> passed(TicketRecord record) {
         return matching(passedRule(record), Verdict.Passed.passed());
+    }
+
+    private static Option<Verdict> findingsAbsent(TicketRecord record) {
+        return matching(findingsAbsentRule(record), Verdict.Lost.lost(LostReason.FINDINGS_ABSENT));
     }
 
     record unused() implements VerdictRules {}
