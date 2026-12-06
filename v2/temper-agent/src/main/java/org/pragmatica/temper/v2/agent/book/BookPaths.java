@@ -16,6 +16,9 @@ public sealed interface BookPaths {
     String GRANT = "grant.json";
     /// IB1 step 4: the identity of the started unit (name, `FragmentPath`, `InvocationID`), written once at start, read by every stop.
     String UNIT = "unit.json";
+    /// The agent's own record of a cancel it received for the ticket, written before the revoke stops the unit (`Cancellation`); the seal reads it
+    /// into the record's `cancelRequested`.
+    String CANCEL = "cancel.json";
     /// The sealed record. Its existence alone is NOT the ticket being sealed: the entry may be only in the directory cache.
     String SEALED = "record.json";
     /// Present once `record.json` is durable (C-V211E): created, empty, only after the record's file force AND the directory sync

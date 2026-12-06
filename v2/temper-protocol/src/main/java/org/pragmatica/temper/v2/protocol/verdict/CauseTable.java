@@ -92,7 +92,11 @@ public sealed interface CauseTable {
 
     private static Option<TicketCause> orphaned(TicketRecord record, Verdict verdict) {
         return matching(lostFor(verdict,
-                                Set.of(LostReason.UNIT_VANISHED, LostReason.AGENT_UNKNOWN, LostReason.HOST_RETIRED)),
+                                Set.of(LostReason.UNIT_VANISHED,
+                                       LostReason.AGENT_UNKNOWN,
+                                       LostReason.HOST_RETIRED,
+                                       LostReason.START_FAILED,
+                                       LostReason.FINDINGS_ABSENT)),
                         TicketCause.ORPHANED);
     }
 

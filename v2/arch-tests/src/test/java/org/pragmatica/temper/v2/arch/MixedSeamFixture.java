@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.arch;
 
+import java.util.List;
+
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -9,7 +11,7 @@ import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 /// A control of `NoUnwiredSeamsArchTest` (C-V219 F3): a seam implementation that MIXES one real seam method with one pending one
-/// (`accept` fails naming what it waits for; the other five delegate). The stand-in rule counts seam methods, so it must flag
+/// (`accept` fails naming what it waits for; the others delegate). The stand-in rule counts seam methods, so it must flag
 /// exactly `accept`; a rule that counts the class sees a class that does real work and flags nothing.
 final class MixedSeamFixture implements JobBook {
     private final JobBook real;
@@ -46,5 +48,15 @@ final class MixedSeamFixture implements JobBook {
     @Override
     public Result<Unit> retire() {
         return real.retire();
+    }
+
+    @Override
+    public Result<Unit> sealEnded(long epoch) {
+        return real.sealEnded(epoch);
+    }
+
+    @Override
+    public Result<Unit> reconcile(List<TicketId> running) {
+        return real.reconcile(running);
     }
 }

@@ -150,6 +150,15 @@ public record Spec(String repo,
         return refusals(raw, memTotalBytes).flatMap(Spec::shaped);
     }
 
+    /// THE rule for whether a ticket's findings are required (C-SEAL-FINDINGS-A): the spec expects them when its unit writes reports, that is when its
+    /// arguments run the test phase or a test goal (`Arguments.runsTests`), whatever its kind, or when it is a mutate (a mutate's verdict is its
+    /// tests'; MARKED GUESS: always, so a mutate never passes by omission). A ticket whose spec is not known expects them: nothing passes by omission.
+    /// The one function every reader calls: `Sealer.expected` (what the seal records) and `TicketRecord.lacksRequiredFindings` (what the verdict reads).
+    public static boolean expectsFindings(Option<Spec> spec) {
+        return spec.map(known -> known.kind == JobKind.MUTATE || Arguments.arguments(known.args).runsTests())
+                   .or(true);
+    }
+
     public Selection selection() {
         return Selection.selection(tests, its);
     }
