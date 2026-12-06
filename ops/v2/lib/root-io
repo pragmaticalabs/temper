@@ -299,7 +299,7 @@ def establish(c):
         chain_check(walker, t, "trusted path")
     full_own = components(own, "root-io")
     full_caller = components(c.caller, "caller")
-    if len(full_caller) < 2 or full_own[:-1] != full_caller[:-2] + ["lib"]:
+    if full_own[:-1] != full_caller[:-2] + ["lib"]:
         refuse("root-io (%s) is not the sibling ../lib/root-io of its caller (%s)" % (own, c.caller))
     c.walker = Walker(c.anchor, c.trusted_uid, c.swap)
     c.chain = walker
