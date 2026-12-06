@@ -7,7 +7,7 @@ the entry points without the per-host first-act staging and without the `map:` l
 file is derived for them.
 Nothing here is a hand edit: the output files are exactly this script's output, and RowsPinTest runs it and compares.
 
-  host-gates.rows  : every block whose `id:` is dropped removed (block + its blank-line separator), then PROSE applied
+  host-gates.rows  : every block whose `id:` is dropped removed (block + its blank-line separator), then PROSE applied, then PATH
   entry-points.rows: the three `first-act:` lines and the three `map:` lines (each run with the blank line after it) removed, the header
                      comment restated, and ` from <stage>` removed from every `hosts:` part (E4)
 
@@ -22,6 +22,12 @@ DROPPED = ["sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-h
 
 # A surviving row's prose that names a dropped row: (exact text, replacement). Each must occur exactly once.
 PROSE = [(", and `unseed` leaves them", "")]
+
+# C-V2-LAYOUT-A: the installed layout mirrors ops/v2 under ONE prefix, so a surviving gate act's script path moves from the superseded
+# /usr/local/lib/temper-gate/ to /usr/local/lib/temper-v2/gate/lib/ (alloc, controller-deploy, drift-read: 4 acts). [guess: the lead gave
+# drift-read at gate/lib/; the other two follow it.] frozen-r13j/ is never edited, so the move is applied here, exactly PATH_ACTS times.
+PATH = ("/usr/local/lib/temper-gate/", "/usr/local/lib/temper-v2/gate/lib/")
+PATH_ACTS = 4
 
 
 def read(path):
@@ -56,7 +62,9 @@ def host_gates(text):
         if out.count(old) != 1:
             sys.exit("derive: prose %r occurs %d times, want 1" % (old, out.count(old)))
         out = out.replace(old, new)
-    return out
+    if out.count(PATH[0]) != PATH_ACTS:
+        sys.exit("derive: %r occurs %d times, want %d" % (PATH[0], out.count(PATH[0]), PATH_ACTS))
+    return out.replace(*PATH)
 
 
 ENTRY_HEAD_END = "# Entry point blocks"

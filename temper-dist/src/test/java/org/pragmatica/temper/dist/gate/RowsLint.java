@@ -84,7 +84,7 @@ final class RowsLint {
     record ReadAct(String tokens, boolean open) {}
 
     static final List<ReadAct> READ_ACTS = List.of(new ReadAct("/usr/bin/docker -H unix:///var/run/docker.sock events", true),
-                                                   new ReadAct("/usr/local/lib/temper-gate/drift-read", false));
+                                                   new ReadAct("/usr/local/lib/temper-v2/gate/lib/drift-read", false));
 
     /// BB3 (bigbang-plan.md §1, C-BB-PLAN §5.3): the ten rows dropped from the gate's data. The lint refuses each as a whole token in any
     /// of the three rows files, comments and prose included (a row's id, a step's last field, a surviving row's text).

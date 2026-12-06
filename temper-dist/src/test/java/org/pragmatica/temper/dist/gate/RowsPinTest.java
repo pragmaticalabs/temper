@@ -28,10 +28,13 @@ class RowsPinTest {
     static final String FROZEN_ENTRY_POINTS_MD5 = "e4ee9c38adbbb7567fabc250874aa1ed";
     static final String FROZEN_HOST_STEPS_MD5 = "51a0d2046621c6c7f50942260848afc6";
 
-    static final String HOST_GATES_ROWS_MD5 = "86fd3ad9c8255da16d748a9aca9d2040";
+    static final String HOST_GATES_ROWS_MD5 = "fa6d054ba3de9f7f1381875ce2a7715e";
     static final String ENTRY_POINTS_ROWS_MD5 = "45727d8057e257fa98be7b313e0be3fd";
 
     static final String PROSE_CLAUSE = ", and `unseed` leaves them";
+    /// C-V2-LAYOUT-A: the four surviving script paths move under the one v2 prefix (derive.py PATH); the frozen copies keep the old one.
+    static final String SUPERSEDED_DIR = "/usr/local/lib/temper-gate/";
+    static final String V2_GATE_LIB = "/usr/local/lib/temper-v2/gate/lib/";
 
     @Test
     void frozenCopies_areTheFrozenRows() {
@@ -48,6 +51,13 @@ class RowsPinTest {
     @Test
     void entryPointsRows_isTheFrozenCopyWithoutFirstActsMapLinesAndFromStage() {
         assertThat(GateData.md5("entry-points.rows")).isEqualTo(ENTRY_POINTS_ROWS_MD5);
+    }
+
+    @Test
+    void theFrozenCopies_keepTheSupersededPath_andTheLiveRowsHoldTheNewOneFourTimes() {
+        assertThat(GateData.read("frozen-r13j/host-gates.rows")).contains(SUPERSEDED_DIR);
+        assertThat(GateData.read("host-gates.rows")).doesNotContain(SUPERSEDED_DIR);
+        assertThat(GateData.read("host-gates.rows").split(java.util.regex.Pattern.quote(V2_GATE_LIB), -1)).hasSize(5);
     }
 
     @Test
@@ -95,7 +105,7 @@ class RowsPinTest {
                                               : l)
                                     .toList();
         assertThat(frozenGates).contains(PROSE_CLAUSE);
-        assertThat(GateData.read("host-gates.rows")).isEqualTo(gates.replace(PROSE_CLAUSE, ""));
+        assertThat(GateData.read("host-gates.rows")).isEqualTo(gates.replace(PROSE_CLAUSE, "").replace(SUPERSEDED_DIR, V2_GATE_LIB));
         assertThat(frozenEntry.lines().filter(l -> l.startsWith("first-act: ")).count()).isEqualTo(3);
         assertThat(frozenEntry.lines().filter(l -> l.startsWith("map: ")).count()).isEqualTo(3);
         assertThat(GateData.read("entry-points.rows").lines().filter(l -> !l.isBlank() && !l.startsWith("#")).toList()).isEqualTo(entryLines);

@@ -359,7 +359,7 @@ class RowsLintTest {
     // ---- F2: a read row's acts are read acts, and only then is it exempt from the precondition ----
     @Test
     void aReadRowWithAWriteAct_andNoPrecondition_isRed() {
-        var row = mutateAct(ROWS, "/usr/local/lib/temper-gate/drift-read", "/usr/bin/systemctl stop temperd.service");
+        var row = mutateAct(ROWS, "/usr/local/lib/temper-v2/gate/lib/drift-read", "/usr/bin/systemctl stop temperd.service");
 
         assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"))
                                       .anyMatch(e -> e.startsWith("read-drift:") && e.contains("kill-capable row without a precondition"));
@@ -367,7 +367,7 @@ class RowsLintTest {
 
     @Test
     void aReadRowWithAConfinedAct_isRed() {
-        var row = mutate(ROWS, "act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)", "act: confined stop it | boundary: none");
+        var row = mutate(ROWS, "act: gate /usr/local/lib/temper-v2/gate/lib/drift-read | target: none (no hole)", "act: confined stop it | boundary: none");
 
         assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
     }
@@ -386,7 +386,7 @@ class RowsLintTest {
 
     @Test
     void aReadActWithAnExtraArgument_isNotTheReadAct() {
-        var row = mutateAct(ROWS, "/usr/local/lib/temper-gate/drift-read", "/usr/local/lib/temper-gate/drift-read --fix");
+        var row = mutateAct(ROWS, "/usr/local/lib/temper-v2/gate/lib/drift-read", "/usr/local/lib/temper-v2/gate/lib/drift-read --fix");
 
         assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
     }
@@ -409,8 +409,8 @@ class RowsLintTest {
     @Test
     void aReadRowWithOneReadActAndOneWriteAct_isStillKillCapable() {
         var row = mutate(ROWS,
-                         "act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)\n",
-                         "act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)\nact: gate /usr/bin/systemctl stop temperd.service | target: x\n");
+                         "act: gate /usr/local/lib/temper-v2/gate/lib/drift-read | target: none (no hole)\n",
+                         "act: gate /usr/local/lib/temper-v2/gate/lib/drift-read | target: none (no hole)\nact: gate /usr/bin/systemctl stop temperd.service | target: x\n");
 
         assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("kill-capable row without a precondition"));
     }
@@ -432,8 +432,8 @@ class RowsLintTest {
     @Test
     void aConfinedActNamingTheReadProgram_isNotAReadAct() {
         var row = mutate(ROWS,
-                         "act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)",
-                         "act: confined /usr/local/lib/temper-gate/drift-read | boundary: x");
+                         "act: gate /usr/local/lib/temper-v2/gate/lib/drift-read | target: none (no hole)",
+                         "act: confined /usr/local/lib/temper-v2/gate/lib/drift-read | boundary: x");
 
         assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
     }
@@ -475,7 +475,7 @@ class RowsLintTest {
     @Test
     void aV1ReadProgram_isNotAReadAct() {
         assertThat(RowsLint.READ_ACTS).noneMatch(r -> r.tokens().contains("v1-closed") || r.tokens().contains("controller-hosts"));
-        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/local/lib/temper-gate/drift-read", "/usr/local/lib/temper-gate/controller-hosts"))).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
+        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/local/lib/temper-v2/gate/lib/drift-read", "/usr/local/lib/temper-gate/controller-hosts"))).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
     }
 
     // ---- helpers ----

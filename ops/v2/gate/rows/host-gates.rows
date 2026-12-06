@@ -129,7 +129,7 @@ own: own: the test's allocators
 kind: reaching
 pre: N(a) = every process in `user.slice`, of any uid, outside the gate's own process tree (the pidfd ancestry from the gate's pid; R10-13: the caller's scope is in N(a)) and outside Standing(h); plus C2's victim-pid check after the kill
 privilege: a transient unit in `user.slice` -> manage-units (HF-5); a login session of any uid places memory there with no privilege
-act: gate /usr/bin/systemd-run --wait --collect --uid=temper --slice=user.slice /usr/local/lib/temper-gate/alloc {bytes} | target: the driver unit
+act: gate /usr/bin/systemd-run --wait --collect --uid=temper --slice=user.slice /usr/local/lib/temper-v2/gate/lib/alloc {bytes} | target: the driver unit
 bound: bytes <= memory.max(user.slice) + 1073741824, read at the call; an uncapped slice (`max`) refuses 82 (R10-10)
 enforcer: polkit for the driver unit; uid `temper`'s own sessions: the cap `user-<T>.slice` `MemoryMax=t_L` (seed-host)
 breaks: uid `temper`'s own ssh session allocating up to `t_L` (RP-7: bounded by the per-uid cap, not refused)
@@ -160,7 +160,7 @@ own: own: the test's units
 kind: reaching
 pre: N(a) = every login-uid process in a system unit; every running system-daemon container not in Standing(h)
 privilege: a unit in `system.slice` -> manage-units or root (HF-5)
-act: gate /usr/bin/systemd-run --wait --collect --uid=temper --slice=system.slice /usr/local/lib/temper-gate/alloc {bytes} | target: the driver unit
+act: gate /usr/bin/systemd-run --wait --collect --uid=temper --slice=system.slice /usr/local/lib/temper-v2/gate/lib/alloc {bytes} | target: the driver unit
 bound: bytes <= memory.max(system.slice) + 1073741824, read at the call; an uncapped slice (`max`) refuses 82 (R10-10)
 enforcer: polkit
 breaks: group `docker` in uid `temper`'s credentials (a container in `system.slice` with no `--memory`): the drift read's D1
@@ -327,7 +327,7 @@ own: named: the unit; the artifact by sha256
 kind: confined
 pre: identity; the artifact's sha256 is one of `/srv/temper/releases/*`'s recorded sums
 privilege: root (the symlink under `/srv/temper`; manage-units for the restart)
-act: gate /usr/local/lib/temper-gate/controller-deploy {sha256} | target: `/srv/temper/releases/<sha256>` exists, root-owned; the fixed root script flips `/srv/temper/current` and restarts `temperd.service`
+act: gate /usr/local/lib/temper-v2/gate/lib/controller-deploy {sha256} | target: `/srv/temper/releases/<sha256>` exists, root-owned; the fixed root script flips `/srv/temper/current` and restarts `temperd.service`
 enforcer: DAC on `/srv/temper`; polkit
 breaks: a release directory uid `temper` can write: the drift read's D9
 sys: -
@@ -403,7 +403,7 @@ own: -
 kind: read
 pre: -
 privilege: root (it reads `sudo -l -U`, `pkcheck` for another uid, `/etc/sudoers.d`)
-act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)
+act: gate /usr/local/lib/temper-v2/gate/lib/drift-read | target: none (no hole)
 enforcer: DAC; sudoers allows only the gate
 breaks: an enumeration whose own baseline was taken another way (P-11): both run the same script, as the scratch uid `tpc`
 sys: -
