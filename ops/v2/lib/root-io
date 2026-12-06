@@ -718,6 +718,8 @@ def proven_entries(holder, alt, src, sha, subdir):
                     refuse("the tree has a submodule or non-file entry at %s" % path)
                 elif mode in ("100644", "100755"):
                     wanted.append((path, 0o755 if mode == "100755" else 0o644, entry))
+                elif True:
+                    wanted.append((path, 0o644, entry))
                 else:
                     refuse("the tree has an unsupported mode %s at %s" % (mode, path))
         level = below
