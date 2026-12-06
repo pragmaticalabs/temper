@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.pragmatica.temper.v2</groupId>
+        <artifactId>temper-v2-parent</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>ops-tests</artifactId>
+    <name>temper v2 ops host-script tests</name>
+
+    <!-- Tests only (C-CI-V1-FROZEN, 2026-12-06): the tests of the ops/v2 host scripts (the gate: temper-gate, its lib and rows, the
+         drift-read; and lib/root-io), moved from the v1 temper-dist module so that v1 can leave CI. They read the scripts by path
+         (../../ops/v2, the working directory being this module), run them as bash/python3 children against temp-dir fixtures, and
+         need no build artifact of any other module; so this module has no dependency on another module, and no Java in src/main
+         (outside the call gate's scope, GateCoversEveryModuleTest, like e2e-tests). Needs bash and /usr/bin/python3 on the runner. -->
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>
