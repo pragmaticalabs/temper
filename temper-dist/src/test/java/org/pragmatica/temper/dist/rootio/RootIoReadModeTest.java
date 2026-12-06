@@ -49,7 +49,7 @@ class RootIoReadModeTest {
     void theSpecialBitsAreInTheAnswer() throws Exception {
         var file = fx.file("/etc/suid", "x\n");
 
-        new ProcessBuilder("/bin/chmod", "4755", file.toString()).start().waitFor();
+        HermeticProcess.cleared(HermeticProcess.builder(List.of("/bin/chmod", "4755", file.toString()))).start().waitFor();
         var out = fx.call().run("read", "--mode", "/etc/suid");
 
         assertThat(out.rc()).as(out.err()).isEqualTo(OK);
