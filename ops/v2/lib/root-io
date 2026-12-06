@@ -472,7 +472,7 @@ def cmd_read(c, args):
                 if stat.S_ISDIR(leaf):
                     raise Done(UNREADABLE, "UNREADABLE: %s is not a regular file" % shown)
                 if not stat.S_ISREG(leaf):
-                    raise Done(REFUSE, "REFUSE: %s is not a regular file (a FIFO or a device is never read)" % shown)
+                    raise Done(UNREADABLE, "UNREADABLE: %s is not a regular file (a FIFO or a device is never read)" % shown)
                 chunks = []
                 while True:
                     chunk = os.read(fd, 1 << 20)
