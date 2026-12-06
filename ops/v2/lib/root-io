@@ -844,7 +844,7 @@ def main(argv):
     except (Gone, Unread) as e:
         # a lookup that no operation turned into its own answer (an install into a directory root-io cannot open): the state word of
         # the exit code it gets, FAIL, not the word of the lookup
-        sys.stderr.write(one_line("FAIL: %s" % e) + "\n")
+        sys.stderr.write(one_line("UNREADABLE: %s" % e) + "\n")
         return FAIL
     except Exception as e:
         sys.stderr.write(one_line("FAIL: unexpected %s: %s" % (type(e).__name__, e)) + "\n")
