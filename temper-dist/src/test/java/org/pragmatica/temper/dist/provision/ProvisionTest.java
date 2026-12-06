@@ -106,7 +106,7 @@ class ProvisionTest {
     @Test
     void q0IsAnArgumentAndItsAbsenceIsAUsageError() throws Exception {
         var f = ProvisionScenarios.fresh(work);
-        var r = f.raw(ProvisionFixture.SCRIPT, "--src", f.src.toString(), "--digest", ProvisionFixture.DIGEST, "--login-key", f.key.toString());
+        var r = f.raw(ProvisionFixture.SCRIPT, "--src", f.src.toString(), "--digest", ProvisionFixture.DIGEST, "--login-key", ProvisionFixture.KEY_ARG);
 
         assertThat(r.rc()).as(r.out()).isEqualTo(2);
     }

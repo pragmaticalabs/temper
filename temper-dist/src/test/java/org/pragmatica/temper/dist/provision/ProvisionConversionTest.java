@@ -28,7 +28,7 @@ class ProvisionConversionTest {
     @Test
     void anAbsentTipIsAUsageError() throws Exception {
         var f = ProvisionScenarios.fresh(work);
-        var r = f.raw(ProvisionFixture.SCRIPT, "--src", f.src.toString(), "--q0", ProvisionFixture.Q0, "--digest", ProvisionFixture.DIGEST, "--login-key", f.key.toString(),
+        var r = f.raw(ProvisionFixture.SCRIPT, "--src", f.src.toString(), "--q0", ProvisionFixture.Q0, "--digest", ProvisionFixture.DIGEST, "--login-key", ProvisionFixture.KEY_ARG,
                       "--root", f.root.toString(), "--tools", f.tools.toString());
 
         assertThat(r.rc()).as("<<GAPS3 tip absent>> %s", r.out()).isEqualTo(2);
@@ -49,7 +49,7 @@ class ProvisionConversionTest {
     @Test
     void theSeamOptionsAreRefusedWithTheRealRoot() throws Exception {
         var f = ProvisionScenarios.fresh(work);
-        var r = f.raw(ProvisionFixture.SCRIPT, "--src", f.src.toString(), "--q0", ProvisionFixture.Q0, "--digest", ProvisionFixture.DIGEST, "--login-key", f.key.toString(),
+        var r = f.raw(ProvisionFixture.SCRIPT, "--src", f.src.toString(), "--q0", ProvisionFixture.Q0, "--digest", ProvisionFixture.DIGEST, "--login-key", ProvisionFixture.KEY_ARG,
                       "--tip", f.tip(), "--seam-anchor", work.toString(), "--seam-uid", ProvisionFixture.uid());
 
         assertThat(r.rc()).as("<<seam with the real root>> %s", r.out()).isEqualTo(3);
@@ -173,13 +173,14 @@ class ProvisionConversionTest {
         assertThat(f.live(ProvisionFixture.SCRIPT).rc()).as("<<RUN-CRASH mirror>>").isZero();
 
         var lines = f.traceText().lines().toList();
-        var drops = lines.stream().filter(l -> l.startsWith("setpriv --reuid=temper --regid=temper --init-groups ")).toList();
+        var seen = f.dropsText().lines().toList();
+        var drops = seen.stream().filter(l -> l.startsWith("setpriv --reuid=temper --regid=temper --init-groups ")).toList();
 
         assertThat(drops).as("<<mirror drops>>").anyMatch(l -> l.contains("git clone --mirror https://github.com/pragmaticalabs/pragmatica.git"))
                          .anyMatch(l -> l.contains("git clone --mirror https://github.com/pragmaticalabs/temper.git"))
                          .anyMatch(l -> l.contains("rev-parse --is-bare-repository"));
         assertThat(lines.stream().filter(l -> l.startsWith("git clone"))).as("<<mirror never clones outside a drop>>").hasSize(2);
-        assertThat(lines.stream().filter(l -> l.startsWith("setpriv-env ")).distinct().toList()).as("<<mirror fixed environment>>")
+        assertThat(seen.stream().filter(l -> l.startsWith("setpriv-env ")).distinct().toList()).as("<<mirror fixed environment>>")
                 .containsExactly("setpriv-env HOME=" + f.root.resolve("home/temper") + " GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C");
         assertThat(f.root.resolve(MIRROR)).as("<<mirror renamed into place>>").isDirectory();
         assertThat(f.root.resolve(MIRROR + ".new")).as("<<mirror temp name gone>>").doesNotExist();

@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// and against a mutant of it (must throw: `ProvisionMutantTest`). A scenario that no mutant can turn red proves nothing.
 final class ProvisionScenarios {
     /// The steps in the order the script runs them.
-    static final List<String> STEPS = List.of("packages", "allow-lists", "user-temper", "linger", "user-tpc", "login-key", "gate-files",
+    static final List<String> STEPS = List.of("packages", "allow-lists", "user-temper", "linger", "user-tpc", "login-key", "mirror", "gate-files",
                                               "sudoers", "etc-temper", "ledger", "slices", "seed-host");
     /// `a` must run before `b`, with the reason. Every step is named in at least one pair, so moving any step past its partner is a violation.
     static final List<String[]> BEFORE = List.of(
@@ -26,6 +26,8 @@ final class ProvisionScenarios {
             new String[] {"user-temper", "user-tpc", "temper's uid is allocated first, so <T> is the same on every rebuilt host"},
             new String[] {"user-temper", "login-key", "the key lands in a home that belongs to temper"},
             new String[] {"user-temper", "etc-temper", "<T> is read from the passwd line"},
+            new String[] {"user-temper", "mirror", "git runs AS a uid that exists, in its own home"},
+            new String[] {"mirror", "seed-host", "the agent's mirror exists before seed-host starts the host"},
             new String[] {"user-temper", "sudoers", "the line names a user that exists"},
             new String[] {"gate-files", "sudoers", "the line never points at an absent broker"},
             new String[] {"gate-files", "ledger", "the ledger pins installed bytes, the gate's among them"},

@@ -24,6 +24,8 @@ final class ProvisionFixture {
     static final Path ROOT_IO = Path.of("..", "ops", "v2", "lib", "root-io").toAbsolutePath().normalize();
     static final String DIGEST = "ab".repeat(32);
     static final String Q0 = "8G";
+    /// the login key file as the script names it: a path inside the root, read through root-io
+    static final String KEY_ARG = "/login.pub";
     static final String KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItemperlogin temper-session";
 
     record Out(int rc, String out) {}
@@ -47,7 +49,7 @@ final class ProvisionFixture {
         this.root = work.resolve("root");
         this.tools = work.resolve("tools");
         this.src = work.resolve("src");
-        this.key = work.resolve("login.pub");
+        this.key = root.resolve("login.pub");
         this.trace = work.resolve("trace.log");
         Files.createDirectories(root.resolve("etc"));
         Files.createDirectories(root.resolve("usr/local/lib"));
@@ -154,12 +156,13 @@ final class ProvisionFixture {
                 """.formatted(realGit, realGit));
         // runs the rest as itself: the test cannot change uid. What it records is the drop, and the environment the dropped command gets.
         tool("setpriv", """
-                echo "setpriv $*" >> "$TRACE"
-                echo "setpriv-env HOME=$HOME GIT_CONFIG_NOSYSTEM=$GIT_CONFIG_NOSYSTEM GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT LC_ALL=$LC_ALL" >> "$TRACE"
+                echo "setpriv $*" >> "$WORK/drops.log"
+                echo "setpriv-env HOME=$HOME GIT_CONFIG_NOSYSTEM=$GIT_CONFIG_NOSYSTEM GIT_TERMINAL_PROMPT=$GIT_TERMINAL_PROMPT LC_ALL=$LC_ALL" >> "$WORK/drops.log"
                 [ "$1" = --reuid=temper ] && [ "$2" = --regid=temper ] && [ "$3" = --init-groups ] || { echo "setpriv: bad drop" >&2; exit 1; }
                 shift 3
                 exec "$@"
                 """);
+        tool("test", "exec /usr/bin/test \"$@\"\n");
         tool("mv", "exec /bin/mv \"$@\"\n");
         tool("mkdir", "exec /bin/mkdir \"$@\"\n");
         tool("sshd", """
@@ -402,6 +405,13 @@ final class ProvisionFixture {
         Files.deleteIfExists(work.resolve(name));
     }
 
+    /// What the fake setpriv saw: every dropped command and its environment (a separate file, so read-only probes do not move the trace).
+    String dropsText() throws IOException {
+        var p = work.resolve("drops.log");
+
+        return Files.exists(p) ? Files.readString(p) : "";
+    }
+
     String traceText() throws IOException {
         return Files.readString(trace);
     }
@@ -501,7 +511,7 @@ final class ProvisionFixture {
 
     Out provisionWithTip(Path script, String tip, String... extra) throws IOException, InterruptedException {
         var command = new ArrayList<String>(List.of(install(script).toString(), "--src", src.toString(), "--q0", Q0, "--digest", DIGEST, "--login-key",
-                                                    key.toString(), "--tip", tip, "--root", root.toString(), "--tools", tools.toString()));
+                                                    KEY_ARG, "--tip", tip, "--root", root.toString(), "--tools", tools.toString()));
 
         command.addAll(seam());
         command.addAll(List.of(extra));
