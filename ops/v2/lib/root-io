@@ -267,7 +267,7 @@ def parse_global(argv):
             c.swap = [name, target, False]
     if (c.anchor is None) != (c.uid is None):
         usage("--seam-anchor and --seam-uid go together")
-    if (c.swap or c.term) and c.anchor is None:
+    if c.swap and c.anchor is None:
         usage("--seam-swap and --seam-term-after need the seam")
     TERM_AFTER[0] = c.term
     c.rest = argv[i:]
