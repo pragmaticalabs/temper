@@ -530,7 +530,7 @@ def open_dir_at(fd, name):
 def wipe_dir(fd):
     """Remove everything inside the directory `fd`, by fd, never following a symlink."""
     for name in os.listdir(fd):
-        if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+        if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=True).st_mode):
             sub = open_dir_at(fd, name)
             try:
                 wipe_dir(sub)
