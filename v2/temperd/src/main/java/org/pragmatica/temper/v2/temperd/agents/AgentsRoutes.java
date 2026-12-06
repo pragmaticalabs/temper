@@ -19,8 +19,10 @@ import org.pragmatica.http.routing.RouteMountMode;
 import org.pragmatica.http.routing.RouteSource;
 import org.pragmatica.http.routing.SuccessSpec;
 import org.pragmatica.json.JsonMapper;
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
+import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollReply;
 import org.pragmatica.temper.v2.temperd.agents.Agents.PollRequest;
@@ -48,6 +50,21 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     record Refused(HttpStatus status, String message) implements HttpError {
         static Refused refused(HttpStatus status, String message) {
             return new Refused(status, message);
+        }
+    }
+
+    /// A poll reply that is not `200` (#238): the status is the answer's and the message is the problem `detail`, because the frozen router
+    /// renders only an error's origin as the detail (the status text without one). The message is chosen by the transaction: the intake bound's
+    /// text (its measure, what was found and the limit), the generic text for a body that is no poll (its cause can quote the body), or the
+    /// fixed text of a retired host. Only the poll route widens its detail: [Refused] stays as it was for the record and read routes.
+    record PollRefused(HttpStatus status, String message) implements HttpError {
+        static PollRefused pollRefused(HttpStatus status, String message) {
+            return new PollRefused(status, message);
+        }
+
+        @Override
+        public Option<Cause> source() {
+            return Option.some(Causes.cause(message));
         }
     }
 
@@ -183,9 +200,9 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     private static Promise<String> answered(PollReply reply) {
         return reply.status() == PollReply.OK
                ? Promise.success(reply.body())
-               : Refused.refused(status(reply.status()),
-                                 reply.body())
-                        .promise();
+               : PollRefused.pollRefused(status(reply.status()),
+                                         reply.body())
+                            .promise();
     }
 
     private static HttpStatus status(int code) {

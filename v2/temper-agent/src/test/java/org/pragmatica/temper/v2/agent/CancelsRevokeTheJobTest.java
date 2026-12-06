@@ -49,14 +49,15 @@ class CancelsRevokeTheJobTest {
     }
 
     @Test
-    void aUnitThatWillNotStop_leavesTheJobAsItWas_andFailsThePoll(@TempDir Path dir) throws IOException {
+    void aUnitThatWillNotStop_leavesTheJobAsItWas_andRaisesTheTicketsAlarm(@TempDir Path dir) throws IOException {
         var host = new ProductionWiringFixture(dir);
         host.running(ID);
         host.stop.answer = Causes.cause("Failed to stop temper-job-t1.service: Access denied").result();
 
         var polled = host.loopReplying(cancelling(ID)).pollOnce();
 
-        assertThat(polled.isFailure()).as("the poll, so the cancel comes again").isTrue();
+        assertThat(polled.isSuccess()).as("the poll goes on (C-POLL-ISOLATE)").isTrue();
+        assertThat(host.alarms.stream().map(alarm -> alarm.ticket()).toList()).as("the ticket named").containsExactly(Option.some(ID));
         assertThat(host.has(ID, BookPaths.GRANT)).as("grant.json").isTrue();
         assertThat(host.has(ID, BookPaths.ACCEPT)).as("accept.json").isTrue();
     }

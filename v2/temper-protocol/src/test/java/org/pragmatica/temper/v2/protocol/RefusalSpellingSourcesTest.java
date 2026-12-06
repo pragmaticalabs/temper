@@ -76,7 +76,11 @@ class RefusalSpellingSourcesTest {
                                                    new Row("net-isolated-unsupported",
                                                            "NET_ISOLATED_UNSUPPORTED",
                                                            "an isolated offer before AD7 lands",
-                                                           "gap-triage row 27; spelling C-WP11-REFUSAL"));
+                                                           "gap-triage row 27; spelling C-WP11-REFUSAL"),
+                                                   new Row("agent-failed",
+                                                           "AGENT_FAILED",
+                                                           "a step for the id failed on the agent (the id is named, the poll goes on)",
+                                                           "C-POLL-ISOLATE; spelling is a marked guess"));
 
     @Test
     void everyRowIsASpellingOfItsConstant() {

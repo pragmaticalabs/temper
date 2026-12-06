@@ -19,7 +19,8 @@ import org.pragmatica.temper.v2.protocol.record.RecordBound;
 /// MARKED GUESS beside the design's `log` (the design names the report member only as "the report XML"). Two bounds, both cuts and
 /// never a refusal, both named in the `ArchiveRef` the record carries (`cuts`: member and bytes taken off): a log longer than
 /// `LOG_LIMIT` is cut to its last `LOG_LIMIT` bytes (the end of a build log is where it failed), and a reports file that would take the
-/// tar past `ARCHIVE_LIMIT` is cut to its first bytes that fit (MARKED GUESS: the first, not the last; `ARCHIVE_LIMIT` is
+/// tar past `ARCHIVE_LIMIT` is cut to its first bytes that fit (C-V233-R2, ruled: a LOG member keeps its last bytes, a structured member
+/// keeps its first; the cut names the member and the bytes, the end is the member kind's; `ARCHIVE_LIMIT` is
 /// `RecordBound.STORED_LIMIT` less `RECORD_RESERVE`, the share the record's own bytes get). The
 /// header carries a fixed mtime of 0 and no owner, so the same two inputs always make the same bytes, hence the same sha256. The
 /// `ArchiveRef` is of exactly the tar's bytes.

@@ -9,7 +9,7 @@ import org.pragmatica.temper.v2.protocol.wire.WireName;
 
 /// Why a submit is refused (VR4) or an offer is refused (AD3); the reason of `exit = refused(reason)`, of `REFUSED(reason)` and of
 /// `refused[{id, reason}]`. Only `raw-selector` and `budget-over-score-bound` are named in the design (VR4); the other spellings
-/// are marked guesses. The agent's five (`no-run-deadline` to `id-in-book`) were adopted in C-S2-WP3-GAPS (G-c): this table is
+/// are marked guesses (`agent-failed`, C-POLL-ISOLATE: the agent could not carry out a step for this id; MARKED GUESS: the spelling). The agent's five (`no-run-deadline` to `id-in-book`) were adopted in C-S2-WP3-GAPS (G-c): this table is
 /// their one source.
 public enum RefusalReason implements WireName {
     RAW_SELECTOR("raw-selector"),
@@ -25,7 +25,8 @@ public enum RefusalReason implements WireName {
     OVER_HEADROOM("over-headroom"),
     ID_IN_BOOK("id-in-book"),
     DISK_LOW("disk-low"),
-    NET_ISOLATED_UNSUPPORTED("net-isolated-unsupported");
+    NET_ISOLATED_UNSUPPORTED("net-isolated-unsupported"),
+    AGENT_FAILED("agent-failed");
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown refusal reason: %s");
     private final String text;
     RefusalReason(String text) {

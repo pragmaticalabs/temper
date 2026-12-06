@@ -23,10 +23,14 @@ import org.pragmatica.temper.v2.agent.book.UnitStop;
 import org.pragmatica.temper.v2.agent.book.RecordWriter;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.unit.RecordBuilder;
 import org.pragmatica.temper.v2.agent.unit.SealJob;
 import org.pragmatica.temper.v2.agent.unit.Sealer;
+import org.pragmatica.temper.v2.agent.unit.UnitManager;
+import org.pragmatica.temper.v2.agent.window.SealWindow;
 import org.pragmatica.temper.v2.agent.window.WindowReader;
+import org.pragmatica.temper.v2.agent.window.WindowSample;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
@@ -40,6 +44,7 @@ import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Counts.PluginCount;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.Summary;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.lang.utils.Causes;
 import java.util.Set;
 
@@ -49,6 +54,7 @@ import java.util.Set;
 final class SealFixture {
     static final TicketId TICKET = TicketId.fromWire("t00000000001");
     static final String JOB = "temper.slice/temper-job-t00000000001.service";
+    static final UnitManager MANAGER = new UnitManager("1001");
     static final UtcInstant SUBMITTED = UtcInstant.fromWire("2026-12-04T20:40:00Z");
     /// Distinct, non-zero figures: a record that carries a default zero instead of these is visible.
     static final RecordFindings FINDINGS = RecordFindings.recordFindings(Counts.counts(PluginCount.pluginCount(40, 2), PluginCount.pluginCount(12, 1)),
@@ -68,6 +74,7 @@ final class SealFixture {
     private Option<Result<Unit>> writeFails = Option.none();
     private Option<Result<Unit>> stopFails = Option.none();
     private UnitStop stopper = this::stop;
+    private WindowSample baseline;
     private FindingsSource findings = id -> Result.success(FINDINGS);
 
     private SealFixture(Path root, WindowFixture host, String show) {
@@ -192,16 +199,50 @@ final class SealFixture {
 
     /// The baseline is read BEFORE the unit ends, so its reads are taken out of the log: the log starts at the seal.
     SealJob job(boolean cancelRequested) {
-        var baseline = windows().baseline().unwrap();
+        return job(cancelRequested, Option.none());
+    }
 
+    /// The same job of a ticket that ran this spec: the record carries it, and the seal reads from it whether findings are expected.
+    SealJob job(boolean cancelRequested, Option<Spec> spec) {
+        baseline = windows().baseline().unwrap();
         events.clear();
-        return SealJob.sealJob(RecordBuilder.recordBuilder(TICKET, "cloudbb-9", 7, "v2-test", SUBMITTED, Option.none(), cancelRequested),
-                               baseline,
-                               List.of(JOB));
+        return SealJob.sealJob(RecordBuilder.recordBuilder(TICKET, "cloudbb-9", 7, "v2-test", SUBMITTED, spec, cancelRequested),
+                               false);
+    }
+
+    /// The end read of the window over the baseline `job` took before the unit ended.
+    private SealWindow window() {
+        return (id, isolated, exit) -> windows().close(baseline, List.of(JOB), exit);
+    }
+
+    /// The command seam of the host: the unit's `show`, the window's reads.
+    CommandRunner runner() {
+        return this::run;
+    }
+
+    /// The root the window's host reads are served from.
+    Path root() {
+        return root;
+    }
+
+    /// A sealer whose host knows the unit only under the user manager of `uid`: a `show` addressed to any other manager (the bare
+    /// `systemctl --user` of the agent's own) does not find it and fails.
+    Sealer sealerOnlyUnder(String uid) {
+        return sealerOver(argv -> underManager(uid, argv));
+    }
+
+    private Sealer sealerOver(CommandRunner commands) {
+        return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, findings, DiskArchiveStore.diskArchiveStore(archives));
+    }
+
+    private Result<CommandOutput> underManager(String uid, List<String> argv) {
+        return argv.contains("temper-job-t00000000001") && !argv.contains("XDG_RUNTIME_DIR=/run/user/" + uid)
+               ? HostError.NotRun.notRun(String.join(" ", argv), "the unit is not under this manager").result()
+               : run(argv);
     }
 
     Sealer sealer() {
-        return Sealer.sealer(this::run, windows(), BookStores.jsonStore(files), codec, writer, stopper, findings, DiskArchiveStore.diskArchiveStore(archives));
+        return sealerOver(this::run);
     }
 
     private Result<CommandOutput> run(List<String> argv) {

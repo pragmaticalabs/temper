@@ -18,4 +18,6 @@ public interface BookWriter {
     Result<Unit> revoke(TicketId id);
     Result<Unit> discardOlderThan(long epoch);
     Result<Unit> retire();
+    /// The ended-unit sweep: seals and releases every started ticket whose unit has ended.
+    Result<Unit> sealEnded(long epoch);
 }

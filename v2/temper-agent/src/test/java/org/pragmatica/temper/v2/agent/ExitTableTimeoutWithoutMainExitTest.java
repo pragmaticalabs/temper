@@ -16,7 +16,7 @@ import static org.pragmatica.temper.v2.agent.UnitFixture.causeOf;
 /// when it has failed and has no exit yet otherwise, never `timeout`.
 class ExitTableTimeoutWithoutMainExitTest {
     private static UnitStatus statusOf(String activeState) {
-        return UnitStatus.read(UnitShowFixture.Showing.showing(UnitShowFixture.timedOutBeforeMain(activeState)), UnitShowFixture.UNIT).unwrap();
+        return UnitStatus.read(UnitShowFixture.Showing.showing(UnitShowFixture.timedOutBeforeMain(activeState)), UnitShowFixture.MANAGER, UnitShowFixture.UNIT).unwrap();
     }
 
     @Test

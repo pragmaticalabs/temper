@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Contract;
@@ -15,6 +16,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.TerminalOperation;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.book.Cancellation;
 import org.pragmatica.temper.v2.agent.book.Retirement;
 import org.pragmatica.temper.v2.agent.book.Revocation;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
@@ -24,6 +26,9 @@ import org.pragmatica.temper.v2.agent.memory.CgroupMount;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
+import org.pragmatica.temper.v2.agent.unit.SealSweep;
+import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
+import org.pragmatica.temper.v2.agent.unit.Sealer;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.agent.unit.UnitStarter;
 
@@ -34,7 +39,9 @@ import static org.pragmatica.lang.Unit.unit;
 /// local, wire the loop and run it. `assemble` is the whole of it but the run, so the refusals are tested without a process.
 /// The poll source and the job book's decisions are the host's (`HostPollSource`, `HostBook`: the guards, `H`, the `b` bound, the drift
 /// guard read at every poll: `HostDrift`); what is still pending is the answer's extras (window, `H_ctl_override`, acks, self-update:
-/// `HostExtras` fails on one it is given). The job book's starting writes (`accept.json`, `grant.json`, the unit start, the discard of older
+/// `HostExtras` fails on one it is given). The seal chain is wired (S-START-b): a sweep per poll reads each started unit through the job uid's
+/// manager and seals an ended one (`SealSweep`, `Sealer`, `DiskRecordWriter`, `RecordEncoding`), `sealed[]` lists the durable records with their
+/// hashes, `held[]` and `unknown[]` are the book's. The job book's starting writes (`accept.json`, `grant.json`, the unit start, the discard of older
 /// epochs: `JobBookWriter`) and the unit stop (`IdentityStop`) are wired (S-START); `revoked[]`, `cancels[]` and `410` are wired:
 /// `Revocation` and `Retirement`.
 public sealed interface AgentMain {
@@ -63,56 +70,98 @@ public sealed interface AgentMain {
                             Fn1<Result<Unit>, Duration> sleeper,
                             BooleanSupplier running,
                             Fn1<PollLoop, PollLoop> adjust) {
-        return assemble(env, host).map(adjust::apply)
+        return run(env, host, AgentSeams.production(), sleeper, running, adjust);
+    }
+
+    /// The same entry over the given seams (`AgentSeams`): the host's command seam, the stop's decoration and the sweep's alarm sink.
+    @TerminalOperation
+    static Result<Unit> run(Map<String, String> env,
+                            Path host,
+                            AgentSeams seams,
+                            Fn1<Result<Unit>, Duration> sleeper,
+                            BooleanSupplier running,
+                            Fn1<PollLoop, PollLoop> adjust) {
+        return assemble(env, host, seams).map(adjust::apply)
                        .map(loop -> serve(loop, sleeper, running));
     }
 
     /// The production wiring over the host rooted at `host` (production: `/`): the cgroup2 mount is checked first (N1: a mount carrying
     /// `memory_localevents` refuses the start, so no loop exists to poll), then units start, stop and are read through the host's
     /// `systemctl` and `systemd-run` under the user manager of the job uid (`TEMPER_AGENT_UID`), and the stop checks a unit's recorded
-    /// identity before it stops anything (`IdentityStop`).
-    static Result<PollLoop> assemble(Map<String, String> env, Path host) {
-        return CgroupMount.checked(HostAdapters.rootedFiles(host)).flatMap(_ -> assembled(env, host));
+    /// identity before it stops anything (`IdentityStop`). The command seam, the stop's decoration and the alarm sink are the given `AgentSeams`
+    /// (production: `AgentSeams.production()`).
+    static Result<PollLoop> assemble(Map<String, String> env, Path host, AgentSeams seams) {
+        return CgroupMount.checked(HostAdapters.rootedFiles(host)).flatMap(_ -> assembled(env, host, seams));
     }
 
-    private static Result<PollLoop> assembled(Map<String, String> env, Path host) {
+    private static Result<PollLoop> assembled(Map<String, String> env, Path host, AgentSeams seams) {
         return Result.all(AgentEnvironment.read(env),
                           AgentEnvironment.stateDir(env),
                           AgentEnvironment.unitArgv(env))
-                     .map((config, dir, argv) -> loop(config, dir, argv, host));
+                     .map((config, dir, argv) -> loop(config, dir, argv, host, seams));
     }
 
-    private static PollLoop loop(AgentConfig config, Path dir, UnitArgv argv, Path host) {
-        var runner = HostAdapters.boundedRunner(COMMAND_LIMIT);
+    private static PollLoop loop(AgentConfig config, Path dir, UnitArgv argv, Path host, AgentSeams seams) {
+        var runner = seams.runner();
         var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
         var files = HostAdapters.rootedFiles(host);
         var ticketsDir = dir.resolve("tickets");
+        var onDisk = onHost(host, ticketsDir);
         var ticketFiles = DiskTickets.diskTickets(HostDirectories.rootedDirectories(host), files, ticketsDir.toString());
         var tickets = BookStores.jsonStore(ticketFiles);
         var terms = TermsProgram.installed(dir.toString(),
                                            WriteRoots.roots(dir.toString()));
         var disk = HostAdapters.fileStoreDisk();
         var refusals = Refusals.refusals();
-        var identities = UnitIdentityFile.unitIdentityFile(ticketsDir);
-        var stop = IdentityStop.identityStop(runner, argv.manager(), identities);
-        var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(ticketsDir));
+        var identities = UnitIdentityFile.unitIdentityFile(onDisk);
+        var stop = seams.stopping().apply(IdentityStop.identityStop(runner, argv.manager(), identities));
+        var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(onDisk));
         var window = RunWindow.runWindow(ticketFiles,
                                          WindowAdapters.reader(host, runner, HostClock.system()));
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop);
+        var unknowns = Unknowns.unknowns();
+        var failures = Failures.failures();
+        Consumer<TicketAlarm> alarms = ((Consumer<TicketAlarm>) failures::record).andThen(seams.alarms());
+        var sealer = Sealer.sealer(runner,
+                                   argv.manager(),
+                                   window,
+                                   tickets,
+                                   RecordEncoding.jsonCodec(),
+                                   DiskRecordWriter.diskRecordWriter(onDisk),
+                                   stop,
+                                   seams.findings(),
+                                   DiskArchiveStore.diskArchiveStore(onDisk));
+        var sweep = SealSweep.sealSweep(tickets,
+                                        identities,
+                                        runner,
+                                        argv.manager(),
+                                        sealer,
+                                        config.host(),
+                                        HostPollSource.AGENT_VERSION,
+                                        HostClock.system(),
+                                        alarms);
+        var creation = DiskTicketCreation.diskTicketCreation(onDisk);
         var writer = JobBookWriter.jobBookWriter(tickets,
-                                                 DiskTicketCreation.diskTicketCreation(ticketsDir),
+                                                 creation,
                                                  window,
                                                  JobStart.jobStart(tickets, identities, starter),
                                                  EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
                                                  revocation,
-                                                 Retirement.retirement(tickets, revocation));
+                                                 Retirement.retirement(tickets, revocation),
+                                                 sweep);
 
         return PollLoop.pollLoop(HostPollSource.hostPollSource(files,
                                                                tickets,
+                                                               DiskTicketBytes.diskTicketBytes(ticketFiles,
+                                                                                               files,
+                                                                                               host,
+                                                                                               ticketsDir.toString()),
                                                                Cgroups.AGENT,
                                                                disk,
                                                                terms,
                                                                refusals,
+                                                               unknowns,
+                                                               failures,
                                                                HostDrift.hostDrift(files,
                                                                                    TreeAdapters.rootedTree(host),
                                                                                    runner,
@@ -122,10 +171,27 @@ public sealed interface AgentMain {
                                                                      config.controller(),
                                                                      config.key(),
                                                                      hooks),
-                                 HostBook.hostBook(files, tickets, Cgroups.AGENT, disk, terms, writer, refusals),
-                                 HostExtras.hostExtras(revocation),
+                                 HostBook.hostBook(files,
+                                                   tickets,
+                                                   Cgroups.AGENT,
+                                                   disk,
+                                                   terms,
+                                                   writer,
+                                                   refusals,
+                                                   unknowns,
+                                                   alarms),
+                                 HostExtras.hostExtras(Cancellation.cancellation(tickets, creation, revocation), alarms),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);
+    }
+
+    /// The place on the disk of a path the host's files name: the reads address the host's own namespace (`HostFiles`, rooted at `host`), so
+    /// the writes of the same directory go under the same root (production: `/`, the path itself).
+    private static Path onHost(Path host, Path path) {
+        return path.isAbsolute()
+               ? host.resolve("." + path)
+                     .normalize()
+               : path;
     }
 
     @TerminalOperation

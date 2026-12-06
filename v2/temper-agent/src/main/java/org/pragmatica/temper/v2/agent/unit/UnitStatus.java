@@ -84,28 +84,15 @@ public sealed interface UnitStatus {
         return "temper-job-" + ticket;
     }
 
-    /// The argument vector of the one `show` of a unit: every property in one run, times in UTC.
-    static List<String> show(String unit) {
-        return List.of("systemctl",
-                       "--user",
-                       "show",
-                       "--timestamp=utc",
-                       "--property=" + String.join(",", PROPERTIES),
-                       unit);
-    }
-
     /// The argument vector of the one `show` of a unit under the given user manager.
     static List<String> show(UnitManager manager, String unit) {
         return manager.command("systemctl",
                                List.of("show", "--timestamp=utc", "--property=" + String.join(",", PROPERTIES), unit));
     }
 
-    /// The status of the unit, from one run through the command seam, under the agent's own manager.
-    static Result<UnitStatus> read(CommandRunner runner, String unit) {
-        return read(runner, show(unit), unit);
-    }
-
-    /// The status of the unit under the given user manager, from one run through the command seam.
+    /// The status of the unit under the given user manager, from one run through the command seam: the only read there is, so a read
+    /// that names no manager does not compile (N3 c, C-SSTART-SPLIT: the manager that started the unit, `UnitArgv.manager()`, is the one
+    /// that reads it).
     static Result<UnitStatus> read(CommandRunner runner, UnitManager manager, String unit) {
         return read(runner, show(manager, unit), unit);
     }
