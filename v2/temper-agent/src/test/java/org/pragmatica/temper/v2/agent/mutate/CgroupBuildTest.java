@@ -30,7 +30,7 @@ import static org.assertj.core.api.Assumptions.assumeThat;
 class CgroupBuildTest {
     private static final long GIB = 1L << 30;
     private static final String CPU = "usage_usec 5\n";
-    private static final String OOM = "oom 0\n";
+    private static final String OOM = "oom 0\noom_kill 0\n";
     private static final String KILL = "write m-m1/cgroup.kill=1";
     private static final String GOOD = "<testsuite><testcase classname=\"org.x.ATest\" name=\"ok\"/></testsuite>";
     private static final String TORN = "<testsuite><testcase classname=\"org.x.ATest\" name=\"ok\"/";
