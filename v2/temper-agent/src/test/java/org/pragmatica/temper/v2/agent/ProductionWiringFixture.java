@@ -188,6 +188,10 @@ final class ProductionWiringFixture {
         return new PollReply.Answered(EntryFixtures.answer(Option.none(), List.of(), ids, List.of()));
     }
 
+    static PollReply revoking(List<TicketId> ids) {
+        return new PollReply.Answered(EntryFixtures.answer(Option.none(), List.of(), List.of(), ids));
+    }
+
     static PollReply revoking(TicketId id) {
         return new PollReply.Answered(EntryFixtures.answer(Option.none(), List.of(), List.of(), List.of(id)));
     }
