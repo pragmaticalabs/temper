@@ -23,6 +23,8 @@ import static org.pragmatica.lang.Result.success;
 /// Inverse pair: `DiskRecordWriter` writes the record's bytes and reads them back to force them; this reads them back to hash them, and
 /// carries the same discipline (a read that fails is a failure naming the file, never an empty record).
 public record DiskTicketBytes(TicketFiles files, HostFiles host, Path root, String dir) implements TicketBytes {
+    private static final Path FILESYSTEM_ROOT = Path.of("/");
+
     public DiskTicketBytes(TicketFiles files, HostFiles host, Path root, String dir) {
         this.files = files;
         this.host = host;
@@ -56,7 +58,7 @@ public record DiskTicketBytes(TicketFiles files, HostFiles host, Path root, Stri
     }
 
     private Result<byte[]> read(String path) {
-        return HostAdapters.bytes(root.resolve(path.substring(1)),
+        return HostAdapters.bytes(root.resolve(FILESYSTEM_ROOT.relativize(Path.of(path))),
                                   thrown -> Unreadable.unreadable(path,
                                                                   Causes.fromThrowable(thrown).message()));
     }
