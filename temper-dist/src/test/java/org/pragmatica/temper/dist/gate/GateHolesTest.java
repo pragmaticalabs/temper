@@ -144,6 +144,27 @@ class GateHolesTest {
         assertThat(result.err()).matches("temper-gate: refuse 83 host-gates\\.rows line \\d+: row h-notarget has an act that is not '<template> \\| target: <predicate>'\n");
     }
 
+    /// The class is asked before a kind's own pattern: a kind added to the table later, with a pattern that takes anything, still refuses every hostile token
+    /// (without that, the only guard would be each pattern's own care).
+    @Test
+    void aKindWithAnAnythingPattern_stillRefusesEveryHostileToken() throws Exception {
+        var result = GateFixture.launch(List.of("python3", "-I", GateFixture.HARNESS.resolveSibling("gate_class.py").toString(), GateFixture.GATE.toString()));
+
+        assertThat(result.rc()).as(result.err()).isZero();
+        assertThat(result.out()).isEqualTo("""
+                                           'ok'=True
+                                           'a.b'=True
+                                           '-rf'=False
+                                           '../x'=False
+                                           'a/b'=False
+                                           'a b'=False
+                                           'a\\tb'=False
+                                           'x..y'=False
+                                           'a\\x00b'=False
+                                           ''=False
+                                           """);
+    }
+
     /// One table: the hole kinds are listed in exactly one place, which both the shape check and the token fit read.
     @Test
     void theHoleKindsAreOneTable() throws Exception {
@@ -156,5 +177,52 @@ class GateHolesTest {
         assertThat(tables.getFirst()).startsWith("HOLES = {");
         assertThat(table).contains("\"cid\"", "\"sha256\"", "\"ts\"", "\"bytes\"", "\"unit\"");
         assertThat(List.copyOf(lines)).noneMatch(l -> l.contains("HOLE_ALPHABET") || l.contains("HOLE_DECIMAL"));
+    }
+
+    // ---- B2 (C-V224-R1 item 3): placeholder values (<T>, <A> uid, <D> digest) as the install act substituted them into the rows ----------
+
+    private static String placeholderAct(String token) {
+        return "act: gate /usr/bin/docker " + token + " | target: the host";
+    }
+
+    private void assertEveryForm(String token, boolean accepted) throws Exception {
+        var rows = GateFixture.ROWS + "\nid: h-ph\nkind: read\n" + placeholderAct(token) + "\n";
+
+        host.write("etc/temper/host-gates.rows", rows).installed();
+        var check = host.run("--check", "drift-read");
+        var parse = GateFixture.runInstalledWithStdin(rows.getBytes(StandardCharsets.UTF_8), "--parse", "rows");
+
+        if (accepted) {
+            assertThat(check.rc()).as(token + ": " + check.err()).isZero();
+            assertThat(parse.rc()).as(token + ": " + parse.err()).isZero();
+        } else {
+            for (var result : List.of(check, parse)) {
+                assertThat(result.rc()).as(token + ": " + result.out() + result.err()).isEqualTo(83);
+                assertThat(result.err()).as(token).contains("row h-ph has a malformed ").contains(token.length() > 40 ? token.substring(0, 40) : token);
+                assertThat(result.out()).isEmpty();
+            }
+        }
+    }
+
+    /// `<T>=../x`, `<T>=-rf`, `<T>="a b"`, a "/", a NUL (a NUL byte is GateStrictTest's printable-ASCII refusal, before any parse): a value the
+    /// install act substituted into a `{unit:...}` choice or a template literal, outside the class of its placeholder, is refused by every form
+    /// naming the row, never a choice the argv could later equal.
+    @ParameterizedTest
+    @ValueSource(strings = {"{unit:user@../x.service}", "{unit:user@-rf.service}", "{unit:user@a.service}", "{unit:a.service|user@../x.service}",
+                            "{unit:a/b.service}", "{unit:--now}", "{unit:a..b.service}", "{unit:user@1001..service}", "{unit:user@a", "{unit:user@}", "{unit:foo}", "{unit:user@1001.timer}", "{unit:user@01.service}", "{unit:user@10x.service}",
+                            "{unit:user@<T>.service}", "{unit:user@<A>.service}", "busybox@sha256:<D>", "/usr/local/lib/temper-gate/../x", "busybox@sha256:zz", "busybox@sha256:../x", "busybox@sha256:0123456789abcdef",
+                            "<T>", "<A>", "<D>", "--uid=<T>", "--uid=<A>", "--image=<D>", "x<T>y", "--uid=../x", "--uid=..", "--x=a/../b", "--x=../", "--path=/a/../b"})
+    void aPlaceholderValueOutsideItsClass_isRefusedByEveryForm_namingTheRow(String token) throws Exception {
+        assertEveryForm(token, false);
+    }
+
+    /// The controls: a substituted uid, a substituted digest, and the literals every row has today. A placeholder the install act left
+    /// unsubstituted (`<T>`, `<A>`, `<D>`) is no value of its class: it is in the refused list above.
+    @ParameterizedTest
+    @ValueSource(strings = {"{unit:user@1001.service|user@0.service}", "{unit:temper-tunnel@cloudbb-9.service}",
+                            "busybox@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "unix:///var/run/docker.sock",
+                            "temper.gate-fixture=1", "--cgroup-parent=system.slice", "/usr/local/lib/temper-gate/alloc", "--uid=temper", "--uid=1001", "--x=a..b", "--x=.hidden"})
+    void aPlaceholderValueInItsClass_isAcceptedByEveryForm(String token) throws Exception {
+        assertEveryForm(token, true);
     }
 }

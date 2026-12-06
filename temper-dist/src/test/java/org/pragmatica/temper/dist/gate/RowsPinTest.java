@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.testsupport.HermeticProcess;
@@ -28,10 +29,18 @@ class RowsPinTest {
     static final String FROZEN_ENTRY_POINTS_MD5 = "e4ee9c38adbbb7567fabc250874aa1ed";
     static final String FROZEN_HOST_STEPS_MD5 = "51a0d2046621c6c7f50942260848afc6";
 
-    static final String HOST_GATES_ROWS_MD5 = "86fd3ad9c8255da16d748a9aca9d2040";
+    static final String HOST_GATES_ROWS_MD5 = "f177101a30d71415c5e8d97e6253bcb6";
     static final String ENTRY_POINTS_ROWS_MD5 = "45727d8057e257fa98be7b313e0be3fd";
 
     static final String PROSE_CLAUSE = ", and `unseed` leaves them";
+    /// C-V2-LAYOUT-A: the three surviving script paths move under the one v2 prefix (derive.py PATH); the frozen copies keep the old one.
+    static final String SUPERSEDED_DIR = "/usr/local/lib/temper-gate/";
+    static final String V2_GATE_LIB = "/usr/local/lib/temper-v2/gate/lib/";
+    /// C-V2-LAYOUT-B (CTO, C7): the two C7 acts run the narrow root program `provision/oomd-dropins` with the verb pinned, not `seed-host c7-on|c7-off`.
+    static final String C7_ON = "act: gate /usr/local/sbin/seed-host c7-on | target: the drop-ins and `systemd-oomd` (fixed by `seed-host`)";
+    static final String C7_ON_V2 = "act: gate /usr/local/lib/temper-v2/provision/oomd-dropins on | target: the drop-ins and `systemd-oomd` (fixed by `oomd-dropins`)";
+    static final String C7_OFF = "act: gate /usr/local/sbin/seed-host c7-off | target: the same";
+    static final String C7_OFF_V2 = "act: gate /usr/local/lib/temper-v2/provision/oomd-dropins off | target: the same";
 
     @Test
     void frozenCopies_areTheFrozenRows() {
@@ -48,6 +57,13 @@ class RowsPinTest {
     @Test
     void entryPointsRows_isTheFrozenCopyWithoutFirstActsMapLinesAndFromStage() {
         assertThat(GateData.md5("entry-points.rows")).isEqualTo(ENTRY_POINTS_ROWS_MD5);
+    }
+
+    @Test
+    void theFrozenCopies_keepTheSupersededPath_andTheLiveRowsHoldTheNewOneThreeTimes() {
+        assertThat(GateData.read("frozen-r13j/host-gates.rows")).contains(SUPERSEDED_DIR);
+        assertThat(GateData.read("host-gates.rows")).doesNotContain(SUPERSEDED_DIR);
+        assertThat(GateData.read("host-gates.rows").split(java.util.regex.Pattern.quote(V2_GATE_LIB), -1)).hasSize(4);
     }
 
     @Test
@@ -78,7 +94,7 @@ class RowsPinTest {
         var ids = new String(run.getInputStream().readAllBytes(), StandardCharsets.UTF_8).lines().toList();
 
         assertThat(run.waitFor(60, TimeUnit.SECONDS)).isTrue();
-        assertThat(ids).containsExactlyInAnyOrderElementsOf(RowsLint.DROPPED_IDS);
+        assertThat(ids).containsExactlyInAnyOrderElementsOf(Stream.concat(RowsLint.DROPPED_IDS.stream(), RowsLint.DROPPED_ROW_IDS.stream()).toList());
     }
 
     @Test
@@ -86,7 +102,7 @@ class RowsPinTest {
         var frozenGates = GateData.read("frozen-r13j/host-gates.rows");
         var frozenEntry = GateData.read("frozen-r13j/entry-points.rows");
         var gates = Arrays.stream(frozenGates.split("\n\n", -1))
-                          .filter(chunk -> RowsLint.DROPPED_IDS.stream().noneMatch(id -> idOf(chunk).equals("id: " + id)))
+                          .filter(chunk -> Stream.concat(RowsLint.DROPPED_IDS.stream(), RowsLint.DROPPED_ROW_IDS.stream()).noneMatch(id -> idOf(chunk).equals("id: " + id)))
                           .collect(Collectors.joining("\n\n"));
         var entryLines = frozenEntry.lines()
                                     .filter(l -> !l.isBlank() && !l.startsWith("#") && !l.startsWith("first-act: ") && !l.startsWith("map: "))
@@ -94,8 +110,8 @@ class RowsPinTest {
                                               ? l.replaceAll(" from S[0-9A-Z]+", "")
                                               : l)
                                     .toList();
-        assertThat(frozenGates).contains(PROSE_CLAUSE);
-        assertThat(GateData.read("host-gates.rows")).isEqualTo(gates.replace(PROSE_CLAUSE, ""));
+        assertThat(frozenGates).as("the prose clause names `unseed` inside the seed-host row, which is dropped whole").contains(PROSE_CLAUSE);
+        assertThat(GateData.read("host-gates.rows")).isEqualTo(gates.replace(C7_ON, C7_ON_V2).replace(C7_OFF, C7_OFF_V2).replace(SUPERSEDED_DIR, V2_GATE_LIB));
         assertThat(frozenEntry.lines().filter(l -> l.startsWith("first-act: ")).count()).isEqualTo(3);
         assertThat(frozenEntry.lines().filter(l -> l.startsWith("map: ")).count()).isEqualTo(3);
         assertThat(GateData.read("entry-points.rows").lines().filter(l -> !l.isBlank() && !l.startsWith("#")).toList()).isEqualTo(entryLines);

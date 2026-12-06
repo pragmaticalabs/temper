@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# make-root <dir>: a fake bigboy root (C-BB-AETHER-HUMAN): aether is the owner's own login account with a live user manager holding v1's five
+# user units (kiln.service, temper-controller.service, bb-co-gc.timer, bb-co-gc-pressure.timer, temper-alarm.timer) next to a unit of the
+# owner's own (desktop-sync.service); the system bb-jdk-update.timer; containers kiln-pg and temper-pg next to grafana; decoys that must stay
+# (ssh.service, cron.service, a system unit that runs as aether and is not v1's); a non-empty home, a crontab, linger, two groups, a key in
+# ~aether/.ssh and three aether processes (the owner's shell, v1's kiln and controller).
+# HASH sets the account's shadow hash (empty = empty password, "!..." = locked).
+set -eu
+R=$1; F=$R/fake; U=$R/home/aether/.config/systemd/user
+mkdir -p "$R/etc/cron.d" "$R/etc/ssh/sshd_config.d" "$R/etc/pam.d" "$R/usr/sbin" "$R/var/lib/systemd/linger" "$R/var/spool/cron/crontabs" "$R/var/spool/cron/atjobs" \
+  "$R/home/aether/.ssh" "$R/home/aether/bin" "$R/home/aether/kiln" "$U/default.target.wants" "$U/timers.target.wants" "$F/units/system" "$F/units/user" "$F/containers"
+printf '#!/bin/sh\n' > "$R/usr/sbin/nologin"; chmod +x "$R/usr/sbin/nologin"
+printf 'root:x:0:0:root:/root:/bin/bash\naether:x:1001:1001::/home/aether:/bin/bash\ntemper:x:1002:1002::/home/temper:/bin/bash\nalice:x:1003:1003::/home/alice:/bin/bash\nbob:x:1004:1004::/home/bob:/bin/bash\ncarol:x:1005:1005::/home/carol:/bin/bash\ndave:x:1006:1006::/home/dave:/bin/bash\n' > "$R/etc/passwd"
+printf 'root:x:0:\naether:x:1001:\ntemper:x:1002:\ndocker:x:998:alice,aether\nsudo:x:27:aether,bob\nusers:x:100:carol\n' > "$R/etc/group"
+printf 'root:*:20000:0:99999:7:::\naether:%s:20000:0:99999:7:::\n' "${HASH-\$6\$salt\$hash}" > "$R/etc/shadow"
+printf 'UsePAM yes\nPasswordAuthentication no\nPubkeyAuthentication yes\n' > "$R/etc/ssh/sshd_config"
+printf 'account required pam_unix.so\nsession required pam_unix.so\n' > "$R/etc/pam.d/sshd"
+printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA aether@laptop\n' > "$R/home/aether/.ssh/authorized_keys"
+printf '# aether bashrc\nexport PATH=$HOME/bin:$PATH\n' > "$R/home/aether/.bashrc"
+printf '#!/bin/sh\necho watch\n' > "$R/home/aether/bin/watch"
+printf '#!/bin/sh\necho kiln\n' > "$R/home/aether/kiln/run"
+: > "$R/var/lib/systemd/linger/aether"
+# pid user path args: the owner's shell, v1's kiln and controller (their ExecStart paths)
+printf '4001 aether /usr/bin/bash --login\n4002 aether /home/aether/kiln/run --port 9\n4003 aether /home/aether/kiln/controller --serve\n' > "$F/procs"
+unit() { # unit <scope> <name> <enabled> <active> <user> <exec> [triggers] [wd]
+  printf 'enabled=%s\nactive=%s\nuser=%s\nexec=%s\nwd=%s\ntriggers=%s\n' "$3" "$4" "$5" "$6" "${8:-}" "${7:-}" > "$F/units/$1/$2"
+}
+unit user kiln.service enabled active aether "/home/aether/kiln/run" "" /home/aether/kiln
+unit user temper-controller.service enabled active aether "/home/aether/kiln/controller" "" /home/aether/kiln
+unit user bb-co-gc.timer enabled active aether "/usr/bin/true" bb-co-gc.service
+unit user bb-co-gc-pressure.timer enabled active aether "/usr/bin/true" bb-co-gc-pressure.service
+unit user temper-alarm.timer enabled active aether "/usr/bin/true" temper-alarm.service
+unit user bb-co-gc.service static inactive aether "/home/aether/bin/gc"
+unit user bb-co-gc-pressure.service static inactive aether "/home/aether/bin/gc"
+unit user temper-alarm.service static inactive aether "/home/aether/bin/alarm"
+unit user desktop-sync.service enabled active aether "/home/aether/bin/watch"
+for u in kiln.service temper-controller.service desktop-sync.service; do : > "$U/default.target.wants/$u"; done
+for u in bb-co-gc.timer bb-co-gc-pressure.timer temper-alarm.timer; do : > "$U/timers.target.wants/$u"; done
+unit system bb-jdk-update.timer enabled active root "/usr/bin/true" bb-jdk-update.service
+unit system bb-jdk-update.service static inactive root "/usr/local/bin/bb-jdk-update"
+unit system aether-thing.service enabled active aether "/home/aether/bin/watch"
+unit system ssh.service enabled active root "/usr/sbin/sshd"
+unit system cron.service enabled active root "/usr/sbin/cron"
+container() { printf 'status=%s\npolicy=%s\nretries=%s\n' "$2" "$3" "${4:-0}" > "$F/containers/$1"; }
+container kiln-pg running always
+container temper-pg running unless-stopped
+container grafana running always
+printf '*/5 * * * * /home/aether/bin/bb-sockwatch\n# second line\n' > "$R/var/spool/cron/crontabs/aether"
+chmod -R go-w "$R"

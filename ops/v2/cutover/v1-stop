@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# v1-stop [--census] [--live <tip>]: bigbang-plan section 3 step 2, as the owner's root command on bigboy (C-BB-AETHER-HUMAN).
+# Stops and disables exactly v1: aether's user units kiln.service, temper-controller.service, bb-co-gc.timer, bb-co-gc-pressure.timer and
+# temper-alarm.timer, the system bb-jdk-update.timer, and stops the containers kiln-pg and temper-pg (restart policy no). Nothing else: aether is the
+# owner's own login account, so no lock, shell, expiry, linger, group, crontab or process is touched. The one write under ~aether is the enable
+# links of the five user units, made by aether's own user manager (the rollback restores them). The services those timers start (bb-co-gc.service,
+# bb-co-gc-pressure.service, temper-alarm.service, bb-jdk-update.service) are STOPPED when active, never disabled or recorded; the final check proves
+# them inactive (C-V246-R1: step 2 stops v1, a run the timers started must not outlive it).
+# DRY unless --live <tip>. Before acting it records the prior state (var/lib/temper-cutover/v1-record, root-only) and prints the rollback line.
+# --census only reads and prints the units that run as aether, in v1-units' format. Units that run as aether and are not in the stop list are
+# reported and left alone [guess: the owner's desktop user manager holds many units]. The final check proves that no v1 unit is active or enabled
+# and that no process runs from v1's directories; it does NOT prove that no process runs as aether.
+# Refuses (exit 1, nothing changed) while v1-units has a "# unverified" line or a glob, while a record exists, and when a read does not answer
+# (every host read goes through root-io: read / absent / unreadable). Exit 2 = RED: an act, the final check or a read after the first act failed.
+set -u
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT_IO=${HERE%/*}/lib/root-io
+SEAM=(); [ -z "${CUTOVER_ANCHOR:-}" ] || SEAM=(--seam-anchor "$CUTOVER_ANCHOR" --seam-uid "${CUTOVER_SEAM_UID:-0}")
+# the chain of this script and its lib is judged before the lib runs as root (item 5); everything the lib reads afterwards is trusted the same way
+if TRUST_MSG=$("$ROOT_IO" ${SEAM[@]+"${SEAM[@]}"} --root "${CUTOVER_ANCHOR:-/}" --trust "$HERE/${0##*/}" --trust "$HERE/cutover-lib.sh" canon 2>&1); then :
+else echo "REFUSE: root-io or the chain of ${0##*/} and cutover-lib.sh is not trusted (root-owned, not writable by others, no symlink): $TRUST_MSG" >&2; exit 1; fi
+. "$HERE/cutover-lib.sh"
+parse_args "$@"
+ROLLBACK_LINE="$HERE/temper-rollback --live ${TIP:-<tip>}"
+need_root
+load_account
+if [ $CENSUS = 0 ] && has_record; then refuse "a record already exists ($REC): v1-stop ran before. Run the rollback, or archive the record on purpose; recording again would overwrite the true prior state"; fi # guard:record-exists
+# --- the list: "<user|system|container> <exact name>" ---
+rdc "$HERE/v1-units" || refuse "no unit list $HERE/v1-units"
+LIST=$(grep -v '^[[:space:]]*#' <<< "$OUT")
+if [ $CENSUS = 0 ] && grep -q '# unverified' <<< "$LIST"; then refuse "$(grep -c '# unverified' <<< "$LIST") line(s) of v1-units are marked '# unverified'; replace them with the output of: v1-stop --census"; fi # guard:unverified
+LIST_SYS=() LIST_USER=() LIST_CT=()
+while read -r kind name; do
+  [[ $name != *[\*\?\[]* ]] || refuse "v1-units: '$name' is a glob; the stop list names exact units" # guard:glob
+  case $kind in
+    system) LIST_SYS+=("$name");; user) LIST_USER+=("$name");; container) LIST_CT+=("$name");;
+    *) refuse "v1-units: cannot read the line '$kind $name'";;
+  esac
+done < <(sed 's/[[:space:]]*#.*//' <<< "$LIST" | awk 'NF')
+
+# --- the census (S2), report only: members are what RUNS AS aether (system units by resolved uid, a timer through its service, every unit of
+# aether's user manager). The ones in the stop list are stopped; the others are left alone and reported ---
+SEEN=() OTHERS=()
+for scope in system user; do
+  if universe $scope; then :; else
+    [ $scope = user ] || refuse "cannot read the system manager (systemctl list-unit-files failed)"
+    refuse "aether's user manager does not answer: its units cannot be read (log in as aether or enable-linger, and rerun)"
+  fi
+  if [ $scope = system ]; then pats=(${LIST_SYS[@]+"${LIST_SYS[@]}"}); else pats=(${LIST_USER[@]+"${LIST_USER[@]}"}); fi
+  matched=()
+  for p in ${pats[@]+"${pats[@]}"}; do
+    if grep -Fqx -- "$p" <<< "$UN"; then matched+=("$p"); else echo "note: $scope $p is not on this host (nothing to stop)" >&2; fi
+  done
+  # stop order: timers, sockets and paths before the services they start
+  ordered=($(printf '%s\n' ${matched[@]+"${matched[@]}"} | awk '/\.(timer|socket|path)$/{print "0 "$0; next} NF{print "1 "$0}' | sort | awk '{print $2}'))
+  if [ $scope = system ]; then SYS_SET=(${ordered[@]+"${ordered[@]}"}); else USER_SET=(${ordered[@]+"${ordered[@]}"}); fi
+  # shellcheck disable=SC2086
+  members $scope $UN
+  triggered $scope ${matched[@]+"${matched[@]}"}
+  while IFS='|' read -r n ufs as mem; do
+    [ "$mem" = 1 ] && is_on "$ufs" "$as" || continue
+    SEEN+=("$scope $n  # enabled=$ufs active=$as")
+    [ "$n" != "user@$AUID.service" ] || continue # aether's user manager itself: its own, never reported as a stray unit
+    in=0; for k in ${matched[@]+"${matched[@]}"}; do [ "$k" = "$n" ] && in=1; done
+    [ $in = 1 ] || OTHERS+=("$scope $n  # enabled=$ufs active=$as")
+  done <<< "$MEM"
+done
+if [ $CENSUS = 1 ]; then
+  echo "# census $(date -u +%FT%TZ): units running as $AETHER (by uid), enabled or active (read only)"
+  [ ${#SEEN[@]} -eq 0 ] || printf '%s\n' "${SEEN[@]}"
+  exit 0
+fi
+if [ ${#OTHERS[@]} -gt 0 ]; then
+  { echo "note: ${#OTHERS[@]} unit(s) run as $AETHER and are not in the stop list; they are left alone:"
+    printf '  %s\n' "${OTHERS[@]}"; } >&2
+fi
+containers
+CT_SET=(); for c in ${LIST_CT[@]+"${LIST_CT[@]}"}; do if grep -Fqx -- "$c" <<< "$CT_ALL"; then CT_SET+=("$c"); else echo "note: container $c is not on this host (nothing to stop)" >&2; fi; done
+[ $((${#SYS_SET[@]} + ${#USER_SET[@]} + ${#CT_SET[@]})) -gt 0 ] || refuse "none of the v1 units or containers of v1-units is on this host: nothing to stop"
+
+# --- record the prior state, print the rollback line ---
+read_state
+v1_dirs
+if [ $LIVE = 1 ]; then
+  if make_dir 700 "$REC_DIR" && printf '# v1-stop record: the state before step 2 (read by temper-rollback)\n# tip %s\n# at %s\n%s\n' "$TIP" "$(date -u +%FT%TZ)" "$STATE" | put_file 600 "$REC"; then
+    echo "recorded: $REC ($(grep -c . <<< "$STATE") lines)"
+  else refuse "cannot write the record $REC"; fi
+else
+  echo "DRY: would record $(grep -c . <<< "$STATE") lines to $REC (mode 0600)"
+fi
+echo "rollback: $ROLLBACK_LINE"
+
+# --- the acts: user units, then system units (timers before their services), then containers. Nothing reaches the account. ---
+ACTING=$LIVE
+for scope in user system; do
+  if [ $scope = user ]; then set_=(${USER_SET[@]+"${USER_SET[@]}"}); else set_=(${SYS_SET[@]+"${SYS_SET[@]}"}); fi
+  for n in ${set_[@]+"${set_[@]}"}; do
+    read -r ufs as <<< "$(awk -v s=$scope -v n="$n" '$1=="unit"&&$2==s&&$3==n{print $4" "$5; exit}' <<< "$STATE")"
+    ! is_active "${as:-}" || act a1-stop-unit sc "$scope" stop "$n" # act:a1-stop-unit
+    if is_enabled "${ufs:-}"; then
+      act a2-disable-unit sc "$scope" disable "$n" # act:a2-disable-unit
+      act a2b-disable-runtime sc "$scope" disable --runtime "$n" # act:a2b-disable-runtime
+    fi
+  done
+done
+# the services the listed timers start (bb-co-gc.service...): stopped so that no run outlives step 2, never disabled, not recorded (the timers fire them again)
+trig_active
+while read -r scope n <&3; do # fd 3: the act (systemctl) must not read the list
+  [ -z "$n" ] || act a1b-stop-triggered sc "$scope" stop "$n" # act:a1b-stop-triggered
+done 3<<< "$TRIG_ACT"
+for c in ${CT_SET[@]+"${CT_SET[@]}"}; do
+  read -r st rp <<< "$(awk -v n="$c" '$1=="container"&&$2==n{print $3" "$4; exit}' <<< "$STATE")"
+  ! ct_up "${st:-}" || act a3-stop-container docker stop "$c" # act:a3-stop-container
+  [ "${rp:-no}" = no ] || act a4-no-restart docker update --restart=no "$c" # act:a4-no-restart
+done
+
+# --- the check: every v1 unit off, every container down with no restart policy, no process running from v1's directories ---
+if [ $LIVE = 1 ]; then
+  read_state
+  bad=$(awk "$FINAL_AWK" <<< "$STATE")
+  v1_procs
+  [ -z "$PROCS" ] || bad="$bad${bad:+$NL}$PROCS"
+  trig_active
+  [ -z "$TRIG_ACT" ] || bad="$bad${bad:+$NL}$(awk '{print "triggered service still active: " $0}' <<< "$TRIG_ACT")"
+  [ -z "$bad" ] || { echo "$bad" >&2; red "v1 is not fully stopped"; }
+  echo "v1-stop: done; v1 units off, v1 containers down, no process runs from v1's directories (tip $TIP); $AETHER and its processes are untouched"
+fi

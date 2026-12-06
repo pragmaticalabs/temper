@@ -1,7 +1,8 @@
 """The ledger grammar, defined once (C-LEDGER-FORM, E3b). Standard library only; loaded by temper-gate and by drift-read (each from the source it has checked, never imported).
 
 A ledger line is exactly 6 single-space fields, `<UTC> <act id> <md5 rows> <md5 terms> <rev> <sha>`, and the ledger ends with a
-newline. The last line governs: one pattern, no counting from the right, no older form. The act id and rev are an id token (the
+newline. The WHOLE ledger is read by this one total reader (C-V245-R1 F4): every line must match the one pattern, so a bad line anywhere, a blank
+line or a torn last line gives no reading; the last line then governs. No counting from the right, no older form. The act id and rev are an id token (the
 same alphabet as the gate's row ids; rev's alphabet is a guess: C-LEDGER-FORM names none). Reading the ledger never writes it: the
 ledger is appended by root install acts.
 """
@@ -14,9 +15,11 @@ LEDGER_LINE = re.compile(rb"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2
 
 
 def ledger_last_line(ledger):
-    """The (md5 rows, md5 terms, rev) of the ledger's last line, or None when the ledger has no well-formed last line (the caller refuses)."""
-    last = ledger[:-1].rsplit(b"\n", 1)[-1] if ledger.endswith(b"\n") else b""
-    m = LEDGER_LINE.fullmatch(last)
-    if m is None:
+    """The (md5 rows, md5 terms, rev) of the ledger's last line, or None when ANY line of the ledger is malformed, the ledger is empty or does not end with
+    a newline (the caller refuses): the whole ledger is parsed, not its last line."""
+    if not ledger.endswith(b"\n"):
         return None
-    return tuple(m.group(i).decode("ascii") for i in (1, 2, 3))
+    matches = [LEDGER_LINE.fullmatch(line) for line in ledger[:-1].split(b"\n")]
+    if any(m is None for m in matches):
+        return None
+    return tuple(matches[-1].group(i).decode("ascii") for i in (1, 2, 3))

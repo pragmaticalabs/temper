@@ -59,7 +59,7 @@ class GateInputsTest {
     void aReinstallAppendsALine_andOnlyTheLastGoverns() throws Exception {
         host.write("etc/temper/terms", GateFixture.TERMS + "memfree 1\n");
         assertThat(host.run("--check", "reboot").rc()).as("rewritten, not yet installed").isEqualTo(83);
-        host.install("seed-host-apply");
+        host.install("capped-row-apply");
         assertThat(host.run("--check", "reboot").rc()).as("the install act appended its line").isZero();
         assertThat(Files.readAllLines(dir.resolve("etc/temper/ledger"))).hasSize(2);
     }
@@ -68,7 +68,7 @@ class GateInputsTest {
     void aHostBeforeItsFirstAct_is83_neverZero() throws Exception {
         Files.delete(dir.resolve("etc/temper/ledger"));
         assertThat(host.run("--check", "reboot").rc()).as("no ledger").isEqualTo(83);
-        host.install("seed-host-apply");
+        host.install("capped-row-apply");
         Files.delete(dir.resolve("etc/temper/terms"));
         assertThat(host.run("--check", "reboot").rc()).as("no terms").isEqualTo(83);
         for (var name : INPUTS) Files.deleteIfExists(dir.resolve("etc/temper/" + name));
@@ -124,7 +124,46 @@ class GateInputsTest {
         var result = host.run("--check", "reboot");
 
         assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains("ledger has no well-formed last line");
+        assertThat(result.err()).contains("ledger is not well formed (a line, or the ending newline)");
+    }
+
+    /// C-V245-R1 F4 (C-LEDGER-FORM): the WHOLE ledger is read by the one total reader, not its last line: any bad line, in the middle or the torn
+    /// last one, is 83 even when the last line is well formed. The control (every line well formed) is green: aReinstallAppendsALine_andOnlyTheLastGoverns.
+    @ParameterizedTest
+    @CsvSource({"garbage", "blank", "five-fields", "seven-fields", "uppercase-md5", "double-space", "bad-utc", "two-word-act"})
+    void aBadMiddleLedgerLine_is83(String defect) throws Exception {
+        var file = dir.resolve("etc/temper/ledger");
+        var good = Files.readString(file);
+        var f = good.stripTrailing().split(" ");
+        var bad = switch (defect) {
+            case "garbage" -> "garbage\n";
+            case "blank" -> "\n";
+            case "five-fields" -> String.join(" ", f[0], f[1], f[2], f[3], f[5]) + "\n";
+            case "seven-fields" -> good.stripTrailing() + " extra\n";
+            case "uppercase-md5" -> good.replace(f[2], f[2].toUpperCase());
+            case "double-space" -> good.replace(f[1] + " ", f[1] + "  ");
+            case "bad-utc" -> good.replace(f[0], "yesterday");
+            default -> good.replace(f[1], "seed host");
+        };
+
+        Files.writeString(file, good + bad + good);
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).isEqualTo(83);
+        assertThat(result.err()).startsWith("temper-gate: refuse 83 ");
+    }
+
+    /// A last line that is well formed but has no newline (a torn append that happened to cut at the end of the text): 83. A pin, green before.
+    @Test
+    void aWellFormedLastLineWithoutItsNewline_is83() throws Exception {
+        var file = dir.resolve("etc/temper/ledger");
+        var good = Files.readString(file);
+
+        Files.writeString(file, good + good.stripTrailing());
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+
+        assertThat(host.run("--check", "reboot").rc()).isEqualTo(83);
     }
 
     /// One mutation per gap: a ledger field separator that is anything but one space (a longer run, or a tab) is 83, in each of
@@ -242,10 +281,10 @@ class GateInputsTest {
 
     @Test
     void aRowWithNoCheckFormCondition_is83_neverZero() throws Exception {
-        var result = host.run("--check", "seed-host");
+        var result = host.run("--check", "capped-row");
 
         assertThat(result.rc()).isEqualTo(83);
-        assertThat(result.err()).contains("row seed-host has no check-form condition");
+        assertThat(result.err()).contains("row capped-row has no check-form condition");
     }
 
     @Test

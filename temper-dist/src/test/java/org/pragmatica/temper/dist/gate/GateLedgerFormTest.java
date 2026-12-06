@@ -65,7 +65,7 @@ class GateLedgerFormTest {
         ledger("2026-12-04T00:00:00Z first-act %s %s rev0 %s\n".formatted(md5("host-gates.rows"), md5("terms"), GateFixture.SHA));
         var result = host.run("--check", "drift-read");
 
-        assertThat(result.err()).as("the six-field line is well formed").doesNotContain("ledger has no well-formed last line");
+        assertThat(result.err()).as("the six-field line is well formed").doesNotContain("ledger is not well formed (a line, or the ending newline)");
         assertThat(result.rc()).isZero();
     }
 
