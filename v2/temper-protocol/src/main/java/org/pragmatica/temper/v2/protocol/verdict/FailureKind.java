@@ -7,13 +7,15 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.wire.WireName;
 
 
-/// The parenthesised part of `FAILED(...)` (VR1 rules 4, 6, 7, 8; exit table 10).
+/// The parenthesised part of `FAILED(...)` (VR1 rules 4, 6, 7, 8; exit table 10). `control-red` (rule 7, a mutate unit that exited with the control-red
+/// code and recorded no kill verdict, C-S6-SPLIT G6) has its own wait code, 16.
 public enum FailureKind implements WireName {
     TIMEOUT("timeout"),
     OOM("oom"),
     TESTS("tests"),
     RC("rc"),
-    MISSING_CLASSES("missing-classes");
+    MISSING_CLASSES("missing-classes"),
+    CONTROL_RED("control-red");
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown failure kind: %s");
     private final String text;
     FailureKind(String text) {

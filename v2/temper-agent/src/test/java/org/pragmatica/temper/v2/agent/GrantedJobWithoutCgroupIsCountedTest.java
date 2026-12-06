@@ -6,6 +6,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.book.Decision;
 import org.pragmatica.temper.v2.agent.book.Refusal;
 
+import org.pragmatica.temper.v2.agent.memory.Headroom;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -22,21 +23,21 @@ class GrantedJobWithoutCgroupIsCountedTest {
     @Test
     void aGrantedJobWithNoCgroupCountsItsGrantedSizeAndSubtractsNoResidue(@TempDir Path root) {
         var standing = BookFixture.admission(BookFixture.host(root),
-                                             FakeTickets.empty().granted("g1", 3 * GIB))
+                                             FakeTickets.empty().granted("g00000000001", 3 * GIB))
                                   .standing()
                                   .unwrap();
 
         assertThat(standing.residue()).isEqualTo(BookFixture.HOLDER);
         assertThat(standing.h()).isEqualTo(8 * GIB);
         assertThat(standing.book()).isEqualTo(3 * GIB);
-        assertThat(standing.free()).isEqualTo(5 * GIB);
+        assertThat(Headroom.free(standing.h(), standing.book())).isEqualTo(5 * GIB);
     }
 
     @Test
     void anOfferThatFitsBesideItIsAccepted(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root),
-                                              FakeTickets.empty().granted("g1", 3 * GIB));
-        var offer = BookFixture.offer("t1", 5 * GIB);
+                                              FakeTickets.empty().granted("g00000000001", 3 * GIB));
+        var offer = BookFixture.offer("t00000000001", 5 * GIB);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.accepted(offer, 5 * GIB));
     }
@@ -44,8 +45,8 @@ class GrantedJobWithoutCgroupIsCountedTest {
     @Test
     void anOfferThatDoesNotFitBesideItIsRefusedNotFailed(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root),
-                                              FakeTickets.empty().granted("g1", 3 * GIB));
-        var offer = BookFixture.offer("t1", 5 * GIB + 1);
+                                              FakeTickets.empty().granted("g00000000001", 3 * GIB));
+        var offer = BookFixture.offer("t00000000001", 5 * GIB + 1);
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.refused(offer,
                                                                                                Refusal.OVER_HEADROOM));
@@ -54,7 +55,7 @@ class GrantedJobWithoutCgroupIsCountedTest {
     @Test
     void aJobWithAcceptAndGrantAndNoCgroupCountsOnce(@TempDir Path root) {
         var standing = BookFixture.admission(BookFixture.host(root),
-                                             FakeTickets.empty().accepted("a1", SEQ, 2 * GIB).granted("a1", 2 * GIB))
+                                             FakeTickets.empty().accepted("a00000000001", SEQ, 2 * GIB).granted("a00000000001", 2 * GIB))
                                   .standing()
                                   .unwrap();
 

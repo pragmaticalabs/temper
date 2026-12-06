@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `H_ctl_override` are upper-case; every other key is snake_case. A controller or agent written from the design reads them.
 class WireKeysTest {
     private static final org.pragmatica.json.JsonMapper MAPPER = ProtocolJson.mapper();
-    private static final TicketId ID = TicketId.ticketId("t1").unwrap();
+    private static final TicketId ID = TicketId.ticketId("t00000000001").unwrap();
 
     private static PollBody poll() {
         return new PollBody(7, "agent-1", "sha256:terms", 8L << 30, 4L << 30, 3L << 20, 1L << 30, 1L << 20,

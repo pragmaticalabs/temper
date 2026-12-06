@@ -4,12 +4,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.stream.Collectors;
+import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.parse.Number;
+import org.pragmatica.temper.v2.agent.seam.Grammar.Field;
+import org.pragmatica.temper.v2.agent.seam.Grammar.Form;
 import org.pragmatica.temper.v2.agent.seam.Grammar.Shape;
 import org.pragmatica.temper.v2.agent.seam.Grammar.Unit;
 import org.pragmatica.temper.v2.agent.seam.HostTable.Figure;
@@ -24,7 +27,8 @@ import static org.pragmatica.lang.Result.success;
 /// of a file against the file's `Grammar`, and `read` and `find` are the only ways a host file's text enters the agent. A
 /// line the grammar does not fit, an unknown unit, a repeated key or a read cut short is a failure, never a zero or a smaller
 /// number; a key the grammar does not name is checked against the generic line form and its value is never read (the one rule
-/// of `Grammar`); `number` reads one token of text that is not a file (a command's output). `HostReadGateTest` refuses any other
+/// of `Grammar`); a file of one line of text and a command's one record are read by the same parser against the grammar's form
+/// (C-S2-PARSE-4, C-S2-PARSE-5); `number` reads one token of text that is not a file (a command's output). `HostReadGateTest` refuses any other
 /// parsing of host text in the agent's main code.
 public sealed interface HostText {
     /// The file of a table entry that has no cgroup in it, read against the entry's grammar.
@@ -40,6 +44,13 @@ public sealed interface HostText {
                    .flatMap(files::read)
                    .flatMap(text -> table(file.grammar(),
                                           text));
+    }
+
+    /// The file of a per-process table entry, for the pid (`/proc/<pid>/status`), read against the entry's grammar.
+    static Result<HostTable> read(HostFiles files, HostPath file, long pid) {
+        return files.read(file.of(pid))
+                    .flatMap(text -> table(file.grammar(),
+                                           text));
     }
 
     /// Like `read`, for a file whose absence is an answer (`none`, the three-way read of `HostFiles.find`); a file that is
@@ -64,9 +75,97 @@ public sealed interface HostText {
         return table(file.grammar(), text).map(table -> some(table));
     }
 
-    /// The text read against the grammar: a text that ends inside a line is unreadable, then the header, then every line, then
-    /// the required keys. The table holds the figures of the keys the grammar names and nothing of any other key.
+    /// The text read against the grammar, by the grammar's form: lines (a text that ends inside a line is unreadable, then the header,
+    /// then every line, then the required keys; the table holds the figures of the keys the grammar names and nothing of any other
+    /// key), one line of text, one record, one line of words, or an opening line.
     static Result<HostTable> table(Grammar grammar, String text) {
+        return switch (grammar.form()) {
+            case Form.Lines _ -> lines(grammar, text);
+            case Form.Text form -> oneText(grammar, form, text);
+            case Form.Records form -> oneRecord(grammar, form, text);
+            case Form.Opening form -> opened(grammar, form, text);
+            case Form.Words _ -> oneWords(grammar, text);
+            case Form.Mounts _ -> mounts(grammar, text);
+        };
+    }
+
+    /// A text of mounts: complete lines, one or more, each one mount (`id parent major:minor root point options [optional fields] - type
+    /// source super-options`). The table holds, under each filesystem type, the super-options of every mount of that type, in the order
+    /// of the lines; the mount options column is the mount's own and is never read.
+    private static Result<HostTable> mounts(Grammar grammar, String text) {
+        return complete(grammar.what(),
+                        text).flatMap(whole -> inOrder(whole.lines().map(line -> mount(grammar, line)).toList()))
+                       .flatMap(found -> mountsPresent(grammar, found))
+                       .map(found -> mountTable(grammar, found));
+    }
+
+    private static Result<List<Mount>> mountsPresent(Grammar grammar, List<Mount> found) {
+        return found.isEmpty()
+               ? HostError.Malformed.malformed(grammar.what(),
+                                               "no mount")
+                                    .result()
+               : success(found);
+    }
+
+    private static HostTable mountTable(Grammar grammar, List<Mount> found) {
+        return HostTable.hostTable(grammar.what(),
+                                   Map.of(),
+                                   Map.of(),
+                                   Map.of(),
+                                   found.stream()
+                                        .collect(Collectors.groupingBy(Mount::type,
+                                                                       Collectors.flatMapping(mount -> mount.options()
+                                                                                                            .stream(),
+                                                                                              Collectors.toList()))));
+    }
+
+    private static Result<Mount> mount(Grammar grammar, String line) {
+        var columns = columns(line);
+        var separator = mountSeparator(columns);
+
+        return fitsMount(columns, separator)
+               ? success(Mount.mount(columns.get(separator + 1),
+                                     List.of(columns.get(separator + 3).split(",", -1))))
+               : HostError.Malformed.malformed(grammar.what(),
+                                               "not a mount: " + line)
+                                    .result();
+    }
+
+    /// The column of the `-` that ends a mount's optional fields (after id, parent, major:minor, root, point and options), or `-1`.
+    private static int mountSeparator(List<String> columns) {
+        return IntStream.range(6,
+                               columns.size())
+                        .filter(index -> columns.get(index)
+                                                .equals("-"))
+                        .findFirst()
+                        .orElse(-1);
+    }
+
+    /// A mount fits when the separator is there, exactly the type, the source and the super-options follow it, the id and the parent
+    /// are numbers and the device is `major:minor`.
+    private static boolean fitsMount(List<String> columns, int separator) {
+        return separator >= 6
+               && columns.size() == separator + 4
+               && isNumber(columns.get(0))
+               && isNumber(columns.get(1))
+               && isDevice(columns.get(2));
+    }
+
+    private static boolean isDevice(String column) {
+        var parts = column.split(":", -1);
+
+        return parts.length == 2
+               && isNumber(parts[0])
+               && isNumber(parts[1]);
+    }
+
+    private static boolean isNumber(String column) {
+        return ! column.isEmpty()
+               && column.chars()
+                        .allMatch(code -> code >= '0' && code <= '9');
+    }
+
+    private static Result<HostTable> lines(Grammar grammar, String text) {
         return complete(grammar.what(),
                         text).flatMap(whole -> body(grammar, whole))
                        .flatMap(lines -> readings(grammar, lines))
@@ -74,14 +173,156 @@ public sealed interface HostText {
                        .map(readings -> assembled(grammar, readings));
     }
 
+    /// The one line of a text that is a line and no more: a text that ends inside it, holds none (a blank line is none), or holds a
+    /// second is unreadable.
+    private static Result<String> theOnlyLine(Grammar grammar, String text) {
+        return complete(grammar.what(),
+                        text).map(whole -> whole.lines()
+                                                .toList())
+                       .flatMap(lines -> exactlyOne(grammar, lines));
+    }
+
+    private static Result<String> exactlyOne(Grammar grammar, List<String> lines) {
+        return lines.size() == 1 && !lines.getFirst()
+                                          .isBlank()
+               ? success(lines.getFirst())
+               : HostError.Malformed.malformed(grammar.what(),
+                                               "not exactly one line: " + lines.size() + " lines")
+                                    .result();
+    }
+
+    /// One line of the lead and an absolute path: the table holds the path.
+    private static Result<HostTable> oneText(Grammar grammar, Form.Text form, String text) {
+        return theOnlyLine(grammar, text).flatMap(line -> path(grammar, form, line))
+                          .map(path -> HostTable.hostTable(grammar.what(),
+                                                           path));
+    }
+
+    private static Result<String> path(Grammar grammar, Form.Text form, String line) {
+        return line.startsWith(form.lead()) && line.startsWith("/",
+                                                               form.lead().length())
+               ? success(line.substring(form.lead().length()))
+               : HostError.Malformed.malformed(grammar.what(),
+                                               "not " + form.lead() + " and an absolute path: " + line)
+                                    .result();
+    }
+
+    /// A text whose first line is the form's line: the table holds that line.
+    private static Result<HostTable> opened(Grammar grammar, Form.Opening form, String text) {
+        return Option.from(text.lines().findFirst())
+                     .filter(form.line()::equals)
+                     .toResult(HostError.Malformed.malformed(grammar.what(),
+                                                             "does not open with " + form.line()))
+                     .map(line -> HostTable.hostTable(grammar.what(),
+                                                      line));
+    }
+
+    /// One line of words at single spaces: the table holds them as the names under the grammar's `what`.
+    private static Result<HostTable> oneWords(Grammar grammar, String text) {
+        return theOnlyLine(grammar, text).map(line -> List.of(line.split(" ", -1)))
+                          .flatMap(words -> unempty(grammar, words))
+                          .map(words -> HostTable.hostTable(grammar.what(),
+                                                            Map.of(),
+                                                            Map.of(),
+                                                            Map.of(),
+                                                            Map.of(grammar.what(),
+                                                                   words)));
+    }
+
+    private static Result<List<String>> unempty(Grammar grammar, List<String> words) {
+        return words.stream()
+                    .noneMatch(String::isEmpty)
+               ? success(words)
+               : HostError.Malformed.malformed(grammar.what(),
+                                               "a word of the line is empty")
+                                    .result();
+    }
+
+    /// One record: its fields at the separator, as many as the grammar declares, each of its kind.
+    private static Result<HostTable> oneRecord(Grammar grammar, Form.Records form, String text) {
+        return theOnlyLine(grammar, text).map(line -> List.of(line.split(Pattern.quote(form.separator()),
+                                                                         - 1)))
+                          .flatMap(fields -> withCount(grammar, form, fields))
+                          .flatMap(fields -> recorded(grammar, form, fields));
+    }
+
+    private static Result<List<String>> withCount(Grammar grammar, Form.Records form, List<String> fields) {
+        return fields.size() == form.fields()
+                                    .size()
+               ? success(fields)
+               : HostError.Malformed.malformed(grammar.what(),
+                                               "not a record of " + form.fields()
+                                                                        .size()
+                                              + " fields: " + fields.size()
+                                              + " fields")
+                                    .result();
+    }
+
+    private static Result<HostTable> recorded(Grammar grammar, Form.Records form, List<String> fields) {
+        return numbered(grammar, form, fields).map(figures -> HostTable.hostTable(grammar.what(),
+                                                                                  figures,
+                                                                                  Map.of(),
+                                                                                  words(form, fields),
+                                                                                  Map.of()));
+    }
+
+    /// The figures of the NUMBER fields: every one is checked as a number, and the ones with a name are kept.
+    private static Result<Map<String, Figure>> numbered(Grammar grammar, Form.Records form, List<String> fields) {
+        return inOrder(IntStream.range(0,
+                                       fields.size())
+                                .filter(index -> kindOf(form, index) == Field.Kind.NUMBER)
+                                .mapToObj(index -> numberCell(grammar.what(),
+                                                              form.fields().get(index).name(),
+                                                              fields.get(index)))
+                                .toList()).map(HostText::kept);
+    }
+
+    private static Result<Map.Entry<String, Figure>> numberCell(String what, String name, String field) {
+        return figure(what, name, Shape.NUMBER, field).map(figure -> Map.entry(name, figure));
+    }
+
+    private static <V> Map<String, V> kept(List<Map.Entry<String, V>> entries) {
+        return entries.stream()
+                      .filter(HostText::named)
+                      .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
+
+    private static boolean named(Map.Entry<String, ?> entry) {
+        return ! entry.getKey()
+                      .isEmpty();
+    }
+
+    private static Map<String, String> words(Form.Records form, List<String> fields) {
+        return IntStream.range(0,
+                               fields.size())
+                        .filter(index -> kindOf(form, index) == Field.Kind.WORD && !form.fields()
+                                                                                        .get(index)
+                                                                                        .name()
+                                                                                        .isEmpty())
+                        .boxed()
+                        .collect(Collectors.toMap(index -> form.fields()
+                                                               .get(index)
+                                                               .name(),
+                                                  fields::get));
+    }
+
+    private static Field.Kind kindOf(Form.Records form, int index) {
+        return form.fields()
+                   .get(index)
+                   .kind();
+    }
+
     /// A decimal number that is not negative: one token of text that is not a host file, and the only parse of a figure of
     /// any host file (`figure` goes through it). Every figure of the agent is a byte count or an event count, which no kernel
     /// prints below zero; a negative one is unreadable, never a smaller bound (a negative `memory.current` raises `H`).
     static Result<Long> number(String what, String text) {
-        return Number.parseLong(text.trim())
-                     .mapError(cause -> HostError.Malformed.malformed(what,
-                                                                      cause.message()))
-                     .flatMap(value -> nonNegative(what, value));
+        return signed(what, text).flatMap(value -> nonNegative(what, value));
+    }
+
+    /// A decimal number of either sign, for the output of a command whose property is signed (`OOMScoreAdjust` is -950): not a
+    /// figure of a host file, so the byte-count rule of `number` does not apply to it.
+    static Result<Long> signed(String what, String text) {
+        return Number.parseLong(text.trim()).mapError(cause -> HostError.Malformed.malformed(what, cause.message()));
     }
 
     private static Result<Long> nonNegative(String what, long value) {

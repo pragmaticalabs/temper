@@ -35,7 +35,7 @@ class JobBookTypeKeysByEntryIdTest {
 
     @Test
     void everyEntryIsFoundUnderItsOwnId() {
-        var entries = List.of(entry("t1", GIB), entry("t2", 2 * GIB), entry("t3", 3 * GIB));
+        var entries = List.of(entry("t00000000001", GIB), entry("t00000000002", 2 * GIB), entry("t00000000003", 3 * GIB));
         var book = JobBook.jobBook(entries).unwrap();
 
         for (var entry : entries) {

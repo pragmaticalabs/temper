@@ -3,54 +3,250 @@ package org.pragmatica.temper.v2.agent.adapter;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Contract;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.TerminalOperation;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.book.Cancellation;
+import org.pragmatica.temper.v2.agent.book.Retirement;
+import org.pragmatica.temper.v2.agent.book.Revocation;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
-import org.pragmatica.temper.v2.agent.entry.Unwired;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
+import org.pragmatica.temper.v2.agent.memory.CgroupMount;
+import org.pragmatica.temper.v2.agent.memory.Cgroups;
+import org.pragmatica.temper.v2.agent.mutate.adapter.MutateProcess;
+import org.pragmatica.temper.v2.agent.unit.IdentityStop;
+import org.pragmatica.temper.v2.agent.unit.JobStart;
+import org.pragmatica.temper.v2.agent.unit.SealSweep;
+import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
+import org.pragmatica.temper.v2.agent.unit.Sealer;
+import org.pragmatica.temper.v2.agent.unit.UnitArgv;
+import org.pragmatica.temper.v2.agent.unit.UnitStarter;
+import org.pragmatica.temper.v2.agent.upload.AckHandler;
+import org.pragmatica.temper.v2.agent.upload.RecordUploader;
 
 import static org.pragmatica.lang.Unit.unit;
 
 
 /// The agent's entry point (design 5.1): read the environment, refuse to start without a key or on a controller that is not
 /// local, wire the loop and run it. `assemble` is the whole of it but the run, so the refusals are tested without a process.
-/// The seams still `Unwired` (window, job book, drift) are listed in the S2 WP7 facts; they are the places to wire once those
-/// merge.
+/// The poll source and the job book's decisions are the host's (`HostPollSource`, `HostBook`: the guards, `H`, the `b` bound, the drift
+/// guard read at every poll: `HostDrift`); what is still pending is the answer's extras (window, `H_ctl_override`, acks, self-update:
+/// `HostExtras` fails on one it is given). The seal chain is wired (S-START-b): a sweep per poll reads each started unit through the job uid's
+/// manager and seals an ended one (`SealSweep`, `Sealer`, `DiskRecordWriter`, `RecordEncoding`), `sealed[]` lists the durable records with their
+/// hashes, `held[]` and `unknown[]` are the book's. The job book's starting writes (`accept.json`, `grant.json`, the unit start, the discard of older
+/// epochs: `JobBookWriter`) and the unit stop (`IdentityStop`) are wired (S-START); `revoked[]`, `cancels[]` and `410` are wired:
+/// `Revocation` and `Retirement`.
 public sealed interface AgentMain {
+    /// The deadline of one `systemctl`, `systemd-run` or window read: a hung command fails the poll, never holds it.
+    Duration COMMAND_LIMIT = Duration.ofSeconds(30);
+    /// The host's root: the production agent reads the machine it runs on.
+    Path HOST = Path.of("/");
+    /// The argument that makes the agent's jar the mutate driver instead of the agent.
+    String MUTATE = "mutate";
+
     @Contract
     static void main(String[] args) {
-        runAgent(System.getenv());
+        mutating(args).fold(() -> runAgent(System.getenv()), rest -> exit(MutateProcess.start(rest)));
+    }
+
+    /// `temper-agent mutate <job.json>` is the mutate unit's main process (MU1, G2: `job.sh` execs it); the arguments after `mutate`.
+    private static Option<List<String>> mutating(String[] args) {
+        return Option.option(args)
+                     .filter(given -> given.length > 0 && given[0].equals(MUTATE))
+                     .map(given -> List.of(given).subList(1, given.length));
+    }
+
+    @TerminalOperation
+    private static Unit exit(int code) {
+        System.exit(code);
+
+        return unit();
     }
 
     @TerminalOperation
     private static Unit runAgent(Map<String, String> env) {
-        return assemble(env).fold(AgentMain::refuse, AgentMain::serve);
+        return run(env, HOST, AgentMain::sleep, () -> true, built -> built).fold(AgentMain::refuse, done -> done);
     }
 
-    static Result<PollLoop> assemble(Map<String, String> env) {
-        return AgentEnvironment.read(env).flatMap(config -> AgentEnvironment.stateDir(env).map(dir -> loop(config, dir)));
+    /// The entry path: assemble, hand the built loop through `adjust`, then run it while `running` holds, waiting with `sleeper` between
+    /// polls. A refusal is the failure and no poll was made; `main` turns it into exit 2 (`refuse`). The sleeper, the stop signal and
+    /// `adjust` are parameters so a test drives the real start of the loop without a clock and swaps the loop's snapshot source and
+    /// transport for counting fakes; production passes the identity.
+    @TerminalOperation
+    static Result<Unit> run(Map<String, String> env,
+                            Path host,
+                            Fn1<Result<Unit>, Duration> sleeper,
+                            BooleanSupplier running,
+                            Fn1<PollLoop, PollLoop> adjust) {
+        return run(env, host, AgentSeams.production(), sleeper, running, adjust);
     }
 
-    private static PollLoop loop(AgentConfig config, Path dir) {
+    /// The same entry over the given seams (`AgentSeams`): the host's command seam, the stop's decoration and the sweep's alarm sink.
+    @TerminalOperation
+    static Result<Unit> run(Map<String, String> env,
+                            Path host,
+                            AgentSeams seams,
+                            Fn1<Result<Unit>, Duration> sleeper,
+                            BooleanSupplier running,
+                            Fn1<PollLoop, PollLoop> adjust) {
+        return assemble(env, host, seams).map(adjust::apply)
+                       .map(loop -> serve(loop, sleeper, running));
+    }
+
+    /// The production wiring over the host rooted at `host` (production: `/`): the cgroup2 mount is checked first (N1: a mount carrying
+    /// `memory_localevents` refuses the start, so no loop exists to poll), then units start, stop and are read through the host's
+    /// `systemctl` and `systemd-run` under the user manager of the job uid (`TEMPER_AGENT_UID`), and the stop checks a unit's recorded
+    /// identity before it stops anything (`IdentityStop`). The command seam, the stop's decoration and the alarm sink are the given `AgentSeams`
+    /// (production: `AgentSeams.production()`).
+    static Result<PollLoop> assemble(Map<String, String> env, Path host, AgentSeams seams) {
+        return CgroupMount.checked(HostAdapters.rootedFiles(host)).flatMap(_ -> assembled(env, host, seams));
+    }
+
+    private static Result<PollLoop> assembled(Map<String, String> env, Path host, AgentSeams seams) {
+        return Result.all(AgentEnvironment.read(env),
+                          AgentEnvironment.stateDir(env),
+                          AgentEnvironment.unitArgv(env))
+                     .map((config, dir, argv) -> loop(config, dir, argv, host, seams));
+    }
+
+    private static PollLoop loop(AgentConfig config, Path dir, UnitArgv plain, Path host, AgentSeams seams) {
+        var runner = seams.runner();
+        var argv = plain.withWorkspaces(dir.resolve("ws").toString());
         var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
+        var files = HostAdapters.rootedFiles(host);
+        var ticketsDir = dir.resolve("tickets");
+        var onDisk = onHost(host, ticketsDir);
+        var ticketFiles = DiskTickets.diskTickets(HostDirectories.rootedDirectories(host), files, ticketsDir.toString());
+        var tickets = BookStores.jsonStore(ticketFiles);
+        var terms = TermsProgram.installed(dir.toString(),
+                                           WriteRoots.roots(dir.toString()));
+        var disk = HostAdapters.fileStoreDisk();
+        var refusals = Refusals.refusals();
+        var identities = UnitIdentityFile.unitIdentityFile(onDisk);
+        var stop = seams.stopping().apply(IdentityStop.identityStop(runner, argv.manager(), identities));
+        var window = RunWindow.runWindow(ticketFiles,
+                                         WindowAdapters.reader(host, runner, HostClock.system()));
+        var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop);
+        var unknowns = Unknowns.unknowns();
+        var failures = Failures.failures();
+        Consumer<TicketAlarm> alarms = ((Consumer<TicketAlarm>) failures::record).andThen(seams.alarms());
+        var sealer = Sealer.sealer(runner,
+                                   argv.manager(),
+                                   window,
+                                   tickets,
+                                   RecordEncoding.jsonCodec(),
+                                   DiskRecordWriter.diskRecordWriter(onDisk),
+                                   stop,
+                                   seams.findings(),
+                                   DiskArchiveStore.diskArchiveStore(onDisk));
+        var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
+        var uploads = worker("temper-agent-uploads");
+        var prepares = worker("temper-agent-prepares");
+        var sources = seams.preparations()
+                           .or(() -> JobSources.jobSources(HttpSourceFetch.httpSourceFetch(client,
+                                                                                           config.controller(),
+                                                                                           config.key()),
+                                                           seams.git(),
+                                                           onHost(host,
+                                                                  dir.resolve("mirror")),
+                                                           onHost(host,
+                                                                  dir.resolve("ws")),
+                                                           seams.prepareDeadline(),
+                                                           HostClock.system(),
+                                                           prepares));
+        var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(onDisk), sources::forget);
+        var sweep = SealSweep.sealSweep(tickets,
+                                        identities,
+                                        runner,
+                                        argv.manager(),
+                                        sealer,
+                                        config.host(),
+                                        HostPollSource.AGENT_VERSION,
+                                        HostClock.system(),
+                                        sources,
+                                        alarms);
+        var creation = DiskTicketCreation.diskTicketCreation(onDisk);
+        var bytes = DiskTicketBytes.diskTicketBytes(ticketFiles, files, host, ticketsDir.toString());
+        var buffer = DiskUploadBuffer.diskUploadBuffer(onDisk);
+        Consumer<Alarm> raised = alarm -> System.err.println(alarmLine(alarm));
+        var writer = JobBookWriter.jobBookWriter(tickets,
+                                                 creation,
+                                                 window,
+                                                 JobStart.jobStart(tickets, identities, starter, sources),
+                                                 EpochDiscard.epochDiscard(tickets, ticketFiles, revocation),
+                                                 revocation,
+                                                 Retirement.retirement(tickets, revocation),
+                                                 sweep);
 
-        return PollLoop.pollLoop(Unwired.source(),
-                                 HttpPollTransport.httpPollTransport(HttpClient.newHttpClient(),
-                                                                     config.controller(),
-                                                                     config.key(),
-                                                                     hooks),
-                                 Unwired.book(),
-                                 Unwired.extras(),
+        return PollLoop.pollLoop(HostPollSource.hostPollSource(files,
+                                                               tickets,
+                                                               bytes,
+                                                               Cgroups.AGENT,
+                                                               disk,
+                                                               terms,
+                                                               refusals,
+                                                               unknowns,
+                                                               failures,
+                                                               HostDrift.hostDrift(files,
+                                                                                   TreeAdapters.rootedTree(host),
+                                                                                   runner,
+                                                                                   terms),
+                                                               raised),
+                                 HttpPollTransport.httpPollTransport(client, config.controller(), config.key(), hooks),
+                                 HostBook.hostBook(files,
+                                                   tickets,
+                                                   Cgroups.AGENT,
+                                                   disk,
+                                                   terms,
+                                                   writer,
+                                                   refusals,
+                                                   unknowns,
+                                                   alarms),
+                                 HostExtras.hostExtras(Cancellation.cancellation(tickets, creation, revocation),
+                                                       AckHandler.ackHandler(buffer, System.err::println),
+                                                       UploadWorker.uploadWorker(RecordUploader.recordUploader(bytes,
+                                                                                                               buffer,
+                                                                                                               HttpRecordTransport.httpRecordTransport(client,
+                                                                                                                                                       config.controller(),
+                                                                                                                                                       config.key()),
+                                                                                                               raised),
+                                                                                 uploads,
+                                                                                 alarms),
+                                                       bytes,
+                                                       alarms),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);
+    }
+
+    /// A background worker: ONE thread (daemon), so what it runs is serialised and a hung task shows as one stuck worker. There is one per kind of work (uploads, prepares: C-V241-R1 ruling), so a hung upload never delays a prepare.
+    private static ExecutorService worker(String name) {
+        return Executors.newSingleThreadExecutor(task -> Thread.ofPlatform()
+                                                               .daemon()
+                                                               .name(name)
+                                                               .unstarted(task));
+    }
+
+    /// The place on the disk of a path the host's files name: the reads address the host's own namespace (`HostFiles`, rooted at `host`), so
+    /// the writes of the same directory go under the same root (production: `/`, the path itself).
+    private static Path onHost(Path host, Path path) {
+        return path.isAbsolute()
+               ? host.resolve("." + path)
+                     .normalize()
+               : path;
     }
 
     @TerminalOperation
@@ -62,13 +258,13 @@ public sealed interface AgentMain {
     }
 
     @TerminalOperation
-    private static Unit serve(PollLoop loop) {
+    private static Unit serve(PollLoop loop, Fn1<Result<Unit>, Duration> sleeper, BooleanSupplier running) {
         return LoopRunner.run(loop,
-                              AgentMain::sleep,
+                              sleeper,
                               () -> ThreadLocalRandom.current().nextDouble(),
                               System.err::println,
                               alarm -> System.err.println(alarmLine(alarm)),
-                              () -> true);
+                              running);
     }
 
     /// The journal line of a raised local alarm: the unit's stderr is the journal, so this is how an operator finds it.

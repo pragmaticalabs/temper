@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileStore;
 import java.nio.file.Files;
@@ -7,7 +9,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
@@ -24,6 +28,7 @@ import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
 import org.pragmatica.temper.v2.agent.seam.HostError.NotRun;
 import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
+import org.pragmatica.temper.v2.protocol.check.Components;
 
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
@@ -36,7 +41,7 @@ public sealed interface HostAdapters {
     /// Reads files under `root`, the host path `/proc/meminfo` being `<root>/proc/meminfo`. Production passes `/`. A path
     /// that leaves the root after normalisation (`/../x`) is refused.
     static HostFiles rootedFiles(Path root) {
-        return path -> find(root, path);
+        return Rooted.rooted(root);
     }
 
     /// The usable bytes of the filesystem holding the path (`FileStore.getUsableSpace`, statfs's `f_bavail`).
@@ -48,17 +53,140 @@ public sealed interface HostAdapters {
     /// store whose usable, total and unallocated bytes differ, so the figure that is read is the one the disk guard needs
     /// (the bytes an unprivileged job can still write, not the filesystem's size).
     static DiskProbe fileStoreDisk(ThrowingFn1<FileStore, Path> stores) {
-        return path -> usableSpace(stores, path);
+        return FileStores.fileStores(stores);
     }
 
-    /// Starts the argument vector, merges standard error into standard output and waits for the exit. It sets no deadline:
-    /// the caller that needs one (every `systemctl` and `docker` call does) wraps it.
-    static CommandRunner processRunner() {
-        return HostAdapters::run;
+    /// The plain runner with a deadline: standard error and output go to one file the call reads once the process has ended, so
+    /// a grandchild that keeps a pipe open cannot hold the read past the deadline. Past `limit` the process and everything under it
+    /// is killed (a descendant started after the snapshot is not reached: a unit's own `KillMode` is what bounds a job, this
+    /// bounds the `systemctl` and `docker` calls) and the call is a failure that names the command, never a partial output.
+    static CommandRunner boundedRunner(Duration limit) {
+        return argv -> Result.lift(notRun(argv),
+                                   () -> Files.createTempFile("temper-command", ".out"))
+                             .flatMap(file -> released(file,
+                                                       bounded(argv, limit, file),
+                                                       argv));
+    }
+
+    /// A started process working in `directory`, its output (stderr too) appended to `log`, with a stdin pipe the caller holds: the one
+    /// place a mutant's build is spawned (`ProcessBuilder` is named by the access gate to this file only).
+    static Result<Process> spawn(List<String> argv, Path directory, Path log) {
+        return Result.lift(Causes::fromThrowable,
+                           () -> new ProcessBuilder(argv).directory(directory.toFile())
+                                                         .redirectErrorStream(true)
+                                                         .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()))
+                                                         .start());
+    }
+
+    private static Result<CommandOutput> bounded(List<String> argv, Duration limit, Path file) {
+        return Result.lift(notRun(argv),
+                           () -> new ProcessBuilder(argv).redirectErrorStream(true)
+                                                         .redirectOutput(file.toFile())
+                                                         .start())
+                     .flatMap(process -> exitWithin(process, argv, limit))
+                     .flatMap(exit -> Result.lift(notRun(argv),
+                                                  () -> Files.readString(file))
+                                            .map(text -> CommandOutput.commandOutput(exit, text)));
+    }
+
+    private static Result<Integer> exitWithin(Process process, List<String> argv, Duration limit) {
+        return Result.lift(notRun(argv),
+                           (ThrowingFn0<Boolean>)() -> process.waitFor(limit.toMillis(),
+                                                                       TimeUnit.MILLISECONDS))
+                     .fold(cause -> interrupted(process, cause),
+                           exited -> afterWait(exited, process, argv, limit));
+    }
+
+    private static Result<Integer> afterWait(boolean exited, Process process, List<String> argv, Duration limit) {
+        return exited
+               ? success(process.exitValue())
+               : expired(process, argv, limit);
+    }
+
+    /// The caller that waits was interrupted (its preparation was cancelled): the process and everything under it is killed, as at the deadline, and the call is the failure.
+    private static Result<Integer> interrupted(Process process, Cause cause) {
+        killed(process);
+
+        return cause.result();
+    }
+
+    private static Process killed(Process process) {
+        process.descendants().forEach(ProcessHandle::destroyForcibly);
+
+        return process.destroyForcibly();
+    }
+
+    private static Result<Integer> expired(Process process, List<String> argv, Duration limit) {
+        killed(process);
+
+        return Result.lift(notRun(argv), (ThrowingFn0<Integer>) process::waitFor).flatMap(_ -> NotRun.notRun(String.join(" ",
+                                                                                                                         argv),
+                                                                                                             "exceeded the deadline of " + limit)
+                                                                                                     .result());
+    }
+
+    /// The command's own answer, after its output file is gone: a file that cannot be removed fails the call, so it is never
+    /// left behind unseen.
+    private static Result<CommandOutput> released(Path file, Result<CommandOutput> answer, List<String> argv) {
+        return Result.lift(notRun(argv),
+                           () -> Files.deleteIfExists(file))
+                     .flatMap(_ -> answer);
+    }
+
+    /// The three-way text read of a file below `root` (`/a/b` is `<root>/a/b`; a path that leaves the root is refused), the read `rootedFiles(root).find`
+    /// makes, for an adapter that reads a file of its own (a workspace file, a job file, a cgroup control file) and holds no `HostFiles`.
+    static Result<Option<String>> findIn(Path root, String path) {
+        return find(root, path);
+    }
+
+    /// The three-way text read of ONE file by an open that does not follow a link in its last name (a symlink there is `Unreadable`,
+    /// never read), for a caller that has already confined the file's real parent (`WorkspaceFiles`).
+    static Result<Option<String>> findNoFollow(Path file, String path) {
+        return decodedNoFollow(file, readFailure(path)).fold(HostAdapters::absentIsAnAnswer, text -> success(some(text)));
+    }
+
+    private static Result<String> decodedNoFollow(Path file, Fn1<HostError, Throwable> failure) {
+        return Result.lift(failure,
+                           (ThrowingFn0<InputStream>)() -> Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS))
+                     .flatMap(in -> closed(in,
+                                           Result.lift(failure,
+                                                       (ThrowingFn0<String>)() -> StandardCharsets.UTF_8.newDecoder()
+                                                                                                        .decode(ByteBuffer.wrap(in.readAllBytes()))
+                                                                                                        .toString()),
+                                           failure));
+    }
+
+    /// The stream is closed on every way out of its read; a read that failed is the failure returned, a close that failed after a good read is.
+    private static Result<String> closed(InputStream in, Result<String> read, Fn1<HostError, Throwable> failure) {
+        return Result.lift(failure, in::close).fold(closeFailure -> read.flatMap(_ -> closeFailure.<String> result()),
+                                                    _ -> read);
     }
 
     private static Result<Option<String>> find(Path root, String path) {
         return confined(root, path).flatMap(file -> readIfPresent(file, path));
+    }
+
+    private static Result<Boolean> present(Path root, String path) {
+        return confined(root, path).flatMap(file -> presence(file, path));
+    }
+
+    /// The three-way presence read, by reading the file's attributes and classifying how the read ended (never a file-existence probe,
+    /// which answers `false` for a file it cannot see): `NoSuchFileException` is `false`, any other `IOException` is `Unreadable`.
+    private static Result<Boolean> presence(Path file, String path) {
+        return attributes(file, readFailure(path)).fold(HostAdapters::absentIsNotThere, _ -> success(true));
+    }
+
+    /// The attributes of a path, by a read that can fail (never a file-existence probe, which answers `false` for a path it cannot
+    /// see): the one place the agent stats a path, for `presence` and for the directory listing of `TreeAdapters`, which is why
+    /// the stat sits here, in the adapter file the access gate names, and not in the tree adapter.
+    static Result<BasicFileAttributes> attributes(Path path, Fn1<HostError, Throwable> failure, LinkOption... options) {
+        return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class, options));
+    }
+
+    private static Result<Boolean> absentIsNotThere(Cause cause) {
+        return cause instanceof Absent
+               ? success(false)
+               : cause.result();
     }
 
     private static Result<Path> confined(Path root, String path) {
@@ -89,6 +217,14 @@ public sealed interface HostAdapters {
         return Result.lift(failure, () -> Files.readAttributes(path, BasicFileAttributes.class, options));
     }
 
+    /// The bytes of a file as written, by a read that can fail, with the caller's own failure: the file's bytes as they are, never
+    /// decoded. For a caller that has proven the file present through `HostFiles.present` (the archive's parts, whose sha256 is over
+    /// the bytes, not a decoded text) and for the agent's own sealed record read back to be forced again. It sits here, beside
+    /// `attributes`, because `Files.read*` is refused anywhere else outside the seam (the access gate names this adapter file).
+    static Result<byte[]> bytes(Path file, Fn1<Cause, Throwable> failure) {
+        return Result.lift(failure, () -> Files.readAllBytes(file));
+    }
+
     private static Result<Option<String>> absentIsAnAnswer(Cause cause) {
         return cause instanceof Absent
                ? success(none())
@@ -112,22 +248,6 @@ public sealed interface HostAdapters {
                                        .getUsableSpace());
     }
 
-    private static Result<CommandOutput> run(List<String> argv) {
-        return Result.lift(notRun(argv),
-                           () -> new ProcessBuilder(argv).redirectErrorStream(true)
-                                                         .start())
-                     .flatMap(process -> collect(process, argv));
-    }
-
-    private static Result<CommandOutput> collect(Process process, List<String> argv) {
-        return Result.all(Result.lift(notRun(argv),
-                                      (ThrowingFn0<String>)() -> new String(process.getInputStream().readAllBytes(),
-                                                                            StandardCharsets.UTF_8)),
-                          Result.lift(notRun(argv),
-                                      (ThrowingFn0<Integer>) process::waitFor))
-                     .map((output, exit) -> CommandOutput.commandOutput(exit, output));
-    }
-
     private static Fn1<Unreadable, Throwable> unreadable(String path) {
         return thrown -> Unreadable.unreadable(path,
                                                Causes.fromThrowable(thrown).message());
@@ -136,6 +256,51 @@ public sealed interface HostAdapters {
     private static Fn1<NotRun, Throwable> notRun(List<String> argv) {
         return thrown -> NotRun.notRun(String.join(" ", argv),
                                        Causes.fromThrowable(thrown).message());
+    }
+
+    /// The files seam over a root: `find` reads text, `present` asks about a file without decoding it.
+    record Rooted(Path root) implements HostFiles {
+        public Rooted(Path root) {
+            this.root = root;
+            Components.nonNull(this);
+        }
+
+        public static Rooted rooted(Path root) {
+            return new Rooted(root);
+        }
+
+        @Override
+        public Result<Option<String>> find(String path) {
+            return HostAdapters.find(root, path);
+        }
+
+        @Override
+        public Result<Boolean> present(String path) {
+            return HostAdapters.present(root, path);
+        }
+    }
+
+    /// The statfs seam over a lookup of the filesystem holding a path: `device` is the path's `st_dev`, `freeBytes` the usable bytes.
+    record FileStores(ThrowingFn1<FileStore, Path> stores) implements DiskProbe {
+        public FileStores(ThrowingFn1<FileStore, Path> stores) {
+            this.stores = stores;
+            Components.nonNull(this);
+        }
+
+        public static FileStores fileStores(ThrowingFn1<FileStore, Path> stores) {
+            return new FileStores(stores);
+        }
+
+        @Override
+        public Result<Long> device(String path) {
+            return Result.lift(unreadable(path),
+                               (ThrowingFn0<Long>)() -> (Long) Files.getAttribute(Path.of(path), "unix:dev"));
+        }
+
+        @Override
+        public Result<Long> freeBytes(String path) {
+            return HostAdapters.usableSpace(stores, path);
+        }
     }
 
     record unused() implements HostAdapters {}

@@ -17,11 +17,15 @@ public enum WaitOutcome implements WireName {
     CANCELLED("cancelled"),
     LOST("lost"),
     INCOMPLETE("incomplete"),
+    CONTROL_RED("control-red"),
     DEADLINE("deadline"),
     UNREACH("unreach"),
     ORPHANED("orphaned"),
     EJECTED("ejected"),
-    HOST_SILENT("host-silent");
+    HOST_SILENT("host-silent"),
+    PROTOCOL("protocol"),
+    USAGE("usage"),
+    AUTH("auth");
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown wait outcome: %s");
     private final String text;
     WaitOutcome(String text) {

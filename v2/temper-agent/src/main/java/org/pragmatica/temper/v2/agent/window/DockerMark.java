@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent.window;
 
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.seam.ByteCounts;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
 
@@ -12,6 +14,7 @@ public record DockerMark(long oomKill, long restarts, String activeEnter) {
         this.restarts = restarts;
         this.activeEnter = activeEnter;
         Components.nonNull(this);
+        ByteCounts.check(DockerMark.class, oomKill, restarts, activeEnter).unwrap();
     }
 
     public static DockerMark dockerMark(long oomKill, long restarts, String activeEnter) {
@@ -21,5 +24,15 @@ public record DockerMark(long oomKill, long restarts, String activeEnter) {
     /// Row 1's evidence (D866): `NRestarts` or `ActiveEnterTimestamp` differs from the baseline's.
     public boolean restartedSince(DockerMark baseline) {
         return restarts != baseline.restarts || !activeEnter.equals(baseline.activeEnter);
+    }
+
+    /// The unit's kills since the baseline. A restarted unit's cgroup begins again at zero, so its `oom_kill` may be below the
+    /// baseline's and everything it counts happened after it: the end value is the delta (MARKED GUESS, facts G-a, narrowed by
+    /// C-V2-TIERS F1: the one place a counter may go backwards, because `NRestarts` or `ActiveEnterTimestamp` says the cgroup was
+    /// created again). A unit that did not restart is held to `Counter`: a lower end is a failure.
+    public Result<Long> oomKillSince(DockerMark baseline) {
+        return restartedSince(baseline)
+               ? Result.success(oomKill)
+               : Counter.since(baseline.oomKill, oomKill);
     }
 }

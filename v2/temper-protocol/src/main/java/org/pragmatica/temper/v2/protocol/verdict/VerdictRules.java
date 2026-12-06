@@ -7,6 +7,10 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -15,11 +19,19 @@ import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
 
 
-/// VR1: nine rules, in this order, first match wins (design §7). `RULES` is the one ordered list, `verdict` the only reader
-/// of it. A record no rule matches is an error, never `PASSED` (C-V1): rule 9 names `exited(0)`.
+/// VR1: ten rules, in this order, first match wins (design §7). `RULES` is the one ordered list, `verdict` the only reader
+/// of it. A record no rule matches is an error, never `PASSED` (C-V1): rule 9 names `exited(0)` with its required findings read. Rule 10
+/// (C-SEAL-FINDINGS, C-SEAL-FINDINGS-A): an `exited(0)` whose findings the spec expects (`Spec.expectsFindings`) and the record does not carry
+/// (`FindingsAbsent`) is `LOST(findings-absent)`, never `PASSED` and never an error; a spec that expects none (an exec unit running no test goal)
+/// passes without them: the seal always reaches a record, and what the missing findings mean is decided here, once. Every other exit and every
+/// non-zero `rc` reads the same with or without findings (rules 1-4 and 7 do not read them).
 public sealed interface VerdictRules {
-    /// A3 L1: the version of this table; a verdict is stored with it.
-    int VERDICT_RULES_VERSION = 2;
+    /// A3 L1: the version of this table; a verdict is stored with it. Version 3 (C-SEAL-FINDINGS-A): rule 9 and rule 10 read whether the spec expects findings,
+    /// so an `exited(0)` with findings absent is `PASSED` for a spec that expects none; a verdict stored at version 2 read it `LOST(findings-absent)`. A change
+    /// Version 4 (L2, C-S6-SPLIT G6): rule 7 reads a mutate record that exited 16 (control-red) and holds no kill verdict as `FAILED(control-red)`, and one that exited 12
+    /// (a job refused before the control) as `REFUSED(preflight-undecided)`, not `FAILED(rc)`; the corpus below holds records of both (`controlRedRecords`), so the digest moved and is pinned under 4. A change
+    /// of what any rule decides changes the digest `VerdictRulesDigestTest` pins, and fails it until this number is bumped and the new digest pinned.
+    int VERDICT_RULES_VERSION = 4;
 
     /// One rule: its number in VR1 and its match, `none` when it does not apply.
     record Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
@@ -55,7 +67,8 @@ public sealed interface VerdictRules {
                                Rule.rule(6, VerdictRules::failedTests),
                                Rule.rule(7, VerdictRules::failedRc),
                                Rule.rule(8, VerdictRules::missingClasses),
-                               Rule.rule(9, VerdictRules::passed));
+                               Rule.rule(9, VerdictRules::passed),
+                               Rule.rule(10, VerdictRules::findingsAbsent));
 
     /// The first rule that matches the record.
     static Option<Match> firstMatch(TicketRecord record) {
@@ -77,9 +90,14 @@ public sealed interface VerdictRules {
         return verdict(record).map(found -> StoredVerdict.storedVerdict(found, VERDICT_RULES_VERSION));
     }
 
-    /// Rule 9's predicate alone: only `exited(0)` earns `PASSED`.
+    /// Rule 9's predicate alone: only `exited(0)` without a missing requirement earns `PASSED`: the findings were read, or the spec expects none.
     static boolean passedRule(TicketRecord record) {
-        return record.exitedZero();
+        return record.exitedZero() && !record.lacksRequiredFindings();
+    }
+
+    /// Rule 10's predicate alone: an `exited(0)` whose findings the spec requires and the record does not carry.
+    static boolean findingsAbsentRule(TicketRecord record) {
+        return record.exitedZero() && record.lacksRequiredFindings();
     }
 
     /// VR1 rule 5's predicate: `rc = 0` with a non-empty manifest and no testcase at all.
@@ -177,7 +195,35 @@ public sealed interface VerdictRules {
     }
 
     private static Option<Verdict> failedRc(TicketRecord record) {
-        return matching(record.rcIsNonZero(), Verdict.Failed.failed(FailureKind.RC));
+        return matching(record.rcIsNonZero(), rcVerdict(record));
+    }
+
+    /// A non-zero rc reads by what the unit is: a mutate unit that refused its job (MU2, rc 12) is `REFUSED(preflight-undecided)`, one whose control
+    /// was red (G6, rc 16) is `FAILED(control-red)`; any other is `FAILED(rc)`.
+    private static Verdict rcVerdict(TicketRecord record) {
+        if (mutateExit(record, MutateBlock.PREFLIGHT_REFUSED_RC)) {
+            return Verdict.Refused.refused(RefusalReason.PREFLIGHT_UNDECIDED);
+        }
+
+        return Verdict.Failed.failed(mutateExit(record, MutateBlock.CONTROL_RED_RC)
+                                     ? FailureKind.CONTROL_RED
+                                     : FailureKind.RC);
+    }
+
+    /// A mutate unit that exited with `code` and recorded no kill verdict: a record that carries one is read as the ordinary `FAILED(rc)`.
+    private static boolean mutateExit(TicketRecord record, int code) {
+        return record.spec()
+                     .map(spec -> spec.kind() == JobKind.MUTATE)
+                     .or(false)
+               && record.rc()
+                        .map(rc -> rc == code)
+                        .or(false)
+               && record.mutate()
+                        .map(block -> block.rows()
+                                           .values()
+                                           .stream()
+                                           .noneMatch(MutantOutcome::carriesVerdict))
+                        .or(true);
     }
 
     private static Option<Verdict> missingClasses(TicketRecord record) {
@@ -186,6 +232,10 @@ public sealed interface VerdictRules {
 
     private static Option<Verdict> passed(TicketRecord record) {
         return matching(passedRule(record), Verdict.Passed.passed());
+    }
+
+    private static Option<Verdict> findingsAbsent(TicketRecord record) {
+        return matching(findingsAbsentRule(record), Verdict.Lost.lost(LostReason.FINDINGS_ABSENT));
     }
 
     record unused() implements VerdictRules {}

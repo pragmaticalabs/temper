@@ -16,7 +16,7 @@ class OverrideCannotRaiseTest {
     @Test
     void anOverrideAboveHDoesNotAdmitWhatHRefuses(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
-        var offer = BookFixture.offer("t1", 9 * GIB);
+        var offer = BookFixture.offer("t00000000001", 9 * GIB);
 
         assertThat(admission.decide(offer, Option.some(100 * GIB)).unwrap()).isEqualTo(Decision.refused(offer, Refusal.OVER_HEADROOM));
     }
@@ -24,8 +24,8 @@ class OverrideCannotRaiseTest {
     @Test
     void anOverrideBelowHLowersTheBound(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
-        var over = BookFixture.offer("t1", 5 * GIB);
-        var fits = BookFixture.offer("t2", 4 * GIB);
+        var over = BookFixture.offer("t00000000001", 5 * GIB);
+        var fits = BookFixture.offer("t00000000002", 4 * GIB);
 
         assertThat(admission.decide(over, Option.some(4 * GIB)).unwrap()).isEqualTo(Decision.refused(over, Refusal.OVER_HEADROOM));
         assertThat(admission.decide(fits, Option.some(4 * GIB)).unwrap()).isEqualTo(Decision.accepted(fits, 4 * GIB));
@@ -34,7 +34,7 @@ class OverrideCannotRaiseTest {
     @Test
     void anOverrideEqualToHAdmitsUpToH(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
-        var offer = BookFixture.offer("t1", 8 * GIB);
+        var offer = BookFixture.offer("t00000000001", 8 * GIB);
 
         assertThat(admission.decide(offer, Option.some(8 * GIB)).unwrap()).isEqualTo(Decision.accepted(offer, 8 * GIB));
     }

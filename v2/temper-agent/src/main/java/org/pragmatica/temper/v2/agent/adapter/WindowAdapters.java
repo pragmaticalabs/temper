@@ -1,0 +1,22 @@
+package org.pragmatica.temper.v2.agent.adapter;
+
+import java.nio.file.Path;
+import java.time.Clock;
+
+import org.pragmatica.temper.v2.agent.book.TicketFiles;
+import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.window.WindowReader;
+
+
+/// The window's production composition: the reads of AD5a over the real host.
+public sealed interface WindowAdapters {
+    /// The reader over a host rooted at `root`.
+    static WindowReader reader(Path root, CommandRunner runner, Clock clock) {
+        return WindowReader.windowReader(HostAdapters.rootedFiles(root),
+                                         HostDirectories.rootedDirectories(root),
+                                         runner,
+                                         clock);
+    }
+
+    record unused() implements WindowAdapters {}
+}

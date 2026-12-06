@@ -6,20 +6,22 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 
-/// THE command set (r3 §1: one integer each) and how a test calls it: --terms-file for the commands that read the file,
-/// --meminfo-file for the commands that read live.
+/// THE command set (r3 §1 as extended by C-WP9-TERMS: one integer each, plus `get disk_floor`) and how a test calls it: --terms-file
+/// for the commands that read the file, --meminfo-file for the commands that read live. The `sha256` verb (C-WP9-TERMS) prints 64
+/// hex characters, not an integer, so it is NOT in `all()`; `line` and `readsFile` know it.
 final class Commands {
     static final List<String> GET_TERMS = List.of("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve",
-                                                  "watermark", "min_free_kbytes", "watermark_scale_factor");
+                                                  "watermark", "min_free_kbytes", "watermark_scale_factor", "disk_floor");
     static final List<String> DERIVE = List.of("q", "bmax", "h_nominal", "headroom_base", "agent memory_max", "agent xmx",
                                                "temperd memory_max", "temperd memory_min", "temperd xmx");
     static final List<String> LIVE = List.of("total", "free", "kreclaimable");
+    static final String SHA256 = "sha256";
     static final Set<String> NEEDS_CONTROLLER = Set.of("get C", "get P", "derive temperd memory_max", "derive temperd memory_min",
                                                        "derive temperd xmx");
 
     private Commands() {}
 
-    /// Every command line of the set, as words: 14 gets, 9 derives, 3 lives, check, schema.
+    /// Every integer command line of the set, as words: 15 gets, 9 derives, 3 lives, check, schema.
     static List<String> all() {
         var all = new ArrayList<String>();
         GET_TERMS.forEach(t -> all.add("get " + t));
@@ -43,7 +45,7 @@ final class Commands {
     }
 
     static boolean readsFile(String command) {
-        return command.startsWith("get ") || command.startsWith("derive ") || command.equals("check");
+        return command.startsWith("get ") || command.startsWith("derive ") || command.equals("check") || command.equals(SHA256);
     }
 
     static boolean readsLive(String command) {

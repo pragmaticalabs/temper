@@ -20,7 +20,7 @@ class RefusalIsRecordTest {
     @Test
     void refusedSubmit_becomesASealedRecord_readingRefused() {
         var refusal = (SpecError.Refused) Spec.parse(Raw.build(List.of("verify", "-Dtest=X")), 64 * Raw.GIB).fold(cause -> cause, spec -> null);
-        var record = TicketRecord.refused(TicketId.ticketId("t9").unwrap(), refusal, "agent-1", Rec.T);
+        var record = TicketRecord.refused(TicketId.ticketId("t00000000009").unwrap(), refusal, "agent-1", Rec.T);
 
         assertThat(record.exit()).isEqualTo(Exit.Refused.refused(RefusalReason.RAW_SELECTOR));
         assertThat(record.spec().isPresent()).isFalse();
@@ -44,7 +44,7 @@ class RefusalIsRecordTest {
     @Test
     void refusalAccessor_namesTheReasonOfARefusedRecordOnly() {
         var refusal = (SpecError.Refused) Spec.parse(Raw.build(List.of("verify", "-Dit.test=X")), 64 * Raw.GIB).fold(cause -> cause, spec -> null);
-        var record = TicketRecord.refused(TicketId.ticketId("t9").unwrap(), refusal, "agent-1", Rec.T);
+        var record = TicketRecord.refused(TicketId.ticketId("t00000000009").unwrap(), refusal, "agent-1", Rec.T);
         assertThat(record.refusal()).isEqualTo(org.pragmatica.lang.Option.some(RefusalReason.RAW_SELECTOR));
         assertThat(Rec.rec().build().refusal().isPresent()).isFalse();
     }

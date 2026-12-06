@@ -13,14 +13,13 @@ class RefusalSpellingsInS1TableTest {
     @Test
     void everyRefusalTextIsTheTextOfItsRowInS1sTable() {
         for (var refusal : Refusal.values()) {
-            assertThat(refusal.text()).as(refusal.name()).isEqualTo(refusal.reason().text());
-            assertThat(RefusalReason.refusalReason(refusal.text()).unwrap()).as(refusal.name()).isEqualTo(refusal.reason());
+            assertThat(RefusalReason.refusalReason(refusal.reason().text()).unwrap()).as(refusal.name()).isEqualTo(refusal.reason());
         }
     }
 
     @Test
     void theSpellingsAreTheAdoptedOnes() {
-        assertThat(Arrays.stream(Refusal.values()).map(Refusal::text).toList())
-                .containsExactly("no-run-deadline", "exclusive-needs-empty-book", "non-positive-budget", "budget-over-score-bound", "over-headroom", "id-in-book");
+        assertThat(Arrays.stream(Refusal.values()).map(refusal -> refusal.reason().text()).toList())
+                .containsExactly("no-run-deadline", "exclusive-needs-empty-book", "non-positive-budget", "budget-over-score-bound", "over-headroom", "id-in-book", "net-isolated-unsupported");
     }
 }

@@ -1,0 +1,165 @@
+package org.pragmatica.temper.v2.protocol;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
+import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.pragmatica.lang.Option.none;
+
+/// A3 L1: the version of the rule table is tied to what the table says. A rule is a function, so the table cannot be fingerprinted by reading it;
+/// this test fingerprints what it DECIDES: every record of a fixed corpus (every kind of exit, window, cancel, findings shape, findings
+/// absence and spec) is put through `VerdictRules.firstMatch`, and the lines `<n>: rule:verdict` are hashed with SHA-256. A change of what any rule
+/// says about any record of the corpus changes the digest and fails this test until `VERDICT_RULES_VERSION` is bumped and the new digest pinned under the
+/// new version: a verdict stored at version N can then never be read as one the table of version N+1 would have given. The pins of earlier versions are
+/// history, kept so a re-pin under the same number shows in review. Changing the corpus changes the digest too: it is part of what is pinned.
+class VerdictRulesDigestTest {
+    private static final Map<Integer, String> PINNED = Map.of(2,
+                                                         "5d6428eb240ed520ba613fd589e4ef2b18340839e3a7de8756be8cd959d815fb",
+                                                         3,
+                                                         "f7f387c4a9196d25b6dc020a87dac9b920062ab2d6e84d5532616e4c0aed280a",
+                                                         4,
+                                                         "fa83ce03d9afe7b587df2c2ec688b1c93cf12305f8803a51f38b3742e71cf219");
+
+    @Test
+    void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
+        var digest = digest(corpus());
+
+        assertThat(PINNED).as("no digest is pinned for the version " + VerdictRules.VERDICT_RULES_VERSION + "; the table's digest is " + digest)
+                          .containsKey(VerdictRules.VERDICT_RULES_VERSION);
+        assertThat(digest).as("the rules decide the corpus differently from version " + VerdictRules.VERDICT_RULES_VERSION
+                              + ": bump VERDICT_RULES_VERSION and pin this digest under the new version")
+                          .isEqualTo(PINNED.get(VerdictRules.VERDICT_RULES_VERSION));
+    }
+
+    @Test
+    void theCorpus_reachesEveryRuleAndNoRecordMatchesNone() {
+        var lines = lines(corpus());
+
+        for (var number : VerdictRules.RULES.stream().map(VerdictRules.Rule::number).toList()) {
+            assertThat(lines.stream().filter(line -> line.contains(": " + number + ":")).count()).as("records decided by rule " + number).isPositive();
+        }
+        assertThat(lines).as("a record no rule matches").noneMatch(line -> line.contains(": none"));
+    }
+
+    private static List<String> lines(List<TicketRecord> corpus) {
+        var lines = new ArrayList<String>();
+
+        for (var record : corpus) {
+            lines.add(lines.size() + ": " + VerdictRules.firstMatch(record).map(match -> match.rule() + ":" + match.verdict().text()).or("none"));
+        }
+        return lines;
+    }
+
+    private static String digest(List<TicketRecord> corpus) {
+        try {
+            var sha = MessageDigest.getInstance("SHA-256");
+
+            return HexFormat.of().formatHex(sha.digest(String.join("\n", lines(corpus)).getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static List<TicketRecord> corpus() {
+        var records = new ArrayList<TicketRecord>();
+
+        for (var exit : exits()) {
+            for (var window : List.of(WindowKills.NONE, WindowKills.OWN, WindowKills.OTHER, WindowKills.HOST_OOM)) {
+                for (var cancel : List.of(false, true)) {
+                    for (var shape : Shape.values()) {
+                        for (var absent : List.<Option<String>>of(none(), Option.some("not produced"), Option.some("not expected"))) {
+                            for (var spec : specs()) {
+                                records.add(record(exit, window, cancel, shape, absent, spec));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        records.addAll(controlRedRecords());
+        return records;
+    }
+
+    /// L2 (version 4): a mutate unit that exited 16 (control-red) or 12 (a job refused before the control), with no kill verdict recorded (rule 7 reads
+    /// `FAILED(control-red)` and `REFUSED(preflight-undecided)`), and the same exits with a kill row, with no block, and of a build unit (`FAILED(rc)`), so a change of that decision moves the digest.
+    private static List<TicketRecord> controlRedRecords() {
+        var noRows = MutateBlock.mutateBlock(List.of()).unwrap();
+        var oneKill = MutateBlock.mutateBlock(List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED))).unwrap();
+
+        return List.of(Rec.rec().spec(Specs.mutate()).exited(16).mutate(noRows).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(16).mutate(oneKill).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(16).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(12).mutate(noRows).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(12).mutate(oneKill).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(12).build(),
+                       Rec.rec().spec(Specs.buildVerify()).exited(12).build(),
+                       Rec.rec().spec(Specs.buildVerify()).exited(16).build());
+    }
+
+    private enum Shape {
+        ONE_GREEN,
+        ONE_FAILED,
+        NONE_RUN_MANIFEST_EXPECTED,
+        ONE_GREEN_CLASS_MISSING
+    }
+
+    private static List<Exit> exits() {
+        return List.of(Exit.Exited.exited(0),
+                       Exit.Exited.exited(1),
+                       Exit.Refused.refused(RefusalReason.RAW_SELECTOR),
+                       Exit.Oom.oom(),
+                       Exit.Timeout.timeout(),
+                       Exit.Stopped.stopped("SIGKILL").unwrap(),
+                       Exit.Lost.lost(LostReason.UNIT_VANISHED));
+    }
+
+    private static List<Option<Spec>> specs() {
+        return List.of(none(),
+                       Option.some(Specs.execCompile()),
+                       Option.some(Specs.execVerify()),
+                       Option.some(Specs.buildVerify()),
+                       Option.some(Specs.buildCompile()),
+                       Option.some(Specs.mutate()));
+    }
+
+    private static TicketRecord record(Exit exit, WindowKills window, boolean cancel, Shape shape, Option<String> absent, Option<Spec> spec) {
+        var base = Rec.rec().exit(exit).window(window).cancel(cancel);
+        var shaped = shaped(withRc(base, exit), shape);
+        var withAbsence = absent.fold(() -> shaped, shaped::findingsAbsent);
+
+        return spec.fold(() -> withAbsence, withAbsence::spec).build();
+    }
+
+    private static Rec withRc(Rec rec, Exit exit) {
+        return exit instanceof Exit.Exited exited
+               ? rec.exited(exited.rc())
+               : rec.rc(none());
+    }
+
+    private static Rec shaped(Rec rec, Shape shape) {
+        return switch (shape) {
+            case ONE_GREEN -> rec;
+            case ONE_FAILED -> rec.testcases(1, 1);
+            case NONE_RUN_MANIFEST_EXPECTED -> rec.testcases(0, 0).manifest(Set.of("ATest"), Set.of());
+            case ONE_GREEN_CLASS_MISSING -> rec.manifest(Set.of("ATest"), Set.of());
+        };
+    }
+}

@@ -26,7 +26,11 @@ class HostReadGateTest {
     private static final Pattern CLOCK = Pattern.compile("\\bSystem\\s*\\.\\s*(currentTimeMillis|nanoTime)\\b"
                                                          + "|\\b(Instant|LocalDateTime|LocalDate|LocalTime|ZonedDateTime|OffsetDateTime|UtcInstant)\\s*\\.\\s*now\\b"
                                                          + "|\\bClock\\s*\\.\\s*(system|tick)\\w*\\b"
-                                                         + "|\\bnew\\s+Date\\s*\\(\\s*\\)");
+                                                         + "|\\bnew\\s+Date\\s*\\(\\s*\\)"
+                                                         + "|\\bSystem\\s*::\\s*(currentTimeMillis|nanoTime)\\b"
+                                                         + "|\\b(Instant|LocalDateTime|LocalDate|LocalTime|ZonedDateTime|OffsetDateTime|UtcInstant)\\s*::\\s*now\\b"
+                                                         + "|\\bClock\\s*::\\s*(system|tick)\\w*\\b"
+                                                         + "|\\bDate\\s*::\\s*new\\b");
     /// Parsing text by hand: splitting, slicing, searching, number parsing, patterns, readers. Outside `HostText` and `Grammar`
     /// none of it may appear in agent main code (C-S2-PARSE: the grammar parser is the one reader of host text).
     private static final Pattern PARSE = Pattern.compile("\\.\\s*(split|lines|indexOf|lastIndexOf|substring|matches|replaceAll|replaceFirst|readLine)\\s*\\("
@@ -34,6 +38,16 @@ class HostReadGateTest {
                                                          + "|\\bNumber\\s*\\.\\s*parse"
                                                          + "|\\bPattern\\s*\\.\\s*compile"
                                                          + "|\\bnew\\s+(Scanner|StringTokenizer|BufferedReader|StringReader)\\b");
+    /// The text methods a hand parse of host text uses beyond `PARSE` (C-V226-R1 item 5: the gate was green over `line.replace(" HEAD", "")`
+    /// and `detail.contains("prerequisite")`). A name alone cannot say which string is host text, so the pattern guards the files that
+    /// read a command's text: the source bundle code, where no host text may be touched by a string method at all.
+    private static final Pattern TEXT = Pattern.compile("\\.\\s*(replace|replaceAll|replaceFirst|contains|strip|stripLeading|stripTrailing|trim|isBlank|startsWith|endsWith|charAt)\\s*\\(");
+    private static final List<String> TEXT_READERS = List.of("SourceWorkspace.java", "HttpSourceFetch.java");
+    /// A command's text is handed to the grammar (`HostText.table`) as it is: a call on `output()` in the same expression is a hand parse.
+    private static final Pattern OUTPUT_CALL = Pattern.compile("\\.\\s*output\\s*\\(\\s*\\)\\s*\\.\\s*\\w+");
+    /// Hand parses of a command's text that were in main code before the gate saw them (`Commands` trims, `EntryPoints` searches the cron
+    /// refusal): named here so that they stay visible and no other file joins them; the drift guard's owner removes them.
+    private static final List<String> OUTPUT_CALL_RESIDUE = List.of("Commands.java", "EntryPoints.java");
     /// Reaching for the host's text without `HostFiles`: a raw file read (`Files.read*`, `Files.lines`, `Files.newBufferedReader`,
     /// `Files.newInputStream`, a file reader or stream, a stream's `readAllBytes`), a raw process read (`ProcessBuilder`, `Runtime
     /// exec`, a process's output stream or reader), or a host path computed from the `HostPath` table (the string a caller would
@@ -51,10 +65,11 @@ class HostReadGateTest {
     /// `HostText.number` reads a token, never a file: a class that holds a `HostFiles` reads files through `HostText.read`.
     private static final Pattern TOKEN = Pattern.compile("\\bHostText\\s*\\.\\s*number\\b");
     private static final Pattern FILES = Pattern.compile("\\bHostFiles\\b");
-    private static final List<String> PARSER_HOMES = List.of("HostText.java", "Grammar.java");
+    private static final List<String> PARSER_HOMES = List.of("HostText.java", "Grammar.java", "UnitProperties.java");
     private static final Path MAIN = Path.of("src/main/java");
     private static final Path TEST = Path.of("src/test/java");
-    private static final List<String> CLOCK_HOMES = List.of("HostClock.java");
+    /// The clock seam, by its fully-qualified class: a file called `HostClock.java` in any other package is not the seam.
+    private static final List<String> CLOCK_HOMES = List.of("org.pragmatica.temper.v2.agent.adapter.HostClock");
     private static final List<String> LITERAL_HOMES = List.of("HostPath.java", "HostReadGateTest.java", "HostPathTableTest.java");
 
     private static List<Path> sources(Path dir) throws IOException {
@@ -116,8 +131,49 @@ class HostReadGateTest {
     }
 
     @Test
+    void theClockPatternMatchesAClockMethodReferenceAndNothingElse() {
+        assertThat(CLOCK.matcher("Supplier<Instant> clock = Instant::now;").find()).isTrue();
+        assertThat(CLOCK.matcher("Supplier<Clock> clock = Clock::systemUTC;").find()).isTrue();
+        assertThat(CLOCK.matcher("Supplier<UtcInstant> at = UtcInstant::now;").find()).isTrue();
+        assertThat(CLOCK.matcher("LongSupplier ticks = System::nanoTime;").find()).isTrue();
+        assertThat(CLOCK.matcher("LongSupplier millis = System :: currentTimeMillis;").find()).isTrue();
+        assertThat(CLOCK.matcher("Supplier<Date> at = Date::new;").find()).isTrue();
+        assertThat(CLOCK.matcher("Function<String, Instant> parse = Instant::parse;").find()).isFalse();
+        assertThat(CLOCK.matcher("Supplier<Clock> fixed = this::clock;").find()).isFalse();
+    }
+
+    private static String qualified(Path dir, Path file) {
+        return dir.relativize(file).toString().replaceAll("\\.java$", "").replace('/', '.');
+    }
+
+    private static List<String> clockHits(Path dir) throws IOException {
+        return hits(CLOCK, sources(dir).stream().filter(file -> !CLOCK_HOMES.contains(qualified(dir, file))).toList(), List.of());
+    }
+
+    @Test
     void noClockReadInAgentMainCodeOutsideTheClockSeam() throws IOException {
-        assertThat(hits(CLOCK, sources(MAIN), CLOCK_HOMES)).isEmpty();
+        assertThat(clockHits(MAIN)).isEmpty();
+    }
+
+    @Test
+    void theClockSeamIsExemptByItsQualifiedClassAndNoOtherFileOfThatNameIs(@TempDir Path root) throws IOException {
+        var seam = Files.createDirectories(root.resolve("org/pragmatica/temper/v2/agent/adapter"));
+        var other = Files.createDirectories(root.resolve("org/elsewhere"));
+
+        Files.writeString(seam.resolve("HostClock.java"), "class HostClock { Object now() { return Clock.systemUTC(); } }\n");
+        assertThat(clockHits(root)).isEmpty();
+        Files.writeString(other.resolve("HostClock.java"), "class HostClock { Object now() { return Clock.systemUTC(); } }\n");
+        assertThat(clockHits(root)).hasSize(1).first().asString().contains("elsewhere").endsWith("HostClock.java:1");
+    }
+
+    @Test
+    void aClockMethodReferenceOutsideTheSeamIsRedAndTheGateNamesTheLine(@TempDir Path root) throws IOException {
+        var bodies = List.of("Instant::now", "Clock::systemUTC", "UtcInstant::now", "System::nanoTime");
+
+        for (var index = 0; index < bodies.size(); index++) {
+            guardClass(root, "Ref" + index, "((Supplier<Object>) " + bodies.get(index) + ")");
+        }
+        assertThat(clockHits(root)).hasSize(bodies.size());
     }
 
     @Test
@@ -157,6 +213,32 @@ class HostReadGateTest {
         assertThat(PARSE.matcher("line.indexOf(':')").find()).isTrue();
         assertThat(PARSE.matcher("return success(table.get(key))").find()).isFalse();
         assertThat(PARSE.matcher("Verify.ensure(value, Verify.Is::between, 1, 2, cause)").find()).isFalse();
+    }
+
+    @Test
+    void theTextPatternMatchesAStringMethodOfAHandParseAndNothingElse() {
+        assertThat(TEXT.matcher("Result.success(line.replace(\" HEAD\", \"\"))").find()).isTrue();
+        assertThat(TEXT.matcher("detail.contains(\"prerequisite\")").find()).isTrue();
+        assertThat(TEXT.matcher("found.strip().equals(headSha)").find()).isTrue();
+        assertThat(TEXT.matcher("status.isBlank()").find()).isTrue();
+        assertThat(TEXT.matcher("text . trim ( )").find()).isTrue();
+        assertThat(TEXT.matcher("found.equals(headSha)").find()).isFalse();
+        assertThat(TEXT.matcher("var files = List.of(a, b)").find()).isFalse();
+        assertThat(OUTPUT_CALL.matcher("refusal.apply(output.output().strip())").find()).isTrue();
+        assertThat(OUTPUT_CALL.matcher("HostText.table(grammar, output.output())").find()).isFalse();
+    }
+
+    @Test
+    void noHostTextOfTheSourceBundleCodeIsTouchedByAStringMethod() throws IOException {
+        var readers = sources(MAIN).stream().filter(file -> TEXT_READERS.contains(file.getFileName().toString())).toList();
+
+        assertThat(readers).as("the gate sees the source bundle readers").hasSize(TEXT_READERS.size());
+        assertThat(hits(TEXT, readers, PARSER_HOMES)).isEmpty();
+    }
+
+    @Test
+    void noCommandOutputTextIsCalledOnByHandOutsideTheGrammar() throws IOException {
+        assertThat(hits(OUTPUT_CALL, outsideTheSeam(sources(MAIN)), OUTPUT_CALL_RESIDUE)).isEmpty();
     }
 
     @Test
