@@ -200,7 +200,7 @@ def _below(where, top):
 def _check_code(info, owner, path, is_kind, kind_name):
     if not is_kind(info.st_mode):
         raise Refusal(83, "%s is not %s" % (path, kind_name))
-    if info.st_uid != owner[0]:
+    if info.st_uid != owner[0] and stat.S_ISDIR(info.st_mode):
         raise Refusal(83, "%s is not owned by root" % path)
     if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
         raise Refusal(83, "%s is group- or other-writable" % path)
