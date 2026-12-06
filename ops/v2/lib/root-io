@@ -629,7 +629,7 @@ def cmd_install(c, args):
                         os.fchmod(nxt, 0o755)
                     os.close(fd)
                     fd = nxt
-                write_in(fd, parts[-1], base + "/" + rel, data, mode, False, True)
+                write_in(fd, parts[-1], "/" + rel, data, mode, False, True)
             finally:
                 os.close(fd)
         keep_files = {rel for rel, _, _ in entries}
