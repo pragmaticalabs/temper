@@ -1,0 +1,87 @@
+package org.pragmatica.temper.dist.gate;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.regex.Pattern;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+
+/// C-V2-LAYOUT-C (CTO): `ops/v2/gate/lib/alloc`, the allocator the two OOM-test rows (`login-cap-oom`, `system-cap-oom`) run as uid temper through
+/// `systemd-run`: it allocates and touches `{bytes}` and exits 0, and does NOTHING else (no network, no file write). The bound on `{bytes}` is the
+/// row's, enforced by the gate (GateActTest, over the rows' own act and bound lines); `alloc` itself refuses what is not a decimal count. The cap-kill
+/// half (the cgroup's OOM kill of the allocator) is a HOST check in the rehearsal's C-rows: nothing here runs a cgroup.
+///
+/// Mutations: no touch (the pages are mapped, never resident); a touch of fewer pages; an argument that is not a decimal accepted; a zero or a
+/// 14-digit count accepted; an import of socket / subprocess; a file opened.
+class GateAllocTest {
+    static final Path ALLOC = GateFixture.GATE.resolveSibling("lib").resolve("alloc");
+    static final Path RSS = GateFixture.HARNESS.resolveSibling("alloc_rss.py");
+    static final long MIB = 1024 * 1024;
+
+    private record Run(int rc, long rssKib, int out, int err) {}
+
+    private static Run run(String... args) throws IOException, InterruptedException {
+        var command = new java.util.ArrayList<>(List.of("python3", "-I", RSS.toString(), ALLOC.toString()));
+
+        command.addAll(List.of(args));
+
+        var result = GateFixture.launch(command);
+        var m = Pattern.compile("rc=(-?\\d+) rss_kib=(\\d+) out=(\\d+) err=(\\d+)\n").matcher(result.out());
+
+        assertThat(m.matches()).as(result.out() + result.err()).isTrue();
+
+        return new Run(Integer.parseInt(m.group(1)), Long.parseLong(m.group(2)), Integer.parseInt(m.group(3)), Integer.parseInt(m.group(4)));
+    }
+
+    @Test
+    void theScriptIsInTheRepoAtTheMirroredPath_andIsExecutable() {
+        assertThat(ALLOC).isRegularFile();
+        assertThat(ALLOC.toFile().canExecute()).as("mode 0755 (git: 100755)").isTrue();
+    }
+
+    /// Allocates and touches exactly the bytes: the peak resident set of a 96 MiB run exceeds a 1 byte run's by 96 MiB (the interpreter's own set cancels).
+    @Test
+    void itAllocatesAndTouchesExactlyTheBytes_exitsZero_andSaysNothing() throws Exception {
+        var base = run("1");
+        var big = run(Long.toString(96 * MIB));
+
+        assertThat(base.rc()).isZero();
+        assertThat(big.rc()).isZero();
+        assertThat(big.out() + big.err()).as("nothing printed").isZero();
+        assertThat((big.rssKib() - base.rssKib()) * 1024).as("resident bytes beyond the 1 byte run").isBetween(95 * MIB, 98 * MIB);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1", "+5", "1_0", "01", "x", "1e3", "", " 5", "5 ", "12345678901234", "٤"})
+    void anArgumentThatIsNotADecimalCountOfAtMostThirteenDigits_isRefused64_andAllocatesNothing(String arg) throws Exception {
+        var base = run("1");
+        var run = run(arg);
+
+        assertThat(run.rc()).as(arg).isEqualTo(64);
+        assertThat(run.rssKib()).as("nothing was allocated").isLessThan(base.rssKib() + 8 * 1024);
+    }
+
+    @Test
+    void theWrongNumberOfArguments_isRefused64() throws Exception {
+        assertThat(run().rc()).isEqualTo(64);
+        assertThat(run("1", "2").rc()).isEqualTo(64);
+    }
+
+    /// Nothing else: a standard-library-only script of two imports, with no process, no socket, no file opened or written.
+    @Test
+    void theSourceDoesNothingElse_noNetworkNoFileWrite() throws Exception {
+        var source = Files.readAllLines(ALLOC).stream().filter(l -> !l.stripLeading().startsWith("#")).toList();
+        var text = String.join("\n", source);
+
+        assertThat(source.stream().filter(l -> l.matches("^(import|from) .*")).toList()).containsExactly("import mmap", "import re", "import sys");
+        assertThat(text).doesNotContain("socket", "subprocess", "open(", "os.", "write(", "urllib", "ctypes", "exec(", "eval(", "__import__");
+        assertThat(Files.readAllLines(ALLOC).getFirst()).isEqualTo("#!/usr/bin/python3 -IS");
+    }
+}

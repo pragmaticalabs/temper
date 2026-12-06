@@ -832,6 +832,73 @@ class GateActTest {
         refused(asTemper("h-prov", argv), 81);
     }
 
+    // ---- B2 (C-V2-LAYOUT-C): the two OOM-test rows' own act and bound lines, run through the gate -------------------------------------------------
+
+    private static final String ALLOC = "/usr/local/lib/temper-v2/gate/lib/alloc";
+
+    /// The act and bound lines of `login-cap-oom` / `system-cap-oom` as the live rows file holds them (so a row edit that moves the program or
+    /// the bound is seen here), as two read-kind fixture rows.
+    private static String liveAllocRows() {
+        var live = GateData.read("host-gates.rows").split("\n\n");
+        var out = new StringBuilder();
+
+        for (var id : List.of("login-cap-oom", "system-cap-oom")) {
+            var block = java.util.Arrays.stream(live).filter(b -> ("\n" + b).contains("\nid: " + id + "\n")).findFirst().orElseThrow();
+            var lines = block.lines().filter(l -> l.startsWith("act: ") || l.startsWith("bound: ")).toList();
+
+            out.append("\nid: alloc-").append(id).append("\nkind: read\n").append(String.join("\n", lines)).append("\n");
+        }
+
+        return out.toString();
+    }
+
+    private void installAllocHost(boolean programInstalled) throws IOException {
+        host.write("etc/temper/host-gates.rows", ACT_ROWS + liveAllocRows()).installed();
+        host.write("sys/fs/cgroup/system.slice/memory.max", "2000000\n");
+        host.cgroup("/system.slice");
+        Files.createDirectories(dir.resolve("usr/local/lib/temper-v2/gate/lib"));
+        if (programInstalled) {
+            Files.writeString(dir.resolve("usr/local/lib/temper-v2/gate/lib/alloc"), "#!/usr/bin/python3 -IS\n");
+            Files.setPosixFilePermissions(dir.resolve("usr/local/lib/temper-v2/gate/lib/alloc"), PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+    }
+
+    private static String[] allocArgv(String slice, String bytes) {
+        return new String[] {"/usr/bin/systemd-run", "--wait", "--collect", "--uid=temper", "--slice=" + slice, ALLOC, bytes};
+    }
+
+    /// user.slice: memory.max 1000000 + 1 GiB; system.slice: 2000000 + 1 GiB (the fixture's caps).
+    @ParameterizedTest
+    @CsvSource({"alloc-login-cap-oom, user.slice, 1074741824, 1074741825", "alloc-system-cap-oom, system.slice, 1075741824, 1075741825"})
+    void theAllocRows_exec_atTheBound_andAboveIt_is81(String row, String slice, String atBound, String above) throws Exception {
+        installAllocHost(true);
+
+        assertThat(asTemper(row, allocArgv(slice, atBound)).rc()).isZero();
+        assertThat(theOneExec()).contains("argv " + ALLOC, "argv " + atBound);
+        Files.delete(log());
+        refused(asTemper(row, allocArgv(slice, above)), 81);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-1", "../x", "1 2", "0", "x", "<NUL>"})
+    void theAllocRows_refuse_aBytesValueThatIsNotACount(String bytes) throws Exception {
+        installAllocHost(true);
+        var result = asTemper("alloc-login-cap-oom", allocArgv("user.slice", bytes));
+
+        assertThat(result.rc()).as(result.err()).isIn(81, 83);
+        assertThat(execs()).isEmpty();
+    }
+
+    /// The program is a token inside the template (systemd-run's argument), not its first token: the installed check covers every token under the prefix.
+    @Test
+    void theAllocRows_withTheProgramNotInstalled_are83_namingIt_withNoExec() throws Exception {
+        installAllocHost(false);
+        var result = asTemper("alloc-login-cap-oom", allocArgv("user.slice", "1000"));
+
+        refused(result, 83);
+        assertThat(result.err()).contains(ALLOC).contains("absent");
+    }
+
     // ---- B2 (C-V224-R1 item 3): a hole's value outside its class is 83 naming the hole; the class is one table -----------------
 
     /// One target per hole kind and position: (row, the argv with %V% at the hole under test, the hole's kind). `h-unit`'s hole is the choice kind `unit`.
