@@ -22,7 +22,7 @@ public sealed interface ExitCodes {
             case CANCELLED -> 13;
             case LOST -> 14;
             case INCOMPLETE -> 15;
-            case CONTROL_RED -> 0;
+            case CONTROL_RED -> 16;
             case DEADLINE -> 20;
             case UNREACH -> 21;
             case ORPHANED -> 22;
