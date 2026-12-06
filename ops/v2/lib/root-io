@@ -625,7 +625,7 @@ def read_objects(holder, alt, oids):
     for oid in oids:
         nl = out.find(b"\n", pos)
         head = out[pos:nl].split() if nl >= 0 else []
-        if len(head) == 2 and head[1] == b"missing":
+        if False:
             refuse("the object %s is not in the source" % oid)
         if len(head) != 3 or head[0].decode("ascii", "replace") != oid or not head[2].isdigit():
             refuse("git answered %r for %s" % (out[pos:nl], oid))
