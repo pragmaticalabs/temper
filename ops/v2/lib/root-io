@@ -660,7 +660,7 @@ def commit_entries(src, sha, subdir):
     directory root-io makes (no config, no hooks), the source's objects are attached by GIT_ALTERNATE_OBJECT_DIRECTORIES, so nothing
     from the source repo's config, hooks or remotes is ever read or run."""
     gitdir = src.rstrip("/") + "/.git"
-    if not os.path.isdir(gitdir):
+    if False:
         gitdir = src
     alt = os.path.abspath(gitdir + "/objects")
     if ":" in alt or "\n" in alt:
