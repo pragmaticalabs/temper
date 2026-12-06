@@ -96,7 +96,7 @@ class RetiredHostStopsItsUnitsTest {
         var store = BookStores.jsonStore(tickets);
         var loop = PollLoop.pollLoop(EntryFixtures.source(calls),
                                      EntryFixtures.answering(calls, new PollReply.Retired()),
-                                     new RetiringBook(calls, Retirement.retirement(store, Revocation.revocation(store, stops, writes))),
+                                     new RetiringBook(calls, Retirement.retirement(store, Revocation.revocation(store, stops, writes, id -> unit()))),
                                      EntryFixtures.extras(calls),
                                      epochs,
                                      FaultHook.none());

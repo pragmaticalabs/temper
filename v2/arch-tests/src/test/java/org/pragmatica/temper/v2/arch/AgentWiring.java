@@ -20,6 +20,7 @@ import java.util.stream.Stream;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaCodeUnit;
+import com.tngtech.archunit.core.domain.JavaCodeUnitAccess;
 import com.tngtech.archunit.core.domain.JavaCodeUnitReference;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
@@ -63,7 +64,7 @@ final class AgentWiring {
     /// `pending` holds the register's `Class.method` names, which are allowed to stay unreached.
     static List<String> unwired(JavaClasses classes, String rootClass, String rootMethod, Set<String> pending) {
         var units = classes.stream().flatMap(type -> type.getCodeUnits().stream()).toList();
-        var reached = reach(units, edgesOf(classes), rootClass, rootMethod);
+        var reached = reach(units, edgesOf(classes, false), rootClass, rootMethod, false);
 
         return units.stream()
                     .filter(unit -> isEntry(unit, classes))
@@ -74,15 +75,32 @@ final class AgentWiring {
                     .toList();
     }
 
-    private static Map<JavaCodeUnit, List<Edge>> edgesOf(JavaClasses classes) {
+    /// C-V241-R1 item 1: the classes (by simple name) of `forbidden` that a unit reachable from `rootClass.rootMethod` belongs to, each as `Class#method(ParameterTypes)`, sorted. The reach is the one of
+    /// `unwired`, with TWO differences: every class counts as built (the poll step runs on objects `AgentMain` made, which the poll's own reach never constructs), and the body of a lambda handed to an executor (`submit`/`execute` called by the method that holds the lambda) belongs to the worker's thread, not to its holder, so a
+    /// step that hands a call off is not a step that makes it.
+    static List<String> reachedOf(JavaClasses classes, String rootClass, String rootMethod, Set<String> forbidden) {
+        var units = classes.stream().flatMap(type -> type.getCodeUnits().stream()).toList();
+
+        return reach(units, edgesOf(classes, true), rootClass, rootMethod, true).stream()
+                                                                         .filter(unit -> forbidden.contains(unit.getOwner().getSimpleName()))
+                                                                         .map(unit -> unit.getOwner().getSimpleName() + "#" + unit.getName() + "(" + String.join(",", unit.getRawParameterTypes().stream().map(JavaClass::getSimpleName).toList()) + ")")
+                                                                         .sorted()
+                                                                         .toList();
+    }
+
+    private static Map<JavaCodeUnit, List<Edge>> edgesOf(JavaClasses classes, boolean detached) {
         var edges = new HashMap<JavaCodeUnit, List<Edge>>();
 
-        classes.forEach(type -> collect(type, edges));
+        classes.forEach(type -> collect(type, edges, detached));
         return edges;
     }
 
-    private static void collect(JavaClass type, Map<JavaCodeUnit, List<Edge>> edges) {
+    private static void collect(JavaClass type, Map<JavaCodeUnit, List<Edge>> edges, boolean detached) {
+        var handed = detached ? handedCalls(type) : Map.<String, Map<String, Integer>> of();
+
         type.getCodeUnitAccessesFromSelf()
+            .stream()
+            .filter(access -> !handedOff(handed, access))
             .forEach(access -> add(edges,
                                       access.getOrigin(),
                                       new Edge(access.getTargetOwner(),
@@ -144,6 +162,49 @@ final class AgentWiring {
                : List.of(unit);
     }
 
+    /// The calls made inside the lambdas of each method of `type` that hands to an executor (it calls `submit` or `execute` on a `java.util.concurrent` type, itself or in a lambda it holds: `map.computeIfAbsent(id, key -> worker.submit(() -> ...))`),
+    /// by the holder's name, each as `Owner#name/arity` with its count. The class file is read, because ArchUnit 1.4 counts a lambda's calls as its holder's own and shows no lambda unit. MARKED GUESS: a method that hands one lambda to an executor
+    /// hands them all (a lambda it uses synchronously would be missed); the rule's failure input is a direct call, which stays.
+    private static Map<String, Map<String, Integer>> handedCalls(JavaClass type) {
+        var lambdaCalls = new HashMap<String, Map<String, Integer>>();
+        var handing = new HashSet<String>();
+
+        type.getSource().ifPresent(source -> ClassFile.of().parse(bytes(source.getUri())).methods().forEach(method -> method.code().ifPresent(code -> {
+            var name = method.methodName().stringValue();
+            var holder = sourceName(name);
+
+            code.elementList().stream().filter(InvokeInstruction.class::isInstance).map(InvokeInstruction.class::cast).forEach(call -> {
+                var owner = call.owner().asInternalName().replace('/', '.');
+
+                if (owner.startsWith("java.util.concurrent.") && Set.of("submit", "execute").contains(call.name().stringValue())) {
+                    handing.add(holder);
+                }
+                if (name.startsWith("lambda$")) {
+                    lambdaCalls.computeIfAbsent(holder, key -> new HashMap<>()).merge(owner + "#" + call.name().stringValue() + "/" + call.typeSymbol().parameterCount(), 1, Integer::sum);
+                }
+            });
+        })));
+        lambdaCalls.keySet().retainAll(handing);
+        return lambdaCalls;
+    }
+
+    /// True (once per call counted) for an access that is a call made inside a lambda its method hands to an executor.
+    private static boolean handedOff(Map<String, Map<String, Integer>> handed, JavaCodeUnitAccess<?> access) {
+        var counts = handed.get(access.getOrigin().getName());
+
+        return counts != null && !(access instanceof JavaCodeUnitReference<?>) && taken(counts, access.getTargetOwner().getName() + "#" + access.getTarget().getName() + "/" + access.getTarget().getRawParameterTypes().size());
+    }
+
+    private static boolean taken(Map<String, Integer> counts, String key) {
+        return counts.getOrDefault(key, 0) > 0 && counts.merge(key, -1, Integer::sum) >= 0;
+    }
+
+    private static String sourceName(String name) {
+        return name.startsWith("lambda$")
+               ? holderName(name)
+               : name;
+    }
+
     private static String holderName(String name) {
         var lambda = LAMBDA_OF.matcher(name);
 
@@ -160,8 +221,12 @@ final class AgentWiring {
         };
     }
 
-    private static Set<JavaCodeUnit> reach(List<JavaCodeUnit> units, Map<JavaCodeUnit, List<Edge>> edges, String rootClass, String rootMethod) {
+    private static Set<JavaCodeUnit> reach(List<JavaCodeUnit> units, Map<JavaCodeUnit, List<Edge>> edges, String rootClass, String rootMethod, boolean everyClassBuilt) {
         var state = new Reach();
+
+        if (everyClassBuilt) {
+            units.forEach(unit -> state.instantiated.add(unit.getOwner()));
+        }
         var changed = true;
 
         while (changed) {
