@@ -58,12 +58,6 @@ class NoUnwiredSeamsArchTest {
     /// Registered though they build no pending failure: a production method with no production caller yet, REQUIRED so the U5 rehearsal refuses
     /// while it is unwired (CTO 12-05; S-START wires `Drift.read`). The pin: the register holds exactly these besides the stand-ins.
     private static final Set<String> UNWIRED_REQUIRED = Set.of("Drift.read");
-    /// Registered before they exist (CTO C-V226-GUESSES, rehearsal precondition, each its own package): `--sha` as a source (the agent fetches
-    /// `(repo, sha)` into the mirror from GitHub, no blob) and the gate step of a bundle build (`--gate` on by default, `--no-gate` records
-    /// `gate=skipped`), and S4's reports as the findings source (CTO C-SEAL-FINDINGS: until it exists every ended unit seals its findings `not produced`, so the
-    /// verdict is `LOST(findings-absent)` and never a pass). REQUIRED, so the U5 rehearsal refuses while they are unbuilt (`required-baseline.txt` is the
-    /// rehearsal's first row: the ratchet is red until the line is deleted with the row); there is no method to find yet, so no existence check.
-    private static final Set<String> PLANNED_REQUIRED = Set.of("SourceWorkspace.fromSha", "SourceGate.run", "FindingsSource.reports");
     private static final Set<String> TAGS = Set.of("REQUIRED", "NEVER-SENT");
     private static final Pattern CONTROLLER_CITE = Pattern.compile("\\w+\\.java:\\d+(-\\d+)?");
     private static final Pattern LAMBDA_OF = Pattern.compile("lambda\\$(.+)\\$\\d+");
@@ -259,7 +253,7 @@ class NoUnwiredSeamsArchTest {
     static void theStandInsForAPendingSeam_areExactlyTheRegisteredSeamMethods(JavaClasses classes) throws IOException {
         var registered = productionRegister().stream().map(Entry::seam).toList();
 
-        var expected = Stream.of(standIns(classes).stream(), UNWIRED_REQUIRED.stream(), PLANNED_REQUIRED.stream()).flatMap(stream -> stream).toList();
+        var expected = Stream.of(standIns(classes).stream(), UNWIRED_REQUIRED.stream()).flatMap(stream -> stream).toList();
 
         assertThat(registered).containsExactlyInAnyOrderElementsOf(expected);
         assertThat(registered).as("one line per seam method").doesNotHaveDuplicates();
@@ -299,25 +293,6 @@ class NoUnwiredSeamsArchTest {
         assertThat(entries.stream().map(Entry::seam)).as("Drift.read is registered").containsExactlyInAnyOrderElementsOf(UNWIRED_REQUIRED);
         assertThat(entries.stream().map(Entry::tag)).as("Drift.read is REQUIRED").containsOnly("REQUIRED");
         assertThat(classes.get(AGENT + "drift.Drift").getMethods().stream().map(JavaMethod::getName)).as("the registered method exists").contains("read");
-    }
-
-    @ArchTest
-    static void thePlannedSeams_areRegisteredAsRequired(JavaClasses classes) throws IOException {
-        var entries = productionRegister().stream().filter(entry -> PLANNED_REQUIRED.contains(entry.seam())).toList();
-
-        assertThat(entries.stream().map(Entry::seam)).as("--sha source, the gate step and the findings source are registered").containsExactlyInAnyOrderElementsOf(PLANNED_REQUIRED);
-        assertThat(entries.stream().map(Entry::tag)).as("all are REQUIRED").containsOnly("REQUIRED");
-    }
-
-    /// C-SEAL-FINDINGS: S4's reports are the findings source of the seal, and until one is wired every ended unit seals `not produced`. The row is
-    /// REQUIRED and is a line of `required-baseline.txt`, the rehearsal's precondition: the rehearsal refuses while that baseline is not empty, so it
-    /// refuses while ended units seal with absent findings.
-    @ArchTest
-    static void theFindingsSource_isARequiredRowThatTheRehearsalRefusesOn(JavaClasses classes) throws IOException {
-        var row = productionRegister().stream().filter(entry -> entry.seam().equals("FindingsSource.reports")).toList();
-
-        assertThat(row.stream().map(Entry::tag)).as("the register row").containsExactly("REQUIRED");
-        assertThat(baselineLines(REQUIRED_BASELINE_FILE)).as("the rehearsal's precondition").contains("FindingsSource.reports");
     }
 
     /// Instrument check: the tag rule is red on a wrong tag, so a green rule over the real register is a finding (C-V219-F3).

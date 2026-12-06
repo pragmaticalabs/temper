@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SealSweepReadsTheUnitUnderTheJobUidManagerTest {
     private static final String ENDED = UnitShowFixture.ended("success", "exited", 0);
 
-    private static CommandRunner onlyUnder(SealFixture host, String uid) {
+    private static RendersEnvironment onlyUnder(SealFixture host, String uid) {
         return argv -> argv.contains("temper-job-" + SealFixture.TICKET.value()) && !argv.contains("XDG_RUNTIME_DIR=/run/user/" + uid)
                        ? HostError.NotRun.notRun(String.join(" ", argv), "the unit is not under this manager").<CommandOutput> result()
                        : host.runner().run(argv);

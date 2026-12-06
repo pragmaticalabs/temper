@@ -30,7 +30,7 @@ import static org.pragmatica.lang.Unit.unit;
 
 
 /// The production source step of a job (TK3, C-SSTART-B2-SOURCE): the workspace `<workspaces>/<id>` is made from the bundle the ticket's accept names
-/// (`SourceWorkspace`: fetched, size, hash, head, verify, worktree, read back) in the mirror of the spec's repo (`<mirrors>/<repo>.git`, provisioned by the host: the
+/// (`SourceWorkspace`: fetched, size, hash, head, verify, worktree, read back), or, when the accept names none, from the sha the spec names, fetched into the mirror by name (`SourceWorkspace.fromSha`) in the mirror of the spec's repo (`<mirrors>/<repo>.git`, provisioned by the host: the
 /// REQUIRED row `SourceMirror.provisioned`; a mirror that is not there fails the preparation as `NotMade`), on the agent's background worker (the executor it is given, shared with the record uploads: `UploadWorker`), so the poll never waits for it.
 /// `begin` starts one preparation per ticket and returns; `state` reads it without waiting, and a preparation older than the deadline is cancelled and reads as
 /// expired (`PrepareExpired`, the deadline's seal is `LOST(start-failed)`). What a leftover of an earlier preparation of the same id left (a stop after the add) is cleared
@@ -80,7 +80,7 @@ public final class JobSources implements Preparations {
     }
 
     @Override
-    public Result<Unit> begin(TicketId id, Spec spec, String bundleSha256) {
+    public Result<Unit> begin(TicketId id, Spec spec, Option<String> bundleSha256) {
         return Result.lift(thrown -> SourceError.NotMade.notMade("prepare",
                                                                  Causes.fromThrowable(thrown).message()),
                            (ThrowingFn0<Running>)() -> running.computeIfAbsent(id,
@@ -88,7 +88,7 @@ public final class JobSources implements Preparations {
                      .map(_ -> unit());
     }
 
-    private Running started(TicketId id, Spec spec, String bundleSha256) {
+    private Running started(TicketId id, Spec spec, Option<String> bundleSha256) {
         return Running.running(id, executor.submit(() -> prepared(id, spec, bundleSha256)), clock.instant());
     }
 
@@ -164,16 +164,18 @@ public final class JobSources implements Preparations {
                        .flatMap(outcome -> outcome);
     }
 
-    private Result<Unit> prepared(TicketId id, Spec spec, String bundleSha256) {
+    private Result<Unit> prepared(TicketId id, Spec spec, Option<String> bundleSha256) {
         return mirrorOf(spec).flatMap(mirror -> made(SourceWorkspace.sourceWorkspace(fetch, git, mirror),
                                                      bundleSha256,
                                                      spec.sha(),
                                                      workspaces.resolve(id.value())));
     }
 
-    private static Result<Unit> made(SourceWorkspace workspace, String bundleSha256, String head, Path path) {
+    /// A bundle source is made from the bundle; a source with none is the sha fetched into the mirror (`SourceWorkspace.fromSha`).
+    private static Result<Unit> made(SourceWorkspace workspace, Option<String> bundleSha256, String head, Path path) {
         return workspace.discarded(path)
-                        .flatMap(_ -> workspace.prepare(bundleSha256, head, path))
+                        .flatMap(_ -> bundleSha256.map(bundle -> workspace.prepare(bundle, head, path))
+                                                  .or(() -> workspace.fromSha(head, path)))
                         .map(_ -> unit());
     }
 

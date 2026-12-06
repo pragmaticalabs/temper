@@ -125,7 +125,9 @@ public sealed interface AgentMain {
 
     private static PollLoop loop(AgentConfig config, Path dir, UnitArgv plain, Path host, AgentSeams seams) {
         var runner = seams.runner();
-        var argv = plain.withWorkspaces(dir.resolve("ws").toString());
+        var argv = plain.withLayout(UnitArgv.Layout.layout(dir.resolve("ws").toString(),
+                                                           dir.resolve("mirror").toString(),
+                                                           dir.resolve("out").toString()));
         var hooks = config.fault().map(point -> FaultHook.selected(point, ProcessHalt.halter())).or(FaultHook.none());
         var files = HostAdapters.rootedFiles(host);
         var ticketsDir = dir.resolve("tickets");
@@ -151,7 +153,11 @@ public sealed interface AgentMain {
                                    RecordEncoding.jsonCodec(),
                                    DiskRecordWriter.diskRecordWriter(onDisk),
                                    stop,
-                                   seams.findings(),
+                                   seams.findings()
+                                        .or(() -> ReportFindings.reportFindings(onHost(host,
+                                                                                       dir.resolve("ws")),
+                                                                                onHost(host,
+                                                                                       dir.resolve("out")))),
                                    DiskArchiveStore.diskArchiveStore(onDisk));
         var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
         var uploads = worker("temper-agent-uploads");
@@ -227,6 +233,10 @@ public sealed interface AgentMain {
                                                                                  uploads,
                                                                                  alarms),
                                                        bytes,
+                                                       GcWorker.gcWorker(onHost(host, dir),
+                                                                         worker("temper-agent-gc"),
+                                                                         HostClock.system(),
+                                                                         alarms),
                                                        alarms),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);

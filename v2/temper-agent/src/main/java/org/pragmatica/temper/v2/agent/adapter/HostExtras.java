@@ -27,23 +27,26 @@ import static org.pragmatica.lang.Unit.unit;
 /// (C-POLL-ISOLATE) while the poll goes on; then `acks[]`, together with the cleanups a stop interrupted (`AckHandler`: a stored record's buffer goes in `DELETE_ORDER`); then the
 /// outcomes of the uploads the background worker finished are read (`UploadWorker.collect`: the failure of one is that ticket's local alarm) and every durable sealed record is handed to it (`UploadWorker.hand`; the
 /// upload never runs on this thread, C-V241-R1 item 1; a record sealed in this very poll is first stated by the NEXT poll, so its first `PUT` meets the `409` that is retried, alarmed only on every 10th). A failure of the acks or of the listing of the sealed records is an alarm of its own, never the poll's: the next answer
-/// repeats both. `H_ctl_override`, `desired_agent` and `alarms` belong to the drift guard and the self-update, which are not wired: they are fail-closed stand-ins that succeed when the answer
+/// repeats both. Last, the collection by ticket lifetime is handed to its own worker (`GcWorker`, never run on this thread) and the outcome of the last one is read. `H_ctl_override`, `desired_agent` and `alarms` belong to the drift guard and the self-update, which are not wired: they are fail-closed stand-ins that succeed when the answer
 /// states none of them and FAIL "pending <names>" when it states one, so a statement is never dropped quietly and `min(H, override)` is not applied. The cancels go first, and the record path
 /// before the stand-ins: their failure does not hold back a revoke that is due or a record that is waiting.
 public record HostExtras(Cancellation cancellation,
                          AckHandler acknowledgements,
                          UploadWorker uploads,
                          TicketBytes files,
+                         GcWorker collection,
                          Consumer<TicketAlarm> alarms) implements AnswerExtras {
     public HostExtras(Cancellation cancellation,
                       AckHandler acknowledgements,
                       UploadWorker uploads,
                       TicketBytes files,
+                      GcWorker collection,
                       Consumer<TicketAlarm> alarms) {
         this.cancellation = cancellation;
         this.acknowledgements = acknowledgements;
         this.uploads = uploads;
         this.files = files;
+        this.collection = collection;
         this.alarms = alarms;
         Components.nonNull(this);
     }
@@ -52,8 +55,9 @@ public record HostExtras(Cancellation cancellation,
                                           AckHandler acknowledgements,
                                           UploadWorker uploads,
                                           TicketBytes files,
+                                          GcWorker collection,
                                           Consumer<TicketAlarm> alarms) {
-        return new HostExtras(cancellation, acknowledgements, uploads, files, alarms);
+        return new HostExtras(cancellation, acknowledgements, uploads, files, collection, alarms);
     }
 
     @Override
@@ -62,6 +66,8 @@ public record HostExtras(Cancellation cancellation,
                      .flatMap(done -> acknowledged(answer))
                      .map(done -> uploads.collect())
                      .flatMap(done -> uploaded())
+                     .map(done -> collection.collect())
+                     .flatMap(done -> collected())
                      .flatMap(done -> unstated(answer));
     }
 
@@ -96,6 +102,17 @@ public record HostExtras(Cancellation cancellation,
                                                                                      cause)))
                            .fold(cause -> success(unit()),
                                  sealed -> sendAll(sealed));
+    }
+
+    /// FER (degrade forward): a collection that cannot be handed to its worker is the local alarm `gc` and the poll goes on; the guarantee is a disk left larger, never a ticket lost, and the next
+    /// poll hands it again.
+    private Result<Unit> collected() {
+        return collection.hand()
+                         .onFailure(cause -> alarms.accept(TicketAlarm.ticketAlarm("gc",
+                                                                                   Option.none(),
+                                                                                   cause)))
+                         .fold(cause -> success(unit()),
+                               done -> success(unit()));
     }
 
     private Result<Unit> sendAll(List<Sealed> sealed) {

@@ -116,7 +116,10 @@ class SubmitVerbsTest {
 
         assertThat(sha.code()).isEqualTo(30);
         assertThat(sha.err()).contains("--sha");
-        assertThat(run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--no-gate", "--", "verify").code()).isEqualTo(30);
+        var noGate = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--no-gate", "--", "verify");
+
+        assertThat(noGate.code()).isEqualTo(30);
+        assertThat(noGate.err()).as("the refusal says the flag is not yet supported, not that it is unknown").contains("--no-gate is not yet supported").doesNotContain("unknown flag");
         assertThat(calls).isEmpty();
     }
 
