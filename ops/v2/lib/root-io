@@ -833,7 +833,6 @@ def main(argv):
     os.umask(0o077)
     try:
         signal.signal(signal.SIGINT, interrupted)
-        signal.signal(signal.SIGTERM, interrupted)
         c = parse_global(argv)
         sub = c.rest[0]
         if sub not in COMMANDS:
