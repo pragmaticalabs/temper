@@ -5,6 +5,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.PollRound.Answered;
+import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Refused;
 
@@ -13,8 +14,9 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
 /// C-POLL-ISOLATE-A: an offer the agent refuses `agent-failed` (a step for the id failed on the agent) is never sealed REFUSED: the row goes back to
 /// `WAITING` (`Ticket.refusedBy`, from PollRound's `refusalApplied`), is offered again on the next poll, and the `offer-refused` alarm carries the
-/// agent's reason, so the operator reads why. The first two assertions pass on the old controller (PIN: the refusal path already did that);
-/// the alarm's text is the new behaviour (red at the old controller: the alarm named only the id).
+/// agent's reason, so the operator reads why. The first test is a PIN of the refusal path, which was already right (the old controller passes it once it
+/// asserts what the round does: the refused row is `WAITING` and the same round's admission offers it again, `ssd-r5`'s first red was this test's own
+/// wrong expectation of the round's end state); the alarm's text is the new behaviour (red at the old controller: the alarm named only the id).
 class AgentFailedRefusalWaitsAndAlarmsCoreTest {
     private final Host h1 = active("h1", 10, 1, 0);
     private final Fleet fleet = Fleet.fleet(List.of(h1));
@@ -26,13 +28,15 @@ class AgentFailedRefusalWaitsAndAlarmsCoreTest {
     }
 
     @Test
-    void aTicketRefusedAgentFailed_isWaitingAgain_andOfferedAgainOnTheNextPoll() {
+    void aTicketRefusedAgentFailed_isWaiting_neverSealed_andOfferedAgainInTheSameRound() {
         var refusal = Refused.refused(id("t00000000001"), "agent-failed");
-        var first = answer(offer, List.of(refusal), 5);
-        var waiting = first.changed().getFirst();
+        var waiting = offer.refusedBy(host("h1"), 1, "agent-failed");
+        var round = answer(offer, List.of(refusal), 5);
 
-        assertThat(waiting.state()).isEqualTo(Waiting.waitingAfterRefusal("agent-failed"));
-        assertThat(answer(waiting, List.of(), 10).admission().offers()).as("the offers of the next poll").hasSize(1);
+        assertThat(waiting.state()).as("the row after the refusal").isEqualTo(Waiting.waitingAfterRefusal("agent-failed"));
+        assertThat(round.changed()).hasSize(1);
+        assertThat(round.changed().getFirst().state()).as("the row after the round: WAITING, then offered again by the admission").isInstanceOf(Offered.class);
+        assertThat(round.admission().offers()).as("the offers of the round").hasSize(1);
     }
 
     @Test
