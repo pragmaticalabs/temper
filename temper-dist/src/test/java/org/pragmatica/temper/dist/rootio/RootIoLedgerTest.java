@@ -203,6 +203,26 @@ class RootIoLedgerTest {
     }
 
     @Test
+    void aTabWhereTheFieldSeparatorBelongsIsRefusedAndNothingIsWritten() throws Exception {
+        var out = append(UTC, "provision\t" + MD5_A, MD5_B, "rev-1", SHA);
+
+        assertThat(out.rc()).as("<<a tab is not a single space: the line is refused>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("not a ledger line");
+        assertThat(ledgerPath()).as("<<nothing written>>").doesNotExist();
+    }
+
+    @Test
+    void aTightLedgerDirectoryIsRefusedAsNotARegularFileNeverReadAsAFile() throws Exception {
+        Files.createDirectories(ledgerPath());
+        Files.setPosixFilePermissions(ledgerPath(), PosixFilePermissions.fromString("rwxr-xr-x"));
+
+        var out = append(UTC, "provision", MD5_A, MD5_B, "rev-1", SHA);
+
+        assertThat(out.rc()).as("<<a directory ledger is REFUSE, not a FAIL from reading it>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the ledger read names why>>").contains("is not a regular file");
+    }
+
+    @Test
     void aLedgerThatIsADirectoryOrWithAMissingParentIsNotWritten() throws Exception {
         Files.createDirectories(ledgerPath());
         var dir = append(UTC, "provision", MD5_A, MD5_B, "rev-1", SHA);
