@@ -70,7 +70,7 @@ class GateSurfaceTest {
         }
 
         assertThat(sites).containsExactly("ID", "DECIMAL", "ROW_LINE", "HOLE", "BOUND", "FRAGMENT_TARGET", "NO_IDENTITY", "UNIT_TOKEN",
-                                          "LIMIT_LINE", "NOT_PRINTABLE", "hole_fits:fullmatch");
+                                          "LIMIT_LINE", "NOT_PRINTABLE", "literal_fits:fullmatch", "hole_fits:fullmatch");
         var text = String.join("\n", source);
 
         assertThat(text.split(java.util.regex.Pattern.quote("[A-Za-z0-9][A-Za-z0-9._-]*"), -1)).as("the id grammar").hasSize(2);

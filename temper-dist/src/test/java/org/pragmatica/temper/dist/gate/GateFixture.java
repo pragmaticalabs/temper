@@ -22,7 +22,7 @@ import org.pragmatica.temper.testsupport.HermeticProcess;
 final class GateFixture {
     static final Path GATE = Path.of("..", "ops", "v2", "gate", "temper-gate").toAbsolutePath().normalize();
     /// The lib source the gate loads (C-V2-LAYOUT: `<prefix>/lib/ledger_form.py`).
-    static final Path LEDGER_FORM = GATE.resolveSibling("lib").resolve("ledger_form.py");
+    static final Path LEDGER_FORM = GATE.resolveSibling("..").resolve("lib").resolve("ledger_form.py").normalize();
 
     static final Path HARNESS = Path.of("src", "test", "resources", "gate", "gate_harness.py").toAbsolutePath();
 
@@ -71,7 +71,7 @@ final class GateFixture {
     boolean libOwnedByRoot = true;
     int selfPid = GATE_PID;
 
-    /// The gate tree this fixture runs: a copy of the installed file with its `lib/` beside it (the install layout the gate derives the lib from), modes 0755 / 0644
+    /// The gate tree this fixture runs: the install prefix `<root>/opt/gate-tree` holding `gate/temper-gate` and `lib/ledger_form.py` (the repo's ops/v2 layout, C-V2-LAYOUT), modes 0755 / 0644
     /// whatever the checkout's umask was, so a test changes one mode and nothing else.
     final Path gateTree;
 
@@ -89,10 +89,12 @@ final class GateFixture {
         var lib = gateTree.resolve("lib");
 
         Files.createDirectories(lib);
+        Files.createDirectories(gateTree.resolve("gate"));
         Files.setPosixFilePermissions(gateTree.getParent(), PosixFilePermissions.fromString("rwxr-xr-x"));
-        Files.copy(GATE, gateTree.resolve("temper-gate"));
-        Files.copy(GATE.resolveSibling("lib").resolve("ledger_form.py"), lib.resolve("ledger_form.py"));
-        Files.setPosixFilePermissions(gateTree.resolve("temper-gate"), PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.copy(GATE, gateTree.resolve("gate").resolve("temper-gate"));
+        Files.copy(LEDGER_FORM, lib.resolve("ledger_form.py"));
+        Files.setPosixFilePermissions(gateTree.resolve("gate"), PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.setPosixFilePermissions(gateTree.resolve("gate").resolve("temper-gate"), PosixFilePermissions.fromString("rwxr-xr-x"));
         Files.setPosixFilePermissions(lib.resolve("ledger_form.py"), PosixFilePermissions.fromString("rw-r--r--"));
         Files.setPosixFilePermissions(lib, PosixFilePermissions.fromString("rwxr-xr-x"));
         Files.setPosixFilePermissions(gateTree, PosixFilePermissions.fromString("rwxr-xr-x"));
@@ -100,10 +102,10 @@ final class GateFixture {
 
     /// This fixture's copy of the installed gate.
     Path gate() {
-        return gateTree.resolve("temper-gate");
+        return gateTree.resolve("gate").resolve("temper-gate");
     }
 
-    /// The `lib/` directory beside this fixture's gate.
+    /// The `lib/` directory of this fixture's prefix (`../lib` from its gate).
     Path lib() {
         return gateTree.resolve("lib");
     }

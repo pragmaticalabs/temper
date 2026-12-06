@@ -8,6 +8,10 @@ matched tokens, never a vector built from anything else. `temper-gate --parse ro
 rows file it is given on stdin (bounded; it opens no file, so no byte of a caller-supplied path reaches an open: C-GATE-PARSE). Every host input (rows, the numbers) is read by the one reader and
 the one grammar below. The gate writes nothing: the ledger is appended by root install acts, not here.
 
+Layout (C-V2-LAYOUT): the installed tree mirrors the repo's ops/v2 under ONE root-owned prefix, PREFIX. This file is
+PREFIX/gate/temper-gate (the sudo target) and its one lib file is PREFIX/lib/ledger_form.py (`../lib` from this file's directory). A gate
+that sits anywhere else, or whose lib is not at PREFIX/lib, refuses 83 before it reads a source: there is no search path and no fallback.
+
 Test seam (not part of the installed interface): `main(argv, env)` takes an `Env`. The installed file calls it with
 `Env()` (root "/", /usr/bin/systemctl, owner root:root, this process's pid) and takes no file, path or variable from the
 caller. A repository test imports this file and passes an `Env` over fixture directories.
@@ -23,9 +27,11 @@ import sys
 
 # The one lib file (the ledger grammar, ledger_form.py) is not imported: the import system would read a bytecode cache and trust the
 # layout. load_ledger_form below reads the source through the checked reader (root-owned, not group- or other-writable, no symlink) and
-# runs exactly those bytes, so root runs no code from a cache or from a file another user can write. lib/ sits beside this file (a guess
-# about the installed layout, the Architect's shared-module choice); what is above lib/ (root-owned directories) is the install's.
+# runs exactly those bytes, so root runs no code from a cache or from a file another user can write. lib/ is PREFIX/lib (C-V2-LAYOUT);
+# what is above it (root-owned directories) is the install's, and root-io's condition 2 holds the chain.
 
+PREFIX = "/usr/local/lib/temper-v2"  # C-V2-LAYOUT: the one root-owned install prefix
+GATE_AT, LIB_AT = "gate/temper-gate", "lib"  # relative to the prefix, as in the repo's ops/v2
 INPUT_DIR = "/etc/temper"
 ROWS, TERMS, LEDGER = "host-gates.rows", "terms", "ledger"
 CGROUP_ROOT = "/sys/fs/cgroup"
@@ -41,6 +47,8 @@ USAGE = 64  # not in the design: usage refusals sit outside 80-87 and apart from
 #   rows     lines of `# note`, blank (ends a block), or `<key>: <value>` (one space, a value starting with a non-space);
 #            a block starts with `id:`, holds `kind:` (one of KINDS) once, other keys once (`act:` any number, `gate ` or `confined `);
 #            every `gate ` act is `<template> | target: <predicate>` with holes of the HOLES kinds only, in every form (check, parse, act)
+#   token    every argv token that fills a hole, and every choice and template literal an install act substituted a placeholder into, is in the
+#            class of in_class (one table: no `..`, no `/`, no whitespace, no NUL, no leading `-`) before its own kind (HOLES) is asked
 #   --parse  exactly one token, `rows`, matched exactly; the bytes are on stdin, at most PARSE_CAP of them
 ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 DECIMAL = re.compile(r"0|[1-9][0-9]*")
@@ -92,9 +100,9 @@ class Refusal(Exception):
 class Env:
     """Everything the gate reads from outside itself, in one place so a test can replace all of it."""
 
-    def __init__(self, root="/", systemctl="/usr/bin/systemctl", owner=(0, 0), self_pid=None, lib=None):
+    def __init__(self, root="/", systemctl="/usr/bin/systemctl", owner=(0, 0), self_pid=None):
         self.root, self.systemctl, self.owner = root, systemctl, owner
-        self.lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "lib") if lib is None else lib  # beside this file
+        self.prefix = PREFIX  # the install prefix this file must sit under; a plain attribute, so a test sets its fixture's
         self.lib_owner = owner  # the uid the lib's source and every directory above it must have: root (a plain attribute, so a test can model another)
         self.lib_top = "/"  # the walk of those directories ends here, inclusive; a test sets its fixture root (it cannot own /tmp)
         self.self_pid = os.getpid() if self_pid is None else self_pid
@@ -104,6 +112,10 @@ class Env:
     def execve(self, path, argv, environment, limits):
         """Step 7's one exec. A test replaces this method with a recorder: no recorded call, no exec."""
         exec_replace(path, argv, environment, limits)
+
+    @property
+    def lib(self):
+        return os.path.join(self.prefix, LIB_AT)
 
     def path(self, absolute):
         return os.path.join(self.root, absolute.lstrip("/"))
@@ -286,9 +298,19 @@ def read_checked(env, name):
     return data
 
 
+def check_install(env):
+    """C-V2-LAYOUT: this file is `<prefix>/gate/temper-gate` by its own real path (a symlink at that path does not count), else 83 naming where it is.
+    Nothing is read before this holds."""
+    expected = os.path.join(os.path.realpath(env.prefix), GATE_AT)
+    here = os.path.realpath(__file__)
+    if here != expected:
+        raise Refusal(83, "gate is at %s, not %s" % (here, expected))
+
+
 def read_sources(env):
     """The rows, each equal to the ledger's last line (read by `ledger_form.ledger_last_line`), and the terms, hashed and never parsed
     (B2). Returns the rows parsed: through strict_text, the one strict reader."""
+    check_install(env)
     rows, terms, ledger = (read_checked(env, n) for n in (ROWS, TERMS, LEDGER))
     recorded_md5s = load_ledger_form(env)(ledger)
     if recorded_md5s is None:
@@ -481,19 +503,45 @@ def parse_template(row_id, text, where=""):
     parsed = []
     for token in tokens:
         if "{" not in token and "}" not in token:
+            if not literal_fits(token):
+                raise Refusal(83, "%srow %s has a malformed token %s" % (where, row_id, token))
             parsed.append((token, None))
             continue
         m = HOLE.match(token)
-        if m is None or m.group(1) not in HOLES or (HOLES[m.group(1)][0] == "choice") != (m.group(2) is not None):
+        if m is None or m.group(1) not in HOLES or (HOLES[m.group(1)][0] == "choice") != (m.group(2) is not None) or not choices_fit(m.group(2)):
             raise Refusal(83, "%srow %s has a malformed hole %s" % (where, row_id, token))
         parsed.append((None, (m.group(1), m.group(2))))
     return parsed, target
 
 
+def in_class(token):
+    """THE class of a token (C-V224-R1 item 3), decided here and read by every form: not empty, no `..`, no `/`, no whitespace, no NUL, no
+    leading `-`. No hole kind is a path under a fixed root, so none is allowed a `/`."""
+    return token != "" and not token.startswith("-") and ".." not in token and not any(c.isspace() or c in "/\0" for c in token)
+
+
+def choices_fit(choices):
+    """A `{unit:a|b}` hole's choices, as the install act wrote them (`<T>`/`<A>` already a uid): each is in_class and a unit name, and a
+    `user@...service` unit names a decimal uid. A placeholder left unsubstituted in an installed file is no uid: refused. None: fits."""
+    return choices is None or all(choice_fits(choice) for choice in choices.split("|"))
+
+
+def choice_fits(choice):
+    uid = choice[len("user@"):-len(".service")]
+    return in_class(choice) and UNIT_TOKEN.match(choice) is not None and (not choice.startswith("user@") or choice.endswith(".service") and DECIMAL.fullmatch(uid) is not None)
+
+
+def literal_fits(token):
+    """A template literal, as the install act wrote it (`<D>` already an image digest): no `..` path segment, and what follows a `sha256:`
+    is a digest (HOLES' sha256 form)."""
+    digest = token.partition("sha256:")
+    return ".." not in token.split("/") and (digest[1] == "" or re.fullmatch(HOLES["sha256"][1], digest[2]) is not None)
+
+
 def hole_fits(hole, token):
     kind, choices = hole
     how, spec = HOLES[kind]
-    if token.startswith("-"):
+    if not in_class(token):
         return False
     if how == "choice":
         return token in choices.split("|")
@@ -501,6 +549,15 @@ def hole_fits(hole, token):
         least, digits = spec
         return DECIMAL.fullmatch(token) is not None and len(token) <= digits and int(token) >= least
     return re.fullmatch(spec, token) is not None
+
+
+def literals_match(template, argv):
+    return all(literal is None or literal == token for (literal, _), token in zip(template, argv))
+
+
+def outside_hole(template, argv):
+    """(kind, token) of the first hole of `template` whose token in `argv` is outside in_class, or None."""
+    return next(((hole[0], token) for (_, hole), token in zip(template, argv) if hole is not None and not in_class(token)), None)
 
 
 def system_fragment_path(env, unit):
@@ -520,8 +577,9 @@ class Act:
         self.argv, self.vector, self.target, self.holes = list(argv), None, None, []
 
     def match(self, env, row_id, row):
-        """Step 4: fixed length, literals whole, each hole one token of its type, none starting with `-`; no match 81."""
-        previous = None
+        """Step 4: fixed length, literals whole, each hole one token of its type and in_class; no match 81. When no act matches and a token
+        at a hole of an act whose literals all matched is outside in_class (a value no class could take), the refusal is 83 naming the hole."""
+        previous, outside = None, None
         for text in row["acts"]:
             template, target = parse_template(row_id, text)
             if target == "the same":
@@ -529,18 +587,15 @@ class Act:
                     raise Refusal(83, "row %s: `the same` with no earlier act" % row_id)
                 target = previous
             previous = target
-            if len(template) != len(self.argv):
+            if len(template) != len(self.argv) or not literals_match(template, self.argv):
                 continue
-            holes, vector = [], []
-            for (literal, hole), token in zip(template, self.argv):
-                if literal is not None and literal != token or hole is not None and not hole_fits(hole, token):
-                    break
-                vector.append(token)
-                if hole is not None:
-                    holes.append((hole[0], token))
-            else:
-                self.vector, self.target, self.holes = vector, target, holes
+            outside = outside or outside_hole(template, self.argv)
+            if all(hole is None or hole_fits(hole, token) for (_, hole), token in zip(template, self.argv)):
+                self.vector, self.target = list(self.argv), target
+                self.holes = [(hole[0], token) for (_, hole), token in zip(template, self.argv) if hole is not None]
                 break
+        if self.vector is None and outside is not None:
+            raise Refusal(83, "argv token %r is outside the class of hole {%s}" % (outside[1][:40], outside[0]))
         if self.vector is None:
             raise Refusal(81, "argv matches no gate act of row %s" % row_id)
         for kind, token in self.holes:

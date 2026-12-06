@@ -108,10 +108,6 @@ class GateActTest {
             id: h-builtin
             kind: read
             act: gate @drop-ins apply | target: the host
-
-            id: h-dash
-            kind: read
-            act: gate /usr/bin/systemctl stop {unit:a.service|--now} | target: the host
             """;
 
     @TempDir
@@ -331,8 +327,11 @@ class GateActTest {
             h-ts   | /usr/local/lib/temper-gate/events --since --until --until
             h-unit | /usr/bin/systemctl stop -a.service
             """)
-    void aHoleStartingWithADash_is81(String row, String line) throws Exception {
-        refused(asTemper(row.trim(), line.trim().split(" ")), 81);
+    void aHoleStartingWithADash_is83_namingTheHole(String row, String line) throws Exception {
+        var result = asTemper(row.trim(), line.trim().split(" "));
+
+        refused(result, 83);
+        assertThat(result.err()).contains("is outside the class of hole {");
     }
 
     @ParameterizedTest
@@ -533,10 +532,12 @@ class GateActTest {
     // ---- step 4 and 7: holes never match a dash token, a builtin is not built ------------------------------------------
 
     @Test
-    void aHoleNeverMatchesATokenStartingWithADash_even_whenTheRowsOwnChoicesListOne() throws Exception {
-        assertThat(asTemper("h-dash", "/usr/bin/systemctl", "stop", "a.service").rc()).as("a choice without a dash").isZero();
-        Files.delete(log());
-        refused(asTemper("h-dash", "/usr/bin/systemctl", "stop", "--now"), 81);
+    void aHoleNeverMatchesATokenStartingWithADash_andARowsChoiceThatStartsWithOneIsAMalformedHole() throws Exception {
+        host.write("etc/temper/host-gates.rows", ACT_ROWS + "\nid: h-dash\nkind: read\nact: gate /usr/bin/systemctl stop {unit:a.service|--now} | target: the host\n").installed();
+        var result = asTemper("h-dash", "/usr/bin/systemctl", "stop", "a.service");
+
+        refused(result, 83);
+        assertThat(result.err()).contains("row h-dash has a malformed hole {unit:a.service|--now}");
     }
 
     @Test
