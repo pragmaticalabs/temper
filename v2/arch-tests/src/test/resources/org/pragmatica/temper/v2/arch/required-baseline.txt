@@ -1,5 +1,4 @@
 Drift.read
 FindingsSource.reports
 SourceGate.run
-SourceMirror.provisioned
 SourceWorkspace.fromSha
