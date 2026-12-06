@@ -187,13 +187,13 @@ class RootIoShowTest {
 
     @Test
     void aPathIsMatchedWholeNeverBySuffix() throws Exception {
-        var tail = show("bin");
-        var middle = show("v2/bin");
+        var tail = show("rows");
+        var middle = show("v2/rows");
 
-        assertThat(tail.rc()).as("<<bin is not ops/v2/bin>> " + tail.err()).isEqualTo(ABSENT);
+        assertThat(tail.rc()).as("<<rows is not ops/v2/rows>> " + tail.err()).isEqualTo(ABSENT);
         assertThat(tail.out()).isEmpty();
-        assertThat(middle.rc()).as("<<v2/bin is not ops/v2/bin>> " + middle.err()).isEqualTo(ABSENT);
-        assertThat(show("ops/v2/bin").rc()).as("<<the whole path is found>>").isEqualTo(OK);
+        assertThat(middle.rc()).as("<<v2/rows is not ops/v2/rows>> " + middle.err()).isEqualTo(ABSENT);
+        assertThat(show("ops/v2/rows").rc()).as("<<the whole path is found>>").isEqualTo(OK);
     }
 
     @Test
