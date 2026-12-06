@@ -52,12 +52,24 @@ class GateAllocTest {
     /// the set while the mapping lives: the growth is the 96 MiB plus a few KiB of interpreter objects.
     @Test
     void itAllocatesAndTouchesExactlyTheBytes() throws Exception {
-        var result = GateFixture.launch(List.of("python3", "-I", RSS.toString(), "anon", ALLOC.toString(), Long.toString(96 * MIB)));
+        assertThat(anonGrowth(96 * MIB)).as("anonymous resident bytes a 96 MiB run added").isBetween(96 * MIB, 97 * MIB);
+    }
+
+    /// The instrument's control: a 1 byte run reads about nothing, so the 96 MiB reading is the allocation and not the interpreter, and a mapping that
+    /// is not private anonymous memory (a shared one is shmem: `RssAnon` does not move) reads 0 and fails the test above.
+    @Test
+    void theMeasureReadsAboutNothing_forAOneByteRun() throws Exception {
+        assertThat(anonGrowth(1)).isBetween(0L, MIB);
+    }
+
+    private static long anonGrowth(long bytes) throws IOException, InterruptedException {
+        var result = GateFixture.launch(List.of("python3", "-I", RSS.toString(), "anon", ALLOC.toString(), Long.toString(bytes)));
         var m = Pattern.compile("rc=(-?\\d+) anon_before_kib=(\\d+) anon_during_kib=(\\d+)\n").matcher(result.out());
 
         assertThat(m.matches()).as(result.out() + result.err()).isTrue();
         assertThat(m.group(1)).isEqualTo("0");
-        assertThat((Long.parseLong(m.group(3)) - Long.parseLong(m.group(2))) * 1024).as("anonymous resident bytes the run added").isBetween(96 * MIB, 97 * MIB);
+
+        return (Long.parseLong(m.group(3)) - Long.parseLong(m.group(2))) * 1024;
     }
 
     /// Exits 0 and says nothing, as the installed file runs it.
