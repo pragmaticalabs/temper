@@ -1,0 +1,70 @@
+package org.pragmatica.temper.v2.agent.mutate.adapter;
+
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+
+import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Functions.ThrowingFn0;
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
+import org.pragmatica.lang.Verify;
+import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
+
+
+/// The ONE confinement of a file of the prepared workspace (C-V242-R1 item 3), used by the definitions read and by every read and
+/// write of the edits. A file is reachable only when the REAL path of its parent lies inside the workspace's real path (a symlinked
+/// directory on the way out is refused) and the final open does not follow a link (a symlink as the file itself is refused). The check
+/// sits at the open, each time: the build runs arbitrary code in the workspace between two calls, so an earlier check proves nothing.
+/// Marked guess: between the parent check and the open of the same call a parent could still be swapped; only a build could do it
+/// and none is running while a definition is applied or restored (the final kill of the previous build has returned).
+public sealed interface WorkspaceFiles {
+    Fn1<Cause, String> OUTSIDE = Causes.forOneValue("A workspace file must lie in the workspace: %s");
+
+    /// The file's text, `none` when it is not there.
+    static Result<Option<String>> find(Path workspace, String relative) {
+        return confined(workspace, relative).flatMap(file -> HostAdapters.findNoFollow(file, relative));
+    }
+
+    /// The file's text replaced by `text`; the file must be there.
+    static Result<Unit> write(Path workspace, String relative, String text) {
+        return confined(workspace, relative).flatMap(file -> Result.lift(Causes::fromThrowable,
+                                                                         (ThrowingFn0<Path>)() -> Files.writeString(file,
+                                                                                                                    text,
+                                                                                                                    StandardOpenOption.TRUNCATE_EXISTING,
+                                                                                                                    StandardOpenOption.WRITE,
+                                                                                                                    LinkOption.NOFOLLOW_LINKS)))
+                       .map(_ -> Unit.unit());
+    }
+
+    /// The file's path below its real parent, which lies inside the workspace's real path. The workspace itself is not a file.
+    private static Result<Path> confined(Path workspace, String relative) {
+        return Result.lift(Causes::fromThrowable, (ThrowingFn0<Path>) workspace::toRealPath).flatMap(root -> resolved(root,
+                                                                                                                      relative).flatMap(file -> parentWithin(root,
+                                                                                                                                                             file,
+                                                                                                                                                             relative)));
+    }
+
+    private static Result<Path> resolved(Path root, String relative) {
+        return Result.lift(_ -> OUTSIDE.apply(relative),
+                           (ThrowingFn0<Path>)() -> root.resolve(relative)
+                                                        .normalize());
+    }
+
+    private static Result<Path> parentWithin(Path root, Path file, String relative) {
+        return Option.option(file.getParent())
+                     .toResult(OUTSIDE.apply(relative))
+                     .flatMap(parent -> Result.lift(Causes::fromThrowable,
+                                                    (ThrowingFn0<Path>) parent::toRealPath))
+                     .flatMap(real -> Verify.ensure(real,
+                                                    found -> found.startsWith(root),
+                                                    _ -> OUTSIDE.apply(relative)))
+                     .map(real -> real.resolve(file.getFileName()));
+    }
+
+    record unused() implements WorkspaceFiles {}
+}

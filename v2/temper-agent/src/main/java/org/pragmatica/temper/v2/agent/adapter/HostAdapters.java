@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileStore;
 import java.nio.file.Files;
@@ -124,9 +126,27 @@ public sealed interface HostAdapters {
         return find(root, path);
     }
 
-    /// The three-way presence of a file below `root`, as `rootedFiles(root).present`.
-    static Result<Boolean> presentIn(Path root, String path) {
-        return present(root, path);
+    /// The three-way text read of ONE file by an open that does not follow a link in its last name (a symlink there is `Unreadable`,
+    /// never read), for a caller that has already confined the file's real parent (`WorkspaceFiles`).
+    static Result<Option<String>> findNoFollow(Path file, String path) {
+        return decodedNoFollow(file, readFailure(path)).fold(HostAdapters::absentIsAnAnswer, text -> success(some(text)));
+    }
+
+    private static Result<String> decodedNoFollow(Path file, Fn1<HostError, Throwable> failure) {
+        return Result.lift(failure,
+                           (ThrowingFn0<InputStream>)() -> Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS))
+                     .flatMap(in -> closed(in,
+                                           Result.lift(failure,
+                                                       (ThrowingFn0<String>)() -> StandardCharsets.UTF_8.newDecoder()
+                                                                                                        .decode(ByteBuffer.wrap(in.readAllBytes()))
+                                                                                                        .toString()),
+                                           failure));
+    }
+
+    /// The stream is closed on every way out of its read; a read that failed is the failure returned, a close that failed after a good read is.
+    private static Result<String> closed(InputStream in, Result<String> read, Fn1<HostError, Throwable> failure) {
+        return Result.lift(failure, in::close).fold(closeFailure -> read.flatMap(_ -> closeFailure.<String> result()),
+                                                    _ -> read);
     }
 
     private static Result<Option<String>> find(Path root, String path) {
