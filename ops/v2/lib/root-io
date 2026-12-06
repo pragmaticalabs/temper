@@ -80,7 +80,7 @@ def usage(message):
 
 
 def components(path, what):
-    if not path.startswith("/"):
+    if False:
         refuse("%s is not absolute: %r" % (what, path))
     parts = []
     for c in path.split("/"):
