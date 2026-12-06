@@ -3,27 +3,30 @@ package org.pragmatica.temper.v2.agent.manifest;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.SPEC;
-import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.mvn;
+import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.pomStep;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.pom;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.testClass;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.write;
 import static org.pragmatica.temper.v2.agent.adapter.ManifestCollector.manifestCollector;
 
-/// WP3 `expected(workspace, spec)`: the probe runs through the command seam, the compiled classes of the workspace are read,
-/// the rules decide. G13: the probe argv is the spec's `pomArgv` with only `${ws}` replaced.
+/// WP3 `expected(workspace, spec)`: the effective POM the unit's step wrote is read (the agent runs no command, C-S4H-GC-POM item 2), the compiled classes of the workspace are read,
+/// the rules decide. G13: the POM is read from the `-Doutput=` path of the spec's `pomArgv`, `${ws}` replaced by the workspace.
 class ManifestCollectorTest {
     @TempDir
     Path workspace;
+    @TempDir
+    Path out;
 
-    private final List<List<String>> calls = new ArrayList<>();
+    private org.pragmatica.temper.v2.agent.adapter.ManifestCollector ran(int exit, Option<String> xml) {
+        pomStep(workspace, out, exit, xml);
+        return manifestCollector(out);
+    }
 
     private void compiled(String... names) {
         for (var name : names) {
@@ -35,7 +38,7 @@ class ManifestCollectorTest {
     void theCompiledTestClassesAreTheExpectedSet() {
         compiled("p.ATest", "p.BTest");
 
-        var outcome = manifestCollector(mvn(calls, 0, Option.some(pom(workspace)))).expected(workspace, SPEC).unwrap();
+        var outcome = ran(0, Option.some(pom(workspace))).expected(workspace, SPEC).unwrap();
 
         assertThat(outcome).isInstanceOf(ManifestOutcome.Computed.class);
         assertThat(((ManifestOutcome.Computed) outcome).entries()).extracting(ManifestEntry::className)
@@ -43,24 +46,21 @@ class ManifestCollectorTest {
     }
 
     @Test
-    void theProbeArgvIsThePlannersWithOnlyTheWorkspaceFilledIn() {
+    void theEffectivePomIsReadFromTheOutputPathOfThePlannersStep() {
         compiled("p.ATest");
+        write(workspace.resolve("elsewhere/effective-pom.xml"), pom(workspace));
+        write(out.resolve("pom-exit"), "0\n");
 
-        manifestCollector(mvn(calls, 0, Option.some(pom(workspace)))).expected(workspace, SPEC).unwrap();
+        var result = manifestCollector(out).expected(workspace, SPEC);
 
-        assertThat(calls).hasSize(1);
-        assertThat(calls.getFirst()).containsExactly("mvn",
-                                                     "-B",
-                                                     ManifestSpec.EFFECTIVE_POM_GOAL,
-                                                     "-Doutput=" + workspace + "/.home/.temper/effective-pom.xml",
-                                                     "-Dmaven.repo.local=" + workspace + "/.m2-local");
+        assertThat(result.isFailure()).as("a POM that is not at the path the step names is not read").isTrue();
     }
 
     @Test
     void aProbeThatExitsNonZeroIsAFailureNamingItsExit() {
         compiled("p.ATest");
 
-        var result = manifestCollector(mvn(calls, 1, Option.none())).expected(workspace, SPEC);
+        var result = ran(1, Option.none()).expected(workspace, SPEC);
 
         assertThat(result.isFailure()).isTrue();
         String message = result.fold(cause -> cause.message(), _ -> "");
@@ -69,11 +69,21 @@ class ManifestCollectorTest {
     }
 
     @Test
-    void aStalePomIsNotReadWhenTheProbeWritesNone() {
+    void aStalePomIsNotReadWhenTheStepNeverRan() {
         compiled("p.ATest");
-        write(workspace.resolve(".home/.temper/effective-pom.xml"), pom(workspace));
+        write(CollectorFixture.outputOf(workspace), pom(workspace));
 
-        var result = manifestCollector(mvn(calls, 0, Option.none())).expected(workspace, SPEC);
+        var result = manifestCollector(out).expected(workspace, SPEC);
+
+        assertThat(result.isFailure()).isTrue();
+        assertThat(result.fold(cause -> cause.message(), _ -> "")).contains("effective-pom step did not run");
+    }
+
+    @Test
+    void aStepThatExitsZeroButWroteNoPomIsAFailure() {
+        compiled("p.ATest");
+
+        var result = ran(0, Option.none()).expected(workspace, SPEC);
 
         assertThat(result.isFailure()).isTrue();
     }
@@ -83,7 +93,7 @@ class ManifestCollectorTest {
         testClass(outside.resolve("test-classes"), SyntheticClass.testClass("p.ATest"));
         Files.createSymbolicLink(workspace.resolve("target"), outside);
 
-        var outcome = manifestCollector(mvn(calls, 0, Option.some(pom(workspace)))).expected(workspace, SPEC).unwrap();
+        var outcome = ran(0, Option.some(pom(workspace))).expected(workspace, SPEC).unwrap();
 
         assertThat(outcome).isInstanceOf(ManifestOutcome.Unsupported.class);
         assertThat(((ManifestOutcome.Unsupported) outcome).reason()).contains("outside the workspace");

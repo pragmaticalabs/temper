@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # The job's source phase (WP4; the step order is SourcePlan's, every step is traced to <out>/trace).
 #   job.sh --phase prepare|run --ws DIR --out DIR --sha SHA(40 lowercase hex) --mirror DIR [--bundle FILE] --maven-args STR
-#          [--no-gate] [--runs N] [--gate-goals "G..."] -- <mvn args>
+#          [--no-gate] [--runs N] [--gate-goals "G..."] [--pom-arg TOKEN]... -- <mvn args>
 # Two phases, ONE verdict authority (lead, 2026-12-04): job.sh reports facts, SourceCheckReader alone decides. `prepare` fetches or
 # unbundles, adds the worktree and writes the facts (<out>/source-head: the `git rev-parse HEAD` line; <out>/source-dirty: how many lines `git status --porcelain` printed; source-status: those lines) and exits
-# 0 whatever they show; the agent reads them with SourceCheckReader and starts `run` only on `ok`. `run` is config-check, gate, the mvn runs and
-# the final status. The one rule job.sh keeps is its own refusal (repo-local-in-config, a job-level refusal the record carries): it is checked in `run`, because the unit
+# 0 whatever they show; the agent reads them with SourceCheckReader and starts `run` only on `ok`. `run` is config-check, gate, the effective-POM step, the mvn runs and
+# the effective-POM step (below), the final status. The one rule job.sh keeps is its own refusal (repo-local-in-config, a job-level refusal the record carries): it is checked in `run`, because the unit
 # the agent starts (C-S4H-WIRING) runs only `--phase run` in a workspace the agent prepared in Java; `prepare` is not called by it.
 # Exit: 0 done, 2 usage (incl. a --sha that is not 40 lowercase hex, before any git call), 3 refused (<out>/refused),
 # 4 source failed (<out>/source-failed = fetch-failed), 5 gate failed, 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
 # unit's exit is read from the unit alone, so a failed run must not read as exited 0).
-# Output files: trace, source-head, source-dirty, source-status, gate (ran|skipped|none), refused, tree-changed (true|false), runs/<i>/exit.
+# The effective-POM step (C-S4H-GC-POM item 2): the agent never runs source-supplied code, so the `mvn help:effective-pom` the manifest is computed from runs here, in the confined unit, as ONE mvn call
+# made of the `--pom-arg` tokens (the planner's step, ${ws} already replaced; the tokens carry their own repository, so the call has no MAVEN_ARGS of the spec). It writes the file named by its -Doutput=
+# token, and its exit is <out>/pom-exit; a failing step does not stop the runs: the agent reads pom-exit and fails the manifest read (`manifest: effective-pom rc=<n>`), never an empty manifest.
+# Output files: trace, source-head, source-dirty, source-status, gate (ran|skipped|none), refused, pom-exit, pom.log, tree-changed (true|false), runs/<i>/exit.
 set -u
 for v in $(compgen -e | grep '^GIT_'); do unset "$v"; done
-phase= ws= out= sha= mirror= bundle= margs= gate=1 runs=1
+phase= ws= out= sha= mirror= bundle= margs= gate=1 runs=1 pom=()
 goals="license:check jbct:check compile"   # G4 (guess): the gate's goals, one mvn call; --gate-goals overrides
 usage() { echo "job.sh: $1" >&2; exit 2; }
 while [ $# -gt 0 ]; do
@@ -27,6 +30,7 @@ while [ $# -gt 0 ]; do
     --maven-args) margs=${2:?}; shift 2;;
     --runs) runs=${2:?}; shift 2;;
     --gate-goals) goals=${2:?}; shift 2;;
+    --pom-arg) pom+=("${2:?}"); shift 2;;
     --no-gate) gate=0; shift;;
     --) shift; break;;
     *) usage "unknown argument $1";;
@@ -57,6 +61,7 @@ if [ "$phase" = prepare ]; then
   exit 0
 fi
 
+rm -f "$out/pom-exit"
 step config-check
 if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/maven.config"; then
   echo repo-local-in-config > "$out/refused"; exit 3
@@ -68,6 +73,13 @@ else
   step gate; echo ran > "$out/gate"
   # shellcheck disable=SC2086
   mvn_in_ws $goals > "$out/gate.log" 2>&1 || exit 5
+fi
+
+if [ "${#pom[@]}" -gt 0 ]; then
+  step pom
+  for a in "${pom[@]}"; do case $a in -Doutput=*) mkdir -p "$(dirname "${a#-Doutput=}")"; rm -f "${a#-Doutput=}";; esac; done
+  ( cd "$ws" && MAVEN_ARGS= mvn "${pom[@]}" ) > "$out/pom.log" 2>&1
+  echo $? > "$out/pom-exit"
 fi
 
 i=1 failed=0

@@ -1,7 +1,6 @@
 package org.pragmatica.temper.v2.agent.manifest;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -21,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.SPEC;
-import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.mvn;
+import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.pomStep;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.pom;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.testClass;
 import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.write;
@@ -35,9 +34,13 @@ class ManifestRecordTest {
 
     @TempDir
     Path workspace;
+    @TempDir
+    Path out;
 
     private String verdictOfARun() {
-        var outcome = manifestCollector(mvn(new ArrayList<>(), 0, Option.some(pom(workspace)))).expected(workspace, SPEC).unwrap();
+        pomStep(workspace, out, 0, Option.some(pom(workspace)));
+
+        var outcome = manifestCollector(out).expected(workspace, SPEC).unwrap();
         var entries = ((ManifestOutcome.Computed) outcome).entries();
         var reported = ReportedClasses.read(workspace).unwrap();
         var record = TicketRecord.ticketRecord(TicketId.fromWire("t10000000001"),

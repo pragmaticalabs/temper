@@ -28,7 +28,6 @@ import org.pragmatica.temper.v2.agent.manifest.ManifestSpec;
 import org.pragmatica.temper.v2.agent.manifest.PomModule;
 import org.pragmatica.temper.v2.agent.manifest.read.ClassInfos;
 import org.pragmatica.temper.v2.agent.manifest.read.EffectivePom;
-import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
 import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 
@@ -37,19 +36,19 @@ import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
 
 
-/// The expected set of a run (WP3): the effective POM of the workspace, probed through the command seam ([PomProbe]), and the
-/// test classes compiled in it, handed to [ManifestRules]. A probe that fails fails the call; a POM or class directory that
+/// The expected set of a run (WP3): the effective POM of the workspace, which the unit's step wrote and [PomProbe] reads from the run's `out` directory, and the
+/// test classes compiled in it, handed to [ManifestRules]. A step that failed or never ran fails the call; a POM or class directory that
 /// cannot be read, or one that leaves the workspace, is the outcome [ManifestOutcome.Unsupported] (Q-M1-7).
-public record ManifestCollector(CommandRunner runner) {
+public record ManifestCollector(Path out) {
     private static final String CLASS_SUFFIX = ".class";
     private static final Set<String> NOT_CLASSES = Set.of("module-info.class", "package-info.class");
 
-    public static ManifestCollector manifestCollector(CommandRunner runner) {
-        return new ManifestCollector(runner);
+    public static ManifestCollector manifestCollector(Path out) {
+        return new ManifestCollector(out);
     }
 
     public Result<ManifestOutcome> expected(Path workspace, ManifestSpec spec) {
-        return PomProbe.probe(runner, workspace, spec).map(xml -> outcome(workspace, spec, xml));
+        return PomProbe.read(workspace, out, spec).map(xml -> outcome(workspace, spec, xml));
     }
 
     /// Not an absorption: a failure to scan IS the outcome the run reports, `ERROR(manifest: <reason>)` (G5).

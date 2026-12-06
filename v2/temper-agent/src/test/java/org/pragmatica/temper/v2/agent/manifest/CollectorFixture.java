@@ -8,13 +8,8 @@ import java.util.List;
 import java.util.Map;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
-import org.pragmatica.temper.v2.agent.seam.CommandOutput;
-import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 
-import static org.pragmatica.lang.Result.success;
-
-/// A workspace with compiled test classes and a fake `mvn`: the runner records its argv and writes the effective POM at the
-/// `-Doutput=` path it was given.
+/// A workspace with compiled test classes and the files the unit's effective-POM step leaves: the effective POM at the `-Doutput=` path and the step's exit.
 final class CollectorFixture {
     static final String OUTPUT = "-Doutput=${ws}/.home/.temper/effective-pom.xml";
     static final ManifestSpec SPEC = ManifestSpec.manifestSpec(List.of("mvn",
@@ -41,22 +36,14 @@ final class CollectorFixture {
                + "</plugin></plugins>\n</build>\n</project>\n";
     }
 
-    /// The runner of a `mvn` that exits `exit` after writing `xml` (when present) where the argv says.
-    static CommandRunner mvn(List<List<String>> calls, int exit, Option<String> xml) {
-        return argv -> {
-            calls.add(argv);
-            xml.onPresent(text -> write(outputOf(argv), text));
-
-            return success(CommandOutput.commandOutput(exit, ""));
-        };
+    /// What the unit's effective-POM step leaves for the agent (`job.sh`, C-S4H-GC-POM item 2): its exit in `<out>/pom-exit` and, when it wrote one, the effective POM at the `-Doutput=` path.
+    static void pomStep(Path workspace, Path out, int exit, Option<String> xml) {
+        xml.onPresent(text -> write(outputOf(workspace), text));
+        write(out.resolve("pom-exit"), exit + "\n");
     }
 
-    static Path outputOf(List<String> argv) {
-        return argv.stream()
-                   .filter(arg -> arg.startsWith("-Doutput="))
-                   .map(arg -> Path.of(arg.substring("-Doutput=".length())))
-                   .findFirst()
-                   .orElseThrow();
+    static Path outputOf(Path workspace) {
+        return workspace.resolve(".home/.temper/effective-pom.xml");
     }
 
     static void testClass(Path classes, SyntheticClass type) {

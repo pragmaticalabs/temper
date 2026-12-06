@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -8,26 +9,23 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.io.FileOps;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.manifest.ManifestSpec;
-import org.pragmatica.temper.v2.agent.seam.CommandOutput;
-import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 
 import static org.pragmatica.lang.Result.success;
 
 
-/// The effective-POM step (m1-design §2.1) through the command seam: the planner's `pomArgv` with `${ws}` replaced by the
-/// workspace, run once; the XML is read from the `-Doutput=` path the argv names, after any output of an earlier attempt is
-/// removed. A non-zero exit or an output that was not written is a failure (`manifest: effective-pom rc=<n>`), never an
-/// empty manifest (G13).
+/// The effective-POM step's product (m1-design §2.1), READ here and never produced: the agent runs no source-supplied code (C-S4H-GC-POM item 2), so `mvn help:effective-pom` runs in the confined unit
+/// (`job.sh --phase run`, the planner's `pomArgv` handed over as `--pom-arg` tokens) and leaves two files: its exit in `<out>/pom-exit` and the XML at the `-Doutput=` path the argv names, `${ws}` replaced by
+/// the workspace. A step that never ran (no `pom-exit`), a non-zero exit (`manifest: effective-pom rc=<n>`) or an output that was not written is a failure, never an empty manifest (G13).
 sealed interface PomProbe {
     String WORKSPACE = "${ws}";
     String OUTPUT = "-Doutput=";
+    String EXIT = "pom-exit";
 
-    static Result<byte[]> probe(CommandRunner runner, Path workspace, ManifestSpec spec) {
+    static Result<byte[]> read(Path workspace, Path out, ManifestSpec spec) {
         var argv = spec.pomArgv().stream().map(arg -> arg.replace(WORKSPACE, workspace.toString())).toList();
 
-        return outputOf(argv).flatMap(output -> cleared(output).flatMap(_ -> runner.run(argv))
-                                                       .flatMap(PomProbe::succeeded)
-                                                       .flatMap(_ -> FileOps.readBytes(output)));
+        return outputOf(argv).flatMap(output -> exitOf(out).flatMap(PomProbe::succeeded)
+                                                      .flatMap(_ -> FileOps.readBytes(output)));
     }
 
     private static Result<Path> outputOf(List<String> argv) {
@@ -36,17 +34,18 @@ sealed interface PomProbe {
                      .toResult(Causes.cause("manifest: effective-pom step names no " + OUTPUT));
     }
 
-    private static Result<Boolean> cleared(Path output) {
-        return Option.option(output.getParent())
-                     .map(FileOps::createDirectories)
-                     .or(() -> success(output))
-                     .flatMap(_ -> FileOps.deleteIfExists(output));
+    private static Result<Integer> exitOf(Path out) {
+        return FileOps.readBytes(out.resolve(EXIT))
+                      .mapError(origin -> Causes.cause("manifest: effective-pom step did not run: no " + EXIT,
+                                                       Option.some(origin)))
+                      .flatMap(bytes -> Result.lift(Causes::fromThrowable,
+                                                    () -> Integer.parseInt(new String(bytes, StandardCharsets.UTF_8).trim())));
     }
 
-    private static Result<CommandOutput> succeeded(CommandOutput done) {
-        return done.exit() == 0
-               ? success(done)
-               : Causes.cause("manifest: effective-pom rc=" + done.exit()).result();
+    private static Result<Integer> succeeded(int exit) {
+        return exit == 0
+               ? success(exit)
+               : Causes.cause("manifest: effective-pom rc=" + exit).result();
     }
 
     record unused() implements PomProbe {}

@@ -6,6 +6,7 @@ import java.util.stream.Stream;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
+import org.pragmatica.temper.v2.agent.manifest.ManifestPlanner;
 import org.pragmatica.temper.v2.agent.source.MavenArgs;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
@@ -116,7 +117,8 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout) {
 
     /// The arguments of `job.sh --phase run` (the agent prepared the workspace in Java, so `job.sh` runs only the run phase: the gate, the Maven runs, the final status), when the
     /// vector knows the layout: the ticket's workspace, out directory, head and mirror; the forced Maven repository (`MavenArgs`); `--bundle` only for a bundle source, which is
-    /// what turns the gate on (a sha source has none: `gate=none`); the repeat count; and, after `--`, the Maven arguments of the spec. No `--no-gate`: nothing in a spec carries it yet.
+    /// what turns the gate on (a sha source has none: `gate=none`); the repeat count; the effective-POM step (`--pom-arg`, one token each: the planner's step minus `mvn`, run by `job.sh` in the unit so the
+    /// agent never runs the build tool; none when the spec reaches no test phase); and, after `--`, the Maven arguments of the spec. No `--no-gate`: nothing in a spec carries it yet.
     private Stream<String> runPhase(TicketId id, Spec spec, Option<String> bundle) {
         return layout.stream()
                      .flatMap(where -> Stream.of(Stream.of("--phase", "run"),
@@ -134,9 +136,23 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout) {
                                                  bundle.stream().flatMap(sha256 -> Stream.of("--bundle", sha256)),
                                                  Stream.of("--runs",
                                                            Integer.toString(spec.repeat())),
+                                                 pomStep(id,
+                                                         spec,
+                                                         where.workspaces() + "/" + id.text()),
                                                  Stream.of("--"),
                                                  spec.mavenArguments().stream())
                                              .flatMap(part -> part));
+    }
+
+    /// The effective-POM step as `--pom-arg <token>` pairs, `${ws}` replaced by the ticket's workspace; the leading `mvn` is the unit's own call.
+    private static Stream<String> pomStep(TicketId id, Spec spec, String workspace) {
+        return ManifestPlanner.plan(spec, id)
+                              .stream()
+                              .flatMap(planned -> planned.pomArgv()
+                                                         .stream()
+                                                         .skip(1))
+                              .flatMap(token -> Stream.of("--pom-arg",
+                                                          token.replace(ManifestPlanner.WORKSPACE, workspace)));
     }
 
     private static Stream<String> properties(JobKind kind, long budget, int seconds) {

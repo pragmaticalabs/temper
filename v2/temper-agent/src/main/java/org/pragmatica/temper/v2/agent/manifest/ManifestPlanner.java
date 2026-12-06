@@ -23,7 +23,7 @@ import static org.pragmatica.lang.Option.some;
 /// manifest is computed from. `none` when the arguments reach no test phase (nothing is expected to report). The effective-POM step is `mvn -B <help:effective-pom>
 /// -Doutput=${ws}/.home/.temper/effective-pom-<ticket>.xml`, then the main step's reactor-selection options in argv order (`-pl`, `-am`, `-amd`, `-P`, `-f`, `-D`), then the
 /// build's own repository (`MavenArgs.forWorkspace`, the same tokens the job runs with), so the effective POM holds exactly the reactor the main step builds. `${ws}` is
-/// replaced by the workspace where the step runs (`PomProbe`). Skip flags are not read here: the manifest rules judge them per module.
+/// replaced by the workspace by `UnitArgv`, which hands the step to the unit (`job.sh`; `PomProbe` reads its product). Skip flags are not read here: the manifest rules judge them per module.
 public sealed interface ManifestPlanner {
     String WORKSPACE = "${ws}";
     String OUTPUT = "-Doutput=" + WORKSPACE + "/.home/.temper/effective-pom-";
