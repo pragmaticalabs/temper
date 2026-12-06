@@ -88,8 +88,6 @@ def components(path, what):
             continue
         if c == "..":
             refuse("%s contains '..': %r" % (what, path))
-        if "\0" in c:
-            refuse("%s contains NUL" % what)
         parts.append(c)
     return parts
 
@@ -338,7 +336,7 @@ def fixed_env():
 
 # ---- operations on a directory fd: the only places that create ------------------------------------------------------------------
 
-def ensure_dirs(c, comps, final_mode, parents, create=True):
+def ensure_dirs(c, comps, final_mode, parents):
     """Open `comps` from the anchor, creating missing directories (0755; the last one `final_mode`). Returns the last fd."""
     fd = c.walker.open_root()
     label = c.anchor.rstrip("/")
@@ -353,7 +351,7 @@ def ensure_dirs(c, comps, final_mode, parents, create=True):
             except Gone as g:
                 if isinstance(g, NotDir):
                     raise Done(FAIL, "FAIL: not a directory: %s" % label)
-                if not create or (not parents and not last):
+                if not parents and not last:
                     raise Done(FAIL, "FAIL: missing directory %s" % label)
                 try:
                     os.mkdir(name, 0o700, dir_fd=fd)
@@ -843,11 +841,10 @@ def main(argv):
     except Done as d:
         sys.stderr.write(one_line(d.message) + "\n")
         return d.rc
-    except Gone as g:
-        sys.stderr.write(one_line("ABSENT: %s" % g) + "\n")
-        return FAIL
-    except Unread as u:
-        sys.stderr.write(one_line("UNREADABLE: %s" % u) + "\n")
+    except (Gone, Unread) as e:
+        # a lookup that no operation turned into its own answer (an install into a directory root-io cannot open): the state word of
+        # the exit code it gets, FAIL, not the word of the lookup
+        sys.stderr.write(one_line("FAIL: %s" % e) + "\n")
         return FAIL
     except Exception as e:
         sys.stderr.write(one_line("FAIL: unexpected %s: %s" % (type(e).__name__, e)) + "\n")
@@ -859,5 +856,7 @@ if __name__ == "__main__":
         rc = main(sys.argv[1:])
         sys.stdout.flush()
     except BrokenPipeError:
+        # the reader of stdout is gone: point stdout at /dev/null, or the interpreter's own flush at exit fails again and exits 120
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         rc = FAIL
     sys.exit(rc)
