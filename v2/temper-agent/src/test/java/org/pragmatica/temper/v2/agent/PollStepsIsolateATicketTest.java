@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
@@ -25,7 +26,9 @@ import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.entry.PollReply;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
+import org.pragmatica.temper.v2.agent.window.WindowSample;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,6 +51,12 @@ class PollStepsIsolateATicketTest {
 
     private static void writable(Path dir) throws IOException {
         Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
+    /// The baseline granted now: the run deadline of the grant has not passed, so the seal sweep leaves the unstarted ticket alone (a ticket past its
+    /// deadline is sealed `start-failed`, `UnstartedTicketReachesATerminalRecordTest`) and A's only alarm is its start's.
+    private static WindowSample now(WindowSample baseline) {
+        return WindowSample.windowSample(UtcInstant.utcInstant(Instant.now()).unwrap(), baseline.vmstat(), baseline.roots(), baseline.queueOomLocal(), baseline.docker());
     }
 
     private static PollReply answer(List<TicketId> running, List<TicketId> revoked, List<TicketId> cancels) {
@@ -83,8 +92,8 @@ class PollStepsIsolateATicketTest {
         var host = SealFixture.of(root, UnitShowFixture.ended("success", "exited", 0));
         var wiring = new ProductionWiringFixture(state, new StopFixture(), host.root());
 
-        wiring.grantedWithDeadline(A, host.windows().baseline().unwrap(), 3600);
-        wiring.grantedWithDeadline(B, host.windows().baseline().unwrap(), 3600);
+        wiring.grantedWithDeadline(A, now(host.windows().baseline().unwrap()), 3600);
+        wiring.grantedWithDeadline(B, now(host.windows().baseline().unwrap()), 3600);
         readOnly(wiring.ticket(A));
         var polled = guarded(wiring.ticket(A), () -> wiring.loopReplying(answer(List.of(A, B), List.of(), List.of())).pollOnce());
 
