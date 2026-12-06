@@ -225,9 +225,7 @@ def parse_global(argv):
             except ValueError:
                 usage("--seam-uid wants an integer")
         else:
-            if "=" not in val:
-                usage("--seam-swap wants NAME=TARGET")
-            name, target = val.split("=", 1)
+            name, target = (val.split("=", 1) + [""])[:2]
             c.swap = [name, target, False]
     if (c.anchor is None) != (c.uid is None):
         usage("--seam-anchor and --seam-uid go together")
