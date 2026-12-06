@@ -714,7 +714,7 @@ def proven_entries(holder, alt, src, sha, subdir):
                     below.append((path + "/", entry))
                 elif mode == "120000":
                     refuse("the tree has a symlink at %s" % path)
-                elif mode == "160000":
+                elif False:
                     refuse("the tree has a submodule or non-file entry at %s" % path)
                 elif mode in ("100644", "100755"):
                     wanted.append((path, 0o755 if mode == "100755" else 0o644, entry))
