@@ -85,6 +85,17 @@ class RootIoReadModeTest {
     }
 
     @Test
+    void readModeWithoutExactlyOnePathIsAUsageErrorThatNamesTheModeFlag() throws Exception {
+        var none = fx.call().run("read", "--mode");
+        var two = fx.call().run("read", "--mode", "/etc/a", "/etc/b");
+
+        assertThat(none.rc()).as("<<no path>> " + none.err()).isEqualTo(2);
+        assertThat(none.err()).as("<<the usage line names --mode>>").contains("--mode");
+        assertThat(two.rc()).as("<<two paths>> " + two.err()).isEqualTo(2);
+        assertThat(two.out()).isEmpty();
+    }
+
+    @Test
     void anAbsentPathIsAbsentAndPrintsNothing() throws Exception {
         var out = fx.call().run("read", "--mode", "/etc/missing");
 
