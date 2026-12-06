@@ -1,0 +1,39 @@
+#!/usr/bin/python3 -IS
+"""alloc <bytes>: allocate and touch <bytes> bytes of anonymous memory, exit 0. Nothing else: no network, no file, no process (C-V2-LAYOUT-C).
+
+The allocator the two OOM-test rows (login-cap-oom, system-cap-oom) run as uid temper, through `systemd-run` under the gate's act form: the
+test needs resident memory up to a cgroup's cap, so every page is written, not only mapped. <bytes> is one decimal count of 1 to 13 digits
+(the gate's {bytes} hole; the row's bound on its size is the gate's, not this file's). Anything else exits 64 with nothing allocated.
+Standard library only. The cap-kill half (the cgroup's OOM kill of this process) is a host check in the rehearsal's C-rows.
+"""
+import mmap
+import re
+import sys
+
+USAGE = 64  # as the gate's: a usage refusal sits apart from Python's own exit 2
+FAILED = 70  # the allocation itself failed (the mapping was refused): never reported as a pass
+COUNT = re.compile(r"[1-9][0-9]{0,12}")
+
+
+def touch(size):
+    """Map `size` bytes and write one byte into every page, so the whole mapping is resident."""
+    pages = mmap.mmap(-1, size)
+    for offset in range(0, size, mmap.PAGESIZE):
+        pages[offset] = 1
+    return pages
+
+
+def main(argv):
+    if len(argv) != 2 or COUNT.fullmatch(argv[1]) is None:
+        print("usage: alloc <bytes>  (a decimal count, 1 to 13 digits)", file=sys.stderr)
+        return USAGE
+    try:
+        touch(int(argv[1]))
+    except (OSError, ValueError, OverflowError):
+        print("alloc: the allocation of %s bytes failed" % argv[1], file=sys.stderr)
+        return FAILED
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

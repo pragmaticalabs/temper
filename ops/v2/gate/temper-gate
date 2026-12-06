@@ -675,24 +675,25 @@ def read_limits(env):
     return limits
 
 
-def check_program(env, program):
-    """Step 7's last look (C-V2-LAYOUT-B): a program under PREFIX is installed (root-owned, not group- or other-writable, no symlink: the input
-    checks) or the act refuses 83 naming it, never a fallback to another path or to PATH. A system program (/usr/bin/...) is the system's."""
-    if program.startswith(PREFIX + "/"):
-        if host_read(INPUT, env.path(program), env.owner)[0] == ABSENT:
-            raise Refusal(83, "program %s absent: not installed" % program)
+def check_programs(env, vector):
+    """Step 7's last look (C-V2-LAYOUT-B, -C): every token of the vector under PREFIX is an installed program (root-owned, not group- or other-writable,
+    no symlink: the input checks) or the act refuses 83 naming it, never a fallback to another path or to PATH. A program may be a later token (the
+    OOM rows hand `alloc` to systemd-run). A system program (/usr/bin/...) is the system's."""
+    for token in vector:
+        if token.startswith(PREFIX + "/") and host_read(INPUT, env.path(token), env.owner)[0] == ABSENT:
+            raise Refusal(83, "program %s absent: not installed" % token)
 
 
 def act_form(env, row_id, argv):
     """Steps 1-7: the caller, then the one evaluator (sources, row, argv match, target, condition), then the one exec of
-    the template's vector (its program under PREFIX installed, check_program). Nothing is exec'd unless every step passed for this row and this argv."""
+    the template's vector (each program under PREFIX installed, check_programs). Nothing is exec'd unless every step passed for this row and this argv."""
     check_caller(env)
     act = Act(argv)
     evaluate(env, row_id, act)
     limits = read_limits(env)
     if act.vector[0].startswith("@"):
         raise Refusal(USAGE, "builtin %s is not in this build" % act.vector[0])
-    check_program(env, act.vector[0])
+    check_programs(env, act.vector)
     env.execve(env.systemd_run,
                [env.systemd_run, "--scope", "--quiet", "--collect", "--slice=system.slice",
                 "--unit=temper-gate-%s-%d" % (row_id, env.self_pid), "--"] + act.vector,

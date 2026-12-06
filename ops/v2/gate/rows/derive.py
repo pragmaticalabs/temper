@@ -26,9 +26,8 @@ DROPPED = ["sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-h
 DROPPED_ROWS = ["seed-host"]
 
 # C-V2-LAYOUT-A: the installed layout mirrors ops/v2 under ONE prefix, so a surviving gate act's script path moves from the superseded
-# /usr/local/lib/temper-gate/ to /usr/local/lib/temper-v2/gate/lib/ (alloc x2, drift-read: 3 acts). [guess: the lead gave drift-read at
-# gate/lib/; `alloc` has NO file under ops/v2 yet, so its path is a placeholder until its home is ruled.] frozen-r13j/ is never edited, so the
-# move is applied here, exactly PATH_ACTS times.
+# /usr/local/lib/temper-v2/gate/lib/ (alloc x2, drift-read: 3 acts); `alloc` is ops/v2/gate/lib/alloc (C-V2-LAYOUT-C), drift-read lives there
+# too. frozen-r13j/ is never edited, so the move is applied here, exactly PATH_ACTS times.
 PATH = ("/usr/local/lib/temper-gate/", "/usr/local/lib/temper-v2/gate/lib/")
 PATH_ACTS = 3
 
