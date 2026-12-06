@@ -5,12 +5,15 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 
@@ -137,22 +140,33 @@ final class TemperdHarness implements AutoCloseable {
     void insertTicket(String id, String lane, Instant submittedAt, TicketState state) throws Exception {
         var columns = StateCodec.encode(state).unwrap();
 
-        insert("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state, state_detail, lane)"
-               + " VALUES (?, ?::jsonb, 5, ?, ?, 1024, 'abc123', 1, ?, ?::jsonb, ?)",
+        insert("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state, state_detail, lane, sealed_hash)"
+               + " VALUES (?, ?::jsonb, 5, ?, ?, 1024, 'abc123', 1, ?, ?::jsonb, ?, CASE WHEN ? = 'INGESTED' THEN 'placeholder' END)",
                id,
                ProtocolJson.mapper().writeAsString(spec()).unwrap(),
                Timestamp.from(submittedAt),
                Timestamp.from(submittedAt.plusSeconds(86400)),
                columns.state(),
                columns.detail(),
-               lane);
+               lane,
+               columns.state());
     }
 
+    /// The record of `id` as ingest stores it: `raw` the mapper's bytes, `hash` their SHA-256 (the `hash` argument is the label the caller
+    /// gave the ticket's `INGESTED` state, not the stored hash: Invariant R recomputes it), and `tickets.sealed_hash` the same hash.
     void insertRecord(String id, String hash, TicketRecord record) throws Exception {
-        insert("INSERT INTO records(id, hash, body) VALUES (?, ?, ?::jsonb)",
+        var text = ProtocolJson.mapper().writeAsString(record).unwrap();
+        var sha = sha256(text);
+
+        insert("INSERT INTO records(id, hash, raw) VALUES (?, ?, ?)",
                id,
-               hash,
-               ProtocolJson.mapper().writeAsString(record).unwrap());
+               sha,
+               text.getBytes(StandardCharsets.UTF_8));
+        insert("UPDATE tickets SET sealed_hash = ? WHERE id = ?", sha, id);
+    }
+
+    private static String sha256(String text) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
     }
 
     void insertHost(String name, Instant lastPoll) throws Exception {
@@ -175,7 +189,7 @@ final class TemperdHarness implements AutoCloseable {
 
         return TicketRecord.ticketRecord(TicketId.fromWire(id), Option.none(), "h1", 1, "v1", at, Option.some(at), Option.some(at),
                                          Option.some(at), diskFreeEnd, exit, rc, false, WindowKills.NONE, WindowDeltas.quiet(),
-                                         Counts.none(), ManifestResult.unspecified(), Summary.empty(), Option.none())
+                                         Counts.none(), ManifestResult.unspecified(), Summary.empty(), Option.none(), Option.none())
                            .unwrap();
     }
 

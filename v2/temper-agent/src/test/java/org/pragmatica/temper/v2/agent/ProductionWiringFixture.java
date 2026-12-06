@@ -79,7 +79,7 @@ final class ProductionWiringFixture {
                          "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh");
 
         this.root = MountFixture.clean(windowHost);
-        AgentMain.run(env, root, AgentSeams.agentSeams(runner, real -> stop, alarms::add), duration -> Result.success(unit()), () -> false, loop -> {
+        AgentMain.run(env, root, AgentSeams.agentSeams(runner, real -> stop, alarms::add, id -> Result.success(SealFixture.FINDINGS)), duration -> Result.success(unit()), () -> false, loop -> {
             held[0] = loop;
             return loop;
         }).unwrap();

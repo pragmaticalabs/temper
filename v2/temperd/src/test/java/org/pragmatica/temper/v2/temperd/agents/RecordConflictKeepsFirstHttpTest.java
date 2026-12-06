@@ -14,6 +14,7 @@ class RecordConflictKeepsFirstHttpTest extends AgentsTestBase {
         insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
         var first = recordJson("held00000000", HOST_A, 1, "agent-first");
         var second = recordJson("held00000000", HOST_A, 1, "agent-second");
+        stateSealed(HOST_A, 1, "held00000000", first);
 
         var stored = uploadRecord(keyOf(HOST_A), "held00000000", first);
         var repeat = uploadRecord(keyOf(HOST_A), "held00000000", first);
@@ -24,7 +25,7 @@ class RecordConflictKeepsFirstHttpTest extends AgentsTestBase {
         assertThat(conflict.statusCode()).as("a second, different hash").isEqualTo(409);
         assertThat(query("SELECT count(*) FROM records")).isEqualTo("1");
         assertThat(query("SELECT hash FROM records WHERE id = 'held00000000'")).isEqualTo(stored.body());
-        assertThat(query("SELECT body->>'agent_version' FROM records WHERE id = 'held00000000'")).isEqualTo("agent-first");
+        assertThat(query("SELECT convert_from(raw, 'UTF8')::jsonb->>'agent_version' FROM records WHERE id = 'held00000000'")).isEqualTo("agent-first");
         assertThat(query("SELECT state_detail->>'hash' FROM tickets WHERE id = 'held00000000'")).isEqualTo(stored.body());
     }
 }

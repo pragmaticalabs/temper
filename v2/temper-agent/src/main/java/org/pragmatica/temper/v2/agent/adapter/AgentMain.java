@@ -128,7 +128,9 @@ public sealed interface AgentMain {
                                    tickets,
                                    RecordEncoding.jsonCodec(),
                                    DiskRecordWriter.diskRecordWriter(onDisk),
-                                   stop);
+                                   stop,
+                                   seams.findings(),
+                                   DiskArchiveStore.diskArchiveStore(onDisk));
         var sweep = SealSweep.sealSweep(tickets,
                                         identities,
                                         runner,

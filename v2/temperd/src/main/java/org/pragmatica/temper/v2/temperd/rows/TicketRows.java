@@ -38,7 +38,8 @@ public sealed interface TicketRows {
     String SELECT_ROWS = "SELECT " + COLUMNS + " FROM tickets t";
 
     String SELECT = "SELECT " + COLUMNS
-                  + ", r.body::text AS record_body, r.body IS NOT NULL AS record_body_set"
+                  + ", r.raw AS record_raw, r.raw IS NOT NULL AS record_raw_set, r.hash AS record_hash, t.sealed_hash AS sealed_hash,"
+                  + " t.sealed_hash IS NOT NULL AS sealed_hash_set"
                   + " FROM tickets t LEFT JOIN records r ON r.id = t.id";
 
     String UPDATE_STATE = "UPDATE tickets SET state = ?, state_detail = ?::jsonb WHERE id = ?";
@@ -75,7 +76,7 @@ public sealed interface TicketRows {
                String state,
                Option<String> stateDetail,
                String lane,
-               Option<String> recordBody) {
+               Option<VerifiedRecord> verified) {
         public static Raw raw(String id,
                               String spec,
                               int priority,
@@ -89,7 +90,7 @@ public sealed interface TicketRows {
                               String state,
                               Option<String> stateDetail,
                               String lane,
-                              Option<String> recordBody) {
+                              Option<VerifiedRecord> verified) {
             return new Raw(id,
                            spec,
                            priority,
@@ -103,7 +104,7 @@ public sealed interface TicketRows {
                            state,
                            stateDetail,
                            lane,
-                           recordBody);
+                           verified);
         }
 
         /// The columns of a row read without its record (the [#SELECT_ROWS] shape).
@@ -136,7 +137,7 @@ public sealed interface TicketRows {
                        Option.none());
         }
 
-        Raw withRecord(Option<String> body) {
+        Raw withRecord(Option<VerifiedRecord> record) {
             return raw(id,
                        spec,
                        priority,
@@ -150,7 +151,7 @@ public sealed interface TicketRows {
                        state,
                        stateDetail,
                        lane,
-                       body);
+                       record);
         }
 
         Result<Stored> parsed() {
@@ -162,7 +163,7 @@ public sealed interface TicketRows {
                               Parsing.optionally(dedupKey, TicketRows::dedupKey),
                               StateCodec.decode(state,
                                                 stateDetail.or("{}")),
-                              Parsing.optionally(recordBody, TicketRows::record))
+                              Result.success(verified.map(VerifiedRecord::record)))
                          .map(this::assembled)
                          .mapError(cause -> CorruptRow.corruptRow(TABLE,
                                                                   id,
@@ -194,11 +195,37 @@ public sealed interface TicketRows {
     }
 
     /// The row mapper of [#SELECT].
+    /// Invariant R: the record is read as `raw` verified against `records.hash` and `tickets.sealed_hash` ([VerifiedRecord]), the only copy
+    /// of the record; a chain that does not verify is a [CorruptRow] (500, `record-chain-broken`).
     static Result<Stored> stored(RowAccessor row) {
-        return Result.all(columns(row),
-                          Parsing.nullable(row, "record_body", String.class))
-                     .map(Raw::withRecord)
-                     .flatMap(Raw::parsed);
+        return columns(row).flatMap(raw -> verifiedOf(row, raw))
+                      .flatMap(Raw::parsed);
+    }
+
+    private static Result<Raw> verifiedOf(RowAccessor row, Raw raw) {
+        return recorded(row).map(raw::withRecord)
+                       .mapError(cause -> CorruptRow.corruptRow(TABLE,
+                                                                raw.id(),
+                                                                cause.message()));
+    }
+
+    private static Result<Option<VerifiedRecord>> recorded(RowAccessor row) {
+        return row.getBoolean("record_raw_set")
+                  .flatMap(present -> present
+                                      ? chained(row).map(Option::some)
+                                      : Result.success(Option.<VerifiedRecord> none()));
+    }
+
+    private static Result<VerifiedRecord> chained(RowAccessor row) {
+        return Result.all(row.getBytes("record_raw"),
+                          row.getString("record_hash"),
+                          sealedHash(row))
+                     .flatMap(VerifiedRecord::from);
+    }
+
+    /// The empty text for a ticket with no `sealed_hash`: no hash is empty, so a record without a statement never verifies.
+    private static Result<String> sealedHash(RowAccessor row) {
+        return Parsing.nullable(row, "sealed_hash", String.class).map(hash -> hash.or(""));
     }
 
     /// The row mapper of [#SELECT_ROWS]: the core's ticket, no record.
@@ -261,10 +288,6 @@ public sealed interface TicketRows {
 
     private static Result<DedupKey> dedupKey(String json) {
         return ProtocolJson.mapper().readString(json, DedupKey.class);
-    }
-
-    private static Result<TicketRecord> record(String json) {
-        return ProtocolJson.mapper().readString(json, TicketRecord.class);
     }
 
     record unused() implements TicketRows {}

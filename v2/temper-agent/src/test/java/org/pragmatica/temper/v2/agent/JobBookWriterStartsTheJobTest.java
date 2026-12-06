@@ -7,8 +7,10 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
+import org.pragmatica.temper.v2.agent.adapter.DiskArchiveStore;
 import org.pragmatica.temper.v2.agent.adapter.DiskTicketCreation;
 import org.pragmatica.temper.v2.agent.adapter.DiskTickets;
 import org.pragmatica.temper.v2.agent.adapter.EpochDiscard;
@@ -78,7 +80,9 @@ class JobBookWriterStartsTheJobTest {
                                                                                        store,
                                                                                        RecordEncoding.jsonCodec(),
                                                                                        DiskRecordWriter.diskRecordWriter(tickets),
-                                                                                       stop),
+                                                                                       stop,
+                                                                                       id -> Result.success(SealFixture.FINDINGS),
+                                                                                       DiskArchiveStore.diskArchiveStore(tickets)),
                                                                          "cloudbb-9",
                                                                          "v2-test",
                                                                          Clock.systemUTC(),

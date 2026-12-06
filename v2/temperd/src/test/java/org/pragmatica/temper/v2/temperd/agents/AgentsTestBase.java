@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -12,7 +13,9 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
@@ -47,6 +50,8 @@ abstract class AgentsTestBase {
     static final String SHA = "0123456789abcdef0123456789abcdef01234567";
     static final String HOST_A = "host-a";
     static final String HOST_B = "host-b";
+    static final String LOG = TestArchive.LOG;
+    static final String REPORT = TestArchive.REPORT;
     static final String SUBMIT_KEY = "test-submit-key-0123456789abcdef0123";
     private static final String KEY_A = "test-agent-a-key-0123456789abcdef0123";
     private static final String KEY_B = "test-agent-b-key-0123456789abcdef0123";
@@ -162,6 +167,24 @@ abstract class AgentsTestBase {
                             List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
+    /// A poll of the host on `epoch` stating one sealed record (`sealed[{id,hash}]`) and nothing else.
+    static PollBody sealedPoll(long epoch, String id, String hash) {
+        return new PollBody(epoch, "v1", "terms", 100, 100, 0, 0, 0, Partitions.partitions(0, 0, 0), List.of(),
+                            List.of(), List.of(), List.of(), List.of(PollBody.Sealed.sealed(TicketId.fromWire(id), hash)), List.of());
+    }
+
+    /// The SHA-256 (lower-case hex) of the UTF-8 bytes of `text`: the hash the agent states for the record it sealed.
+    static String hashOf(String text) {
+        return Sha256.hex(text.getBytes(StandardCharsets.UTF_8)).unwrap();
+    }
+
+    /// `GET path` with `key`.
+    HttpResponse<String> get(String key, String path) throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            return client.send(authorized(key, path).GET().build(), HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
     static Accepted accepted(String id, long seq) {
         return Accepted.accepted(TicketId.fromWire(id), seq);
     }
@@ -185,6 +208,11 @@ abstract class AgentsTestBase {
         }
     }
 
+    /// The base URI of the launched controller, for a client that is not this class's (the agent's own transport).
+    URI controller() {
+        return URI.create("http://localhost:" + server.port());
+    }
+
     private HttpRequest request(String host, PollBody body) {
         return HttpRequest.newBuilder(URI.create("http://localhost:" + server.port() + "/agent/v1/poll"))
                           .header("X-API-Key", keyOf(host))
@@ -197,9 +225,30 @@ abstract class AgentsTestBase {
         return Wire.MAPPER.readString(response.body(), AnswerBody.class).unwrap();
     }
 
+    static byte[] tar(Map<String, byte[]> members) {
+        return TestArchive.tar(members);
+    }
+
+    static byte[] archiveOf(String log) {
+        return TestArchive.archiveOf(log);
+    }
+
+    static byte[] archive() {
+        return TestArchive.archive();
+    }
+
+    static String sha256(byte[] bytes) {
+        return TestArchive.sha256(bytes);
+    }
+
+    /// The record of `host` on `epoch` naming the default archive.
+    static String recordJson(String id, String host, long epoch, String version) {
+        return recordJson(id, host, epoch, version, archive());
+    }
+
     /// A `TicketRecord` of `host` on `epoch` as the agent uploads it (JSON): a refused record rewritten to name the host and the epoch;
     /// `version` is the agent version, so two versions of one ticket are two hashes.
-    static String recordJson(String id, String host, long epoch, String version) {
+    static String recordJson(String id, String host, long epoch, String version, byte[] archive) {
         var refusal = (SpecError.Refused) Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper",
                                                                      SHA,
                                                                      "build",
@@ -222,7 +271,14 @@ abstract class AgentsTestBase {
                              .unwrap();
 
         assertThat(json).contains("\"host\":\"\"", "\"epoch\":0");
-        return json.replace("\"host\":\"\"", "\"host\":\"" + host + "\"").replace("\"epoch\":0", "\"epoch\":" + epoch);
+        var named = json.replace("\"host\":\"\"", "\"host\":\"" + host + "\"").replace("\"epoch\":0", "\"epoch\":" + epoch);
+
+        return named.substring(0, named.length() - 1) + ",\"archive\":{\"sha256\":\"" + sha256(archive) + "\",\"size\":" + archive.length + "}}";
+    }
+
+    /// The agent's statement `sealed[{id,hash}]` of `record`, as the poll leaves it (RP-B): an upload of `record` is then the sealed one.
+    void stateSealed(String host, long epoch, String id, String record) throws Exception {
+        sql("UPDATE tickets SET sealed_hash = '" + hashOf(record) + "' WHERE id = '" + id + "'");
     }
 
     /// `RUNNING(host, epoch)` as `state_detail`.
@@ -230,14 +286,17 @@ abstract class AgentsTestBase {
         return "{\"host\":\"" + host + "\",\"epoch\":" + epoch + "}";
     }
 
-    /// The upload body of C-S3-ARCHIVE for `record`, with no archive.
+    /// The upload body for `record` with the default archive (the one [#recordJson] names): the record's bytes opaque, as base64 (RP-B).
     static String envelope(String record) {
-        return "{\"record\":" + record + "}";
+        return envelope(record, archive());
     }
 
-    /// The upload body of C-S3-ARCHIVE for `record` and an archive of the two texts (no quote or backslash in either).
-    static String envelope(String record, String logTail, String reports) {
-        return "{\"record\":" + record + ",\"archive\":{\"log_tail\":\"" + logTail + "\",\"reports\":\"" + reports + "\"}}";
+    static String envelope(String record, byte[] archive) {
+        return "{\"record_b64\":\"" + base64(record) + "\",\"archive_b64\":\"" + Base64.getEncoder().encodeToString(archive) + "\"}";
+    }
+
+    static String base64(String record) {
+        return Base64.getEncoder().encodeToString(record.getBytes(StandardCharsets.UTF_8));
     }
 
     /// `PUT /agent/v1/records/{id}` with `key` (IB4: the record upload is a PUT), the record alone as the body's `record`.

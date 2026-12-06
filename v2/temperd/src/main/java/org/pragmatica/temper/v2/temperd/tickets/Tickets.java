@@ -34,6 +34,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
+import org.pragmatica.temper.v2.temperd.rows.Blobs;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows.Stored;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.BadRequest;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchSource;
@@ -334,7 +335,6 @@ public interface Tickets {
         private static final String BY_LANE = TicketRows.SELECT + " WHERE t.lane = ?";
         private static final String LOCKED_BY_ID = BY_ID + " FOR UPDATE OF t";
         private static final String BY_DEDUP_KEY = TicketRows.SELECT + " WHERE t.dedup_key = ?";
-        private static final String TOUCH_SOURCE = "UPDATE blobs SET last_ref_at = now() WHERE sha256 = ?";
         private static final String LANE_PRIORITY = "SELECT priority FROM lane_prio WHERE lane = ?";
         /// MARKED GUESS: a lane with no `lane_prio` row is class 0 (the design fixes no default class).
         private static final int DEFAULT_PRIORITY = 0;
@@ -384,10 +384,9 @@ public interface Tickets {
         }
 
         private Promise<Unit> sourceHeld(SqlConnector transaction, String sha256) {
-            return transaction.update(TOUCH_SOURCE, sha256)
-                              .flatMap(touched -> touched > 0
-                                                  ? Promise.success(Unit.unit())
-                                                  : NoSuchSource.noSuchSource(sha256).promise());
+            return Blobs.touch(transaction, sha256).flatMap(touched -> touched > 0
+                                                                       ? Promise.success(Unit.unit())
+                                                                       : NoSuchSource.noSuchSource(sha256).promise());
         }
 
         private Promise<SubmitAnswer> submitted(SqlConnector transaction, SubmitCommand command) {
