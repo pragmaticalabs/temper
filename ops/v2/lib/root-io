@@ -239,7 +239,7 @@ def parse_global(argv):
     c = Ctx()
     c.root, c.trust, c.anchor, c.uid, c.swap, c.term = "/", [], None, None, None, 0
     i = 0
-    wants = {"--root", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap", "--seam-term-after"}
+    wants = {"--root", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap"}
     while i < len(argv) and argv[i].startswith("--") and argv[i] in wants:
         if i + 1 >= len(argv):
             usage("%s wants a value" % argv[i])
