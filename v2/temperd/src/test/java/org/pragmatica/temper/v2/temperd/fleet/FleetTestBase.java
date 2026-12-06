@@ -148,11 +148,16 @@ abstract class FleetTestBase {
     }
 
     HttpResponse<String> poll(String host, PollBody body) throws Exception {
+        return pollRaw(host, ProtocolJson.mapper().writeAsString(body).unwrap());
+    }
+
+    /// A poll with `body` as the request text, whatever it is.
+    HttpResponse<String> pollRaw(String host, String body) throws Exception {
         try (var client = HttpClient.newHttpClient()) {
             return client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + server.port() + "/agent/v1/poll"))
                                           .header("X-API-Key", keyOf(host))
                                           .header("Content-Type", "application/json")
-                                          .POST(HttpRequest.BodyPublishers.ofString(ProtocolJson.mapper().writeAsString(body).unwrap()))
+                                          .POST(HttpRequest.BodyPublishers.ofString(body))
                                           .build(),
                                HttpResponse.BodyHandlers.ofString());
         }

@@ -4,9 +4,11 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import org.pragmatica.aether.resource.db.SqlConnector;
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.controller.ControllerError.LocalAlarmsOutOfBound;
 import org.pragmatica.temper.v2.controller.Fleet;
 import org.pragmatica.temper.v2.controller.Host;
 import org.pragmatica.temper.v2.controller.HostName;
@@ -39,6 +41,9 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 sealed interface PollTransaction {
     String ROWS_WHERE = " WHERE id = ANY (string_to_array(?, ',')) OR state IN ('WAITING', 'OFFERED')"
                       + " OR (state = 'RUNNING' AND state_detail->>'host' = ?) ORDER BY id FOR UPDATE";
+
+    /// The problem detail of a refused poll whose cause may quote the body: the status text, nothing of the body.
+    String GENERIC_DETAIL = "Bad Request";
 
     /// The poll as read: who and what. The poll is admitted only when its local alarms are inside the intake's bounds ([LocalAlarms]).
     record Parsed(HostName host, PollBody poll) {
@@ -80,15 +85,31 @@ sealed interface PollTransaction {
     }
 
     static Promise<PollReply> poll(SqlConnector connector, PollRequest request) {
-        return parsed(request).fold(cause -> Promise.success(PollReply.badRequest(cause.message())),
+        return parsed(request).fold(cause -> Promise.success(PollReply.badRequest(detail(cause))),
                                     parsed -> connector.transactional(tx -> round(tx, parsed)));
     }
 
+    /// The problem detail of a refused poll (#238): the cause text when the cause is a bound of the intake, which names its measure, what was
+    /// found and its limit by construction; any other refusal (a body that is no poll, a host name that is none) keeps the generic text, because
+    /// its cause can quote a fragment of the body or the name back.
+    private static String detail(Cause cause) {
+        return cause instanceof LocalAlarmsOutOfBound
+               ? cause.message()
+               : GENERIC_DETAIL;
+    }
+
+    /// The bound is checked after the pair is joined, not inside it: `Result.all` wraps a failure in a composite cause, and the bound's own
+    /// cause must reach [#detail] as it is.
     private static Result<Parsed> parsed(PollRequest request) {
         return Result.all(HostName.hostName(request.host()),
                           Wire.MAPPER.readString(request.body(),
-                                                 PollBody.class).flatMap(LocalAlarms::bounded))
-                     .map(Parsed::parsed);
+                                                 PollBody.class))
+                     .map(Parsed::parsed)
+                     .flatMap(PollTransaction::bounded);
+    }
+
+    private static Result<Parsed> bounded(Parsed parsed) {
+        return LocalAlarms.bounded(parsed.poll()).map(_ -> parsed);
     }
 
     private static Promise<PollReply> round(SqlConnector tx, Parsed parsed) {
