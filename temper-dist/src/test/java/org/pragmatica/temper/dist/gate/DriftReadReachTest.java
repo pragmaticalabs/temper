@@ -122,6 +122,17 @@ class DriftReadReachTest {
         aetherRedNaming(box.compare());
     }
 
+    /// A runas list naming a `%group` or a `+netgroup` is not resolved: whoever is outside it is not bounded, so the edge goes to anyone (m20).
+    @ParameterizedTest
+    @ValueSource(strings = {"(%wheel) NOPASSWD: ALL", "(+ng) ALL"})
+    void aether_sudoAsAGroupOrNetgroupSet_reachesAnyone_isRedNamingTheRunasText(String rule) throws Exception {
+        var runas = rule.substring(rule.indexOf('('), rule.indexOf(')') + 1);
+
+        box.answer("sudoU.aether", "User aether may run the following commands on h:\n    " + rule + "\n");
+
+        aetherRedNaming(box.compare(), "sudo runas " + runas);
+    }
+
     // ---- 2. a runas principal that is itself in a root-equivalent group ---------------------------------------------
     @ParameterizedTest
     @ValueSource(strings = {"docker:998", "disk:6", "lxd:110", "sudo:27", "adm:4"})
