@@ -20,6 +20,8 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 public record MutateBlock(Map<String, MutantOutcome> rows) {
     /// The exit code of a mutate unit whose control was red (G6): the CLI table's `control-red` code, which `ExitCodes` takes from here.
     public static final int CONTROL_RED_RC = 16;
+    /// The exit code of a mutate unit that refused its job before the control (MU2 `REFUSED(preflight-undecided)`): the CLI table's `refused` code, which `ExitCodes` takes from here.
+    public static final int PREFLIGHT_REFUSED_RC = 12;
     private static final Fn1<Cause, String> DUPLICATE_ROW = Causes.forOneValue("Two rows for mutant id %s");
 
     private static final Fn1<Cause, Spec> NOT_A_MUTATE_SPEC = Causes.forOneValue("Completeness is defined for a mutate spec only: %s");

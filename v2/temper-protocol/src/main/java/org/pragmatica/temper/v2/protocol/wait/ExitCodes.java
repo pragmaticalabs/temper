@@ -20,7 +20,7 @@ public sealed interface ExitCodes {
             case OK -> 0;
             case FAILED -> 10;
             case EMPTY -> 11;
-            case REFUSED -> 12;
+            case REFUSED -> MutateBlock.PREFLIGHT_REFUSED_RC;
             case CANCELLED -> 13;
             case LOST -> 14;
             case INCOMPLETE -> 15;

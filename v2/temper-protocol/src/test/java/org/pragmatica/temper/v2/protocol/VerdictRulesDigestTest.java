@@ -98,8 +98,8 @@ class VerdictRulesDigestTest {
         return records;
     }
 
-    /// L2 (version 4): a mutate unit that exited with the control-red code, with no kill verdict recorded (rule 7 reads `FAILED(control-red)`), and one that
-    /// carries a kill row (not control-red: `FAILED(rc)`), so a change of that decision moves the digest.
+    /// L2 (version 4): a mutate unit that exited 16 (control-red) or 12 (a job refused before the control), with no kill verdict recorded (rule 7 reads
+    /// `FAILED(control-red)` and `REFUSED(preflight-undecided)`), and the same exits with a kill row, with no block, and of a build unit (`FAILED(rc)`), so a change of that decision moves the digest.
     private static List<TicketRecord> controlRedRecords() {
         var noRows = MutateBlock.mutateBlock(List.of()).unwrap();
         var oneKill = MutateBlock.mutateBlock(List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED))).unwrap();
@@ -107,6 +107,10 @@ class VerdictRulesDigestTest {
         return List.of(Rec.rec().spec(Specs.mutate()).exited(16).mutate(noRows).build(),
                        Rec.rec().spec(Specs.mutate()).exited(16).mutate(oneKill).build(),
                        Rec.rec().spec(Specs.mutate()).exited(16).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(12).mutate(noRows).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(12).mutate(oneKill).build(),
+                       Rec.rec().spec(Specs.mutate()).exited(12).build(),
+                       Rec.rec().spec(Specs.buildVerify()).exited(12).build(),
                        Rec.rec().spec(Specs.buildVerify()).exited(16).build());
     }
 
