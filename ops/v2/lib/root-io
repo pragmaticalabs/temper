@@ -72,7 +72,7 @@ def changing(what):
 
 def unchanged(what):
     """The change `what` was refused before it was made (an open that created nothing): it is not reported."""
-    CHANGES.remove(what)
+    pass
 
 
 def changes_text():
