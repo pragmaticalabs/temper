@@ -84,7 +84,7 @@ def components(path, what):
         refuse("%s is not absolute: %r" % (what, path))
     parts = []
     for c in path.split("/"):
-        if c in ("", "."):
+        if c in ("",):
             continue
         if c == "..":
             refuse("%s contains '..': %r" % (what, path))
