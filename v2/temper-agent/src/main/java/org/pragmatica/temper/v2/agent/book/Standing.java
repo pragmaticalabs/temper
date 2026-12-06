@@ -9,8 +9,4 @@ public record Standing(long h, long residue, long book) {
     public static Standing standing(long h, long residue, long book) {
         return new Standing(h, residue, book);
     }
-
-    public long free() {
-        return Headroom.free(h, book);
-    }
 }

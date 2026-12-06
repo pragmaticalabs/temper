@@ -6,6 +6,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.book.Decision;
 import org.pragmatica.temper.v2.agent.book.Refusal;
 
+import org.pragmatica.temper.v2.agent.memory.Headroom;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -29,7 +30,7 @@ class GrantedJobWithoutCgroupIsCountedTest {
         assertThat(standing.residue()).isEqualTo(BookFixture.HOLDER);
         assertThat(standing.h()).isEqualTo(8 * GIB);
         assertThat(standing.book()).isEqualTo(3 * GIB);
-        assertThat(standing.free()).isEqualTo(5 * GIB);
+        assertThat(Headroom.free(standing.h(), standing.book())).isEqualTo(5 * GIB);
     }
 
     @Test

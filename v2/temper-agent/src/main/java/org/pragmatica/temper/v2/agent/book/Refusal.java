@@ -20,7 +20,4 @@ public enum Refusal {
     public RefusalReason reason() {
         return reason;
     }
-    public String text() {
-        return reason.text();
-    }
 }

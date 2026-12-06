@@ -27,7 +27,7 @@ class GuardsCombineUnitTest {
     @Test
     void bothAlarmsOpenTogetherInTheOrderArcThenReserve(@TempDir Path root) {
         var host = GuardFixture.zfs(GuardFixture.pinnedUncharged(root, 30_000), "0", 0);
-        var reading = GuardFixture.read(host, GuardFixture.terms(20_000 * 1024L, Option.some(0L)), _ -> Result.success(1L)).unwrap();
+        var reading = GuardFixture.read(host, GuardFixture.terms(20_000 * 1024L, Option.some(0L)), FakeDisk.uniform(1L)).unwrap();
 
         assertThat(reading.alarms()).containsExactly(Alarm.ARC_UNCAPPED, Alarm.RESERVE_LOW);
         assertThat(reading.headroomZero()).isTrue();

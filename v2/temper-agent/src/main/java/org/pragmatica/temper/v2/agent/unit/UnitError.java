@@ -7,9 +7,88 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.check.Components;
 
 
-/// Why the unit layer refuses to read or seal what a unit left. Each names the one value that was wrong, never a
-/// default that would let the exit be made up.
+/// Why the unit layer refuses to start a unit or to read what a unit left. Each names the one value that was wrong, never a
+/// default that would let the unit start or the exit be made up.
 public sealed interface UnitError extends Cause {
+    /// A budget of zero or less: `MemoryMax` would not be the job's `b`.
+    record NoBudget(String budget, String message) implements UnitError {
+        public NoBudget(String budget, String message) {
+            this.budget = budget;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NoBudget, String> FACTORY = Causes.forOneValue("A unit needs a budget above zero, not %s",
+                                                                        NoBudget::new);
+
+        public static NoBudget noBudget(long budget) {
+            return FACTORY.apply(Long.toString(budget));
+        }
+    }
+
+    /// A spec with no run deadline: the unit would start unbounded (C-S11-DEADLINE).
+    record NoRunDeadline(String ticket, String message) implements UnitError {
+        public NoRunDeadline(String ticket, String message) {
+            this.ticket = ticket;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NoRunDeadline, String> FACTORY = Causes.forOneValue("Ticket %s has no run deadline, so its unit would start unbounded",
+                                                                             NoRunDeadline::new);
+
+        public static NoRunDeadline noRunDeadline(String ticket) {
+            return FACTORY.apply(ticket);
+        }
+    }
+
+    /// A ticket whose `accept.json` states no spec: the unit has no kind, no run deadline and no Maven arguments to start with.
+    record NoSpec(String ticket, String message) implements UnitError {
+        public NoSpec(String ticket, String message) {
+            this.ticket = ticket;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NoSpec, String> FACTORY = Causes.forOneValue("The accept.json of ticket %s states no spec, so its unit cannot be started",
+                                                                      NoSpec::new);
+
+        public static NoSpec noSpec(String ticket) {
+            return FACTORY.apply(ticket);
+        }
+    }
+
+    /// A uid that is not digits: `DOCKER_HOST` would name no rootless socket.
+    record NotAUid(String uid, String message) implements UnitError {
+        public NotAUid(String uid, String message) {
+            this.uid = uid;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NotAUid, String> FACTORY = Causes.forOneValue("Not a numeric uid: %s", NotAUid::new);
+
+        public static NotAUid notAUid(String uid) {
+            return FACTORY.apply(uid);
+        }
+    }
+
+    /// A job script that is not an absolute path.
+    record NotAJobScript(String path, String message) implements UnitError {
+        public NotAJobScript(String path, String message) {
+            this.path = path;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NotAJobScript, String> FACTORY = Causes.forOneValue("Not an absolute job script path: %s",
+                                                                             NotAJobScript::new);
+
+        public static NotAJobScript notAJobScript(String path) {
+            return FACTORY.apply(path);
+        }
+    }
+
     /// A unit that has no main exit yet: there is no exit to give.
     record NotEnded(String unit, String message) implements UnitError {
         public NotEnded(String unit, String message) {
@@ -39,23 +118,6 @@ public sealed interface UnitError extends Cause {
 
         public static Unknown unknown(String what) {
             return FACTORY.apply(what);
-        }
-    }
-
-    /// The reports' findings (counts, manifest result, summary) of a run that the seal could not get: the record is not sealed on a
-    /// default zero.
-    record FindingsNotProduced(String ticket, String message) implements UnitError {
-        public FindingsNotProduced(String ticket, String message) {
-            this.ticket = ticket;
-            this.message = message;
-            Components.nonNull(this);
-        }
-
-        static final Fn1<FindingsNotProduced, String> FACTORY = Causes.forOneValue("No findings for ticket %s: its record is not sealed on made-up counts",
-                                                                                   FindingsNotProduced::new);
-
-        public static FindingsNotProduced findingsNotProduced(String ticket) {
-            return FACTORY.apply(ticket);
         }
     }
 
@@ -106,6 +168,106 @@ public sealed interface UnitError extends Cause {
 
         public static RecordNotWritten recordNotWritten(String path, String reason) {
             return FACTORY.apply(path, reason);
+        }
+    }
+
+    /// A unit file (`unit.json`) of a ticket that already has one: the identity is recorded once, at start, and never replaced.
+    record AlreadyRecorded(String ticket, String file, String message) implements UnitError {
+        public AlreadyRecorded(String ticket, String file, String message) {
+            this.ticket = ticket;
+            this.file = file;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<AlreadyRecorded, String, String> FACTORY = Causes.forTwoValues("Ticket %s already has its %s: it is written once and never replaced",
+                                                                                        AlreadyRecorded::new);
+
+        public static AlreadyRecorded alreadyRecorded(String ticket, String file) {
+            return FACTORY.apply(ticket, file);
+        }
+    }
+
+    /// A stop of a unit of a ticket whose `unit.json` is not there: the agent stops only a unit whose identity it recorded at start.
+    record NoIdentity(String ticket, String message) implements UnitError {
+        public NoIdentity(String ticket, String message) {
+            this.ticket = ticket;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NoIdentity, String> FACTORY = Causes.forOneValue("Ticket %s has no recorded unit identity: its unit is not stopped",
+                                                                          NoIdentity::new);
+
+        public static NoIdentity noIdentity(String ticket) {
+            return FACTORY.apply(ticket);
+        }
+    }
+
+    /// A job unit to start under a user manager the argument vector was not built for.
+    record ManagerMismatch(String given, String argvFor, String message) implements UnitError {
+        public ManagerMismatch(String given, String argvFor, String message) {
+            this.given = given;
+            this.argvFor = argvFor;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<ManagerMismatch, String, String> FACTORY = Causes.forTwoValues("The unit is to start under the manager of uid %s but its argument vector is for uid %s: nothing was run",
+                                                                                        ManagerMismatch::new);
+
+        public static ManagerMismatch managerMismatch(String given, String argvFor) {
+            return FACTORY.apply(given, argvFor);
+        }
+    }
+
+    /// The loaded unit of the recorded name is not the one the agent started: its `FragmentPath` or `InvocationID` differs (another v2 job's unit, or a later run).
+    record IdentityMismatch(String unit, String detail, String message) implements UnitError {
+        public IdentityMismatch(String unit, String detail, String message) {
+            this.unit = unit;
+            this.detail = detail;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<IdentityMismatch, String, String> FACTORY = Causes.forTwoValues("Unit %s is not the unit the agent started (%s): it is not stopped",
+                                                                                         IdentityMismatch::new);
+
+        public static IdentityMismatch identityMismatch(String unit, String detail) {
+            return FACTORY.apply(unit, detail);
+        }
+    }
+
+    /// A started unit whose kernel-reported `ControlGroup` is not the job's cgroup (`BookPaths.jobCgroup`): the argv asked for a placement the kernel did not give.
+    record CgroupMisplaced(String unit, String detail, String message) implements UnitError {
+        public CgroupMisplaced(String unit, String detail, String message) {
+            this.unit = unit;
+            this.detail = detail;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn2<CgroupMisplaced, String, String> FACTORY = Causes.forTwoValues("Unit %s is not in its job cgroup (%s): it is stopped and the job fails",
+                                                                                        CgroupMisplaced::new);
+
+        public static CgroupMisplaced cgroupMisplaced(String unit, String detail) {
+            return FACTORY.apply(unit, detail);
+        }
+    }
+
+    /// A unit that did not load right after `systemd-run` returned: there is no unit to record or to place.
+    record NotStarted(String unit, String message) implements UnitError {
+        public NotStarted(String unit, String message) {
+            this.unit = unit;
+            this.message = message;
+            Components.nonNull(this);
+        }
+
+        static final Fn1<NotStarted, String> FACTORY = Causes.forOneValue("Unit %s is not loaded after its start",
+                                                                          NotStarted::new);
+
+        public static NotStarted notStarted(String unit) {
+            return FACTORY.apply(unit);
         }
     }
 

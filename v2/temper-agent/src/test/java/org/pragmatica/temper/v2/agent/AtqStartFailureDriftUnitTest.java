@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 /// GAP-4 under C-S2-HOSTREAD's three-way read, in the lead's form (no text of a start failure is ever parsed): `atq` is asked about
 /// first (`HostFiles.present`). Not there is the fence by absence, quiet, and it is never run. There, it is run, and ANY start
 /// failure is `unreadable`, which fails the read (WP5 turns that into `H=0` plus an alarm), never the fence and never quiet. The
-/// fake runner stands for a start failure; the real-runner tests use files of their own, run through the production `processRunner`:
+/// fake runner stands for a start failure; the real-runner tests use files of their own, run through the production `boundedRunner`:
 /// a healthy binary, a file with mode 000, and a file there that is not executable.
 class AtqStartFailureDriftUnitTest {
     private static Path onDisk(Path dir) {
@@ -57,7 +57,7 @@ class AtqStartFailureDriftUnitTest {
         var fixture = DriftFixture.clean(dir);
         var file = installAs(dir, "---------", "#!/bin/sh\nexit 0\n");
 
-        fixture.commands.via(DriftFixture.ATQ, HostAdapters.processRunner(), List.of(file.toString()));
+        fixture.commands.via(DriftFixture.ATQ, HostAdapters.boundedRunner(java.time.Duration.ofSeconds(30)), List.of(file.toString()));
 
         assertThat(ReadKind.of(fixture.read())).isEqualTo("unreadable");
     }
@@ -67,7 +67,7 @@ class AtqStartFailureDriftUnitTest {
         var fixture = DriftFixture.clean(dir);
         var file = installAs(dir, "rw-r--r--", "#!/bin/sh\nexit 0\n");
 
-        fixture.commands.via(DriftFixture.ATQ, HostAdapters.processRunner(), List.of(file.toString()));
+        fixture.commands.via(DriftFixture.ATQ, HostAdapters.boundedRunner(java.time.Duration.ofSeconds(30)), List.of(file.toString()));
 
         assertThat(ReadKind.of(fixture.read())).isEqualTo("unreadable");
     }
@@ -82,10 +82,10 @@ class AtqStartFailureDriftUnitTest {
         Files.createDirectories(file.getParent());
         Files.copy(shell.toRealPath(), file, StandardCopyOption.COPY_ATTRIBUTES);
 
-        fixture.commands.via(DriftFixture.ATQ, HostAdapters.processRunner(), List.of(file.toString(), "-c", "exit 1"));
+        fixture.commands.via(DriftFixture.ATQ, HostAdapters.boundedRunner(java.time.Duration.ofSeconds(30)), List.of(file.toString(), "-c", "exit 1"));
         assertThat(fixture.readOk().headroomZero()).isFalse();
 
-        fixture.commands.via(DriftFixture.ATQ, HostAdapters.processRunner(), List.of(file.toString(), "-c", "exit 0"));
+        fixture.commands.via(DriftFixture.ATQ, HostAdapters.boundedRunner(java.time.Duration.ofSeconds(30)), List.of(file.toString(), "-c", "exit 0"));
         assertThat(fixture.readOk().headroomZero()).isTrue();
     }
 

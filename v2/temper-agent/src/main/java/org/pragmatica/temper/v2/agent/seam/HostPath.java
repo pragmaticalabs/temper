@@ -35,6 +35,7 @@ public enum HostPath {
     CGROUP_OOM_GROUP("/sys/fs/cgroup/%s/memory.oom.group", false, Grammar.OOM_GROUP),
     CGROUP_ROOT("/sys/fs/cgroup", false, Grammar.NO_TEXT, true),
     CGROUP_DIR("/sys/fs/cgroup/%s", false, Grammar.NO_TEXT, true),
+    PROC_SELF_MOUNTINFO("/proc/self/mountinfo", false, Grammar.MOUNTINFO),
     ATQ("/usr/bin/atq", false, Grammar.NO_TEXT, false, true);
     /// A cgroup name: components of names, each not empty, not `.` or `..` and without NUL, after an optional leading `/`.
     private static final String CGROUP_NAME = "/?(?!\\.\\.?(?:/|\\z))[^/\\x00]+(?:/(?!\\.\\.?(?:/|\\z))[^/\\x00]+)*";
@@ -87,27 +88,27 @@ public enum HostPath {
         return grammar;
     }
     /// Whether the entry is a directory the agent lists, not a file it reads.
-    public boolean listed() {
+    boolean listed() {
         return listed;
     }
     /// Whether the entry is a program the agent runs by this path, asked about with `HostFiles.present` and never read as text.
-    public boolean program() {
+    boolean program() {
         return program;
     }
     /// Whether the entry is a text file read against a grammar of its own: not a directory listed, not a program run.
-    public boolean hasText() {
+    boolean hasText() {
         return ! grammar.equals(Grammar.NO_TEXT);
     }
     /// Whether the entry is per-process (`of`).
-    public boolean perPid() {
+    boolean perPid() {
         return text.contains("%d");
     }
     /// Whether the entry is per-cgroup (`in`) rather than fixed (`path`).
-    public boolean perCgroup() {
+    boolean perCgroup() {
         return text.contains("%s");
     }
     /// Whether the entry exists only on a host with the ZFS module: both are absent without it, both are required with it.
-    public boolean zfsOnly() {
+    boolean zfsOnly() {
         return zfsOnly;
     }
 }

@@ -14,14 +14,14 @@ import org.pragmatica.temper.v2.agent.seam.HostError;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// AD9 (D936): the agent refuses offers while disk_free < disk_floor. A refusal guard, not an admission model: H is not
-/// changed and no alarm is raised. The host test of the same row is LowDiskRefusesTest (S2.md 101, host-only; CTO ruling G8); this is its unit twin.
+/// changed and no alarm is raised. The roots it measures, and the fail-closed read, are C-AD9-FS (`HostBookRefusesOnEveryWriteRootTest`).
 class DiskGuardUnitTest {
     private static final long RESERVE = 1_000_000_000L;
 
     private static GuardReading withFree(Path root, long free) {
         return GuardFixture.read(GuardFixture.host(root, 20_000, 3000),
                                  GuardFixture.terms(RESERVE, Option.some(0L)),
-                                 _ -> Result.success(free)).unwrap();
+                                 FakeDisk.uniform(free)).unwrap();
     }
 
     @Test
@@ -48,25 +48,22 @@ class DiskGuardUnitTest {
     }
 
     @Test
-    void theWorkspacePathIsTheOneMeasured(@TempDir Path root) {
-        var asked = new ArrayList<String>();
+    void theWorkspacePathIsTheOneMeasuredWhenEveryRootIsOnItsFilesystem(@TempDir Path root) {
+        var disk = FakeDisk.uniform(50_000L);
 
-        GuardFixture.read(GuardFixture.host(root, 20_000, 3000),
-                          GuardFixture.terms(RESERVE, Option.some(0L)),
-                          path -> {
-                              asked.add(path);
-                              return Result.success(50_000L);
-                          });
+        GuardFixture.read(GuardFixture.host(root, 20_000, 3000), GuardFixture.terms(RESERVE, Option.some(0L)), disk);
 
-        assertThat(asked).isEqualTo(List.of(GuardFixture.WORKSPACE));
+        assertThat(disk.freeReads).isEqualTo(List.of(GuardFixture.WORKSPACE));
     }
 
     @Test
-    void aProbeThatFailsRefusesTheRead(@TempDir Path root) {
+    void aProbeThatFailsReadsAsNoFreeBytes_soTheOfferIsRefused(@TempDir Path root) {
         var read = GuardFixture.read(GuardFixture.host(root, 20_000, 3000),
                                      GuardFixture.terms(RESERVE, Option.some(0L)),
-                                     path -> HostError.Unreadable.unreadable(path, "statfs failed").result());
+                                     FakeDisk.uniform(50_000L).freeFails(GuardFixture.WORKSPACE));
 
-        assertThat(read.isFailure()).isTrue();
+        assertThat(read.isSuccess()).isTrue();
+        assertThat(read.unwrap().refusesOffers()).isTrue();
+        assertThat(read.unwrap().diskFree()).isZero();
     }
 }
