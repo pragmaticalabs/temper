@@ -226,6 +226,8 @@ class ProvisionMutantTest {
                      ProvisionTermsScenarios::aDropInThatChangesRootsSettingsIsAFailureAndIsRestored, "root's settings change rc"),
                 edit("md-P29 the owner's login user is not compared", "[owner] if HOST_ID.fullmatch(owner) and owner not in (\"root\", TEMPER) else []", "[]",
                      ProvisionTermsScenarios::aDropInThatChangesTheOwnersLoginUsersSettingsIsAFailureAndIsRestored, "the owner's settings change rc"),
+                edit("md-P30 an absent terms file reads as empty terms (both terms-absent refusals out of the way)", "    if rel not in listing:\n        raise Refuse(\"terms-absent: the commit holds no ops/v2/%s\" % rel)\n    return source_bytes(ctx, rel)",
+                     "    return source_bytes(ctx, rel) if rel in listing else b\"\"", ProvisionTermsScenarios::aHostWithNoTermsFileAtTheTipIsRefusedNamedAndNothingIsWritten, "R terms absent root unchanged"),
                 foreign("a foreign ledger line 1 is accepted", "        return \"REFUSE\", \"ledger line 1 is not this provisioner's\", \"\"",
                         "        return \"SKIP\", \"ledger line 1\", \"\"", "foreign ledger line 1")));
 

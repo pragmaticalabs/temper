@@ -119,4 +119,9 @@ class ProvisionTermsTest {
     void rowsThatReadBackAsOtherBytesThanTheTipInstallsAreAFailureAndNoLedgerLineIsAppended() throws Exception {
         ProvisionTermsScenarios.rowsThatReadBackAsOtherBytesThanTheTipInstallsAreAFailureAndNoLedgerLineIsAppended(ProvisionFixture.SCRIPT, work);
     }
+
+    @Test
+    void theRequiredHostRegisterHoldsTheSeedHostRowOwnedByS2() throws Exception {
+        ProvisionTermsScenarios.theRequiredHostRegisterHoldsTheSeedHostRowOwnedByS2(ProvisionFixture.SCRIPT, work);
+    }
 }

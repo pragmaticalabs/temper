@@ -15,7 +15,8 @@ place where a fake stands in for a host tool.
    check the count the file shows is 65536, and whether this usermod refuses or silently allows a range that overlaps another user's.
 5. getent: passwd absent is rc 2; a bad database name is rc 1; an NSS backend that is down answers rc 2 or 3 (the script reads only rc 0 and rc 2
    without a fail: confirm what an unreachable backend returns here). `getent shadow temper` as root returns the `!` locked field.
-6. useradd on an existing /home/temper (a re-image that kept the home): the exit code and message, and that the script refuses before it.
+6. useradd on an existing /home/temper (a re-image that kept the home): record the exit code and message. The script does NOT check for the directory (it has no
+   such refusal): a useradd that fails is a FAIL (rc 4) after the steps before it, and one that only warns leaves the old home as it was. Settle which one this Debian does.
 7. visudo: `visudo --check --file /run/temper-provision/temper-gate` (the check copy, root-owned dir 0700) accepts the one line and rejects a malformed one; after the final write `visudo --check` on the whole configuration passes, and a failure there is reported naming /etc/sudoers.d/temper-gate.
 8. loginctl enable-linger temper creates /var/lib/systemd/linger/temper.
 9. seed-host (S2, another lane): (a) the ledger line it appends has the word `seed-host` as its SECOND field (the provisioner's done-marker; a guess until
@@ -23,15 +24,24 @@ place where a fake stands in for a host tool.
    writes /etc/systemd/system/temper.slice with MemoryMax and `Delegate=yes`, and the provisioner never does.
 10. root-io owner rule: a component owned by another uid (/etc/temper owned by uid 1001) is refused by root-io's walk (rc 12) before any write.
 11. The provisioner record /etc/temper/provisioned (root, 0644) holds `temper <uid>` and `tpc <uid>` after a fresh run, and a second run leaves it unchanged.
-12. sshd (C-B5-KEYS-MODE 1): `sshd -t` passes with /etc/ssh/sshd_config.d/90-temper-login.conf in place; `sshd -T -C user=temper,host=x,addr=127.0.0.1` prints
-    `authorizedkeysfile /etc/ssh/authorized_keys/temper`; after `systemctl reload ssh` a login as temper with the provisioned key succeeds and a key line placed
-    in ~temper/.ssh/authorized_keys is NOT honoured. A host whose sshd_config has no `Include /etc/ssh/sshd_config.d/*.conf` line is refused (never edited).
+12. sshd (C-B5-KEYS-MODE 1, C-V247-R1 2): `sshd -t` passes with /etc/ssh/sshd_config.d/90-temper-login.conf in place; `sshd -T -C user=temper,host=x,addr=127.0.0.1` prints
+    `authorizedkeysfile /etc/ssh/authorized_keys/temper`; `sshd -T -C user=root,host=x,addr=127.0.0.1` (and the same for the owner's login user, taken from SUDO_USER) prints
+    the same lines with and without the drop-in (the script compares them byte for byte; a Match that leaks out of the Include is a FAIL). When any of the three checks fails the
+    drop-in is removed again (it was absent before), every sshd file is as it was, nothing is reloaded and the key file is not written. After `systemctl reload ssh` a login
+    as temper with the provisioned key succeeds and a key line placed in ~temper/.ssh/authorized_keys is NOT honoured. A host whose sshd_config has no
+    `Include /etc/ssh/sshd_config.d/*.conf` line is refused (never edited).
 13. mirror (C-B5-GAPS2 Q1b): `setpriv --reuid=temper --regid=temper --init-groups /usr/bin/git clone --mirror https://github.com/<repo>.git` works with the fixed
     environment on the host (setpriv present, HOME=~temper), the result is owned by temper, and a rerun prints `plan mirror SKIP`. A path that exists and is not a
     bare repository is refused and left as it is.
 14. admins: /etc/temper/admins is root-only (0600) and empty on a cloud host.
 15. `--tip` names a commit present in `--src`; a working-tree edit of `--src` changes nothing that is installed (root-io reads git objects only).
-16. terms (C-B5-LEDGER-VALUES-R): `--host NAME` names a file `ops/v2/provision/terms/NAME.toml` at `--tip`; it is installed as /etc/temper/terms (0644) and read back through
+16. terms and the ledger (C-B5-LEDGER-VALUES-R, C-V247-R1 1): `--host NAME` names a file `ops/v2/provision/terms/NAME.toml` at `--tip`; it is installed as /etc/temper/terms (0644) and read back through
     root-io, which must give the blob's bytes. A commit without the file is refused `terms-absent` before any write (the register row `terms` in
-    gate/rows/required-host.tsv holds the rehearsal until each cutover host's file is committed). The ledger line is `<UTC> provision <md5 of the installed (substituted)
-    rows> <md5 terms> <md5 of the unsubstituted rows at --tip> <tip>`, appended iff the run changes a host byte: a rerun whose steps are all SKIP appends nothing.
+    gate/rows/required-host.tsv holds the rehearsal until each cutover host's file is committed). The ledger line is `<UTC> provision <md5 rows> <md5 terms> <md5 of the unsubstituted
+    rows at --tip> <tip>`; the two md5s are of the installed files READ BACK through root-io at the ledger step, never computed from the source. The ledger step is the last of the
+    provisioner's own steps (after the slices; seed-host runs after it and appends its own line). It appends iff this run wrote a host byte (slices included) or the last
+    provision line's two md5s differ from the read-back (a run stopped before its append; seed-host rewrote `<A>` in the rows: the next provisioner run appends ONE line with the
+    rewritten rows' md5, then nothing). It refuses only when the installed bytes are not what the tip installs (a Failed after the write, nothing appended); a ledger-append that
+    fails fails the run (rc 4). Check on the host: a rerun straight after a real seed-host appends one line, a second rerun none.
+17. seed-host (item 5 of C-V247-R1): there is no ops/v2/provision/seed-host in the tree yet (S2's); the provisioner REFUSES a commit without an executable one and runs it as its LAST
+    step, so the order of a rebuilt host is: provisioner steps, ledger line 1, seed-host, and the gate reads the ledger's last line after seed-host appended its own.
