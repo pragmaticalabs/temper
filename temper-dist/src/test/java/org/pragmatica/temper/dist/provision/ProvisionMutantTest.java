@@ -131,7 +131,7 @@ class ProvisionMutantTest {
                      ProvisionScenarios::seedHostRunsWhenTheLedgerHasOnlyLineOne, "seed-host runs on line 1 alone"),
                 edit("seed-host is never skipped", "    if seed_done(ctx):\n        return \"SKIP\"", "    if False:\n        return \"SKIP\"",
                      ProvisionScenarios::seedHostIsSkippedOnASeedHostLine, "seed-host is skipped on a seed-host line"),
-                edit("any ledger line past line 1 is seed-host done", "    return any(l.split()[1:2] == [\"seed-host\"] for l in lines)", "    return len(lines) > 1",
+                edit("any ledger line with an act field is seed-host done", "    return any(l.split()[1:2] == [\"seed-host\"] for l in lines)", "    return any(len(l.split()) > 1 for l in lines)",
                      ProvisionScenarios::otherAppenderIsNotSeedHostDone, "item10 another appender's line is not seed-host done"),
                 edit("a seed-host that leaves no line is done", "    if not seed_done(ctx):\n        raise Failed(", "    if False:\n        raise Failed(",
                      ProvisionScenarios::noopSeedHostIsNotDone, "item2 seed-host noop rc"),
