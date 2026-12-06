@@ -16,7 +16,6 @@ import org.pragmatica.temper.v2.agent.adapter.AgentSeams;
 import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
-import org.pragmatica.temper.v2.agent.adapter.HostBook;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
 import org.pragmatica.temper.v2.agent.entry.JobBook;
 import org.pragmatica.temper.v2.agent.adapter.UnitIdentityFile;
@@ -201,24 +200,6 @@ final class ProductionWiringFixture {
                                  production().extras(),
                                  new EntryFixtures.MemoryEpochs(calls, 4),
                                  FaultHook.none());
-    }
-
-    /// The production book with only what the host's own tools decide swapped for the AD3 fixture's: the admission's files, disk and terms (the real
-    /// `temper-terms` program and the real disk are not on this machine). The writer, the source step, the refusals and the alarms are the ones
-    /// `AgentMain` built, so an accept goes the production path.
-    HostBook acceptingBook(FakeHost admissionHost) {
-        var production = (HostBook) production().book();
-
-        return HostBook.hostBook(admissionHost.files(),
-                                 production.tickets(),
-                                 BookFixture.AGENT,
-                                 WiredFixture.PLENTY,
-                                 WiredFixture.terms(),
-                                 production.writer(),
-                                 production.refusals(),
-                                 production.unknowns(),
-                                 production.sources(),
-                                 production.alarms());
     }
 
     /// The loop over `book` answering `first`, then `next`.

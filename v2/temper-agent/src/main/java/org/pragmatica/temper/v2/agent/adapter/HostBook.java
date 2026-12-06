@@ -3,7 +3,6 @@ package org.pragmatica.temper.v2.agent.adapter;
 import java.util.List;
 import java.util.function.Consumer;
 
-import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -15,8 +14,6 @@ import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.guard.Guards;
 import org.pragmatica.temper.v2.agent.seam.DiskProbe;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
-import org.pragmatica.temper.v2.agent.source.SourceError;
-import org.pragmatica.temper.v2.agent.source.SourcePreparation;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.check.Components;
@@ -33,8 +30,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// offer is refused `over-headroom`; a disk below the floor refuses a new offer `disk-low`), then AD3's rules (`b <= 0.75*MemTotal`,
 /// `book + b <= H`). A refusal is listed under `refused[]` and writes nothing; an acceptance writes the record the rules resolved.
 /// An id the book already holds is answered from the book whatever the disk says (G-h). An input that cannot be read decides
-/// nothing: the offer is neither accepted nor refused, and the controller offers it again. An accepted offer's workspace is made before its
-/// `accept.json` is written (`SourcePreparation`): a source that cannot be prepared refuses the offer under the reason of its `SourceError`.
+/// nothing: the offer is neither accepted nor refused, and the controller offers it again.
 public record HostBook(HostFiles files,
                        TicketStore tickets,
                        String agentCgroup,
@@ -43,7 +39,6 @@ public record HostBook(HostFiles files,
                        BookWriter writer,
                        Refusals refusals,
                        Unknowns unknowns,
-                       SourcePreparation sources,
                        Consumer<TicketAlarm> alarms) implements JobBook {
     public HostBook(HostFiles files,
                     TicketStore tickets,
@@ -53,7 +48,6 @@ public record HostBook(HostFiles files,
                     BookWriter writer,
                     Refusals refusals,
                     Unknowns unknowns,
-                    SourcePreparation sources,
                     Consumer<TicketAlarm> alarms) {
         this.files = files;
         this.tickets = tickets;
@@ -63,7 +57,6 @@ public record HostBook(HostFiles files,
         this.writer = writer;
         this.refusals = refusals;
         this.unknowns = unknowns;
-        this.sources = sources;
         this.alarms = alarms;
         Components.nonNull(this);
     }
@@ -76,9 +69,8 @@ public record HostBook(HostFiles files,
                                     BookWriter writer,
                                     Refusals refusals,
                                     Unknowns unknowns,
-                                    SourcePreparation sources,
                                     Consumer<TicketAlarm> alarms) {
-        return new HostBook(files, tickets, agentCgroup, disk, terms, writer, refusals, unknowns, sources, alarms);
+        return new HostBook(files, tickets, agentCgroup, disk, terms, writer, refusals, unknowns, alarms);
     }
 
     @Override
@@ -165,9 +157,8 @@ public record HostBook(HostFiles files,
             case Decision.Accepted accepted -> isolated("accept",
                                                         offer.id(),
                                                         listedRefused(offer.id(),
-                                                                      sources.prepared(offer).flatMap(prepared -> writer.accept(accepted.record()
-                                                                                                                                        .withSpec(offer.spec())))).map(done -> refusals.forget(accepted.record()
-                                                                                                                                                                                                       .id())),
+                                                                      writer.accept(accepted.record().withSpec(offer.spec()))).map(done -> refusals.forget(accepted.record()
+                                                                                                                                                                   .id())),
                                                         unit());
             case Decision.Refused refused -> success(refusals.record(refused.listed()));
         };
@@ -182,18 +173,10 @@ public record HostBook(HostFiles files,
                             Result::success);
     }
 
-    /// An accept that fails also lists the id under `refused[]`: the controller returns an OFFERED row to WAITING on it and offers it again. The
-    /// reason is the one place that names it: a source that cannot be prepared (`SourceError`, made before the accept is written, so no job
-    /// starts without a verified workspace) is listed under its own spelling, anything else is `agent-failed`. A grant or a start has no such
-    /// listing (the controller reads `refused[]` of an OFFERED row only; the row is RUNNING by then): its outcome is the alarm. MARKED GUESS, to
-    /// be settled by the CTO.
+    /// An accept that fails also lists the id under `refused[]` as `agent-failed`: the controller returns an OFFERED row to WAITING on it and
+    /// offers it again. A grant or a start has no such listing (the controller reads `refused[]` of an OFFERED row only; the row is RUNNING by
+    /// then): its outcome is the alarm. MARKED GUESS, to be settled by the CTO.
     private <T> Result<T> listedRefused(TicketId id, Result<T> outcome) {
-        return outcome.onFailure(cause -> refusals.record(PollBody.Refused.refused(id, reasonOf(cause))));
-    }
-
-    private static String reasonOf(Cause cause) {
-        return cause instanceof SourceError source
-               ? source.reason()
-               : RefusalReason.AGENT_FAILED.text();
+        return outcome.onFailure(cause -> refusals.record(PollBody.Refused.refused(id, RefusalReason.AGENT_FAILED.text())));
     }
 }

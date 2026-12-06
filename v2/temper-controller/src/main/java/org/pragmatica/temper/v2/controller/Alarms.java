@@ -85,27 +85,16 @@ public sealed interface Alarms {
                       .toList();
     }
 
-    /// The alarm of a refused offer names the id; a refusal the agent could not avoid (`agent-failed`, C-POLL-ISOLATE-A, and the nine of a source it cannot
-    /// prepare, C-SSTART-RATCHET A4: `RefusalReason.agentSide`) also carries the agent's reason, because the id alone does not say it is the agent's step
-    /// that failed.
+    /// The alarm of a refused offer names the id; a refusal the agent could not avoid (`agent-failed`, C-POLL-ISOLATE-A) also carries the
+    /// agent's reason, because the id alone does not say it is the agent's step that failed.
     private static Alarm refusedAlarm(Ticket ticket) {
         return Alarm.about(OFFER_REFUSED,
-                           named(ticket.id(),
-                                 ticket.state() instanceof Waiting(var refusal)
-                                 ? refusal
-                                 : Option.<String> none()));
-    }
-
-    private static String named(TicketId id, Option<String> refusal) {
-        return refusal.filter(Alarms::agentSide)
-                      .map(reason -> id.text() + ": " + reason)
-                      .or(id.text());
-    }
-
-    private static boolean agentSide(String reason) {
-        return RefusalReason.refusalReason(reason)
-                            .map(RefusalReason::agentSide)
-                            .or(false);
+                           ticket.state() instanceof Waiting(var refusal) && refusal.filter(RefusalReason.AGENT_FAILED.text()::equals)
+                                                                                    .isPresent()
+                           ? ticket.id()
+                                   .text() + ": " + RefusalReason.AGENT_FAILED.text()
+                           : ticket.id()
+                                   .text());
     }
 
     private static List<Alarm> budgetExceedsFleet(List<Ticket> waiting, Fleet fleet) {
