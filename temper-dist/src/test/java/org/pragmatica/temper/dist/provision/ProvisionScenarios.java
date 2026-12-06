@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 final class ProvisionScenarios {
     /// The steps in the order the script runs them.
     static final List<String> STEPS = List.of("packages", "allow-lists", "user-temper", "linger", "user-tpc", "login-key", "mirror", "gate-files",
-                                              "sudoers", "etc-temper", "slices", "ledger", "seed-host");
+                                              "sudoers", "etc-temper", "slices", "seed-host", "ledger");
     /// `a` must run before `b`, with the reason. Every step is named in at least one pair, so moving any step past its partner is a violation.
     static final List<String[]> BEFORE = List.of(
             new String[] {"packages", "user-temper", "newuidmap and newgidmap exist before the first subuid user"},
@@ -34,7 +34,7 @@ final class ProvisionScenarios {
             new String[] {"etc-temper", "ledger", "the ledger pins the installed inputs"},
             new String[] {"user-temper", "slices", "user-<T>.slice names the uid"},
             new String[] {"slices", "ledger", "the ledger is the LAST host write of the provisioner's own steps: a slices-only change gets its line (C-V247-R1 1a)"},
-            new String[] {"ledger", "seed-host", "line 1 is the host's first act, before seed-host appends"},
+            new String[] {"seed-host", "ledger", "the ledger line is the LAST line and describes what seed-host left in the rows (C-V247-R1 addendum a)"},
             new String[] {"slices", "seed-host", "seed-host's t_L lands on top of the infinity drop-in"},
             new String[] {"sudoers", "seed-host", "the gate is usable before seed-host acts"},
             new String[] {"login-key", "seed-host", "the host is reachable as temper before seed-host acts"});
@@ -123,9 +123,10 @@ final class ProvisionScenarios {
 
         var ledger = Files.readString(root.resolve("etc/temper/ledger")).lines().toList();
 
-        assertThat(ledger).hasSize(2);
+        assertThat(ledger).as("<<result ledger holds seed-host's line, then the provisioner's (addendum a)>>").hasSize(2);
+        assertThat(ledger.get(0).split(" ")[1]).as("<<result ledger line 1 is seed-host's>>").isEqualTo("seed-host");
 
-        var fields = ledger.get(0).split(" ");
+        var fields = ledger.get(1).split(" ");
 
         assertThat(fields).as("<<result ledger line is the 6-field form>>").hasSize(6);
         assertThat(fields[0]).as("<<result ledger UTC>>").matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z");
@@ -370,7 +371,10 @@ final class ProvisionScenarios {
             case "foreign ledger line 1" -> {
                 var ledger = f.root.resolve("etc/temper/ledger");
 
-                Files.writeString(ledger, Files.readString(ledger).replaceFirst(" provision ", " provisioX "));
+                var lines = new ArrayList<>(Files.readAllLines(ledger));
+
+                lines.set(0, lines.get(0).replaceFirst(" [^ ]+ ", " provisioX "));
+                Files.write(ledger, lines);
             }
             case "rows differ after a run" -> f.plant("etc/temper/host-gates.rows", "# not the provisioner's rows\n");
             case "mirror is not a bare repository" -> {
@@ -401,7 +405,7 @@ final class ProvisionScenarios {
 
         var ledger = f.root.resolve("etc/temper/ledger");
 
-        Files.writeString(ledger, Files.readString(ledger).lines().findFirst().orElseThrow() + "\n");
+        Files.writeString(ledger, Files.readString(ledger).lines().filter(l -> l.split(" ")[1].equals("provision")).findFirst().orElseThrow() + "\n");
 
         var r = f.live(script);
 
@@ -417,7 +421,7 @@ final class ProvisionScenarios {
 
         var ledger = f.root.resolve("etc/temper/ledger");
 
-        Files.writeString(ledger, Files.readString(ledger).lines().findFirst().orElseThrow() + "\n2026-02-02T00:00:00Z seed-host apply by-hand\n");
+        Files.writeString(ledger, Files.readString(ledger).lines().filter(l -> l.split(" ")[1].equals("provision")).findFirst().orElseThrow() + "\n2026-02-02T00:00:00Z seed-host apply by-hand\n");
 
         var r = f.live(script);
 
@@ -660,7 +664,7 @@ final class ProvisionScenarios {
 
         var ledger = f.root.resolve("etc/temper/ledger");
 
-        Files.writeString(ledger, Files.readString(ledger).lines().findFirst().orElseThrow() + "\n2026-02-02T00:00:00Z backup-job ran\n");
+        Files.writeString(ledger, Files.readString(ledger).lines().filter(l -> l.split(" ")[1].equals("provision")).findFirst().orElseThrow() + "\n2026-02-02T00:00:00Z backup-job ran\n");
 
         var r = f.live(script);
 

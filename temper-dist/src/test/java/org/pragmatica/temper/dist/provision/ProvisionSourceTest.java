@@ -77,7 +77,7 @@ class ProvisionSourceTest {
         assertThat(r.rc()).as("<<S2 %s is a REFUSE or a clean install>> %s", input, r.out()).isZero();
         assertThat(f.filesHolding(MARK)).as("<<S2 %s marker installed>>", input).isEmpty();
 
-        var line1 = Files.readString(f.root.resolve("etc/temper/ledger")).lines().findFirst().orElseThrow().split(" ");
+        var line1 = Files.readString(f.root.resolve("etc/temper/ledger")).lines().reduce((first, last) -> last).orElseThrow().split(" ");
 
         assertThat(line1[4]).as("<<S2 %s ledger rev is the md5 of the unsubstituted rows of the commit>>", input).isEqualTo(ProvisionScenarios.md5(committedRows));
     }

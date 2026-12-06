@@ -302,6 +302,7 @@ def preflight(ctx):
         raise Refuse("--root needs --tools: a fake root never reaches the real tools")
     if real_root(ctx.root) and a.live and os.geteuid() != 0:
         raise Refuse("--live needs root")
+    owner_login()  # a Refuse before any read of the host and any write (addendum (b))
     # S4 first: a rebuilt host carries no v1 identity
     if passwd(ctx, V1_LOGIN) is not None:
         raise Refuse("getent passwd %s succeeds: a rebuilt host carries no v1 identity" % V1_LOGIN)
@@ -441,10 +442,17 @@ def plan_login_key(ctx, s):
     return st, d or "key and drop-in", "rm %s %s; reload sshd" % (KEY_FILE, SSHD_DROPIN)
 
 
-def other_users():
-    """the users whose sshd settings the drop-in must not change: root, and the owner's login user (SUDO_USER of the provisioner's own environment)"""
+def owner_login():
+    """the owner's login user: SUDO_USER of the provisioner's own environment (C-V247-R1 addendum (b)); absent, root, temper or not an id token is a REFUSE"""
     owner = os.environ.get("SUDO_USER", "")
-    return ["root"] + ([owner] if HOST_ID.fullmatch(owner) and owner not in ("root", TEMPER) else [])
+    if not HOST_ID.fullmatch(owner) or owner in ("root", TEMPER):
+        raise Refuse("SUDO_USER must name the owner's login user (an id token, not root or %s): the drop-in is checked against root's and that user's sshd settings" % TEMPER)
+    return owner
+
+
+def other_users():
+    """the users whose sshd settings the drop-in must not change: root and the owner's login user"""
+    return ["root", owner_login()]
 
 
 def sshd_view(ctx, user):
@@ -631,9 +639,9 @@ def ledger_lines(ctx):
 
 
 def plan_ledger(ctx, s):
-    """C-V247-R1 1: the line describes the bytes INSTALLED. Appended iff this run changes a host byte (every step before this one, slices included) or the
-    last provision line does not describe the bytes read back (a run stopped before its append, or seed-host rewrote the rows). It is the LAST host
-    write of the provisioner's own steps; seed-host runs after it and appends its own line."""
+    """C-V247-R1 1 and addendum (a): the line describes the bytes INSTALLED, read back after seed-host (which may rewrite `<A>` in the rows) and the gate reads the
+    LAST line. Appended iff this run changes a host byte (every step before this one, seed-host and slices included) or no provision line, or the last
+    one, does not describe the bytes read back (a run stopped before its append). It is the LAST host write of the run."""
     inv = "truncate the ledger (line 1 is the host's first act)"
     raw = read_bytes(ctx, INPUT_DIR + "/ledger")
     if raw is None:
@@ -642,12 +650,16 @@ def plan_ledger(ctx, s):
     if not lines or not raw.endswith(b"\n"):
         return "REFUSE", "the ledger is empty or its last line is torn", ""
     ours = [l.split()[1:] for l in lines if l.split()[1:2] == ["provision"]]
-    if lines[0].split()[1:2] != ["provision"]:
-        return "REFUSE", "ledger line 1 is not this provisioner's", ""
+    if lines[0].split()[1:2] not in (["provision"], ["seed-host"]):  # the host's first act: seed-host's line when it ran before the provisioner's first
+        return "REFUSE", "ledger line 1 is not this provisioner's or seed-host's", ""
     if ctx.changing:
         return "DO", "append a provision line: %s changes the host" % ", ".join(ctx.changing), ""
     if ctx.uid_t is None:
         return "REFUSE", "the ledger exists but uid %s does not" % TEMPER, ""
+    if not ours:
+        return "DO", "append a provision line: the ledger holds none", ""
+    if lines[-1].split()[1:2] != ["provision"]:
+        return "DO", "append a provision line: the last line is not this provisioner's", ""
     if ours[-1][1:3] != list(installed_digests(ctx)):
         return "DO", "append a provision line: the last one does not describe the installed rows and terms", ""
     return "SKIP", "no host byte changes: no ledger line", ""
@@ -685,9 +697,10 @@ def act_slices(ctx, s):
 
 
 def seed_done(ctx):
-    """seed-host's own result is a ledger line it appended past line 1; no other appender's line counts (guess: its second field is `seed-host`)"""
+    """seed-host's own result is a ledger line it appended; no other appender's line counts (guess: its second field is `seed-host`). The ledger
+    step runs after seed-host, so on a fresh host seed-host's line is line 1."""
     lines = ledger_lines(ctx) or []
-    return any(l.split()[1:2] == ["seed-host"] for l in lines[1:])
+    return any(l.split()[1:2] == ["seed-host"] for l in lines)
 
 
 def plan_seed(ctx, s):
@@ -720,8 +733,8 @@ STEPS = [
     ("sudoers", plan_sudoers, act_sudoers),
     ("etc-temper", plan_etc, act_etc),
     ("slices", plan_slices, act_slices),
-    ("ledger", plan_ledger, act_ledger),
     ("seed-host", plan_seed, act_seed),
+    ("ledger", plan_ledger, act_ledger),
 ]
 
 
