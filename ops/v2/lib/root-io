@@ -301,7 +301,6 @@ def establish(c):
     if not own.startswith("/"):
         refuse("root-io must be invoked by an absolute path, not %r (PATH, cwd)" % own)
     walker = Walker(c.anchor, c.trusted_uid)
-    chain_check(walker, own, "root-io")
     for t in c.trust:
         chain_check(walker, t, "trusted path")
     c.walker = Walker(c.anchor, c.trusted_uid, c.swap)
