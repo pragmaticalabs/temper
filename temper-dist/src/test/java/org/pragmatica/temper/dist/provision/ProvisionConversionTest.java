@@ -177,8 +177,7 @@ class ProvisionConversionTest {
         var drops = seen.stream().filter(l -> l.startsWith("setpriv --reuid=temper --regid=temper --init-groups ")).toList();
 
         assertThat(drops).as("<<mirror drops>>").anyMatch(l -> l.contains("git clone --mirror https://github.com/pragmaticalabs/pragmatica.git"))
-                         .anyMatch(l -> l.contains("git clone --mirror https://github.com/pragmaticalabs/temper.git"))
-                         .anyMatch(l -> l.contains("rev-parse --is-bare-repository"));
+                         .anyMatch(l -> l.contains("git clone --mirror https://github.com/pragmaticalabs/temper.git"));
         assertThat(lines.stream().filter(l -> l.startsWith("git clone"))).as("<<mirror never clones outside a drop>>").hasSize(2);
         assertThat(seen.stream().filter(l -> l.startsWith("setpriv-env ")).distinct().toList()).as("<<mirror fixed environment>>")
                 .containsExactly("setpriv-env HOME=" + f.root.resolve("home/temper") + " GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C");
@@ -196,6 +195,8 @@ class ProvisionConversionTest {
 
         assertThat(r.rc()).as("<<mirror rerun rc>> %s", r.out()).isZero();
         assertThat(r.out()).containsPattern("plan mirror\\s+SKIP");
+        assertThat(f.dropsText().lines().filter(l -> l.startsWith("setpriv --reuid=temper --regid=temper --init-groups ")))
+                .as("<<mirror probe on a rerun is rev-parse --is-bare-repository, as temper>>").anyMatch(l -> l.contains("rev-parse --is-bare-repository"));
         assertThat(f.traceText().lines().filter(l -> l.startsWith("git clone")).count()).as("<<mirror cloned once per repo>>").isEqualTo(2);
     }
 

@@ -441,7 +441,6 @@ def plan_login_key(ctx, s):
 
 
 def act_login_key(ctx, s):
-    put_file(ctx, KEY_FILE, s["key"], 0o644)
     put_file(ctx, SSHD_DROPIN, DROPIN_TEXT.encode(), 0o644)
     t = ctx.run("sshd", "-t", ok=range(0, 256))
     if t.returncode != 0:  # nothing was reloaded: the running sshd keeps its old configuration
@@ -449,6 +448,8 @@ def act_login_key(ctx, s):
     seen = host_read(ctx, "sshd", "-T", "-C", "user=%s,host=x,addr=127.0.0.1" % TEMPER)[1].decode("utf-8", "replace").lower().split("\n")
     if "authorizedkeysfile " + KEY_DIR + "/" + TEMPER not in seen:
         raise Failed("sshd -T does not select %s for user %s: check %s" % (KEY_FILE, TEMPER, SSHD_DROPIN))
+    # the key goes in only after sshd accepted the drop-in, so a failed check leaves the key file absent and a rerun plans this step DO again
+    put_file(ctx, KEY_FILE, s["key"], 0o644)
     ctx.run("systemctl", "reload", "ssh")
 
 
@@ -554,7 +555,7 @@ def etc_states(ctx, s):
     (<A>) and the admins list is the owner's."""
     out = []
     for p, d, m in etc_targets(ctx, s):
-        if d is None:  # uid temper does not exist yet: only an absent file is not foreign
+        if ctx.uid_t is None:  # uid temper does not exist yet: only an absent file is not foreign
             st = ("DO", p) if read_bytes(ctx, p) is None else ("REFUSE", "%s exists but uid temper does not" % p)
         else:
             st = file_state(ctx, p, d, m, rows_same if p.endswith("/host-gates.rows") else None, restore=p == TERMS_PATH)
