@@ -244,7 +244,7 @@ class CgroupBuildTest {
         var ended = build(plain(2, _ -> {}), reports(Causes.cause("reports unreadable").result()), "m1", Option.none());
 
         assertThat(ended.isFailure()).isTrue();
-        ended.onFailure(cause -> assertThat(cause.message()).isEqualTo("reports unreadable"));
+        ended.onFailure(cause -> assertThat(cause.message()).as("the run's cause (Result.all aggregates it as a Composite), not the kill's").contains("reports unreadable").doesNotContain("kill refused"));
     }
 
     @Test
