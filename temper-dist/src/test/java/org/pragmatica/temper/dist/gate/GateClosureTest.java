@@ -146,7 +146,7 @@ class GateClosureTest {
         var literals = text.split(Pattern.quote("ledger_form.py\""), -1).length - 1;
 
         assertThat(literals).as("quoted ledger_form.py paths in drift-read").isEqualTo(1);
-        assertThat(text).contains("LEDGER_FORM = GATE_DIR + \"/ledger_form.py\"");
+        assertThat(text).contains("LEDGER_FORM = LIB_DIR + \"/ledger_form.py\"");
     }
 
     /// A component that is a link is owned when the link is aether's OR the file it leads to is (the kernel's answer for both); the
