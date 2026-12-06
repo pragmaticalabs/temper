@@ -174,13 +174,23 @@ final class ProvisionFixture {
         tool("test", "exec /usr/bin/test \"$@\"\n");
         tool("mv", "exec /bin/mv \"$@\"\n");
         tool("mkdir", "exec /bin/mkdir \"$@\"\n");
+        // -T answers per user: temper's AuthorizedKeysFile; any other user's `permitrootlogin` (the drop-in leaks into it when `sshd.leak` names that user)
         tool("sshd", """
                 case $1 in
                   -t) echo "sshd -t" >> "$TRACE"; [ -e "$WORK/sshd.reject" ] && { echo "sshd: bad config" >&2; exit 255; }; exit 0;;
                   -T) echo "sshd $*" >> "$TRACE"
-                      [ -e "$WORK/sshd.nomatch" ] && { echo "authorizedkeysfile .ssh/authorized_keys"; exit 0; }
-                      echo "authorizedkeysfile /etc/ssh/authorized_keys/temper"; exit 0;;
-                  *) echo "sshd: bad flag" >&2; exit 2;;
+                      user=${3#user=}; user=${user%%,*}
+                      if [ "$user" = temper ]; then
+                        [ -e "$WORK/sshd.nomatch" ] && { echo "authorizedkeysfile .ssh/authorized_keys"; exit 0; }
+                        echo "authorizedkeysfile /etc/ssh/authorized_keys/temper"; exit 0
+                      fi
+                      if [ -e "$PROVISION_ROOT/etc/ssh/sshd_config.d/90-temper-login.conf" ] && [ -e "$WORK/sshd.leak" ] && [ "$user" = "$(cat "$WORK/sshd.leak")" ]; then
+                        echo "permitrootlogin yes"
+                      else
+                        echo "permitrootlogin no"
+                      fi
+                      exit 0;;
+                  *) echo "sshd: bad flag $1" >&2; exit 2;;
                 esac
                 """);
         tool("getent", """
@@ -508,7 +518,7 @@ final class ProvisionFixture {
     Path install(Path script) throws IOException {
         var installed = installPlain(script);
 
-        if (tamperTerms) {
+        if (tamperTerms || hooked) {
             wrapRootIo();
         }
 
@@ -516,6 +526,19 @@ final class ProvisionFixture {
     }
 
     boolean tamperTerms;
+    boolean hooked;
+    String sudoUser;
+
+    /// Test hook: root-io is wrapped so that, while the flag file `ledger.fail` exists in the work directory, `ledger-append` fails (rc 13) and writes nothing:
+    /// the disk-full or killed-before-the-append case. Taken per run, so a test can fail one run and let the next pass.
+    void failLedgerAppendWhileFlagged() {
+        hooked = true;
+    }
+
+    /// The owner's login user as the provisioner sees it: the SUDO_USER of its environment.
+    void ownerLoginUser(String name) {
+        sudoUser = name;
+    }
 
     /// Test hook: root-io is replaced by a wrapper that runs the real one and then appends a byte to the terms file when the call was a `write` of it,
     /// so the readback the provisioner makes afterwards sees bytes that are not the commit blob (a host-side tamper between write and read).
@@ -530,6 +553,9 @@ final class ProvisionFixture {
         Files.move(rootIo, real, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         Files.writeString(rootIo, """
                 #!/bin/bash
+                for a in "$@"; do
+                  if [ "$a" = ledger-append ] && [ -e "$(dirname "$0")/../../../ledger.fail" ]; then echo "FAIL: ledger-append: no space left (test hook)" >&2; exit 13; fi
+                done
                 "$(dirname "$0")/root-io.real" "$@"
                 rc=$?
                 prev=""; root=/; write=0
@@ -538,9 +564,9 @@ final class ProvisionFixture {
                   [ "$a" = "write" ] && write=1
                   prev="$a"
                 done
-                if [ "$write" = 1 ] && [ "$rc" = 0 ] && [ "${prev##*/}" = "terms" ]; then printf 'X' >> "$root/etc/temper/terms"; fi
+                if [ "%s" = true ] && [ "$write" = 1 ] && [ "$rc" = 0 ] && [ "${prev##*/}" = "terms" ]; then printf 'X' >> "$root/etc/temper/terms"; fi
                 exit $rc
-                """);
+                """.formatted(tamperTerms));
         Files.setPosixFilePermissions(rootIo, PosixFilePermissions.fromString("rwxr-xr-x"));
         Files.setPosixFilePermissions(real, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
@@ -590,7 +616,7 @@ final class ProvisionFixture {
         command.addAll(seam());
         command.addAll(List.of(extra));
 
-        return run(command, Map.of());
+        return run(command, sudoUser == null ? Map.of() : Map.of("SUDO_USER", sudoUser));
     }
 
     Out raw(Path script, String... args) throws IOException, InterruptedException {

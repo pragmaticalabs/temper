@@ -84,4 +84,34 @@ class ProvisionTermsTest {
     void aTermsRestoreLeavesTheRowsSeedHostRewrittenAlone() throws Exception {
         ProvisionTermsScenarios.aTermsRestoreLeavesTheRowsSeedHostRewrittenAlone(ProvisionFixture.SCRIPT, work);
     }
+
+    @Test
+    void aDropInThatChangesRootsSettingsIsAFailureAndIsRestored() throws Exception {
+        ProvisionTermsScenarios.aDropInThatChangesRootsSettingsIsAFailureAndIsRestored(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aDropInThatChangesTheOwnersLoginUsersSettingsIsAFailureAndIsRestored() throws Exception {
+        ProvisionTermsScenarios.aDropInThatChangesTheOwnersLoginUsersSettingsIsAFailureAndIsRestored(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aTermsRestoreAfterSeedHostRewroteTheRowsRecordsTheRewrittenRowsMd5() throws Exception {
+        ProvisionTermsScenarios.aTermsRestoreAfterSeedHostRewroteTheRowsRecordsTheRewrittenRowsMd5(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aSlicesOnlyChangeAppendsOneLine() throws Exception {
+        ProvisionTermsScenarios.aSlicesOnlyChangeAppendsOneLine(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aStopBetweenTheEtcWriteAndTheLedgerAppendIsHealedByTheRerun() throws Exception {
+        ProvisionTermsScenarios.aStopBetweenTheEtcWriteAndTheLedgerAppendIsHealedByTheRerun(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aLedgerAppendThatFailsFailsTheRun() throws Exception {
+        ProvisionTermsScenarios.aLedgerAppendThatFailsFailsTheRun(ProvisionFixture.SCRIPT, work);
+    }
 }

@@ -167,28 +167,138 @@ final class ProvisionTermsScenarios {
         assertThat(f.traceText()).as("<<GAPS3 tip %s no tool called>>", tip).isEmpty();
     }
 
+    /// Every regular file under etc/ssh with its bytes and mode: a failed login-key step must leave this identical (C-V247-R1 item 2).
+    private static java.util.Map<String, String> sshFiles(ProvisionFixture f) throws Exception {
+        var m = new java.util.TreeMap<String, String>();
+
+        for (var e : f.snapshot().entrySet()) {
+            if (e.getKey().startsWith("etc/ssh") && e.getValue().startsWith("file ")) {
+                m.put(e.getKey(), e.getValue());
+            }
+        }
+
+        return m;
+    }
+
+    private static void aFailedSshdCheckLeavesEverySshdFileAsItWas(ProvisionFixture f, Path script, String label, String owner) throws Exception {
+        var before = sshFiles(f);
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<%s rc>> %s", label, r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<%s names the drop-in>>", label).contains("90-temper-login.conf");
+        assertThat(sshFiles(f)).as("<<%s every sshd file is byte-identical>>", label).isEqualTo(before);
+        assertThat(Files.exists(f.root.resolve("etc/ssh/sshd_config.d/90-temper-login.conf"))).as("<<%s drop-in absent>>", label).isFalse();
+        assertThat(Files.exists(f.root.resolve("etc/ssh/authorized_keys/temper"))).as("<<%s no key file>>", label).isFalse();
+        assertThat(f.traceText()).as("<<%s no reload>>", label).doesNotContain("systemctl reload ssh");
+    }
+
     static void aFailedSshdCheckIsAFailureNamingTheDropInAndNoReloadHappens(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
         f.flag("sshd.reject");
-
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<sshd -t fails rc>> %s", r.out()).isEqualTo(4);
-        assertThat(r.out()).as("<<sshd -t fails names the drop-in>>").contains("90-temper-login.conf");
-        assertThat(f.traceText()).as("<<sshd -t fails no reload>>").doesNotContain("systemctl reload ssh");
-        assertThat(Files.exists(f.root.resolve("etc/ssh/authorized_keys/temper"))).as("<<sshd -t fails leaves no key file>>").isFalse();
+        aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "sshd -t fails", null);
     }
 
     static void aDropInThatDoesNotSelectTheRootOwnedKeyFileIsAFailureAndNoReloadHappens(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
         f.flag("sshd.nomatch");
+        aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "sshd -T selects no key", null);
+    }
+
+    static void aDropInThatChangesRootsSettingsIsAFailureAndIsRestored(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        Files.writeString(work.resolve("sshd.leak"), "root");
+        aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "root's settings change", null);
+    }
+
+    static void aDropInThatChangesTheOwnersLoginUsersSettingsIsAFailureAndIsRestored(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.ownerLoginUser("owner");
+        Files.writeString(work.resolve("sshd.leak"), "owner");
+        aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "the owner's settings change", "owner");
+    }
+
+    private static String lastProvisionField(ProvisionFixture f, int index) throws Exception {
+        var lines = provisionLines(f);
+
+        return lines.get(lines.size() - 1).split(" ")[index];
+    }
+
+    /// The line describes the bytes INSTALLED, as read back (C-V247-R1 item 1): seed-host rewrote the rows, then a terms restore appends the line.
+    static void aTermsRestoreAfterSeedHostRewroteTheRowsRecordsTheRewrittenRowsMd5(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.flag("seed.faithful");
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R rewritten first>>").isZero();
+        Files.writeString(f.root.resolve("etc/temper/terms"), "x\n");
 
         var r = f.live(script);
 
-        assertThat(r.rc()).as("<<sshd -T mismatch rc>> %s", r.out()).isEqualTo(4);
-        assertThat(f.traceText()).as("<<sshd -T mismatch no reload>>").doesNotContain("systemctl reload ssh");
+        assertThat(r.rc()).as("<<R rewritten rc>> %s", r.out()).isZero();
+        assertThat(provisionLines(f)).as("<<R rewritten one line appended>>").hasSize(2);
+        assertThat(lastProvisionField(f, 2)).as("<<R rewritten line carries the md5 of the rows as installed (rewritten)>>")
+                                            .isEqualTo(ProvisionScenarios.md5(Files.readString(f.root.resolve("etc/temper/host-gates.rows"))));
+        assertThat(lastProvisionField(f, 3)).as("<<R rewritten line carries the md5 of the terms as installed>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
+    }
+
+    static void aSlicesOnlyChangeAppendsOneLine(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R slices first>>").isZero();
+
+        Path slice;
+
+        try (var walk = Files.walk(f.root.resolve("etc/systemd/system"))) {
+            slice = walk.filter(p -> p.getFileName().toString().equals("90-temper.conf")).findFirst().orElseThrow();
+        }
+
+        Files.delete(slice);
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<R slices rc>> %s", r.out()).isZero();
+        assertThat(Files.exists(slice)).as("<<R slices drop-in restored>>").isTrue();
+        assertThat(provisionLines(f)).as("<<R slices only change appends one line>>").hasSize(2);
+    }
+
+    /// A stop between the etc write and the ledger append leaves the terms restored and no line for them: the rerun must append, not refuse for ever.
+    static void aStopBetweenTheEtcWriteAndTheLedgerAppendIsHealedByTheRerun(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.failLedgerAppendWhileFlagged();
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R kill first>>").isZero();
+        Files.writeString(f.root.resolve("etc/temper/terms"), "x\n");
+        f.flag("ledger.fail");
+
+        var stopped = f.live(script);
+
+        assertThat(stopped.rc()).as("<<R kill the interrupted run fails>> %s", stopped.out()).isEqualTo(4);
+        assertThat(Files.readString(f.root.resolve("etc/temper/terms"))).as("<<RUN-CRASH R kill terms were restored>>").isEqualTo(ProvisionFixture.TERMS);
+        assertThat(provisionLines(f)).as("<<RUN-CRASH R kill no line yet>>").hasSize(1);
+        f.unflag("ledger.fail");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<R kill rerun rc>> %s", r.out()).isZero();
+        assertThat(provisionLines(f)).as("<<R kill rerun appends the line>>").hasSize(2);
+        assertThat(lastProvisionField(f, 3)).as("<<R kill rerun line carries the installed terms md5>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
+    }
+
+    /// G1: a ledger-append that fails fails the run, nonzero, and the run does not print DONE.
+    static void aLedgerAppendThatFailsFailsTheRun(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.failLedgerAppendWhileFlagged();
+        f.flag("ledger.fail");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<R ledger-append failure rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<R ledger-append failure is named>>").contains("ledger-append").doesNotContain("DONE tip");
+        assertThat(Files.exists(ledger(f))).as("<<R ledger-append failure leaves no ledger>>").isFalse();
     }
 
     /// seed-host owns the rows after it ran (it rewrites `<A>`): restoring the terms must not write the rows again.
