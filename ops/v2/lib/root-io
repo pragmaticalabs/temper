@@ -356,7 +356,6 @@ def write_in(parent, name, label, data, mode, append, explicit_mode):
         try:
             fd = os.open(name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, mode, dir_fd=parent)
         except OSError as e:
-            unchanged(what)
             err = classify(e, parent, name, name)
             if isinstance(err, Done):
                 raise err
