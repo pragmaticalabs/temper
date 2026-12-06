@@ -99,7 +99,7 @@ class PollStepsIsolateATicketTest {
 
         assertThat(polled.isSuccess()).as("the poll").isTrue();
         assertThat(wiring.has(B, BookPaths.UNIT)).as("B's unit.json").isTrue();
-        assertThat(wiring.alarms.stream().map(alarm -> alarm.ticket()).toList()).as("the tickets named").containsExactly(Option.some(A));
+        assertThat(wiring.alarms.stream().map(alarm -> alarm.step() + " " + alarm.ticket().unwrap().value()).toList()).as("the (step, ticket) alarms").containsExactly("start " + A.value());
     }
 
     @Test
@@ -114,7 +114,7 @@ class PollStepsIsolateATicketTest {
 
         assertThat(polled.isSuccess()).as("the poll").isTrue();
         assertThat(wiring.has(B, BookPaths.ACCEPT)).as("B's accept.json").isFalse();
-        assertThat(wiring.alarms.stream().map(alarm -> alarm.ticket()).toList()).as("the tickets named").containsExactly(Option.some(A));
+        assertThat(wiring.alarms.stream().map(alarm -> alarm.step() + " " + alarm.ticket().unwrap().value()).toList()).as("the (step, ticket) alarms").containsExactly("revoke " + A.value());
     }
 
     @Test
@@ -129,7 +129,7 @@ class PollStepsIsolateATicketTest {
 
         assertThat(polled.isSuccess()).as("the poll").isTrue();
         assertThat(wiring.has(B, BookPaths.ACCEPT)).as("B's accept.json").isFalse();
-        assertThat(wiring.alarms.stream().map(alarm -> alarm.ticket()).toList()).as("the tickets named").containsExactly(Option.some(A));
+        assertThat(wiring.alarms.stream().map(alarm -> alarm.step() + " " + alarm.ticket().unwrap().value()).toList()).as("the (step, ticket) alarms").containsExactly("cancel " + A.value());
     }
 
     /// PIN (the release of a sealed ticket is inside the sweep's per-ticket step, isolated in C-V234-R1; red at 55c002d85 by the same sweep).
