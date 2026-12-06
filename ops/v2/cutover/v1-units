@@ -1,16 +1,13 @@
-# v1 units that v1-stop stops and disables (bigbang-plan section 3 step 2). One entry per line:
-#   system <unit-or-glob>     a unit of the system manager
-#   user <unit-or-glob>       a unit of aether's user manager
-#   container <name>          a docker container (stopped, restart policy set to no)
-#   crontab aether            aether's crontab (removed; its text is in the record)
-# A line marked "# unverified" is a name from the plan, not from the host: v1-stop REFUSES while any exists. Replace this
-# file with the output of `v1-stop --census` (a read-only run on bigboy) plus the entries below it that census cannot see
-# (containers, the crontab), each checked by hand. Containers are not part of the census: list every v1 container here.
-system temper-controller.service   # unverified: plan section 3 step 2
-system kiln.service                # unverified: plan section 3 step 2
-system temper-alarm.timer          # unverified: plan section 3 step 2
-system temper-alarm.service        # unverified: the unit the timer starts; a guess
-system bb-co-gc*                   # unverified: plan names "bb-co-gc*"; service, timer or both is not known
-container kiln-pg                  # unverified: plan section 3 step 2
-container temper-pg                # unverified: the plan says v1's temper-pg "stays stopped" but does not list it in step 2; stopping it frees port 55432 for temper2-pg
-crontab aether                     # unverified: the plan says bb-sockwatch's cron; whose crontab it is (aether's or /etc/cron.d) is not known
+# v1 units that v1-stop stops and disables (C-BB-AETHER-HUMAN: exactly this list, nothing else). One entry per line, an exact name (no glob):
+#   user <unit>       a unit of aether's user manager (stopped and disabled through it: the one write under ~aether is its enable link)
+#   system <unit>     a unit of the system manager
+#   container <name>  a docker container (stopped, restart policy set to no)
+# A line marked "# unverified" is a guess, not a host fact: v1-stop REFUSES while any exists.
+user kiln.service
+user temper-controller.service
+user bb-co-gc.timer
+user bb-co-gc-pressure.timer
+user temper-alarm.timer
+system bb-jdk-update.timer
+container kiln-pg
+container temper-pg
