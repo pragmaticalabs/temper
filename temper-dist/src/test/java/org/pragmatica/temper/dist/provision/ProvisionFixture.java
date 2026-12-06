@@ -110,7 +110,12 @@ final class ProvisionFixture {
 
         command.addAll(List.of(args));
 
-        return run(command, Map.of("PATH", "/usr/bin:/bin", "HOME", work.toString(), "GIT_CONFIG_NOSYSTEM", "1"));
+        var out = run(command, Map.of("PATH", "/usr/bin:/bin", "HOME", work.toString(), "GIT_CONFIG_NOSYSTEM", "1"));
+
+        // root-io refuses a source with a group-writable directory, and a git object directory takes the host's umask (0002 on a build host).
+        tightenDirectories(src);
+
+        return out;
     }
 
     private void writeSeedHost() throws IOException {
@@ -293,7 +298,12 @@ final class ProvisionFixture {
     /// Every directory under the root 0755, so a test's own `chmod` is the only thing that makes a component writable by others
     /// (the JVM's umask is not ours to know).
     void tighten() throws IOException {
-        try (var s = Files.walk(root)) {
+        tightenDirectories(root);
+        tightenDirectories(src);
+    }
+
+    private static void tightenDirectories(Path top) throws IOException {
+        try (var s = Files.walk(top)) {
             for (var p : (Iterable<Path>) s::iterator) {
                 if (Files.isDirectory(p, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.isReadable(p)) {
                     Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
