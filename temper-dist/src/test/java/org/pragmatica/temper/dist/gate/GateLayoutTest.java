@@ -16,11 +16,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// B2, C-V2-LAYOUT: the installed layout mirrors the repo's `ops/v2` under ONE prefix (`/usr/local/lib/temper-v2`): the gate at
 /// `<prefix>/gate/temper-gate`, its lib at `<prefix>/gate/lib` (the one directory drift-read also reads `ledger_form.py` from). Failure input: a gate installed outside the
-/// prefix, or a missing `../lib` -> 83, never a fallback to PATH. The harness sets the fixture's prefix (`<root>/opt/gate-tree`) as an Env
+/// prefix, or a missing `gate/lib` -> 83, never a fallback to PATH. The harness sets the fixture's prefix (`<root>/opt/gate-tree`) as an Env
 /// attribute; the installed file's own `Env()` has the real one.
 ///
 /// Mutations: no prefix check; the check against a prefix other than the Env's; the lib read from beside the gate; a lib directory
-/// that is not `<prefix>/lib`; a prefix check only in one form (GateActTest holds the act form's).
+/// that is not `<prefix>/gate/lib`; a prefix check only in one form (GateActTest holds the act form's).
 class GateLayoutTest {
     @TempDir
     Path dir;
