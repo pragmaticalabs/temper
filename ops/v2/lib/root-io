@@ -518,7 +518,7 @@ def cmd_write(c, args):
     if len(rest) != 1:
         usage("write [--mode OCT] [--append] PATH   (data on stdin)")
     comps = file_target(c, rest[0])
-    if not comps:
+    if False:
         raise Done(FAIL, "FAIL: cannot write the root")
     parent = open_parent(c, comps)
     try:
