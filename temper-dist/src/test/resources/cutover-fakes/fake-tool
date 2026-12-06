@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fake host tools for the cutover tests: every one is this file, dispatching on its name, keeping all state as files under
 # $FAKE_ROOT (fake/, etc/passwd, etc/group, etc/shadow, var/...). Never touches anything outside $FAKE_ROOT and $FAKE_LOG.
-# Tools: id getent chage stat systemctl loginctl usermod passwd gpasswd pkill pgrep crontab at atq atrm runuser su docker sshd
+# Tools: ps id getent chage stat systemctl loginctl usermod passwd gpasswd pkill pgrep crontab at atq atrm runuser su docker sshd
 #        ssh-decision (the test's ground truth, not a host tool: what sshd, PAM, cron, atd and systemd would let aether do).
 # Real-tool behaviour copied where it matters (all [unverified] against a real host; the model is written from the tools' man pages):
 #   usermod -L/-U act on the hash prefix "!", -U refuses to leave an empty hash; usermod -e sets shadow field 8;
@@ -14,6 +14,9 @@
 #   docker update --restart=NAME[:N] keeps the count; docker start of temper-pg fails while temper2-pg runs (port 55432).
 # Faults: a line "<substring>[&<substring>...][|<message>[|<rc>]]" in $FAKE_ROOT/fake/fail/<tool> makes that tool exit <rc> (1)
 #   with <message> when its arguments contain every <substring>.
+# root-io's host-read runs a tool with a fixed environment: the fake finds its root and its log from where it lives (dir/bin/<tool>)
+here=$(cd "$(dirname "$0")" && pwd)
+: "${FAKE_ROOT:=$here/../root}"; : "${FAKE_LOG:=$here/../calls.log}"
 me=${0##*/}
 F=$FAKE_ROOT/fake
 R=$FAKE_ROOT
@@ -38,6 +41,10 @@ shadow_get() { awk -F: -v u="$1" -v n="$2" '$1==u{print $n}' "$R/etc/shadow"; }
 shadow_set() { awk -F: -v OFS=: -v u="$1" -v n="$2" -v v="$3" '$1==u{$n=v} {print}' "$R/etc/shadow" > "$R/etc/shadow.new" && mv "$R/etc/shadow.new" "$R/etc/shadow"; }
 to_days() { # YYYY-MM-DD | days | "" | -1  ->  days since epoch, or empty
   case $1 in ''|-1) echo "";; *-*-*) echo $(( $(date -u -d "$1" +%s) / 86400 ));; *) echo "$1";; esac
+}
+kill_exec() { # a stopped unit takes its process (the one running its ExecStart path) with it
+  [ -f "$F/procs" ] && [ -n "$1" ] || return 0
+  awk -v p="$1" '{ split($0, a, " "); if (a[3] != p) print }' "$F/procs" > "$F/procs.new"; mv "$F/procs.new" "$F/procs"
 }
 um_up() { # is aether's user manager reachable?
   [ ! -e "$F/user-manager-down" ] || return 1
@@ -104,7 +111,7 @@ systemctl)
     um_up || { echo "Failed to connect to bus: No such file or directory" >&2; exit 1; }
   fi
   d=$F/units/$scope; set -- "${args[@]}"; cmd=$1; shift
-  wants=$R/home/aether/.config/systemd/user/default.target.wants
+  wants_dir() { case $1 in *.timer) echo "$R/home/aether/.config/systemd/user/timers.target.wants";; *) echo "$R/home/aether/.config/systemd/user/default.target.wants";; esac; }
   state_of() { # persistent link + runtime link -> UnitFileState
     local e rt; e=$(getv "$1" enabled); rt=$(getv "$1" rtlink)
     case $e in enabled) echo enabled;; enabled-runtime) echo enabled-runtime;; *) if [ "$rt" = yes ]; then echo enabled-runtime; else echo "$e"; fi;; esac
@@ -121,7 +128,7 @@ systemctl)
               trg=$(getv "$u" triggers); [ -n "$trg" ] || case $id in *.timer|*.socket|*.path) trg="${id%.*}.service";; esac
               dip=; [ -z "$(getv "$u" dropin-user)" ] || dip="/etc/systemd/system/$id.d/override.conf"
               for p in "${props[@]}"; do case $p in
-                Id) echo "Id=$id";; User) echo "User=$usr";; ExecStart) echo "ExecStart=$(getv "$u" exec)";; WorkingDirectory) echo "WorkingDirectory=$(getv "$u" wd)";;
+                Id) echo "Id=$id";; User) echo "User=$usr";; ExecStart) echo "ExecStart={ path=$(getv "$u" exec) ; argv[]=$(getv "$u" exec) --run ; ignore_errors=no ; status=0/0 }";; WorkingDirectory) echo "WorkingDirectory=$(getv "$u" wd)";;
                 UnitFileState) echo "UnitFileState=$(state_of "$u")";; ActiveState) echo "ActiveState=$(getv "$u" active)";;
                 Triggers) echo "Triggers=$trg";; Unit) echo "Unit=$trg";; DropInPaths) echo "DropInPaths=$dip";; esac; done
             else
@@ -131,15 +138,15 @@ systemctl)
           [ -f "$u" ] || { echo "Unit $1 not found" >&2; exit 1; }
           e=$(getv "$u" enabled)
           case $cmd in
-            stop) setv "$u" active inactive;;
+            stop) if [ -e "$F/no-stop" ] && { [ ! -s "$F/no-stop" ] || grep -qx -- "$1" "$F/no-stop"; }; then :; else setv "$u" active inactive; kill_exec "$(getv "$u" exec)"; fi;;
             start) setv "$u" active active;;
             disable)
               if [ $rt = 1 ]; then [ "$(getv "$u" rtlink)" != yes ] || setv "$u" rtlink no; [ "$e" != enabled-runtime ] || setv "$u" enabled disabled
               else [ "$e" != enabled ] || setv "$u" enabled disabled
-                   if [ $scope = user ]; then rm -f "$wants/$1"; fi; fi;;
+                   if [ $scope = user ]; then rm -f "$(wants_dir "$1")/$1"; fi; fi;;
             enable)
               if [ $rt = 1 ]; then if [ "$e" = enabled ]; then setv "$u" rtlink yes; else setv "$u" enabled enabled-runtime; fi
-              else setv "$u" enabled enabled; if [ $scope = user ]; then mkdir -p "$wants" && : > "$wants/$1"; fi; fi;;
+              else setv "$u" enabled enabled; if [ $scope = user ]; then mkdir -p "$(wants_dir "$1")" && : > "$(wants_dir "$1")/$1"; fi; fi;;
           esac; exit 0;;
   esac; exit 2;;
 loginctl)
@@ -185,6 +192,7 @@ pkill)
     *) [ -e "$F/immortal" ] || [ -e "$F/stubborn" ] || rm -f "$F/procs";;
   esac; exit 0;;
 pgrep) [ -e "$F/procs" ]; exit $?;;
+ps) [ ! -f "$F/procs" ] || awk '{ pid=$1; $1=""; $2=""; sub(/^ +/, ""); printf "%6s %s\n", pid, $0 }' "$F/procs"; exit 0;;
 crontab)
   user=; mode=; file=
   while [ $# -gt 0 ]; do case $1 in -u) user=$2; shift 2;; -l) mode=l; shift;; -r) mode=r; shift;; *) file=$1; shift;; esac; done
@@ -222,6 +230,7 @@ runuser|su)
 docker)
   c_status() { getv "$F/containers/$1" status; }
   case $1 in
+    ps) for c in "$F/containers"/*; do [ -f "$c" ] && echo "${c##*/}"; done; exit 0;;
     inspect) shift; fmt=; names=()
              while [ $# -gt 0 ]; do case $1 in -f|--format) fmt=$2; shift 2;; --type) shift 2;; *) names+=("$1"); shift;; esac; done
              for n in "${names[@]}"; do c=$F/containers/$n; [ -f "$c" ] || { echo "Error: No such container: $n" >&2; exit 1; }
