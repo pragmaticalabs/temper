@@ -12,8 +12,7 @@ import org.pragmatica.lang.Result;
 /// A workspace with compiled test classes and the files the unit's effective-POM step leaves: the effective POM at the `-Doutput=` path and the step's exit.
 final class CollectorFixture {
     static final String OUTPUT = "-Doutput=${ws}/.home/.temper/effective-pom.xml";
-    static final ManifestSpec SPEC = ManifestSpec.manifestSpec(List.of("mvn",
-                                                                       "-B",
+    static final ManifestSpec SPEC = ManifestSpec.manifestSpec(List.of("-B",
                                                                        ManifestSpec.EFFECTIVE_POM_GOAL,
                                                                        OUTPUT,
                                                                        "-Dmaven.repo.local=${ws}/.m2-local"),

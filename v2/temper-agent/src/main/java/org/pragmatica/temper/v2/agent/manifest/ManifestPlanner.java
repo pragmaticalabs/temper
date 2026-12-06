@@ -20,7 +20,7 @@ import static org.pragmatica.lang.Option.some;
 
 
 /// The planner of a ticket's manifest (m1-design §2.2): from the Maven arguments of its spec (`Spec.mavenArguments`, classified once by `Arguments`) to the `ManifestSpec` the
-/// manifest is computed from. `none` when the arguments reach no test phase (nothing is expected to report). The effective-POM step is `mvn -B <help:effective-pom>
+/// manifest is computed from. `none` when the arguments reach no test phase (nothing is expected to report). The effective-POM step is `-B <help:effective-pom>
 /// -Doutput=${ws}/.home/.temper/effective-pom-<ticket>.xml`, then the main step's reactor-selection options in argv order (`-pl`, `-am`, `-amd`, `-P`, `-f`, `-D`), then the
 /// build's own repository (`MavenArgs.forWorkspace`, the same tokens the job runs with), so the effective POM holds exactly the reactor the main step builds. `${ws}` is
 /// replaced by the workspace by `UnitArgv`, which hands the step to the unit (`job.sh`; `PomProbe` reads its product). Skip flags are not read here: the manifest rules judge them per module.
@@ -38,7 +38,7 @@ public sealed interface ManifestPlanner {
     static Option<ManifestSpec> plan(Spec spec, TicketId id) {
         var arguments = Arguments.arguments(spec.mavenArguments());
 
-        return reach(arguments).map(reach -> ManifestSpec.manifestSpec(pomArgv(arguments, id),
+        return reach(arguments).map(reach -> ManifestSpec.manifestSpec(pomArgs(arguments, id),
                                                                        reach,
                                                                        userProperties(arguments),
                                                                        property(arguments, "test"),
@@ -53,9 +53,8 @@ public sealed interface ManifestPlanner {
                  : none();
     }
 
-    private static List<String> pomArgv(Arguments arguments, TicketId id) {
-        return Stream.of(Stream.of("mvn",
-                                   "-B",
+    private static List<String> pomArgs(Arguments arguments, TicketId id) {
+        return Stream.of(Stream.of("-B",
                                    ManifestSpec.EFFECTIVE_POM_GOAL,
                                    OUTPUT + id.value() + ".xml"),
                          arguments.options()

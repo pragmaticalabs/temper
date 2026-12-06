@@ -14,7 +14,7 @@ import static org.pragmatica.lang.Result.success;
 
 
 /// The effective-POM step's product (m1-design §2.1), READ here and never produced: the agent runs no source-supplied code (C-S4H-GC-POM item 2), so `mvn help:effective-pom` runs in the confined unit
-/// (`job.sh --phase run`, the planner's `pomArgv` handed over as `--pom-arg` tokens) and leaves two files: its exit in `<out>/pom-exit` and the XML at the `-Doutput=` path the argv names, `${ws}` replaced by
+/// (`job.sh --phase run`, the planner's `pomArgs` handed over as `--pom-arg` tokens) and leaves two files: its exit in `<out>/pom-exit` and the XML at the `-Doutput=` path the argv names, `${ws}` replaced by
 /// the workspace. A step that never ran (no `pom-exit`), a non-zero exit (`manifest: effective-pom rc=<n>`) or an output that was not written is a failure, never an empty manifest (G13).
 sealed interface PomProbe {
     String WORKSPACE = "${ws}";
@@ -22,7 +22,7 @@ sealed interface PomProbe {
     String EXIT = "pom-exit";
 
     static Result<byte[]> read(Path workspace, Path out, ManifestSpec spec) {
-        var argv = spec.pomArgv().stream().map(arg -> arg.replace(WORKSPACE, workspace.toString())).toList();
+        var argv = spec.pomArgs().stream().map(arg -> arg.replace(WORKSPACE, workspace.toString())).toList();
 
         return outputOf(argv).flatMap(output -> exitOf(out).flatMap(PomProbe::succeeded)
                                                       .flatMap(_ -> FileOps.readBytes(output)));

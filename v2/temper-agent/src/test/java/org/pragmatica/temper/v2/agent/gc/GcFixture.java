@@ -6,8 +6,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 
-import org.pragmatica.lang.Option;
-
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
 
@@ -17,16 +15,12 @@ final class GcFixture {
 
     private GcFixture() {}
 
-    static GcTicket acked(String id, String bundle) {
-        return GcTicket.gcTicket(id, some(ACK), some(ACK.minusSeconds(60)), some(bundle));
+    static GcTicket acked(String id) {
+        return GcTicket.gcTicket(id, some(ACK));
     }
 
-    static GcTicket unacked(String id, String bundle) {
-        return GcTicket.gcTicket(id, none(), some(ACK.minusSeconds(60)), some(bundle));
-    }
-
-    static GcTicket live(String id, String bundle) {
-        return GcTicket.gcTicket(id, none(), Option.none(), some(bundle));
+    static GcTicket unacked(String id) {
+        return GcTicket.gcTicket(id, none());
     }
 
     static Path made(Path root, String directory, String name) throws IOException {

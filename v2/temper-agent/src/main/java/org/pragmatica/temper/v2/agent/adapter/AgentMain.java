@@ -233,6 +233,10 @@ public sealed interface AgentMain {
                                                                                  uploads,
                                                                                  alarms),
                                                        bytes,
+                                                       GcWorker.gcWorker(onHost(host, dir),
+                                                                         worker("temper-agent-gc"),
+                                                                         HostClock.system(),
+                                                                         alarms),
                                                        alarms),
                                  FileEpochStore.fileEpochStore(dir),
                                  hooks);

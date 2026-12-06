@@ -23,7 +23,7 @@ class GcConfinedTest {
     @Test
     void aTicketIdWithDotDotDeletesNothingOutsideTheRoot() throws IOException {
         var victim = Files.createDirectories(outside.resolve("victim"));
-        var inside = GcFixture.made(root, "workspaces", "t1");
+        var inside = GcFixture.made(root, "ws", "t1");
         var climbing = "../../" + outside.getFileName() + "/victim";
 
         var result = GcRun.run(root, List.of(new GcTarget.Workspace("t1"), new GcTarget.Workspace(climbing)));
@@ -45,12 +45,12 @@ class GcConfinedTest {
     @Test
     void aSymlinkedWorkspaceIsRemovedAsALinkAndItsTargetSurvives() throws IOException {
         var target = GcFixture.made(outside, "data", "keep");
-        Files.createDirectories(root.resolve("workspaces"));
-        Files.createSymbolicLink(root.resolve("workspaces").resolve("t1"), target);
+        Files.createDirectories(root.resolve("ws"));
+        Files.createSymbolicLink(root.resolve("ws").resolve("t1"), target);
 
         GcRun.run(root, List.of(new GcTarget.Workspace("t1"))).unwrap();
 
-        assertThat(Files.exists(root.resolve("workspaces").resolve("t1"), java.nio.file.LinkOption.NOFOLLOW_LINKS)).isFalse();
+        assertThat(Files.exists(root.resolve("ws").resolve("t1"), java.nio.file.LinkOption.NOFOLLOW_LINKS)).isFalse();
         assertThat(Files.exists(target.resolve("f"))).isTrue();
     }
 

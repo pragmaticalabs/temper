@@ -16,7 +16,7 @@ import static org.pragmatica.temper.v2.agent.manifest.CollectorFixture.write;
 import static org.pragmatica.temper.v2.agent.adapter.ManifestCollector.manifestCollector;
 
 /// WP3 `expected(workspace, spec)`: the effective POM the unit's step wrote is read (the agent runs no command, C-S4H-GC-POM item 2), the compiled classes of the workspace are read,
-/// the rules decide. G13: the POM is read from the `-Doutput=` path of the spec's `pomArgv`, `${ws}` replaced by the workspace.
+/// the rules decide. G13: the POM is read from the `-Doutput=` path of the spec's `pomArgs`, `${ws}` replaced by the workspace.
 class ManifestCollectorTest {
     @TempDir
     Path workspace;
