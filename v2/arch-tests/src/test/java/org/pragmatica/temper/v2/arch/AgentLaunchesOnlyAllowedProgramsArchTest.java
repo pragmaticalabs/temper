@@ -12,13 +12,20 @@ import com.tngtech.archunit.junit.ArchTest;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-S4H-GC-POM item 2, the enforcer: the agent process never runs source-supplied code, so every program it launches is in ONE allow table. A build tool (`mvn`) is not in it: the effective-POM step is the
-/// confined unit's (`job.sh --phase run`), and the agent only reads the file it wrote. The table names what the agent launches today: temper's own `git` (always behind `env -i`), the user manager's `systemd-run` and
-/// `systemctl` (behind `env XDG_RUNTIME_DIR=...`), and the read-only host probes `journalctl`, `getent`, `id`, `docker info` and `crontab -l`. [guess: `env`, `journalctl`, `getent`, `id`, `docker`, `crontab` are
-/// beyond the ruling's list, which is `git`, `systemd-run`/`systemctl` and temper's own programs; each is a probe the agent has today, and the CTO can strike one with the call site it names.] The scan is
-/// `ProgramHeads` (a tripwire on the places that name a program, not a proof); its own failure input is `ProgramHeadsTest`. The mutation driver (`agent.mutate`, its own program `MutateMain`) is outside the agent process.
+/// confined unit's (`job.sh --phase run`), and the agent only reads the file it wrote. `env` is not in it either (C-S4H-GC-POM-2 item 2): argv[0] `env` runs anything, so the environment of a call is set through
+/// `ProcessBuilder.environment()` (`CommandRunner.run(argv, environment)`), never by a program in front of it. The table, each with the file:line (main sources of `temper-agent`) that launches it:
+/// - `git`: `adapter/GitCommand.java:34`, the source workspace's calls (`SourceWorkspace`);
+/// - `systemd-run`: `unit/UnitArgv.java:38`, the job unit's start;
+/// - `systemctl`: `unit/UnitStatus.java:89` and `unit/IdentityStop.java:83` (through `UnitManager.command`), `drift/Manager.java:21`, `drift/UnitReads.java:25`, `window/DockerUnit.java:47`;
+/// - `journalctl`: `window/WindowReader.java:170`, the kernel journal read of the run window (CTO C-S4H-GC-POM-2: allowed);
+/// - `getent`: `seam/HostRecords.java:32`, the passwd record read (allowed);
+/// - `id`: `seam/HostRecords.java:52`, `id -Gn` for the group read (allowed);
+/// - `docker`: `drift/Rootless.java:23`, `docker info` of the rootless daemon (allowed);
+/// - `crontab`: `drift/EntryPoints.java:25`, `crontab -l` of the drift read (allowed).
+/// The scan is `ProgramHeads` (a tripwire on the places that name a program, not a proof); its own failure input is `ProgramHeadsTest`. The mutation driver (`agent.mutate`, its own program `MutateMain`) is outside the agent process.
 @AnalyzeClasses(packages = "org.pragmatica.temper.v2.agent", importOptions = ImportOption.DoNotIncludeTests.class)
 class AgentLaunchesOnlyAllowedProgramsArchTest {
-    static final Set<String> ALLOWED = Set.of("env", "git", "systemd-run", "systemctl", "journalctl", "getent", "id", "docker", "crontab");
+    static final Set<String> ALLOWED = Set.of("git", "systemd-run", "systemctl", "journalctl", "getent", "id", "docker", "crontab");
 
     /// Classes whose constant tables are lists of WORDS that the scan reads as vector heads (a cgroup file's field names, the lifecycle phases, an archive's entry names): they launch nothing, and
     /// `theWordTables_launchNothing` pins that they depend on neither the command seam nor `ProcessBuilder`, so a launch added to one is red there. [guess: the scan cannot tell a word list from a vector]
@@ -32,7 +39,7 @@ class AgentLaunchesOnlyAllowedProgramsArchTest {
     /// Instrument check: the scan sees the launch sites. A scan that lost them would make the rule above vacuously green.
     @ArchTest
     static void theScan_seesTheProgramsTheAgentLaunchesToday(JavaClasses classes) {
-        assertThat(ProgramHeads.of(classes).stream().map(ProgramHeads.Head::program).collect(Collectors.toSet())).contains("env", "systemctl", "systemd-run", "journalctl", "getent");
+        assertThat(ProgramHeads.of(classes).stream().map(ProgramHeads.Head::program).collect(Collectors.toSet())).contains("systemctl", "systemd-run", "journalctl", "getent");
     }
 
     @ArchTest

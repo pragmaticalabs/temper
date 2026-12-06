@@ -16,8 +16,8 @@ import org.pragmatica.temper.v2.agent.upload.UploadPaths;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// C-S4H-GC-POM item 1, the reading of the live layout `tickets/<id>/`: a ticket is acknowledged when its record is stored (`uploaded`, dated by the mark) or when its ack cleanup finished (no book file and no mark,
-/// dated by the directory); a ticket with a book file and no mark is not acknowledged, and neither is one that is only a plain file.
+/// C-S4H-GC-POM-2 item 1, the reading of the live layout `tickets/<id>/`: a ticket is acknowledged when its ack cleanup finished, that is when NONE of `AckHandler.DELETE_ORDER`'s files is in its directory (dated by the
+/// directory); the `uploaded` mark is one of them, so a stored record that has not been acked is not acknowledged.
 class GcTicketsTest {
     private static final Instant THEN = Instant.parse("2026-11-01T00:00:00Z");
 
@@ -40,10 +40,11 @@ class GcTicketsTest {
     }
 
     @Test
-    void aStoredRecordIsAcknowledgedAtTheMark() throws IOException {
+    void aStoredRecordWhoseAckHasNotCleanedItIsNotAcknowledged() throws IOException {
         ticket("t1", UploadPaths.ARCHIVE, UploadPaths.UPLOADED);
+        ticket("t6", UploadPaths.UPLOADED);
 
-        assertThat(acknowledgedAt("t1")).isEqualTo(Option.some(THEN));
+        assertThat(List.of("t1", "t6")).allSatisfy(id -> assertThat(acknowledgedAt(id)).isEqualTo(Option.<Instant> none()));
     }
 
     @Test

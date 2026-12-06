@@ -17,9 +17,10 @@ import org.pragmatica.temper.v2.agent.upload.UploadPaths;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// C-S4H-GC-POM item 1, through the production wiring (`AgentMain`, `AgentSeams.production()`'s collector, nothing re-assembled): the agent collects by ticket lifetime, from the poll. A ticket whose record is stored
-/// (`uploaded`, UploadPaths.UPLOADED) loses `ws/<id>` six hours after the mark and `tickets/<id>` seven days after it; a ticket whose ack cleanup finished (`AckHandler` removed every book file: an empty directory) is dated by its directory;
-/// a ticket that is not acked, and a ticket that is young, lose nothing; a symlinked `ws/<id>` is unlinked and its target is never followed. The bundle and the mirror are no target.
+/// C-S4H-GC-POM-2, through the production wiring (`AgentMain`, nothing re-assembled): the agent collects by ticket lifetime, from the poll. A ticket is acknowledged when NONE of `AckHandler.DELETE_ORDER`'s files is in its
+/// directory (the ack cleanup finished), dated by the directory: its `ws/<id>` goes six hours after, its `tickets/<id>` seven days after, the workspace first. A stored record that has not been acked (the `uploaded` mark is
+/// one of those files), a ticket with any book file and a young ticket lose nothing; a symlinked `ws/<id>` is unlinked and its target is never followed; an orphan `ws/<id>` (no `tickets/<id>`: the ticket directory is
+/// always written first, `DiskTicketCreation.create`) is dated by itself. The mirror is no target.
 class GcByTicketLifetimeRunsFromTheAgentTest {
     private static final int SECONDS = 15;
 
@@ -27,14 +28,22 @@ class GcByTicketLifetimeRunsFromTheAgentTest {
         Files.setLastModifiedTime(path, FileTime.from(Instant.now().minus(age)));
     }
 
-    /// `tickets/<id>` of a ticket whose record the controller stored and whose ack has not come: the archive and the `uploaded` mark, aged.
-    private static Path stored(ProductionWiringFixture wiring, String id, Duration age) throws IOException {
+    /// `tickets/<id>` of a ticket whose ack cleanup finished: an empty directory (a leftover `unit.json` is no book file), aged.
+    private static Path cleaned(ProductionWiringFixture wiring, String id, Duration age) throws IOException {
         var ticket = Files.createDirectories(wiring.state().resolve("tickets").resolve(id));
 
-        for (var file : List.of(UploadPaths.ARCHIVE, UploadPaths.UPLOADED)) {
-            Files.writeString(ticket.resolve(file), "x");
-            aged(ticket.resolve(file), age);
-        }
+        Files.writeString(ticket.resolve("unit.json"), "x");
+        aged(ticket.resolve("unit.json"), age);
+        aged(ticket, age);
+        return ticket;
+    }
+
+    /// `tickets/<id>` that still holds `file`, aged: a ticket the ack has not cleaned.
+    private static Path holding(ProductionWiringFixture wiring, String id, String file, Duration age) throws IOException {
+        var ticket = cleaned(wiring, id, age);
+
+        Files.writeString(ticket.resolve(file), "x");
+        aged(ticket.resolve(file), age);
         aged(ticket, age);
         return ticket;
     }
@@ -54,32 +63,36 @@ class GcByTicketLifetimeRunsFromTheAgentTest {
     void gcByTicketLifetime_runsFromTheAgent(@TempDir Path root, @TempDir Path state, @TempDir Path quiet, @TempDir Path elsewhere) throws Exception {
         try (var path = new StartPathFixture(root)) {
             var wiring = path.wiring(state);
-            var old = stored(wiring, "t10000000001", Duration.ofDays(30));
+            var old = cleaned(wiring, "t10000000001", Duration.ofDays(30));
             var oldWs = workspace(wiring, "t10000000001");
-            var day = stored(wiring, "t10000000002", Duration.ofDays(1));
+            var day = cleaned(wiring, "t10000000002", Duration.ofDays(1));
             var dayWs = workspace(wiring, "t10000000002");
-            var young = stored(wiring, "t10000000003", Duration.ofMinutes(1));
+            var young = cleaned(wiring, "t10000000003", Duration.ofMinutes(1));
             var youngWs = workspace(wiring, "t10000000003");
-            var unacked = stored(wiring, "t10000000004", Duration.ofDays(30));
-            Files.delete(unacked.resolve(UploadPaths.UPLOADED));
-            var unackedWs = workspace(wiring, "t10000000004");
-            var cleaned = Files.createDirectories(wiring.state().resolve("tickets").resolve("t10000000005"));
-            aged(cleaned, Duration.ofDays(30));
-            var cleanedWs = workspace(wiring, "t10000000005");
-            var linked = stored(wiring, "t10000000006", Duration.ofDays(30));
+            var stored = holding(wiring, "t10000000004", UploadPaths.UPLOADED, Duration.ofDays(30));
+            var storedWs = workspace(wiring, "t10000000004");
+            var archived = holding(wiring, "t10000000005", UploadPaths.ARCHIVE, Duration.ofDays(30));
+            var archivedWs = workspace(wiring, "t10000000005");
+            var linked = cleaned(wiring, "t10000000006", Duration.ofDays(30));
             Files.writeString(elsewhere.resolve("precious"), "x");
             var link = Files.createSymbolicLink(Files.createDirectories(wiring.state().resolve("ws")).resolve("t10000000006"), elsewhere);
+            var orphanWs = workspace(wiring, "t10000000007");
+            aged(orphanWs, Duration.ofDays(2));
+            var youngOrphanWs = workspace(wiring, "t10000000008");
             var mirror = Files.createDirectories(wiring.state().resolve("mirror").resolve("pragmaticalabs").resolve("temper.git"));
             var loop = wiring.loopSending(WiredFixture.quiet(quiet), new ArrayList<>(), Collections.nCopies(600, ProductionWiringFixture.running(List.of())));
 
-            var collected = StartPathFixture.pollsUntil(loop, () -> gone(old) && gone(oldWs) && gone(dayWs) && gone(cleaned) && gone(cleanedWs) && gone(link) && gone(linked), SECONDS);
+            var collected = StartPathFixture.pollsUntil(loop, () -> gone(old) && gone(oldWs) && gone(dayWs) && gone(link) && gone(linked) && gone(orphanWs), SECONDS);
 
             assertThat(collected).as("the agent collected the tickets past their lifetime").isTrue();
-            assertThat(Files.exists(day)).as("one day after the mark the ticket directory stays (seven days)").isTrue();
+            assertThat(Files.exists(day)).as("one day after the cleanup the ticket directory stays (seven days)").isTrue();
             assertThat(Files.exists(young)).as("a young ticket's directory").isTrue();
             assertThat(Files.exists(youngWs)).as("a young ticket's workspace").isTrue();
-            assertThat(Files.exists(unacked)).as("a ticket that is not acked keeps its directory however old").isTrue();
-            assertThat(Files.exists(unackedWs)).as("and its workspace").isTrue();
+            assertThat(Files.exists(youngOrphanWs)).as("a young orphan workspace").isTrue();
+            assertThat(Files.exists(stored)).as("a stored record whose ack has not cleaned it keeps its directory however old").isTrue();
+            assertThat(Files.exists(storedWs)).as("and its workspace").isTrue();
+            assertThat(Files.exists(archived)).as("a ticket still holding its archive keeps its directory").isTrue();
+            assertThat(Files.exists(archivedWs)).as("and its workspace").isTrue();
             assertThat(Files.exists(elsewhere.resolve("precious"))).as("a symlinked workspace is unlinked, its target never followed").isTrue();
             assertThat(Files.exists(mirror)).as("the mirror is no ticket's target").isTrue();
         }
