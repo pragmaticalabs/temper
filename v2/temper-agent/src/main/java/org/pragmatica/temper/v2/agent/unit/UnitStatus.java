@@ -94,11 +94,15 @@ public sealed interface UnitStatus {
     /// that names no manager does not compile (N3 c, C-SSTART-SPLIT: the manager that started the unit, `UnitArgv.manager()`, is the one
     /// that reads it).
     static Result<UnitStatus> read(CommandRunner runner, UnitManager manager, String unit) {
-        return read(runner, show(manager, unit), unit);
+        return read(runner, manager, show(manager, unit), unit);
     }
 
-    private static Result<UnitStatus> read(CommandRunner runner, List<String> command, String unit) {
-        return runner.run(command)
+    private static Result<UnitStatus> read(CommandRunner runner,
+                                           UnitManager manager,
+                                           List<String> command,
+                                           String unit) {
+        return runner.run(command,
+                          manager.environment())
                      .flatMap(output -> output.stdout(command))
                      .flatMap(UnitProperties::unitProperties)
                      .flatMap(properties -> unitStatus(unit, properties));

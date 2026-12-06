@@ -58,22 +58,6 @@ public sealed interface UnitError extends Cause {
         }
     }
 
-    /// A ticket whose `accept.json` names no source bundle: the workspace of its job cannot be prepared, so its unit cannot be started.
-    record NoSource(String ticket, String message) implements UnitError {
-        public NoSource(String ticket, String message) {
-            this.ticket = ticket;
-            this.message = message;
-            Components.nonNull(this);
-        }
-
-        static final Fn1<NoSource, String> FACTORY = Causes.forOneValue("The accept.json of ticket %s names no source bundle, so its workspace cannot be prepared",
-                                                                        NoSource::new);
-
-        public static NoSource noSource(String ticket) {
-            return FACTORY.apply(ticket);
-        }
-    }
-
     /// The preparation of a ticket's workspace outlasted its deadline: the agent gives it up (what the host or the controller did meanwhile is not known).
     record PrepareExpired(String ticket, String message) implements UnitError {
         public PrepareExpired(String ticket, String message) {
@@ -150,23 +134,6 @@ public sealed interface UnitError extends Cause {
 
         public static Unknown unknown(String what) {
             return FACTORY.apply(what);
-        }
-    }
-
-    /// The reports' findings (counts, manifest result, summary) of a run that its source does not have: the seal records them `not produced`
-    /// (C-SEAL-FINDINGS) and goes on; it never seals them as a default zero and never fails on them.
-    record FindingsNotProduced(String ticket, String message) implements UnitError {
-        public FindingsNotProduced(String ticket, String message) {
-            this.ticket = ticket;
-            this.message = message;
-            Components.nonNull(this);
-        }
-
-        static final Fn1<FindingsNotProduced, String> FACTORY = Causes.forOneValue("No findings for ticket %s: its record is sealed with absent findings, not with made-up counts",
-                                                                                   FindingsNotProduced::new);
-
-        public static FindingsNotProduced findingsNotProduced(String ticket) {
-            return FACTORY.apply(ticket);
         }
     }
 

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -78,29 +79,34 @@ final class ProductionWiringFixture {
     /// loop `AgentMain` builds is kept at the `adjust` seam; each `loopReplying` swaps in the fixtures' poll source, transport and epoch (what the
     /// controller says is the test's input, not the wiring under test) and keeps the book and the extras `AgentMain` built.
     ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost) {
-        this(dir, runner, windowHost, id -> Result.success(SealFixture.FINDINGS));
+        this(dir, runner, windowHost, (id, spec) -> Result.success(SealFixture.FINDINGS));
     }
 
-    /// The same wiring with the findings seam the test gives (the production one is `FindingsSource.unproduced()`).
+    /// The same wiring with the findings seam the test gives.
     ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, FindingsSource findings) {
+        this(dir, runner, windowHost, Option.some(findings), null);
+    }
+
+    /// The same wiring with the findings seam of `AgentSeams.production()` (`none`: `AgentMain` makes the one that reads the workspaces' reports).
+    ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings) {
         this(dir, runner, windowHost, findings, null);
     }
 
     /// The same wiring whose controller is at `controller` (a loopback address: the source fetch and the record `PUT` of the production wiring go there).
     ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, String controller) {
-        this(dir, runner, windowHost, id -> Result.success(SealFixture.FINDINGS), controller);
+        this(dir, runner, windowHost, Option.some((FindingsSource) (id, spec) -> Result.success(SealFixture.FINDINGS)), controller);
     }
 
     /// The same wiring whose controller is at `controller` and whose prepare of a source is given up after `prepareDeadline`.
     ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, String controller, Duration prepareDeadline) {
-        this(dir, runner, windowHost, id -> Result.success(SealFixture.FINDINGS), controller, prepareDeadline);
+        this(dir, runner, windowHost, Option.some((FindingsSource) (id, spec) -> Result.success(SealFixture.FINDINGS)), controller, prepareDeadline);
     }
 
-    private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, FindingsSource findings, String controller) {
+    private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings, String controller) {
         this(dir, runner, windowHost, findings, controller, AgentSeams.PREPARE_DEADLINE);
     }
 
-    private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, FindingsSource findings, String controller, Duration prepareDeadline) {
+    private ProductionWiringFixture(Path dir, CommandRunner runner, Path windowHost, Option<FindingsSource> findings, String controller, Duration prepareDeadline) {
         var held = new PollLoop[1];
         var env = new java.util.HashMap<>(Map.of("TEMPER_AGENT_KEY", EntryFixtures.KEY_VALUE, "TEMPER_AGENT_HOST", "cloudbb-9", "TEMPER_AGENT_DIR", STATE,
                                                  "TEMPER_AGENT_UID", "1001", "TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh"));
@@ -117,7 +123,7 @@ final class ProductionWiringFixture {
 
     /// Every workspace is already made unless the test gives a controller: a test that fills none is about something other than the source of a job, and the
     /// source step (`JobSources`, driven by `SourceIsPreparedAtStartTest`) is the production one only where a controller can serve the bundle.
-    private AgentSeams seamsOver(CommandRunner runner, FindingsSource findings, String controller, Duration prepareDeadline) {
+    private AgentSeams seamsOver(CommandRunner runner, Option<FindingsSource> findings, String controller, Duration prepareDeadline) {
         return AgentSeams.agentSeams(runner,
                                      runner,
                                      real -> stop,
@@ -161,11 +167,20 @@ final class ProductionWiringFixture {
 
     /// A ticket granted now whose accept carries a spec (run deadline one hour) and the sha256 of the source bundle its start prepares from.
     void grantedFrom(TicketId id, String source) throws IOException {
+        accepting(id, accept -> accept.withSource(source));
+    }
+
+    /// A ticket granted now whose accept carries a spec (run deadline one hour) and names no source bundle: a sha source.
+    void grantedFromSha(TicketId id) throws IOException {
+        accepting(id, accept -> accept);
+    }
+
+    private void accepting(TicketId id, Fn1<AcceptRecord, AcceptRecord> source) throws IOException {
         var spec = BookFixture.offer(id.value(), B, false, Option.some(3600)).spec();
         var now = WindowSample.windowSample(UtcInstant.utcInstant(Instant.now()).unwrap(), BASELINE.vmstat(), BASELINE.roots(), BASELINE.queueOomLocal(), BASELINE.docker());
 
         Files.createDirectories(ticket(id));
-        Files.writeString(ticket(id).resolve(BookPaths.ACCEPT), BookStores.acceptText(AcceptRecord.acceptRecord(id, 7, B).withSpec(spec).withSource(source)).unwrap());
+        Files.writeString(ticket(id).resolve(BookPaths.ACCEPT), BookStores.acceptText(source.apply(AcceptRecord.acceptRecord(id, 7, B).withSpec(spec))).unwrap());
         Files.writeString(ticket(id).resolve(BookPaths.GRANT), BookStores.grantText(GrantRecord.grantRecord(4, 3, B, now)).unwrap());
     }
 

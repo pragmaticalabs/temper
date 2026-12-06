@@ -99,7 +99,7 @@ final class UnitShowFixture {
     }
 
     /// A runner that answers every command with the text and exit, and keeps the commands it was asked.
-    static final class Showing implements CommandRunner {
+    static final class Showing implements RendersEnvironment {
         final List<List<String>> commands = new ArrayList<>();
         private final int exit;
         private final String text;

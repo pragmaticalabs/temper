@@ -82,7 +82,7 @@ class JobBookWriterStartsTheJobTest {
                                                                                        RecordEncoding.jsonCodec(),
                                                                                        DiskRecordWriter.diskRecordWriter(tickets),
                                                                                        stop,
-                                                                                       id -> Result.success(SealFixture.FINDINGS),
+                                                                                       (id, spec) -> Result.success(SealFixture.FINDINGS),
                                                                                        DiskArchiveStore.diskArchiveStore(tickets)),
                                                                          "cloudbb-9",
                                                                          "v2-test",

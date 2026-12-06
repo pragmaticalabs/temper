@@ -12,7 +12,7 @@ import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 /// same on every host and every try: the ticket is sealed terminal, `refused` (the reason is `agent-failed`, the only reason that names the agent's own step: no
 /// new wire value), and it is not run again. A failure the host or the controller decides (the bundle could not be fetched, git or the filesystem failed, the mirror
 /// lacks the base even after a fetch) may pass: the ticket is sealed `LOST(start-failed)`, which the controller counts as the infrastructure's and can run again.
-/// An accept that names no source or states no spec is the first class too (no try can change the file). Any other cause that is not a `SourceError` (the preparation expired, or its thread failed) says nothing against the source: it reads as the second class.
+/// An accept that states no spec is the first class too (no try can change the file); one that names no bundle is a sha source, prepared by a fetch of the commit, and its failures are the second class. Any other cause that is not a `SourceError` (the preparation expired, or its thread failed) says nothing against the source: it reads as the second class.
 public sealed interface PrepareExits {
     Exit TERMINAL = Exit.Refused.refused(RefusalReason.AGENT_FAILED);
     Exit RERUNNABLE = Exit.Lost.lost(LostReason.START_FAILED);
@@ -20,7 +20,7 @@ public sealed interface PrepareExits {
     static Exit exitOf(Cause cause) {
         return switch (cause) {
             case SourceError source -> ofSource(source);
-            case UnitError.NoSource _, UnitError.NoSpec _ -> TERMINAL;
+            case UnitError.NoSpec _ -> TERMINAL;
             default -> RERUNNABLE;
         };
     }
