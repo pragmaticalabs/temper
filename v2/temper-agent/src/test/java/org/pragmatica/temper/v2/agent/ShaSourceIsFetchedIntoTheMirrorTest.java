@@ -22,7 +22,7 @@ class ShaSourceIsFetchedIntoTheMirrorTest {
             var wiring = path.wiring(state);
             var loop = path.loop(wiring, quiet, new ArrayList<>());
 
-            wiring.grantedWithDeadline(StartPathFixture.ID, ProductionWiringFixture.BASELINE, 3600);
+            wiring.grantedFromSha(StartPathFixture.ID);
             assertThat(StartPathFixture.pollsUntil(loop, () -> wiring.has(StartPathFixture.ID, BookPaths.UNIT), SECONDS)).as("the unit starts once the sha is in the mirror").isTrue();
             assertThat(path.started).as("systemd-run").hasSize(1);
             assertThat(path.started.getFirst()).as("in the prepared workspace").contains("WorkingDirectory=/state/ws/" + StartPathFixture.ID.value());
@@ -38,7 +38,7 @@ class ShaSourceIsFetchedIntoTheMirrorTest {
             var wiring = path.wiring(state);
             var loop = path.loop(wiring, quiet, new ArrayList<>());
 
-            wiring.grantedWithDeadline(StartPathFixture.ID, ProductionWiringFixture.BASELINE, 3600);
+            wiring.grantedFromSha(StartPathFixture.ID);
             assertThat(StartPathFixture.pollsUntil(loop, () -> wiring.has(StartPathFixture.ID, BookPaths.DURABLE), SECONDS)).as("sealed by a later poll").isTrue();
             var record = StartPathFixture.recordOf(wiring);
 

@@ -52,7 +52,7 @@ class UnitStartsInTheRunPhaseTest {
         try (var path = new StartPathFixture(root)) {
             var wiring = path.wiring(state);
 
-            wiring.grantedWithDeadline(StartPathFixture.ID, ProductionWiringFixture.BASELINE, 3600);
+            wiring.grantedFromSha(StartPathFixture.ID);
             var line = started(path, wiring, quiet);
 
             assertThat(line).as("the phase").contains("--phase run");
