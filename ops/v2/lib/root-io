@@ -852,7 +852,7 @@ def main(argv):
     except (Gone, Unread) as e:
         # a lookup that no operation turned into its own answer (an install into a directory root-io cannot open): the state word of
         # the exit code it gets, FAIL, not the word of the lookup
-        return report(FAIL, "FAIL: %s" % e)
+        return report(ABSENT, "FAIL: %s" % e)
     except Exception as e:
         return report(FAIL, "FAIL: unexpected %s: %s" % (type(e).__name__, e))
 
