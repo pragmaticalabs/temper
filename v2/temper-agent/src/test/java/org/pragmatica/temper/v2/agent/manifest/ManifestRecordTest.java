@@ -40,7 +40,7 @@ class ManifestRecordTest {
         var outcome = manifestCollector(mvn(new ArrayList<>(), 0, Option.some(pom(workspace)))).expected(workspace, SPEC).unwrap();
         var entries = ((ManifestOutcome.Computed) outcome).entries();
         var reported = ReportedClasses.read(workspace).unwrap();
-        var record = TicketRecord.ticketRecord(TicketId.ticketId("t1").unwrap(),
+        var record = TicketRecord.ticketRecord(TicketId.fromWire("t10000000001"),
                                                none(),
                                                "host-1",
                                                1,
