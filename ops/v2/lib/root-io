@@ -646,7 +646,7 @@ def parse_tree(data, oid):
     while pos < len(data):
         sp = data.find(b" ", pos)
         nul = data.find(b"\0", sp + 1) if sp >= 0 else -1
-        if sp < 0 or nul < 0 or nul + 21 > len(data):
+        if sp < 0 or nul < 0:
             refuse("the tree %s is malformed" % oid)
         entries.append((data[pos:sp].decode("ascii", "replace"), data[sp + 1:nul].decode("utf-8", "surrogateescape"), data[nul + 1:nul + 21].hex()))
         pos = nul + 21
