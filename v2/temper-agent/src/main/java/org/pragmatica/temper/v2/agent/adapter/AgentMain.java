@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -118,7 +119,6 @@ public sealed interface AgentMain {
         var refusals = Refusals.refusals();
         var identities = UnitIdentityFile.unitIdentityFile(onDisk);
         var stop = seams.stopping().apply(IdentityStop.identityStop(runner, argv.manager(), identities));
-        var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(onDisk));
         var window = RunWindow.runWindow(ticketFiles,
                                          WindowAdapters.reader(host, runner, HostClock.system()));
         var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop);
@@ -135,6 +135,7 @@ public sealed interface AgentMain {
                                    seams.findings(),
                                    DiskArchiveStore.diskArchiveStore(onDisk));
         var client = HttpClient.newHttpClient();
+        var worker = Executors.newVirtualThreadPerTaskExecutor();
         var sources = seams.preparations()
                            .or(() -> JobSources.jobSources(HttpSourceFetch.httpSourceFetch(client,
                                                                                            config.controller(),
@@ -145,7 +146,9 @@ public sealed interface AgentMain {
                                                            onHost(host,
                                                                   dir.resolve("ws")),
                                                            seams.prepareDeadline(),
-                                                           HostClock.system()));
+                                                           HostClock.system(),
+                                                           worker));
+        var revocation = Revocation.revocation(tickets, stop, FileTicketWrites.fileTicketWrites(onDisk), sources::forget);
         var sweep = SealSweep.sealSweep(tickets,
                                         identities,
                                         runner,
@@ -195,13 +198,15 @@ public sealed interface AgentMain {
                                                    alarms),
                                  HostExtras.hostExtras(Cancellation.cancellation(tickets, creation, revocation),
                                                        AckHandler.ackHandler(buffer, System.err::println),
-                                                       RecordUploader.recordUploader(bytes,
-                                                                                     buffer,
-                                                                                     HttpRecordTransport.httpRecordTransport(client,
-                                                                                                                             config.controller(),
-                                                                                                                             config.key()),
-                                                                                     raised,
-                                                                                     AgentMain::sleep),
+                                                       UploadWorker.uploadWorker(RecordUploader.recordUploader(bytes,
+                                                                                                               buffer,
+                                                                                                               HttpRecordTransport.httpRecordTransport(client,
+                                                                                                                                                       config.controller(),
+                                                                                                                                                       config.key()),
+                                                                                                               raised,
+                                                                                                               AgentMain::sleep),
+                                                                                 worker,
+                                                                                 alarms),
                                                        bytes,
                                                        alarms),
                                  FileEpochStore.fileEpochStore(dir),

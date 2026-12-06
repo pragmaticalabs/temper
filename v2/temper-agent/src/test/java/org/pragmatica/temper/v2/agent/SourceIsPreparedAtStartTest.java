@@ -59,7 +59,7 @@ class SourceIsPreparedAtStartTest {
             var record = StartPathFixture.recordOf(wiring);
 
             assertThat(StartPathFixture.verdictOf(record)).as("a deterministic failure is terminal, not a LOST that is run again").isEqualTo("REFUSED(agent-failed)");
-            assertThat(record.findingsAbsent().map(absent -> absent.reason()).or("")).as("findings").isEqualTo("no run");
+            assertThat(record.findingsAbsent().map(absent -> absent.reason()).or("")).as("findings: no run, and the SourceError that made it so is in the record").startsWith("no run: ").contains("hashes to");
             assertThat(path.started).as("no unit").isEmpty();
             loop.pollOnce().unwrap();
             assertThat(sent.getLast().sealed().stream().map(sealed -> sealed.id())).as("sealed[] of the next poll").contains(StartPathFixture.ID);
@@ -81,7 +81,7 @@ class SourceIsPreparedAtStartTest {
             var record = StartPathFixture.recordOf(wiring);
 
             assertThat(StartPathFixture.verdictOf(record)).as("a transient failure is LOST, which can be run again").isEqualTo("LOST(start-failed)");
-            assertThat(record.findingsAbsent().map(absent -> absent.reason()).or("")).as("findings").isEqualTo("no run");
+            assertThat(record.findingsAbsent().map(absent -> absent.reason()).or("")).as("findings: no run, and the SourceError that made it so is in the record").startsWith("no run: ").contains("could not be fetched");
             assertThat(path.started).as("no unit").isEmpty();
             loop.pollOnce().unwrap();
             assertThat(sent.getLast().sealed().stream().map(sealed -> sealed.id())).as("sealed[] of the next poll").contains(StartPathFixture.ID);

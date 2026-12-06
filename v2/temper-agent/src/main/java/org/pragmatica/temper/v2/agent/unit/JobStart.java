@@ -18,7 +18,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// ticket begins the preparation and returns, a later poll reads how it went, and never waits for it. A preparation still running leaves the ticket as it is; one made starts the unit with
 /// the budget `b` and the spec of the ticket's `accept.json` (`UnitStarter`, which records the identity and proves the placement), in that workspace; one that failed is the seal sweep's
 /// (`SealSweep` seals the ticket from the failure, in the poll that finds it). A ticket whose `accept.json` is absent or states no spec or no source has nothing to prepare or
-/// start with and fails naming it.
+/// start with: its preparation is recorded as failed naming it, which the seal sweep seals terminal in the same poll (deterministic, no retry).
 public record JobStart(TicketStore tickets, UnitIdentities identities, UnitStarter starter, Preparations preparations) {
     public JobStart(TicketStore tickets, UnitIdentities identities, UnitStarter starter, Preparations preparations) {
         this.tickets = tickets;
@@ -60,15 +60,23 @@ public record JobStart(TicketStore tickets, UnitIdentities identities, UnitStart
     private Result<Unit> begun(TicketId id) {
         return tickets.accept(id)
                       .flatMap(accept -> accept.map(record -> sourced(id, record))
-                                               .or(() -> UnitError.NoSpec.noSpec(id.value()).result()));
+                                               .or(() -> rejected(id,
+                                                                  UnitError.NoSpec.noSpec(id.value()))));
+    }
+
+    /// An accept with no spec or no source is the same on every try: the preparation is recorded as failed with that cause, and the seal sweep seals the ticket terminal in this poll (`PrepareExits`).
+    private Result<Unit> rejected(TicketId id, UnitError cause) {
+        return success(preparations.rejected(id, cause));
     }
 
     private Result<Unit> sourced(TicketId id, AcceptRecord accept) {
         return accept.spec()
                      .map(spec -> accept.source()
                                         .map(source -> preparations.begin(id, spec, source))
-                                        .or(() -> UnitError.NoSource.noSource(id.value()).<Unit> result()))
-                     .or(() -> UnitError.NoSpec.noSpec(id.value()).result());
+                                        .or(() -> rejected(id,
+                                                           UnitError.NoSource.noSource(id.value()))))
+                     .or(() -> rejected(id,
+                                        UnitError.NoSpec.noSpec(id.value())));
     }
 
     private Result<Unit> launched(TicketId id) {

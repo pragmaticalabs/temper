@@ -245,11 +245,12 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
                        .mapError(cause -> refusal.apply(cause.message()));
     }
 
-    /// One git call in `directory`: the output of a command that exited 0, or the cause `refusal` makes of the text of one that did not
-    /// (a command that could not run, the deadline included, is refused the same way).
+    /// One git call in `directory`: the output of a command that exited 0, or the cause `refusal` makes of the text of one that did not. A command that could not RUN to an answer
+    /// (its deadline, an IO error: the runner's failure channel) says nothing about the source, so it is `NotMade`, transient (C-V241-R1 item 2); only git's own answer is refused.
     private Result<String> run(Path directory, Fn1<Cause, String> refusal, String... arguments) {
         return git.run(GitCommand.gitCommand(directory, arguments))
-                  .mapError(cause -> refusal.apply(cause.message()))
+                  .mapError(cause -> SourceError.NotMade.notMade("git " + arguments[0],
+                                                                 cause.message()))
                   .flatMap(output -> succeeded(output, refusal));
     }
 

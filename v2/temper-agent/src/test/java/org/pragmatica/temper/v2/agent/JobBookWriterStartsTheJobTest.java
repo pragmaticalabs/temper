@@ -36,6 +36,7 @@ import org.pragmatica.temper.v2.agent.unit.UnitError;
 import org.pragmatica.temper.v2.agent.unit.UnitStarter;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
+import static org.pragmatica.lang.Unit.unit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// S-START: the production job book's writes, over the real disk adapters (the ticket files are real files in a temp directory; the
@@ -58,7 +59,7 @@ class JobBookWriterStartsTheJobTest {
             var identities = UnitIdentityFile.unitIdentityFile(tickets);
             var host = new StopFixture();
             var stop = new ProductionWiringFixture.Stop();
-            var revocation = Revocation.revocation(store, stop, FileTicketWrites.fileTicketWrites(tickets));
+            var revocation = Revocation.revocation(store, stop, FileTicketWrites.fileTicketWrites(tickets), id -> unit());
             var argv = UnitArgv.unitArgv(UnitFixture.UID, UnitFixture.SCRIPT).unwrap();
             var starter = UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, identities, IdentityStop.identityStop(host, StopFixture.MANAGER, identities));
             var window = WindowFixture.under(root).vmstat(10).root("user.slice", 4, 0).root("temper.slice", 1, 1).queueLocal(2)

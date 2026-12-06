@@ -149,8 +149,7 @@ public record Sealer(CommandRunner runner,
     private Result<TicketRecord> assembled(SealJob job, SealFacts facts, Archive archive) {
         return job.builder()
                   .record(facts,
-                          findingsOf(job.builder(),
-                                     facts),
+                          findingsOf(job, facts),
                           Option.some(archive.ref()));
     }
 
@@ -162,10 +161,18 @@ public record Sealer(CommandRunner runner,
     /// is `unreadable: <cause>`, and the seal goes on with the empty figures and the reason in the record. What this earns: a record is durable and
     /// listed in `sealed[]` whatever the reports did, and `VerdictRules` rule 10 keeps an `exited(0)` without the findings its spec expects from
     /// being a PASS. Pinned by `SealWithoutFindingsTest`.
-    private RecordFindings findingsOf(RecordBuilder builder, SealFacts facts) {
+    private RecordFindings findingsOf(SealJob job, SealFacts facts) {
         return neverRan(facts.exit())
-               ? RecordFindings.absent(FindingsAbsent.noRun())
-               : expected(builder);
+               ? RecordFindings.absent(noRun(job))
+               : expected(job.builder());
+    }
+
+    /// The reason a job that never ran carries: `no run`, and the cause that is known (a failed preparation: the `SourceError`) after it, cut to the reason's bound, so the cause is in the record and not only in a local alarm.
+    private static FindingsAbsent noRun(SealJob job) {
+        return job.because()
+                  .map(cause -> FindingsAbsent.findingsAbsent("no run: " + cause.message()).fold(failure -> FindingsAbsent.noRun(),
+                                                                                                 absent -> absent))
+                  .or(FindingsAbsent.noRun());
     }
 
     /// An exit that says the unit never ran: `lost`, or `refused` (the source of a job that could not be prepared, `PrepareExits`).

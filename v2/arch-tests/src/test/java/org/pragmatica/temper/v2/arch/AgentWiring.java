@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -63,7 +64,7 @@ final class AgentWiring {
     /// `pending` holds the register's `Class.method` names, which are allowed to stay unreached.
     static List<String> unwired(JavaClasses classes, String rootClass, String rootMethod, Set<String> pending) {
         var units = classes.stream().flatMap(type -> type.getCodeUnits().stream()).toList();
-        var reached = reach(units, edgesOf(classes), rootClass, rootMethod);
+        var reached = reach(units, edgesOf(classes, false), rootClass, rootMethod);
 
         return units.stream()
                     .filter(unit -> isEntry(unit, classes))
@@ -74,30 +75,44 @@ final class AgentWiring {
                     .toList();
     }
 
-    private static Map<JavaCodeUnit, List<Edge>> edgesOf(JavaClasses classes) {
+    /// C-V241-R1 item 1: the classes (by simple name) of `forbidden` that a unit reachable from `rootClass.rootMethod` belongs to, each as `Class#method(ParameterTypes)`, sorted. The reach is the one of
+    /// `unwired`, with ONE difference: the body of a lambda handed to an executor (`submit`/`execute` called by the method that holds the lambda) belongs to the worker's thread, not to its holder, so a
+    /// step that hands a call off is not a step that makes it.
+    static List<String> reachedOf(JavaClasses classes, String rootClass, String rootMethod, Set<String> forbidden) {
+        var units = classes.stream().flatMap(type -> type.getCodeUnits().stream()).toList();
+
+        return reach(units, edgesOf(classes, true), rootClass, rootMethod).stream()
+                                                                         .filter(unit -> forbidden.contains(unit.getOwner().getSimpleName()))
+                                                                         .map(unit -> unit.getOwner().getSimpleName() + "#" + unit.getName() + "(" + String.join(",", unit.getRawParameterTypes().stream().map(JavaClass::getSimpleName).toList()) + ")")
+                                                                         .sorted()
+                                                                         .toList();
+    }
+
+    private static Map<JavaCodeUnit, List<Edge>> edgesOf(JavaClasses classes, boolean detached) {
         var edges = new HashMap<JavaCodeUnit, List<Edge>>();
 
-        classes.forEach(type -> collect(type, edges));
+        classes.forEach(type -> collect(type, edges, detached));
         return edges;
     }
 
-    private static void collect(JavaClass type, Map<JavaCodeUnit, List<Edge>> edges) {
+    private static void collect(JavaClass type, Map<JavaCodeUnit, List<Edge>> edges, boolean detached) {
         type.getCodeUnitAccessesFromSelf()
             .forEach(access -> add(edges,
+                                      detached,
                                       access.getOrigin(),
                                       new Edge(access.getTargetOwner(),
                                                access.getTarget().getName(),
                                                access instanceof JavaCodeUnitReference<?>
                                                ? ANY_ARITY
                                                : access.getTarget().getRawParameterTypes().size())));
-        type.getFieldAccessesFromSelf().forEach(access -> add(edges, access.getOrigin(), new Edge(access.getTargetOwner(), TOUCH, 0)));
+        type.getFieldAccessesFromSelf().forEach(access -> add(edges, detached, access.getOrigin(), new Edge(access.getTargetOwner(), TOUCH, 0)));
         var arguments = argumentLiterals(type);
 
         type.getCodeUnits()
             .forEach(unit -> unit.getReferencedClassObjects()
                                  .stream()
                                  .filter(literal -> arguments.getOrDefault(unit.getName() + unit.getDescriptor(), Set.of()).contains(literal.getValue().getName()))
-                                 .forEach(literal -> add(edges, unit, new Edge(literal.getValue(), LITERAL, 0))));
+                                 .forEach(literal -> add(edges, detached, unit, new Edge(literal.getValue(), LITERAL, 0))));
     }
 
     /// The class literals of each method of `type` (keyed by name and descriptor) that are the ARGUMENT of a codec call: the instruction that
@@ -132,16 +147,28 @@ final class AgentWiring {
         }
     }
 
-    private static void add(Map<JavaCodeUnit, List<Edge>> edges, JavaCodeUnit origin, Edge edge) {
-        holders(origin).forEach(holder -> edges.computeIfAbsent(holder, key -> new ArrayList<>()).add(edge));
+    private static void add(Map<JavaCodeUnit, List<Edge>> edges, boolean detached, JavaCodeUnit origin, Edge edge) {
+        holders(origin, detached).forEach(holder -> edges.computeIfAbsent(holder, key -> new ArrayList<>()).add(edge));
     }
 
     /// The source-level units that hold `unit`: itself, or for a lambda the units of its owner that hold it (`lambda$new$0` is a
     /// constructor, `lambda$static$0` the static initializer).
-    private static List<JavaCodeUnit> holders(JavaCodeUnit unit) {
+    private static List<JavaCodeUnit> holders(JavaCodeUnit unit, boolean detached) {
         return unit.getName().startsWith("lambda$")
-               ? unit.getOwner().getCodeUnits().stream().filter(candidate -> candidate.getName().equals(holderName(unit.getName()))).toList()
+               ? unit.getOwner()
+                     .getCodeUnits()
+                     .stream()
+                     .filter(candidate -> candidate.getName().equals(holderName(unit.getName())))
+                     .filter(candidate -> !detached || !handsToAnExecutor(candidate))
+                     .toList()
                : List.of(unit);
+    }
+
+    /// MARKED GUESS: a method that calls `submit` or `execute` on an executor hands its lambdas to it (a lambda it uses synchronously would be missed; the rule's failure input is a direct call).
+    private static boolean handsToAnExecutor(JavaCodeUnit holder) {
+        return holder.getMethodCallsFromSelf()
+                     .stream()
+                     .anyMatch(call -> call.getTargetOwner().isAssignableTo(Executor.class) && Set.of("submit", "execute").contains(call.getName()));
     }
 
     private static String holderName(String name) {

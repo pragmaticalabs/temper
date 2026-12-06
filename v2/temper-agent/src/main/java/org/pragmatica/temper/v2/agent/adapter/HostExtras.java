@@ -4,15 +4,12 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
-import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.book.Cancellation;
 import org.pragmatica.temper.v2.agent.book.TicketBytes;
 import org.pragmatica.temper.v2.agent.upload.AckHandler;
-import org.pragmatica.temper.v2.agent.upload.RecordUploader;
-import org.pragmatica.temper.v2.agent.upload.UploadError;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
 import org.pragmatica.temper.v2.agent.entry.AgentError;
 import org.pragmatica.temper.v2.agent.entry.AnswerExtras;
@@ -27,25 +24,25 @@ import static org.pragmatica.lang.Unit.unit;
 
 /// The answer's statements that are not IB1's offers, `running[]` and `revoked[]`, and the record path (RP-A), in this order: `cancels[]` are carried out (a cancelled job
 /// is recorded as cancelled and revoked: `Cancellation`, `Revocation`, its unit stopped, its grant and accept dropped), every id attempted, and a failure is that ticket's local alarm
-/// (C-POLL-ISOLATE) while the poll goes on; then `acks[]`, together with the cleanups a stop interrupted (`AckHandler`: a stored record's buffer goes in `DELETE_ORDER`); then every
-/// durable sealed record is uploaded (`RecordUploader`; a record sealed in this very poll is first stated by the NEXT poll, so its first `PUT` meets the `409` that is retried, not
-/// alarmed), the failure of one being that ticket's local alarm. A failure of the acks or of the listing of the sealed records is an alarm of its own, never the poll's: the next answer
+/// (C-POLL-ISOLATE) while the poll goes on; then `acks[]`, together with the cleanups a stop interrupted (`AckHandler`: a stored record's buffer goes in `DELETE_ORDER`); then the
+/// outcomes of the uploads the background worker finished are read (`UploadWorker.collect`: the failure of one is that ticket's local alarm) and every durable sealed record is handed to it (`UploadWorker.hand`; the
+/// upload never runs on this thread, C-V241-R1 item 1; a record sealed in this very poll is first stated by the NEXT poll, so its first `PUT` meets the `409` that is retried, alarmed only on every 10th). A failure of the acks or of the listing of the sealed records is an alarm of its own, never the poll's: the next answer
 /// repeats both. `H_ctl_override`, `desired_agent` and `alarms` belong to the drift guard and the self-update, which are not wired: they are fail-closed stand-ins that succeed when the answer
 /// states none of them and FAIL "pending <names>" when it states one, so a statement is never dropped quietly and `min(H, override)` is not applied. The cancels go first, and the record path
 /// before the stand-ins: their failure does not hold back a revoke that is due or a record that is waiting.
 public record HostExtras(Cancellation cancellation,
                          AckHandler acknowledgements,
-                         RecordUploader uploader,
+                         UploadWorker uploads,
                          TicketBytes files,
                          Consumer<TicketAlarm> alarms) implements AnswerExtras {
     public HostExtras(Cancellation cancellation,
                       AckHandler acknowledgements,
-                      RecordUploader uploader,
+                      UploadWorker uploads,
                       TicketBytes files,
                       Consumer<TicketAlarm> alarms) {
         this.cancellation = cancellation;
         this.acknowledgements = acknowledgements;
-        this.uploader = uploader;
+        this.uploads = uploads;
         this.files = files;
         this.alarms = alarms;
         Components.nonNull(this);
@@ -53,16 +50,17 @@ public record HostExtras(Cancellation cancellation,
 
     public static AnswerExtras hostExtras(Cancellation cancellation,
                                           AckHandler acknowledgements,
-                                          RecordUploader uploader,
+                                          UploadWorker uploads,
                                           TicketBytes files,
                                           Consumer<TicketAlarm> alarms) {
-        return new HostExtras(cancellation, acknowledgements, uploader, files, alarms);
+        return new HostExtras(cancellation, acknowledgements, uploads, files, alarms);
     }
 
     @Override
     public Result<Unit> apply(AnswerBody answer) {
         return Result.allOf(answer.cancels().stream().map(this::cancelled).toList())
                      .flatMap(done -> acknowledged(answer))
+                     .map(done -> uploads.collect())
                      .flatMap(done -> uploaded())
                      .flatMap(done -> unstated(answer));
     }
@@ -88,7 +86,7 @@ public record HostExtras(Cancellation cancellation,
                                      done -> success(unit()));
     }
 
-    /// FER (degrade forward): the records are listed from the disk and each is sent on its own, so one that cannot be sent is that ticket's alarm and the others go; the guarantee
+    /// FER (degrade forward): the records are listed from the disk and each is handed to the worker on its own, so one that cannot be sent is that ticket's alarm and the others go; the guarantee
     /// is that a record is never deleted unsent (`AckHandler` deletes only a record marked uploaded), so the worst case is a record that stays on the host until a later poll
     /// delivers it. A `409` (the poll has not yet stated the record's hash) is the order PUT-before-poll and heals by itself: no alarm.
     private Result<Unit> uploaded() {
@@ -105,15 +103,10 @@ public record HostExtras(Cancellation cancellation,
     }
 
     private Result<Unit> sent(TicketId id) {
-        return uploader.upload(id)
-                       .fold(cause -> alarmed(id, cause),
-                             done -> success(unit()));
-    }
-
-    private Result<Unit> alarmed(TicketId id, Cause cause) {
-        return cause instanceof UploadError.NotYetStated
-               ? success(unit())
-               : success(unit()).onSuccess(done -> alarms.accept(TicketAlarm.ofTicket("upload", id, cause)));
+        return uploads.hand(id)
+                      .onFailure(cause -> alarms.accept(TicketAlarm.ofTicket("upload", id, cause)))
+                      .fold(cause -> success(unit()),
+                            done -> success(unit()));
     }
 
     private static Result<Unit> unstated(AnswerBody answer) {

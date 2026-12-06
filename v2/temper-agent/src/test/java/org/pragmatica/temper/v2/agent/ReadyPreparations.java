@@ -23,6 +23,11 @@ final class ReadyPreparations implements Preparations {
     }
 
     @Override
+    public Unit rejected(TicketId id, org.pragmatica.lang.Cause cause) {
+        return unit();
+    }
+
+    @Override
     public Unit forget(TicketId id) {
         return unit();
     }

@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.unit;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -14,6 +15,8 @@ public interface Preparations {
     Result<Unit> begin(TicketId id, Spec spec, String bundleSha256);
     /// What the preparation of `id` has come to now.
     PrepareState state(TicketId id);
+    /// The ticket `id` cannot be prepared (its accept names no spec or no source): its preparation is `cause`, already ended.
+    Unit rejected(TicketId id, Cause cause);
     /// The preparation of `id` is over for the agent: its outcome was acted on (the unit started, or the ticket sealed).
     Unit forget(TicketId id);
 }
