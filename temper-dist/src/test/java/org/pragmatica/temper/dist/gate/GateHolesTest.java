@@ -99,6 +99,41 @@ class GateHolesTest {
         assertThat(parse.err()).isEqualTo(refusal(rows, staleAct(token), token));
     }
 
+    /// C-V227-R2 item 2: the same whole-file refusal in the ACT form (`temper-gate <row> -- <argv...>`, which reads the rows file through the same parse),
+    /// for a row that is not the broken one: the act form is refused 83 naming the line, and nothing is exec'd (the exec seam's record is empty). The
+    /// control is the same call over the rows without the broken row: it reaches the exec seam.
+    @ParameterizedTest
+    @ValueSource(strings = {"MemoryMax={bytes}", "x{cid}", "{cid}@"})
+    void aHoleInsideAToken_isRefusedByTheActForm_namingTheLine_andNothingIsExecd(String token) throws Exception {
+        var rows = GateFixture.ROWS + "\nid: h-stale\nkind: read\n" + staleAct(token) + "\n";
+        var record = dir.resolve("exec.record");
+
+        host.write("etc/passwd", GateActTest.PASSWD);
+        host.write("proc/1/limits", "Limit                     Soft Limit           Hard Limit           Units\n"
+                                    + "Max cpu time              unlimited            unlimited            seconds\n");
+        host.write("etc/temper/host-gates.rows", GateFixture.ROWS).installed();
+        var control = act("reboot", record);
+
+        host.write("etc/temper/host-gates.rows", rows).installed();
+        Files.deleteIfExists(record);
+        var result = act("reboot", record);
+
+        assertThat(control.rc()).as("the control: without the broken row the act reaches the exec seam: " + control.err()).isZero();
+        assertThat(result.rc()).as(result.out() + result.err()).isEqualTo(83);
+        assertThat(result.err()).isEqualTo(refusal(rows, staleAct(token), token));
+        assertThat(result.out()).isEmpty();
+        assertThat(record).as("no exec").doesNotExist();
+    }
+
+    private GateFixture.Result act(String row, Path record) throws Exception {
+        var config = """
+                     {"self_pid": %d, "owner": "root-as-self", "uid": 0, "sudo_uid": "1001", "exec": "record", "log": "%s", "systemd_run": "/usr/bin/systemd-run", "selftest": null}"""
+                .formatted(host.selfPid, record);
+
+        return GateFixture.launch(List.of("python3", "-I", GateActTest.ACT_HARNESS.toString(), host.gate().toString(), dir.toString(), config, row, "--",
+                                          "/usr/bin/systemctl", "reboot"));
+    }
+
     /// An act with no `| target:` is no act: the same parse refuses it in every form.
     @Test
     void anActWithNoTarget_isRefusedByTheCheckForm() throws Exception {

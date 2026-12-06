@@ -332,6 +332,22 @@ class GateTotalTest {
         assertThat(result.err()).contains("--parse takes one of: rows (the bytes on stdin)");
     }
 
+    /// C-V227-R2 item 3: the same refusals killed by an ASSERTION, not by a hang. Stdin is FINITE here (a valid rows file, then EOF), so a gate that
+    /// skips the token-count check does not block: it reads the rows and answers 0, and `rc == 83` fails. The control is the one-token form with the
+    /// same bytes (answers 0), so the 83 below is the token count's doing and not the input's.
+    @ParameterizedTest
+    @ValueSource(strings = {"--parse", "--parse rows extra", "--parse rows rows", "--parse hosts", "--parse hosts --parse", "--parse x --check", "--parse -"})
+    @Timeout(30)
+    void parse_withTheWrongTokenCount_is83_evenWhenStdinIsFiniteAndValid(String line) throws Exception {
+        var control = GateFixture.runInstalledWithStdin(bytes(GateFixture.ROWS), "--parse", "rows");
+        var result = GateFixture.runInstalledWithStdin(bytes(GateFixture.ROWS), line.split(" "));
+
+        assertThat(control.rc()).as("the control: the one-token form accepts these bytes: " + control.err()).isZero();
+        assertThat(result.rc()).as(line + " | " + result.out() + result.err()).isEqualTo(83);
+        assertThat(result.out()).isEmpty();
+        assertThat(result.err()).contains("--parse takes one of: rows (the bytes on stdin)");
+    }
+
     @Test
     @Timeout(30)
     void parse_ofASymlinkToDevZero_is83_andNothingIsOpened() throws Exception {
