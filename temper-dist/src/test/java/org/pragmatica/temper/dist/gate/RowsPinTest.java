@@ -29,7 +29,7 @@ class RowsPinTest {
     static final String FROZEN_ENTRY_POINTS_MD5 = "e4ee9c38adbbb7567fabc250874aa1ed";
     static final String FROZEN_HOST_STEPS_MD5 = "51a0d2046621c6c7f50942260848afc6";
 
-    static final String HOST_GATES_ROWS_MD5 = "fa6d054ba3de9f7f1381875ce2a7715e";
+    static final String HOST_GATES_ROWS_MD5 = "06368350e4aca754c9191f5d02d162a9";
     static final String ENTRY_POINTS_ROWS_MD5 = "45727d8057e257fa98be7b313e0be3fd";
 
     static final String PROSE_CLAUSE = ", and `unseed` leaves them";
@@ -105,8 +105,8 @@ class RowsPinTest {
                                               ? l.replaceAll(" from S[0-9A-Z]+", "")
                                               : l)
                                     .toList();
-        assertThat(frozenGates).contains(PROSE_CLAUSE);
-        assertThat(GateData.read("host-gates.rows")).isEqualTo(gates.replace(PROSE_CLAUSE, "").replace(SUPERSEDED_DIR, V2_GATE_LIB));
+        assertThat(frozenGates).as("the prose clause names `unseed` inside the seed-host row, which is dropped whole").contains(PROSE_CLAUSE);
+        assertThat(GateData.read("host-gates.rows")).isEqualTo(gates.replace(SUPERSEDED_DIR, V2_GATE_LIB));
         assertThat(frozenEntry.lines().filter(l -> l.startsWith("first-act: ")).count()).isEqualTo(3);
         assertThat(frozenEntry.lines().filter(l -> l.startsWith("map: ")).count()).isEqualTo(3);
         assertThat(GateData.read("entry-points.rows").lines().filter(l -> !l.isBlank() && !l.startsWith("#")).toList()).isEqualTo(entryLines);

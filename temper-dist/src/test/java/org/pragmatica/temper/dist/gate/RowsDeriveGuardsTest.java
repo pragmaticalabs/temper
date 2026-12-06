@@ -18,15 +18,13 @@ import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
 
 /// `derive.py` refuses a frozen input that is not the frozen shape: its counts (a dropped id exactly once, three `first-act:` lines,
-/// three `map:` lines, thirteen `from <stage>` parts, the prose clause exactly once) are the guard that keeps the derivation from
+/// three `map:` lines, thirteen `from <stage>` parts, the four moved script paths) are the guard that keeps the derivation from
 /// silently dropping the wrong thing (C-V224-R1 4: the mutants that loosened each count survived until these cases).
 class RowsDeriveGuardsTest {
     static final String FROZEN_GATES = GateData.read("frozen-r13j/host-gates.rows");
     static final String FROZEN_ENTRY = GateData.read("frozen-r13j/entry-points.rows");
     @TempDir
     static Path shared;
-
-    static final String CLAUSE = ", and `unseed` leaves them";
 
     @Test
     void theUnmodifiedFrozenInput_derives(@TempDir Path dir) throws Exception {
@@ -39,7 +37,7 @@ class RowsDeriveGuardsTest {
                          dynamicTest("the dropped seed-host row twice", () -> assertThat(derive(shared.resolve("e"), duplicated("seed-host"), FROZEN_ENTRY)).isNotZero()),
                          dynamicTest("a fourth first-act line", () -> assertThat(derive(shared.resolve("b"), FROZEN_GATES, FROZEN_ENTRY.replaceFirst("(?m)^first-act: ", "first-act: x | y | 1 | z | w\nfirst-act: "))).isNotZero()),
                          dynamicTest("a fourteenth from-stage part", () -> assertThat(derive(shared.resolve("c"), FROZEN_GATES, FROZEN_ENTRY + "\nid: zz\nhosts: bigboy from S3A\n")).isNotZero()),
-                         dynamicTest("the prose clause twice", () -> assertThat(derive(shared.resolve("d"), FROZEN_GATES.stripTrailing() + CLAUSE + "\n", FROZEN_ENTRY)).isNotZero()));
+                         dynamicTest("a moved path one fewer", () -> assertThat(derive(shared.resolve("d"), FROZEN_GATES.replaceFirst("/usr/local/lib/temper-gate/alloc", "/x/alloc"), FROZEN_ENTRY)).isNotZero()));
     }
 
     /// The frozen rows with the block of `id` repeated right after itself.

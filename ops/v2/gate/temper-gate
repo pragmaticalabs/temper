@@ -88,7 +88,8 @@ ACT_FORMS = ("gate ", "confined ")
 # Rows the big-bang plan drops (bigbang-plan section 1): each acted on v1 or is replaced by the one rollback command. A check of
 # one is refused before any source is read, so a stale caller can never reach an evaluator through a row that lingers in a file.
 DROPPED = frozenset(("sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read", "v1-controller-restart",
-                     "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop", "unseed"))
+                     "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop", "unseed",
+                     "seed-host"))  # seed-host (C-V2-LAYOUT-B): a root provisioning act, its apply writes the ledger; never a gate row
 
 
 class Refusal(Exception):

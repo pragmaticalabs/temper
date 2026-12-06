@@ -259,20 +259,6 @@ breaks: break-glass work in the slice: counted, never ended
 sys: -
 red: TemperGateTest foreign arm (a non-v2 child of `temper.slice`): `--check queue-oom` exits 82
 
-id: seed-host
-action: `seed-host apply` lands `Q`, `S`, `L`, `t_L`, the drop-ins, rootless `temper-docker`'s prerequisites (`/etc/subuid`/`subgid`, the rootlesskit AppArmor profile) and the rows file, `<T>`, `<A>` and `<D>` substituted, appending the md5 of each gate input it writes and the source revision to the root-owned ledger `/etc/temper/ledger` in the same act (C-G2, R12-2; M2 step 3; S2). It installs no package (R10-8): `uidmap`, `slirp4netns` and `passt` are the owner's first-act root step on every host; `seed-host` reads them with `dpkg-query` and exits 83 if one is absent. It writes no cron or at file: those are the first act's (C-E1). On cloudbb-10 at S0 the first act (S0-B) lands a provisional `temper.slice` `MemoryMax=Q0` before any check (RP-8); `seed-host` takes it over at S2
-hosts: cloudbb-10, bigboy, cloudbb-9
-reach: `temper.slice`, `system.slice`, `user.slice`
-own: -
-kind: capped
-pre: pinned(X)*(1+m) < cap at the write, for each X (IA″'s formula); `dpkg-query -W uidmap slirp4netns passt` reads each installed (else 83, R10-8)
-privilege: root (DAC on `/etc`, cgroupfs)
-act: gate /usr/local/sbin/seed-host apply | target: the root-owned terms file `/etc/temper/terms` (no argument)
-enforcer: DAC; sudoers allows only the gate
-breaks: a terms file uid `temper` can write: the drift read's D9
-sys: -
-red: SeedGateNumericTest: `user.slice` pinned above L/(1+m); the call exits 82; mutation: drop the condition: `seed-host` writes `L`: red
-
 id: rootless-recheck
 action: S8, after step 3 on each moved host: the move script runs C6 (r1) and (h1) on `temper-docker` (`docker run --rm`), records the `dockerd`/`rootlesskit` version pair, and reads `docker info .Driver` != `vfs`, stopping the move on red (C-P1's per-host re-check, restated for rootless; R10-12)
 # where: each moved host

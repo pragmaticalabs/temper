@@ -95,7 +95,7 @@ class RowsDroppedTest {
 
     @Test
     void aDroppedIdInSurvivingProse_isRed() {
-        assertThat(RowsLint.rows(RowsLintTest.mutate(ROWS, "those are the first act's (C-E1)", "those are the first act's (C-E1), and `unseed` leaves them"))).anyMatch(e -> e.contains("dropped id unseed"));
+        assertThat(RowsLint.rows(RowsLintTest.mutate(ROWS, "(landed by `seed-host` before any check, RP-8)", "(landed by `seed-host` before any check, RP-8), and `unseed` leaves them"))).anyMatch(e -> e.contains("dropped id unseed"));
     }
 
     @Test
