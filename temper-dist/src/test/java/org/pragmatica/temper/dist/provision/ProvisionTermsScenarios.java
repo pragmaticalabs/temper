@@ -222,6 +222,21 @@ final class ProvisionTermsScenarios {
         aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "root's settings change");
     }
 
+    /// A failed check whose drop-in cannot be taken back out is a Failure that SAYS so (the drop-in stays, the report names it): never the check's message alone.
+    static void aDropInThatCannotBeRemovedAgainIsAFailureThatSaysSo(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.flag("sshd.stick");
+        Files.writeString(work.resolve("sshd.leak"), "root");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<remove failure rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<remove failure is named>>").contains("could NOT be removed again");
+        assertThat(Files.exists(f.root.resolve("etc/ssh/sshd_config.d/90-temper-login.conf"))).as("<<remove failure drop-in still there>>").isTrue();
+        assertThat(Files.exists(f.root.resolve("etc/ssh/authorized_keys/temper"))).as("<<remove failure no key file>>").isFalse();
+    }
+
     static void aDropInThatChangesTheOwnersLoginUsersSettingsIsAFailureAndIsRestored(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 

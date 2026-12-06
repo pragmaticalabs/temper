@@ -179,6 +179,8 @@ final class ProvisionFixture {
                 case $1 in
                   -t) echo "sshd -t" >> "$TRACE"; [ -e "$WORK/sshd.reject" ] && { echo "sshd: bad config" >&2; exit 255; }; exit 0;;
                   -T) echo "sshd $*" >> "$TRACE"
+                      # `sshd.stick`: once the drop-in exists, a group-writable bit lands on it, so root-io's `remove` REFUSES to take it back out
+                      if [ -e "$WORK/sshd.stick" ]; then chmod g+w "$PROVISION_ROOT/etc/ssh/sshd_config.d/90-temper-login.conf" 2>/dev/null; fi
                       user=${3#user=}; user=${user%%,*}
                       if [ "$user" = temper ]; then
                         [ -e "$WORK/sshd.nomatch" ] && { echo "authorizedkeysfile .ssh/authorized_keys"; exit 0; }

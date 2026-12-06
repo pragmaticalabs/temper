@@ -91,6 +91,11 @@ class ProvisionTermsTest {
     }
 
     @Test
+    void aDropInThatCannotBeRemovedAgainIsAFailureThatSaysSo() throws Exception {
+        ProvisionTermsScenarios.aDropInThatCannotBeRemovedAgainIsAFailureThatSaysSo(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
     void aDropInThatChangesTheOwnersLoginUsersSettingsIsAFailureAndIsRestored() throws Exception {
         ProvisionTermsScenarios.aDropInThatChangesTheOwnersLoginUsersSettingsIsAFailureAndIsRestored(ProvisionFixture.SCRIPT, work);
     }

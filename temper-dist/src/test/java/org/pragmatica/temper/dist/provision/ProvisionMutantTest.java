@@ -240,6 +240,8 @@ class ProvisionMutantTest {
                      ProvisionTermsScenarios::aSeedHostLineAfterTheLastProvisionLineGetsAProvisionLineAfterIt, "R after seed the last line is the provisioner's"),
                 foreign("a foreign ledger line 1 is accepted", "        return \"REFUSE\", \"ledger line 1 is not this provisioner's or seed-host's\", \"\"",
                         "        return \"SKIP\", \"ledger line 1\", \"\"", "foreign ledger line 1"),
+                edit("md-k-b4 a drop-in that cannot be removed again is reported as the check's failure alone", "            if removed.returncode not in (0, 10):", "            if False:",
+                     ProvisionTermsScenarios::aDropInThatCannotBeRemovedAgainIsAFailureThatSaysSo, "remove failure is named"),
                 foreign("md-k-m3 line 1 accepts any act id: gate", "    if lines[0].split()[1:2] not in ([\"provision\"], [\"seed-host\"]):", "    if False:",
                         "ledger line 1 is gate"),
                 foreign("md-k-m3 line 1 accepts any act id: restore", "    if lines[0].split()[1:2] not in ([\"provision\"], [\"seed-host\"]):", "    if False:",
