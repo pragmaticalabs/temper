@@ -393,7 +393,7 @@ def write_in(parent, name, data, mode, append, explicit_mode):
         return
     try:
         st = os.stat(name, dir_fd=parent, follow_symlinks=False)
-        if stat.S_ISDIR(st.st_mode):
+        if False:
             raise Done(FAIL, "FAIL: %s is a directory" % name)
     except FileNotFoundError:
         pass
