@@ -86,6 +86,22 @@ class GateLayoutTest {
     }
 
     /// A symlink placed at the prefix path does not make a gate elsewhere "inside" it: the gate's own realpath is compared.
+    /// The prefix the Env holds may be reached through a symlink (a root reached by one): it is resolved like the gate's own path, so the same gate is "at" it.
+    @Test
+    void aPrefixReachedThroughASymlink_isTheSamePrefix() throws Exception {
+        var link = dir.resolveSibling(dir.getFileName() + "-link");
+
+        Files.createSymbolicLink(link, dir);
+        try {
+            var result = GateFixture.launch(java.util.List.of("python3", "-I", GateFixture.HARNESS.toString(), host.gate().toString(), link.toString(),
+                                                              link.resolve("systemctl").toString(), Integer.toString(host.selfPid), "root-as-self", "--check", "drift-read"));
+
+            assertThat(result.rc()).as(result.err()).isZero();
+        } finally {
+            Files.delete(link);
+        }
+    }
+
     @Test
     void aSymlinkAtThePrefixPath_doesNotMakeAGateElsewhereInstalled() throws Exception {
         var real = dir.resolve("elsewhere");

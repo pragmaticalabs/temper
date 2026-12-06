@@ -90,6 +90,18 @@ class GateAllocTest {
         assertThat(run.rssKib()).as("nothing was allocated (an interpreter alone peaks far below this)").isLessThan(48 * 1024);
     }
 
+    /// A mapping the kernel refuses is a failure (exit 70), never a pass: under a 512 MiB address-space limit a 4 GiB count cannot be mapped (the control:
+    /// 8 MiB under the same limit exits 0, so the limit is the cause).
+    @Test
+    void aMappingTheKernelRefuses_exits70_notZero() throws Exception {
+        var command = new java.util.ArrayList<>(List.of("python3", "-I", RSS.toString(), "limited", Long.toString(512 * MIB), ALLOC.toString()));
+        var control = GateFixture.launch(java.util.stream.Stream.concat(command.stream(), java.util.stream.Stream.of(Long.toString(8 * MIB))).toList());
+        var refused = GateFixture.launch(java.util.stream.Stream.concat(command.stream(), java.util.stream.Stream.of(Long.toString(4096 * MIB))).toList());
+
+        assertThat(control.out()).as(control.err()).startsWith("rc=0 ");
+        assertThat(refused.out()).as(refused.err()).startsWith("rc=70 ").contains(" out=0 ");
+    }
+
     @Test
     void theWrongNumberOfArguments_isRefused64() throws Exception {
         assertThat(run().rc()).isEqualTo(64);

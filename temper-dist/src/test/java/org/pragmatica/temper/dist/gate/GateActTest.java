@@ -85,6 +85,11 @@ class GateActTest {
             act: gate /usr/local/lib/temper-gate/alloc {bytes} | target: the driver unit
             """ + BOUND + """
 
+            id: h-lit
+            kind: read
+            act: gate /usr/bin/tool {cid} | target: the host
+            act: gate /usr/bin/tool --now | target: the same
+
             id: h-prov
             kind: read
             act: gate /usr/local/lib/temper-v2/provision/oomd-dropins on | target: the host
@@ -797,6 +802,18 @@ class GateActTest {
 
         assertThat(Files.readAllBytes(dir.resolve("etc/temper/ledger"))).isEqualTo(ledger);
         assertThat(execs()).as("each act exec'd once, the record file whole").hasSize(8);
+    }
+
+    /// A hostile token at one act's hole is no refusal while another act of the row takes it as a literal: the 83 is for a value NO act takes.
+    @Test
+    void aTokenOneActTakesAsALiteral_isNotRefusedForAnotherActsHole() throws Exception {
+        assertThat(asTemper("h-lit", "/usr/bin/tool", "--now").rc()).isZero();
+        assertThat(theOneExec()).contains("argv --now");
+        Files.delete(log());
+        var result = asTemper("h-lit", "/usr/bin/tool", "-rf");
+
+        refused(result, 83);
+        assertThat(result.err()).contains("hole {cid}");
     }
 
     // ---- B2 (C-V2-LAYOUT-B, CTO C7 ruling): a program under the prefix that is not installed refuses 83, never a fallback ----------

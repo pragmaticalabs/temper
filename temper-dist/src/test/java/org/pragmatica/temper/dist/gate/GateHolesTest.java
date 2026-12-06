@@ -144,6 +144,27 @@ class GateHolesTest {
         assertThat(result.err()).matches("temper-gate: refuse 83 host-gates\\.rows line \\d+: row h-notarget has an act that is not '<template> \\| target: <predicate>'\n");
     }
 
+    /// The class is asked before a kind's own pattern: a kind added to the table later, with a pattern that takes anything, still refuses every hostile token
+    /// (without that, the only guard would be each pattern's own care).
+    @Test
+    void aKindWithAnAnythingPattern_stillRefusesEveryHostileToken() throws Exception {
+        var result = GateFixture.launch(List.of("python3", "-I", GateFixture.HARNESS.resolveSibling("gate_class.py").toString(), GateFixture.GATE.toString()));
+
+        assertThat(result.rc()).as(result.err()).isZero();
+        assertThat(result.out()).isEqualTo("""
+                                           'ok'=True
+                                           'a.b'=True
+                                           '-rf'=False
+                                           '../x'=False
+                                           'a/b'=False
+                                           'a b'=False
+                                           'a\\tb'=False
+                                           'x..y'=False
+                                           'a\\x00b'=False
+                                           ''=False
+                                           """);
+    }
+
     /// One table: the hole kinds are listed in exactly one place, which both the shape check and the token fit read.
     @Test
     void theHoleKindsAreOneTable() throws Exception {

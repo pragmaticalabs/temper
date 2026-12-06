@@ -205,9 +205,6 @@ final class RowsLint {
     static final String TEMPER_PREFIX = "/usr/local/lib/temper-v2/";
     static final String SUPERSEDED = "/usr/local/lib/temper-gate";
     static final Set<String> SYSTEM_PROGRAMS = Set.of("/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run");
-    /// GUESS: `seed-host` is temper's own script but no ops/v2 path is ruled for it, so its three acts stay at `/usr/local/sbin/seed-host` as
-    /// one named exception. Settles with: the CTO naming its mirrored path (then this entry is deleted and the rows move).
-    static final Set<String> UNMOVED = Set.of();
 
     static List<String> paths(String text) {
         var errs = new ArrayList<String>();
@@ -233,7 +230,7 @@ final class RowsLint {
     }
 
     private static boolean ownedPath(String path) {
-        return SYSTEM_PROGRAMS.contains(path) || UNMOVED.contains(path) || path.startsWith(TEMPER_PREFIX) && path.length() > TEMPER_PREFIX.length() && !path.contains("..");
+        return SYSTEM_PROGRAMS.contains(path) || path.startsWith(TEMPER_PREFIX) && path.length() > TEMPER_PREFIX.length() && !path.contains("..");
     }
 
     private static void row(Block row, Set<String> seen, Map<String, Exemption> exempt, List<String> errs) {
