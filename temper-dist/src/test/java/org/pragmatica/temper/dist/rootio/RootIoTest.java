@@ -1115,23 +1115,21 @@ class RootIoTest {
         Files.write(file, packed.toByteArray());
     }
 
-    /// The source's own blob of a.txt is deleted and its objects/info/alternates names a second store: the blob can only come from there.
-    private String chainTheBlobOfATxtToASecondStore(byte[] heldThere) throws Exception {
+    /// The source's own loose object of a.txt's blob is replaced by one holding `held` under the same id: a forgery when `held` differs.
+    private String replaceTheBlobOfATxtInTheSource(byte[] held) throws Exception {
         var blob = git("rev-parse", commit + ":a.txt");
-        var second = Files.createDirectories(tmp.resolve("second-store"));
+        var objects = repo.resolve(".git/objects");
 
-        Files.delete(repo.resolve(".git/objects").resolve(blob.substring(0, 2)).resolve(blob.substring(2)));
-        Files.createDirectories(repo.resolve(".git/objects/info"));
-        Files.writeString(repo.resolve(".git/objects/info/alternates"), second + "\n");
-        looseObject(second, blob, "blob", heldThere);
+        Files.delete(objects.resolve(blob.substring(0, 2)).resolve(blob.substring(2)));
+        looseObject(objects, blob, "blob", held);
         return blob;
     }
 
     @Test
-    void install_aBlobFromAChainedAlternateStore_isInstalled_soTheChainIsReallyRead() throws Exception {
+    void install_aBlobThatIsInTheSourceItself_isInstalled_soTheStoreIsReallyRead() throws Exception {
         repoWithTree();
         opt();
-        chainTheBlobOfATxtToASecondStore("one\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        replaceTheBlobOfATxtInTheSource("one\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
         var out = install();
 
@@ -1140,10 +1138,10 @@ class RootIoTest {
     }
 
     @Test
-    void install_aForgedBlobInAChainedAlternateStore_isRefused_nothingIsInstalled() throws Exception {
+    void install_aForgedBlobInTheSource_isRefused_nothingIsInstalled() throws Exception {
         repoWithTree();
         opt();
-        chainTheBlobOfATxtToASecondStore("forged\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        replaceTheBlobOfATxtInTheSource("forged\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
         var out = install();
 
@@ -1156,8 +1154,8 @@ class RootIoTest {
     void install_aGitThatDoesNotAnswerInTime_isRefused_nothingIsInstalled_theBoundIsTheOneOfHostReads() throws Exception {
         repoWithTree();
         opt();
-        var blob = chainTheBlobOfATxtToASecondStore("one\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        var object = tmp.resolve("second-store").resolve(blob.substring(0, 2)).resolve(blob.substring(2));
+        var blob = git("rev-parse", commit + ":a.txt");
+        var object = repo.resolve(".git/objects").resolve(blob.substring(0, 2)).resolve(blob.substring(2));
 
         Files.delete(object);
         var made = HermeticProcess.cleared(HermeticProcess.builder(List.of("/usr/bin/mkfifo", object.toString()))).start().waitFor();
@@ -1676,17 +1674,17 @@ class RootIoTest {
     }
 
     @Test
-    void read_aFifoAtTheLeaf_isUnreadable_andNeverBlocks() throws Exception {
+    void read_aFifoAtTheLeaf_isRefused_andNeverBlocks() throws Exception {
         fifo("pipe");
 
         var out = fx.call().softLimit(10).run("read", "/etc/pipe");
 
-        assertThat(out.rc()).as("a blocking open waits for a writer for ever: " + out.err()).isEqualTo(UNREADABLE);
+        assertThat(out.rc()).as("a blocking open waits for a writer for ever: " + out.err()).isEqualTo(REFUSE);
         assertThat(out.err()).contains("not a regular file");
     }
 
     @Test
-    void write_appendToAFifo_isFail_nothingIsWritten() throws Exception {
+    void write_appendToAFifo_isRefused_nothingIsWritten() throws Exception {
         var fifo = fifo("pipe");
         var holder = HermeticProcess.cleared(HermeticProcess.builder(List.of("/bin/sh", "-c", "exec 3<>\"$0\"; echo ready; exec sleep 60", fifo.toString()))).start();
 
@@ -1694,7 +1692,7 @@ class RootIoTest {
             assertThat(holder.inputReader().readLine()).as("a reader holds the fifo open").isEqualTo("ready");
             var out = fx.call().softLimit(10).stdin("x").run("write", "--append", "/etc/pipe");
 
-            assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
+            assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
             assertThat(out.err()).contains("not a regular file");
         } finally {
             holder.destroyForcibly();
@@ -1981,12 +1979,12 @@ class RootIoTest {
     }
 
     @Test
-    void write_appendToAFifoWithNoReader_isFail_andNeverBlocks() throws Exception {
+    void write_appendToAFifoWithNoReader_isRefused_andNeverBlocks() throws Exception {
         fifo("pipe");
 
         var out = fx.call().softLimit(10).stdin("x").run("write", "--append", "/etc/pipe");
 
-        assertThat(out.rc()).as("an open for write waits for a reader for ever: " + out.err()).isEqualTo(FAIL);
+        assertThat(out.rc()).as("an open for write waits for a reader for ever: " + out.err()).isEqualTo(REFUSE);
     }
 
     @Test
@@ -2196,13 +2194,164 @@ class RootIoTest {
     @Test
     void stdout_closedBeforeRootIoAnswers_isFail_notRc120_noInterpreterMessage() throws Exception {
         var gone = fx.caller.getParent().resolve("gone");
+        var closed = fx.base.resolve("reader-closed");
 
-        Files.writeString(gone, "#!/bin/sh\nrc=$( { { sleep 1; \"$@\"; echo $? >&3; } | { exec <&-; sleep 3; }; } 3>&1 )\necho \"$rc\" >&2\nexit \"$rc\"\n");
+        // the reader closes its end of the pipe, then writes the marker; root-io starts only when the marker exists (no sleep guesses the order)
+        Files.writeString(gone, "#!/bin/sh\nrc=$( { { while [ ! -e " + closed + " ]; do :; done; \"$@\"; echo $? >&3; } | { exec <&-; : > " + closed + "; sleep 3; }; } 3>&1 )\n"
+                                + "echo \"$rc\" >&2\nexit \"$rc\"\n");
         RootIoFixture.mode(gone, "rwxr-xr-x");
 
         var out = fx.call().caller(gone).softLimit(30).run("canon");
 
         assertThat(out.rc()).as("the reader of stdout is gone before root-io writes: " + out.err()).isEqualTo(FAIL);
         assertThat(out.err()).doesNotContain("Exception ignored");
+    }
+
+    // ---- C-V231-R2 (round 3 of PR #231) -------------------------------------------------------------------------------------------
+
+    private static List<String> oneLine(String err) {
+        return err.stripTrailing().lines().toList();
+    }
+
+    /// Every path below `dir` (files and directories), as the host path root-io would print it for `dest`.
+    private List<String> pathsBelow(Path dir, String dest) throws IOException {
+        try (var walk = Files.walk(dir)) {
+            return walk.filter(p -> !p.equals(dir)).map(p -> dest + "/" + dir.relativize(p)).sorted().toList();
+        }
+    }
+
+    @Test
+    void install_aRefusalAfterAFileWasWritten_isFail_namingWhatWasWritten() throws Exception {
+        repoWithTree();
+        opt();
+        var dest = RootIoFixture.dir(fx.root.resolve("opt/ops"), "rwxr-xr-x");
+
+        RootIoFixture.dir(dest.resolve("bin"), "rwxrwxr-x");
+        var out = install();
+
+        assertThat(out.rc()).as("a.txt is installed before bin is walked, so REFUSE (nothing written) would be a lie: " + out.err()).isEqualTo(FAIL);
+        assertThat(out.err()).startsWith("FAIL:").contains("group/other-writable").contains("/opt/ops/a.txt");
+        assertThat(oneLine(out.err())).hasSize(1);
+        assertThat(fx.text(dest.resolve("a.txt"))).isEqualTo("one\n");
+    }
+
+    @Test
+    void install_aRefusalBeforeAnyWrite_staysRefuse() throws Exception {
+        repoWithTree();
+        opt();
+        var dest = RootIoFixture.dir(fx.root.resolve("opt/ops"), "rwxr-xr-x");
+
+        RootIoFixture.mode(tmp.resolve("src/.git/objects"), "rwxrwxr-x");
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).startsWith("REFUSE:");
+        assertThat(pathsBelow(dest, "/opt/ops")).isEmpty();
+    }
+
+    @ParameterizedTest(name = "SIGTERM after change {0}")
+    @ValueSource(ints = {1, 2, 3, 4})
+    void install_aSigtermAfterTheNthChange_isFail_namingEverythingWrittenSoFar(int n) throws Exception {
+        repoWithTree();
+        opt();
+        var out = fx.call().termAfter(n).run("install-from-commit", "--src", repo.toString(), "--commit", commit, "--dest", "/opt/ops");
+        var dest = fx.root.resolve("opt/ops");
+
+        assertThat(out.rc()).as("a signal after the first change is no refusal: " + out.err()).isEqualTo(FAIL);
+        assertThat(out.err()).startsWith("FAIL:").contains("SIGTERM").doesNotContain("Traceback");
+        assertThat(oneLine(out.err())).hasSize(1);
+        var onDisk = Files.exists(dest) ? pathsBelow(dest, "/opt/ops") : List.<String>of();
+
+        assertThat(onDisk).as("what is on disk is named: " + out.err()).allSatisfy(path -> assertThat(out.err()).contains(path));
+        assertThat(Files.exists(dest) ? onDisk.stream().filter(p -> p.contains(".root-io.")).toList() : List.of()).as("no temp file is left").isEmpty();
+    }
+
+    @Test
+    void install_aSigtermAfterAChangeThatNeverComes_isNotDelivered_theInstallIsComplete() throws Exception {
+        repoWithTree();
+        opt();
+
+        var out = fx.call().termAfter(5).run("install-from-commit", "--src", repo.toString(), "--commit", commit, "--dest", "/opt/ops");
+
+        assertThat(out.rc()).as("the install makes four changes (dest, a.txt, bin, bin/run.sh); the fifth never comes: " + out.err()).isEqualTo(OK);
+        assertThat(fx.text(fx.root.resolve("opt/ops/a.txt"))).isEqualTo("one\n");
+    }
+
+    @Test
+    void write_aSigtermAfterTheReplaceIsNoted_isFail_namingTheTarget_noTempLeft() throws Exception {
+        var out = fx.call().termAfter(1).stdin("x").run("write", "/etc/never");
+
+        assertThat(out.rc()).as("the signal comes after the replace is noted and before it is made: " + out.err()).isEqualTo(FAIL);
+        assertThat(out.err()).startsWith("FAIL:").contains("SIGTERM").contains("/etc/never");
+        assertThat(fx.root.resolve("etc/never")).doesNotExist();
+        try (var left = Files.list(fx.root.resolve("etc"))) {
+            assertThat(left.toList()).as("no temp file is left").isEmpty();
+        }
+    }
+
+    @Test
+    void write_appendThatFailsHalfWay_isFail_namingTheFileItAppendedTo() throws Exception {
+        var limited = scriptInCutover("limited-append", "#!/bin/sh\nulimit -f 1\n\"$@\"\nexit $?\n");
+
+        var out = fx.call().caller(limited).stdin("x".repeat(8192)).run("write", "--append", "/etc/ledger");
+
+        assertThat(out.rc()).as("the file-size limit makes the append fail: " + out.err()).isEqualTo(FAIL);
+        assertThat(out.err()).startsWith("FAIL:").contains("/etc/ledger");
+        assertThat(Files.size(fx.root.resolve("etc/ledger"))).as("part of the data is in the file").isPositive();
+    }
+
+    @ParameterizedTest(name = "a planted {0}")
+    @ValueSource(strings = {"file", "symlink"})
+    void write_aLeftoverTempFileWithTheNameRootIoWouldUse_isRefused_neverRc0WithACorruptedFile(String kind) throws Exception {
+        var secret = fx.base.resolve("elsewhere");
+        var etc = fx.root.resolve("etc");
+        var plant = "file".equals(kind) ? "printf LEFTOVER > " + etc + "/.root-io.$$.tmp" : "ln -s " + secret + " " + etc + "/.root-io.$$.tmp";
+        var planter = scriptInCutover("planter", "#!/bin/sh\n" + plant + "\nexec \"$@\"\n");
+
+        Files.writeString(secret, "KEEP");
+        var out = fx.call().caller(planter).stdin("hi\n").run("write", "/etc/target");
+
+        assertThat(out.rc()).as("an earlier killed run left the temp name behind (its pid, reused): " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).startsWith("REFUSE:").contains(".root-io.").contains("already exists");
+        assertThat(fx.root.resolve("etc/target")).doesNotExist();
+        assertThat(fx.text(secret)).as("a link is never followed").isEqualTo("KEEP");
+        try (var left = Files.list(etc)) {
+            assertThat(left.map(p -> p.getFileName().toString()).toList()).as("only the planted leftover is there: root-io did not touch it").hasSize(1);
+        }
+        if ("file".equals(kind)) {
+            try (var left = Files.list(etc)) {
+                assertThat(fx.text(left.findFirst().orElseThrow())).isEqualTo("LEFTOVER");
+            }
+        }
+    }
+
+    @Test
+    void install_aSourceWithAlternates_isRefused_namingTheFile_beforeGitRuns() throws Exception {
+        repoWithTree();
+        opt();
+        var record = fx.base.resolve("git-ran");
+
+        Files.createDirectories(repo.resolve(".git/objects/info"));
+        Files.writeString(repo.resolve(".git/objects/info/alternates"), fx.base.resolve("second-store") + "\n");
+        useGit(fx.tool("recording-git", "echo ran >> " + record + "\nexec /usr/bin/git \"$@\""));
+        var out = install();
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("alternates").contains(repo.resolve(".git/objects/info/alternates").toString());
+        assertThat(record).as("git never ran").doesNotExist();
+        assertThat(fx.root.resolve("opt/ops")).doesNotExist();
+    }
+
+    @Test
+    void install_aSourceWithAnEmptyAlternatesFile_isStillRefused() throws Exception {
+        repoWithTree();
+        opt();
+        Files.createDirectories(repo.resolve(".git/objects/info"));
+        Files.writeString(repo.resolve(".git/objects/info/alternates"), "");
+
+        var out = install();
+
+        assertThat(out.rc()).as("any alternates file is a refusal, whatever it holds: " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("alternates");
     }
 }
