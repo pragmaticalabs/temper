@@ -1,6 +1,8 @@
 package org.pragmatica.temper.v2.agent.report;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 
 import org.pragmatica.lang.Option;
@@ -9,21 +11,26 @@ import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Counts.PluginCount;
 
 
-/// The reading of ONE report file, fed the file's elements in document order by whoever parses the XML: a `<testcase>` is a
-/// testcase (never the `tests=` attribute), a `<failure>` or `<error>` inside it makes it failed, and the first failure's text
-/// is kept. State is private and mutable by design: a file of ten thousand testcases is one pass, not ten thousand copies.
+/// The reading of ONE report file, fed the file's elements in document order by whoever parses the XML, as v1's `ReportScan` reads it (C-V213-R1 item 2): a `<testcase>` is a testcase (never the `tests=` attribute); the FIRST of its direct
+/// children `<failure>`, `<error>`, `<skipped>` decides it (a `<failure>` after a `<skipped>` is nothing); with none of them a direct `<rerunFailure>` or `<rerunError>` makes it failed (a test that failed on every rerun and left no
+/// `<failure>`), a `<flakyFailure>` does not (it passed in the end). A testcase with no `classname` attribute takes the name of its enclosing `<testsuite>`, so no test id is `#name`. The first failure's text is kept. State is private and
+/// mutable by design: a file of ten thousand testcases is one pass, not ten thousand copies.
 public final class ReportScan {
     /// Enough characters that the 4 KiB cut of the first error always falls inside the kept text, so a cut never leaves half a line.
     static final int ERROR_CHARS = 8192;
 
     private final List<TestId> failures = new ArrayList<>();
+    private final Deque<String> suites = new ArrayDeque<>();
     private final StringBuilder text = new StringBuilder();
     private String classname = "";
     private String name = "";
     private String message = "";
     private String firstError = "";
+    private Option<String> rerun = Option.none();
     private int testcases;
-    private boolean failedNow;
+    private int depth;
+    private boolean inTestcase;
+    private boolean decided;
     private boolean capturing;
 
     private ReportScan() {}
@@ -32,13 +39,11 @@ public final class ReportScan {
         return new ReportScan();
     }
 
-    /// An element opened; `classname`, `name` and `message` are the element's attributes of those names ("" when it has none).
-    public ReportScan start(String element, String classname, String name, String message) {
-        return switch (element) {
-            case "testcase" -> testcase(classname, name);
-            case "failure", "error" -> failure(message);
-            default -> this;
-        };
+    /// An element opened; `classname`, `name` and `message` are the element's attributes of those names (`classname` none when the element has none, `name` and `message` "" when it has none).
+    public ReportScan start(String element, Option<String> classname, String name, String message) {
+        return inTestcase
+               ? child(element, message)
+               : outside(element, classname, name);
     }
 
     public ReportScan characters(String chunk) {
@@ -59,7 +64,9 @@ public final class ReportScan {
                          : text.toString();
         }
 
-        return this;
+        return inTestcase
+               ? closed(element)
+               : endSuite(element);
     }
 
     /// The file's tally, as the plugin whose directory it was found in.
@@ -74,24 +81,112 @@ public final class ReportScan {
                            firstError);
     }
 
-    private ReportScan testcase(String classname, String name) {
-        testcases++;
-        this.classname = classname;
-        this.name = name;
-        failedNow = false;
+    private ReportScan outside(String element, Option<String> classname, String name) {
+        return switch (element) {
+            case "testsuite" -> suite(name);
+            case "testcase" -> testcase(classname.or(this::enclosingSuite), name);
+            default -> this;
+        };
+    }
+
+    private ReportScan suite(String name) {
+        suites.push(name);
 
         return this;
     }
 
+    private ReportScan endSuite(String element) {
+        if ("testsuite".equals(element) && !suites.isEmpty()) {
+            suites.pop();
+        }
+
+        return this;
+    }
+
+    private String enclosingSuite() {
+        return Option.option(suites.peek()).or("");
+    }
+
+    private ReportScan testcase(String classname, String name) {
+        testcases++;
+        this.classname = classname;
+        this.name = name;
+        inTestcase = true;
+        depth = 0;
+        decided = false;
+        rerun = Option.none();
+
+        return this;
+    }
+
+    /// An element inside a testcase; only the testcase's direct children (depth 1) decide it.
+    private ReportScan child(String element, String message) {
+        depth++;
+
+        return depth == 1
+               ? direct(element, message)
+               : this;
+    }
+
+    private ReportScan direct(String element, String message) {
+        return switch (element) {
+            case "failure", "error" -> failure(message);
+            case "skipped" -> skipped();
+            case "rerunFailure", "rerunError" -> rerunning(message);
+            default -> this;
+        };
+    }
+
+    private ReportScan skipped() {
+        decided = true;
+
+        return this;
+    }
+
+    private ReportScan rerunning(String message) {
+        rerun = rerun.orElse(Option.some(message));
+
+        return this;
+    }
+
+    private ReportScan closed(String element) {
+        if (depth > 0) {
+            depth--;
+
+            return this;
+        }
+
+        inTestcase = false;
+
+        return decided || rerun.isEmpty()
+               ? this
+               : rerunFailed(rerun.or(""));
+    }
+
     private ReportScan failure(String message) {
-        if (!failedNow) {
-            failedNow = true;
-            failures.add(TestId.testId(classname, Option.some(name)));
+        if (!decided) {
+            decided = true;
+            record();
             capturing = failures.size() == 1;
             this.message = message;
             text.setLength(0);
         }
 
         return this;
+    }
+
+    /// A testcase that failed only in its reruns: failed, with the rerun's message as its text when it is the first failure.
+    private ReportScan rerunFailed(String message) {
+        decided = true;
+        record();
+        firstError = failures.size() == 1
+                     ? message
+                     : firstError;
+
+        return this;
+    }
+
+    private void record() {
+        failures.add(TestId.testId(classname, Option.some(name)));
     }
 }

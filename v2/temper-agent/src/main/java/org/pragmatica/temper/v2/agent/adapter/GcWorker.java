@@ -26,9 +26,9 @@ import static org.pragmatica.lang.Unit.unit;
 
 /// The collection by ticket lifetime (WP6, C-S4H-GC-POM item 1), run on a background worker and never on the poll thread: deleting a workspace with its Maven repository is thousands of files, and T = 60 s derives
 /// STALE. Each poll `collect`s what the worker finished and `hand`s a new collection unless one is in flight: the tickets are read from the live layout (`GcTickets`, an orphan workspace dated by itself), planned (`GcPlan`, a workspace [#KEEP]
-/// after the acknowledgement, the ticket directory seven days after it) and removed (`GcRun`: for each ticket its workspace `ws/<id>` first and its `tickets/<id>` second, so a crash between the two leaves an orphan workspace, which the next collection reads as such; a symlinked workspace is unlinked, never followed). FER (degrade forward): a collection that fails is the local alarm
+/// after the acknowledgement, the ticket directory seven days after it) and removed (`GcRun`: for each ticket its out directory `out/<id>` first, its workspace `ws/<id>` second and its `tickets/<id>` last, so a crash between them leaves an orphan workspace, which the next collection reads as such (and its out directory goes with it); a symlinked workspace is unlinked, never followed). FER (degrade forward): a collection that fails is the local alarm
 /// `gc` and nothing else: a refused name deletes nothing (`GcRun` checks every name first) and the next poll collects again, so the guarantee is a disk that is only ever left larger, never a ticket's record
-/// lost (the targets are the ticket's workspace and its directory, after the controller stored its record). The worker is ONE thread of its own, one per kind of work.
+/// lost (the targets are the ticket's out directory, its workspace and its directory, after the controller stored its record). The worker is ONE thread of its own, one per kind of work.
 public final class GcWorker {
     /// How long a workspace is kept after the acknowledgement. [guess: six hours, the figure the collector's tests have always used; settle: CTO]
     public static final Duration KEEP = Duration.ofHours(6);

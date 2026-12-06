@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.adapter.ReportCounter;
 
+import static org.pragmatica.temper.v2.agent.ReportFixture.EVERY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assumptions.assumeThat;
 import static org.pragmatica.temper.v2.agent.ReportFixture.ok;
@@ -19,7 +20,7 @@ import static org.pragmatica.temper.v2.agent.ReportFixture.text;
 /// testcases. A DOCTYPE is refused outright (no entity is ever resolved).
 class ReportUnreadableIsNotZeroTest {
     private static String message(Path root) {
-        return ReportCounter.tally(root).fold(cause -> cause.message(), _ -> "counted");
+        return ReportCounter.tally(root, EVERY).fold(cause -> cause.message(), _ -> "counted");
     }
 
     @Test

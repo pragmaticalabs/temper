@@ -13,7 +13,7 @@
 # The effective-POM step (C-S4H-GC-POM item 2): the agent never runs source-supplied code, so the `mvn help:effective-pom` the manifest is computed from runs here, in the confined unit, as ONE mvn call
 # made of the `--pom-arg` tokens (the planner's step, ${ws} already replaced; the tokens carry their own repository, so the call has no MAVEN_ARGS of the spec). It writes the file named by its -Doutput=
 # token, and its exit is <out>/pom-exit; a failing step does not stop the runs: the agent reads pom-exit and fails the manifest read (`manifest: effective-pom rc=<n>`), never an empty manifest.
-# Output files: trace, source-head, source-dirty, source-status, gate (ran|skipped|none), refused, pom-exit, pom.log, tree-changed (true|false), runs/<i>/exit.
+# Output files: marker (the run's launch epoch in ns), trace, source-head, source-dirty, source-status, gate (ran|skipped|none), refused, pom-exit, pom.log, tree-changed (true|false), runs/<i>/exit, runs/<i>/reports/<ws path> (the reports of run i, kept before run i+1; the last run's stay in the workspace).
 set -u
 for v in $(compgen -e | grep '^GIT_'); do unset "$v"; done
 phase= ws= out= sha= mirror= bundle= margs= gate=1 runs=1 pom=()
@@ -43,6 +43,12 @@ mkdir -p "$out"; [ "$phase" = run ] || : > "$out/trace"
 step() { echo "$1" >> "$out/trace"; }
 source_failed() { echo fetch-failed > "$out/source-failed"; exit 4; }
 mvn_in_ws() { ( cd "$ws" && MAVEN_ARGS=$margs mvn -B "$@" ); }
+# keep_reports I: before run I+1 rewrites the report files, MOVE (mv keeps the mtime) run I's regular, marker-newer TEST-*.xml of target/{surefire,failsafe}-reports to <out>/runs/I/reports/<path in the ws>, so a failure of run I is not overwritten (C-V213-R1 item 3).
+# The last run's reports stay in the workspace. The agent applies its own guards (regular, newer than the marker) to both places.
+keep_reports() {
+  ( cd "$ws" && find . \( -name .git -o -name .m2-local -o -name .home \) -prune -o -type f -name 'TEST-*.xml' -newer "$out/marker" \( -path '*/target/surefire-reports/*' -o -path '*/target/failsafe-reports/*' \) -print0 \
+      | while IFS= read -r -d '' f; do mkdir -p "$out/runs/$1/reports/$(dirname "$f")" && mv "$f" "$out/runs/$1/reports/$f"; done )
+}
 
 if [ "$phase" = prepare ]; then
   if [ -n "$bundle" ]; then
@@ -62,6 +68,8 @@ if [ "$phase" = prepare ]; then
 fi
 
 rm -f "$out/pom-exit"
+# The run's launch marker (C-V213-R1): the epoch in nanoseconds, as text, before anything of the run; the agent counts only reports written after it. runs/ always exists once the run phase began.
+mkdir -p "$out/runs"; date +%s%N > "$out/marker"
 step config-check
 if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/maven.config"; then
   echo repo-local-in-config > "$out/refused"; exit 3
@@ -89,6 +97,7 @@ while [ "$i" -le "$runs" ]; do
   rc=$?
   echo $rc > "$out/runs/$i/exit"
   [ "$rc" = 0 ] || failed=1
+  [ "$i" -lt "$runs" ] && keep_reports "$i"
   i=$((i + 1))
 done
 

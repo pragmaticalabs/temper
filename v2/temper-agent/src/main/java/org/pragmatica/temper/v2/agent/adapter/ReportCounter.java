@@ -2,8 +2,12 @@ package org.pragmatica.temper.v2.agent.adapter;
 
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiPredicate;
 import java.util.stream.Stream;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
@@ -13,6 +17,7 @@ import javax.xml.stream.XMLStreamReader;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.report.LaunchMarker;
 import org.pragmatica.temper.v2.agent.report.ReportScan;
 import org.pragmatica.temper.v2.agent.report.Tally;
 import org.pragmatica.temper.v2.agent.seam.HostError.Malformed;
@@ -24,7 +29,9 @@ import static org.pragmatica.lang.Result.success;
 
 /// Counts the `<testcase>` elements of the reports under a tree (VR2), never the `tests=` attribute. It reads `TEST-*.xml` in
 /// `<tree>/**/target/{surefire,failsafe}-reports` and nothing outside the tree it is given, so a report left in a parent
-/// directory is never counted (VR2, TK3). A report that cannot be read or is not well-formed fails the whole count: an
+/// directory is never counted (VR2, TK3). Only the reports THIS run wrote are counted (C-V213-R1 item 1, v1's `ReportCollector`): a regular file
+/// (no symlink, FIFO or device: such an entry is skipped, never opened) last modified after the run's [LaunchMarker], opened without following a link;
+/// a report the repository committed is older than the marker. A report that cannot be read or is not well-formed fails the whole count: an
 /// unreadable report is never zero testcases (the C-S2-HOSTREAD rule applied to reports). A DOCTYPE is refused, so no entity
 /// is ever resolved.
 public sealed interface ReportCounter {
@@ -34,13 +41,27 @@ public sealed interface ReportCounter {
     String PREFIX = "TEST-";
     String SUFFIX = ".xml";
 
-    static Result<Tally> tally(Path root) {
-        return reports(root).flatMap(ReportCounter::tallied);
+    static Result<Tally> tally(Path root, LaunchMarker marker) {
+        return reports(root, marker).flatMap(ReportCounter::tallied);
     }
 
-    /// The report files under the root, sorted by path. A directory that cannot be listed fails the walk.
-    static Result<List<Path>> reports(Path root) {
-        return Result.lift(thrown -> unreadable(root, thrown), () -> drained(Files.walk(root)));
+    /// The same over several trees (a workspace and the reports earlier runs kept), the tallies added.
+    static Result<Tally> tally(List<Path> roots, LaunchMarker marker) {
+        return Result.allOf(roots.stream().map(root -> tally(root, marker)).toList()).map(ReportCounter::summed);
+    }
+
+    /// The report files of the run under the root, sorted by path. A directory that cannot be listed fails the walk.
+    static Result<List<Path>> reports(Path root, LaunchMarker marker) {
+        return Result.lift(thrown -> unreadable(root, thrown),
+                           () -> drained(Files.find(root, Integer.MAX_VALUE, writtenAfter(marker))));
+    }
+
+    /// A file the run wrote: named like a report, and neither a link nor a special file (their attributes are those of the entry itself: a walk does not follow a link), modified after the marker.
+    private static BiPredicate<Path, BasicFileAttributes> writtenAfter(LaunchMarker marker) {
+        return (path, attributes) -> isReportName(path)
+                                     && !attributes.isSymbolicLink()
+                                     && !attributes.isOther()
+                                     && marker.precedes(attributes.lastModifiedTime().to(TimeUnit.NANOSECONDS));
     }
 
     private static Result<Tally> tallied(List<Path> reports) {
@@ -55,8 +76,7 @@ public sealed interface ReportCounter {
 
     private static List<Path> drained(Stream<Path> walk) {
         try (walk) {
-            return walk.filter(ReportCounter::isReportName)
-                       .sorted()
+            return walk.sorted()
                        .toList();
         }
     }
@@ -93,7 +113,8 @@ public sealed interface ReportCounter {
     /// The one open of a report file: the report readers (the tally here, the reported classes) are the adapter the access gate
     /// names for report reads.
     static Result<InputStream> opened(Path report) {
-        return Result.lift(thrown -> failed(report, thrown), () -> Files.newInputStream(report));
+        return Result.lift(thrown -> failed(report, thrown),
+                           () -> Files.newInputStream(report, LinkOption.NOFOLLOW_LINKS));
     }
 
     private static Result<Tally> closing(InputStream stream, Result<Tally> scanned, Path report) {
@@ -153,7 +174,7 @@ public sealed interface ReportCounter {
     private static ReportScan fed(XMLStreamReader reader, ReportScan scan, int kind) {
         return switch (kind) {
             case XMLStreamConstants.START_ELEMENT -> scan.start(reader.getLocalName(),
-                                                                attribute(reader, "classname"),
+                                                                option(reader.getAttributeValue(null, "classname")),
                                                                 attribute(reader, "name"),
                                                                 attribute(reader, "message"));
             case XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA -> scan.characters(reader.getText());

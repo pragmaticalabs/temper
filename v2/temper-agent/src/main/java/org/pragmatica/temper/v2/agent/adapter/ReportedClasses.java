@@ -8,23 +8,31 @@ import javax.xml.stream.XMLStreamReader;
 
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.manifest.ReportedClass;
+import org.pragmatica.temper.v2.agent.report.LaunchMarker;
 import org.pragmatica.temper.v2.agent.seam.HostError.Malformed;
 
 import static org.pragmatica.lang.Option.option;
 import static org.pragmatica.lang.Result.success;
 
 
-/// The reports a run left under `root`, one [ReportedClass] per report file (the input of ReportedSet): the file's name, the
+/// The reports a run wrote under `root` (after its [LaunchMarker], `ReportCounter`'s rule), one [ReportedClass] per report file (the input of ReportedSet): the file's name, the
 /// `classname` of its first testcase (none for a report without one) and the number of its testcases. A report that cannot be
 /// read fails the whole read: a missing report is never made up from an unreadable one.
 public sealed interface ReportedClasses {
     String TESTCASE = "testcase";
     String CLASSNAME = "classname";
 
-    static Result<List<ReportedClass>> read(Path root) {
-        return ReportCounter.reports(root).flatMap(reports -> Result.allOf(reports.stream()
-                                                                                  .map(ReportedClasses::reportedClass)
-                                                                                  .toList()));
+    static Result<List<ReportedClass>> read(Path root, LaunchMarker marker) {
+        return ReportCounter.reports(root, marker).flatMap(reports -> Result.allOf(reports.stream()
+                                                                                          .map(ReportedClasses::reportedClass)
+                                                                                          .toList()));
+    }
+
+    /// The same over several trees (a workspace and the reports earlier runs kept), the reports of all of them.
+    static Result<List<ReportedClass>> read(List<Path> roots, LaunchMarker marker) {
+        return Result.allOf(roots.stream().map(root -> read(root, marker)).toList()).map(found -> found.stream()
+                                                                                                       .flatMap(List::stream)
+                                                                                                       .toList());
     }
 
     private static Result<ReportedClass> reportedClass(Path report) {

@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.gc.GcFixture.ACK;
 import static org.pragmatica.temper.v2.agent.gc.GcFixture.KEEP;
 
-/// WP6 (TK5): a record acknowledged `keep` ago loses its workspace `ws/<id>` and keeps its ticket directory; seven days after, the ticket
+/// WP6 (TK5): a record acknowledged `keep` ago loses its workspace `ws/<id>` and its out directory `out/<id>` (out first) and keeps its ticket directory; seven days after, the ticket
 /// directory goes. There is no bundle target (C-S4H-GC-POM item 1).
 class WorkspaceGcTest {
     @TempDir
@@ -32,6 +32,23 @@ class WorkspaceGcTest {
 
         assertThat(Files.exists(workspace)).isFalse();
         assertThat(Files.exists(ticket)).isTrue();
+    }
+
+    @Test
+    void theOutDirectoryOfTheTicketGoesWithItsWorkspace() throws IOException {
+        var out = GcFixture.made(root, "out", "t1");
+        var young = GcFixture.made(root, "out", "t2");
+
+        collect(ACK.plus(KEEP), GcFixture.acked("t1"));
+
+        assertThat(Files.exists(out)).isFalse();
+        assertThat(Files.exists(young)).isTrue();
+    }
+
+    @Test
+    void theTargetsOfATicketAreOrderedOutThenWorkspaceThenTicketDirectory() {
+        assertThat(GcPlan.plan(ACK.plus(GcPlan.TICKET_LIFE), KEEP, List.of(GcFixture.acked("t1"))))
+            .containsExactly(new GcTarget.Output("t1"), new GcTarget.Workspace("t1"), new GcTarget.TicketDir("t1"));
     }
 
     @Test

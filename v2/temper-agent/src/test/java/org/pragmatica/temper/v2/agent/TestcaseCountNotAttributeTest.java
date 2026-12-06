@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.adapter.ReportCounter;
 
+import static org.pragmatica.temper.v2.agent.ReportFixture.EVERY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.ReportFixture.error;
 import static org.pragmatica.temper.v2.agent.ReportFixture.failure;
@@ -19,7 +20,7 @@ class TestcaseCountNotAttributeTest {
     @Test
     void theElementsAreCountedNotTheAttributeNestedClassesIncluded(@TempDir Path workspace) {
         report(workspace, "m", "surefire", "p.Outer", 7, ok("p.Outer", "a()"), ok("p.Outer$Inner", "b()"), ok("p.Outer$Inner", "c()"));
-        var counts = ReportCounter.tally(workspace).unwrap().counts();
+        var counts = ReportCounter.tally(workspace, EVERY).unwrap().counts();
 
         assertThat(counts.surefire().testcases()).isEqualTo(3);
         assertThat(counts.surefire().failed()).isZero();
@@ -29,7 +30,7 @@ class TestcaseCountNotAttributeTest {
     void surefireAndFailsafeAreCountedApartAndFailuresErrorsAreFailed(@TempDir Path workspace) {
         report(workspace, "m", "surefire", "A", 99, ok("p.A", "a()"), failure("p.A", "b()", "boom"), skipped("p.A", "c()"));
         report(workspace, "m2", "failsafe", "B", 0, error("p.B", "a()", "bang"), ok("p.B", "b()"));
-        var counts = ReportCounter.tally(workspace).unwrap().counts();
+        var counts = ReportCounter.tally(workspace, EVERY).unwrap().counts();
 
         assertThat(counts.surefire().testcases()).isEqualTo(3);
         assertThat(counts.surefire().failed()).isEqualTo(1);
@@ -42,12 +43,12 @@ class TestcaseCountNotAttributeTest {
         ReportFixture.write(workspace.resolve("src/test/resources/TEST-fixture.xml"), 1, ok("p.F", "a()"));
         ReportFixture.write(workspace.resolve("m/target/other-reports/TEST-x.xml"), 1, ok("p.F", "a()"));
         ReportFixture.write(workspace.resolve("m/target/surefire-reports/notes.xml"), 1, ok("p.F", "a()"));
-        assertThat(ReportCounter.tally(workspace).unwrap().counts().testcases()).isZero();
+        assertThat(ReportCounter.tally(workspace, EVERY).unwrap().counts().testcases()).isZero();
     }
 
     @Test
     void noReportsAtAllIsZeroNotAnError(@TempDir Path workspace) {
-        var tally = ReportCounter.tally(workspace).unwrap();
+        var tally = ReportCounter.tally(workspace, EVERY).unwrap();
 
         assertThat(tally.counts().testcases()).isZero();
         assertThat(tally.failures()).isEmpty();

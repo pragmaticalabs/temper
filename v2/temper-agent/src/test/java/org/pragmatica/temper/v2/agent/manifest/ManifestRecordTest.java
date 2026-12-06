@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.adapter.ReportedClasses;
+import org.pragmatica.temper.v2.agent.report.LaunchMarker;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.Summary;
@@ -30,6 +31,7 @@ import static org.pragmatica.temper.v2.agent.adapter.ManifestCollector.manifestC
 /// tests passed; B left no report. The manifest the collector and the reports yield, written into the record, reads
 /// `FAILED(missing-classes)` through the verdict rules; with B's report it reads `PASSED`.
 class ManifestRecordTest {
+    private static final LaunchMarker EVERY = LaunchMarker.launchMarker(1).unwrap();
     private static final UtcInstant T = UtcInstant.utcInstant("2026-12-02T10:00:00Z").unwrap();
 
     @TempDir
@@ -42,7 +44,7 @@ class ManifestRecordTest {
 
         var outcome = manifestCollector(out).expected(workspace, SPEC).unwrap();
         var entries = ((ManifestOutcome.Computed) outcome).entries();
-        var reported = ReportedClasses.read(workspace).unwrap();
+        var reported = ReportedClasses.read(workspace, EVERY).unwrap();
         var record = TicketRecord.ticketRecord(TicketId.fromWire("t10000000001"),
                                                none(),
                                                "host-1",

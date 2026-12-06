@@ -1,14 +1,19 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.List;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.io.FileOps;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.manifest.ManifestOutcome;
 import org.pragmatica.temper.v2.agent.manifest.ManifestPlanner;
 import org.pragmatica.temper.v2.agent.manifest.ManifestResults;
+import org.pragmatica.temper.v2.agent.report.LaunchMarker;
 import org.pragmatica.temper.v2.agent.report.Tally;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
@@ -16,12 +21,17 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 
-/// The findings of an ended run, read from the reports it left in its own workspace `<workspaces>/<id>` and the effective POM its unit wrote (`<out>/<id>`: the unit's step, never the agent's, C-S4H-GC-POM item 2): the counts and the summary from the
+/// The findings of an ended run, read from the reports it wrote and the effective POM its unit wrote (`<out>/<id>`: the unit's step, never the agent's, C-S4H-GC-POM item 2): the counts and the summary from the
 /// `<testcase>` elements (`ReportCounter.tally`, VR2, VR1) and the manifest result from the classes the spec's test goal was expected to report (`ManifestPlanner`, the effective POM
-/// read by `ManifestCollector`) against the classes the reports name (`ReportedClasses`, VR3). A spec that reaches no test phase expects no class: its manifest is the
-/// unspecified one. A manifest the rules cannot judge (`ManifestOutcome.Unsupported`) fails the read with its reason (`manifest: <reason>`), which the seal records as `unreadable: manifest: ...`
+/// read by `ManifestCollector`) against the classes the reports name (`ReportedClasses`, VR3). The run's reports are the files its unit wrote after its launch marker (`<out>/<id>/marker`, C-V213-R1 item 1):
+/// those still in the workspace `<workspaces>/<id>` (the last run's) and those `job.sh` moved to `<out>/<id>/runs/<i>/reports` before the next run of a `--repeat` began (item 3), so a failure in ANY run is counted and the
+/// last run overwrites none; the counts are the sum over the runs [guess: summed, not the last run's testcases; settle: CTO]. A marker that cannot be read fails the read (the seal records `unreadable`), never a count of every
+/// file in sight. A spec that reaches no test phase expects no class: its manifest is the unspecified one. A manifest the rules cannot judge (`ManifestOutcome.Unsupported`) fails the read with its reason (`manifest: <reason>`), which the seal records as `unreadable: manifest: ...`
 /// (C-SEAL-FINDINGS): the record is never a pass on a manifest nobody computed. A report that cannot be read fails the read too, never a zero.
 public record ReportFindings(Path workspaces, Path out) implements FindingsSource {
+    static final String MARKER = "marker";
+    static final String RUNS = "runs";
+
     public static ReportFindings reportFindings(Path workspaces, Path out) {
         return new ReportFindings(workspaces, out);
     }
@@ -29,27 +39,54 @@ public record ReportFindings(Path workspaces, Path out) implements FindingsSourc
     @Override
     public Result<RecordFindings> findings(TicketId id, Option<Spec> spec) {
         var workspace = workspaces.resolve(id.value());
+        var run = out.resolve(id.value());
 
-        return ReportCounter.tally(workspace).flatMap(tally -> manifest(id, spec, workspace).map(manifest -> found(tally,
-                                                                                                                   manifest)));
+        return marker(run).flatMap(marker -> read(id,
+                                                  spec,
+                                                  workspace,
+                                                  List.of(workspace, run.resolve(RUNS)),
+                                                  marker));
+    }
+
+    private Result<RecordFindings> read(TicketId id,
+                                        Option<Spec> spec,
+                                        Path workspace,
+                                        List<Path> roots,
+                                        LaunchMarker marker) {
+        return ReportCounter.tally(roots, marker).flatMap(tally -> manifest(id, spec, workspace, roots, marker).map(manifest -> found(tally,
+                                                                                                                                      manifest)));
+    }
+
+    /// The unit wrote the epoch as text before anything else of the run; none, or not a moment, is a failure.
+    private static Result<LaunchMarker> marker(Path run) {
+        return FileOps.readBytes(run.resolve(MARKER))
+                      .mapError(origin -> Causes.cause("reports: no run marker " + MARKER,
+                                                       Option.some(origin)))
+                      .flatMap(bytes -> HostText.number(MARKER,
+                                                        new String(bytes, StandardCharsets.UTF_8).trim()))
+                      .flatMap(LaunchMarker::launchMarker);
     }
 
     private static RecordFindings found(Tally tally, ManifestResult manifest) {
         return RecordFindings.recordFindings(tally.counts(), manifest, tally.summary());
     }
 
-    private Result<ManifestResult> manifest(TicketId id, Option<Spec> spec, Path workspace) {
+    private Result<ManifestResult> manifest(TicketId id,
+                                            Option<Spec> spec,
+                                            Path workspace,
+                                            List<Path> roots,
+                                            LaunchMarker marker) {
         return spec.flatMap(known -> ManifestPlanner.plan(known, id))
                    .map(planned -> ManifestCollector.manifestCollector(out.resolve(id.value()))
                                                     .expected(workspace, planned)
-                                                    .flatMap(outcome -> judged(outcome, workspace)))
+                                                    .flatMap(outcome -> judged(outcome, roots, marker)))
                    .or(() -> Result.success(ManifestResult.unspecified()));
     }
 
-    private static Result<ManifestResult> judged(ManifestOutcome outcome, Path workspace) {
+    private static Result<ManifestResult> judged(ManifestOutcome outcome, List<Path> roots, LaunchMarker marker) {
         return switch (outcome) {
-            case ManifestOutcome.Computed computed -> ReportedClasses.read(workspace).map(observed -> ManifestResults.manifestResult(computed.entries(),
-                                                                                                                                     observed));
+            case ManifestOutcome.Computed computed -> ReportedClasses.read(roots, marker).map(observed -> ManifestResults.manifestResult(computed.entries(),
+                                                                                                                                         observed));
             case ManifestOutcome.Unsupported unsupported -> Causes.cause("manifest: " + unsupported.reason()).result();
         };
     }

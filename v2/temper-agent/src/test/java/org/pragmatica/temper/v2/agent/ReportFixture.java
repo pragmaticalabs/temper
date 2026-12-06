@@ -5,8 +5,13 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import org.pragmatica.temper.v2.agent.report.LaunchMarker;
+
 /// Report XML as surefire and failsafe write it, planted into a temp tree.
 final class ReportFixture {
+    /// A marker every fixture file is newer than: a tree whose reports no run is attributed to, counted whole.
+    static final LaunchMarker EVERY = LaunchMarker.launchMarker(1).unwrap();
+
     private ReportFixture() {}
 
     static String ok(String classname, String name) {

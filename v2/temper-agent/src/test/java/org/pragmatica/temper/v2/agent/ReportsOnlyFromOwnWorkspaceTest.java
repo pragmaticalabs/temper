@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.adapter.ReportCounter;
 
+import static org.pragmatica.temper.v2.agent.ReportFixture.EVERY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.ReportFixture.ok;
 import static org.pragmatica.temper.v2.agent.ReportFixture.report;
@@ -23,7 +24,7 @@ class ReportsOnlyFromOwnWorkspaceTest {
 
         Files.setLastModifiedTime(stale, FileTime.from(Instant.parse("2000-01-01T00:00:00Z")));
         report(workspace, "m", "surefire", "Own", 2, ok("p.Own", "a()"), ok("p.Own", "b()"));
-        var tally = ReportCounter.tally(workspace).unwrap();
+        var tally = ReportCounter.tally(workspace, EVERY).unwrap();
 
         assertThat(tally.counts().surefire().testcases()).isEqualTo(2);
         assertThat(tally.counts().testcases()).isEqualTo(2);
@@ -33,6 +34,6 @@ class ReportsOnlyFromOwnWorkspaceTest {
     void aSiblingWorkspaceIsNotCountedEither(@TempDir Path ticket) {
         report(ticket.resolve("ws"), "m", "surefire", "Own", 1, ok("p.Own", "a()"));
         report(ticket.resolve("ws-other"), "m", "surefire", "Other", 1, ok("p.Other", "a()"));
-        assertThat(ReportCounter.tally(ticket.resolve("ws")).unwrap().counts().testcases()).isEqualTo(1);
+        assertThat(ReportCounter.tally(ticket.resolve("ws"), EVERY).unwrap().counts().testcases()).isEqualTo(1);
     }
 }

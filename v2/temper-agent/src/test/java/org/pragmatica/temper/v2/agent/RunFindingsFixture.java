@@ -32,6 +32,7 @@ final class RunFindingsFixture {
 
     /// The marker the unit wrote at its launch.
     RunFindingsFixture marked() {
+        ReportFixture.text(out.resolve("runs").resolve("1").resolve("exit"), "0\n");
         ReportFixture.text(out.resolve("marker"), (launched.getEpochSecond() * 1_000_000_000L + launched.getNano()) + "\n");
 
         return this;

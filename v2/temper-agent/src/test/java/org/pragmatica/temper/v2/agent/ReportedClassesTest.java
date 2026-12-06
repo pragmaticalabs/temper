@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.adapter.ReportedClasses;
 
+import static org.pragmatica.temper.v2.agent.ReportFixture.EVERY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.manifest.ReportedClass.reportedClass;
 
@@ -20,7 +21,7 @@ class ReportedClassesTest {
         ReportFixture.report(root, "m", "failsafe", "p.AIT", 1, ReportFixture.ok("p.AIT", "c"));
         ReportFixture.report(root, "m", "surefire", "p.ATest$Inner", 1, ReportFixture.ok("p.ATest$Inner", "d"));
 
-        var listed = ReportedClasses.read(root).unwrap();
+        var listed = ReportedClasses.read(root, EVERY).unwrap();
 
         assertThat(listed).containsExactlyInAnyOrder(reportedClass("TEST-p.ATest.xml", "p.ATest", 2),
                                                      reportedClass("TEST-p.AIT.xml", "p.AIT", 1),
@@ -31,20 +32,20 @@ class ReportedClassesTest {
     void aReportWithNoTestcaseIsListedWithNone() {
         ReportFixture.report(root, "m", "surefire", "p.BTest", 0);
 
-        assertThat(ReportedClasses.read(root).unwrap()).containsExactly(reportedClass("TEST-p.BTest.xml", "", 0));
+        assertThat(ReportedClasses.read(root, EVERY).unwrap()).containsExactly(reportedClass("TEST-p.BTest.xml", "", 0));
     }
 
     @Test
     void aReportFileOutsideAReportsDirectoryIsNotListed() {
         ReportFixture.text(root.resolve("m/target/other/TEST-p.CTest.xml"), "<testsuite/>");
 
-        assertThat(ReportedClasses.read(root).unwrap()).isEmpty();
+        assertThat(ReportedClasses.read(root, EVERY).unwrap()).isEmpty();
     }
 
     @Test
     void anUnreadableReportIsAFailureNotAnEmptyList() {
         ReportFixture.text(root.resolve("m/target/surefire-reports/TEST-p.DTest.xml"), "<testsuite><testcase");
 
-        assertThat(ReportedClasses.read(root).isFailure()).isTrue();
+        assertThat(ReportedClasses.read(root, EVERY).isFailure()).isTrue();
     }
 }
