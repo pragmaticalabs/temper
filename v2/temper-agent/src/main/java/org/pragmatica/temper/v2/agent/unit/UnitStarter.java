@@ -91,7 +91,8 @@ public record UnitStarter(CommandRunner runner,
     }
 
     private Result<Unit> ran(List<String> command) {
-        return runner.run(command)
+        return runner.run(command,
+                          manager.environment())
                      .flatMap(output -> output.stdout(command))
                      .map(text -> unit());
     }

@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import org.pragmatica.lang.Cause;
@@ -23,6 +24,7 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.seam.DiskProbe;
+import org.pragmatica.temper.v2.agent.seam.Environment;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
 import org.pragmatica.temper.v2.agent.seam.HostError.NotRun;
@@ -61,11 +63,22 @@ public sealed interface HostAdapters {
     /// is killed (a descendant started after the snapshot is not reached: a unit's own `KillMode` is what bounds a job, this
     /// bounds the `systemctl` and `docker` calls) and the call is a failure that names the command, never a partial output.
     static CommandRunner boundedRunner(Duration limit) {
-        return argv -> Result.lift(notRun(argv),
+        return new CommandRunner() {
+            @Override
+            public Result<CommandOutput> run(List<String> argv) {
+                return run(argv,
+                           Environment.added(Map.of()));
+            }
+
+            @Override
+            public Result<CommandOutput> run(List<String> argv, Environment environment) {
+                return Result.lift(notRun(argv),
                                    () -> Files.createTempFile("temper-command", ".out"))
                              .flatMap(file -> released(file,
-                                                       bounded(argv, limit, file),
+                                                       bounded(argv, environment, limit, file),
                                                        argv));
+            }
+        };
     }
 
     /// A started process working in `directory`, its output (stderr too) appended to `log`, with a stdin pipe the caller holds: the one
@@ -78,15 +91,29 @@ public sealed interface HostAdapters {
                                                          .start());
     }
 
-    private static Result<CommandOutput> bounded(List<String> argv, Duration limit, Path file) {
+    private static Result<CommandOutput> bounded(List<String> argv,
+                                                 Environment environment,
+                                                 Duration limit,
+                                                 Path file) {
         return Result.lift(notRun(argv),
-                           () -> new ProcessBuilder(argv).redirectErrorStream(true)
-                                                         .redirectOutput(file.toFile())
-                                                         .start())
+                           () -> builder(argv, environment).redirectErrorStream(true)
+                                        .redirectOutput(file.toFile())
+                                        .start())
                      .flatMap(process -> exitWithin(process, argv, limit))
                      .flatMap(exit -> Result.lift(notRun(argv),
                                                   () -> Files.readString(file))
                                             .map(text -> CommandOutput.commandOutput(exit, text)));
+    }
+
+    /// The process under the environment given: the child's variables are set on the builder, nowhere else.
+    private static ProcessBuilder builder(List<String> argv, Environment environment) {
+        var builder = new ProcessBuilder(argv);
+        var child = environment.over(builder.environment());
+
+        builder.environment().clear();
+        builder.environment().putAll(child);
+
+        return builder;
     }
 
     private static Result<Integer> exitWithin(Process process, List<String> argv, Duration limit) {

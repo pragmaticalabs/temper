@@ -180,7 +180,7 @@ class UnitArgvTest {
     void theRestOfTheVectorIsPinned() {
         var argv = started(new UnitFixture.Shape("build", false, "host", Option.some(900)), 2 * GIB);
 
-        assertThat(argv.subList(0, 5)).containsExactly("env", "XDG_RUNTIME_DIR=/run/user/" + UID, "systemd-run", "--user", "--unit=temper-job-t00000000001");
+        assertThat(argv.subList(0, 3)).containsExactly("systemd-run", "--user", "--unit=temper-job-t00000000001");
         assertThat(properties(argv)).containsExactlyInAnyOrder("MemoryMax=2G",
                                                                  "MemorySwapMax=0",
                                                                  "OOMScoreAdjust=-800",

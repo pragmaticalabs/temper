@@ -8,34 +8,25 @@ import java.util.List;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
-import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.gc.GcTicket;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
-import org.pragmatica.temper.v2.agent.upload.UploadPaths;
+import org.pragmatica.temper.v2.agent.upload.AckHandler;
 
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
 
 
-/// The collector's reading of the live layout `tickets/<id>/` (C-S4H-GC-POM item 1): which tickets are acknowledged, and since when. No scanner of the controller's acks: the disk says it.
-/// - the record is stored: `UploadPaths.UPLOADED` is there, dated by the mark's own modification time;
-/// - the ack cleanup finished: `AckHandler` removes the book files in a fixed order and the `uploaded` mark LAST, so a ticket directory holding none of [#BOOK_FILES] and no mark has been
-///   cleaned; it is dated by the directory's own modification time, which is the moment of its last removal. [guess: the ruling names the mark alone, but the cleanup deletes the mark, so the mark alone
-///   would collect a ticket only between the controller's `201` and its ack; settle: CTO]
-/// A ticket with a book file and no mark (not yet sealed, or sealed and not stored) has no acknowledgement: nothing of it is deleted. A path that cannot be read fails the read, never reads as
-/// unacknowledged-and-fine (C-S2-HOSTREAD): the collector then deletes nothing this period.
+/// The collector's reading of the live layout (C-S4H-GC-POM-2 item 1): which tickets are acknowledged, and since when. No scanner of the controller's acks: the disk says it. A ticket is acknowledged when NONE of
+/// `AckHandler.DELETE_ORDER`'s files is in its directory `tickets/<id>/` (the list is the handler's own, read here and never copied): the ack cleanup removes them in that order, the `uploaded` mark last, so the
+/// last removal is what made the ticket acknowledged and the directory's own modification time is the moment. A ticket that still holds one (not yet sealed, sealed and not stored, stored and not yet acked) has no
+/// acknowledgement: nothing of it is deleted. A path that cannot be read fails the read, never reads as unacknowledged-and-fine (C-S2-HOSTREAD): the collector then deletes nothing this period.
+///
+/// A workspace `ws/<id>` with no `tickets/<id>` (an orphan: its ticket directory went first, by a revoke, or a crash between the two deletions) is dated by itself: its ticket directory was written BEFORE it, so an
+/// absent one means the ticket is gone, not that it is not yet there (`DiskTicketCreation.create` writes the directory at the accept; `JobStart` reads that accept, `JobStart.java:61`, before it begins the preparation
+/// that makes the workspace, `JobStart.java:74`).
 public sealed interface GcTickets {
-    /// What a ticket directory still holds until its ack cleanup has run (`AckHandler.DELETE_ORDER` without the mark).
-    List<String> BOOK_FILES = List.of(UploadPaths.ARCHIVE,
-                                      UploadPaths.LOG_TAIL,
-                                      UploadPaths.REPORTS,
-                                      BookPaths.ACCEPT,
-                                      BookPaths.GRANT,
-                                      BookPaths.DURABLE,
-                                      BookPaths.SEALED);
-
     static Result<List<GcTicket>> read(Path tickets) {
         var files = HostAdapters.rootedFiles(tickets);
 
@@ -52,22 +43,26 @@ public sealed interface GcTickets {
                                     names -> success(names));
     }
 
+    /// The workspaces `ws/<id>` whose ticket directory is not among `known` (the tickets read), each dated by itself: an acknowledged ticket for the plan, whose ticket directory target is already gone.
+    static Result<List<GcTicket>> orphans(Path workspaces, List<GcTicket> known) {
+        return names(workspaces).flatMap(ids -> Result.allOf(ids.stream()
+                                                                .filter(id -> known.stream()
+                                                                                   .noneMatch(ticket -> ticket.id()
+                                                                                                              .equals(id)))
+                                                                .map(id -> modified(workspaces.resolve(id)).map(at -> GcTicket.gcTicket(id,
+                                                                                                                                        at)))
+                                                                .toList()));
+    }
+
     private static Result<GcTicket> ticket(Path tickets, HostFiles files, String id) {
         return acknowledgedAt(tickets.resolve(id), files, id).map(at -> GcTicket.gcTicket(id, at));
     }
 
     private static Result<Option<Instant>> acknowledgedAt(Path directory, HostFiles files, String id) {
-        return files.present(inside(id, UploadPaths.UPLOADED))
-                    .flatMap(stored -> stored
-                                       ? modified(directory.resolve(UploadPaths.UPLOADED))
-                                       : cleaned(directory, files, id));
-    }
-
-    private static Result<Option<Instant>> cleaned(Path directory, HostFiles files, String id) {
-        return Result.allOf(BOOK_FILES.stream().map(name -> files.present(inside(id, name))).toList()).flatMap(found -> found.stream()
-                                                                                                                             .anyMatch(present -> present)
-                                                                                                                        ? success(none())
-                                                                                                                        : modified(directory));
+        return Result.allOf(AckHandler.DELETE_ORDER.stream().map(name -> files.present(inside(id, name))).toList()).flatMap(found -> found.stream()
+                                                                                                                                          .anyMatch(present -> present)
+                                                                                                                                     ? success(none())
+                                                                                                                                     : modified(directory));
     }
 
     private static Result<Option<Instant>> modified(Path path) {

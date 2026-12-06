@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// C-S4H-GC-POM item 2, the enforcer: the agent process never runs source-supplied code, so every program it launches is in ONE allow table. A build tool (`mvn`) is not in it: the effective-POM step is the
 /// confined unit's (`job.sh --phase run`), and the agent only reads the file it wrote. `env` is not in it either (C-S4H-GC-POM-2 item 2): argv[0] `env` runs anything, so the environment of a call is set through
 /// `ProcessBuilder.environment()` (`CommandRunner.run(argv, environment)`), never by a program in front of it. The table, each with the file:line (main sources of `temper-agent`) that launches it:
-/// - `git`: `adapter/GitCommand.java:34`, the source workspace's calls (`SourceWorkspace`);
+/// - `git`: `adapter/GitCommand.java:36`, the source workspace's calls (`SourceWorkspace`);
 /// - `systemd-run`: `unit/UnitArgv.java:38`, the job unit's start;
 /// - `systemctl`: `unit/UnitStatus.java:89` and `unit/IdentityStop.java:83` (through `UnitManager.command`), `drift/Manager.java:21`, `drift/UnitReads.java:25`, `window/DockerUnit.java:47`;
 /// - `journalctl`: `window/WindowReader.java:170`, the kernel journal read of the run window (CTO C-S4H-GC-POM-2: allowed);
@@ -39,7 +39,7 @@ class AgentLaunchesOnlyAllowedProgramsArchTest {
     /// Instrument check: the scan sees the launch sites. A scan that lost them would make the rule above vacuously green.
     @ArchTest
     static void theScan_seesTheProgramsTheAgentLaunchesToday(JavaClasses classes) {
-        assertThat(ProgramHeads.of(classes).stream().map(ProgramHeads.Head::program).collect(Collectors.toSet())).contains("systemctl", "systemd-run", "journalctl", "getent");
+        assertThat(ProgramHeads.of(classes).stream().map(ProgramHeads.Head::program).collect(Collectors.toSet())).contains("git", "systemctl", "systemd-run", "journalctl", "getent");
     }
 
     @ArchTest

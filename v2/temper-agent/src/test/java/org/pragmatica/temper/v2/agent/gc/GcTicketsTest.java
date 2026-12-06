@@ -24,6 +24,9 @@ class GcTicketsTest {
     @TempDir
     Path tickets;
 
+    @TempDir
+    Path workspaces;
+
     private Path ticket(String id, String... files) throws IOException {
         var dir = Files.createDirectories(tickets.resolve(id));
 
@@ -66,5 +69,17 @@ class GcTicketsTest {
     @Test
     void noTicketsDirectoryIsNoTickets() {
         assertThat(GcTickets.read(tickets.resolve("absent")).unwrap()).isEmpty();
+    }
+
+    @Test
+    void aWorkspaceWithNoTicketDirectoryIsAnOrphanDatedByItself() throws IOException {
+        ticket("t7");
+        Files.setLastModifiedTime(Files.createDirectories(workspaces.resolve("t7")), FileTime.from(THEN));
+        Files.setLastModifiedTime(Files.createDirectories(workspaces.resolve("t8")), FileTime.from(THEN.plusSeconds(5)));
+
+        var orphans = GcTickets.orphans(workspaces, GcTickets.read(tickets).unwrap()).unwrap();
+
+        assertThat(orphans).extracting(GcTicket::id).containsExactly("t8");
+        assertThat(orphans.getFirst().acknowledgedAt()).isEqualTo(Option.some(THEN.plusSeconds(5)));
     }
 }

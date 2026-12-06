@@ -32,7 +32,7 @@ import org.pragmatica.temper.v2.agent.source.SourceFetch;
 /// (a failed add included) removes the worktree before the refusal returns, so a retry at the same id starts clean.
 /// The bundle is written to a file in the mirror directory for the steps that need a file and removed afterwards; a removal that
 /// fails fails the preparation (the conservative direction: no silent leftover), after the real outcome has been decided.
-/// All git calls go through the `CommandRunner` seam, as an argument vector built by [GitCommand] (one pinned environment), and the
+/// All git calls go through the `CommandRunner` seam, as an argument vector built by [GitCommand] and run under its one pinned environment, and the
 /// text git answers is read only by the grammar parser. The production runner is the bounded one: every git call has a deadline.
 public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror) {
     /// The deadline of one git call of the production runner (MARKED GUESS: a fetch of a 64 MiB bundle and a checkout finish well inside it).
@@ -80,7 +80,8 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
 
     /// Whether the mirror holds the commit: git's own answer (`cat-file -e` exits 0 or not); a command that could not RUN is `NotMade`.
     private Result<Boolean> contains(String headSha) {
-        return git.run(GitCommand.gitCommand(mirror, "cat-file", "-e", headSha + "^{commit}"))
+        return git.run(GitCommand.gitCommand(mirror, "cat-file", "-e", headSha + "^{commit}"),
+                       GitCommand.ENVIRONMENT)
                   .mapError(cause -> SourceError.NotMade.notMade("git cat-file",
                                                                  cause.message()))
                   .map(output -> output.exit() == 0);
@@ -284,7 +285,8 @@ public record SourceWorkspace(SourceFetch fetch, CommandRunner git, Path mirror)
     /// One git call in `directory`: the output of a command that exited 0, or the cause `refusal` makes of the text of one that did not. A command that could not RUN to an answer
     /// (its deadline, an IO error: the runner's failure channel) says nothing about the source, so it is `NotMade`, transient (C-V241-R1 item 2); only git's own answer is refused.
     private Result<String> run(Path directory, Fn1<Cause, String> refusal, String... arguments) {
-        return git.run(GitCommand.gitCommand(directory, arguments))
+        return git.run(GitCommand.gitCommand(directory, arguments),
+                       GitCommand.ENVIRONMENT)
                   .mapError(cause -> SourceError.NotMade.notMade("git " + arguments[0],
                                                                  cause.message()))
                   .flatMap(output -> succeeded(output, refusal));

@@ -9,6 +9,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.io.FileOps;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.manifest.ManifestSpec;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 
 import static org.pragmatica.lang.Result.success;
 
@@ -34,15 +35,15 @@ sealed interface PomProbe {
                      .toResult(Causes.cause("manifest: effective-pom step names no " + OUTPUT));
     }
 
-    private static Result<Integer> exitOf(Path out) {
+    private static Result<Long> exitOf(Path out) {
         return FileOps.readBytes(out.resolve(EXIT))
                       .mapError(origin -> Causes.cause("manifest: effective-pom step did not run: no " + EXIT,
                                                        Option.some(origin)))
-                      .flatMap(bytes -> Result.lift(Causes::fromThrowable,
-                                                    () -> Integer.parseInt(new String(bytes, StandardCharsets.UTF_8).trim())));
+                      .flatMap(bytes -> HostText.number(EXIT,
+                                                        new String(bytes, StandardCharsets.UTF_8).trim()));
     }
 
-    private static Result<Integer> succeeded(int exit) {
+    private static Result<Long> succeeded(long exit) {
         return exit == 0
                ? success(exit)
                : Causes.cause("manifest: effective-pom rc=" + exit).result();

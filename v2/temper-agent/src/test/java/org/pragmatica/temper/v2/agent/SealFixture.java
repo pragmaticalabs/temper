@@ -216,7 +216,7 @@ final class SealFixture {
     }
 
     /// The command seam of the host: the unit's `show`, the window's reads.
-    CommandRunner runner() {
+    RendersEnvironment runner() {
         return this::run;
     }
 
@@ -231,7 +231,7 @@ final class SealFixture {
         return sealerOver(argv -> underManager(uid, argv));
     }
 
-    private Sealer sealerOver(CommandRunner commands) {
+    private Sealer sealerOver(RendersEnvironment commands) {
         return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, findings, DiskArchiveStore.diskArchiveStore(archives));
     }
 
