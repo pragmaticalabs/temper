@@ -87,4 +87,15 @@ class WorkspaceMutantsTest {
 
         assertThat(WorkspaceMutants.read(workspace, "mutants.json").isFailure()).isTrue();
     }
+
+    @Test
+    void aSymlinkedParentDirectoryLeadingOut_isRefused() throws Exception {
+        var workspace = workspace();
+        var outsideDir = Files.createDirectories(root.resolve("outside-dir"));
+
+        Files.writeString(outsideDir.resolve("mutants.json"), JSON);
+        Files.createSymbolicLink(workspace.resolve("defs"), outsideDir);
+
+        assertThat(WorkspaceMutants.read(workspace, "defs/mutants.json").isFailure()).isTrue();
+    }
 }
