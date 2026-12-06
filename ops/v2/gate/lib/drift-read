@@ -42,8 +42,8 @@ INPUTS = ("/etc/temper/host-gates.rows", "/etc/temper/terms")  # the two md5s th
 GATE_DIR = "/usr/local/lib/temper-v2/gate"  # the one root-owned prefix of the installed tree, which mirrors ops/v2 (C-V2-LAYOUT 2026-12-04)
 LEDGER_FORM = GATE_DIR + "/lib/ledger_form.py"  # the ledger grammar's one definition (ops/v2/gate/lib/ledger_form.py); the ONE place its path is named (C-LEDGER-FORM)
 PROGRAMS = ("/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run", GATE_DIR + "/controller-deploy",
-            GATE_DIR + "/drift-read", GATE_DIR + "/temper-pg-recreate", GATE_DIR + "/v1-closed", "/usr/local/sbin/seed-host")
-GATES = ("/usr/local/sbin/temper-gate", "/usr/local/bin/temper-gate")
+            GATE_DIR + "/drift-read", GATE_DIR + "/temper-pg-recreate", GATE_DIR + "/v1-closed", GATE_DIR + "/seed-host")
+GATE = GATE_DIR + "/temper-gate"  # the gate is installed at this one path (C-BB2-LEDGER-PATH 2): no PATH fallback, no second location
 USER_MANAGER = GATE_DIR + "/user-manager-cgroup"  # the ONE definition of the user manager's cgroup location (a data file, A1)
 # pseudo-filesystems named by fstype (§13.4.6 C-D1); `overlay` only under a container data root (CONTAINER_ROOTS)
 PSEUDO = frozenset(("proc", "sysfs", "cgroup2", "devpts", "mqueue", "debugfs", "tracefs", "securityfs", "pstore", "bpf",
@@ -717,9 +717,9 @@ def unit_paths():
 
 
 def gate_paths(o):
-    found = [g for g in GATES if present(g, "lstat")]
+    found = [GATE] if present(GATE, "lstat") else []
     if not found:
-        o.unread.append("the gate (temper-gate) is installed in none of " + ", ".join(GATES))
+        o.unread.append("the gate (temper-gate) is not installed at " + GATE)
     out = set(PROGRAMS) | set(found) | {LEDGER} | set(INPUTS)
     listing = host_read(GATE_DIR, "list")
     if listing.state == UNREADABLE:

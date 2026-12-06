@@ -66,8 +66,8 @@ final class DriftFixture implements AutoCloseable {
         for (var f : List.of("usr/bin/docker",
                              "usr/bin/systemctl",
                              "usr/bin/systemd-run",
-                             "usr/local/sbin/seed-host",
-                             "usr/local/sbin/temper-gate",
+                             "usr/local/lib/temper-v2/gate/seed-host",
+                             "usr/local/lib/temper-v2/gate/temper-gate",
                              "usr/local/lib/temper-v2/gate/drift-read",
                              "usr/local/lib/temper-v2/gate/v1-closed")) {
             put(f, "#!/bin/sh\n");
@@ -131,10 +131,10 @@ final class DriftFixture implements AutoCloseable {
 
             Files.writeString(ans.resolve("id." + user), user + "\n");
             Files.writeString(ans.resolve("sudoU." + user),
-                              "Matching Defaults entries for %s on h:\n    env_reset\n\nUser %s may run the following commands on h:\n    (root) NOPASSWD: /usr/local/sbin/temper-gate\n".formatted(user,
+                              "Matching Defaults entries for %s on h:\n    env_reset\n\nUser %s may run the following commands on h:\n    (root) NOPASSWD: /usr/local/lib/temper-v2/gate/temper-gate\n".formatted(user,
                                                                                                                                                                                                     user));
             Files.writeString(ans.resolve("sudon." + uid),
-                              "User %s may run the following commands on h:\n    (root) NOPASSWD: /usr/local/sbin/temper-gate\n".formatted(user));
+                              "User %s may run the following commands on h:\n    (root) NOPASSWD: /usr/local/lib/temper-v2/gate/temper-gate\n".formatted(user));
             Files.writeString(ans.resolve("passwd." + user), user + " L 2026-12-01 0 99999 7 -1\n");
         }
 

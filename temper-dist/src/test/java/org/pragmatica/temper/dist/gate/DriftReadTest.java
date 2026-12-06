@@ -177,7 +177,22 @@ class DriftReadTest {
 
     @Test
     void theGateNotInstalled_leavesD9Unread() throws Exception {
-        box.mutate(() -> Files.delete(box.root.resolve("usr/local/sbin/temper-gate")));
+        box.mutate(() -> Files.delete(box.root.resolve("usr/local/lib/temper-v2/gate/temper-gate")));
+        var out = box.compare();
+
+        assertThat(verdict(out, "D9")).isEqualTo("unread");
+        assertThat(out.out() + out.err()).contains("not installed at /usr/local/lib/temper-v2/gate/temper-gate");
+    }
+
+    /// C-BB2-LEDGER-PATH (2): the gate is installed at one path; a copy at either superseded location is not the gate.
+    @ParameterizedTest
+    @ValueSource(strings = {"usr/local/sbin/temper-gate", "usr/local/bin/temper-gate", "usr/local/lib/temper-gate/temper-gate"})
+    void aGateAtASupersededLocation_isNotTheGate_d9StaysUnread(String old) throws Exception {
+        box.mutate(() -> {
+            Files.delete(box.root.resolve("usr/local/lib/temper-v2/gate/temper-gate"));
+            box.put(old, "#!/bin/sh\n");
+        });
+
         assertThat(verdict(box.compare(), "D9")).isEqualTo("unread");
     }
 
@@ -303,12 +318,12 @@ class DriftReadTest {
     @Test
     void d2_aSudoLine_ForRootsViewAndForTheUidsOwn_isRed() throws Exception {
         box.answer("sudoU.temper",
-                   "User temper may run the following commands on h:\n    (root) NOPASSWD: /usr/local/sbin/temper-gate\n    (root) NOPASSWD: /usr/bin/systemctl\n");
+                   "User temper may run the following commands on h:\n    (root) NOPASSWD: /usr/local/lib/temper-v2/gate/temper-gate\n    (root) NOPASSWD: /usr/bin/systemctl\n");
         assertOnly(box.compare(), 82, "D2");
         box.answer("sudoU.temper",
-                   "User temper may run the following commands on h:\n    (root) NOPASSWD: /usr/local/sbin/temper-gate\n");
+                   "User temper may run the following commands on h:\n    (root) NOPASSWD: /usr/local/lib/temper-v2/gate/temper-gate\n");
         box.answer("sudon.2001",
-                   "User temper may run the following commands on h:\n    (root) NOPASSWD: /usr/local/sbin/temper-gate\n    (ALL) ALL\n");
+                   "User temper may run the following commands on h:\n    (root) NOPASSWD: /usr/local/lib/temper-v2/gate/temper-gate\n    (ALL) ALL\n");
         assertOnly(box.compare(), 82, "D2");
     }
 
@@ -877,7 +892,7 @@ class DriftReadTest {
                   ? ""
                   : "Runas and Command-specific defaults for temper:\n    %s\n\n".formatted(runas))
                + extra
-               + "User temper may run the following commands on h:\n    (root) NOPASSWD: /usr/local/sbin/temper-gate\n";
+               + "User temper may run the following commands on h:\n    (root) NOPASSWD: /usr/local/lib/temper-v2/gate/temper-gate\n";
     }
 
     @Test
@@ -898,11 +913,11 @@ class DriftReadTest {
 
     @Test
     void d2_aCommandSpecificDefaultsLine_isRed() throws Exception {
-        box.answer("sudoU.temper", sudoAnswer("env_reset", "Defaults!/usr/local/sbin/temper-gate !env_reset, setenv", ""));
+        box.answer("sudoU.temper", sudoAnswer("env_reset", "Defaults!/usr/local/lib/temper-v2/gate/temper-gate !env_reset, setenv", ""));
         var out = box.compare();
 
         assertOnly(out, 82, "D2");
-        assertThat(out.out()).contains("new: Defaults!/usr/local/sbin/temper-gate !env_reset, setenv");
+        assertThat(out.out()).contains("new: Defaults!/usr/local/lib/temper-v2/gate/temper-gate !env_reset, setenv");
     }
 
     @Test
