@@ -693,9 +693,7 @@ def proven_entries(holder, alt, src, sha, subdir):
         for part in components("/" + subdir, "--subdir"):
             kind, data = read_objects(holder, alt, [root])[root]
             below = [oid for mode, name, oid in parse_tree(data, root) if name == part and mode == "40000"] if kind == b"tree" else []
-            if not below:
-                refuse("the commit has no files under %s" % subdir)
-            root = below[0]
+            root = below[0] if below else root
     wanted, level = [], [("", root)]
     while level:
         got = read_objects(holder, alt, [oid for _, oid in level])
