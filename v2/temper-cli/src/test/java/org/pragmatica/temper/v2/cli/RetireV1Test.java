@@ -57,8 +57,15 @@ class RetireV1Test {
         assertThat(PathInstallFixtures.retired(home).resolve("lib/temper-cli.jar")).hasBinaryContent(PathInstallFixtures.V1_JAR);
     }
 
+    private static Path movesFile(Path home) {
+        var moves = PathInstallFixtures.retired(home).resolve("MOVES");
+
+        assertThat(Files.exists(moves)).as("retire-v1 must record its moves in MOVES (%s)", moves).isTrue();
+        return moves;
+    }
+
     private static String moves(Path home) throws Exception {
-        return Files.readString(PathInstallFixtures.retired(home).resolve("MOVES"));
+        return Files.readString(movesFile(home));
     }
 
     private static String expectedMoves(Path home) {
@@ -84,10 +91,10 @@ class RetireV1Test {
 
         PathInstallFixtures.fakeV1(home);
         PathInstallFixtures.retire(home);
-        var first = Files.readAllBytes(PathInstallFixtures.retired(home).resolve("MOVES"));
+        var first = Files.readAllBytes(movesFile(home));
         PathInstallFixtures.retire(home);
 
-        assertThat(Files.readAllBytes(PathInstallFixtures.retired(home).resolve("MOVES"))).isEqualTo(first);
+        assertThat(Files.readAllBytes(movesFile(home))).isEqualTo(first);
     }
 
     @Test
