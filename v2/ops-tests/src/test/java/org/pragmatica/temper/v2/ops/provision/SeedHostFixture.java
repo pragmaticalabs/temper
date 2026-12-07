@@ -190,6 +190,21 @@ final class SeedHostFixture {
                 shift 3
                 exec "$@"
                 """);
+        // the host's outgoing range: `-n` reads work/host.range (the kernel default before any apply), `-p FILE` applies the file's value unless work/sysctl.stuck exists
+        tool("sysctl", """
+                echo "sysctl $*" >> "$TRACE"
+                case "$1" in
+                  -n) cat "$WORK/host.range" 2>/dev/null || echo "32768 60999";;
+                  -p) [ -e "$WORK/sysctl.stuck" ] && exit 0
+                      sed -n 's/^net.ipv4.ip_local_port_range *= *//p' "$2" > "$WORK/host.range";;
+                esac
+                """);
+        // docker's child namespace: work/child.range, the wrapper's value before anything else says
+        tool("nsenter", """
+                echo "nsenter $*" >> "$TRACE"
+                cat "$WORK/child.range" 2>/dev/null || echo "32768 49151"
+                """);
+        tool("cat", "exec cat \"$@\"\n");
         tool("test", "exec test \"$@\"\n");
         tool("mkdir", "exec mkdir \"$@\"\n");
         tool("readlink", "exec readlink \"$@\"\n");
@@ -206,7 +221,7 @@ final class SeedHostFixture {
 
         Files.copy(script, installed, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         Files.copy(ROOT_IO, real, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        Files.writeString(wrapper, wrapperText(Files.readString(ROOT_IO).contains("\"symlink\"")));
+        Files.writeString(wrapper, wrapperText(Files.readString(ROOT_IO).contains("\"symlink\""), Files.readString(ROOT_IO).contains("90-temper-ports.conf")));
 
         for (var p : List.of(installed, real, wrapper)) {
             Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
@@ -219,9 +234,9 @@ final class SeedHostFixture {
         return installed;
     }
 
-    /// The root-io wrapper: logs `SUB ARGS` (global options dropped) to rio.log, then runs the real one. When the real root-io lacks `symlink` or
+    /// The root-io wrapper (while root-io's REMOVABLE list lacks the three port rows, `remove` of them is the same shim): logs `SUB ARGS` (global options dropped) to rio.log, then runs the real one. When the real root-io lacks `symlink` or
     /// `remove`, those two are a test shim (an atomic link, an unlink) that refuses anything the NEW verbs would refuse for a bare name or `../name`.
-    private static String wrapperText(boolean realHasVerbs) {
+    private static String wrapperText(boolean realHasVerbs, boolean realRemovesPorts) {
         return """
                 #!/bin/bash
                 D="$(cd "$(dirname "$0")" && pwd)"; WORK="$D/../../.."
@@ -242,14 +257,16 @@ final class SeedHostFixture {
                   mkdir -p "$(dirname "$root$link")" && ln -sfn "$target" "$root$link" || exit 13
                   exit 0
                 fi
-                if [ "%s" = false ] && [ "$sub" = remove ]; then
+                isport=false
+                case "${rest[0]}" in /etc/sysctl.d/90-temper-ports.conf|/usr/local/lib/temper-v2/dockerd-narrow|/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf) isport=true;; esac
+                if [ "$sub" = remove ] && { [ "%s" = false ] || { [ "$isport" = true ] && [ "%s" = false ]; }; }; then
                   p=${rest[0]}
                   [ -e "$root$p" ] || [ -L "$root$p" ] || { echo "ABSENT: $p" >&2; exit 10; }
                   rm -f "$root$p" || exit 13
                   exit 0
                 fi
                 exec "$D/root-io.real" "$@"
-                """.formatted(realHasVerbs, realHasVerbs);
+                """.formatted(realHasVerbs, realHasVerbs, realRemovesPorts);
     }
 
     static String uid() throws IOException, InterruptedException {
