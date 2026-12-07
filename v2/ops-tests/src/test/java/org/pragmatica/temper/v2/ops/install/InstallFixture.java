@@ -63,6 +63,7 @@ final class InstallFixture {
         Files.writeString(root.resolve("etc/passwd"), "root:x:0:0:root:/root:/bin/bash\ntemper:x:1001:1001:temper:/home/temper:/bin/bash\n");
         Files.writeString(root.resolve("etc/shadow"), "root:*:19000:0:99999:7:::\ntemper:!:19000:0:99999:7:::\n");
         Files.writeString(root.resolve("srv/temper/controller/bin/terra"), "#!/bin/sh\n");
+        Files.setPosixFilePermissions(root.resolve("srv/temper/controller/bin/terra"), PosixFilePermissions.fromString("rwxr-xr-x"));
         secret(ENV_FILE, "TERRA_API_KEYS__ADMIN__KEY=" + CANARY + "\n", "rw-------");
         secret(PW_FILE, CANARY + "-pw\n", "rw-------");
         writeTools();
