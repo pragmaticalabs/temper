@@ -111,9 +111,13 @@ class HostPollSourceReportsTheHostTest {
     }
 
     @Test
-    void aDriftReadThatCannotBeMade_sendsNoPoll(@TempDir Path root) {
+    void aDriftReadThatCannotBeMade_reportsHZeroAndListsPartitionDrift(@TempDir Path root) {
         var broken = (DriftSource) () -> Causes.cause("the manager pid could not be read").result();
 
-        assertThat(WiredFixture.source(withSlices(WiredFixture.quiet(root)), FakeTickets.empty(), PLENTY, Refusals.refusals(), broken, new ArrayList<>()).snapshot(1).isFailure()).isTrue();
+        var poll = WiredFixture.source(withSlices(WiredFixture.quiet(root)), FakeTickets.empty(), PLENTY, Refusals.refusals(), broken, new ArrayList<>()).snapshot(1);
+
+        assertThat(poll.isSuccess()).as("a drift read that cannot be made still polls, offering H=0").isTrue();
+        assertThat(poll.unwrap().h()).isZero();
+        assertThat(poll.unwrap().localAlarms()).containsExactly("partition-drift");
     }
 }
