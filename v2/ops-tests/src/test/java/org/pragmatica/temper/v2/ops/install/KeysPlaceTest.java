@@ -247,6 +247,28 @@ class KeysPlaceTest {
     }
 
     @Test
+    void aJdbcUrlThatDisagreesWithTheNamesFileIsRefused() throws Exception {
+        ready();
+        fx.pgNames("user temper\ndb temper\nport 55443\n");
+
+        var out = fx.place(KeysFixture.bigboyTar(keys), "--live", TIP);
+
+        assertThat(out.rc()).as("<<the file changed, the URL did not: the controller would dial the wrong database>>" + out.text()).isEqualTo(1);
+        assertNothingPlaced();
+    }
+
+    @Test
+    void aKeySetMadeFromAChangedNamesFileIsAcceptedWhenTheFileIsTheSame() throws Exception {
+        fx = new KeysFixture(tmp);
+        fx.pgNames("user appuser\ndb appdb\nport 55999\n");
+        keys = fx.generated();
+
+        var out = fx.place(KeysFixture.bigboyTar(keys), "--live", TIP);
+
+        assertThat(out.rc()).as(out.text()).isZero();
+    }
+
+    @Test
     void liveNeedsAHexTip() throws Exception {
         ready();
         for (var tip : List.of("", "zz", "not-a-sha")) {

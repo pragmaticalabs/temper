@@ -32,6 +32,7 @@ import tarfile
 
 ROOT_IO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "root-io"))
 GEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "temper-keys-gen")
+NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "temper2-pg.names")  # the one source of the database's user, name and port
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 INPUT_DIR = "/etc/temper"
 TIP = re.compile(r"[0-9a-f]{7,40}")
@@ -41,10 +42,8 @@ FILES = {"temperd.env": ("0600", None), "temper2-pg.pw": ("0600", None), "tunnel
 SETS = {"controller": tuple(FILES), "agent": ("agent.env",)}
 
 KEY, PASSWORD = rb"[0-9a-f]{64}", rb"[0-9a-f]{48}"
+NAMES_FORM = re.compile(rb"user (?P<user>[a-z_][a-z0-9_]{0,62})\ndb (?P<db>[a-z_][a-z0-9_]{0,62})\nport (?P<port>[1-9][0-9]{0,4})\n")
 # the form of each file, ONE regex each: a blank, extra, missing or reordered line does not match (Terra refuses to start on a blank key)
-ENV_FORM = re.compile(rb"TERRA_API_KEYS__AGENT__KEY=(?P<agent>" + KEY + rb")\nTERRA_API_KEYS__TUNNEL__KEY=(?P<tunnel>" + KEY + rb")\n"
-                      rb"TERRA_API_KEYS__SUBMIT__KEY=(?P<submit>" + KEY + rb")\nTERRA_API_KEYS__ADMIN__KEY=(?P<admin>" + KEY + rb")\n"
-                      rb"TERRA_DATABASE__JDBC_URL=jdbc:postgresql://127\.0\.0\.1:55442/temper\?user=temper&password=(?P<password>" + PASSWORD + rb")\n")
 FORMS = {"temper2-pg.pw": re.compile(rb"(?P<password>" + PASSWORD + rb")\n"),
          "tunnel.env": re.compile(rb"TEMPER_TUNNEL_KEY=(?P<tunnel>" + KEY + rb")\n"),
          "agent.env": re.compile(rb"TEMPER_AGENT_KEY=(?P<agent>" + KEY + rb")\n"),
@@ -120,11 +119,30 @@ def which_set(members):
     raise Refuse("the tar must hold exactly the five controller files or exactly agent.env; it holds %s" % (", ".join(sorted(names)) or "nothing"))
 
 
-def judge(members, which):
+def env_form(names):
+    """temperd.env's one regex, the JDBC URL's user, database and port taken from temper2-pg.names (never literals)."""
+    return re.compile(rb"TERRA_API_KEYS__AGENT__KEY=(?P<agent>" + KEY + rb")\nTERRA_API_KEYS__TUNNEL__KEY=(?P<tunnel>" + KEY + rb")\n"
+                      rb"TERRA_API_KEYS__SUBMIT__KEY=(?P<submit>" + KEY + rb")\nTERRA_API_KEYS__ADMIN__KEY=(?P<admin>" + KEY + rb")\n"
+                      rb"TERRA_DATABASE__JDBC_URL=jdbc:postgresql://127\.0\.0\.1:" + names["port"] + rb"/" + names["db"] + rb"\?user=" + names["user"]
+                      + rb"&password=(?P<password>" + PASSWORD + rb")\n")
+
+
+def read_names(ctx):
+    """The user, db and port of temper2-pg.names, read from this script's own tree through root-io (a fake root's code tree is the seam anchor)."""
+    anchor = ctx.args.seam_anchor
+    opts = ["--root", anchor or "/"] + (["--seam-anchor", anchor, "--seam-uid", ctx.args.seam_uid] if ctx.seam else [])
+    r = subprocess.run([ROOT_IO] + opts + ["read", NAMES[len(anchor):] if anchor else NAMES], env={"PATH": FIXED_PATH, "LC_ALL": "C"}, capture_output=True, check=False)
+    found = NAMES_FORM.fullmatch(r.stdout) if r.returncode == 0 else None
+    if not found:
+        raise Refuse("%s cannot be read as `user X`, `db X`, `port N` (root-io rc %d: %s)" % (NAMES, r.returncode, said(r)))
+    return found.groupdict()
+
+
+def judge(members, which, names):
     """The form of every member and the agreement between them. Messages name files, never values."""
     found = {}
     for name in SETS[which]:
-        form = ENV_FORM if name == "temperd.env" else FORMS[name]
+        form = env_form(names) if name == "temperd.env" else FORMS[name]
         m = form.fullmatch(members[name])
         if not m:
             raise Refuse("%s does not have its exact form (a blank, extra or missing line, or a value of the wrong shape)" % name)
@@ -202,7 +220,7 @@ def do_place(ctx, args):
         raise Refuse("stdin is larger than %d bytes" % MAX_TAR)
     members = read_tar(data)
     which = which_set(members)
-    judge(members, which)
+    judge(members, which, read_names(ctx) if which == "controller" else None)
     for name in SETS[which]:
         mode, group = FILES[name]
         print("plan write %s/%s %s root:%s" % (INPUT_DIR, name, mode, group or "root"))

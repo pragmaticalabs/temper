@@ -136,6 +136,37 @@ class KeysGenTest {
     }
 
     @Test
+    void theJdbcUrlsUserDatabaseAndPortAreTheNamesFilesAndNotLiterals() throws Exception {
+        var fx = new KeysFixture(tmp);
+        var shipped = Files.readString(KeysFixture.SRC.resolve("install/temper2-pg.names")).lines().collect(Collectors.toMap(l -> l.split(" ")[0], l -> l.split(" ")[1]));
+        var first = fx.generated();
+        var url = Files.readAllLines(first.resolve("temperd.env")).stream().filter(l -> l.startsWith("TERRA_DATABASE__JDBC_URL=")).findFirst().orElseThrow();
+
+        assertThat(url).as("<<the shipped file>>").startsWith("TERRA_DATABASE__JDBC_URL=jdbc:postgresql://127.0.0.1:" + shipped.get("port") + "/" + shipped.get("db") + "?user="
+                                                                + shipped.get("user") + "&password=");
+
+        fx.pgNames("user appuser\ndb appdb\nport 55999\n");
+
+        var second = fx.work.resolve("keys2");
+
+        assertThat(fx.gen(second).rc()).isZero();
+        assertThat(Files.readString(second.resolve("temperd.env"))).as("<<the file changed, so the URL must>>")
+                                                                    .contains("jdbc:postgresql://127.0.0.1:55999/appdb?user=appuser&password=");
+    }
+
+    @Test
+    void aNamesFileThatIsNotThreeLinesIsRefusedAndNoDirectoryIsLeft() throws Exception {
+        var fx = new KeysFixture(tmp);
+
+        fx.pgNames("user temper\ndb temper\n");
+
+        var out = fx.gen(fx.work.resolve("keys"));
+
+        assertThat(out.rc()).as(out.text()).isEqualTo(2);
+        assertThat(fx.work.resolve("keys")).doesNotExist();
+    }
+
+    @Test
     void theHostsRealSshKeygenMakesAKeyTheFormatCheckAccepts() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(Files.isExecutable(Path.of("/usr/bin/ssh-keygen")), "no /usr/bin/ssh-keygen on this host");
 

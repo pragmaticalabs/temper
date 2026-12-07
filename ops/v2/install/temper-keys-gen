@@ -24,7 +24,9 @@ import sys
 import tarfile
 
 API_KEYS = ("agent", "tunnel", "submit", "admin")
-PG_PORT, PG_DB, PG_USER = 55442, "temper", "temper"  # [guess] settled by the temper2-pg step: it must create this database and user on this port
+# the database's user, name and port have ONE source, beside this script (C-INSTALL-TUNNEL (2)): the temper2-pg step reads the same file
+NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "temper2-pg.names")
+NAMES_FORM = re.compile(r"user (?P<user>[a-z_][a-z0-9_]{0,62})\ndb (?P<db>[a-z_][a-z0-9_]{0,62})\nport (?P<port>[1-9][0-9]{0,4})\n")
 PRIVATE = re.compile(r"-----BEGIN OPENSSH PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END OPENSSH PRIVATE KEY-----\n")
 OWNER_ONLY = 0o600
 
@@ -57,12 +59,21 @@ def make_tar(directory, name, members):
     os.chmod(os.path.join(directory, name), OWNER_ONLY)
 
 
+def pg_names():
+    with open(NAMES, "r") as names:
+        found = NAMES_FORM.fullmatch(names.read())
+    if not found:
+        raise RuntimeError("%s is not `user X`, `db X`, `port N` lines" % NAMES)
+    return found.group("user"), found.group("db"), found.group("port")
+
+
 def build(directory, keygen):
+    user, db, port = pg_names()
     keys = {name: secrets.token_hex(32) for name in API_KEYS}
     password = secrets.token_hex(24)
     if len(set(keys.values())) != len(keys) or password in keys.values():
         raise RuntimeError("the random source repeated a value")
-    jdbc = "jdbc:postgresql://127.0.0.1:%d/%s?user=%s&password=%s" % (PG_PORT, PG_DB, PG_USER, password)
+    jdbc = "jdbc:postgresql://127.0.0.1:%s/%s?user=%s&password=%s" % (port, db, user, password)
     lines = ["TERRA_API_KEYS__%s__KEY=%s\n" % (name.upper(), keys[name]) for name in API_KEYS] + ["TERRA_DATABASE__JDBC_URL=%s\n" % jdbc]
     put(directory, "temperd.env", "".join(lines).encode())
     put(directory, "temper2-pg.pw", (password + "\n").encode())

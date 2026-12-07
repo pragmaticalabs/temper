@@ -53,6 +53,7 @@ final class KeysFixture {
         this.script = install.resolve("temper-keys");
         copy(SRC.resolve("install/temper-keys"), script);
         copy(SRC.resolve("install/temper-keys-gen"), install.resolve("temper-keys-gen"));
+        copy(SRC.resolve("install/temper2-pg.names"), install.resolve("temper2-pg.names"));
         copy(SRC.resolve("lib/root-io"), lib.resolve("root-io.real"));
         write(lib.resolve("root-io"), """
                 #!/bin/sh
@@ -107,6 +108,11 @@ final class KeysFixture {
         var file = work.resolve("groups");
 
         Files.writeString(file, (Files.exists(file) ? Files.readString(file) : "") + name + " " + group + "\n");
+    }
+
+    /// The one source of the database's user, name and port, as the fixture's install dir holds it from now on.
+    void pgNames(String text) throws IOException {
+        Files.writeString(ops.resolve("install/temper2-pg.names"), text);
     }
 
     void keygenFails() throws IOException {
