@@ -2,6 +2,7 @@
 # `export PATH="<dir>:$PATH"` from it. retire-v1.sh (N1) moves v1's shim here. The v1 shim looks for its jar at
 # $HOME/.local/lib/temper/temper-cli.jar, and retire-v1.sh moved that jar to $HOME/.local/lib/temper-v1-retired/lib/temper-cli.jar, so
 # printing this dir alone does not make the v1 CLI run again.
-# PENDING, not done (C-ROLLBACK-CLI, after #264 merges): temper-rollback will restore each file retire-v1.sh moved to its original
-# path, the exact inverse of every move, with no env var. Until that lands temper-rollback at this head does not restore the jar.
+# retire-v1.sh records every move it made in $HOME/.local/lib/temper-v1-retired/MOVES (original path, tab, retired path, one per line).
+# PENDING, not done (C-ROLLBACK-CLI, after #264 merges): temper-rollback consuming MOVES to move each file back to its original path,
+# the exact inverse of every move, with no env var. Until that lands temper-rollback at this head does not restore the jar.
 $HOME/.local/lib/temper-v1-retired/bin
