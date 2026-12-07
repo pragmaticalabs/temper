@@ -62,6 +62,7 @@ FLAGS = {"useradd": ("--create-home", "--shell", "--comment", "--password", "--s
          "usermod": ("--add-subuids", "--add-subgids"), "visudo": ("--check", "--file"),
          "loginctl": ("enable-linger",), "apt-get": ("install",), "systemctl": ("daemon-reload",), "dpkg-query": ("--show",)}
 REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+TOKEN = re.compile(r"%(.)", re.S)  # an sshd percent token; `%%u` is the escaped percent then `u`, never %u
 INCLUDE = re.compile(r"^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf\s*$", re.M)
 
 
@@ -484,8 +485,9 @@ def check_sshd(ctx, before):
     t = ctx.run("sshd", "-t", ok=range(0, 256))
     if t.returncode != 0:  # nothing was reloaded: the running sshd keeps its old configuration
         raise Failed("sshd -t rejects the configuration with %s: %s" % (SSHD_DROPIN, (t.stderr or t.stdout).strip()[:200]))
-    # sshd -T prints the token %u unexpanded (OpenSSH 9.6): expand it to the user the view was asked for, then compare
-    seen = sshd_view(ctx, TEMPER).decode("utf-8", "replace").lower().replace("%u", TEMPER).split("\n")
+    # sshd -T prints the token %u unexpanded (OpenSSH 9.6): expand that one token for the user the view was asked for, in one pass, case kept (the keyword
+    # is printed lowercase, a path is case-sensitive); every other token (%U, %h, %%, ...) stays as printed and so is not temper's key file
+    seen = TOKEN.sub(lambda m: TEMPER if m.group(1) == "u" else m.group(0), sshd_view(ctx, TEMPER).decode("utf-8", "replace")).split("\n")
     if "authorizedkeysfile " + KEY_DIR + "/" + TEMPER not in seen:
         raise Failed("sshd -T does not select %s for user %s: check %s" % (KEY_FILE, TEMPER, SSHD_DROPIN))
     for user, view in before.items():
