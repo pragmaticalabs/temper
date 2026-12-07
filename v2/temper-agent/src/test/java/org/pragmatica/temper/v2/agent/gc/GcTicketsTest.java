@@ -199,4 +199,17 @@ class GcTicketsTest {
         assertThat(GcTickets.read(tickets, listing(List.of(id), java.util.Set.of(), THEN, THEN)).unwrap())
             .containsExactly(GcTicket.unsettled(id.value(), THEN, Option.none()));
     }
+
+    /// C-V274-GUESSES (2): GC due on the cached path. A settled, stored, un-acked ticket whose cached birth is past the ticket life is planned for collection (out, workspace, directory) from the index alone, and the same ticket a second
+    /// before its life ends is not. The ticket directory does not exist, so nothing of it is read.
+    @Test
+    void aSettledStoredTicketPastItsLifeIsCollectedFromTheCachedBirth() {
+        var stored = TicketId.ticketId("s00000000002").unwrap();
+        var now = THEN.plus(GcPlan.TICKET_LIFE).plusSeconds(1);
+        var known = listing(List.of(stored), java.util.Set.of(stored), THEN, THEN);
+        var read = GcTickets.read(tickets, known).unwrap();
+
+        assertThat(GcPlan.plan(now, GcFixture.KEEP, read)).containsExactly(new GcTarget.Output(stored.value()), new GcTarget.Workspace(stored.value()), new GcTarget.TicketDir(stored.value()));
+        assertThat(GcPlan.plan(THEN.plus(GcPlan.TICKET_LIFE).minusSeconds(1), GcFixture.KEEP, read)).isEmpty();
+    }
 }
