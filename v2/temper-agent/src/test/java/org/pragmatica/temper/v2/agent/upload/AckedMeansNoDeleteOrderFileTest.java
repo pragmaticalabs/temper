@@ -25,6 +25,11 @@ class AckedMeansNoDeleteOrderFileTest {
         return OnDiskGcTickets.read(tickets).unwrap().stream().filter(ticket -> ticket.id().equals(id)).findFirst().orElseThrow().acknowledgedAt();
     }
 
+    /// The ticket id (wire form) of the directory that holds this one file of the cleanup.
+    private static String held(String file) {
+        return "t%011d".formatted(AckHandler.DELETE_ORDER.indexOf(file) + 1);
+    }
+
     @Test
     void theHandlersListIsNotEmpty_soTheTestBelowHasSomethingToHold() {
         assertThat(AckHandler.DELETE_ORDER).isNotEmpty();
@@ -33,21 +38,21 @@ class AckedMeansNoDeleteOrderFileTest {
     @Test
     void aDirectoryHoldingAnyOneOfTheFilesIsNotAcknowledged() throws IOException {
         for (var file : AckHandler.DELETE_ORDER) {
-            var dir = Files.createDirectories(tickets.resolve("t-" + file));
+            var dir = Files.createDirectories(tickets.resolve(held(file)));
 
             Files.writeString(dir.resolve(file), "x");
         }
 
-        assertThat(AckHandler.DELETE_ORDER).allSatisfy(file -> assertThat(acknowledgedAt("t-" + file)).as(file).isEqualTo(Option.<Instant> none()));
+        assertThat(AckHandler.DELETE_ORDER).allSatisfy(file -> assertThat(acknowledgedAt(held(file))).as(file).isEqualTo(Option.<Instant> none()));
     }
 
     @Test
     void aDirectoryHoldingNoneOfThemIsAcknowledgedAtItsOwnModificationTime() throws IOException {
-        var dir = Files.createDirectories(tickets.resolve("cleaned"));
+        var dir = Files.createDirectories(tickets.resolve("t00000000099"));
 
         Files.writeString(dir.resolve("unit.json"), "x");
         Files.setLastModifiedTime(dir, FileTime.from(THEN));
 
-        assertThat(acknowledgedAt("cleaned")).isEqualTo(Option.some(THEN));
+        assertThat(acknowledgedAt("t00000000099")).isEqualTo(Option.some(THEN));
     }
 }
