@@ -125,6 +125,7 @@ class CutoverIT {
                     var rel = root().relativize(p).toString();
                     if (rel.isEmpty() || rel.startsWith("var/lib/temper-cutover") || rel.equals("fake/procs") || rel.equals("fake/um-pending")
                         || V2_UNITS.stream().anyMatch(u -> rel.equals("fake/units/system/" + u))
+                        || rel.equals("fake/units/temper-user")
                         || V2_USER_UNITS.stream().anyMatch(u -> rel.equals("fake/units/temper-user/" + u))) { continue; }
                     out.put(rel, Files.isDirectory(p) ? "<dir>" : Files.readString(p));
                 }
