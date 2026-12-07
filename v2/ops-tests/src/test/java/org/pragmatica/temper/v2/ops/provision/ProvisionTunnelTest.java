@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ProvisionTunnelTest {
     static final String TUNNEL_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItunnelkeytunnelkeytunnelkeytunnelkey tunnel@bigboy";
     static final String LINE = "restrict,port-forwarding,permitlisten=\"127.0.0.1:8443\",permitopen=\"127.0.0.1:8443\",command=\"/usr/sbin/nologin\" " + TUNNEL_KEY;
-    static final String DROPIN = "Match User temper\nAuthorizedKeysFile /etc/ssh/authorized_keys/%u\nClientAliveInterval 15\nClientAliveCountMax 3\nAllowStreamLocalForwarding local\n";
+    static final String DROPIN = "Match User temper\nAuthorizedKeysFile /etc/ssh/authorized_keys/%u\nClientAliveInterval 15\nClientAliveCountMax 3\nAllowStreamLocalForwarding no\n";
 
     @TempDir
     Path work;

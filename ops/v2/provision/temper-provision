@@ -50,9 +50,9 @@ SSHD_DROPIN = SSHD_DROPIN_DIR + "/90-temper-login.conf"
 KEY_DIR = "/etc/ssh/authorized_keys"  # root-owned: a key file the unprivileged account could write would be a way to grant itself access
 KEY_FILE = KEY_DIR + "/" + TEMPER
 # ClientAlive 15/3: sshd ends a dead tunnel session (and frees its remote bind) after Interval x (CountMax + 1); the design's bound is 75 s (D:988-993).
-# AllowStreamLocalForwarding local: `permitlisten` gates TCP only, so without it the tunnel key could still bind a unix-socket listener (-R /path) as uid temper;
-# `local` keeps -L unix forwards for the login key and refuses every remote one (tested against a real sshd, TunnelSshdTest).
-DROPIN_TEXT = ("Match User %s\nAuthorizedKeysFile %s/%%u\nClientAliveInterval 15\nClientAliveCountMax 3\nAllowStreamLocalForwarding local\n" % (TEMPER, KEY_DIR))
+# AllowStreamLocalForwarding no: `permitlisten` and `permitopen` gate TCP only, so a unix-socket forward (-R /path binds a socket as uid temper; -L to a socket
+# such as a docker socket reaches it as uid temper) stays open for the login key, which has neither option. The tunnel uses TCP -R only (TunnelSshdTest, real sshd).
+DROPIN_TEXT = ("Match User %s\nAuthorizedKeysFile %s/%%u\nClientAliveInterval 15\nClientAliveCountMax 3\nAllowStreamLocalForwarding no\n" % (TEMPER, KEY_DIR))
 # The tunnel key's line: a transport only. `restrict` drops pty, agent, X11 and rc; `port-forwarding` re-enables forwards, so `permitlisten` limits -R to the
 # controller port and `permitopen` limits -L/-D (and -L to a unix socket) to the same port (`none` is not valid in authorized_keys: sshd_config only); any
 # command runs nologin, which `ssh -N` never asks for.

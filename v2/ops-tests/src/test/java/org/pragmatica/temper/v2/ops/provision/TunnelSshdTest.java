@@ -77,6 +77,7 @@ class TunnelSshdTest {
         final int port = freePort();
         final int fwd = freePort();
         final Path clientKey = work.resolve("tunnel-key");
+        final Path loginKey = work.resolve("login-key");
         final Path sshdLog = work.resolve("sshd.log");
         final Path agentSock = work.resolve("agent.sock");
         final String user = System.getProperty("user.name");
@@ -88,11 +89,13 @@ class TunnelSshdTest {
             }
 
             run(List.of(KEYGEN.toString(), "-q", "-t", "ed25519", "-C", "tunnel-test", "-N", "", "-f", clientKey.toString()));
+            run(List.of(KEYGEN.toString(), "-q", "-t", "ed25519", "-C", "login-test", "-N", "", "-f", loginKey.toString()));
             run(List.of(KEYGEN.toString(), "-q", "-t", "ed25519", "-N", "", "-f", work.resolve("host-key").toString()));
 
             var f = new ProvisionFixture(work.resolve("fx"));
 
             f.plant("tunnel.pub", Files.readString(work.resolve("tunnel-key.pub")));
+            f.plant("login.pub", Files.readString(work.resolve("login-key.pub")));
 
             var r = f.provision(ProvisionFixture.SCRIPT, "--live", "--tunnel-key", "/tunnel.pub");
 
@@ -126,7 +129,11 @@ class TunnelSshdTest {
         }
 
         List<String> ssh(String... args) {
-            var c = new ArrayList<String>(List.of(SSH.toString(), "-F", "/dev/null", "-i", clientKey.toString(), "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=no", "-o",
+            return sshWith(clientKey, args);
+        }
+
+        List<String> sshWith(Path key, String... args) {
+            var c = new ArrayList<String>(List.of(SSH.toString(), "-F", "/dev/null", "-i", key.toString(), "-o", "IdentitiesOnly=yes", "-o", "StrictHostKeyChecking=no", "-o",
                                                   "UserKnownHostsFile=/dev/null", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-p", String.valueOf(port)));
 
             c.addAll(List.of(args));
@@ -151,7 +158,12 @@ class TunnelSshdTest {
 
         /// A forward-only ssh (`-N`); the caller destroys nothing: @AfterEach does.
         Fwd forward(String... args) throws Exception {
-            var all = ssh(args);
+            return forwardWith(clientKey, args);
+        }
+
+        /// the same, with the LOGIN key: the drop-in's sshd_config lines apply to it, the tunnel line's options do not
+        Fwd forwardWith(Path key, String... args) throws Exception {
+            var all = sshWith(key, args);
 
             all.add(all.size() - 1, "-N");
             all.add(all.size() - 1, "-o");
@@ -327,6 +339,39 @@ class TunnelSshdTest {
             Thread.sleep(1500);
             assertThat(target.accept()).as("the unix socket was never reached").isNull();
         }
+    }
+
+    // The drop-in applies to the login key too, whose line has no permitopen: only `AllowStreamLocalForwarding no` refuses a unix-socket forward for it.
+    @Test
+    void theLoginKeyCannotForwardToOrFromAUnixSocketEither() throws Exception {
+        var rig = new Rig();
+        var sock = Path.of(work.toString(), "l.sock");
+
+        try (var target = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+            target.bind(UnixDomainSocketAddress.of(sock));
+            target.configureBlocking(false);
+
+            var lp = freePort();
+            var f = rig.forwardWith(rig.loginKey, "-L", "127.0.0.1:" + lp + ":" + sock);
+
+            await(() -> listening(lp), "the local listener; ssh said: " + text(f.out()));
+
+            try (var s = new Socket("127.0.0.1", lp)) {
+                s.getOutputStream().write('x');
+                s.setSoTimeout(5000);
+                s.getInputStream().read();
+            } catch (IOException ignored) {
+                // a refused channel closes the connection
+            }
+
+            Thread.sleep(1500);
+            assertThat(target.accept()).as("the login key reached a unix socket through -L").isNull();
+        }
+
+        var r = rig.forwardWith(rig.loginKey, "-R", work.resolve("lr.sock") + ":127.0.0.1:" + rig.fwd);
+
+        assertThat(r.exitedWithin(15)).as("ssh must give up on the unix listener: " + text(r.out())).isTrue();
+        assertThat(text(r.out())).contains("remote port forwarding failed");
     }
 
     private static void assertThatNever(ServerSocket target) throws IOException {
