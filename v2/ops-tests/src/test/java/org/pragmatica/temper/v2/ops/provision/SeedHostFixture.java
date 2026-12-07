@@ -176,6 +176,8 @@ final class SeedHostFixture {
                 echo "systemctl $*" >> "$TRACE"
                 case "$*" in
                   *daemon-reload*) [ -e "$WORK/systemctl.fail" ] && { echo "systemctl: Failed to reload" >&2; exit 1; }; exit 0;;
+                  show*) cat "$WORK/slice.effective" 2>/dev/null || echo user.slice; exit 0;;
+                  restart*) echo temper.slice > "$WORK/slice.effective"; echo "$$" > "$WORK/agent.pid"; exit 0;;
                   is-active*) [ -e "$WORK/agent.active" ] && { echo active; exit 0; }; echo inactive; exit 3;;
                   list-units*) [ -e "$WORK/jobs.loaded" ] && cat "$WORK/jobs.loaded"; exit 0;;
                 esac
@@ -367,6 +369,15 @@ final class SeedHostFixture {
         var text = rioLog();
 
         return text.isEmpty() ? 0 : text.split("\n").length;
+    }
+
+    /// the systemctl calls of the run so far, one `systemctl ARGS` line each
+    List<String> systemctlCalls() throws IOException {
+        return Files.readAllLines(trace).stream().filter(l -> !l.isBlank()).toList();
+    }
+
+    List<String> restarts() throws IOException {
+        return systemctlCalls().stream().filter(l -> l.startsWith("systemctl restart")).toList();
     }
 
     List<String> dropLines() throws IOException {

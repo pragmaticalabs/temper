@@ -134,7 +134,7 @@ class SeedHostUnseedTest {
     @Test
     void aLoadedJobUnitRefusesAndNothingIsRemoved() throws Exception {
         seeded();
-        fx.plant("jobs.loaded", "temper-job-7.service loaded active running a job\n");
+        Files.writeString(work.resolve("jobs.loaded"), "temper-job-7.service loaded active running a job\n");
 
         var before = fx.snapshot();
         var rioLines = fx.rioLines();
