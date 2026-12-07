@@ -55,7 +55,7 @@ STAGES = ("S2", "S3")
 HOST_RANGE, DOCKER_RANGE = (49152, 60999), (32768, 49151)
 RANGE_KEY = "net.ipv4.ip_local_port_range"
 PORTS_CONF = "/etc/sysctl.d/90-temper-ports.conf"
-WRAPPER = "/usr/local/lib/temper-v2/dockerd-narrow"
+WRAPPER = "/usr/local/lib/temper-v2/dockerd-narrow"  # LIB code (ops/v2/lib/dockerd-narrow), installed by the installer: referenced here, never written or removed
 DOCKER_DROPIN = "/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf"
 SYSTEM = "/etc/systemd/system"
 # the terms a cap or a check reads
@@ -94,8 +94,7 @@ ROWS = [
     Row("w14", "S3", "file", SYSTEM + "/system.slice.d/90-temper.conf", derived=True, arg="standing-cap"),
     Row("w18", "S3", "file", SYSTEM + "/user-<T>.slice.d/90-temper.conf", derived=True, arg="uid-cap"),
     Row("wp1", "S2", "file", PORTS_CONF, arg="host-ports"),
-    Row("wp2", "S2", "file", WRAPPER, mode=0o755, arg="docker-wrapper"),
-    Row("wp3", "S2", "file", DOCKER_DROPIN, arg="docker-dropin"),
+    Row("wp2", "S2", "file", DOCKER_DROPIN, arg="docker-dropin"),
     Row("w12", "S2", "ledger", LEDGER),
 ]
 LEDGER_ROW = ROWS[-1]
@@ -120,8 +119,6 @@ def content(row, v):
                 "[Install]\nWantedBy=default.target\n")
     if row.arg == "host-ports":
         return "%s = %d %d\n" % (RANGE_KEY, HOST_RANGE[0], HOST_RANGE[1])
-    if row.arg == "docker-wrapper":
-        return ('#!/bin/sh\nnsenter -n"$ROOTLESSKIT_STATE_DIR/netns" sysctl -w %s="%d %d" >&2\nexec dockerd "$@"\n' % (RANGE_KEY, DOCKER_RANGE[0], DOCKER_RANGE[1]))
     if row.arg == "docker-dropin":
         return "[Service]\nEnvironment=DOCKERD=%s\n" % WRAPPER
     if row.arg == "login-cap":
@@ -487,19 +484,34 @@ def parse_range(text, what):
     return int(f[0]), int(f[1])
 
 
+def check_wrapper(ctx):
+    """I16 (C-R1-TC-PORTS-3): the wrapper the wp2 drop-in names is in LIB, root-owned 0755: the installer's, which temper cannot edit"""
+    if read_bytes(ctx, WRAPPER) is None:
+        raise Refuse("%s is absent: the installer has not installed LIB" % WRAPPER)
+    mode, uid = mode_of(ctx, WRAPPER)
+    if uid != ctx.trusted_uid or mode != 0o755:
+        raise Refuse("%s is owned by uid %d with mode %o: not root's 0755" % (WRAPPER, uid, mode))
+
+
+def live_child(ctx):
+    """docker's child-namespace port range as it is NOW (read through nsenter), None when docker is not running"""
+    pid_file = ctx.p("/run/user/%s/dockerd-rootless/child_pid" % ctx.uid_t)
+    r = as_temper(ctx, "cat", pid_file, ok=(0, 1))
+    if r.returncode != 0:
+        return None
+    pid = r.stdout.strip()
+    if not pid.isdigit():
+        raise Refuse("%s does not hold a pid" % pid_file)
+    out = host_read(ctx, "nsenter", "-t", pid, "-U", "-n", "--preserve-credentials", "sysctl", "-n", RANGE_KEY)[1]
+    return parse_range(out.decode("utf-8", "replace"), "docker's child " + RANGE_KEY)
+
+
 def check_ports(ctx):
     """I15 (C-R1-TC-PORTS-2): the host's outgoing range and docker's child-namespace range are disjoint. Read as they are: the host sysctl, and, when docker runs, the
     child value in its namespace (a docker that is not running will have the wrapper's range, which is a constant of this script)."""
     host = parse_range(host_read(ctx, "sysctl", "-n", RANGE_KEY)[1].decode("utf-8", "replace"), "the host " + RANGE_KEY)
-    child, where = DOCKER_RANGE, "the range the wrapper sets"
-    pid_file = ctx.p("/run/user/%s/dockerd-rootless/child_pid" % ctx.uid_t)
-    r = as_temper(ctx, "cat", pid_file, ok=(0, 1))
-    if r.returncode == 0:
-        pid = r.stdout.strip()
-        if not pid.isdigit():
-            raise Refuse("%s does not hold a pid" % pid_file)
-        out = host_read(ctx, "nsenter", "-t", pid, "-U", "-n", "--preserve-credentials", "sysctl", "-n", RANGE_KEY)[1]
-        child, where = parse_range(out.decode("utf-8", "replace"), "docker's child " + RANGE_KEY), "docker's range in its namespace"
+    live = live_child(ctx)
+    child, where = (DOCKER_RANGE, "the range the wrapper sets") if live is None else (live, "docker's range in its namespace")
     if host[0] <= child[1] and child[0] <= host[1]:
         raise Refuse("the host range %d-%d overlaps %s %d-%d (restart temper-docker if its range is the old one)" % (host[0], host[1], where, child[0], child[1]))
 
@@ -514,6 +526,7 @@ def apply(ctx):
     e = temper_identity(ctx)
     preflight_rootless(ctx, e)
     v, m_ppm = check_terms(ctx)
+    check_wrapper(ctx)
     lines = ledger_lines(ctx)
     installed_digests(ctx)
     plan = []
@@ -528,9 +541,10 @@ def apply(ctx):
     changed = [r for r, st in plan if st == "DO"]
     finished = described(ctx, lines)
     restart = effective_slice(ctx) != "temper.slice"
-    if restart and not ctx.args.move and in_use(ctx):
-        raise Refuse("user@%s must restart to enter temper.slice and a job or the agent is running: stop them, or pass --move" % ctx.uid_t)
-    if not changed and finished and not restart:
+    docker_stale = live_child(ctx) not in (None, DOCKER_RANGE)
+    if (restart or docker_stale) and not ctx.args.move and in_use(ctx):
+        raise Refuse("user@%s or temper-docker must restart (the slice or docker's port range) and a job or the agent is running: stop them, or pass --move" % ctx.uid_t)
+    if not changed and finished and not restart and not docker_stale:
         check_ports(ctx)
         print("DONE nothing changed: no ledger line")
         return 0
@@ -544,6 +558,10 @@ def apply(ctx):
     if restart:
         ctx.run("systemctl", "restart", "user@%s.service" % ctx.uid_t)
         print("act  restart user@%s.service" % ctx.uid_t)
+    if live_child(ctx) not in (None, DOCKER_RANGE):
+        ctx.run("systemctl", "--user", "-M", TEMPER + "@", "restart", "temper-docker")
+        print("act  restart temper-docker")
+        restart = True
     check_ports(ctx)
     if not changed and finished:
         print("DONE restarted only: no ledger line")
