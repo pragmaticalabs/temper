@@ -34,7 +34,7 @@ RECORD = INPUT_DIR + "/provisioned"  # "<name> <uid>" per uid a temper installer
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "useradd": "/usr/sbin/useradd", "systemctl": "/usr/bin/systemctl", "docker": "/usr/bin/docker",
               "curl": "/usr/bin/curl", "ss": "/usr/bin/ss", "journalctl": "/usr/bin/journalctl", "test": "/usr/bin/test",
-              "temper-terms": LIB + "/terms/temper-terms"}  # root runs temper-terms from LIB only, never from a temper-owned path
+              "temper-terms": LIB + "/terms/temper-terms", "temper-keys": LIB + "/install/temper-keys"}  # root runs temper-terms from LIB only, never from a temper-owned path
 HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -208,6 +208,7 @@ CONTROLLER = "127.0.0.1:8443"
 POST = ("-/bin/sh -c 'exec /usr/bin/curl -fsS --max-time 10 -H \"X-API-Key: $$TEMPER_TUNNEL_KEY\" --data %s http://" + CONTROLLER + "/api/v1/hosts/%%i/tunnel'")
 UNIT_TEXT = ("[Unit]\nDescription=temper reverse tunnel to %i (the controller port " + CONTROLLER + ")\nAfter=network-online.target\nWants=network-online.target\n\n"
              "[Service]\nUser=temper\nNoNewPrivileges=yes\nEnvironmentFile=" + TUNNEL_ENV + "\n"
+             "ExecStartPre=+" + LIB + "/install/temper-keys check controller\n"
              "ExecStartPre=" + POST % "starting" + "\n"
              "ExecStart=/usr/bin/ssh -N -F " + TUNNEL_CONF + " -R " + CONTROLLER + ":" + CONTROLLER + " -o ExitOnForwardFailure=yes -o ServerAliveInterval=15"
              " -o ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
@@ -263,6 +264,12 @@ def tunnel_steps(ctx):
                 return "REFUSE", "%s is mode %o uid %d (want %o, the trusted uid)" % (path, mode, uid, want), ""
         return "SKIP", "tunnel.env 0600 and tunnel-key 0640, owned by root (existence, mode and owner only; content never read)", ""
 
+    def plan_keys(ctx):
+        """C-V268-R1 (b): the same check the unit runs before every start; a key set that fails it refuses the install, so the unit never lands pointing at it.
+        A tool that is absent or exits non-zero is root-io's UNREADABLE, a REFUSE before the first write."""
+        host_read(ctx, "temper-keys", "check", "controller")
+        return "SKIP", "temper-keys check controller passes", ""
+
     def plan_unit(ctx):
         st, d = file_state(ctx, TUNNEL_UNIT, UNIT_TEXT.encode(), 0o644)
         return st, d, "rm " + TUNNEL_UNIT + "; systemctl daemon-reload"
@@ -294,7 +301,8 @@ def tunnel_steps(ctx):
 
     conf_owns = lambda t: ("Host %s\n" % a.host) in t
     known_owns = lambda t: any(l.split(" ")[0] == a.host for l in t.splitlines() if l.strip())
-    return [("secrets", plan_secrets, lambda ctx: None),
+    return [("keys-check", plan_keys, lambda ctx: None),
+            ("secrets", plan_secrets, lambda ctx: None),
             ("unit", plan_unit, act_unit),
             ("ssh-conf", plan_file(TUNNEL_CONF, block, conf_owns, "remove the Host %s block from %s" % (a.host, TUNNEL_CONF)), act_file(TUNNEL_CONF, block)),
             ("known-hosts", plan_file(TUNNEL_KNOWN, known, known_owns, "remove the %s line from %s" % (a.host, TUNNEL_KNOWN)), act_file(TUNNEL_KNOWN, known)),

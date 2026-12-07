@@ -65,6 +65,18 @@ final class TunnelFixture {
                 exit 0
                 """);
         Files.setPosixFilePermissions(systemctl, PosixFilePermissions.fromString("rwxr-xr-x"));
+
+        // the real temper-keys comes with #268; this one logs its argv and exits non-zero while `keys.fail` exists
+        var keys = tools.resolve("temper-keys");
+
+        Files.writeString(keys, """
+                #!/bin/bash
+                WORK="$(cd "$(dirname "$0")/.." && pwd)"
+                echo "temper-keys $*" >> "$WORK/trace.log"
+                [ -e "$WORK/keys.fail" ] && { echo "temper-keys: controller key set is incomplete" >&2; exit 1; }
+                exit 0
+                """);
+        Files.setPosixFilePermissions(keys, PosixFilePermissions.fromString("rwxr-xr-x"));
         tighten();
     }
 
@@ -79,6 +91,10 @@ final class TunnelFixture {
 
     void chmod(String rel, String perms) throws IOException {
         Files.setPosixFilePermissions(root.resolve(rel), PosixFilePermissions.fromString(perms));
+    }
+
+    void flag(String name) throws IOException {
+        Files.writeString(work.resolve(name), "1");
     }
 
     void remove(String rel) throws IOException {

@@ -52,6 +52,30 @@ class TunnelInstallTest {
         assertThat(u).contains("X-API-Key", "/api/v1/hosts/%i/tunnel").doesNotContain(TunnelFixture.CANARY);
     }
 
+    // C-V268-R1 (b): the unit refuses to start on a controller key set that fails the check, as root (`+`), before it posts or dials anything.
+    @Test
+    void theUnitRunsTheKeysCheckAsRootBeforeAnythingElse() throws Exception {
+        var fx = fx();
+
+        assertThat(fx.tunnel(true, "cloudbb-9", TunnelFixture.HOSTKEY).rc()).isZero();
+
+        var u = fx.file(TunnelFixture.UNIT);
+        var check = "ExecStartPre=+/usr/local/lib/temper-v2/install/temper-keys check controller\n";
+
+        assertThat(u).contains(check);
+        assertThat(u.indexOf(check)).as("the check is the first start step").isLessThan(u.indexOf("ExecStartPre=-")).isLessThan(u.indexOf("ExecStart=/"));
+        assertThat(fx.traceText()).as("the installer ran the same check").contains("temper-keys check controller");
+    }
+
+    @Test
+    void aFailingKeysCheckRefusesTheInstall() throws Exception {
+        var fx = fx();
+
+        fx.flag("keys.fail");
+        refused("keys check fails", fx, "cloudbb-9", TunnelFixture.HOSTKEY);
+        assertThat(fx.tunnel(false, "cloudbb-9", TunnelFixture.HOSTKEY).out()).as("the dry run refuses too").contains("REFUSE");
+    }
+
     // G12: a down controller (or a 404 for a host with no row) must not stop the transport; the failure stays visible in the journal.
     @Test
     void thePostsCannotStopTheTransportAndTheirFailuresAreJournaled() throws Exception {
