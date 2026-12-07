@@ -236,4 +236,28 @@ Security details are available in apt-secure(8).
         assertThat(names).as("<<m02 the fixture fakes tools>>").isNotEmpty();
         assertThat(out.strip()).as("<<m02 tools missing from REAL_TOOLS>>").isEqualTo("bad=");
     }
+
+    /// v267a probe P1: sshd -T on stock OpenSSH 9.6 prints %U (numeric uid) verbatim (cloudbb-12 probe); sshd then reads /etc/ssh/authorized_keys/<uid>, not temper's key file.
+    @Test
+    void probeP1_upperUTokenIsNotTemperKeyFile() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.flag("sshd.upperU");
+
+        var r = f.live(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as("<<P1 sshd selects %%U: live rc must be non-zero>> %s", r.out()).isNotZero();
+    }
+
+    /// v267a control C1: %%u (a literal %u file name) must not read as temper's key file; shows the Failed path is reachable.
+    @Test
+    void probeC1_escapedPercentIsNotTemperKeyFile() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.flag("sshd.pctpct");
+
+        var r = f.live(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as("<<C1 sshd selects %%%%u: live rc must be non-zero>> %s", r.out()).isNotZero();
+    }
 }

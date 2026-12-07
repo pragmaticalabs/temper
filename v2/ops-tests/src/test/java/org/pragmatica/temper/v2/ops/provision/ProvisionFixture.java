@@ -199,6 +199,8 @@ final class ProvisionFixture {
                         # `sshd.say`: the file's lines are printed verbatim (a drop-in whose key path is some other string than temper's)
                         [ -e "$WORK/sshd.say" ] && { cat "$WORK/sshd.say"; exit 0; }
                         # `sshd.stock`: OpenSSH 9.6 prints the token %u unexpanded (r1, 03-provision-F4-sshd.txt)
+                        [ -e "$WORK/sshd.upperU" ] && { echo "authorizedkeysfile /etc/ssh/authorized_keys/%U"; exit 0; }
+                        [ -e "$WORK/sshd.pctpct" ] && { echo "authorizedkeysfile /etc/ssh/authorized_keys/%%u"; exit 0; }
                         [ -e "$WORK/sshd.stock" ] && { echo "authorizedkeysfile /etc/ssh/authorized_keys/%u"; echo "authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2"; exit 0; }
                         echo "authorizedkeysfile /etc/ssh/authorized_keys/temper"; exit 0
                       fi
