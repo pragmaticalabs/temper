@@ -118,7 +118,7 @@ final class ProvisionScenarios {
         assertThat(Files.readString(root.resolve("etc/ssh/authorized_keys/temper"))).as("<<result login key at the root-owned path>>").isEqualTo(ProvisionFixture.KEY + "\n");
         assertThat(Files.exists(root.resolve("home/temper/.ssh"))).as("<<result nothing under ~temper/.ssh>>").isFalse();
         assertThat(Files.readString(root.resolve("etc/ssh/sshd_config.d/90-temper-login.conf"))).as("<<result sshd drop-in>>")
-                                                                                              .isEqualTo("Match User temper\nAuthorizedKeysFile /etc/ssh/authorized_keys/%u\n");
+                                                                                              .isEqualTo("Match User temper\nAuthorizedKeysFile /etc/ssh/authorized_keys/%u\nClientAliveInterval 15\nClientAliveCountMax 3\nAllowStreamLocalForwarding local\n");
         assertThat(Files.readString(root.resolve("etc/ssh/sshd_config"))).as("<<result sshd_config is never edited>>").doesNotContain("temper");
         assertThat(Files.readString(root.resolve("etc/subuid"))).startsWith("temper:");
 
