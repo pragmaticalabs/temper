@@ -20,7 +20,7 @@ class ProvisionTunnelTest {
     Path work;
 
     private ProvisionFixture fx() throws Exception {
-        var f = new ProvisionFixture(work);
+        var f = ProvisionScenarios.fresh(work);
 
         f.plant("tunnel.pub", TUNNEL_KEY + "\n");
 

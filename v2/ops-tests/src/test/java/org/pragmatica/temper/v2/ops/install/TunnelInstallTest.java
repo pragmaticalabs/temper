@@ -119,12 +119,13 @@ class TunnelInstallTest {
 
     private void refused(String label, TunnelFixture fx, String host, String hostKey, String... extra) throws Exception {
         var before = fx.snapshot();
+        var traceBefore = fx.traceText();
         var r = fx.tunnel(true, host, hostKey, extra);
 
         assertThat(r.rc()).as("<<%s>> %s", label, r.out()).isEqualTo(3);
         assertThat(r.out()).as(label).contains("REFUSED").contains("nothing was written");
         assertThat(fx.snapshot()).as("%s leaves the host byte-identical", label).isEqualTo(before);
-        assertThat(fx.traceText()).as("%s reloads nothing", label).doesNotContain("daemon-reload");
+        assertThat(fx.traceText().substring(traceBefore.length())).as("%s reloads nothing", label).doesNotContain("daemon-reload");
     }
 
     @Test

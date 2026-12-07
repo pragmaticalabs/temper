@@ -92,7 +92,7 @@ class TunnelSshdTest {
             run(List.of(KEYGEN.toString(), "-q", "-t", "ed25519", "-C", "login-test", "-N", "", "-f", loginKey.toString()));
             run(List.of(KEYGEN.toString(), "-q", "-t", "ed25519", "-N", "", "-f", work.resolve("host-key").toString()));
 
-            var f = new ProvisionFixture(work.resolve("fx"));
+            var f = ProvisionScenarios.fresh(work.resolve("fx"));
 
             f.plant("tunnel.pub", Files.readString(work.resolve("tunnel-key.pub")));
             f.plant("login.pub", Files.readString(work.resolve("login-key.pub")));
