@@ -7,7 +7,7 @@ uid `tpc` (`drift-read take <user> [<rev-md5>]` prints it). Every "as the uid" r
 `setpriv --reuid=<uid> --regid=<gid> --init-groups`. The run prints the mount list it walked and the ones it excluded, each
 class green, red or unread (an unreadable class is never green), and the classes not read.
 
-Arguments: none (compare), or `take <user> [<rev-md5>]`. Anything else is refused (83) with nothing on stdout.
+Arguments: none (compare), `take <user> [<rev-md5>]`, or `s3` (the AETHER class alone, for the provisioner's first check). Anything else is refused (83) with nothing on stdout.
 Exit: 0 every class green; 82 a class red; 83 a class unread, the baseline unusable, or the call refused.
 
 Baseline /etc/temper/drift-baseline.json: {"classes": {"<class>": [{"key": ..., "reason": ...}]},
@@ -1562,6 +1562,20 @@ def compare():
     return {"green": 0, "red": 82, "unread": 83}[word]
 
 
+def s3():
+    """`s3`: the one class a host must pass BEFORE v2 is provisioned on it (bigbang-plan section 2 S3, C-SH-PLAN 17): the reach closure of read_aether, alone.
+    No baseline and no other class is read. uid temper need not exist yet (the provisioner asks first): its uid and gid are then the ones no account holds.
+    Exit 0 no other identity reaches root, temper or a root-equivalent group; 82 one does (each finding is printed); 83 a source was unread."""
+    try:
+        subject = Subject("temper", "temper")
+    except Unread:
+        subject = Subject("temper", "temper", (-1, -1))
+    o = read_aether({"subject": subject, "take": False, "taken_as": "tpc"})
+    lines = ["red: " + x for x in o.rules] + ["unread: " + x for x in o.unread]
+    sys.stdout.write("\n".join(["drift-read s3: " + ("red" if o.rules else ("unread" if o.unread else "green"))] + lines) + "\n")
+    return 82 if o.rules else (83 if o.unread else 0)
+
+
 def main(argv):
     global ROOT, BIN, ENV
     root = os.environ.get("DRIFT_ROOT")
@@ -1574,9 +1588,11 @@ def main(argv):
     ENV = {"PATH": ":".join(BIN), "LC_ALL": "C", "HOME": "/nonexistent"}
     if len(argv) == 1:
         return compare()
+    if argv[1:] == ["s3"]:
+        return s3()
     if argv[1] == "take" and len(argv) in (3, 4):
         return take(argv[2], argv[3] if len(argv) == 4 else None)
-    refuse("takes no argument, or `take <user> [<rev-md5>]`")
+    refuse("takes no argument, or `take <user> [<rev-md5>]`, or `s3`")
 
 
 if __name__ == "__main__":
