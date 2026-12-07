@@ -67,7 +67,7 @@ class AgentInstallTest {
         assertThat(max).matches("\\[Service\\]\nMemoryMax=[1-9][0-9]{6,}\n");
         assertThat(xmx).matches("TEMPER_AGENT_XMX=[1-9][0-9]{6,}\n");
         // The program's own answers, asked the same way: the installer neither rounds nor defaults.
-        var ask = new ProcessBuilder("sh", "-c", "'" + host.home().resolve(".temper/agent-" + TIP + "/temper-terms") + "' derive agent memory_max").start();
+        var ask = new ProcessBuilder("python3", "-I", host.home().resolve(".temper/agent-" + TIP + "/temper-terms").toString(), "derive", "agent", "memory_max").start();
 
         assertThat(new String(ask.getInputStream().readAllBytes()).trim()).isEqualTo(max.substring(max.indexOf('=') + 1).trim());
     }
@@ -86,7 +86,7 @@ class AgentInstallTest {
     @Test
     void live_aFigureThatIsNotADecimalCount_isRefused(@TempDir Path dir) throws Exception {
         var host = new AgentInstallFixture(dir);
-        var odd = "#!/bin/sh\necho '8G'\n";
+        var odd = "print('8G')\n";
         var out = host.live(host.bundle(TIP, "jar", odd, List.of()), TIP);
 
         refused(out, "derive");

@@ -14,7 +14,7 @@
 # agent.jar, job.sh, temper-terms (a flat tar of regular files); /etc/temper/agent.env absent or not root:temper 0640 (K2's file: only stat'ed and
 # tested here, NEVER opened, so its key cannot reach this script's output, I2/I3); `temper-terms derive agent memory_max|xmx` failing or not a
 # decimal count (the limits come ONLY from it, I5: this file names no figure); ~/.temper/agent being a real directory.
-# [guess] the bundle is unpacked to $TMPDIR (/tmp) for the derive and the compare, so /tmp must allow exec; a noexec /tmp shows as a derive refusal.
+# The derive runs the bundle's temper-terms as `python3 -I FILE` (what its shebang says), so a noexec /tmp does not matter.
 set -u
 umask 022
 ETC=${TEMPER_ETC:-/etc/temper}
@@ -73,7 +73,7 @@ mkdir "$work/x" && tar -xf "$work/bundle.tar" -C "$work/x" || refuse "bundle can
 # The limits: the ONLY source is the bundle's own temper-terms (I5).
 derive() {
   local v rc
-  v=$("$work/x/temper-terms" derive agent "$1" 2>"$work/derive.err"); rc=$?
+  v=$(python3 -I "$work/x/temper-terms" derive agent "$1" 2>"$work/derive.err"); rc=$?
   [ $rc -eq 0 ] || refuse "temper-terms derive agent $1 failed (rc $rc): $(head -n 1 "$work/derive.err")"
   [[ "$v" =~ ^[1-9][0-9]*$ ]] || refuse "temper-terms derive agent $1 printed '$v', not a decimal count"
   printf '%s' "$v"

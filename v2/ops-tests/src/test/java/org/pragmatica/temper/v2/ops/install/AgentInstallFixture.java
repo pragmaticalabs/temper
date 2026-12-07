@@ -80,21 +80,23 @@ final class AgentInstallFixture {
         Files.setPosixFilePermissions(to, PosixFilePermissions.fromString(exec ? "rwxr-xr-x" : "rw-r--r--"));
     }
 
-    /// The bundle's temper-terms: a stub that prints the two figures (or refuses, exit 83, when `refuse`).
+    /// The bundle's temper-terms: a python stub (agent-install runs it as `python3 -I`, as the real program's shebang does) that prints the two figures,
+    /// or refuses (exit 83) when `refuse`.
     static String stubTerms(boolean refuse) {
         return refuse
-               ? "#!/bin/sh\necho 'temper-terms: terms-absent' >&2\nexit 83\n"
-               : "#!/bin/sh\ncase \"$*\" in 'derive agent memory_max') echo " + STUB_MAX + ";; 'derive agent xmx') echo " + STUB_XMX + ";; *) echo \"stub: $*\" >&2; exit 83;; esac\n";
+               ? "import sys\nsys.stderr.write('temper-terms: terms-absent\\n')\nsys.exit(83)\n"
+               : "import sys\nwords = ' '.join(sys.argv[1:])\nfigures = {'derive agent memory_max': '" + STUB_MAX + "', 'derive agent xmx': '" + STUB_XMX + "'}\nif words not in figures:\n    sys.stderr.write('stub: ' + words + '\\n')\n    sys.exit(83)\nprint(figures[words])\n";
     }
 
-    /// The bundle's temper-terms as the REAL program: a launcher that runs the script and appends the non-root test seams (as TermsProgramReadsTheTermsTest does).
+    /// The bundle's temper-terms as the REAL program: a python launcher that runs the script and appends the non-root test seams
+    /// (as TermsProgramReadsTheTermsTest does with a shell launcher).
     String realTerms() throws IOException {
         var terms = dir.resolve("fake/terms");
         var meminfo = dir.resolve("fake/meminfo");
 
         Files.copy(TERMS_FIXTURE, terms, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        Files.writeString(meminfo, "MemTotal:       999999999999 kB\n");
-        return "#!/bin/sh\nexec python3 -I '" + TERMS_SCRIPT + "' \"$@\" --terms-file '" + terms + "' --meminfo-file '" + meminfo + "'\n";
+        Files.writeString(meminfo, "MemTotal:       999999999999 kB\nMemFree:        999999999999 kB\nKReclaimable:   1000 kB\n");
+        return "import runpy, sys\nsys.argv = ['temper-terms'] + sys.argv[1:] + ['--terms-file', '" + terms + "', '--meminfo-file', '" + meminfo + "']\nrunpy.run_path('" + TERMS_SCRIPT + "', run_name='__main__')\n";
     }
 
     /// `agent-<tip>.tar` under incoming/ holding `files` (name -> [text, exec]) plus `extra` tar arguments appended after the files; returns its path.
@@ -156,13 +158,15 @@ final class AgentInstallFixture {
         return run("--bundle", bundle.toString(), "--sha256", sha256(bundle), "--live", tip);
     }
 
-    /// Every path under home: type, mode, mtime (ns), content hash or link target. Equal snapshots = nothing changed.
+    /// Every path under home (not the root itself: it is the tests' own, and `isEmpty()` means nothing was created): type, mode, mtime (ns), content hash or link target. Equal snapshots = nothing changed.
     Map<String, String> snapshot() throws Exception {
         var map = new TreeMap<String, String>();
 
         try (Stream<Path> walk = Files.walk(home())) {
             for (var p : (Iterable<Path>) walk::iterator) {
                 var rel = home().relativize(p).toString();
+
+                if (rel.isEmpty()) { continue; }
                 var attrs = Files.readAttributes(p, java.nio.file.attribute.PosixFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
 
                 if (Files.isSymbolicLink(p)) { map.put(rel, "link->" + Files.readSymbolicLink(p)); }
