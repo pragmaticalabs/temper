@@ -218,7 +218,7 @@ class MutateVerbTest {
                        _ -> Unit.unit(),
                        Option::none,
                        (_, _) -> Result.success(Unit.unit()),
-                       (_, _) -> Result.success(Sources.Bundle.bundle(HEAD, new byte[]{1, 2, 3})),
+                       WorkingSources.bundling(Sources.Bundle.bundle(HEAD, new byte[]{1, 2, 3})),
                        ProtocolSubmitCodec.PROTOCOL);
     }
 }
