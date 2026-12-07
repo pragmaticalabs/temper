@@ -9,9 +9,10 @@
            --cg NAME=PATH (repeatable; PATH under --cgroup, default /sys/fs/cgroup: cg-10s.tsv)
            --proc DIR (default /proc)  --cgroup DIR  --tickets DIR + --watch FILE (`id class` rows: gone-10s.tsv)
            --disk-path DIR  --jcmd-pid P  --docker NAME  (the 60 s set: tickets-60s.tsv, disk-60s.tsv, jvm-60s.txt, pg-60s.tsv)
-Row formats are the verdict's (header-less TSV; column lists in the verdict's test resource soak_raw.py). A process, cgroup or
-path that is not there is a row of zeros (or present 0), never a skipped row: a gap in a series is indistinguishable from a quiet
-interval. /proc/<pid>/io of the agent is readable by its own uid, so no root is needed (soak-design 3.1)."""
+Row formats are the verdict's (header-less TSV; column lists in the verdict's test resource soak_raw.py). A process, cgroup or host
+stat that is dead or unreadable is VOID, never a value: the tick writes NO value row for it and appends `t subject detail` to void.tsv
+(subject proc:<name> | cg:<unit> | host), which the verdict reads, so the gap is recorded and a zero is never mistaken for "rss 0, no oom".
+A watched ticket path that is not there is `present 0`: that absence is the measurement (gone-10s.tsv). /proc/<pid>/io of the agent is readable by its own uid, so no root is needed (soak-design 3.1)."""
 import os
 import subprocess
 import sys
@@ -61,6 +62,7 @@ def kv(text, sep=None):
 
 
 def proc_row(t, name, pid, proc):
+    """The row, or None when the process is dead or unreadable (VOID)."""
     base = os.path.join(proc, str(pid))
     stat, status, io = read(base + "/stat"), kv(read(base + "/status")), kv(read(base + "/io"))
     try:
@@ -69,19 +71,26 @@ def proc_row(t, name, pid, proc):
         fds = len(os.listdir(base + "/fd"))
         vals = [status["VmRSS"], status["VmHWM"], status["Threads"], fds, utime, stime, io.get("syscr", 0), io.get("syscw", 0), io.get("rchar", 0)]
     except (AttributeError, ValueError, KeyError, IndexError, OSError):
-        vals = [0] * 9
+        return None
     return "\t".join(str(x) for x in [t, name, pid] + vals)
 
 
 def cg_row(t, name, path):
-    events = kv(read(path + "/memory.events"))
-    cpu = kv(read(path + "/cpu.stat"))
-    cur, peak = (read(path + "/memory.current") or "0").strip(), (read(path + "/memory.peak") or "0").strip()
+    """The row, or None when the cgroup's current usage or events are unreadable (VOID)."""
+    current, text = read(path + "/memory.current"), read(path + "/memory.events")
+    if current is None or text is None:
+        return None
+    events, cpu = kv(text), kv(read(path + "/cpu.stat"))
+    cur, peak = current.strip(), (read(path + "/memory.peak") or "0").strip()
     return "\t".join(str(x) for x in [t, name, cur, peak, events.get("high", 0), events.get("max", 0), events.get("oom", 0), events.get("oom_kill", 0), cpu.get("usage_usec", 0)])
 
 
 def host_row(t, raw, proc):
-    line = next((l for l in (read(proc + "/stat") or "").splitlines() if l.startswith("cpu ")), "cpu 0 0 0 0 0").split()
+    """The row, or None when /proc/stat has no cpu line (VOID)."""
+    line = next((l for l in (read(proc + "/stat") or "").splitlines() if l.startswith("cpu ")), None)
+    if line is None:
+        return None
+    line = line.split()
     v = [int(x) for x in line[1:6]]
     now = [v[0] + v[1], v[2], v[4], v[3]]          # us (user+nice), sy, io (iowait), idle
     state = os.path.join(raw, ".host-state")
@@ -111,12 +120,23 @@ def run(cmd, timeout=20):
         return ""
 
 
+def split_void(t, subjects):
+    """[(subject, detail, row-or-None)] -> (value rows, void.tsv rows)."""
+    return [r for _, _, r in subjects if r is not None], ["%s\t%s\t%s" % (t, s, d) for s, d, r in subjects if r is None]
+
+
 def tick(o, t, with60):
     raw, proc, cgroup = o["--raw"], o.get("--proc", "/proc"), o.get("--cgroup", "/sys/fs/cgroup")
-    rows = [proc_row(t, n, o[k], proc) for n, k in (("agent", "--agent-pid"), ("temperd", "--temperd-pid"), ("pg", "--pg-pid")) if k in o]
+    procs = [("proc:" + n, o[k], proc_row(t, n, o[k], proc)) for n, k in (("agent", "--agent-pid"), ("temperd", "--temperd-pid"), ("pg", "--pg-pid")) if k in o]
+    cgs = [("cg:" + n, p, cg_row(t, n, os.path.join(cgroup, p))) for n, p in o["cgs"]]
+    rows, voids = split_void(t, procs)
     append(raw, "proc-10s.tsv", rows)
-    append(raw, "cg-10s.tsv", [cg_row(t, n, os.path.join(cgroup, p)) for n, p in o["cgs"]])
-    append(raw, "host-10s.tsv", [host_row(t, raw, proc)])
+    rows, v = split_void(t, cgs)
+    append(raw, "cg-10s.tsv", rows)
+    voids += v
+    host = host_row(t, raw, proc)
+    append(raw, "host-10s.tsv", [host] if host is not None else [])
+    append(raw, "void.tsv", voids + (["%s\thost\t%s" % (t, proc)] if host is None else []))
     if "--watch" in o and "--tickets" in o:
         watched = [l.rstrip("\n").split("\t") for l in (read(o["--watch"]) or "").splitlines() if l.strip()]
         append(raw, "gone-10s.tsv", ["%s\t%s\t%s\t%d" % (t, i, c, 1 if os.path.lexists(os.path.join(o["--tickets"], i)) else 0) for i, c in watched])

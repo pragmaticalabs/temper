@@ -141,7 +141,7 @@ def r1(raw):
 def r1b(raw):
     starts = raw.event("aged_restart")
     if not starts:
-        return False, "no aged_restart event", "<=500ms"
+        return False, "no aged_restart event (operator-made, see SOAK-RUNBOOK.md)", "<=500ms"
     win = raw.excluded_windows()
     after = [w for lp, w, nxt in raw.walls() if lp > starts[0] and not overlaps(win, lp, nxt)][1:5]
     limit = QUIET_WALL_FRACTION * raw.p("period_s")
@@ -365,7 +365,7 @@ def r15(raw):
     un = {r[2]: float(r[0]) for r in alarms if r[1] == "unuploaded"}
     rl = {r[2]: float(r[0]) for r in alarms if r[1] == "result-lost"}
     due = s + R15_AT_S
-    ok = (set(un) == tup and all(abs(t - due) <= tol for t in un.values()) and set(rl) <= lost and set(rl) == lost)
+    ok = (set(un) == tup and all(abs(t - due) <= tol for t in un.values()) and set(rl) == lost)
     return ok, "unuploaded=%d/%d result_lost=%d/%d stray_lost=%d" % (len(set(un) & tup), len(tup), len(set(rl) & lost), len(lost), len(set(rl) - lost)), "unuploaded at T+30min +-%.0fs, result-lost only for the L_gc 30" % tol
 
 
@@ -409,6 +409,34 @@ def r20(raw):
     return last < R20_DISK_PCT, "used=%.1f%% bytes_per_ticket=%.0f" % (last, per), "<%.0f%% [guess]" % R20_DISK_PCT
 
 
+# F1: a sample from a dead or unreadable subject is VOID (soak-sample writes it to void.tsv, never a value row). A hard row that reads
+# the subject refuses when a VOID falls in the window it reads. The deliberate agent kill leaves the sampler on a dead pid until it is
+# re-pointed: agent samples within [agent_kill, agent_kill + backoff_ceiling_s] are excused and counted. [guess] that window; settle: rehearsal.
+VOID_SUBJECTS = {"R2": ("proc:agent",), "R4": ("proc:agent", "cg:temper-agent.service"), "R5": ("cg:temperd.service",), "R6": ("cg:temper.slice",)}
+
+
+def void_windows(raw, row):
+    s, e = raw.p("p2_start"), raw.p("p2_end")
+    return [(s, s + R2_WINDOW_S), (e - R2_WINDOW_S, e)] if row == "R2" else [(s, e)]
+
+
+def void_check(raw, row):
+    """(refusing, excused): counts of VOID samples in `row`'s windows for the subjects the row reads."""
+    try:
+        voids = [(float(r[0]), r[1]) for r in raw.rows("void.tsv")]
+    except Missing:
+        return 0, 0
+    kills, ceiling = raw.event("agent_kill"), raw.p("backoff_ceiling_s")
+    wins, bad, excused = void_windows(raw, row), 0, 0
+    for t, subject in voids:
+        if subject in VOID_SUBJECTS[row] and any(a <= t <= b for a, b in wins):
+            if subject == "proc:agent" and any(k <= t <= k + ceiling for k in kills):
+                excused += 1
+            else:
+                bad += 1
+    return bad, excused
+
+
 ROWS = [("R1", r1, True), ("R1b", r1b, True), ("R2", r2, True), ("R3", r3, True), ("R4", r4, True), ("R4g", r4g, False), ("R5", r5, True),
         ("R6", r6, True), ("R7", r7, False), ("R8", r8, False), ("R9", r9, True), ("R10", r10, True), ("R11", r11, True), ("R12", r12, True),
         ("R13", r13, True), ("R14", r14, True), ("R14b", r14b, False), ("R15", r15, True), ("R16", r16, True), ("R17", r17, False),
@@ -437,6 +465,15 @@ def main(argv):
             ok, value, threshold = False, str(e), "-"
         except (ValueError, KeyError, IndexError, ZeroDivisionError) as e:
             ok, value, threshold = False, "unreadable raw data: %r" % (e,), "-"
+        if hard and name in VOID_SUBJECTS:
+            try:
+                bad, excused = void_check(raw, name)
+            except (Missing, ValueError, KeyError, IndexError):
+                bad, excused = 1, 0
+            if bad:
+                ok, value = False, "VOID: %d sample(s) of a dead or unreadable subject in the window; %s" % (bad, value)
+            elif excused:
+                value += " void_excused=%d" % excused
         print("%s %s %s %s%s" % (name, "PASS" if ok else "FAIL", value, threshold, "" if hard else " (soft)"))
         hard_ok = hard_ok and (ok or not hard)
     print("VERDICT " + ("PASS" if hard_ok else "FAIL"))
