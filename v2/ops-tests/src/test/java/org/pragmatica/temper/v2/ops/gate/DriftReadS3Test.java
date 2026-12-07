@@ -78,6 +78,24 @@ class DriftReadS3Test {
         assertRedNamingGroupTemper(box.run("s3"));
     }
 
+    /// aether is in no local file, and the other NSS source cannot be asked (`getent` fails with rc 3, an unreachable backend: not rc 2, "no such key").
+    /// The reader must call that UNREAD (rc 83, never green): it replaces the provisioner's own S4 read of aether (C-SH-PLAN 17; the read the refusal at
+    /// temper-provision:307-308 made). A getent failure read as an absence would pass a host whose aether could not be seen.
+    @Test
+    void s3_whenAetherIsInNoFileAndGetentFails_isUnreadRc83_neverGreen() throws Exception {
+        box.mutate(() -> {
+            box.put("etc/passwd", dropLines("etc/passwd", "aether:"));
+            box.put("etc/shadow", dropLines("etc/shadow", "aether:"));
+            box.put("etc/nsswitch.conf", "passwd: files sss\nshadow: files sss\ngroup: files sss\n");
+        });
+        box.tool("getent", "echo 'getent: backend unreachable' >&2; exit 3");
+
+        var out = box.run("s3");
+
+        assertThat(out.rc()).as("<<s3 getent failure rc>> %s%s", out.out(), out.err()).isEqualTo(83);
+        assertThat(out.out()).as("<<s3 getent failure verdict>>").startsWith("drift-read s3: unread").contains("getent");
+    }
+
     private void removeTemperAccount() throws Exception {
         box.mutate(() -> {
             box.put("etc/passwd", dropLines("etc/passwd", "temper:"));
