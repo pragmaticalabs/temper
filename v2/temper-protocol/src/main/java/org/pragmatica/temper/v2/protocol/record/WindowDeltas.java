@@ -19,7 +19,6 @@ public record WindowDeltas(long vmstatOomKill,
                            long ownOomKill,
                            long depOomKill,
                            long serviceOomKill,
-                           long serviceOomKill,
                            boolean dockerRestarted,
                            boolean journalGlobalKill) {
     public WindowDeltas(long vmstatOomKill,
@@ -28,6 +27,7 @@ public record WindowDeltas(long vmstatOomKill,
                         long ownOom,
                         long ownOomKill,
                         long depOomKill,
+                        long serviceOomKill,
                         boolean dockerRestarted,
                         boolean journalGlobalKill) {
         rootChildren = List.copyOf(rootChildren);
