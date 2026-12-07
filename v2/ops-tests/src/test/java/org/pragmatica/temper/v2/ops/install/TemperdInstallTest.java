@@ -279,11 +279,61 @@ class TemperdInstallTest {
     void thePortsOfV1sDatabasesAreRefused() throws Exception {
         for (var port : List.of("55432", "55433")) {
             var fx = new InstallFixture(Files.createTempDirectory(work, "p"));
-            var r = fx.temperd(true, "--pg-port", port);
+
+            fx.plant(InstallFixture.NAMES_FILE, "user temper\ndb temper\nport " + port + "\n");
+
+            var r = fx.temperd(true);
 
             assertThat(r.rc()).as(r.out()).isEqualTo(3);
             assertNothingMutated(fx.traceText());
         }
+    }
+
+    // C-INSTALL-TUNNEL (2): ONE source of the names. Either side changed alone must show: the argv follows the file, and a file that cannot be read refuses.
+    @Test
+    void theDockerArgvFollowsTheNamesFile() throws Exception {
+        var fx = fx();
+
+        fx.plant(InstallFixture.NAMES_FILE, "# test names\nuser app_u\ndb app_db\nport 55500\n");
+
+        var r = fx.temperd(true);
+
+        assertThat(r.rc()).as(r.out()).isZero();
+        assertThat(fx.traceText()).contains("-p 127.0.0.1:55500:5432", "-e POSTGRES_USER=app_u -e POSTGRES_DB=app_db", "pg_isready -q -U app_u -d app_db")
+                                  .doesNotContain("POSTGRES_USER=temper", "55442");
+    }
+
+    @Test
+    void aNamesFileThatIsMissingOrUnreadableRefusesBeforeAnyWrite() throws Exception {
+        var fx = fx();
+        var before = fx.snapshot();
+
+        for (var bad : List.of("user temper\ndb temper\n", "user temper\ndb temper\nport 55442\nextra 1\n", "user Temper\ndb temper\nport 55442\n",
+                               "user temper\ndb temper\nport 80\n", "user temper\nuser temper\ndb temper\nport 55442\n")) {
+            fx.plant(InstallFixture.NAMES_FILE, bad);
+
+            var r = fx.temperd(true);
+
+            assertThat(r.rc()).as(bad + r.out()).isEqualTo(3);
+            assertThat(r.out()).contains("temper2-pg.names");
+        }
+
+        fx.remove(InstallFixture.NAMES_FILE);
+        assertThat(fx.temperd(true).rc()).isEqualTo(3);
+        assertNothingMutated(fx.traceText());
+        assertThat(fx.snapshot().keySet()).containsAll(before.keySet().stream().filter(k -> !k.endsWith("temper2-pg.names")).toList());
+    }
+
+    @Test
+    void thePortIsPublishedOnLoopbackOnly() throws Exception {
+        var fx = fx();
+
+        assertThat(fx.temperd(true).rc()).isZero();
+
+        var run = fx.traceText().lines().filter(l -> l.startsWith("docker run")).findFirst().orElseThrow();
+        var publishes = java.util.regex.Pattern.compile(" (?:-p|--publish)(?: |=)(\\S+)").matcher(run).results().map(m -> m.group(1)).toList();
+
+        assertThat(publishes).isNotEmpty().allMatch(v -> v.startsWith("127.0.0.1:"));
     }
 
     @Test

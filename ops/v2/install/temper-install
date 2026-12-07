@@ -198,6 +198,8 @@ UNIT = "/etc/systemd/system/temperd.service"
 UNIT_D = UNIT + ".d"
 LIMITS = UNIT_D + "/10-limits.conf"
 IPFILTER = UNIT_D + "/20-ipfilter.conf"
+PG_NAMES = LIB + "/install/temper2-pg.names"  # THE one source of the database user, database and port (C-INSTALL-TUNNEL (2)); keys-lane reads the same file
+SQL_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
 JAVA_HOME = re.compile(r"^/[A-Za-z0-9._/-]*$")
 IPV4 = re.compile(r"^(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})$")
@@ -222,15 +224,28 @@ def java_home_arg(v):
     return v
 
 
-def port_arg(v):
-    if not v.isdigit() or not 1024 <= int(v) <= 65535:
-        raise argparse.ArgumentTypeError("--pg-port is 1024-65535")
-    return int(v)
+def pg_names(ctx):
+    """user, db and port of temper2-pg from PG_NAMES, read through root-io; any other key, a missing key or a bad value is a REFUSE."""
+    raw = read_bytes(ctx, PG_NAMES)
+    if raw is None:
+        raise Refuse("%s is missing: the installed ops/v2 tree carries it" % PG_NAMES)
+    got = {}
+    for line in raw.decode("utf-8", "replace").splitlines():
+        f = line.split()
+        if not f or f[0].startswith("#"):
+            continue
+        if len(f) != 2 or f[0] not in ("user", "db", "port") or f[0] in got:
+            raise Refuse("%s: cannot read the line %r" % (PG_NAMES, line))
+        got[f[0]] = f[1]
+    if set(got) != {"user", "db", "port"}:
+        raise Refuse("%s must name user, db and port" % PG_NAMES)
+    if not SQL_NAME.match(got["user"]) or not SQL_NAME.match(got["db"]) or not got["port"].isdigit() or not 1024 <= int(got["port"]) <= 65535:
+        raise Refuse("%s: user and db are lower-case SQL identifiers, port is 1024-65535" % PG_NAMES)
+    return {"user": got["user"], "db": got["db"], "port": int(got["port"])}
 
 
 def add_temperd_args(ap):
     ap.add_argument("--pg-image", required=True, type=image_arg)
-    ap.add_argument("--pg-port", type=port_arg, default=55442)  # [guess] G8: off v1's 55432/55433
     ap.add_argument("--java-home", required=True, type=java_home_arg)  # [guess] Terra's launcher needs JAVA_HOME (F1); the host's JDK 25 path
     ap.add_argument("--ready-timeout", type=int, default=120)
     ap.add_argument("--health-url", default="http://127.0.0.1:8443/__terra/health/ready")  # [guess] plain http: terra.toml sets a port and no TLS
@@ -291,9 +306,9 @@ def ipfilter_text(address):
 
 
 def plan_preflight(ctx):
-    a = ctx.args
-    if a.pg_port in V1_PG_PORTS:
-        raise Refuse("--pg-port %d is v1's database port (I10)" % a.pg_port)
+    ctx.pg = pg_names(ctx)
+    if ctx.pg["port"] in V1_PG_PORTS:
+        raise Refuse("port %d in %s is v1's database port (I10)" % (ctx.pg["port"], PG_NAMES))
     for path in (ENV_FILE, PG_PW):
         if not exists(ctx, path):
             raise Refuse("%s is missing (the owner places it: root:root 0600)" % path)
@@ -333,13 +348,13 @@ def plan_pg(ctx):
             if docker_lines(ctx, "inspect", "--format", fmt, PG) != [want]:
                 raise Refuse("container %s %s" % (PG, what))
         if docker_lines(ctx, "inspect", "--format", RUNNING, PG) == ["true"]:
-            return "SKIP", "%s running on %d" % (PG, ctx.args.pg_port), ""
-    busy = ":%d " % ctx.args.pg_port
+            return "SKIP", "%s running on %d" % (PG, ctx.pg["port"]), ""
+    busy = ":%d " % ctx.pg["port"]
     if port_busy(ctx, busy):
-        raise Refuse("port %d is already bound" % ctx.args.pg_port)
+        raise Refuse("port %d is already bound" % ctx.pg["port"])
     if PG in containers:
         return "DO", "docker start %s" % PG, "docker stop %s (the volume is kept)" % PG
-    return "DO", "docker volume + container %s on 127.0.0.1:%d, image %s" % (PG, ctx.args.pg_port, ctx.args.pg_image), "docker stop %s (the volume is kept)" % PG
+    return "DO", "docker volume + container %s on 127.0.0.1:%d, image %s" % (PG, ctx.pg["port"], ctx.args.pg_image), "docker stop %s (the volume is kept)" % PG
 
 
 def port_busy(ctx, busy):
@@ -356,11 +371,11 @@ def act_pg(ctx):
         ctx.run("docker", "start", PG)
     else:
         mem = str(ctx.figs["pg_memory"])
-        ctx.run("docker", "run", "-d", "--name", PG, "--restart", "unless-stopped", "-p", "127.0.0.1:%d:5432" % a.pg_port,
+        ctx.run("docker", "run", "-d", "--name", PG, "--restart", "unless-stopped", "-p", "127.0.0.1:%d:5432" % ctx.pg["port"],
                 "--cgroup-parent=system.slice", "--memory=" + mem, "--memory-swap=" + mem, "--oom-score-adj=-900", "--label", PG_LABEL,
-                "-e", "POSTGRES_USER=temper", "-e", "POSTGRES_DB=temper", "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/pw", "-v", PG_PW + ":/run/secrets/pw:ro", "-v", PG + ":/var/lib/postgresql/data", a.pg_image)
+                "-e", "POSTGRES_USER=" + ctx.pg["user"], "-e", "POSTGRES_DB=" + ctx.pg["db"], "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/pw", "-v", PG_PW + ":/run/secrets/pw:ro", "-v", PG + ":/var/lib/postgresql/data", a.pg_image)
     for _ in range(30):
-        if ctx.run("docker", "exec", PG, "pg_isready", "-q", "-U", "temper", ok=range(0, 256)).returncode == 0:
+        if ctx.run("docker", "exec", PG, "pg_isready", "-q", "-U", ctx.pg["user"], "-d", ctx.pg["db"], ok=range(0, 256)).returncode == 0:
             return
         time.sleep(2)
     raise Failed("%s did not become ready within 60 s" % PG)

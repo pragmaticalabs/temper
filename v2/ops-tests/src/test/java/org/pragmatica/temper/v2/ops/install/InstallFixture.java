@@ -29,6 +29,8 @@ final class InstallFixture {
     static final String IMAGE = "postgres:16@sha256:" + "ab".repeat(32);
     static final String JAVA_HOME = "/usr/lib/jvm/jdk-25";
     static final String PG_IP = "172.17.0.2";
+    static final Path NAMES = Path.of("..", "..", "ops", "v2", "install", "temper2-pg.names").toAbsolutePath().normalize();
+    static final String NAMES_FILE = "usr/local/lib/temper-v2/install/temper2-pg.names";
     static final String ENV_FILE = "etc/temper/temperd.env";
     static final String PW_FILE = "etc/temper/temper2-pg.pw";
     static final String UNIT = "etc/systemd/system/temperd.service";
@@ -55,6 +57,8 @@ final class InstallFixture {
         Files.createDirectories(root.resolve("srv/temper/controller/bin"));
         Files.createDirectories(tools);
         Files.createDirectories(state);
+        Files.createDirectories(root.resolve(NAMES_FILE).getParent());
+        Files.copy(NAMES, root.resolve(NAMES_FILE));
         Files.writeString(trace, "");
         Files.writeString(root.resolve("etc/passwd"), "root:x:0:0:root:/root:/bin/bash\ntemper:x:1001:1001:temper:/home/temper:/bin/bash\n");
         Files.writeString(root.resolve("etc/shadow"), "root:*:19000:0:99999:7:::\ntemper:!:19000:0:99999:7:::\n");
