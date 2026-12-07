@@ -1,0 +1,170 @@
+package org.pragmatica.temper.v2.e2e;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.mutate.adapter.JobFile;
+import org.pragmatica.temper.v2.agent.unit.UnitArgv;
+import org.pragmatica.temper.v2.cli.SubmitRequest;
+import org.pragmatica.temper.v2.cli.adapter.Main;
+import org.pragmatica.temper.v2.cli.adapter.Wiring;
+import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
+import org.pragmatica.temper.v2.protocol.spec.RawSpec;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// C-MUTATE-WIRE, the proof from the verb to the unit: `temper mutate` (`adapter.Main.run`, the production `ControllerClient` over loopback HTTP) submits into temperd's real
+/// submit route over a real PostgreSQL; the spec the controller stored is what the agent's `UnitArgv` turns into the unit's vector, and the real `job.sh` runs that vector in a
+/// workspace prepared from the same repository. A mutate must end in the DRIVER (`temper-agent mutate <job.json>`, a recorder here) and never in `mvn`: a mutate that ran as a
+/// build is what this test is red on. The driver's own work (definitions, cgroup tree, builds) is `MutateProcess`'s and has its own tests.
+class CliMutateEndToEndTest {
+    private static final String REPO = "pragmaticalabs/temper";
+    private static final String LANE = "lane-e2e";
+
+    @TempDir
+    Path directory;
+
+    private LiveTemperd temperd;
+
+    @BeforeEach
+    void launch() throws Exception {
+        temperd = LiveTemperd.launch(directory.resolve("terra"));
+        temperd.insertHost("e2e-host", 64);
+    }
+
+    @AfterEach
+    void close() throws Exception {
+        temperd.close();
+    }
+
+    @Test
+    void cliMutate_storesAMutateTicket_andItsUnitLaunchesTheDriverNotMaven() throws Exception {
+        var work = repository();
+        var spec = work.resolve(".temper/mutants.json");
+
+        var answer = Main.run(List.of("mutate", "--src", work.toString(), "--spec", spec.toString(), "--base", "HEAD~1", "--repo", REPO, "--lane", LANE, "--mem", "8", "--deadline", "10", "--",
+                                      "verify", "-pl", "v2"),
+                              Map.of("TEMPER_URL", temperd.url(), "TEMPER_KEY", LiveTemperd.KEY)::get);
+
+        assertThat(answer.code()).as("the verb: " + answer.err()).isZero();
+
+        var stored = temperd.onlyTicket();
+
+        assertThat(stored.spec().kind()).as("the wire kind the controller stored").isEqualTo(JobKind.MUTATE);
+        assertThat(stored.spec().mutantIds()).containsExactly("m1", "m2");
+        assertThat(stored.spec().args()).containsExactly("verify", "-pl", "v2");
+
+        assertThatTheUnitLaunchesTheDriver(work, stored);
+    }
+
+    @Test
+    void aMutateSpecSubmittedOnTheWire_isStoredByTheController_andItsUnitLaunchesTheDriverNotMaven() throws Exception {
+        var work = repository();
+        var env = Wiring.environment(Map.of("TEMPER_URL", temperd.url(), "TEMPER_KEY", LiveTemperd.KEY)::get).unwrap();
+        var blob = env.wire().upload(new byte[]{1, 2, 3}).unwrap().strip();
+        var raw = RawSpec.rawSpec(REPO, git(work, "rev-parse", "HEAD").strip(), "mutate", List.of("verify"), List.of(), List.of(), Option.some(8), 1, false, List.of("m1", "m2"), false,
+                                  "host", Option.some(600));
+        var body = env.codec().write(SubmitRequest.submitRequest(LANE, raw, blob, Option.none())).unwrap();
+
+        env.wire().submit(body).unwrap();
+
+        assertThatTheUnitLaunchesTheDriver(work, temperd.onlyTicket());
+    }
+
+    private void assertThatTheUnitLaunchesTheDriver(Path work, LiveTemperd.Stored stored) throws Exception {
+        var id = TicketId.fromWire(stored.id());
+        var mirror = directory.resolve("mirrors").resolve(REPO + ".git");
+        var workspace = directory.resolve("ws").resolve(id.value());
+        var out = directory.resolve("out").resolve(id.value());
+        var bin = Files.createDirectories(directory.resolve("bin"));
+        var driver = directory.resolve("driver.sh");
+        var script = Path.of("../temper-agent/src/main/sh/job.sh").toAbsolutePath().normalize();
+
+        Files.createDirectories(mirror.getParent());
+        git(directory, "clone", "-q", "--mirror", work.toString(), mirror.toString());
+        git(mirror, "worktree", "add", "--detach", workspace.toString(), stored.spec().sha());
+        Files.writeString(bin.resolve("mvn"), "#!/usr/bin/env bash\necho \"ARGS=$*\" >> \"$STUB_CALLS\"\nexit 0\n");
+        bin.resolve("mvn").toFile().setExecutable(true);
+        Files.writeString(driver, "#!/usr/bin/env bash\necho \"ARGS=$*\" > \"$STUB_DRIVER\"\ncp \"$2\" \"$STUB_DRIVER.job\"\n");
+        driver.toFile().setExecutable(true);
+        Files.writeString(directory.resolve("proc-cgroup"), "0::/user.slice/temper-job-" + id.value() + ".service\n");
+
+        var layout = UnitArgv.Layout.layout(directory.resolve("ws").toString(), directory.resolve("mirrors").toString(), directory.resolve("out").toString());
+        var vector = UnitArgv.unitArgv("1001", script.toString()).unwrap().withLayout(layout).start(id, stored.budget(), stored.spec(), Option.some(stored.source())).unwrap();
+        var command = new ArrayList<>(List.of("bash", script.toString()));
+
+        command.addAll(vector.subList(vector.indexOf(script.toString()) + 1, vector.size()));
+
+        var builder = new ProcessBuilder(command).redirectErrorStream(true);
+
+        builder.environment().put("PATH", bin + ":" + System.getenv("PATH"));
+        builder.environment().put("STUB_CALLS", directory.resolve("mvn.calls").toString());
+        builder.environment().put("STUB_DRIVER", directory.resolve("driver.seen").toString());
+        builder.environment().put("TEMPER_MUTATE_CMD", driver + " mutate");
+        builder.environment().put("TEMPER_PROC_CGROUP", directory.resolve("proc-cgroup").toString());
+
+        var process = builder.start();
+        var output = new String(process.getInputStream().readAllBytes());
+
+        assertThat(process.waitFor()).as("job.sh: " + output).isZero();
+        assertThat(Files.exists(directory.resolve("mvn.calls")) ? Files.readString(directory.resolve("mvn.calls")) : "")
+                .as("a mutate ticket ran mvn in job.sh, as a build, instead of handing over to the driver").isEmpty();
+        assertThat(directory.resolve("driver.seen")).as("the driver was never started").exists();
+        assertThat(Files.readString(directory.resolve("driver.seen"))).contains("ARGS=mutate " + out + "/mutate-job.json");
+
+        var job = ProtocolJson.mapper().readString(Files.readString(directory.resolve("driver.seen.job")), JobFile.class).unwrap();
+
+        assertThat(job.workspace()).isEqualTo(workspace.toString());
+        assertThat(job.mutants()).isEqualTo(".temper/mutants.json");
+        assertThat(job.budget()).isEqualTo(stored.budget());
+    }
+
+    /// Two commits: the base, and the head that adds the definitions file at the fixed path.
+    private Path repository() throws Exception {
+        var work = Files.createDirectories(directory.resolve("work"));
+
+        git(work, "init", "-q", "-b", "main");
+        Files.writeString(work.resolve("a.txt"), "one\n");
+        git(work, "add", "-A");
+        commit(work, "base");
+        Files.createDirectories(work.resolve(".temper"));
+        Files.writeString(work.resolve(".temper/mutants.json"),
+                          "{\"mutants\":[{\"id\":\"m1\",\"file\":\"a.txt\",\"old_text\":\"one\",\"new_text\":\"two\",\"expect\":\"red\"},"
+                          + "{\"id\":\"m2\",\"file\":\"a.txt\",\"old_text\":\"one\",\"new_text\":\"three\",\"expect\":\"red\"}]}\n");
+        git(work, "add", "-A");
+        commit(work, "definitions");
+
+        return work;
+    }
+
+    private static void commit(Path work, String message) throws Exception {
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message);
+    }
+
+    private static String git(Path in, String... args) throws Exception {
+        var command = new ArrayList<String>(List.of("git", "-C", in.toString()));
+
+        command.addAll(List.of(args));
+
+        var builder = new ProcessBuilder(command).redirectErrorStream(true);
+
+        builder.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
+
+        var process = builder.start();
+        var output = new String(process.getInputStream().readAllBytes());
+
+        assertThat(process.waitFor()).as(String.join(" ", command) + ": " + output).isZero();
+
+        return output;
+    }
+}
