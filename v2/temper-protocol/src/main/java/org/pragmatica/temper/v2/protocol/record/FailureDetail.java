@@ -14,8 +14,10 @@ public record FailureDetail(String className, String method, String message) {
     private static final Cause UNBOUNDED = Causes.cause("A failure detail's message is at most 1024 bytes");
 
     /// Every way in is bounded by the type itself; a constructor has no failure channel but an exception, and the JSON read turns it into a typed failure.
-    public FailureDetail {
-        message = bounded(message).unwrap();
+    public FailureDetail(String className, String method, String message) {
+        this.className = className;
+        this.method = method;
+        this.message = bounded(message).unwrap();
         Components.nonNull(this);
     }
 

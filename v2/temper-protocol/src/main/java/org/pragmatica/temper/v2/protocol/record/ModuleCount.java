@@ -14,8 +14,12 @@ public record ModuleCount(String module, String plugin, int testcases, int faile
     private static final Cause OUT_OF_BOUNDS = Causes.cause("A module count names a module and a plugin, and needs 0 <= failed + skipped <= testcases");
 
     /// Every way in is checked by the type itself; a constructor has no failure channel but an exception, and the JSON read turns it into a typed failure.
-    public ModuleCount {
-        module = checked(module, plugin, testcases, failed, skipped).unwrap();
+    public ModuleCount(String module, String plugin, int testcases, int failed, int skipped) {
+        this.module = checked(module, plugin, testcases, failed, skipped).unwrap();
+        this.plugin = plugin;
+        this.testcases = testcases;
+        this.failed = failed;
+        this.skipped = skipped;
         Components.nonNull(this);
     }
 
