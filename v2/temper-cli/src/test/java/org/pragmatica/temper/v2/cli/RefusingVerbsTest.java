@@ -140,7 +140,7 @@ class RefusingVerbsTest {
                        _ -> Unit.unit(),
                        Option::none,
                        (_, _) -> Result.success(Unit.unit()),
-                       (_, _) -> Result.success(Sources.Bundle.bundle("0".repeat(40), new byte[0])),
+                       WorkingSources.bundling(Sources.Bundle.bundle("0".repeat(40), new byte[0])),
                        ProtocolSubmitCodec.PROTOCOL);
     }
 
