@@ -21,7 +21,7 @@ class ShimResolvesItsLinkTest {
         var shim = Files.copy(ShimFixtures.SHIM_DIR.resolve("temper"), bin.resolve("temper"));
 
         Files.setPosixFilePermissions(shim, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
-        Files.copy(ShimFixtures.parentPidJar(dir.resolve("build")), lib.resolve("temper-cli.jar"));
+        Files.copy(ShimFixtures.parentPidJar(Files.createDirectories(dir.resolve("build"))), lib.resolve("temper-cli.jar"));
         return shim;
     }
 
