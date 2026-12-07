@@ -13,6 +13,12 @@
     <artifactId>temper-agent</artifactId>
     <name>temper v2 agent</name>
 
+    <properties>
+        <!-- The cutover tip the bundle is named for (agent-<TIP>.tar). The release build passes -Dtemper.tip=<40 hex>; any other build makes
+             agent-dev.tar, which agent-install refuses by name, so a dev bundle can never be installed by mistake. -->
+        <temper.tip>dev</temper.tip>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>org.pragmatica.temper.v2</groupId>
@@ -51,6 +57,7 @@
                     <!-- TermsProgramReadsTheTermsTest runs the real temper-terms program (a script in the sibling module) through the client. -->
                     <systemPropertyVariables>
                         <temper.terms.script>${project.basedir}/../temper-terms/src/main/python/temper-terms</temper.terms.script>
+                        <temper.tip>${temper.tip}</temper.tip>
                     </systemPropertyVariables>
                 </configuration>
                 <executions>
@@ -61,6 +68,7 @@
                         <configuration>
                             <excludes>
                                 <exclude>**/AgentJarBuildTest.java</exclude>
+                                <exclude>**/AgentBundleBuildTest.java</exclude>
                             </excludes>
                         </configuration>
                     </execution>
@@ -73,6 +81,7 @@
                         <configuration>
                             <includes>
                                 <include>**/AgentJarBuildTest.java</include>
+                                <include>**/AgentBundleBuildTest.java</include>
                             </includes>
                         </configuration>
                     </execution>
