@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
@@ -89,5 +90,12 @@ class TicketListingGrowsWithTheTicketsDirectoryTest {
         assertThat(large.listings()).isEqualTo(MEASURED_LISTINGS);
         assertThat(small.fileReads()).as("file reads per poll grow with N").isPositive();
         assertThat(large.fileReads()).as("linear in N: five times the tickets, five times the reads").isEqualTo(small.fileReads() * 5);
+    }
+
+    /// The invariant #258 asks for (open question 2): the poll lists `tickets/` a bounded number of times, whatever N. [guess] The bound is ONE listing, #258's proposal; the CTO has not ruled the number.
+    @Test
+    @Disabled("#258: a quiet poll lists tickets/ five times today (six with SealSweep); the fix is one listing per poll, level B after cutover")
+    void aQuietPoll_listsTheTicketsDirectoryAtMostOnce(@TempDir Path state, @TempDir Path host) throws IOException {
+        assertThat(quietPoll(state, host, 10).listings()).as("listings of tickets/ per quiet poll").isLessThanOrEqualTo(1);
     }
 }
