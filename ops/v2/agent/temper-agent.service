@@ -1,20 +1,21 @@
 # temper-agent user unit (design 5.4): installed for uid temper, under temper.slice (the user manager's Slice=, set by seed-host).
-# GUESS marks: every value that the design does not pin.
+# Written into ~/.config/systemd/user/ by ops/v2/install/agent-install (INSTALL A2), which also unpacks agent-<TIP>.tar and writes the two limits files.
 [Unit]
 Description=temper agent
 After=network-online.target
 
 [Service]
-# GUESS: the key and the controller address come from a 0600 file the seed step writes; the key is never in this unit.
-EnvironmentFile=%h/.temper/agent.env
+# The key and the controller address come from the owner's file (K2: root:temper 0640, never writable by uid temper); the key is never in this unit.
+# agent-install refuses to run unless the file exists with exactly that owner and mode, and never opens it.
+EnvironmentFile=/etc/temper/agent.env
 # The host's name is the machine's own (%H); TEMPER_AGENT_HOST is required by the agent.
 Environment=TEMPER_AGENT_HOST=%H
 # The job units start under this uid's own user manager (S-START, O-1205-FAST (a)): %U is the numeric uid the agent runs as, so the unit and
-# the manager the agent addresses cannot disagree. GUESS: job.sh sits beside the jar; the installer puts it there, a drop-in may move it.
+# the manager the agent addresses cannot disagree. job.sh sits beside the jar: the bundle carries it, and ~/.temper/agent is the link to the bundle's directory.
 Environment=TEMPER_AGENT_UID=%U
 Environment=TEMPER_AGENT_JOB_SCRIPT=%h/.temper/agent/job.sh
 # No memory figure lives in this file (D1065-1066, C-AG4): MemoryMax and -Xmx come only from `temper-terms derive agent memory_max|xmx`,
-# which the installer (a writer role) runs and writes, as bytes, into two files this unit names. GUESS: the file names and the variable.
+# which agent-install runs and writes, as bytes, into two files this unit names.
 #   %h/.config/systemd/user/temper-agent.service.d/10-limits.conf   [Service] MemoryMax=<derive agent memory_max>   (a drop-in)
 #   %h/.temper/agent-limits.env                                     TEMPER_AGENT_XMX=<derive agent xmx>           (the file below)
 # No leading `-` on the EnvironmentFile: without the installer's file the agent does not start, so it never runs on a JVM default heap.

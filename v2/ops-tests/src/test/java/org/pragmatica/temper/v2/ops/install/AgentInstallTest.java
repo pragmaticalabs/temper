@@ -292,7 +292,7 @@ class AgentInstallTest {
         assertThat(code).as("I5: no literal MemoryMax/Xmx figure, no long digit run").noneMatch(l -> l.matches(".*(MemoryMax=[0-9]|Xmx[0-9]|[0-9]{5,}).*"));
         assertThat(unit).noneMatch(l -> l.matches(".*(MemoryMax=[0-9]|Xmx[0-9]).*"));
         assertThat(code).as("I2: agent.env is only ever tested or statted").filteredOn(l -> l.contains("agent.env") || l.contains("AGENT_ENV"))
-                        .allMatch(l -> l.contains("stat ") || l.contains("[ -e") || l.contains("AGENT_ENV=") || l.contains("REFUSE"));
+                        .allMatch(l -> l.contains("stat ") || l.contains("[ -e") || l.contains("AGENT_ENV=") || l.contains("refuse "));
         assertThat(Files.readAllLines(UNIT)).as("the unit reads the owner's file (root:temper 0640), not a temper-owned one").contains("EnvironmentFile=/etc/temper/agent.env");
     }
 

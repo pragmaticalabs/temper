@@ -123,6 +123,35 @@
                     </execution>
                 </executions>
             </plugin>
+            <plugin>
+                <!-- INSTALL A1: the agent bundle agent-<TIP>.tar (flat: agent.jar, job.sh, temper-terms) and its agent-<TIP>.tar.sha256 in the check format.
+                     antrun is already in this reactor (temperd's frozen-jar assertion), so no new plugin enters the frozen repo. It runs after the shade
+                     step above (same phase, declared order), so agent.jar is the runnable jar. The files are what agent-install unpacks into
+                     ~temper/.temper/agent-<TIP>/; the unit reads job.sh there and the agent runs temper-terms from there. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>agent-bundle</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <tar destfile="${project.build.directory}/agent-${temper.tip}.tar" longfile="fail">
+                                    <tarfileset file="${project.build.directory}/agent.jar" fullpath="agent.jar" mode="644"/>
+                                    <tarfileset file="${project.basedir}/src/main/sh/job.sh" fullpath="job.sh" mode="755"/>
+                                    <tarfileset file="${project.basedir}/../temper-terms/src/main/python/temper-terms" fullpath="temper-terms" mode="755"/>
+                                </tar>
+                                <checksum file="${project.build.directory}/agent-${temper.tip}.tar" algorithm="SHA-256" property="agentBundleSha"/>
+                                <echo file="${project.build.directory}/agent-${temper.tip}.tar.sha256" message="${agentBundleSha}  agent-${temper.tip}.tar${line.separator}"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
     </build>
 </project>

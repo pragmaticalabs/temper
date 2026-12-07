@@ -69,7 +69,7 @@ Evidence: `EV/04-controller.txt` (`systemctl status temperd`, `journalctl -u tem
 
 ## 5. The agent (OWNER-ROOT installs, TEMPER runs)
 
-5.1 Unit: `ops/v2/agent/temper-agent.service`, a user unit of uid `temper` under `temper.slice`. Files the unit names (all written by the installer, none by hand): `~temper/.temper/agent.env` (0600: key and controller address), `~temper/.temper/agent-limits.env` (`TEMPER_AGENT_XMX=<temper-terms derive agent xmx>`), `~temper/.config/systemd/user/temper-agent.service.d/10-limits.conf` (`MemoryMax=<derive agent memory_max>`), `~temper/.temper/agent/job.sh`. GAP-4: the installer that writes them does not exist.
+5.1 Unit: `ops/v2/agent/temper-agent.service`, a user unit of uid `temper` under `temper.slice`. Files the unit names: `/etc/temper/agent.env` (K2's, the owner's: root:temper 0640, key and controller address; `agent-install` only checks its owner and mode, never opens it); written by `ops/v2/install/agent-install`, none by hand: `~temper/.temper/agent-limits.env` (`TEMPER_AGENT_XMX=<temper-terms derive agent xmx>`), `~temper/.config/systemd/user/temper-agent.service.d/10-limits.conf` (`MemoryMax=<derive agent memory_max>`), `~temper/.temper/agent/job.sh` (a link to the unpacked `agent-<TIP>.tar`). GAP-4: `agent-install --bundle agent-<TIP>.tar --sha256 <hex> [--live <TIP>]` is that installer (DRY by default; runs as uid temper, never root).
 5.2 Start: `systemctl --user --machine=temper@.host enable --now temper-agent.service`. Expected: `ActiveState=active`; the controller lists the host (`temper hosts`); the ExecStartPre refusal fires when the drop-in is removed (try once: remove, start, expect refusal, restore). Red: starts without MemoryMax.
 Evidence: `EV/05-agent.txt`.
 
