@@ -141,6 +141,15 @@ final class InstallFixture {
         return "/srv/temper/incoming/" + TIP + "/" + ZIP_NAME;
     }
 
+    /// root-io is replaced by a bash wrapper around the real one (moved to root-io.real): `body` runs first and may `exec` the real one as "$(dirname "$0")/root-io.real".
+    void wrapRootIo(String body) throws IOException {
+        var rio = work.resolve("ops/v2/lib/root-io");
+
+        Files.move(rio, work.resolve("ops/v2/lib/root-io.real"));
+        Files.writeString(rio, "#!/bin/bash\n" + body);
+        Files.setPosixFilePermissions(rio, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
     // ---- running ---------------------------------------------------------------------------------------------------------------------------
 
     Out controller(String zip, String sha, String... extra) throws Exception {

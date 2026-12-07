@@ -83,6 +83,49 @@ class InstallControllerTest {
         assertThat(fx.mode(dest)).isEqualTo("r-xr-xr-x");
         assertThat(Files.getAttribute(dest.resolve("lib/a.jar"), "unix:uid").toString()).isEqualTo(fx.uid);
         assertThat(Files.readSymbolicLink(fx.root.resolve("srv/temper/controller")).toString()).as("<<the link names the new directory>>").isEqualTo("controller-" + TIP);
+        assertThat(out.out().indexOf("act  controller-dir")).as("<<the directory is made first>>").isNotNegative().isLessThan(out.out().indexOf("act  controller-link"));
+    }
+
+    @Test
+    void aFailedUnpackLeavesTheLinkWhereItWasAndIsAFailureNotARefusal() throws Exception {
+        var release = InstallFixture.release(InstallFixture.files());
+        var zip = published(release);
+
+        InstallFixture.dir(fx.root.resolve("srv/temper/controller-" + InstallFixture.OLD_TIP));
+        Files.createSymbolicLink(fx.root.resolve("srv/temper/controller"), Path.of("controller-" + InstallFixture.OLD_TIP));
+        fx.wrapRootIo("""
+                for a in "$@"; do [ "$a" = install-archive ] && { echo "FAIL: install-archive: no space left (test hook)" >&2; exit 13; }; done
+                exec "$(dirname "$0")/root-io.real" "$@"
+                """);
+
+        var out = fx.controller(zip, release.sha(), "--live");
+
+        assertThat(out.rc()).as("<<FAILED: the first write was tried>> " + out.out()).isEqualTo(4);
+        assertThat(Files.readSymbolicLink(fx.root.resolve("srv/temper/controller")).toString()).as("<<the link moves last: it did not move>>")
+                                                                                              .isEqualTo("controller-" + InstallFixture.OLD_TIP);
+    }
+
+    @Test
+    void aJarThatDoesNotReadBackAsTheSumsSayIsAFailureAndTheLinkStays() throws Exception {
+        var release = InstallFixture.release(InstallFixture.files());
+        var zip = published(release);
+
+        InstallFixture.dir(fx.root.resolve("srv/temper/controller-" + InstallFixture.OLD_TIP));
+        Files.createSymbolicLink(fx.root.resolve("srv/temper/controller"), Path.of("controller-" + InstallFixture.OLD_TIP));
+        // the unpack succeeds, and then a jar of the new directory changes under it (a bad write, a disk fault)
+        fx.wrapRootIo("""
+                root=/; prev=""; hit=0
+                for a in "$@"; do [ "$prev" = --root ] && root=$a; [ "$a" = install-archive ] && hit=1; prev=$a; done
+                "$(dirname "$0")/root-io.real" "$@"; rc=$?
+                if [ $hit = 1 ] && [ $rc = 0 ]; then d="$root/srv/temper/controller-%s/lib"; chmod u+w "$d" "$d/a.jar"; echo TAMPER > "$d/a.jar"; fi
+                exit $rc
+                """.formatted(TIP));
+
+        var out = fx.controller(zip, release.sha(), "--live");
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(4);
+        assertThat(out.out()).contains("lib/a.jar").contains("link was NOT moved");
+        assertThat(Files.readSymbolicLink(fx.root.resolve("srv/temper/controller")).toString()).isEqualTo("controller-" + InstallFixture.OLD_TIP);
     }
 
     @Test
