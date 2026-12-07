@@ -11,6 +11,7 @@
 #   up while linger is on (or a session exists), answers only after fake/um-latency failed attempts following enable-linger,
 #   and takes its units down when linger goes off; `disable` of a user unit removes its *.wants link under ~aether, `enable`
 #   makes it; `disable` (no --runtime) leaves a /run link in place, `disable --runtime` leaves a persistent link in place;
+#   systemctl --user --machine=temper@.host reaches uid temper's manager (units in fake/units/temper-user, down while fake/temper-um-down exists);
 #   docker update --restart=NAME[:N] keeps the count; docker start of temper-pg fails while temper2-pg runs (port 55432).
 # Hooks: a container named in fake/vanish-after-ps is removed right after the first `docker ps` (a container that vanishes mid-run).
 # Faults: a line "<substring>[&<substring>...][|<message>[|<rc>]]" in $FAKE_ROOT/fake/fail/<tool> makes that tool exit <rc> (1)
@@ -107,7 +108,10 @@ stat)
 systemctl)
   scope=system; args=(); machine=
   for a in "$@"; do case $a in --user) scope=user;; --machine=*) machine=${a#--machine=};; --no-legend|--no-pager|--plain|--type=*|--all) ;; *) args+=("$a");; esac; done
-  if [ $scope = user ]; then
+  if [ $scope = user ] && [ "$machine" = "temper@.host" ]; then # uid temper's own manager: units under fake/units/temper-user, up unless fake/temper-um-down; enable links are not modelled
+    [ ! -e "$F/temper-um-down" ] || { echo "Failed to connect to bus: No such file or directory" >&2; exit 1; }
+    scope=temper-user
+  elif [ $scope = user ]; then
     [ "$machine" = "aether@.host" ] || { echo "Failed to connect to bus: No medium found" >&2; exit 1; }
     um_up || { echo "Failed to connect to bus: No such file or directory" >&2; exit 1; }
   fi

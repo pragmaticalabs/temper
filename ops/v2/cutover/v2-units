@@ -1,10 +1,11 @@
 # v2 units that temper-rollback stops and disables first (bigbang-plan section 3 "Rollback": temperd, the bigboy agent, the tunnels).
-#   system <unit-or-glob>     a system unit
-#   container <name>          a docker container (stopped, before any v1 container or unit starts)
-# Entries that are not on the host are skipped with a note.
-# These names do not exist yet (S1 provisioner, S2 agent): every line is a guess, and temper-rollback warns while any
-# "# unverified" line exists. After a run, `systemctl list-units 'temper*'` must show nothing v2 still active.
-system temperd.service             # unverified: plan names "temperd"
-system temper-agent*.service       # unverified: "the bigboy agent"; the unit name is not fixed anywhere I read
-system temper-tunnel*.service      # unverified: "the tunnels"; the unit name is not fixed anywhere I read
-container temper2-pg               # unverified: the v2 postgres; it holds port 55432 that v1's temper-pg needs back
+#   system <unit-or-glob>        a system unit
+#   temper-user <unit-or-glob>   a USER unit of uid temper, reached through that uid's own manager (systemctl --user --machine=temper@.host)
+#   container <name>             a docker container (stopped, before any v1 container or unit starts)
+# Any other kind REFUSES. Entries that are not on the host are skipped with a note. Names are fixed by design section 0 (D:292-297) and the install
+# plan (C-INSTALL-PLAN); G4: temperd runs as a system unit under its own system user, so its unit name is unchanged.
+# After a run, `systemctl list-units 'temper*'` and `systemctl --user --machine=temper@.host list-units 'temper*'` must show nothing v2 still active.
+system temperd.service
+temper-user temper-agent.service
+system temper-tunnel@*.service
+container temper2-pg               # port 55442 [guess, G8]; its volume is KEPT (stopped, not removed)

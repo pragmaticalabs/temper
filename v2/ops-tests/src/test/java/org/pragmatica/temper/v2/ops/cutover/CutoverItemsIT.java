@@ -39,6 +39,7 @@ class CutoverItemsIT {
         Files.writeString(h.cut().resolve("v2-units"), Files.readString(h.cut().resolve("v2-units")) + "container temper2-pg\n");
         h.put("fake/containers/temper2-pg", "status=running\npolicy=always\nretries=0\n");
         for (var u : CutoverIT.V2_UNITS) { h.put("fake/units/system/" + u, ACTIVE_UNIT); }
+        for (var u : CutoverIT.V2_USER_UNITS) { h.put("fake/units/temper-user/" + u, ACTIVE_UNIT); }
     }
 
     @Test
