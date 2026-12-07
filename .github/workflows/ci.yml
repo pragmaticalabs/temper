@@ -81,11 +81,25 @@ jobs:
             return 1
           }
 
+          # Per-change exemptions: a v1 file admitted at ONE exact content (its git blob at HEAD), each citing the owner ruling that
+          # allowed it. Any later edit changes the blob and is refused again, so it needs its own ruling and its own line here.
+          exempt() {
+            blob=$(git rev-parse --verify --quiet "HEAD:$1") || return 1
+            case "$1 $blob" in
+              # O-1207-QUEUE (owner 2026-12-07, "accept the queue change"): BB_PORT_GROUP forwarding, PR #266
+              "ops/bb/bb-temper 1da966a3bde4b28c28c50b614937390599515821") return 0 ;;
+              "ops/mac/bb-submit 853f8ee52138be242d138245b5cd4bb9eadad218") return 0 ;;
+              "temper-dist/src/test/java/org/pragmatica/temper/dist/BbSubmitIT.java 9e3cbe30aee48a66b446c653364f0acea3914ada") return 0 ;;
+            esac
+            return 1
+          }
+
           bad=0
           while IFS=$'\t' read -r status path; do
             [ -n "$path" ] || continue
             if allowed "$path"; then continue; fi
             if [ "$status" = D ] && deletable "$path"; then continue; fi
+            if [ "$status" = M ] && exempt "$path"; then continue; fi
             echo "v1-frozen: $status $path is outside the v2 set (v1 is frozen; a v1 change needs an owner ruling and an edit of this allow list)" >&2
             bad=1
           done <<< "$changes"
