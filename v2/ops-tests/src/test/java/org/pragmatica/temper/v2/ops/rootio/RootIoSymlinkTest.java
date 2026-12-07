@@ -73,6 +73,45 @@ class RootIoSymlinkTest {
                                                                                                                          .isEqualTo(Path.of("../temper-docker.service"));
     }
 
+    static final String CONTROLLER = "/srv/temper/controller";
+    static final String SHA = "0123456789abcdef0123456789abcdef01234567";
+
+    @Test
+    void theControllerLinkIsCreatedWithAControllerShaTarget() throws Exception {
+        var dir = dirs("/srv/temper");
+        var out = fx.call().run("symlink", "controller-" + SHA, CONTROLLER);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(Files.readSymbolicLink(dir.resolve("controller"))).as("<<the link holds the sibling name>>").isEqualTo(Path.of("controller-" + SHA));
+        assertNothingElse(dir, "controller");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"controller", "controller-", "controller-0123", "controller-0123456789ABCDEF0123456789ABCDEF01234567", "controller-0123456789abcdef0123456789abcdef012345678",
+                            "controller-0123456789abcdef0123456789abcdef0123456g", "m2-seed-a", "../controller-0123456789abcdef0123456789abcdef01234567",
+                            "/srv/temper/controller-0123456789abcdef0123456789abcdef01234567", "controller-0123456789abcdef0123456789abcdef01234567/",
+                            "controller-0123456789abcdef0123456789abcdef01234567\n", " controller-0123456789abcdef0123456789abcdef01234567", ".."})
+    void aControllerTargetThatIsNotAControllerShaIsRefusedAndNothingIsCreated(String target) throws Exception {
+        var dir = dirs("/srv/temper");
+        var out = fx.call().run("symlink", target, CONTROLLER);
+
+        assertThat(out.rc()).as("<<the controller target check refuses '" + target + "'>> " + out.err()).isEqualTo(REFUSE);
+        assertNothingElse(dir);
+    }
+
+    @Test
+    void aControllerLinkIsReplacedAtomically() throws Exception {
+        var dir = dirs("/srv/temper");
+
+        Files.createSymbolicLink(dir.resolve("controller"), Path.of("controller-" + "f".repeat(40)));
+
+        var out = fx.call().run("symlink", "controller-" + SHA, CONTROLLER);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(Files.readSymbolicLink(dir.resolve("controller"))).isEqualTo(Path.of("controller-" + SHA));
+        assertNothingElse(dir, "controller");
+    }
+
     @Test
     void anExistingLinkIsReplacedAndNoTemporaryNameIsLeft() throws Exception {
         var dir = dirs("/srv/temper");

@@ -72,6 +72,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
 
         assertThat(out.rc()).as("<<remove never removes a directory>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not a regular file");
         assertThat(dir).as("<<the directory stays>>").isDirectory();
     }
 
@@ -86,6 +87,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
 
         assertThat(out.rc()).as("<<remove never follows a link>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
         assertThat(target).hasContent("KEEP\n");
         assertThat(fx.root.resolve("etc/ssh/sshd_config.d/90-temper-login.conf")).isSymbolicLink();
     }
@@ -103,6 +105,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
 
         assertThat(out.rc()).as("<<remove never walks a link>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
         assertThat(behind.resolve("90-temper-login.conf")).hasContent("KEEP\n");
     }
 
@@ -117,6 +120,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
 
         assertThat(out.rc()).as("<<a file temper could write is not root's to remove blind>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("group/other-writable");
         assertThat(file).exists();
     }
 
@@ -130,6 +134,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/10-other.conf");
 
         assertThat(out.rc()).as("<<remove refuses a path that is not on its list>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
         assertThat(other).as("<<a path off the list stays>>").hasContent("# other\n");
     }
 
@@ -142,6 +147,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/sudoers.d/temper-gate");
 
         assertThat(out.rc()).as("<<remove never takes the gate's sudoers file>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
         assertThat(sudoers).as("<<the sudoers file stays>>").exists();
     }
 
@@ -150,6 +156,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/nothing/there.conf");
 
         assertThat(out.rc()).as("<<the list check comes before the walk: REFUSE, not ABSENT>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
     }
 
     /// [guess] the list is compared on the normalized path (`//` and `/./` collapse as they do for the walk, `..` and a trailing `/` stay refused):
@@ -177,6 +184,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/ssh/x/../sshd_config.d/90-temper-login.conf");
 
         assertThat(out.rc()).as("<<remove refuses a path with '..'>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("contains '..'");
         assertThat(file).exists();
     }
 
@@ -189,6 +197,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/temper/ledger");
 
         assertThat(out.rc()).as("<<remove never takes the change ledger>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
         assertThat(ledger).as("<<the ledger stays>>").hasContent("2026-12-06T00:00:00Z provision x\n");
     }
 
@@ -237,6 +246,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", path);
 
         assertThat(out.rc()).as("<<a seed-host file temper could write is not removed blind: " + path + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("group/other-writable");
         assertThat(file).exists();
     }
 
@@ -252,6 +262,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", path);
 
         assertThat(out.rc()).as("<<remove never follows a link at " + path + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
         assertThat(target).hasContent("KEEP\n");
     }
 
@@ -259,7 +270,7 @@ class RootIoRemoveTest {
     @ValueSource(strings = {"/etc/systemd/system/user@.service.d/90-temper.conf", "/etc/systemd/system/user@x.service.d/90-temper.conf", "/etc/systemd/system/user@01.service.d/90-temper.conf",
                             "/etc/systemd/system/user@1001.service.d/10-other.conf", "/etc/systemd/system/user@1001.service/90-temper.conf",
                             "/etc/systemd/system/system.slice.d/10-other.conf", "/etc/systemd/system/other.slice", "/etc/systemd/user/other.service",
-                            "/etc/systemd/system/temperd.service", "/etc/systemd/system/user-1001.slice.d/90-temper.conf",
+                            "/etc/systemd/system/temperd.service", "/etc/systemd/system/user-1001.slice.d/10-other.conf",
                             "/etc/systemd/system/oomd.conf.d/90-temper.conf"})
     void aNeighbourOfASeedHostPathIsRefusedAndKept(String path) throws Exception {
         directories(path.substring(0, path.lastIndexOf('/')));
@@ -268,6 +279,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", path);
 
         assertThat(out.rc()).as("<<remove refuses " + path + " (not on its list)>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
         assertThat(file).as("<<" + path + " stays>>").exists();
     }
 
@@ -293,6 +305,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", WANTS);
 
         assertThat(out.rc()).as("<<the link path takes a link only>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not a symlink");
         assertThat(file).exists();
     }
 
@@ -303,16 +316,227 @@ class RootIoRemoveTest {
         assertThat(fx.call().run("remove", WANTS).rc()).as("<<an absent link is ABSENT>>").isEqualTo(ABSENT);
     }
 
+    // ---- CTO C-R1-TC-PORTS-2: seed-host's sysctl drop-in, which unseed takes back -----------------------------------------------------------------
+
+    static final String PORTS = "/etc/sysctl.d/90-temper-ports.conf";
+
     @Test
-    void theSeedLinkIsNotOnTheRemoveList() throws Exception {
+    void theSysctlPortsDropInIsRemovedAndItsNeighbourStays() throws Exception {
+        directories("/etc/sysctl.d");
+
+        var gone = fx.file(PORTS, "net.ipv4.ip_local_port_range = 32768 60999\n");
+        var kept = fx.file("/etc/sysctl.d/10-other.conf", "# other\n");
+        var out = fx.call().run("remove", PORTS);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(gone).as("<<remove unlinks the sysctl ports drop-in>>").doesNotExist();
+        assertThat(kept).as("<<the neighbour stays>>").hasContent("# other\n");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/etc/sysctl.d/91-x.conf", "/etc/sysctl.d/90-temper-ports.conf.bak", "/etc/sysctl.d/90-temper.conf", "/etc/sysctl.conf",
+                            "/etc/sysctl.d/90-temper-ports.conf/x", "/etc/sysctl.d/sub/90-temper-ports.conf"})
+    void aSiblingOfTheSysctlPortsDropInIsRefusedAndKept(String path) throws Exception {
+        directories(path.substring(0, path.lastIndexOf('/')));
+
+        var file = fx.file(path, "x\n");
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as("<<remove refuses " + path + " (not on its list)>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
+        assertThat(file).as("<<" + path + " stays>>").exists();
+    }
+
+    @Test
+    void aSymlinkAtTheSysctlPortsDropInIsRefusedAndItsTargetIsKept() throws Exception {
+        var target = fx.decoy.resolve("data");
+
+        Files.writeString(target, "KEEP\n");
+        var dir = directories("/etc/sysctl.d");
+
+        Files.createSymbolicLink(dir.resolve("90-temper-ports.conf"), target);
+
+        var out = fx.call().run("remove", PORTS);
+
+        assertThat(out.rc()).as("<<remove never follows a link at the sysctl drop-in>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
+        assertThat(target).hasContent("KEEP\n");
+    }
+
+    // ---- seed-host's port row: the docker unit's dockerd drop-in, which unseed takes back; the dockerd wrapper is LIB code and is NOT removable (C-R1-TC-PORTS-3) --------------------------------------------
+
+    static final String WRAPPER = "/usr/local/lib/temper-v2/dockerd-narrow";
+    static final String DOCKERD_DROPIN = "/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf";
+
+    @ParameterizedTest
+    @ValueSource(strings = {DOCKERD_DROPIN})
+    void theDockerdDropInIsRemovedAndItsNeighbourStays(String path) throws Exception {
+        var parent = path.substring(0, path.lastIndexOf('/'));
+
+        directories(parent);
+
+        var gone = fx.file(path, "x\n");
+        var kept = fx.file(parent + "/other", "# other\n");
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(gone).as("<<remove unlinks " + path + ">>").doesNotExist();
+        assertThat(kept).as("<<the neighbour stays>>").hasContent("# other\n");
+    }
+
+    @Test
+    void theDockerdWrapperIsRefusedAndKept() throws Exception {
+        directories("/usr/local/lib/temper-v2");
+
+        var file = fx.file(WRAPPER, "#!/bin/sh\n");
+        var out = fx.call().run("remove", WRAPPER);
+
+        assertThat(out.rc()).as("<<the wrapper is LIB code: remove refuses it>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
+        assertThat(file).as("<<the wrapper stays>>").hasContent("#!/bin/sh\n");
+    }
+
+    @Test
+    void aSymlinkAtTheDockerdWrapperIsRefusedAndItsTargetIsKept() throws Exception {
+        var target = fx.decoy.resolve("data");
+
+        Files.writeString(target, "KEEP\n");
+        var dir = directories("/usr/local/lib/temper-v2");
+
+        Files.createSymbolicLink(dir.resolve("dockerd-narrow"), target);
+
+        var out = fx.call().run("remove", WRAPPER);
+
+        assertThat(out.rc()).as("<<remove refuses a link at the wrapper path>> " + out.err()).isEqualTo(REFUSE);
+        // the wrapper is not on REMOVABLE, so the LIST refuses before the link is looked at; the symlink enforcer is pinned by the sshd and sysctl drop-in tests
+        assertThat(out.err()).as("<<the cause: the list, the wrapper is not removable>>").contains("is not on the list of paths remove unlinks");
+        assertThat(target).hasContent("KEEP\n");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/usr/local/lib/temper-v2/other", "/usr/local/lib/temper-v2/dockerd-narrow.bak", "/usr/local/lib/dockerd-narrow", "/usr/local/bin/dockerd-narrow",
+                            "/etc/xdg/systemd/user/temper-docker.service.d/other.conf", "/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf.bak",
+                            "/etc/xdg/systemd/user/other.service.d/dockerd.conf", "/etc/systemd/user/temper-docker.service.d/dockerd.conf"})
+    void aSiblingOfTheDockerdDropInOrWrapperIsRefusedAndKept(String path) throws Exception {
+        directories(path.substring(0, path.lastIndexOf('/')));
+
+        var file = fx.file(path, "x\n");
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as("<<remove refuses " + path + " (not on its list)>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
+        assertThat(file).as("<<" + path + " stays>>").exists();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {DOCKERD_DROPIN})
+    void aSymlinkAtTheDockerdDropInIsRefusedAndItsTargetIsKept(String path) throws Exception {
+        var target = fx.decoy.resolve("data");
+
+        Files.writeString(target, "KEEP\n");
+        var dir = directories(path.substring(0, path.lastIndexOf('/')));
+
+        Files.createSymbolicLink(dir.resolve(path.substring(path.lastIndexOf('/') + 1)), target);
+
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as("<<remove never follows a link at " + path + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
+        assertThat(target).hasContent("KEEP\n");
+    }
+
+    // ---- seed-host's w18: the per-uid slice drop-in user-<uid>.slice.d/90-temper.conf, the uid a positive decimal without a leading zero ----------------
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/etc/systemd/system/user-1001.slice.d/90-temper.conf", "/etc/systemd/system/user-7.slice.d/90-temper.conf"})
+    void aPerUidSliceDropInIsRemovedAndItsNeighbourStays(String path) throws Exception {
+        var parent = path.substring(0, path.lastIndexOf('/'));
+
+        directories(parent);
+
+        var gone = fx.file(path, "[Slice]\nMemoryMax=1\n");
+        var kept = fx.file(parent + "/10-other.conf", "# other\n");
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(gone).as("<<remove unlinks " + path + ">>").doesNotExist();
+        assertThat(kept).as("<<the neighbour stays>>").hasContent("# other\n");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/etc/systemd/system/user-0.slice.d/90-temper.conf", "/etc/systemd/system/user-01.slice.d/90-temper.conf",
+                            "/etc/systemd/system/user-.slice.d/90-temper.conf", "/etc/systemd/system/user-x.slice.d/90-temper.conf",
+                            "/etc/systemd/system/user-1001.slice.d/91-x.conf", "/etc/systemd/system/user-1001.slice/90-temper.conf",
+                            "/etc/systemd/system/user-1001.service.d/90-temper.conf", "/etc/systemd/system/user-1001.slice.d.d/90-temper.conf",
+                            "/etc/systemd/user/user-1001.slice.d/90-temper.conf"})
+    void aNeighbourOfAPerUidSliceDropInIsRefusedAndKept(String path) throws Exception {
+        directories(path.substring(0, path.lastIndexOf('/')));
+
+        var file = fx.file(path, "x\n");
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as("<<remove refuses " + path + " (not on its list)>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
+        assertThat(file).as("<<" + path + " stays>>").exists();
+    }
+
+    @Test
+    void aSymlinkAtAPerUidSliceDropInIsRefusedAndItsTargetIsKept() throws Exception {
+        var target = fx.decoy.resolve("data");
+
+        Files.writeString(target, "KEEP\n");
+        var dir = directories("/etc/systemd/system/user-1001.slice.d");
+
+        Files.createSymbolicLink(dir.resolve("90-temper.conf"), target);
+
+        var out = fx.call().run("remove", "/etc/systemd/system/user-1001.slice.d/90-temper.conf");
+
+        assertThat(out.rc()).as("<<remove never follows a link at the per-uid slice drop-in>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
+        assertThat(target).hasContent("KEEP\n");
+    }
+
+    @Test
+    void theSeedLinkIsRemovedAndItsTargetIsKept() throws Exception {
         var dir = directories("/srv/temper");
+        var seed = RootIoFixture.dir(dir.resolve("m2-seed-a"), "rwxr-xr-x");
 
         Files.createSymbolicLink(dir.resolve("m2-seed"), Path.of("m2-seed-a"));
 
         var out = fx.call().run("remove", "/srv/temper/m2-seed");
 
-        assertThat(out.rc()).as("<<unseed keeps the seed (plan s4)>> " + out.err()).isEqualTo(REFUSE);
-        assertThat(dir.resolve("m2-seed")).isSymbolicLink();
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(Files.exists(dir.resolve("m2-seed"), java.nio.file.LinkOption.NOFOLLOW_LINKS)).as("<<W9 is unlinked>>").isFalse();
+        assertThat(seed).as("<<the seed it pointed at stays>>").isDirectory();
+    }
+
+    @Test
+    void aRegularFileAtTheSeedLinkIsRefusedAndKept() throws Exception {
+        directories("/srv/temper");
+
+        var file = fx.file("/srv/temper/m2-seed", "x\n");
+        var out = fx.call().run("remove", "/srv/temper/m2-seed");
+
+        assertThat(out.rc()).as("<<the symlink-leaf rule takes a link only>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not a symlink");
+        assertThat(file).exists();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/srv/temper/controller", "/etc/temper/ledger", "/etc/systemd/user/other.service", "/srv/temper/m2-seed-a", "/etc/systemd/system/temper.slice"})
+    void aSymlinkLeafOffTheLinkListIsRefusedAndKept(String path) throws Exception {
+        var target = fx.decoy.resolve("data");
+
+        Files.writeString(target, "KEEP\n");
+        directories(path.substring(0, path.lastIndexOf('/')));
+        Files.createSymbolicLink(fx.root.resolve(path.substring(1)), target);
+
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as("<<remove unlinks a symlink leaf only for W4 and W9, not " + path + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains(path.equals("/etc/systemd/system/temper.slice") ? "symlink at" : "is not on the list of paths remove unlinks");
+        assertThat(fx.root.resolve(path.substring(1))).isSymbolicLink();
+        assertThat(target).hasContent("KEEP\n");
     }
 
     @Test
