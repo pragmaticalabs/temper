@@ -107,9 +107,10 @@ public final class ReportScan {
 
     private static String firstLine(String text) {
         return text.strip()
-                   .lines()
-                   .findFirst()
-                   .orElse("");
+                   .codePoints()
+                   .takeWhile(point -> point != '\n' && point != '\r')
+                   .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                   .toString();
     }
 
     private ReportScan outside(String element, Option<String> classname, String name) {

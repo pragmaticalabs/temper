@@ -1,25 +1,36 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
 import java.io.ByteArrayOutputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.function.Predicate;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Functions.ThrowingFn0;
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.report.LaunchMarker;
+import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.unit.UnitError;
 import org.pragmatica.temper.v2.agent.upload.UploadPaths;
 
+import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.option;
+import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
 
@@ -40,10 +51,11 @@ public sealed interface ArchiveParts {
     String ENTRY = "report";
 
     /// A ticket the unit left no output for (it never started: no `<out>/<id>`) has nothing to write; the parts stay as they are, and a part proven absent reads as empty.
+    /// "No output" is the three-way answer (`directory`): a run directory that cannot be seen fails the seal, it is never taken for an absent one.
     static Result<Unit> written(Path ticket, Path workspace, Path run) {
-        return Files.isDirectory(run, LinkOption.NOFOLLOW_LINKS)
-               ? produced(ticket, workspace, run)
-               : success(unit());
+        return directory(run).flatMap(there -> there
+                                               ? produced(ticket, workspace, run)
+                                               : success(unit()));
     }
 
     private static Result<Unit> produced(Path ticket, Path workspace, Path run) {
@@ -60,78 +72,158 @@ public sealed interface ArchiveParts {
         return logs(run).flatMap(sources -> concatenated(target, sources));
     }
 
-    /// The sources streamed one after another into the target: the log is never held whole.
+    /// The sources streamed one after another into the target, which is closed on every way out: the log is never held whole.
     private static Result<Unit> concatenated(Path target, List<Path> sources) {
         return Result.lift(unusable(target),
-                           (ThrowingFn0<Unit>)() -> {
-                               try (var output = Files.newOutputStream(target,
-                                                                       StandardOpenOption.CREATE,
-                                                                       StandardOpenOption.TRUNCATE_EXISTING,
-                                                                       StandardOpenOption.WRITE)) {
-                               for (var source : sources) {
-                               try (var input = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS)) {
-                               input.transferTo(output);
-                           }
-                           }
-                           }
+                           (ThrowingFn0<OutputStream>)() -> Files.newOutputStream(target,
+                                                                                  StandardOpenOption.CREATE,
+                                                                                  StandardOpenOption.TRUNCATE_EXISTING,
+                                                                                  StandardOpenOption.WRITE))
+                     .flatMap(output -> closing(output,
+                                                appended(output, sources),
+                                                target));
+    }
 
-                               return unit();
-                           });
+    private static Result<Unit> appended(OutputStream output, List<Path> sources) {
+        return Result.allOf(sources.stream()
+                                   .map(source -> HostAdapters.appendedNoFollow(source,
+                                                                                output,
+                                                                                unusable(source)))
+                                   .toList()).mapToUnit();
+    }
+
+    /// A write that failed is the failure returned; a close that failed after a good write is.
+    private static Result<Unit> closing(OutputStream output, Result<Unit> written, Path target) {
+        var closed = Result.lift(unusable(target), output::close);
+
+        return written.flatMap(_ -> closed);
     }
 
     /// The gate's log, then each run's log by number: regular files only, a link is not followed (the unit wrote them).
     private static Result<List<Path>> logs(Path run) {
-        return Result.lift(unusable(run),
-                           (ThrowingFn0<List<Path>>)() -> {
-                               var runs = run.resolve(ReportFindings.RUNS);
+        var runs = run.resolve(ReportFindings.RUNS);
 
-                               if (!Files.isDirectory(runs, LinkOption.NOFOLLOW_LINKS)) {
-                               return List.of(run.resolve(GATE_LOG))
-                                          .stream()
-                                          .filter(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
-                                          .toList();
-                           }
-
-                               try (var numbered = Files.list(runs)) {
-                               return Stream.concat(Stream.of(run.resolve(GATE_LOG)),
-                                                    numbered.filter(directory -> number(directory) >= 0)
-                                                            .sorted((left, right) -> Integer.compare(number(left),
-                                                                                                     number(right)))
-                                                            .map(directory -> directory.resolve(BUILD_LOG))
-                                                            .toList()
-                                                            .stream())
-                                            .filter(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
-                                            .toList();
-                           }
-                           });
+        return directory(runs).flatMap(there -> there
+                                                ? numbered(runs)
+                                                : success(List.<Path> of()))
+                        .map(directories -> Stream.concat(Stream.of(run.resolve(GATE_LOG)),
+                                                          directories.stream()
+                                                                     .map(directory -> directory.resolve(BUILD_LOG)))
+                                                  .toList())
+                        .flatMap(ArchiveParts::regularFiles);
     }
 
-    private static int number(Path directory) {
-        var name = directory.getFileName().toString();
+    private static Result<List<Path>> regularFiles(List<Path> candidates) {
+        return Result.allOf(candidates.stream().map(ArchiveParts::regularFile).toList()).map(found -> found.stream()
+                                                                                                           .flatMap(Option::stream)
+                                                                                                           .toList());
+    }
 
-        return name.chars()
-                   .allMatch(Character::isDigit) && name.length() < 9 && !name.isEmpty() && Files.isDirectory(directory,
-                                                                                                              LinkOption.NOFOLLOW_LINKS)
-               ? Integer.parseInt(name)
-               : -1;
+    private static Result<Option<Path>> regularFile(Path candidate) {
+        return kind(candidate, BasicFileAttributes::isRegularFile).map(is -> is
+                                                                             ? some(candidate)
+                                                                             : Option.<Path> none());
+    }
+
+    /// The run directories under `runs`, in the order of their numbers; an entry whose name is not a number, or that is not a directory, is not a run.
+    private static Result<List<Path>> numbered(Path runs) {
+        return Result.lift(unusable(runs),
+                           () -> drained(Files.list(runs)))
+                     .flatMap(children -> Result.allOf(children.stream().map(ArchiveParts::numberedRun).toList()))
+                     .map(found -> found.stream()
+                                        .flatMap(Option::stream)
+                                        .sorted(Comparator.comparingLong(Run::number))
+                                        .map(Run::directory)
+                                        .toList());
+    }
+
+    private static List<Path> drained(Stream<Path> children) {
+        try (children) {
+            return children.toList();
+        }
+    }
+
+    private static Result<Option<Run>> numberedRun(Path candidate) {
+        return isRunName(name(candidate))
+               ? directory(candidate).flatMap(there -> there
+                                                       ? HostText.number("run directory", name(candidate)).map(number -> some(Run.run(number,
+                                                                                                                                      candidate)))
+                                                       : Result.<Option<Run>> success(none()))
+               : Result.<Option<Run>> success(none());
+    }
+
+    private static boolean isRunName(String name) {
+        return ! name.isEmpty()
+               && name.length() < 9
+               && name.chars()
+                      .allMatch(code -> code >= '0' && code <= '9');
+    }
+
+    private static String name(Path path) {
+        return option(path.getFileName()).map(Path::toString)
+                     .or("");
+    }
+
+    /// A run directory and its number: the order the logs are written in.
+    record Run(long number, Path directory) {
+        static Run run(long number, Path directory) {
+            return new Run(number, directory);
+        }
+    }
+
+    /// The three-way answer about a path, by reading its attributes without following a link (never a file-existence probe, which
+    /// answers `false` for a path it cannot see): `true` when the path is there and `wanted` holds of it, `false` when it is
+    /// proven absent or is something else, and a failure (`ArchiveNotBuilt`) for every other way the read can end.
+    private static Result<Boolean> kind(Path path, Predicate<BasicFileAttributes> wanted) {
+        return HostAdapters.attributes(path,
+                                       thrown -> HostAdapters.failure(thrown,
+                                                                      path.toString()),
+                                       LinkOption.NOFOLLOW_LINKS)
+                           .fold(cause -> absentIsNo(cause, path),
+                                 attributes -> success(wanted.test(attributes)));
+    }
+
+    private static Result<Boolean> absentIsNo(Cause cause, Path path) {
+        return cause instanceof Absent
+               ? success(false)
+               : UnitError.ArchiveNotBuilt.archiveNotBuilt(path.toString(),
+                                                           cause.message())
+                                          .result();
+    }
+
+    private static Result<Boolean> directory(Path path) {
+        return kind(path, BasicFileAttributes::isDirectory);
+    }
+
+    private static Result<Boolean> present(Path path) {
+        return kind(path, _ -> true);
     }
 
     private static Result<Unit> reportsWritten(Path target, Path workspace, Path run) {
-        return Files.exists(run.resolve(ReportFindings.MARKER), LinkOption.NOFOLLOW_LINKS)
-               ? ReportFindings.marker(run).flatMap(marker -> collected(target, workspace, run, marker))
-               : success(unit());
+        return present(run.resolve(ReportFindings.MARKER)).flatMap(there -> there
+                                                                            ? ReportFindings.marker(run).flatMap(marker -> collected(target,
+                                                                                                                                     workspace,
+                                                                                                                                     run,
+                                                                                                                                     marker))
+                                                                            : success(unit()));
     }
 
     private static Result<Unit> collected(Path target, Path workspace, Path run, LaunchMarker marker) {
         var kept = run.resolve(ReportFindings.RUNS);
 
         return Result.allOf(Stream.of(workspace, kept)
-                                  .filter(root -> Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS))
-                                  .map(root -> entries(root,
-                                                       marker,
-                                                       root.equals(kept)))
+                                  .map(root -> entriesUnder(root,
+                                                            marker,
+                                                            root.equals(kept)))
                                   .toList()).flatMap(parts -> document(target,
                                                                        parts.stream().flatMap(List::stream).toList()));
+    }
+
+    /// A root that is not there holds no reports.
+    private static Result<List<byte[]>> entriesUnder(Path root, LaunchMarker marker, boolean keptRuns) {
+        return directory(root).flatMap(there -> there
+                                                ? entries(root, marker, keptRuns)
+                                                : success(List.<byte[]> of()));
     }
 
     private static Result<List<byte[]>> entries(Path root, LaunchMarker marker, boolean keptRuns) {
@@ -143,23 +235,77 @@ public sealed interface ArchiveParts {
     }
 
     private static Result<byte[]> entry(Path root, Path file, boolean keptRuns) {
-        return bytesOf(file).map(xml -> entryOf(pathOf(root, file, keptRuns), xml));
+        return HostAdapters.bytesNoFollow(file, unusable(file)).map(xml -> entryOf(pathOf(root, file, keptRuns), xml));
     }
 
-    /// The one read of a report file, without following a link.
-    private static Result<byte[]> bytesOf(Path file) {
-        return Result.lift(unusable(file),
-                           (ThrowingFn0<byte[]>)() -> {
-                               try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-                               return input.readAllBytes();
-                           }
-                           });
-    }
-
+    /// One `<report>` entry: the file's bytes as written, less an XML declaration at the start (a second declaration inside the root would not be well formed).
     private static byte[] entryOf(String path, byte[] xml) {
-        var body = new String(xml, StandardCharsets.UTF_8).replaceFirst("^\\uFEFF?\\s*<\\?xml[^>]*\\?>", "");
+        var out = new ByteArrayOutputStream();
+        var from = afterDeclaration(xml);
 
-        return ("<" + ENTRY + " path=\"" + escaped(path) + "\">\n" + body + "\n</" + ENTRY + ">\n").getBytes(StandardCharsets.UTF_8);
+        out.writeBytes(("<" + ENTRY + " path=\"" + escaped(path) + "\">\n").getBytes(StandardCharsets.UTF_8));
+        out.write(xml, from, xml.length - from);
+        out.writeBytes(("\n</" + ENTRY + ">\n").getBytes(StandardCharsets.UTF_8));
+
+        return out.toByteArray();
+    }
+
+    /// Where the document starts once its XML declaration is dropped: after a byte-order mark and white space, `<?xml ... ?>` ends at the first `>`
+    /// when a `?` precedes it; a document with no declaration starts at 0 (kept whole, as it is).
+    private static int afterDeclaration(byte[] xml) {
+        var start = hasByteOrderMark(xml)
+                    ? byteOrderMark().length
+                    : 0;
+        var open = IntStream.range(start, xml.length)
+                            .filter(index -> !isSpace(xml[index]))
+                            .findFirst()
+                            .orElse(xml.length);
+
+        return opensDeclaration(xml, open)
+               ? declarationEnd(xml, open + declaration().length)
+               : 0;
+    }
+
+    private static byte[] declaration() {
+        return "<?xml".getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static byte[] byteOrderMark() {
+        return new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF};
+    }
+
+    private static boolean hasByteOrderMark(byte[] xml) {
+        return xml.length >= byteOrderMark().length && Arrays.equals(xml,
+                                                                     0,
+                                                                     byteOrderMark().length,
+                                                                     byteOrderMark(),
+                                                                     0,
+                                                                     byteOrderMark().length);
+    }
+
+    private static boolean opensDeclaration(byte[] xml, int open) {
+        return open + declaration().length <= xml.length && Arrays.equals(xml,
+                                                                          open,
+                                                                          open + declaration().length,
+                                                                          declaration(),
+                                                                          0,
+                                                                          declaration().length);
+    }
+
+    private static boolean isSpace(byte code) {
+        return code == ' ' || code == '\t' || code == '\n' || code == 0x0B || code == '\f' || code == '\r';
+    }
+
+    /// The index after the declaration's `?>`, or 0 when the first `>` is not preceded by `?` (no declaration ends there).
+    private static int declarationEnd(byte[] xml, int from) {
+        return IntStream.range(from, xml.length)
+                        .filter(index -> xml[index] == '>')
+                        .findFirst()
+                        .stream()
+                        .filter(close -> close > from && xml[close - 1] == '?')
+                        .map(close -> close + 1)
+                        .findFirst()
+                        .orElse(0);
     }
 
     /// The report's workspace path: a report `job.sh` kept under `runs/<i>/reports/<path>` is the workspace's `<path>`.

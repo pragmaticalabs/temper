@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileStore;
@@ -20,6 +21,7 @@ import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Functions.ThrowingFn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.seam.CommandOutput;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
@@ -250,6 +252,36 @@ public sealed interface HostAdapters {
     /// `attributes`, because `Files.read*` is refused anywhere else outside the seam (the access gate names this adapter file).
     static Result<byte[]> bytes(Path file, Fn1<Cause, Throwable> failure) {
         return Result.lift(failure, () -> Files.readAllBytes(file));
+    }
+
+    /// The bytes of a file as written, by an open that does not follow a link in its last name, with the caller's own failure: for the
+    /// archive's `reports.xml`, whose entries are the report files the run wrote (a link is never read). It sits here beside `bytes`
+    /// because a stream's `readAllBytes` is refused anywhere else outside the seam (the access gate names this adapter file).
+    static Result<byte[]> bytesNoFollow(Path file, Fn1<Cause, Throwable> failure) {
+        return openedNoFollow(file, failure).flatMap(input -> closedAfter(input,
+                                                                          Result.lift(failure, input::readAllBytes),
+                                                                          failure));
+    }
+
+    /// The bytes of a file appended to the target stream, by an open that does not follow a link in its last name: the file streams
+    /// through and is never held whole (the archive's `log-tail.txt` is the whole build log).
+    static Result<Unit> appendedNoFollow(Path file, OutputStream target, Fn1<Cause, Throwable> failure) {
+        return openedNoFollow(file, failure).flatMap(input -> closedAfter(input,
+                                                                          Result.lift(failure,
+                                                                                      () -> input.transferTo(target))
+                                                                                .mapToUnit(),
+                                                                          failure));
+    }
+
+    private static Result<InputStream> openedNoFollow(Path file, Fn1<Cause, Throwable> failure) {
+        return Result.lift(failure,
+                           (ThrowingFn0<InputStream>)() -> Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS));
+    }
+
+    /// The stream is closed on every way out of its read; a read that failed is the failure returned, a close that failed after a good read is.
+    private static <T> Result<T> closedAfter(InputStream input, Result<T> read, Fn1<Cause, Throwable> failure) {
+        return Result.lift(failure, input::close).fold(closeFailure -> read.flatMap(_ -> closeFailure.<T> result()),
+                                                       _ -> read);
     }
 
     private static Result<Option<String>> absentIsAnAnswer(Cause cause) {
