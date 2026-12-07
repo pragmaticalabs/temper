@@ -1,0 +1,285 @@
+#!/usr/bin/python3 -IS
+"""temper-keys: the install's key files (INSTALL K1, K2, I3). Three subcommands:
+
+  temper-keys gen DIR [--ssh-keygen PATH]       the owner's machine: new keys into the new 0700 directory DIR (the work of temper-keys-gen)
+  temper-keys place [--live TIP]                a host, as root: a tar of key files on STDIN, written through root-io. DRY unless --live <tip>
+  temper-keys check controller|agent            a host: refuses unless every key file of the set is present with its owner, group and mode
+
+The owner pipes the tar from the owner's own machine (C-INSTALL-PLAN G6): `ssh -t siy@bigboy 'sudo LIB/install/temper-keys place --live TIP' < keys/bigboy.tar`; the shell
+that opens the redirect is the owner's, never root's. `place` accepts exactly the five controller files (bigboy.tar) or exactly agent.env (agent.tar, the cloud
+hosts). The table (G5), all in /etc/temper:
+
+  temperd.env    root:root  0600   TERRA_API_KEYS__{AGENT,TUNNEL,SUBMIT,ADMIN}__KEY + TERRA_DATABASE__JDBC_URL   (systemd reads it as PID 1)
+  temper2-pg.pw  root:root  0600   the database password
+  tunnel.env     root:root  0600   TEMPER_TUNNEL_KEY
+  tunnel-key     root:temper 0640  the tunnel's ssh private key
+  agent.env      root:temper 0640  TEMPER_AGENT_KEY (one key for every agent, G11)
+
+No value is ever read back, printed or logged (I2): a tar member is checked by form in memory, and `check` reads the owner, group and mode only (I3). A key set that
+disagrees with itself (the agent key of agent.env is not the controller's, the password of the pw file is not the one in the JDBC URL, two API keys the same, a blank
+key) is REFUSED, because the host would come up unable to talk to itself.
+
+Exit: 0 done, 1 REFUSE (nothing was changed), 2 RED (a write failed or a file differs after it: state may have changed) or a usage error.
+Test seam: --root DIR --tools DIR --seam-anchor DIR --seam-uid N [--seam-gid G]: a fake root, its fake `stat` and root-io's own seam (refused with the real root).
+"""
+import argparse
+import io
+import os
+import re
+import subprocess
+import sys
+import tarfile
+
+ROOT_IO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "root-io"))
+GEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "temper-keys-gen")
+FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+INPUT_DIR = "/etc/temper"
+TIP = re.compile(r"[0-9a-f]{7,40}")
+MAX_TAR, MAX_MEMBER = 1 << 20, 16384
+# name -> (mode, group): the G5 table. The group None is root's own.
+FILES = {"temperd.env": ("0600", None), "temper2-pg.pw": ("0600", None), "tunnel.env": ("0600", None), "tunnel-key": ("0640", "temper"), "agent.env": ("0640", "temper")}
+SETS = {"controller": tuple(FILES), "agent": ("agent.env",)}
+
+KEY, PASSWORD = rb"[0-9a-f]{64}", rb"[0-9a-f]{48}"
+# the form of each file, ONE regex each: a blank, extra, missing or reordered line does not match (Terra refuses to start on a blank key)
+ENV_FORM = re.compile(rb"TERRA_API_KEYS__AGENT__KEY=(?P<agent>" + KEY + rb")\nTERRA_API_KEYS__TUNNEL__KEY=(?P<tunnel>" + KEY + rb")\n"
+                      rb"TERRA_API_KEYS__SUBMIT__KEY=(?P<submit>" + KEY + rb")\nTERRA_API_KEYS__ADMIN__KEY=(?P<admin>" + KEY + rb")\n"
+                      rb"TERRA_DATABASE__JDBC_URL=jdbc:postgresql://127\.0\.0\.1:55442/temper\?user=temper&password=(?P<password>" + PASSWORD + rb")\n")
+FORMS = {"temper2-pg.pw": re.compile(rb"(?P<password>" + PASSWORD + rb")\n"),
+         "tunnel.env": re.compile(rb"TEMPER_TUNNEL_KEY=(?P<tunnel>" + KEY + rb")\n"),
+         "agent.env": re.compile(rb"TEMPER_AGENT_KEY=(?P<agent>" + KEY + rb")\n"),
+         "tunnel-key": re.compile(rb"-----BEGIN OPENSSH PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END OPENSSH PRIVATE KEY-----\n")}
+
+
+class Refuse(Exception):
+    pass
+
+
+class Red(Exception):
+    pass
+
+
+class Ctx:
+    def __init__(self, args):
+        self.args, self.root, self.tools = args, args.root, args.tools
+        self.seam = args.seam_anchor is not None
+        self.trusted_uid = int(args.seam_uid) if self.seam else 0
+        self.rio_opts = ["--root", args.root]
+        if self.seam:
+            self.rio_opts += ["--seam-anchor", args.seam_anchor, "--seam-uid", args.seam_uid]
+            if args.seam_gid is not None:
+                self.rio_opts += ["--seam-gid", args.seam_gid]
+
+    def p(self, path):
+        """the host path a host command is given (a fake root: inside it)."""
+        return self.root.rstrip("/") + path if self.root.strip("/.") else path
+
+    def tool(self, name):
+        return os.path.join(self.tools, name) if self.tools else "/usr/bin/" + name
+
+
+def real_root(root):
+    """`/` in any spelling: no component names a directory."""
+    return not [c for c in root.split("/") if c not in ("", ".", "..")]
+
+
+def rio(ctx, *argv, data=None):
+    return subprocess.run([ROOT_IO] + ctx.rio_opts + list(argv), env={"PATH": FIXED_PATH, "LC_ALL": "C"}, input=data, capture_output=True, check=False)
+
+
+def said(r):
+    return (r.stderr or b"").decode("utf-8", "replace").strip()[:300]
+
+
+# ---- the tar: read in memory, judged by name and by form, never extracted ----------------------------------------------------
+
+def read_tar(data):
+    members = {}
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
+            for m in tar.getmembers():
+                if m.name not in FILES:
+                    raise Refuse("member %r is not a key file (the tar holds %s)" % (m.name[:60], ", ".join(FILES)))
+                if not m.isreg():
+                    raise Refuse("member %s is not a regular file" % m.name)
+                if m.name in members:
+                    raise Refuse("member %s is in the tar twice" % m.name)
+                if m.size > MAX_MEMBER:
+                    raise Refuse("member %s is larger than %d bytes" % (m.name, MAX_MEMBER))
+                members[m.name] = tar.extractfile(m).read()
+    except tarfile.TarError:
+        raise Refuse("stdin is not a tar archive")
+    return members
+
+
+def which_set(members):
+    names = set(members)
+    for which, wanted in SETS.items():
+        if names == set(wanted):
+            return which
+    raise Refuse("the tar must hold exactly the five controller files or exactly agent.env; it holds %s" % (", ".join(sorted(names)) or "nothing"))
+
+
+def judge(members, which):
+    """The form of every member and the agreement between them. Messages name files, never values."""
+    found = {}
+    for name in SETS[which]:
+        form = ENV_FORM if name == "temperd.env" else FORMS[name]
+        m = form.fullmatch(members[name])
+        if not m:
+            raise Refuse("%s does not have its exact form (a blank, extra or missing line, or a value of the wrong shape)" % name)
+        found[name] = m.groupdict()
+    if which == "agent":
+        return
+    env = found["temperd.env"]
+    keys = [env[k] for k in ("agent", "tunnel", "submit", "admin")]
+    if len(set(keys)) != 4:
+        raise Refuse("two of the four API keys in temperd.env are the same value")
+    if found["agent.env"]["agent"] != env["agent"]:
+        raise Refuse("agent.env's key is not the controller's agent key")
+    if found["tunnel.env"]["tunnel"] != env["tunnel"]:
+        raise Refuse("tunnel.env's key is not the controller's tunnel key")
+    if found["temper2-pg.pw"]["password"] != env["password"]:
+        raise Refuse("temper2-pg.pw is not the password in the JDBC URL of temperd.env")
+
+
+# ---- the table, checked on a host (I3) ---------------------------------------------------------------------------------------
+
+def check_set(ctx, which):
+    """(problems, ok lines): every file of the set against the table: present, owned by the trusted user, group and mode exact. Metadata only (I2)."""
+    problems, shown = [], []
+    for name in SETS[which]:
+        mode, group = FILES[name]
+        path = INPUT_DIR + "/" + name
+        want = "%s root:%s" % (mode, group or "root")
+        r = rio(ctx, "read", "--exists", path)
+        if r.returncode == 10:
+            problems.append("%s: missing (want %s)" % (path, want))
+            continue
+        if r.returncode != 0:
+            problems.append("%s: cannot be read as trusted (root-io rc %d: %s)" % (path, r.returncode, said(r)))
+            continue
+        r = rio(ctx, "read", "--mode", path)
+        words = r.stdout.decode().split() if r.returncode == 0 else []
+        if len(words) != 2 or not words[1].isdigit():
+            problems.append("%s: its mode and owner cannot be read (root-io rc %d: %s)" % (path, r.returncode, said(r)))
+            continue
+        r = rio(ctx, "host-read", "--", ctx.tool("stat"), "-c", "%G", ctx.p(path))
+        found_group = r.stdout.decode().strip() if r.returncode == 0 else ""
+        if not found_group:
+            problems.append("%s: its group cannot be read (root-io rc %d: %s)" % (path, r.returncode, said(r)))
+            continue
+        owner = "root" if int(words[1]) == ctx.trusted_uid else "uid%s" % words[1]
+        found = "%s %s:%s" % (words[0], owner, found_group)
+        if found == want:
+            shown.append("ok %s %s" % (path, found))
+        else:
+            problems.append("%s: found %s, want %s" % (path, found, want))
+    return problems, shown
+
+
+# ---- subcommands -------------------------------------------------------------------------------------------------------------
+
+def do_check(ctx, args):
+    problems, shown = check_set(ctx, args.set)
+    for line in shown:
+        print(line)
+    if problems:
+        for line in problems:
+            print(line, file=sys.stderr)
+        raise Refuse("the %s key files differ from the table (%d problem%s); nothing was changed" % (args.set, len(problems), "" if len(problems) == 1 else "s"))
+    return 0
+
+
+def do_place(ctx, args):
+    if args.live is not None and not TIP.fullmatch(args.live):
+        print("usage: --live takes the tip, 7 to 40 lowercase hex digits", file=sys.stderr)
+        return 2
+    if args.live is not None and not ctx.seam and os.geteuid() != 0:
+        raise Refuse("--live acts as root; run it as the owner's root command (sudo)")
+    data = sys.stdin.buffer.read(MAX_TAR + 1)
+    if len(data) > MAX_TAR:
+        raise Refuse("stdin is larger than %d bytes" % MAX_TAR)
+    members = read_tar(data)
+    which = which_set(members)
+    judge(members, which)
+    for name in SETS[which]:
+        mode, group = FILES[name]
+        print("plan write %s/%s %s root:%s" % (INPUT_DIR, name, mode, group or "root"))
+    if args.live is None:
+        print("DRY: nothing written. Re-run with --live <tip> to place the %s files." % which)
+        return 0
+    placed = []
+    made = rio(ctx, "mkdir", "-p", "--mode", "0755", INPUT_DIR)
+    if made.returncode != 0:
+        raise Refuse("mkdir %s: root-io rc %d: %s" % (INPUT_DIR, made.returncode, said(made)))
+    for name in SETS[which]:
+        mode, group = FILES[name]
+        path = INPUT_DIR + "/" + name
+        r = rio(ctx, "write", "--mode", mode, *(["--group", group] if group else []), path, data=members[name])
+        if r.returncode != 0:
+            raise Red("write %s failed (root-io rc %d: %s); placed before it: %s" % (path, r.returncode, said(r), ", ".join(placed) or "nothing"))
+        placed.append(name)
+    problems, _ = check_set(ctx, which)
+    if problems:
+        raise Red("the files are written but differ from the table: " + "; ".join(problems))
+    for name in SETS[which]:
+        mode, group = FILES[name]
+        print("placed %s/%s %s root:%s" % (INPUT_DIR, name, mode, group or "root"))
+    print("tip %s" % args.live)
+    return 0
+
+
+def parse(argv):
+    seam = argparse.ArgumentParser(add_help=False)
+    seam.add_argument("--root", default="/")
+    seam.add_argument("--tools", default=None)
+    seam.add_argument("--seam-anchor", default=None)
+    seam.add_argument("--seam-uid", default=None)
+    seam.add_argument("--seam-gid", default=None)
+    ap = argparse.ArgumentParser(prog="temper-keys", description="gen DIR | place [--live TIP] < tar | check controller|agent")
+    sub = ap.add_subparsers(dest="command", required=True)
+    place = sub.add_parser("place", parents=[seam])
+    place.add_argument("--live", default=None)
+    check = sub.add_parser("check", parents=[seam])
+    check.add_argument("set", choices=sorted(SETS))
+    try:
+        args = ap.parse_args(argv)
+    except SystemExit as e:
+        return None if e.code else 0
+    if (args.seam_anchor is None) != (args.seam_uid is None) or (args.seam_uid is not None and not args.seam_uid.isdigit()):
+        print("usage: --seam-anchor and --seam-uid (a number) go together", file=sys.stderr)
+        return None
+    if args.seam_gid is not None and (args.seam_anchor is None or not args.seam_gid.isdigit()):
+        print("usage: --seam-gid is a number and needs the seam", file=sys.stderr)
+        return None
+    return args
+
+
+def main(argv):
+    if argv[:1] == ["gen"]:
+        return subprocess.run([GEN] + argv[1:], check=False).returncode
+    args = parse(argv)
+    if args is None:
+        return 2
+    if args == 0:
+        return 0
+    if real_root(args.root) and (args.tools or args.seam_anchor):
+        print("REFUSE: --tools and the seam are for a fake root only", file=sys.stderr)
+        return 1
+    if not real_root(args.root) and args.seam_anchor is None:
+        print("REFUSE: --root names a fake root and needs root-io's seam (--seam-anchor, --seam-uid)", file=sys.stderr)
+        return 1
+    ctx = Ctx(args)
+    try:
+        return do_place(ctx, args) if args.command == "place" else do_check(ctx, args)
+    except Refuse as e:
+        print("REFUSE: %s" % e, file=sys.stderr)
+        return 1
+    except Red as e:
+        print("RED: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
