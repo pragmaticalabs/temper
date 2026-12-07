@@ -137,6 +137,14 @@ jobs:
       - name: Build and test v2
         run: mvn -B -ntp -f v2/pom.xml install -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
 
+      # The v1 Docker canary is gone (C-CI-V1-FROZEN-G2-AMEND): the v2 Testcontainers tests (temperd, e2e-tests) must FAIL, never skip, when Docker is
+      # missing. Fails on `disabledWithoutDocker`, `DockerClientFactory`, an assume*/abort statement naming docker, or an @EnabledIf*/@DisabledIf*
+      # naming docker in any v2 test source (the exact patterns are in the script header; its self-test pins red on each form).
+      - name: No v2 test skips for want of Docker
+        run: |
+          v2/ci/test-no-docker-skip.sh
+          v2/ci/check-no-docker-skip.sh v2
+
       - name: v2 ran at least one testcase
         run: v2/check-testcases.sh
 
