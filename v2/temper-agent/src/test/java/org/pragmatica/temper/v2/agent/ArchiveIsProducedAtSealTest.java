@@ -83,7 +83,7 @@ class ArchiveIsProducedAtSealTest {
         var log = text(members.get("log"));
         var reports = text(members.get("reports.xml"));
         var record = (Map<String, Object>) BookStores.MAPPER.readString(Files.readString(ticket.resolve(BookPaths.SEALED)), Map.class).unwrap();
-        var cuts = ((Map<String, Object>) record.get("archive")).get("cuts").toString();
+        var cuts = String.valueOf(((Map<String, Object>) record.get("archive")).get("cuts"));
 
         assertThat(log).as("log member: the build log's last bytes, cut at the bound").hasSize(LOG_BOUND).endsWith(LAST_LINE).doesNotContain("FIRST LINE");
         assertThat(cuts).as("the record names the log's cut").contains("log").contains("4096");
