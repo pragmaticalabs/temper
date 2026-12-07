@@ -187,6 +187,254 @@ SUBCOMMANDS = {}  # name -> (add_args(parser), steps(args)): steps are (name, pl
 
 
 # ==== BEGIN subcommand: temperd (lane gap5a: INSTALL C4, C5, C6) ====
+TEMPERD = "temperd"  # the static system user of temperd.service (C-INSTALL-PLAN G4): never the user `temper`, whose jobs must not read temperd's key
+PG = "temper2-pg"  # THE one name of the container and of its volume (I1): v1's temper-pg is never named here
+PG_LABEL = "org.pragmatica.temper=v2"
+V1_PG_PORTS = (55432, 55433)  # v1's temper-pg and temper-pg-acc
+ENV_FILE = INPUT_DIR + "/temperd.env"  # root:root 0600, read by PID 1 as EnvironmentFile=; its content is never read here
+PG_PW = INPUT_DIR + "/temper2-pg.pw"  # root:root 0600; reaches the container as POSTGRES_PASSWORD_FILE
+CONTROLLER = "/srv/temper/controller"  # the link INSTALL C2 moves last
+UNIT = "/etc/systemd/system/temperd.service"
+UNIT_D = UNIT + ".d"
+LIMITS = UNIT_D + "/10-limits.conf"
+IPFILTER = UNIT_D + "/20-ipfilter.conf"
+IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
+JAVA_HOME = re.compile(r"^/[A-Za-z0-9._/-]*$")
+IPV4 = re.compile(r"^(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})$")
+DIGITS = re.compile(r"^[0-9]+$")
+VOLUME_LABEL = '{{index .Labels "org.pragmatica.temper"}}'
+CONTAINER_LABEL = '{{index .Config.Labels "org.pragmatica.temper"}}'
+RUNNING = "{{.State.Running}}"
+MOUNTS = "{{range .Mounts}}{{.Name}}{{end}}"
+ADDRESS = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
+IMAGE_OF = "{{.Config.Image}}"
+
+
+def image_arg(v):
+    if not IMAGE.match(v):
+        raise argparse.ArgumentTypeError("--pg-image must be pinned by digest: NAME[:TAG]@sha256:<64 hex> (G8)")
+    return v
+
+
+def java_home_arg(v):
+    if not JAVA_HOME.match(v) or ".." in v.split("/"):
+        raise argparse.ArgumentTypeError("--java-home is an absolute path of plain components")
+    return v
+
+
+def port_arg(v):
+    if not v.isdigit() or not 1024 <= int(v) <= 65535:
+        raise argparse.ArgumentTypeError("--pg-port is 1024-65535")
+    return int(v)
+
+
+def add_temperd_args(ap):
+    ap.add_argument("--pg-image", required=True, type=image_arg)
+    ap.add_argument("--pg-port", type=port_arg, default=55442)  # [guess] G8: off v1's 55432/55433
+    ap.add_argument("--java-home", required=True, type=java_home_arg)  # [guess] Terra's launcher needs JAVA_HOME (F1); the host's JDK 25 path
+    ap.add_argument("--ready-timeout", type=int, default=120)
+    ap.add_argument("--health-url", default="http://127.0.0.1:8443/__terra/health/ready")  # [guess] plain http: terra.toml sets a port and no TLS
+
+
+def derive(ctx, *argv):
+    """one integer from the root-owned temper-terms (LIB/terms, never a temper-owned copy: I7). Any refusal of it is a REFUSE before the first write."""
+    present, out = host_read(ctx, "temper-terms", *argv)
+    text = out.decode("utf-8", "replace").strip()
+    if not present or not DIGITS.match(text):
+        raise Refuse("temper-terms %s did not answer one integer" % " ".join(argv))
+    return int(text)
+
+
+def docker_lines(ctx, *argv):
+    present, out = host_read(ctx, "docker", *argv)
+    return [l.strip() for l in out.decode("utf-8", "replace").splitlines() if l.strip()] if present else []
+
+
+def pg_address(ctx):
+    """temper2-pg's address on its docker network, READ from docker (I4, F13): None while the container is absent or stopped."""
+    if PG not in docker_lines(ctx, "ps", "-a", "--format", "{{.Names}}"):
+        return None
+    got = docker_lines(ctx, "inspect", "--format", ADDRESS, PG)
+    if not got:
+        return None
+    if not IPV4.match(got[0]):
+        raise Refuse("%s address %r is not an IPv4 address" % (PG, got[0]))
+    return got[0]
+
+
+def unit_text(java_home):
+    return ("[Unit]\nDescription=temperd (v2 controller)\nAfter=network-online.target docker.service\n\n"
+            "[Service]\n"
+            "User=temperd\n"
+            "Slice=system.slice\n"
+            "NoNewPrivileges=yes\n"
+            "EnvironmentFile=/etc/temper/temperd.env\n"
+            "Environment=JAVA_HOME=@JAVA_HOME@\n"
+            "WorkingDirectory=/srv/temper/controller\n"
+            "IPAddressDeny=any\n"
+            "IPAddressAllow=localhost\n"
+            "# Invariant: never started without a byte MemoryMax. The figure comes only from temper-terms (10-limits.conf), never from this file.\n"
+            "ExecStartPre=/bin/sh -c 'm=$$(systemctl show -p MemoryMax --value %n) && case \"$$m\" in \"\"|*[!0-9]*) exit 1;; esac'\n"
+            "ExecStart=/bin/sh /srv/temper/controller/bin/terra\n"
+            "Restart=on-failure\n"
+            "RestartSec=5\n\n"
+            "[Install]\nWantedBy=multi-user.target\n").replace("@JAVA_HOME@", java_home).encode()
+
+
+def limits_text(figs):
+    return ("[Service]\nMemoryMax=%d\nMemoryMin=%d\nEnvironment=JAVA_OPTS=-Xmx%d\nOOMScoreAdjust=-900\nManagedOOMPreference=omit\n"
+            % (figs["memory_max"], figs["memory_min"], figs["xmx"])).encode()
+
+
+def ipfilter_text(address):
+    return ("[Service]\nIPAddressAllow=%s\n" % address).encode()
+
+
+def plan_preflight(ctx):
+    a = ctx.args
+    if a.pg_port in V1_PG_PORTS:
+        raise Refuse("--pg-port %d is v1's database port (I10)" % a.pg_port)
+    for path in (ENV_FILE, PG_PW):
+        if not exists(ctx, path):
+            raise Refuse("%s is missing (the owner places it: root:root 0600)" % path)
+        mode, uid = mode_of(ctx, path)
+        if mode != 0o600 or uid != ctx.trusted_uid:
+            raise Refuse("%s is mode %o uid %d; it must be 0600 and owned by root (I3)" % (path, mode, uid))
+    host_read(ctx, "test", "-x", CONTROLLER + "/bin/terra")  # an unreadable answer (rc 1) is a REFUSE: the controller is not installed
+    ctx.figs = {"memory_max": derive(ctx, "derive", TEMPERD, "memory_max"), "memory_min": derive(ctx, "derive", TEMPERD, "memory_min"),
+                "xmx": derive(ctx, "derive", TEMPERD, "xmx"), "pg_memory": derive(ctx, "get", "P")}  # [guess] P is the database's memory
+    return "SKIP", "key files 0600 root-owned, controller installed, figures read from temper-terms", ""
+
+
+def plan_user(ctx):
+    e = passwd(ctx, TEMPERD)
+    if e is None:
+        if recorded(ctx, TEMPERD) is not None:
+            raise Refuse("the installer's record names uid %s, which does not exist" % TEMPERD)
+        return "DO", "useradd system uid temperd, locked, no login", "userdel temperd; remove its line from " + RECORD
+    if not is_ours(ctx, TEMPERD):
+        raise Refuse("uid temperd exists and the installer's record does not name it (or it is not locked)")
+    return "SKIP", "uid temperd recorded by this installer", ""
+
+
+def act_user(ctx):
+    ctx.run("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "temperd (installed)", "--password", "!", TEMPERD)
+    record_created(ctx, TEMPERD)
+
+
+def plan_pg(ctx):
+    volumes = docker_lines(ctx, "volume", "ls", "--format", "{{.Name}}")
+    containers = docker_lines(ctx, "ps", "-a", "--format", "{{.Names}}")
+    if PG in volumes and docker_lines(ctx, "volume", "inspect", "--format", VOLUME_LABEL, PG) != ["v2"]:
+        raise Refuse("volume %s exists without the label %s: not ours" % (PG, PG_LABEL))
+    if PG in containers:
+        for fmt, want, what in ((MOUNTS, PG, "mounts a volume other than " + PG), (IMAGE_OF, ctx.args.pg_image, "runs another image"),
+                                (CONTAINER_LABEL, "v2", "lacks the label " + PG_LABEL)):
+            if docker_lines(ctx, "inspect", "--format", fmt, PG) != [want]:
+                raise Refuse("container %s %s" % (PG, what))
+        if docker_lines(ctx, "inspect", "--format", RUNNING, PG) == ["true"]:
+            return "SKIP", "%s running on %d" % (PG, ctx.args.pg_port), ""
+    busy = ":%d " % ctx.args.pg_port
+    if port_busy(ctx, busy):
+        raise Refuse("port %d is already bound" % ctx.args.pg_port)
+    if PG in containers:
+        return "DO", "docker start %s" % PG, "docker stop %s (the volume is kept)" % PG
+    return "DO", "docker volume + container %s on 127.0.0.1:%d, image %s" % (PG, ctx.args.pg_port, ctx.args.pg_image), "docker stop %s (the volume is kept)" % PG
+
+
+def port_busy(ctx, busy):
+    present, out = host_read(ctx, "ss", "-ltn")
+    return present and any(busy in (" ".join(l.split()) + " ") for l in out.decode("utf-8", "replace").splitlines()[1:])
+
+
+def act_pg(ctx):
+    import time
+    a = ctx.args
+    if PG not in docker_lines(ctx, "volume", "ls", "--format", "{{.Name}}"):
+        ctx.run("docker", "volume", "create", "--label", PG_LABEL, PG)
+    if PG in docker_lines(ctx, "ps", "-a", "--format", "{{.Names}}"):
+        ctx.run("docker", "start", PG)
+    else:
+        mem = str(ctx.figs["pg_memory"])
+        ctx.run("docker", "run", "-d", "--name", PG, "--restart", "unless-stopped", "-p", "127.0.0.1:%d:5432" % a.pg_port,
+                "--cgroup-parent=system.slice", "--memory=" + mem, "--memory-swap=" + mem, "--oom-score-adj=-900", "--label", PG_LABEL,
+                "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/pw", "-v", PG_PW + ":/run/secrets/pw:ro", "-v", PG + ":/var/lib/postgresql/data", a.pg_image)
+    for _ in range(30):
+        if ctx.run("docker", "exec", PG, "pg_isready", "-q", "-U", "postgres", ok=range(0, 256)).returncode == 0:
+            return
+        time.sleep(2)
+    raise Failed("%s did not become ready within 60 s" % PG)
+
+
+def unit_files(ctx, address):
+    return [(UNIT, unit_text(ctx.args.java_home)), (LIMITS, limits_text(ctx.figs))] + ([(IPFILTER, ipfilter_text(address))] if address else [])
+
+
+def plan_unit(ctx):
+    address = pg_address(ctx)
+    sts = [file_state(ctx, path, data, 0o644) for path, data in unit_files(ctx, address)]
+    if address is None:
+        sts.append(("DO", IPFILTER + " (the address is read once the container runs)"))
+    st, d = all_states(sts)
+    return st, d or "temperd.service, 10-limits.conf, 20-ipfilter.conf", "systemctl disable --now temperd; remove the three files (v2-units stops the unit)"
+
+
+def act_unit(ctx):
+    address = pg_address(ctx)
+    if address is None:
+        raise Failed("%s has no address: it is not running" % PG)
+    for path, data in unit_files(ctx, address):
+        put_file(ctx, path, data, 0o644)
+
+
+def show(ctx, *props):
+    argv = ["show"] + [x for p in props for x in ("-p", p)] + ["temperd.service"]
+    present, out = host_read(ctx, "systemctl", *argv)
+    return dict(l.split("=", 1) for l in out.decode("utf-8", "replace").splitlines() if "=" in l) if present else {}
+
+
+def plan_start(ctx):
+    got = show(ctx, "ActiveState", "UnitFileState")
+    ctx.was_active = got.get("ActiveState") == "active"
+    if ctx.was_active and got.get("UnitFileState") == "enabled" and "unit" not in ctx.changing and "pg" not in ctx.changing:
+        return "SKIP", "temperd.service active and enabled", ""
+    return "DO", "daemon-reload; enable --now temperd; wait ready; post-check the filter and the user", "systemctl disable --now temperd"
+
+
+def act_start(ctx):
+    import time
+    a = ctx.args
+    ctx.run("systemctl", "daemon-reload")
+    ctx.run("systemctl", "enable", "--now", "temperd.service")
+    if ctx.was_active:
+        ctx.run("systemctl", "restart", "temperd.service")
+    deadline = time.time() + a.ready_timeout
+    while ctx.run("curl", "-fsS", "--max-time", "5", a.health_url, ok=range(0, 256)).returncode != 0:
+        if time.time() >= deadline:
+            raise Failed("temperd did not become ready within %d s: %s" % (a.ready_timeout, a.health_url))
+        time.sleep(1)
+    address = pg_address(ctx)
+    got = show(ctx, "User", "IPAddressDeny", "IPAddressAllow", "MemoryMax")
+    if got.get("User") != TEMPERD:
+        raise Failed("systemd reports User=%s, not %s (G4)" % (got.get("User"), TEMPERD))
+    if "0.0.0.0/0" not in got.get("IPAddressDeny", ""):
+        raise Failed("systemd reports IPAddressDeny=%r: the filter is not in force (I4)" % got.get("IPAddressDeny", ""))
+    if "127.0.0.0/8" not in got.get("IPAddressAllow", "") or address not in got.get("IPAddressAllow", "").split():
+        raise Failed("systemd reports IPAddressAllow=%r: not localhost and %s (I4)" % (got.get("IPAddressAllow", ""), address))
+    if got.get("MemoryMax") != str(ctx.figs["memory_max"]):
+        raise Failed("systemd reports MemoryMax=%r, not the derived figure (I5)" % got.get("MemoryMax"))
+    journal = ctx.run("journalctl", "-u", "temperd.service", "-n", "50", "--no-pager").stdout.strip().splitlines()
+    if not journal:
+        raise Failed("journalctl -u temperd.service shows nothing: the unit never logged a start")
+    print("journal: " + journal[-1][:200])
+
+
+def temperd_steps(ctx):
+    return [("preflight", plan_preflight, lambda c: None), ("user", plan_user, act_user), ("pg", plan_pg, act_pg), ("unit", plan_unit, act_unit),
+            ("start", plan_start, act_start)]
+
+
+SUBCOMMANDS["temperd"] = (add_temperd_args, temperd_steps)
 # ==== END subcommand: temperd ====
 
 
@@ -244,6 +492,8 @@ def main(argv):
             if inverse and st != "SKIP":
                 print("     undo: " + inverse)
             refused = refused or st == "REFUSE"
+            if refused and name == "preflight":
+                break  # a refused preflight ends the planning: the later plans need what it reads
         if refused:
             print("REFUSED: a step is in a foreign state; nothing was written")
             return 3
