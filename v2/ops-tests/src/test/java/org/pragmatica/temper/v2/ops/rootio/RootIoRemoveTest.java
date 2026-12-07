@@ -259,7 +259,7 @@ class RootIoRemoveTest {
     @ValueSource(strings = {"/etc/systemd/system/user@.service.d/90-temper.conf", "/etc/systemd/system/user@x.service.d/90-temper.conf", "/etc/systemd/system/user@01.service.d/90-temper.conf",
                             "/etc/systemd/system/user@1001.service.d/10-other.conf", "/etc/systemd/system/user@1001.service/90-temper.conf",
                             "/etc/systemd/system/system.slice.d/10-other.conf", "/etc/systemd/system/other.slice", "/etc/systemd/user/other.service",
-                            "/etc/systemd/system/temperd.service", "/etc/systemd/system/user-1001.slice.d/90-temper.conf",
+                            "/etc/systemd/system/temperd.service", "/etc/systemd/system/user-1001.slice.d/10-other.conf",
                             "/etc/systemd/system/oomd.conf.d/90-temper.conf"})
     void aNeighbourOfASeedHostPathIsRefusedAndKept(String path) throws Exception {
         directories(path.substring(0, path.lastIndexOf('/')));
@@ -422,6 +422,55 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", path);
 
         assertThat(out.rc()).as("<<remove never follows a link at " + path + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(target).hasContent("KEEP\n");
+    }
+
+    // ---- seed-host's w18: the per-uid slice drop-in user-<uid>.slice.d/90-temper.conf, the uid a positive decimal without a leading zero ----------------
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/etc/systemd/system/user-1001.slice.d/90-temper.conf", "/etc/systemd/system/user-7.slice.d/90-temper.conf"})
+    void aPerUidSliceDropInIsRemovedAndItsNeighbourStays(String path) throws Exception {
+        var parent = path.substring(0, path.lastIndexOf('/'));
+
+        directories(parent);
+
+        var gone = fx.file(path, "[Slice]\nMemoryMax=1\n");
+        var kept = fx.file(parent + "/10-other.conf", "# other\n");
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(gone).as("<<remove unlinks " + path + ">>").doesNotExist();
+        assertThat(kept).as("<<the neighbour stays>>").hasContent("# other\n");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/etc/systemd/system/user-0.slice.d/90-temper.conf", "/etc/systemd/system/user-01.slice.d/90-temper.conf",
+                            "/etc/systemd/system/user-.slice.d/90-temper.conf", "/etc/systemd/system/user-x.slice.d/90-temper.conf",
+                            "/etc/systemd/system/user-1001.slice.d/91-x.conf", "/etc/systemd/system/user-1001.slice/90-temper.conf",
+                            "/etc/systemd/system/user-1001.service.d/90-temper.conf", "/etc/systemd/system/user-1001.slice.d.d/90-temper.conf",
+                            "/etc/systemd/user/user-1001.slice.d/90-temper.conf"})
+    void aNeighbourOfAPerUidSliceDropInIsRefusedAndKept(String path) throws Exception {
+        directories(path.substring(0, path.lastIndexOf('/')));
+
+        var file = fx.file(path, "x\n");
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as("<<remove refuses " + path + " (not on its list)>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(file).as("<<" + path + " stays>>").exists();
+    }
+
+    @Test
+    void aSymlinkAtAPerUidSliceDropInIsRefusedAndItsTargetIsKept() throws Exception {
+        var target = fx.decoy.resolve("data");
+
+        Files.writeString(target, "KEEP\n");
+        var dir = directories("/etc/systemd/system/user-1001.slice.d");
+
+        Files.createSymbolicLink(dir.resolve("90-temper.conf"), target);
+
+        var out = fx.call().run("remove", "/etc/systemd/system/user-1001.slice.d/90-temper.conf");
+
+        assertThat(out.rc()).as("<<remove never follows a link at the per-uid slice drop-in>> " + out.err()).isEqualTo(REFUSE);
         assertThat(target).hasContent("KEEP\n");
     }
 
