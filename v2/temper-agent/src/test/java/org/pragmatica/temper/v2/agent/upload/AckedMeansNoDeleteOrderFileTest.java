@@ -9,7 +9,7 @@ import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
-import org.pragmatica.temper.v2.agent.adapter.GcTickets;
+import org.pragmatica.temper.v2.agent.OnDiskGcTickets;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -22,7 +22,7 @@ class AckedMeansNoDeleteOrderFileTest {
     Path tickets;
 
     private Option<Instant> acknowledgedAt(String id) {
-        return GcTickets.read(tickets).unwrap().stream().filter(ticket -> ticket.id().equals(id)).findFirst().orElseThrow().acknowledgedAt();
+        return OnDiskGcTickets.read(tickets).unwrap().stream().filter(ticket -> ticket.id().equals(id)).findFirst().orElseThrow().acknowledgedAt();
     }
 
     @Test

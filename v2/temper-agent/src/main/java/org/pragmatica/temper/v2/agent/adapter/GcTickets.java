@@ -29,14 +29,8 @@ import static org.pragmatica.lang.Result.success;
 /// absent one means the ticket is gone, not that it is not yet there (`DiskTicketCreation.create` writes the directory at the accept; `JobStart` reads that accept, `JobStart.java:61`, before it begins the preparation
 /// that makes the workspace, `JobStart.java:74`).
 public sealed interface GcTickets {
-    static Result<List<GcTicket>> read(Path tickets) {
-        var files = HostAdapters.rootedFiles(tickets);
-
-        return names(tickets).flatMap(ids -> Result.allOf(ids.stream().map(id -> ticket(tickets, files, id)).toList()));
-    }
-
-    /// The same reading over the agent's own listing of the tickets (`TicketFiles`), which the poll that handed the collection read once: a ticket proven settled is not read again (a ticket stored and not yet acknowledged
-    /// has no acknowledgement, a ticket cleaned is dated by its directory's time, which the listing carried), and the others are read as `read(Path)` reads them.
+    /// The reading over the agent's own listing of the tickets (`TicketFiles`), which the poll that handed the collection read once: a ticket proven settled is not read again (a ticket stored and not yet acknowledged
+    /// has no acknowledgement, a ticket cleaned is dated by its directory's time, which the listing carried), and the others are read from their files.
     static Result<List<GcTicket>> read(Path tickets, TicketFiles known) {
         var files = HostAdapters.rootedFiles(tickets);
 

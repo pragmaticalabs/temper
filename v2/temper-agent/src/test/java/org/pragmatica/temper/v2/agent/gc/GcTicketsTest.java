@@ -10,6 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.OnDiskGcTickets;
 import org.pragmatica.temper.v2.agent.adapter.GcTickets;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.upload.UploadPaths;
@@ -39,7 +40,7 @@ class GcTicketsTest {
     }
 
     private Option<Instant> acknowledgedAt(String id) {
-        return GcTickets.read(tickets).unwrap().stream().filter(ticket -> ticket.id().equals(id)).findFirst().orElseThrow().acknowledgedAt();
+        return OnDiskGcTickets.read(tickets).unwrap().stream().filter(ticket -> ticket.id().equals(id)).findFirst().orElseThrow().acknowledgedAt();
     }
 
     @Test
@@ -68,7 +69,7 @@ class GcTicketsTest {
 
     @Test
     void noTicketsDirectoryIsNoTickets() {
-        assertThat(GcTickets.read(tickets.resolve("absent")).unwrap()).isEmpty();
+        assertThat(OnDiskGcTickets.read(tickets.resolve("absent")).unwrap()).isEmpty();
     }
 
     @Test
@@ -77,7 +78,7 @@ class GcTicketsTest {
         Files.setLastModifiedTime(Files.createDirectories(workspaces.resolve("t7")), FileTime.from(THEN));
         Files.setLastModifiedTime(Files.createDirectories(workspaces.resolve("t8")), FileTime.from(THEN.plusSeconds(5)));
 
-        var orphans = GcTickets.orphans(workspaces, GcTickets.read(tickets).unwrap()).unwrap();
+        var orphans = GcTickets.orphans(workspaces, OnDiskGcTickets.read(tickets).unwrap()).unwrap();
 
         assertThat(orphans).extracting(GcTicket::id).containsExactly("t8");
         assertThat(orphans.getFirst().acknowledgedAt()).isEqualTo(Option.some(THEN.plusSeconds(5)));
