@@ -1,0 +1,182 @@
+#!/usr/bin/python3 -I
+"""soak-sample: the soak's collectors (soak-design 3). Standard library only; runs as the agent's uid, needs no root.
+
+  soak-sample [loop] --raw DIR [--duration S] <sources>     every 10 s (every 6th tick also the 60 s set) until --duration or SIGTERM
+  soak-sample --once --raw DIR [--with-60] [--now EPOCH] <sources>   one tick (the test seam)
+  soak-sample polls --raw DIR --psql CMD                    relay a psql `\\watch 1` of hosts.answer_seq / last_poll into polls.tsv
+
+<sources>: --agent-pid P  --temperd-pid P  --pg-pid P  (processes: proc-10s.tsv)
+           --cg NAME=PATH (repeatable; PATH under --cgroup, default /sys/fs/cgroup: cg-10s.tsv)
+           --proc DIR (default /proc)  --cgroup DIR  --tickets DIR + --watch FILE (`id class` rows: gone-10s.tsv)
+           --disk-path DIR  --jcmd-pid P  --docker NAME  (the 60 s set: tickets-60s.tsv, disk-60s.tsv, jvm-60s.txt, pg-60s.tsv)
+Row formats are the verdict's (header-less TSV; column lists in the verdict's test resource soak_raw.py). A process, cgroup or
+path that is not there is a row of zeros (or present 0), never a skipped row: a gap in a series is indistinguishable from a quiet
+interval. /proc/<pid>/io of the agent is readable by its own uid, so no root is needed (soak-design 3.1)."""
+import os
+import subprocess
+import sys
+import time
+
+WITH_ARG = {"--raw", "--now", "--proc", "--cgroup", "--agent-pid", "--temperd-pid", "--pg-pid", "--tickets", "--watch", "--disk-path",
+            "--jcmd-pid", "--docker", "--duration", "--psql", "--cg"}
+FLAGS = {"--once", "--with-60"}
+PERIOD = 10.0
+
+
+def parse(argv):
+    opts, cgs, i = {}, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a in FLAGS:
+            opts[a] = True
+            i += 1
+        elif a in WITH_ARG and i + 1 < len(argv):
+            if a == "--cg":
+                name, _, path = argv[i + 1].partition("=")
+                cgs.append((name, path))
+            else:
+                opts[a] = argv[i + 1]
+            i += 2
+        else:
+            raise SystemExit("soak-sample: unknown or unfinished option " + a)
+    opts["cgs"] = cgs
+    return opts
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def kv(text, sep=None):
+    out = {}
+    for line in (text or "").splitlines():
+        parts = line.replace(":", " ").split()
+        if len(parts) >= 2:
+            out[parts[0]] = parts[1]
+    return out
+
+
+def proc_row(t, name, pid, proc):
+    base = os.path.join(proc, str(pid))
+    stat, status, io = read(base + "/stat"), kv(read(base + "/status")), kv(read(base + "/io"))
+    try:
+        rest = stat[stat.rindex(")") + 2:].split()
+        utime, stime = rest[11], rest[12]
+        fds = len(os.listdir(base + "/fd"))
+        vals = [status["VmRSS"], status["VmHWM"], status["Threads"], fds, utime, stime, io.get("syscr", 0), io.get("syscw", 0), io.get("rchar", 0)]
+    except (AttributeError, ValueError, KeyError, IndexError, OSError):
+        vals = [0] * 9
+    return "\t".join(str(x) for x in [t, name, pid] + vals)
+
+
+def cg_row(t, name, path):
+    events = kv(read(path + "/memory.events"))
+    cpu = kv(read(path + "/cpu.stat"))
+    cur, peak = (read(path + "/memory.current") or "0").strip(), (read(path + "/memory.peak") or "0").strip()
+    return "\t".join(str(x) for x in [t, name, cur, peak, events.get("high", 0), events.get("max", 0), events.get("oom", 0), events.get("oom_kill", 0), cpu.get("usage_usec", 0)])
+
+
+def host_row(t, raw, proc):
+    line = next((l for l in (read(proc + "/stat") or "").splitlines() if l.startswith("cpu ")), "cpu 0 0 0 0 0").split()
+    v = [int(x) for x in line[1:6]]
+    now = [v[0] + v[1], v[2], v[4], v[3]]          # us (user+nice), sy, io (iowait), idle
+    state = os.path.join(raw, ".host-state")
+    prev = read(state)
+    delta = [a - b for a, b in zip(now, [int(x) for x in prev.split()])] if prev else [0, 0, 0, 0]
+    with open(state, "w") as f:
+        f.write(" ".join(str(x) for x in now))
+    load1 = (read(proc + "/loadavg") or "0").split()[0]
+    mem = kv(read(proc + "/meminfo")).get("MemAvailable", "0")
+    psi = []
+    for n in ("cpu", "io", "memory"):
+        some = next((l for l in (read(proc + "/pressure/" + n) or "").splitlines() if l.startswith("some")), "")
+        psi.append(next((p.split("=")[1] for p in some.split() if p.startswith("avg10=")), "0"))
+    return "\t".join(str(x) for x in [t] + delta + [load1, mem] + psi)
+
+
+def append(raw, name, rows):
+    if rows:
+        with open(os.path.join(raw, name), "a") as f:
+            f.write("\n".join(rows) + "\n")
+
+
+def run(cmd, timeout=20):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def tick(o, t, with60):
+    raw, proc, cgroup = o["--raw"], o.get("--proc", "/proc"), o.get("--cgroup", "/sys/fs/cgroup")
+    rows = [proc_row(t, n, o[k], proc) for n, k in (("agent", "--agent-pid"), ("temperd", "--temperd-pid"), ("pg", "--pg-pid")) if k in o]
+    append(raw, "proc-10s.tsv", rows)
+    append(raw, "cg-10s.tsv", [cg_row(t, n, os.path.join(cgroup, p)) for n, p in o["cgs"]])
+    append(raw, "host-10s.tsv", [host_row(t, raw, proc)])
+    if "--watch" in o and "--tickets" in o:
+        watched = [l.rstrip("\n").split("\t") for l in (read(o["--watch"]) or "").splitlines() if l.strip()]
+        append(raw, "gone-10s.tsv", ["%s\t%s\t%s\t%d" % (t, i, c, 1 if os.path.lexists(os.path.join(o["--tickets"], i)) else 0) for i, c in watched])
+    if not with60:
+        return
+    if "--tickets" in o:
+        append(raw, "tickets-60s.tsv", ["%s\t%d" % (t, len(os.listdir(o["--tickets"])))])
+    if "--disk-path" in o:
+        s = os.statvfs(o["--disk-path"])
+        used, total = (s.f_blocks - s.f_bfree) * s.f_frsize, (s.f_blocks - s.f_bfree + s.f_bavail) * s.f_frsize
+        append(raw, "disk-60s.tsv", ["%s\t%.1f\t%d" % (t, 100.0 * used / max(total, 1), used)])
+    if "--jcmd-pid" in o:
+        append(raw, "jvm-60s.txt", ["# %s" % t, run(["jcmd", o["--jcmd-pid"], "GC.heap_info"]).rstrip("\n")])
+    if "--docker" in o:
+        out = run(["docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}", o["--docker"]]).strip()
+        if out:
+            append(raw, "pg-60s.tsv", ["%s\t%s" % (t, out)])
+
+
+def polls(o):
+    """psql reads its query from stdin; `\\watch 1` re-runs it every second. One row per distinct answer_seq."""
+    query = "select answer_seq, extract(epoch from last_poll) from hosts;\n\\watch 1\n"
+    seen = set()
+    p = subprocess.Popen([o["--psql"], "-At", "-F", "\t"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    p.stdin.write(query)
+    p.stdin.close()
+    with open(os.path.join(o["--raw"], "polls.tsv"), "a") as f:
+        for line in p.stdout:
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) == 2 and cols[0].isdigit() and cols[0] not in seen:
+                seen.add(cols[0])
+                f.write("%.3f\t%s\t%s\n" % (time.time(), cols[0], cols[1]))
+                f.flush()
+    return p.wait()
+
+
+def main(argv):
+    args = argv[1:]
+    mode = args.pop(0) if args and args[0] in ("loop", "polls") else "loop"
+    o = parse(args)
+    if "--raw" not in o:
+        sys.stderr.write(__doc__)
+        return 2
+    os.makedirs(o["--raw"], exist_ok=True)
+    if mode == "polls":
+        return polls(o) if "--psql" in o else 2
+    if "--once" in o:
+        tick(o, int(o["--now"]) if "--now" in o else int(time.time()), "--with-60" in o)
+        return 0
+    end = time.time() + float(o["--duration"]) if "--duration" in o else float("inf")
+    n = 0
+    start_cpu = time.process_time()
+    while time.time() < end:
+        started = time.time()
+        tick(o, int(started), n % 6 == 0)
+        n += 1
+        time.sleep(max(0.0, PERIOD - (time.time() - started)))
+    sys.stderr.write("soak-sample: ticks=%d cpu_s=%.2f\n" % (n, time.process_time() - start_cpu))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
