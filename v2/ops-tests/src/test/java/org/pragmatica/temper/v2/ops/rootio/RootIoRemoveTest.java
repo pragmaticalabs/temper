@@ -6,6 +6,8 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -188,6 +190,129 @@ class RootIoRemoveTest {
 
         assertThat(out.rc()).as("<<remove never takes the change ledger>> " + out.err()).isEqualTo(REFUSE);
         assertThat(ledger).as("<<the ledger stays>>").hasContent("2026-12-06T00:00:00Z provision x\n");
+    }
+
+    // ---- C-SH-PLAN 7c: the files seed-host's unseed takes back (W1, W2, W3, W13, W14) and its one link (W4) ----------------------------------------
+
+    static final String[] SEED_FILES = {"/etc/systemd/system/temper.slice", "/etc/systemd/system/user@1001.service.d/90-temper.conf",
+                                        "/etc/systemd/user/temper-docker.service", "/etc/systemd/system/user.slice.d/90-temper.conf",
+                                        "/etc/systemd/system/system.slice.d/90-temper.conf"};
+    static final String WANTS = "/etc/systemd/user/default.target.wants/temper-docker.service";
+
+    private Path directories(String path) throws Exception {
+        var dir = fx.root;
+
+        for (var part : path.substring(1).split("/")) {
+            dir = RootIoFixture.dir(dir.resolve(part), "rwxr-xr-x");
+        }
+
+        return dir;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/etc/systemd/system/temper.slice", "/etc/systemd/system/user@1001.service.d/90-temper.conf", "/etc/systemd/user/temper-docker.service",
+                            "/etc/systemd/system/user.slice.d/90-temper.conf", "/etc/systemd/system/system.slice.d/90-temper.conf", "/etc/systemd/system/user@7.service.d/90-temper.conf"})
+    void aSeedHostFileOfTheListIsRemovedAndItsNeighboursStay(String path) throws Exception {
+        var dir = directories(path.substring(0, path.lastIndexOf('/')));
+        var gone = fx.file(path, "[Slice]\nMemoryMax=1\n");
+        var kept = fx.file(path.substring(0, path.lastIndexOf('/')) + "/10-other.conf", "# other\n");
+
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(gone).as("<<remove unlinks " + path + ">>").doesNotExist();
+        assertThat(kept).as("<<remove touches nothing else in " + dir + ">>").hasContent("# other\n");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/etc/systemd/system/temper.slice", "/etc/systemd/system/user@1001.service.d/90-temper.conf", "/etc/systemd/user/temper-docker.service",
+                            "/etc/systemd/system/user.slice.d/90-temper.conf", "/etc/systemd/system/system.slice.d/90-temper.conf"})
+    void aGroupWritableSeedHostFileIsRefusedAndKept(String path) throws Exception {
+        directories(path.substring(0, path.lastIndexOf('/')));
+
+        var file = fx.file(path, "x\n");
+
+        RootIoFixture.mode(file, "rw-rw-r--");
+
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as("<<a seed-host file temper could write is not removed blind: " + path + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(file).exists();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/etc/systemd/system/temper.slice", "/etc/systemd/system/user@1001.service.d/90-temper.conf", "/etc/systemd/user/temper-docker.service"})
+    void aSymlinkAtASeedHostFileIsRefusedAndItsTargetIsKept(String path) throws Exception {
+        var target = fx.decoy.resolve("data");
+
+        Files.writeString(target, "KEEP\n");
+        directories(path.substring(0, path.lastIndexOf('/')));
+        Files.createSymbolicLink(fx.root.resolve(path.substring(1)), target);
+
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as("<<remove never follows a link at " + path + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(target).hasContent("KEEP\n");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/etc/systemd/system/user@.service.d/90-temper.conf", "/etc/systemd/system/user@x.service.d/90-temper.conf", "/etc/systemd/system/user@01.service.d/90-temper.conf",
+                            "/etc/systemd/system/user@1001.service.d/10-other.conf", "/etc/systemd/system/user@1001.service/90-temper.conf",
+                            "/etc/systemd/system/system.slice.d/10-other.conf", "/etc/systemd/system/other.slice", "/etc/systemd/user/other.service",
+                            "/etc/systemd/system/temperd.service", "/etc/systemd/system/user-1001.slice.d/90-temper.conf",
+                            "/etc/systemd/system/oomd.conf.d/90-temper.conf"})
+    void aNeighbourOfASeedHostPathIsRefusedAndKept(String path) throws Exception {
+        directories(path.substring(0, path.lastIndexOf('/')));
+
+        var file = fx.file(path, "x\n");
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as("<<remove refuses " + path + " (not on its list)>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(file).as("<<" + path + " stays>>").exists();
+    }
+
+    @Test
+    void theWantsLinkIsRemovedAndItsTargetIsKept() throws Exception {
+        var dir = directories("/etc/systemd/user/default.target.wants");
+        var unit = fx.file("/etc/systemd/user/temper-docker.service", "[Service]\n");
+
+        Files.createSymbolicLink(dir.resolve("temper-docker.service"), Path.of("../temper-docker.service"));
+
+        var out = fx.call().run("remove", WANTS);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(Files.exists(dir.resolve("temper-docker.service"), java.nio.file.LinkOption.NOFOLLOW_LINKS)).as("<<the link is gone>>").isFalse();
+        assertThat(unit).as("<<the unit it pointed at stays>>").exists();
+    }
+
+    @Test
+    void aRegularFileAtTheWantsLinkIsRefusedAndKept() throws Exception {
+        directories("/etc/systemd/user/default.target.wants");
+
+        var file = fx.file(WANTS, "x\n");
+        var out = fx.call().run("remove", WANTS);
+
+        assertThat(out.rc()).as("<<the link path takes a link only>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(file).exists();
+    }
+
+    @Test
+    void theWantsLinkThatIsNotThereIsAbsent() throws Exception {
+        directories("/etc/systemd/user/default.target.wants");
+
+        assertThat(fx.call().run("remove", WANTS).rc()).as("<<an absent link is ABSENT>>").isEqualTo(ABSENT);
+    }
+
+    @Test
+    void theSeedLinkIsNotOnTheRemoveList() throws Exception {
+        var dir = directories("/srv/temper");
+
+        Files.createSymbolicLink(dir.resolve("m2-seed"), Path.of("m2-seed-a"));
+
+        var out = fx.call().run("remove", "/srv/temper/m2-seed");
+
+        assertThat(out.rc()).as("<<unseed keeps the seed (plan s4)>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(dir.resolve("m2-seed")).isSymbolicLink();
     }
 
     @Test
