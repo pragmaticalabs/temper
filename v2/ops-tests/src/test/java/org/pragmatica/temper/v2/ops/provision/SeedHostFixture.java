@@ -41,6 +41,8 @@ final class SeedHostFixture {
     static final long CEILING = MEMTOTAL - ARC_CAP - L - S - RESERVE - WATERMARK;
     static final String UID_T = "1001";
     static final String HOME = "/home/temper";
+    /// the wrapper the installer puts in LIB: seed-host only checks it
+    static final String WRAPPER = "usr/local/lib/temper-v2/dockerd-narrow";
 
     record Out(int rc, String out) {}
 
@@ -72,6 +74,8 @@ final class SeedHostFixture {
         plant("var/lib/fake-dpkg", "uidmap\nslirp4netns\npasst\n");
         plant("sys/kernel/security/apparmor/profiles", "rootlesskit (enforce)\n");
         Files.createDirectories(root.resolve("home/temper"));
+        plant(WRAPPER, "#!/bin/sh\nexec dockerd \"$@\"\n");
+        Files.setPosixFilePermissions(root.resolve(WRAPPER), PosixFilePermissions.fromString("rwxr-xr-x"));
         writeTools();
         writeTerms();
         tighten();
@@ -175,6 +179,7 @@ final class SeedHostFixture {
         tool("systemctl", """
                 echo "systemctl $*" >> "$TRACE"
                 case "$*" in
+                  *" restart temper-docker"*) echo "32768 49151" > "$WORK/child.range"; echo "$$" > "$WORK/docker.pid"; exit 0;;
                   *daemon-reload*) [ -e "$WORK/systemctl.fail" ] && { echo "systemctl: Failed to reload" >&2; exit 1; }; exit 0;;
                   show*) cat "$WORK/slice.effective" 2>/dev/null || echo user.slice; exit 0;;
                   restart*) echo temper.slice > "$WORK/slice.effective"; echo "$$" > "$WORK/agent.pid"; exit 0;;
@@ -258,7 +263,7 @@ final class SeedHostFixture {
                   exit 0
                 fi
                 isport=false
-                case "${rest[0]}" in /etc/sysctl.d/90-temper-ports.conf|/usr/local/lib/temper-v2/dockerd-narrow|/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf) isport=true;; esac
+                case "${rest[0]}" in /etc/sysctl.d/90-temper-ports.conf|/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf) isport=true;; esac
                 if [ "$sub" = remove ] && { [ "%s" = false ] || { [ "$isport" = true ] && [ "%s" = false ]; }; }; then
                   p=${rest[0]}
                   [ -e "$root$p" ] || [ -L "$root$p" ] || { echo "ABSENT: $p" >&2; exit 10; }

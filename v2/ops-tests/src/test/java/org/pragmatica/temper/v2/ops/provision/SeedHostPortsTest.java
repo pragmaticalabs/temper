@@ -12,11 +12,11 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.assertThat;
 
 
-/// W-P1 (the sysctl drop-in, applied), W-P2 (the wrapper and the unit drop-in, root-owned so uid temper cannot widen its own range) and the invariant between them
+/// W-P1 (the sysctl drop-in, applied), W-P2 (the unit drop-in naming the wrapper; the wrapper is LIB code the installer puts in place, checked here and never written) and the invariant
 /// (C-R1-TC-PORTS-2): the host's outgoing range and docker's child-namespace range are disjoint, read as they are after the apply; an overlap is rc 3 and no ledger line.
 class SeedHostPortsTest {
     private static final String CONF = "etc/sysctl.d/90-temper-ports.conf";
-    private static final String WRAPPER = "usr/local/lib/temper-v2/dockerd-narrow";
+    private static final String WRAPPER = SeedHostFixture.WRAPPER;
     private static final String DROPIN = "etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf";
 
     @TempDir
@@ -40,12 +40,19 @@ class SeedHostPortsTest {
     }
 
     @Test
-    void theRowsCarryTheRangesTheWrapperAndTheDropIn() throws Exception {
+    void theRowsCarryTheRangesAndTheDropInNamesTheWrapper() throws Exception {
         assertThat(fx.apply().rc()).isZero();
         assertThat(Files.readString(fx.root.resolve(CONF))).isEqualTo("net.ipv4.ip_local_port_range = 49152 60999\n");
-        assertThat(Files.readString(fx.root.resolve(WRAPPER))).contains("sysctl -w net.ipv4.ip_local_port_range=\"32768 49151\"").contains("exec dockerd \"$@\"");
-        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(fx.root.resolve(WRAPPER)))).isEqualTo("rwxr-xr-x");
         assertThat(Files.readString(fx.root.resolve(DROPIN))).isEqualTo("[Service]\nEnvironment=DOCKERD=/usr/local/lib/temper-v2/dockerd-narrow\n");
+    }
+
+    @Test
+    void theWrapperIsARepoFileOfTheLibTree() throws Exception {
+        var repoFile = SeedHostFixture.ROOT_IO.resolveSibling("dockerd-narrow");
+
+        assertThat(repoFile).exists();
+        assertThat(Files.readString(repoFile)).startsWith("#!/bin/sh").contains("sysctl -w net.ipv4.ip_local_port_range=\"32768 49151\"").contains("exec dockerd \"$@\"");
+        assertThat(Files.isExecutable(repoFile)).isTrue();
     }
 
     @Test
@@ -83,14 +90,44 @@ class SeedHostPortsTest {
     }
 
     @Test
-    void aRunningDockerWithTheOldWideRangeIsRefused() throws Exception {
+    void aRunningDockerWithTheOldWideRangeIsRestartedOnce() throws Exception {
         liveDocker("32768 60999");
 
         var out = fx.apply();
 
-        assertThat(out.rc()).as(out.out()).isEqualTo(3);
-        assertThat(out.out()).contains("docker's range in its namespace");
-        assertThat(fx.ledgerLines()).isEmpty();
+        assertThat(out.rc()).as(out.out()).isZero();
+        assertThat(dockerRestarts()).hasSize(1);
+        assertThat(Files.readString(work.resolve("child.range"))).isEqualTo("32768 49151\n");
+    }
+
+    @Test
+    void aRunningJobOrAgentBlocksTheDockerRestartUnlessMove() throws Exception {
+        liveDocker("32768 60999");
+        Files.writeString(work.resolve("jobs.loaded"), "temper-job-7.service loaded active running a job\n");
+
+        var before = fx.snapshot();
+
+        fx.assertRefused(fx.apply(), before);
+        assertThat(dockerRestarts()).isEmpty();
+
+        var moved = fx.apply("--move");
+
+        assertThat(moved.rc()).as(moved.out()).isZero();
+        assertThat(dockerRestarts()).hasSize(1);
+    }
+
+    @Test
+    void anUnchangedRerunLeavesDockersPidAlone() throws Exception {
+        liveDocker("32768 49151");
+        assertThat(fx.apply().rc()).isZero();
+        Files.writeString(work.resolve("docker.pid"), "7777\n");
+        fx.flag("agent.active");
+
+        var again = fx.apply();
+
+        assertThat(again.rc()).as(again.out()).isZero();
+        assertThat(dockerRestarts()).isEmpty();
+        assertThat(Files.readString(work.resolve("docker.pid"))).isEqualTo("7777\n");
     }
 
     @Test
@@ -103,11 +140,13 @@ class SeedHostPortsTest {
 
     @Test
     void rangesThatTouchAtOnePortOverlap() throws Exception {
-        liveDocker("32768 49152");
+        Files.writeString(work.resolve("host.range"), "30000 32768\n");
+        fx.flag("sysctl.stuck");
 
         var out = fx.apply();
 
         assertThat(out.rc()).as(out.out()).isEqualTo(3);
+        assertThat(out.out()).contains("overlaps");
     }
 
     @Test
@@ -120,18 +159,16 @@ class SeedHostPortsTest {
     }
 
     @Test
-    void theWrapperAndTheDropInAreWrittenByRootIoOnly() throws Exception {
+    void theDropInsAreWrittenByRootIoAndTheWrapperNeverWritten() throws Exception {
         assertThat(fx.apply().rc()).isZero();
-        assertThat(fx.writeCalls(0)).anyMatch(c -> c.startsWith("write --mode 0755 ") && c.endsWith("/usr/local/lib/temper-v2/dockerd-narrow"))
-                                    .anyMatch(c -> c.startsWith("write --mode 0644 ") && c.endsWith("/etc/sysctl.d/90-temper-ports.conf"))
-                                    .anyMatch(c -> c.startsWith("write --mode 0644 ") && c.endsWith("/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf"));
-        assertThat(fx.dropLines().stream().filter(l -> l.contains("temper-v2") || l.contains("sysctl"))).isEmpty();
+        assertThat(fx.writeCalls(0)).anyMatch(c -> c.startsWith("write --mode 0644 ") && c.endsWith("/etc/sysctl.d/90-temper-ports.conf"))
+                                    .anyMatch(c -> c.startsWith("write --mode 0644 ") && c.endsWith("/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf"))
+                                    .noneMatch(c -> c.contains("dockerd-narrow"));
     }
 
     @Test
-    void aForeignWrapperIsRefusedAndLeftAsItIs() throws Exception {
-        fx.plant(WRAPPER, "#!/bin/sh\nexec dockerd --insecure\n");
-        Files.setPosixFilePermissions(fx.root.resolve(WRAPPER), PosixFilePermissions.fromString("rwxr-xr-x"));
+    void aLibWithoutTheWrapperIsRefused() throws Exception {
+        Files.delete(fx.root.resolve(WRAPPER));
 
         var before = fx.snapshot();
 
@@ -139,12 +176,29 @@ class SeedHostPortsTest {
     }
 
     @Test
-    void unseedTakesBackAllThreeRows() throws Exception {
+    void aWrapperThatIsNotRoots0755IsRefused() throws Exception {
+        Files.setPosixFilePermissions(fx.root.resolve(WRAPPER), PosixFilePermissions.fromString("rwx------"));
+
+        var before = fx.snapshot();
+
+        fx.assertRefused(fx.apply(), before);
+        Files.setPosixFilePermissions(fx.root.resolve(WRAPPER), PosixFilePermissions.fromString("rwxr-xr-x"));
+        assertThat(fx.apply().rc()).isZero();
+    }
+
+    @Test
+    void unseedTakesBackTheTwoRowsAndLeavesTheWrapper() throws Exception {
         assertThat(fx.apply().rc()).isZero();
         assertThat(fx.unseed().rc()).isZero();
 
-        for (var p : new String[] {CONF, WRAPPER, DROPIN}) {
+        for (var p : new String[] {CONF, DROPIN}) {
             assertThat(Files.exists(fx.root.resolve(p))).as(p).isFalse();
         }
+
+        assertThat(Files.exists(fx.root.resolve(WRAPPER))).isTrue();
+    }
+
+    private java.util.List<String> dockerRestarts() throws Exception {
+        return fx.systemctlCalls().stream().filter(l -> l.contains(" restart temper-docker")).toList();
     }
 }
