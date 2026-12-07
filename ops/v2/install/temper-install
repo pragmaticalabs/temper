@@ -358,9 +358,9 @@ def act_pg(ctx):
         mem = str(ctx.figs["pg_memory"])
         ctx.run("docker", "run", "-d", "--name", PG, "--restart", "unless-stopped", "-p", "127.0.0.1:%d:5432" % a.pg_port,
                 "--cgroup-parent=system.slice", "--memory=" + mem, "--memory-swap=" + mem, "--oom-score-adj=-900", "--label", PG_LABEL,
-                "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/pw", "-v", PG_PW + ":/run/secrets/pw:ro", "-v", PG + ":/var/lib/postgresql/data", a.pg_image)
+                "-e", "POSTGRES_USER=temper", "-e", "POSTGRES_DB=temper", "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/pw", "-v", PG_PW + ":/run/secrets/pw:ro", "-v", PG + ":/var/lib/postgresql/data", a.pg_image)
     for _ in range(30):
-        if ctx.run("docker", "exec", PG, "pg_isready", "-q", "-U", "postgres", ok=range(0, 256)).returncode == 0:
+        if ctx.run("docker", "exec", PG, "pg_isready", "-q", "-U", "temper", ok=range(0, 256)).returncode == 0:
             return
         time.sleep(2)
     raise Failed("%s did not become ready within 60 s" % PG)

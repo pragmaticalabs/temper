@@ -61,6 +61,19 @@ class TemperdInstallTest {
         assertThat(t).contains("journalctl");
     }
 
+    // lane-keys-a's temperd.env connects as user temper to database temper (jdbc:postgresql://127.0.0.1:55442/temper?user=temper): the container must create both.
+    @Test
+    void theContainerCreatesTheDatabaseUserAndDatabaseTheJdbcUrlNames() throws Exception {
+        var fx = fx();
+
+        assertThat(fx.temperd(true).rc()).isZero();
+
+        var t = fx.traceText();
+
+        assertThat(t).contains("-e POSTGRES_USER=temper -e POSTGRES_DB=temper -e POSTGRES_PASSWORD_FILE=/run/secrets/pw", "pg_isready -q -U temper");
+        assertThat(t).doesNotContain("-U postgres");
+    }
+
     @Test
     void dryRunWritesNothing() throws Exception {
         var fx = fx();
