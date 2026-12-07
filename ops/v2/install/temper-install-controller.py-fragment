@@ -1,0 +1,3 @@
+# RED STUB (tests first): no behaviour yet.
+def run(argv):
+    return 1
