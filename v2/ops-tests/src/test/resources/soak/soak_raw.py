@@ -22,6 +22,7 @@ This file is the executable statement of the raw/ formats (soak-design 3, 4): ev
  planted.tsv      id class age_s                  class: lost-old t-upload unsealed
  gone-10s.tsv     t id class present              class: past-limit young running
  alarms-60s.tsv   first_seen_t kind subject
+ void.tsv         t subject detail                subject: proc:<name> | cg:<unit> | host; absent = no void sample (soak-sample writes it for a dead or unreadable subject)
  strace-windows.txt  (not TSV; the root chain's file) per window a start line `<n> <epoch> pid=<pid>` and an end line `<n> end <epoch>`
 """
 import os
@@ -69,6 +70,8 @@ def main(d, brk):
             wall = 5.5
         if b("R3out") and T + 400 <= lp <= T + 460:
             wall = 5.5
+        if b("R3p95") and i % 10 == 3 and lp >= T:
+            wall = 1.0
         if b("R1b") and restart < lp <= restart + 40:
             wall = 0.9
         if b("R19") and lp <= outage_end < lp + PERIOD + QUIET_WALL:
@@ -88,7 +91,8 @@ def main(d, brk):
                 break
         return max(n - 1, 0)
 
-    write(d, "tickets-60s.tsv", [(t, 6000 + int((t - T) / 60)) for t in frange(T - 300, E + 1, 60)])
+    base_tickets = 100 if b("R1under6k") else 6000
+    write(d, "tickets-60s.tsv", [(t, base_tickets + int((t - T) / 60)) for t in frange(T - 300, E + 1, 60)])
 
     # proc / cg / host every 10 s
     proc, cg, host = [], [], []
@@ -96,7 +100,7 @@ def main(d, brk):
     prev = seq_at(T - 300)
     for t in frange(T - 300, E + 1, 10):
         s = seq_at(t)
-        rate = 120 + (80 if b("R2") and t >= E - 900 else 0)
+        rate = 120 + (80 if b("R2") and t >= E - 900 else 0) + (130 if b("R2p0") else 0)
         syscr += rate * (s - prev)
         prev = s
         ticks += 5
@@ -109,9 +113,11 @@ def main(d, brk):
         proc.append((t, "pg", 888, 200_000, 210_000, 20, 50, 1, 1, 0, 0, 0))
         oomk = 0 if t < T + 3000 else (5 if b("R6") else 3)
         agent_oom = 1 if b("R4") and t >= E - 100 else 0
+        agent_max = 3 if b("R4max") and t >= E - 100 else 0
+        temperd_oom = 1 if b("R5oom") and t >= E - 100 else 0
         cur = 3_000_000_000 if b("R5") and t > T + 50 else 800_000_000
-        cg.append((t, "temper-agent.service", 700_000_000, 800_000_000, 0, 0, 0, agent_oom, 1000))
-        cg.append((t, "temperd.service", cur, cur, 0, 0, 0, 0, 1000))
+        cg.append((t, "temper-agent.service", 700_000_000, 800_000_000, 0, agent_max, 0, agent_oom, 1000))
+        cg.append((t, "temperd.service", cur, cur, 0, 0, 0, temperd_oom, 1000))
         cg.append((t, "temper.slice", 1_000_000_000, 1_500_000_000, 0, 0, oomk, oomk, 1000))
         sy = 40 if b("R7") else 5
         host.append((t, 20, sy, 1, 74 - sy + 5, 1.2, 30_000_000, 0.0, 0.0, 0.0))
@@ -145,12 +151,14 @@ def main(d, brk):
         submits.append((100 + n, t, "cancel", ct - 20, 0, "ticket " + t))
         results.append((t, "cancel", "cancelled", "", "cancelled", ct - 20, ct - 18, ct + 3, 1))
         cancels.append((t, ct, 2 if b("R10") and n == 2 else 0))
+        if b("R10slow") and n == 2:
+            results[-1] = (t, "cancel", "cancelled", "", "cancelled", ct - 20, ct - 18, ct + 15, 1)
     for n in range(6):
         t = sid()
         a = T + 1200 * (n + 1) + 7
         submits.append((200 + n, t, "child", a, 0, "ticket " + t))
         results.append((t, "child", "finished", 0, "", a, a + 2, a + 20, 1))
-        child.append((t, 0, 0 if b("R13") and n == 4 else 1))
+        child.append((t, 2 if b("R13procs") and n == 4 else 0, 0 if b("R13") and n == 4 else 1))
     for n in range(3):
         t = sid()
         a = T + 3000 + n
@@ -172,9 +180,18 @@ def main(d, brk):
         t = sid()
         a = T + 4200
         s = a + (1 if b("R12") else (1 if n < 2 else 16))
+        run = 10
+        if b("R12held"):
+            s, run = a + 1 + 0.5 * n, 0.3
+        if b("R12peak"):
+            s = a + (1 if n < 3 else 16)
         submits.append((600 + n, t, "pass", a, 0, "ticket " + t))
-        results.append((t, "pass", "finished", 0, "", a, s, s + 10, 1))
-        hold.append((t, 2_000_000_000, a, s, s + 10))
+        results.append((t, "pass", "finished", 0, "", a, s, s + run, 1))
+        hold.append((t, 2_000_000_000, a, s, s + run))
+    if b("R19lost"):
+        t = sid()
+        submits.append((700, t, "pass", T + 4450, 0, "ticket " + t))
+        results.append((t, "pass", "finished", 0, "", T + 4450, T + 4451, T + 4470, 0))
     write(d, "submits.tsv", submits)
     write(d, "results.tsv", results)
     write(d, "waits.tsv", waits)
@@ -207,8 +224,8 @@ def main(d, brk):
         gone.append((t, "running0001", "running", 1))
     write(d, "gone-10s.tsv", gone)
     for n, x in enumerate(tup):
-        alarms.append((T + 1800 + 5 * (n % 3), "unuploaded", x))
-    for x in lost:
+        alarms.append((T + 1800 + 5 * (n % 3) + (300 if b("R15late") and n == 5 else 0), "unuploaded", x))
+    for x in (lost[:-1] if b("R15subset") else lost):
         alarms.append((T + 60, "result-lost", x))
     if b("R15"):
         alarms.append((T + 60, "result-lost", tup[0]))
@@ -216,6 +233,14 @@ def main(d, brk):
     if b("R17"):
         alarms.append((T + 5000, "disk-weird", "host"))
     write(d, "alarms-60s.tsv", sorted(alarms))
+    voids = {"R4void": [(T + 100, "cg:temper-agent.service", "temper-agent.service")],
+             "R5void": [(T + 100, "cg:temperd.service", "temperd.service")],
+             "R6void": [(T + 100, "cg:temper.slice", "temper.slice")],
+             "R2void": [(T + 100, "proc:agent", "4242")],
+             "R4voidproc": [(T + 2000, "proc:agent", "4242")],
+             "VOIDkill": [(T + 3610 + 10 * k, "proc:agent", "4242") for k in range(3)]}
+    if brk in voids:
+        write(d, "void.tsv", voids[brk])
 
 
 def frange(a, b, step):

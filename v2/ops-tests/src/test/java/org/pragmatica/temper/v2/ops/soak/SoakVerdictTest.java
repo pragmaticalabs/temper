@@ -51,7 +51,10 @@ class SoakVerdictTest {
 
     @ParameterizedTest
     @CsvSource({"R1,R1", "R1b,R1b", "R2,R2", "R3,R3", "R3out,R3", "R4,R4", "R4rss,R4", "R5,R5", "R6,R6", "R9,R9", "R10,R10", "R11,R11", "R12,R12", "R13,R13",
-                "R14,R14", "R15,R15", "R16,R16", "R19,R19"})
+                "R14,R14", "R15,R15", "R16,R16", "R19,R19",
+                // round 2 (C-V270-R1): each case sits just past one threshold or clause, so the mutant that loosens or drops it passes
+                "R3p95,R3", "R4max,R4", "R5oom,R5", "R1under6k,R1", "R2p0,R2", "R10slow,R10", "R12held,R12", "R12peak,R12", "R13procs,R13",
+                "R15late,R15", "R15subset,R15", "R4void,R4", "R5void,R5", "R6void,R6", "R4voidproc,R4"})
     void aBrokenHardRowPrintsFailForThatRowAndOnlyThatHardRow(String broken, String row) throws Exception {
         var r = verdict(broken);
 
@@ -63,6 +66,52 @@ class SoakVerdictTest {
                 assertThat(line(r.out(), other)).as("other hard row, break " + broken).startsWith(other + " PASS ");
             }
         }
+    }
+
+    /// R19 counts a ticket lost inside the outage window; the ticket is also lost for R9 (R19's set is a subset of R9's), so that pair cannot be
+    /// told apart by data. R19 must still say it: a verdict that blames only R9 hides that the outage lost work.
+    @Test
+    void aTicketLostInsideTheOutageWindowFailsR19AndR9() throws Exception {
+        var r = verdict("R19lost");
+
+        assertThat(line(r.out(), "R19")).as(r.out()).startsWith("R19 FAIL ").contains("lost=1");
+        assertThat(line(r.out(), "R9")).startsWith("R9 FAIL ");
+        assertThat(r.rc()).isEqualTo(1);
+    }
+
+    /// F1: a sample of a dead subject is VOID. The agent's void sample in the first 15 min of P2 voids R2 (syscr windows) and R4 (peak rss, max, oom).
+    @Test
+    void aVoidAgentSampleInsideTheWindowFailsR2AndR4WithTheWordVoid() throws Exception {
+        var r = verdict("R2void");
+
+        assertThat(line(r.out(), "R2")).as(r.out()).startsWith("R2 FAIL ").contains("VOID");
+        assertThat(line(r.out(), "R4")).startsWith("R4 FAIL ").contains("VOID");
+        assertThat(r.out()).contains("VERDICT FAIL");
+        assertThat(r.rc()).isEqualTo(1);
+    }
+
+    /// The deliberate agent kill (T+60 min) leaves the sampler on a dead pid for a while: void agent samples within the backoff ceiling after
+    /// `agent_kill` are excused and counted, not a red. [guess] window = agent_kill .. +backoff_ceiling_s; settle: the rehearsal.
+    @Test
+    void voidAgentSamplesInsideTheDeliberateKillGapAreExcusedAndCounted() throws Exception {
+        var r = verdict("VOIDkill");
+
+        assertThat(line(r.out(), "R4")).as(r.out()).startsWith("R4 PASS ").containsPattern("void_excused=3");
+        assertThat(r.out()).contains("VERDICT PASS");
+        assertThat(r.rc()).isZero();
+    }
+
+    /// F4: R1b is HARD but no tool writes `aged_restart`; the operator does (design 6 step 7). Without it R1b fails and says whose job it is.
+    @Test
+    void aMissingAgedRestartEventFailsR1bAndNamesTheOperator() throws Exception {
+        SoakFixture.rawSet(dir, "");
+        var events = dir.resolve("events.tsv");
+
+        Files.writeString(events, Files.readAllLines(events).stream().filter(l -> !l.contains("aged_restart")).collect(java.util.stream.Collectors.joining("\n", "", "\n")));
+        var r = SoakFixture.py(VERDICT, "--raw", dir.toString());
+
+        assertThat(line(r.out(), "R1b")).as(r.out()).startsWith("R1b FAIL ").contains("operator").contains("SOAK-RUNBOOK");
+        assertThat(r.rc()).isEqualTo(1);
     }
 
     @ParameterizedTest

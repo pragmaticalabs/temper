@@ -145,14 +145,60 @@ class SoakSampleTest {
         assertThat(Files.readAllLines(raw.resolve("pg-60s.tsv")).getFirst()).startsWith("1000\ttemper2-pg\t1.5%");
     }
 
+    /// F1 (C-V270-R1): a sample from a dead or unreadable subject is VOID, never a value. Zeros for a dead pid read as "rss 0, no oom",
+    /// which R2/R4 then pass. The tick records the void in `void.tsv` (t subject detail) and writes NO value row for that subject.
     @Test
-    void aMissingProcessIsARowOfZerosNotACrashAndNotASilentGap() throws Exception {
+    void aDeadProcessIsAVoidRowAndNeverAValueRow() throws Exception {
         var raw = fixture();
         var r = SoakFixture.py(SAMPLE, Map.of(), null, "--raw", raw.toString(), "--once", "--now", "1000", "--proc", dir.resolve("proc").toString(), "--cgroup",
-                               dir.resolve("cg").toString(), "--agent-pid", "99999", "--tickets", dir.resolve("tickets").toString(), "--disk-path", dir.toString());
+                               dir.resolve("cg").toString(), "--agent-pid", "999999", "--tickets", dir.resolve("tickets").toString(), "--disk-path", dir.toString());
 
         assertThat(r.rc()).as(r.err()).isZero();
-        assertThat(Files.readAllLines(raw.resolve("proc-10s.tsv")).getFirst()).isEqualTo("1000\tagent\t99999\t0\t0\t0\t0\t0\t0\t0\t0\t0");
+        assertThat(raw.resolve("proc-10s.tsv")).doesNotExist();
+        assertThat(Files.readAllLines(raw.resolve("void.tsv"))).containsExactly("1000\tproc:agent\t999999");
+    }
+
+    @Test
+    void anUnreadableCgroupIsAVoidRowAndNeverAValueRow() throws Exception {
+        var raw = fixture();
+        var r = sample(raw, 1000, Map.of(), "--cg", "gone.service=gone.service");
+
+        assertThat(r.rc()).as(r.err()).isZero();
+        assertThat(Files.readAllLines(raw.resolve("void.tsv"))).containsExactly("1000\tcg:gone.service\tgone.service");
+        assertThat(Files.readAllLines(raw.resolve("cg-10s.tsv"))).noneMatch(l -> l.contains("gone.service")).hasSize(3);
+    }
+
+    @Test
+    void anUnreadableHostStatIsAVoidHostRow() throws Exception {
+        var raw = fixture();
+
+        Files.delete(dir.resolve("proc").resolve("stat"));
+        var r = sample(raw, 1000, Map.of());
+
+        assertThat(r.rc()).as(r.err()).isZero();
+        assertThat(Files.readAllLines(raw.resolve("void.tsv"))).containsExactly("1000\thost\t" + dir.resolve("proc"));
+        assertThat(raw.resolve("host-10s.tsv")).doesNotExist();
+    }
+
+    @Test
+    void aReadableSubjectLeavesNoVoidFile() throws Exception {
+        var raw = fixture();
+
+        assertThat(sample(raw, 1000, Map.of()).rc()).isZero();
+        assertThat(raw.resolve("void.tsv")).doesNotExist();
+    }
+
+    /// End to end: the failure input `--agent-pid 999999`, sampled into a passing raw set, makes the verdict refuse (R2 and R4 FAIL, VOID).
+    @Test
+    void aDeadAgentPidSampledIntoAPassingSetMakesTheVerdictRefuse() throws Exception {
+        var set = SoakFixture.rawSet(dir.resolve("set"), "");
+        var s = SoakFixture.py(SAMPLE, Map.of(), null, "--raw", set.toString(), "--once", "--now", "1000100", "--proc", dir.toString(), "--agent-pid", "999999");
+        var v = SoakFixture.py(SoakVerdictTest.VERDICT, "--raw", set.toString());
+
+        assertThat(s.rc()).as(s.err()).isZero();
+        assertThat(v.out().lines().filter(l -> l.startsWith("R2 ") || l.startsWith("R4 "))).hasSize(2).allMatch(l -> l.contains(" FAIL ") && l.contains("VOID"));
+        assertThat(v.out()).contains("VERDICT FAIL");
+        assertThat(v.rc()).isEqualTo(1);
     }
 
     @Test
