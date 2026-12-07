@@ -181,6 +181,18 @@ final class SeedHostFixture {
                 case "$*" in
                   *" restart temper-docker"*) echo "32768 49151" > "$WORK/child.range"; echo "$$" > "$WORK/docker.pid"; exit 0;;
                   *daemon-reload*) [ -e "$WORK/systemctl.fail" ] && { echo "systemctl: Failed to reload" >&2; exit 1; }; exit 0;;
+                  *ManagedOOMMemoryPressure*)
+                    # the effective value, as systemd 255 resolves it: drop-ins of user@.service.d and user@1001.service.d by file name (the specific directory wins a same name),
+                    # the later name wins, and a value that is not auto or kill is IGNORED ("Invalid syntax, ignoring")
+                    declare -A f; v=auto
+                    for d in "$ROOT/etc/systemd/system/user@.service.d" "$ROOT/etc/systemd/system/user@1001.service.d"; do
+                      for p in "$d"/*.conf; do [ -e "$p" ] && f[$(basename "$p")]=$p; done
+                    done
+                    for n in $(printf '%s\n' "${!f[@]}" | sort); do
+                      x=$(sed -n 's/^ManagedOOMMemoryPressure=//p' "${f[$n]}" | tail -1)
+                      case $x in auto|kill) v=$x;; esac
+                    done
+                    echo "$v"; exit 0;;
                   show*) cat "$WORK/slice.effective" 2>/dev/null || echo user.slice; exit 0;;
                   restart*) echo temper.slice > "$WORK/slice.effective"; echo "$$" > "$WORK/agent.pid"; [ -e "$WORK/child.range" ] && echo "32768 49151" > "$WORK/child.range"; exit 0;;
                   is-active*) [ -e "$WORK/agent.active" ] && { echo active; exit 0; }; echo inactive; exit 3;;
