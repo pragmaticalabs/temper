@@ -2,6 +2,9 @@ package org.pragmatica.temper.v2.agent.adapter;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -26,16 +29,26 @@ public final class DiskTickets implements TicketFiles {
     private final HostDirectory directories;
     private final HostFiles files;
     private final String dir;
+    private final Consumer<String> log;
+    private final Set<String> reported = ConcurrentHashMap.newKeySet();
     private final TicketIndex index = TicketIndex.ticketIndex();
 
-    private DiskTickets(HostDirectory directories, HostFiles files, String dir) {
+    private DiskTickets(HostDirectory directories, HostFiles files, String dir, Consumer<String> log) {
+        this.log = log;
         this.directories = directories;
         this.files = files;
         this.dir = dir;
     }
 
     public static DiskTickets diskTickets(HostDirectory directories, HostFiles files, String dir) {
-        return new DiskTickets(directories, files, dir);
+        return diskTickets(directories, files, dir, System.err::println);
+    }
+
+    public static DiskTickets diskTickets(HostDirectory directories,
+                                          HostFiles files,
+                                          String dir,
+                                          Consumer<String> log) {
+        return new DiskTickets(directories, files, dir, log);
     }
 
     @Override
