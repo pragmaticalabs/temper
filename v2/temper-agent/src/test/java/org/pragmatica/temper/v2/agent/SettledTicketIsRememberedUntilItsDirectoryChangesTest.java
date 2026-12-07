@@ -26,7 +26,7 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// #258: a ticket the host has proven settled is remembered, and read again by no later poll, for exactly as long as its directory is unchanged. The memory is keyed by the directory's modification time, which any file
-/// created or removed in it moves, so the ack's removals, and a change by any other process, end it: the next poll reads the ticket as before. A time too recent to tell two changes apart is not trusted.
+/// created or removed in it moves, so the ack's removals, and a change by any other process, end it: the next poll reads the ticket as before. A ticket just read is a candidate, settled by the next poll that finds its directory's time unchanged.
 class SettledTicketIsRememberedUntilItsDirectoryChangesTest {
     private static final String RECORD = "{\"record\":true}";
 
@@ -73,6 +73,11 @@ class SettledTicketIsRememberedUntilItsDirectoryChangesTest {
         return dir;
     }
 
+    private static void settledByTwoPolls(Book book) {
+        book.bytes().refresh().unwrap();
+        book.bytes().refresh().unwrap();
+    }
+
     private static String sha256() throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(RECORD.getBytes(StandardCharsets.UTF_8)));
     }
@@ -85,8 +90,10 @@ class SettledTicketIsRememberedUntilItsDirectoryChangesTest {
         book.bytes().refresh().unwrap();
         var afterFirst = reads.get();
 
-        assertThat(book.bytes().settled(id("t00000000001"))).as("stored, uploaded, archive there: only the ack is left").isTrue();
         assertThat(afterFirst).as("the first poll reads the ticket").isPositive();
+        book.bytes().refresh().unwrap();
+        assertThat(book.bytes().settled(id("t00000000001"))).as("stored, uploaded, archive there, unchanged for a poll: only the ack is left").isTrue();
+        assertThat(reads.get()).as("the second poll settles it without a read").isEqualTo(afterFirst);
         book.bytes().refresh().unwrap();
         assertThat(SealedHashes.sealedHashes(book.bytes()).unwrap()).extracting(sealed -> sealed.id().value() + ":" + sealed.hash()).containsExactly("t00000000001:" + sha256());
         assertThat(reads.get()).as("the next poll reads no file of the settled ticket").isEqualTo(afterFirst);
@@ -97,7 +104,7 @@ class SettledTicketIsRememberedUntilItsDirectoryChangesTest {
         var dir = aged(Files.createDirectories(tickets.resolve("t00000000002")));
         var book = over(tickets);
 
-        book.bytes().refresh().unwrap();
+        settledByTwoPolls(book);
         assertThat(book.bytes().settled(id("t00000000002"))).isTrue();
         assertThat(book.bytes().acknowledgedAt(id("t00000000002")).unwrap()).isEqualTo(Files.getLastModifiedTime(dir).toInstant());
         assertThat(SealedHashes.sealedHashes(book.bytes()).unwrap()).isEmpty();
@@ -108,7 +115,7 @@ class SettledTicketIsRememberedUntilItsDirectoryChangesTest {
         var dir = stored(tickets, "t00000000003");
         var book = over(tickets);
 
-        book.bytes().refresh().unwrap();
+        settledByTwoPolls(book);
         assertThat(book.bytes().settled(id("t00000000003"))).isTrue();
         Files.delete(dir.resolve(UploadPaths.ARCHIVE));
         Files.delete(dir.resolve(BookPaths.DURABLE));
@@ -122,7 +129,7 @@ class SettledTicketIsRememberedUntilItsDirectoryChangesTest {
         var dir = aged(Files.createDirectories(tickets.resolve("t00000000004")));
         var book = over(tickets);
 
-        book.bytes().refresh().unwrap();
+        settledByTwoPolls(book);
         assertThat(book.bytes().settled(id("t00000000004"))).isTrue();
         Files.writeString(dir.resolve(BookPaths.ACCEPT), "{}");
         book.bytes().refresh().unwrap();
@@ -130,14 +137,14 @@ class SettledTicketIsRememberedUntilItsDirectoryChangesTest {
     }
 
     @Test
-    void aChangeTooRecentToTrust_isNotSettledYet(@TempDir Path tickets) throws Exception {
+    void aTicketChangedBetweenTwoPolls_isNotSettledByTheSecond(@TempDir Path tickets) throws Exception {
         var dir = stored(tickets, "t00000000005");
-
-        Files.setLastModifiedTime(dir, java.nio.file.attribute.FileTime.from(Instant.now()));
         var book = over(tickets);
 
         book.bytes().refresh().unwrap();
-        assertThat(book.bytes().settled(id("t00000000005"))).isFalse();
+        Files.writeString(dir.resolve(BookPaths.UNIT), "x");
+        book.bytes().refresh().unwrap();
+        assertThat(book.bytes().settled(id("t00000000005"))).as("its directory moved after it was read: the reading is not trusted").isFalse();
     }
 
     @Test

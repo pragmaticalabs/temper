@@ -93,7 +93,7 @@ public final class DiskTickets implements TicketFiles {
 
     @Override
     public Unit settle(TicketId id, Option<String> hash) {
-        return index.settle(id, hash, Instant.now());
+        return index.settle(id, hash);
     }
 
     @Override

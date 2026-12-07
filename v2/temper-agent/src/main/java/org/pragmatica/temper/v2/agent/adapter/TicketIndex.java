@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -23,18 +22,17 @@ import static org.pragmatica.lang.Option.some;
 
 /// What the agent remembers between two reads of the ticket directories (#258, C-V2-TICKET-SCAN-2): the listing of `tickets/` that every read of a poll shares, and the tickets proven SETTLED, each remembered
 /// with the modification time of its directory at the moment it was read. A ticket is settled only while its directory still has that time: any file created, removed or renamed in it, by this agent or by anything
-/// else, moves the time, so the next listing finds it unsettled and every scan reads it again. A time too recent to tell two changes apart is not trusted (`QUIET`): the ticket is settled by a later poll.
+/// else, moves the time, so the next listing finds it unsettled and every scan reads it again. A ticket just read is only a candidate (`settle`): the next listing, a poll later, promotes it when the directory's time is the same,
+/// so two changes inside one coarse file-time tick cannot hide behind one reading.
 /// In memory only: a restart reads every ticket once. The settled map is concurrent because the upload and collection workers read the agent's state beside the poll thread; a listing a worker reads
 /// is stored only if no poll started a newer one meanwhile (`generation`).
 final class TicketIndex {
-    /// [guess] A coarse file-time tick is at most 10 ms; ten of them is the margin. What would settle it: the host's timestamp granularity.
-    static final Duration QUIET = Duration.ofMillis(100);
-
     private record Listing(List<TicketId> ids, Map<TicketId, Option<Instant>> modified) {}
 
     private record Settled(Instant modified, Option<String> hash) {}
 
     private final Map<TicketId, Settled> settled = new ConcurrentHashMap<>();
+    private final Map<TicketId, Settled> candidates = new ConcurrentHashMap<>();
     private volatile Option<Listing> listing = none();
     private boolean armed;
     private long generation;
@@ -66,9 +64,17 @@ final class TicketIndex {
         if (armed && read == generation) {
             listing = some(new Listing(ids, modifiedBy(ids, times)));
             settled.keySet().retainAll(Set.copyOf(ids));
+            promoted();
         }
 
         return ids;
+    }
+
+    /// The candidates of the last poll whose directory has the time they were read at are settled; the others are dropped.
+    private void promoted() {
+        candidates.forEach((id, read) -> time(id).filter(read.modified()::equals)
+                                             .onPresent(at -> settled.put(id, read)));
+        candidates.clear();
     }
 
     /// A ticket directory this agent has just created: it is in the listing, with no time to trust until the next one.
@@ -125,11 +131,9 @@ final class TicketIndex {
                : none();
     }
 
-    /// Settles `id` at the time its directory has in the listing, unless that time is too recent to trust.
-    Unit settle(TicketId id, Option<String> hash, Instant now) {
-        time(id).filter(at -> Duration.between(at, now).compareTo(QUIET) > 0)
-            .onPresent(at -> settled.put(id,
-                                         new Settled(at, hash)));
+    /// `id` was read and nothing is left to do: a candidate at the time its directory has in this poll's listing, settled by the next listing that finds the same time.
+    Unit settle(TicketId id, Option<String> hash) {
+        time(id).onPresent(at -> candidates.put(id, new Settled(at, hash)));
 
         return Unit.unit();
     }
