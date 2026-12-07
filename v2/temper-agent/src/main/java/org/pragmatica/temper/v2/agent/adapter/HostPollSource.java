@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.book.Admission;
 import org.pragmatica.temper.v2.agent.book.BookEntry;
@@ -33,7 +34,7 @@ import org.pragmatica.temper.v2.protocol.wire.WireName;
 /// reports as `0`; an open ARC or reserve alarm reports `H=0` whatever the figures say), `free = H - book`, the guards' two figures,
 /// the three partitions and the terms hash. The drift guard is read at every poll (`DriftSource`, S-START): any difference from the terms
 /// reports `H=0` and lists `partition-drift`, a foreign child of the queue slice lists `foreign-in-queue`, and a drift read that cannot
-/// be made sends no poll. A guard alarm is raised to the sink at every poll it is open and listed in
+/// be made reports `H=0` and lists `partition-drift` too (the partitions cannot be shown to equal the terms). A guard alarm is raised to the sink at every poll it is open and listed in
 /// `localAlarms`; a host input that cannot be read sends no poll (the next period tries again) and is never read as a quiet guard.
 /// MARKED GUESS G5: `accepted[]` lists the book's entries that have an `accept.json`; `held[]` lists the entries held under a grant (the
 /// controller states each, IB1 step 3, and alarms `revoked-held` for one it revoked); `unknown[]` is `Unknowns`' (the last answer's running
@@ -113,7 +114,17 @@ public record HostPollSource(HostFiles files,
 
     private Result<PollBody> withDrift(long epoch, AgentTerms read, GuardReading guards) {
         return drift.read()
+                    .recover(HostPollSource::unreadable)
                     .flatMap(reading -> body(epoch, read, guards, reading));
+    }
+
+    /// FER (degrade forward) at the drift read: a read that fails offers `H=0` with `partition-drift` instead of sending no poll. The
+    /// guarantee: while the partitions cannot be read the host offers nothing, and the last good value is never reused (nothing is kept
+    /// between polls). The next poll reads again, so a read that works again offers again; `HostPollSourceReportsTheHostTest` and
+    /// `DriftIsReadAtEveryPollTest` pin it. MARKED GUESS: the alarm is `partition-drift`, no alarm of its own.
+    private static DriftReading unreadable(Cause cause) {
+        return DriftReading.driftReading(List.of("drift read failed: " + cause.message()),
+                                         List.of());
     }
 
     private GuardReading raised(GuardReading guards) {
