@@ -96,9 +96,11 @@ SHOWN_CHANGES = 8
 # non-literal component is W2's directory, `user@<uid>.service.d`: the uid is the host's, so it is matched as a positive decimal without a leading zero (never root's
 # `user@0`). A new entry needs a CTO ruling. No sudoers path, ever: the gate's sudoers file is not removable through root-io.
 UID_DROPIN = re.compile(r"user@[1-9][0-9]*\.service\.d")
+UID_SLICE_DROPIN = re.compile(r"user-[1-9][0-9]*\.slice\.d")  # w18: the same rule for the per-uid slice's directory
 REMOVABLE = (("etc", "ssh", "sshd_config.d", "90-temper-login.conf"),
              ("etc", "systemd", "system", "temper.slice"),
              ("etc", "systemd", "system", UID_DROPIN, "90-temper.conf"),
+             ("etc", "systemd", "system", UID_SLICE_DROPIN, "90-temper.conf"),
              ("etc", "systemd", "user", "temper-docker.service"),
              ("etc", "systemd", "system", "user.slice.d", "90-temper.conf"),
              ("etc", "systemd", "system", "system.slice.d", "90-temper.conf"),
