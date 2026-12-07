@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.cli;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -73,6 +74,71 @@ class InstallPathTest {
         assertThat(ran.code()).isEqualTo(34);
         assertThat(Files.isSymbolicLink(other)).isFalse();
         assertThat(other).hasContent("someone else's temper");
+    }
+
+    private Path shadow() throws Exception {
+        var early = Files.createDirectories(sandbox.resolve("early"));
+        var other = Files.writeString(early.resolve("temper"), "#!/bin/sh\necho not-the-v2-shim\n");
+
+        Files.setPosixFilePermissions(other, PosixFilePermissions.fromString("rwxr-xr-x"));
+        return early;
+    }
+
+    private String shadowedPath(Path home, Path early) {
+        return early + ":" + home.resolve(".local/bin") + ":" + System.getenv("PATH");
+    }
+
+    @Test
+    void shadowedByAnEarlierPathEntry_refuses35_namesTheEntry_andKeepsTheLink_soARetryAfterTheFixPasses() throws Exception {
+        var home = home();
+        var early = shadow();
+
+        PathInstallFixtures.testInstall(home, jar());
+        var first = PathInstallFixtures.installPathWith(home, shadowedPath(home, early));
+        var second = PathInstallFixtures.installPathWith(home, shadowedPath(home, early));
+        var fixed = PathInstallFixtures.installPath(home);
+
+        assertThat(first.code()).isEqualTo(35);
+        assertThat(first.err()).contains("shadow").contains(early.toString());
+        assertThat(Files.readSymbolicLink(home.resolve(".local/bin/temper"))).isEqualTo(home.resolve(".temper/cli/bin/temper"));
+        assertThat(second.code()).isEqualTo(35);
+        assertThat(second.err()).contains(early.toString());
+        assertThat(fixed.code()).isZero();
+    }
+
+    @Test
+    void alreadyLinked_butShadowed_stillRefuses35_namingTheEntry() throws Exception {
+        var home = home();
+        var early = shadow();
+
+        PathInstallFixtures.testInstall(home, jar());
+        var linked = PathInstallFixtures.installPath(home);
+        var again = PathInstallFixtures.installPathWith(home, shadowedPath(home, early));
+
+        assertThat(linked.code()).isZero();
+        assertThat(again.code()).isEqualTo(35);
+        assertThat(again.err()).contains("shadow").contains(early.toString());
+    }
+
+    @Test
+    void localBinNotOnThePath_refuses35_andSaysSo() throws Exception {
+        var home = home();
+
+        PathInstallFixtures.testInstall(home, jar());
+        var ran = PathInstallFixtures.installPathWith(home, System.getenv("PATH"));
+
+        assertThat(ran.code()).isEqualTo(35);
+        assertThat(ran.err()).contains("not on PATH").contains(home.resolve(".local/bin").toString());
+    }
+
+    @Test
+    void localBinWrittenWithATrailingSlash_isStillTheLink() throws Exception {
+        var home = home();
+
+        PathInstallFixtures.testInstall(home, jar());
+        var ran = PathInstallFixtures.installPathWith(home, home.resolve(".local/bin") + "/:" + System.getenv("PATH"));
+
+        assertThat(ran.code()).isZero();
     }
 
     @Test
