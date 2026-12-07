@@ -92,7 +92,7 @@ CHANGES = []
 TERM_AFTER = [0, 0]
 SHOWN_CHANGES = 8
 # `remove` unlinks exactly these paths, as components (C-V247-G2 6; C-SH-PLAN 7c): the sshd drop-in the provisioner takes back out when sshd rejects it, and the
-# files seed-host's unseed takes back (W1 temper.slice, W2 the user manager's drop-in, W3 the docker unit, W13/W14 the user and system slice drop-ins, the sysctl ports drop-in: CTO C-R1-TC-PORTS-2; the dockerd wrapper and the docker unit's dockerd drop-in: seed-host's port rows). The one
+# files seed-host's unseed takes back (W1 temper.slice, W2 the user manager's drop-in, W3 the docker unit, W13/W14 the user and system slice drop-ins, the sysctl ports drop-in: CTO C-R1-TC-PORTS-2; the docker unit's dockerd drop-in: seed-host's port row. The dockerd wrapper is LIB code and is not on this list: C-R1-TC-PORTS-3). The one
 # non-literal component is W2's directory, `user@<uid>.service.d`: the uid is the host's, so it is matched as a positive decimal without a leading zero (never root's
 # `user@0`). A new entry needs a CTO ruling. No sudoers path, ever: the gate's sudoers file is not removable through root-io.
 UID_DROPIN = re.compile(r"user@[1-9][0-9]*\.service\.d")
@@ -103,7 +103,6 @@ REMOVABLE = (("etc", "ssh", "sshd_config.d", "90-temper-login.conf"),
              ("etc", "systemd", "system", "user.slice.d", "90-temper.conf"),
              ("etc", "systemd", "system", "system.slice.d", "90-temper.conf"),
              ("etc", "sysctl.d", "90-temper-ports.conf"),
-             ("usr", "local", "lib", "temper-v2", "dockerd-narrow"),
              ("etc", "xdg", "systemd", "user", "temper-docker.service.d", "dockerd.conf"))
 WANTS_TARGET = "../temper-docker.service"
 
