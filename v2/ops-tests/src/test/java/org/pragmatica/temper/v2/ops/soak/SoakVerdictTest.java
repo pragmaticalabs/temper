@@ -1,0 +1,99 @@
+package org.pragmatica.temper.v2.ops.soak;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// `soak-verdict` (soak-design 4): one RED test per HARD row. Each feeds it the baseline raw/ set with exactly that row broken
+/// (`soak_raw.py <dir> <row>`), and demands `R<n> FAIL`, `VERDICT FAIL`, rc 1, and every OTHER hard row still PASS: a verdict that fails
+/// everything, or the wrong row, is not a verdict. The all-pass set must give `VERDICT PASS`, rc 0, every row PASS (so a verdict that
+/// can never pass is caught). SOFT rows fail loudly in their line but never move the verdict.
+class SoakVerdictTest {
+    static final Path VERDICT = SoakFixture.script("soak-verdict");
+    static final List<String> HARD = List.of("R1", "R1b", "R2", "R4", "R5", "R6", "R9", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R19");
+
+    @TempDir
+    Path dir;
+
+    private SoakFixture.Result verdict(String broken) throws Exception {
+        return SoakFixture.py(VERDICT, "--raw", SoakFixture.rawSet(dir, broken).toString());
+    }
+
+    private static String line(String out, String row) {
+        return out.lines().filter(l -> l.startsWith(row + " ")).findFirst().orElse("<no line for " + row + ">");
+    }
+
+    @Test
+    void theScriptIsInTheRepoAndExecutable() {
+        assertThat(VERDICT).isRegularFile();
+        assertThat(VERDICT.toFile().canExecute()).as("mode 0755").isTrue();
+    }
+
+    @Test
+    void anAllPassSetPassesEveryRowAndTheVerdict() throws Exception {
+        var r = verdict("");
+
+        assertThat(r.err()).isEmpty();
+        assertThat(r.rc()).as(r.out()).isZero();
+        assertThat(r.out()).contains("VERDICT PASS");
+        assertThat(r.out().lines().filter(l -> l.matches("R\\d+[a-z]* .*"))).hasSize(23).allMatch(l -> l.contains(" PASS "));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"R1,R1", "R1b,R1b", "R2,R2", "R4,R4", "R4rss,R4", "R5,R5", "R6,R6", "R9,R9", "R10,R10", "R11,R11", "R12,R12", "R13,R13",
+                "R14,R14", "R15,R15", "R16,R16", "R19,R19"})
+    void aBrokenHardRowPrintsFailForThatRowAndOnlyThatHardRow(String broken, String row) throws Exception {
+        var r = verdict(broken);
+
+        assertThat(line(r.out(), row)).as(r.out()).startsWith(row + " FAIL ");
+        assertThat(r.out()).contains("VERDICT FAIL");
+        assertThat(r.rc()).isEqualTo(1);
+        for (var other : HARD) {
+            if (!other.equals(row)) {
+                assertThat(line(r.out(), other)).as("other hard row, break " + broken).startsWith(other + " PASS ");
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"R3", "R4g", "R7", "R8", "R14b", "R17", "R18", "R20"})
+    void aBrokenSoftRowPrintsFailButTheVerdictStillPasses(String row) throws Exception {
+        var r = verdict(row);
+
+        assertThat(line(r.out(), row)).as(r.out()).startsWith(row + " FAIL ");
+        assertThat(r.out()).contains("VERDICT PASS");
+        assertThat(r.rc()).isZero();
+        for (var hard : HARD) {
+            assertThat(line(r.out(), hard)).startsWith(hard + " PASS ");
+        }
+    }
+
+    @Test
+    void anAbortMarkerEndsTheSoakWithAbortedAndRc3() throws Exception {
+        SoakFixture.rawSet(dir, "");
+        Files.writeString(dir.resolve("abort.txt"), "disk exceeds 90%\n");
+        var r = SoakFixture.py(VERDICT, "--raw", dir.toString());
+
+        assertThat(r.out()).contains("VERDICT ABORTED").contains("disk exceeds 90%");
+        assertThat(r.rc()).isEqualTo(3);
+    }
+
+    @Test
+    void aMissingRawFileIsAFailedRowNotACrashOrAPass() throws Exception {
+        SoakFixture.rawSet(dir, "");
+        Files.delete(dir.resolve("results.tsv"));
+        var r = SoakFixture.py(VERDICT, "--raw", dir.toString());
+
+        assertThat(line(r.out(), "R9")).startsWith("R9 FAIL ");
+        assertThat(r.out()).contains("VERDICT FAIL");
+        assertThat(r.rc()).isEqualTo(1);
+    }
+}
