@@ -348,6 +348,57 @@ class RootIoRemoveTest {
         assertThat(target).hasContent("KEEP\n");
     }
 
+    // ---- seed-host's port rows: the dockerd wrapper and the docker unit's drop-in, which unseed takes back --------------------------------------------
+
+    static final String WRAPPER = "/usr/local/lib/temper-v2/dockerd-narrow";
+    static final String DOCKERD_DROPIN = "/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf";
+
+    @ParameterizedTest
+    @ValueSource(strings = {WRAPPER, DOCKERD_DROPIN})
+    void aPortRowFileIsRemovedAndItsNeighbourStays(String path) throws Exception {
+        var parent = path.substring(0, path.lastIndexOf('/'));
+
+        directories(parent);
+
+        var gone = fx.file(path, "x\n");
+        var kept = fx.file(parent + "/other", "# other\n");
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(gone).as("<<remove unlinks " + path + ">>").doesNotExist();
+        assertThat(kept).as("<<the neighbour stays>>").hasContent("# other\n");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/usr/local/lib/temper-v2/other", "/usr/local/lib/temper-v2/dockerd-narrow.bak", "/usr/local/lib/dockerd-narrow", "/usr/local/bin/dockerd-narrow",
+                            "/etc/xdg/systemd/user/temper-docker.service.d/other.conf", "/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf.bak",
+                            "/etc/xdg/systemd/user/other.service.d/dockerd.conf", "/etc/systemd/user/temper-docker.service.d/dockerd.conf"})
+    void aSiblingOfAPortRowFileIsRefusedAndKept(String path) throws Exception {
+        directories(path.substring(0, path.lastIndexOf('/')));
+
+        var file = fx.file(path, "x\n");
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as("<<remove refuses " + path + " (not on its list)>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(file).as("<<" + path + " stays>>").exists();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {WRAPPER, DOCKERD_DROPIN})
+    void aSymlinkAtAPortRowFileIsRefusedAndItsTargetIsKept(String path) throws Exception {
+        var target = fx.decoy.resolve("data");
+
+        Files.writeString(target, "KEEP\n");
+        var dir = directories(path.substring(0, path.lastIndexOf('/')));
+
+        Files.createSymbolicLink(dir.resolve(path.substring(path.lastIndexOf('/') + 1)), target);
+
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as("<<remove never follows a link at " + path + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(target).hasContent("KEEP\n");
+    }
+
     @Test
     void theSeedLinkIsRemovedAndItsTargetIsKept() throws Exception {
         var dir = directories("/srv/temper");
