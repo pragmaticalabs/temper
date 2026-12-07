@@ -84,6 +84,11 @@ public record DiskTicketBytes(TicketFiles files, HostFiles host, Path root, Stri
         return files.acknowledgedAt(id);
     }
 
+    @Override
+    public Option<Instant> born(TicketId id) {
+        return files.born(id);
+    }
+
     private Result<Unit> classified(TicketId id) {
         return present(id, BookPaths.DURABLE).flatMap(durable -> durable
                                                                  ? stored(id)
@@ -100,14 +105,14 @@ public record DiskTicketBytes(TicketFiles files, HostFiles host, Path root, Stri
     }
 
     private Result<Unit> hashed(TicketId id) {
-        return Result.all(findBytes(id, BookPaths.SEALED), born(id)).flatMap((found, born) -> found.map(body -> RecordDigest.sha256(body).map(hash -> files.settle(id,
+        return Result.all(findBytes(id, BookPaths.SEALED), acceptedAt(id)).flatMap((found, born) -> found.map(body -> RecordDigest.sha256(body).map(hash -> files.settle(id,
                                                                                                                                                                    some(hash),
                                                                                                                                                                    born)))
                                                                                                    .or(() -> success(unit())));
     }
 
     /// `accept.json`'s modification time, read here once for the ticket being classified: the collector dates the ticket's collection by it (`GcTickets`), and no later poll reads it (`TicketIndex`). `none` where the ticket has no `accept.json`.
-    private Result<Option<Instant>> born(TicketId id) {
+    private Result<Option<Instant>> acceptedAt(TicketId id) {
         var path = dir + "/" + id.value() + "/" + BookPaths.ACCEPT;
 
         return host.present(path)
