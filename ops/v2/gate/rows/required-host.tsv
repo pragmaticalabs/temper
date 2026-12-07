@@ -3,7 +3,6 @@
 # A row leaves only in the PR that ships its item.
 # Columns (tab-separated): item | owner | what refuses meanwhile
 oomd-dropins	B5	the C7 acts refuse 83 (program absent)
-mirror <state>/mirror/<repo>.git	B5	prepare fails NotMade -> LOST
 out <state>/out/	S4	uid temper must be able to create entries in it (job.sh makes <state>/out/<id> as uid temper: marker, runs/, pom-exit, logs); without it the run phase cannot start -> the unit exits non-zero and the findings read as unreadable
 terms ops/v2/provision/terms/<host>.toml	temper	provisioner REFUSE terms-absent
 seed-host ops/v2/provision/seed-host	S2	provisioner REFUSE: the commit holds no executable provision/seed-host (it runs it as its last step)
