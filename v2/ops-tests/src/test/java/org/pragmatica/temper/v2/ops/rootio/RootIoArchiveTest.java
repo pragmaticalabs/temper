@@ -59,6 +59,8 @@ class RootIoArchiveTest {
     @BeforeEach
     void fixture() throws Exception {
         fx = new RootIoFixture(tmp);
+        // each level on its own: createDirectories would leave `srv` at the umask (775 on a build host) and the trust walk would refuse it first
+        RootIoFixture.dir(fx.root.resolve("srv"), "rwxr-xr-x");
         srvTemper = RootIoFixture.dir(fx.root.resolve("srv/temper"), "rwxr-xr-x");
     }
 
