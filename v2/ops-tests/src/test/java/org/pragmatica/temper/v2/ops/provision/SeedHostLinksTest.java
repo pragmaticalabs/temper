@@ -11,8 +11,7 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.assertThat;
 
 
-/// W4 and W9 are links laid by root-io's `symlink` verb (target exactly `../temper-docker.service` and `m2-seed-empty`). The first test is red until the root-io branch that
-/// adds the verb is merged: the fixture's shim stands in for the verb in every other class, never here.
+/// W4 and W9 are links laid by root-io's `symlink` verb (target exactly `../temper-docker.service` and `m2-seed-empty`). The fixture runs the real root-io: a verb it lacks is a red test.
 class SeedHostLinksTest {
     @TempDir
     Path work;
