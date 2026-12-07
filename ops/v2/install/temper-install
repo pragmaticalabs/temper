@@ -32,7 +32,7 @@ INPUT_DIR = "/etc/temper"
 RECORD = INPUT_DIR + "/provisioned"  # "<name> <uid>" per uid a temper installer created: the only proof a uid is ours
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "useradd": "/usr/sbin/useradd", "systemctl": "/usr/bin/systemctl", "docker": "/usr/bin/docker",
-              "curl": "/usr/bin/curl", "ss": "/usr/bin/ss", "journalctl": "/usr/bin/journalctl", "test": "/usr/bin/test",
+              "curl": "/usr/bin/curl", "temper-keys": LIB + "/install/temper-keys", "ss": "/usr/bin/ss", "journalctl": "/usr/bin/journalctl", "test": "/usr/bin/test",
               "temper-terms": LIB + "/terms/temper-terms"}  # root runs temper-terms from LIB only, never from a temper-owned path
 HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -200,6 +200,7 @@ LIMITS = UNIT_D + "/10-limits.conf"
 IPFILTER = UNIT_D + "/20-ipfilter.conf"
 PG_NAMES = LIB + "/install/temper2-pg.names"  # THE one source of the database user, database and port (C-INSTALL-TUNNEL (2)); keys-lane reads the same file
 SQL_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+KEYS_CHECK = LIB + "/install/temper-keys check controller"  # temper-keys arrives with #268; its exit code is the whole answer (values are never printed)
 IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
 JAVA_HOME = re.compile(r"^/[A-Za-z0-9._/-]*$")
 IPV4 = re.compile(r"^(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})$")
@@ -288,12 +289,14 @@ def unit_text(java_home):
             "WorkingDirectory=/srv/temper/controller\n"
             "IPAddressDeny=any\n"
             "IPAddressAllow=localhost\n"
+            "# C-V268-R1 (b): one key generation or no start. `+` runs it as root: the 0600 key files are unreadable to User=temperd.\n"
+            "ExecStartPre=+@KEYS_CHECK@\n"
             "# Invariant: never started without a byte MemoryMax. The figure comes only from temper-terms (10-limits.conf), never from this file.\n"
             "ExecStartPre=/bin/sh -c 'm=$$(systemctl show -p MemoryMax --value %n) && case \"$$m\" in \"\"|*[!0-9]*) exit 1;; esac'\n"
             "ExecStart=/bin/sh /srv/temper/controller/bin/terra\n"
             "Restart=on-failure\n"
             "RestartSec=5\n\n"
-            "[Install]\nWantedBy=multi-user.target\n").replace("@JAVA_HOME@", java_home).encode()
+            "[Install]\nWantedBy=multi-user.target\n").replace("@JAVA_HOME@", java_home).replace("@KEYS_CHECK@", KEYS_CHECK).encode()
 
 
 def limits_text(figs):
@@ -315,6 +318,9 @@ def plan_preflight(ctx):
         mode, uid = mode_of(ctx, path)
         if mode != 0o600 or uid != ctx.trusted_uid:
             raise Refuse("%s is mode %o uid %d; it must be 0600 and owned by root (I3)" % (path, mode, uid))
+    r = ctx.run("temper-keys", "check", "controller", ok=range(0, 256))
+    if r.returncode != 0:
+        raise Refuse("temper-keys check controller exited %d: the key set is not one generation, or not placed" % r.returncode)
     host_read(ctx, "test", "-x", CONTROLLER + "/bin/terra")  # an unreadable answer (rc 1) is a REFUSE: the controller is not installed
     ctx.figs = {"memory_max": derive(ctx, "derive", TEMPERD, "memory_max"), "memory_min": derive(ctx, "derive", TEMPERD, "memory_min"),
                 "xmx": derive(ctx, "derive", TEMPERD, "xmx"), "pg_memory": derive(ctx, "get", "P")}  # [guess] P is the database's memory

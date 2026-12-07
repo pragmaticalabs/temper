@@ -271,7 +271,51 @@ class TemperdInstallTest {
 
     @Test
     void theScriptNeverNamesATemperOwnedTermsPath() throws Exception {
-        assertThat(Files.readString(InstallFixture.SCRIPT)).doesNotContain(".temper/agent").contains("/usr/local/lib/temper-v2/terms/temper-terms");
+        assertThat(Files.readString(InstallFixture.SCRIPT)).doesNotContain(".temper/agent").contains("LIB + \"/terms/temper-terms\"").contains("LIB = \"/usr/local/lib/temper-v2\"");
+    }
+
+    // C-V268-R1 (b): the unit refuses to start on a mixed key generation, and the install refuses before any write when the set is not one generation.
+    @Test
+    void theUnitStartsTheKeysCheckAsRootBeforeTheControllerAndThePreflightRunsIt() throws Exception {
+        var fx = fx();
+
+        assertThat(fx.temperd(true).rc()).isZero();
+        assertThat(fx.file(InstallFixture.UNIT).lines().filter(l -> l.startsWith("ExecStartPre=")).toList())
+                .contains("ExecStartPre=+/usr/local/lib/temper-v2/install/temper-keys check controller");
+        assertThat(fx.traceText()).contains("temper-keys check controller");
+    }
+
+    @Test
+    void aKeySetThatIsNotOneGenerationRefusesTheInstallBeforeAnyWrite() throws Exception {
+        var fx = fx();
+
+        fx.flag("keys.fail");
+
+        var before = fx.snapshot();
+        var r = fx.temperd(true);
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.out()).contains("temper-keys check controller");
+        assertThat(fx.snapshot()).isEqualTo(before);
+        assertNothingMutated(fx.traceText());
+    }
+
+    @Test
+    void aUnitWithoutTheKeysCheckLineGoesRedAgainstTheUnitCheck() throws Exception {
+        var original = Files.readString(InstallFixture.SCRIPT);
+        var mutated = original.replace("\"ExecStartPre=+@KEYS_CHECK@\\n\"", "\"\"");
+
+        assertThat(mutated).as("the mutation must change the script").isNotEqualTo(original);
+
+        var mutant = Files.createDirectories(work.resolve("mutant")).resolve("temper-install");
+
+        Files.writeString(mutant, mutated);
+
+        var fx = new InstallFixture(Files.createDirectories(work.resolve("host")));
+
+        assertThat(fx.temperd(mutant, true).rc()).isZero();
+        assertThat(fx.file(InstallFixture.UNIT).lines().filter(l -> l.startsWith("ExecStartPre=")).toList())
+                .doesNotContain("ExecStartPre=+/usr/local/lib/temper-v2/install/temper-keys check controller");
     }
 
     // I10: temper2-pg's port is free before create and is never 55432 or 55433.

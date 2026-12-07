@@ -148,6 +148,11 @@ final class InstallFixture {
         tool("journalctl", """
                 echo "journalctl $*" >> "$TRACE"; if [ -e "$WORK/journal" ]; then cat "$WORK/journal"; else echo "temperd started"; fi
                 """);
+        tool("temper-keys", """
+                echo "temper-keys $*" >> "$TRACE"
+                [ -e "$WORK/keys.fail" ] && { echo "mixed generation" >&2; exit 1; }
+                exit 0
+                """);
         tool("temper-terms", """
                 echo "temper-terms $0 $*" >> "$TRACE"
                 [ -e "$WORK/terms.fail" ] && { echo "refused: terms-absent" >&2; exit 83; }
@@ -283,6 +288,8 @@ final class InstallFixture {
 
     /// path -> mode and sha-256 of every file under root/ and state/ (the trace is outside both), to show a run changed nothing.
     Map<String, String> snapshot() throws IOException {
+        tighten();
+
         var result = new TreeMap<String, String>();
 
         for (var top : List.of(root, state)) {
