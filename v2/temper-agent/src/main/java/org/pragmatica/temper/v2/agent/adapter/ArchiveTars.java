@@ -36,10 +36,15 @@ public sealed interface ArchiveTars {
     long FRAME = 4L * BLOCK;
 
     static Result<Archive> archive(byte[] logTail, byte[] reports) {
+        return archive(logTail, logTail.length, reports);
+    }
+
+    /// The log tail is the last bytes of a log of `logLength` bytes in all (the part on the disk is read from its end, never whole), so the cut the record names is exact.
+    static Result<Archive> archive(byte[] logTail, long logLength, byte[] reports) {
         var log = lastOf(logTail, LOG_LIMIT);
         var kept = firstOf(reports, reportsRoom(log.length));
 
-        return archive(tar(log, kept), cuts(logTail.length - log.length, reports.length - kept.length));
+        return archive(tar(log, kept), cuts(logLength - log.length, reports.length - kept.length));
     }
 
     private static Result<Archive> archive(byte[] tar, List<Cut> cuts) {
