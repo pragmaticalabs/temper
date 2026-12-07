@@ -1,1 +1,1 @@
-Drift.read
+DiskArchiveStore.partOf
