@@ -15,19 +15,19 @@ class RecordAcksHttpTest extends AgentsTestBase {
     @Test
     void ack_comesAfterTheStore_andOnlyForTheStatedHash() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
-        var record = recordJson("held", HOST_A, 1, "agent-1");
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
+        var record = recordJson("held00000000", HOST_A, 1, "agent-1");
         var hash = hashOf(record);
 
-        var before = answer(post(HOST_A, sealedPoll(1, "held", hash)));
-        var stored = uploadRecord(keyOf(HOST_A), "held", record);
-        var after = answer(post(HOST_A, sealedPoll(1, "held", hash)));
-        var otherHash = answer(post(HOST_A, sealedPoll(1, "held", hashOf(recordJson("held", HOST_A, 1, "agent-2")))));
+        var before = answer(post(HOST_A, sealedPoll(1, "held00000000", hash)));
+        var stored = uploadRecord(keyOf(HOST_A), "held00000000", record);
+        var after = answer(post(HOST_A, sealedPoll(1, "held00000000", hash)));
+        var otherHash = answer(post(HOST_A, sealedPoll(1, "held00000000", hashOf(recordJson("held00000000", HOST_A, 1, "agent-2")))));
         var notStated = answer(post(HOST_A, poll(1, List.of())));
 
         assertThat(before.acks()).as("sealed on the host, not yet stored: no ack").isEmpty();
         assertThat(stored.statusCode()).isEqualTo(201);
-        assertThat(after.acks()).as("stored: acked").containsExactly(TicketId.fromWire("held"));
+        assertThat(after.acks()).as("stored: acked").containsExactly(TicketId.fromWire("held00000000"));
         assertThat(otherHash.acks()).as("a stated hash that is not the stored one: no ack").isEmpty();
         assertThat(notStated.acks()).as("an id the poll does not state: no ack").isEmpty();
     }

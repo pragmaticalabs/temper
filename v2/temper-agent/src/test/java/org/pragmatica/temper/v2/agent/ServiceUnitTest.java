@@ -68,6 +68,11 @@ class ServiceUnitTest {
     }
 
     @Test
+    void unit_namesTheJobUidItsOwnAndTheJobScript() throws Exception {
+        assertThat(unit()).contains("Environment=TEMPER_AGENT_UID=%U", "Environment=TEMPER_AGENT_JOB_SCRIPT=%h/.temper/agent/job.sh");
+    }
+
+    @Test
     void unit_restarts_becauseTheJobUnitsSurviveTheAgent() throws Exception {
         assertThat(unit()).contains("Restart=always");
     }

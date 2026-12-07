@@ -195,8 +195,8 @@ public sealed interface TicketRows {
     }
 
     /// The row mapper of [#SELECT].
-    /// Invariant R: the record is read as `raw` verified against `records.hash` and `tickets.sealed_hash` ([VerifiedRecord]), never from
-    /// `records.body`; a chain that does not verify is a [CorruptRow] (500, `record-chain-broken`).
+    /// Invariant R: the record is read as `raw` verified against `records.hash` and `tickets.sealed_hash` ([VerifiedRecord]), the only copy
+    /// of the record; a chain that does not verify is a [CorruptRow] (500, `record-chain-broken`).
     static Result<Stored> stored(RowAccessor row) {
         return columns(row).flatMap(raw -> verifiedOf(row, raw))
                       .flatMap(Raw::parsed);

@@ -33,9 +33,9 @@ class IngestRefusesChangedArchiveTest extends IngestTestBase {
         var stored = upload(record, sealedArchive);
 
         assertThat(stored.statusCode()).isEqualTo(201);
-        assertThat(query("SELECT kind || '/' || octet_length(content) FROM blobs WHERE sha256 = '" + sha256(sealedArchive) + "'"))
-            .isEqualTo("archive/" + sealedArchive.length);
-        assertThat(query("SELECT count(*) FROM blobs")).isEqualTo("1");
+        assertThat(query("SELECT encode(sha256(tar), 'hex') || '/' || octet_length(tar) FROM archives WHERE id = '" + ID + "'"))
+            .isEqualTo(sha256(sealedArchive) + "/" + sealedArchive.length);
+        assertThat(query("SELECT count(*) FROM archives")).isEqualTo("1");
     }
 
     @Test

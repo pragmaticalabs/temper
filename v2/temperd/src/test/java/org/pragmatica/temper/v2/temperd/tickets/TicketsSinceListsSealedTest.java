@@ -39,12 +39,12 @@ class TicketsSinceListsSealedTest {
     void launch() throws Exception {
         harness = TemperdHarness.launch(directory);
         harness.insertHost("h1", Instant.now());
-        harness.insertTicket("t-before", "lane-a", ago(300), sealed());
-        harness.insertTicket("t-sealed", "lane-a", ago(90), sealed());
-        harness.insertTicket("t-ingested", "lane-b", ago(60), ingested());
-        harness.insertRecord("t-ingested", "hash-i", record("t-ingested", Exit.Exited.exited(0), Option.some(0), Option.none()));
-        harness.insertTicket("t-waiting", "lane-a", ago(45), Waiting.waiting());
-        harness.insertTicket("t-offered", "lane-a", ago(30), Offered.offered(host("h1"), 1, 1, UtcInstant.fromWire(Instant.now().toString())));
+        harness.insertTicket("tbefore00000", "lane-a", ago(300), sealed());
+        harness.insertTicket("tsealed00000", "lane-a", ago(90), sealed());
+        harness.insertTicket("tingested000", "lane-b", ago(60), ingested());
+        harness.insertRecord("tingested000", "hash-i", record("tingested000", Exit.Exited.exited(0), Option.some(0), Option.none()));
+        harness.insertTicket("twaiting0000", "lane-a", ago(45), Waiting.waiting());
+        harness.insertTicket("toffered0000", "lane-a", ago(30), Offered.offered(host("h1"), 1, 1, UtcInstant.fromWire(Instant.now().toString())));
     }
 
     @AfterEach
@@ -58,7 +58,7 @@ class TicketsSinceListsSealedTest {
         var rows = json(response.body());
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(ids(response.body())).containsExactly("t-sealed", "t-ingested", "t-waiting", "t-offered");
+        assertThat(ids(response.body())).containsExactly("tsealed00000", "tingested000", "twaiting0000", "toffered0000");
         assertThat(rows.get(0).get("verdict").asString()).isEqualTo("CANCELLED");
         assertThat(rows.get(0).get("cause").asString()).isEqualTo("cancelled");
         assertThat(rows.get(1).get("verdict").asString()).isEqualTo("PASSED");
@@ -68,31 +68,31 @@ class TicketsSinceListsSealedTest {
 
     @Test
     void list_sinceAMoment_leavesOutWhatWasSubmittedBefore() throws Exception {
-        assertThat(ids(harness.get("/api/v1/tickets?since=" + ago(120), SUBMIT_KEY).body())).doesNotContain("t-before");
-        assertThat(ids(harness.get("/api/v1/tickets?since=" + ago(400), SUBMIT_KEY).body())).contains("t-before");
+        assertThat(ids(harness.get("/api/v1/tickets?since=" + ago(120), SUBMIT_KEY).body())).doesNotContain("tbefore00000");
+        assertThat(ids(harness.get("/api/v1/tickets?since=" + ago(400), SUBMIT_KEY).body())).contains("tbefore00000");
     }
 
     @Test
     void list_withoutSince_listsEveryTicketInEveryState() throws Exception {
         assertThat(ids(harness.get("/api/v1/tickets", SUBMIT_KEY).body()))
-                .containsExactly("t-before", "t-sealed", "t-ingested", "t-waiting", "t-offered");
+                .containsExactly("tbefore00000", "tsealed00000", "tingested000", "twaiting0000", "toffered0000");
     }
 
     @Test
     void list_stateFilter_narrowsToThatState_andSealedStaysListable() throws Exception {
         assertThat(ids(harness.get("/api/v1/tickets?state=SEALED&since=" + ago(400), SUBMIT_KEY).body()))
-                .containsExactly("t-before", "t-sealed");
-        assertThat(ids(harness.get("/api/v1/tickets?state=WAITING", SUBMIT_KEY).body())).containsExactly("t-waiting");
+                .containsExactly("tbefore00000", "tsealed00000");
+        assertThat(ids(harness.get("/api/v1/tickets?state=WAITING", SUBMIT_KEY).body())).containsExactly("twaiting0000");
     }
 
     @Test
     void list_laneFilter_narrowsToThatLane() throws Exception {
-        assertThat(ids(harness.get("/api/v1/tickets?lane=lane-b", SUBMIT_KEY).body())).containsExactly("t-ingested");
+        assertThat(ids(harness.get("/api/v1/tickets?lane=lane-b", SUBMIT_KEY).body())).containsExactly("tingested000");
     }
 
     @Test
     void list_hostFilter_narrowsToTicketsLeasedToThatHost() throws Exception {
-        assertThat(ids(harness.get("/api/v1/tickets?host=h1", SUBMIT_KEY).body())).containsExactly("t-offered");
+        assertThat(ids(harness.get("/api/v1/tickets?host=h1", SUBMIT_KEY).body())).containsExactly("toffered0000");
         assertThat(ids(harness.get("/api/v1/tickets?host=h2", SUBMIT_KEY).body())).isEmpty();
     }
 
@@ -108,7 +108,7 @@ class TicketsSinceListsSealedTest {
         var response = harness.get("/api/v1/tickets?since=" + ago(400), AGENT_KEY);
 
         assertThat(response.statusCode()).isEqualTo(403);
-        assertThat(response.body()).doesNotContain("t-sealed");
+        assertThat(response.body()).doesNotContain("tsealed00000");
     }
 
     private static List<String> ids(String body) {

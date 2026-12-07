@@ -1,0 +1,154 @@
+package org.pragmatica.temper.v2.cli.adapter;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.cli.Refusal;
+import org.pragmatica.temper.v2.cli.Sources;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// TK2 on the CLI side, with real git: the bundle is `<base>..HEAD` of the working directory, ends on the sha of `HEAD`, and applies
+/// on a clone that holds the base; a base git does not know, or a directory that is no repository, is a usage refusal that
+/// names what git said.
+class GitSourcesTest {
+    @TempDir
+    Path directory;
+
+    private Path work;
+    private String base;
+    private String head;
+
+    @BeforeEach
+    void repository() throws Exception {
+        work = Files.createDirectories(directory.resolve("work"));
+        git(work, "init", "-q", "-b", "main");
+        Files.writeString(work.resolve("a.txt"), "one\n");
+        base = commit("base");
+        Files.writeString(work.resolve("a.txt"), "two\n");
+        commit("second");
+        Files.writeString(work.resolve("b.txt"), "three\n");
+        head = commit("third");
+    }
+
+    @Test
+    void bundle_endsOnTheHeadSha_andAppliesOnACloneThatHoldsTheBase() throws Exception {
+        var bundle = bundled(base);
+
+        assertThat(bundle.head()).isEqualTo(head);
+
+        var file = Files.write(directory.resolve("x.bundle"), bundle.content());
+        var clone = bareClone("clone");
+
+        git(work, "branch", "at-base", base);
+        git(clone, "fetch", "-q", work.toString(), "at-base:refs/heads/main");
+        git(clone, "bundle", "verify", file.toString());
+        assertThat(git(clone, "bundle", "list-heads", file.toString())).contains(head + " HEAD");
+    }
+
+    @Test
+    void bundle_doesNotApplyWhereTheBaseIsMissing() throws Exception {
+        var bundle = bundled(base);
+        var file = Files.write(directory.resolve("y.bundle"), bundle.content());
+        var empty = bareClone("empty");
+        var verify = new ProcessBuilder("git", "-C", empty.toString(), "bundle", "verify", file.toString()).redirectErrorStream(true).start();
+
+        assertThat(new String(verify.getInputStream().readAllBytes())).contains("prerequisite");
+        assertThat(verify.waitFor()).isNotZero();
+    }
+
+    private Sources.Bundle bundled(String since) {
+        var result = GitSources.GIT.bundle(work.toString(), since);
+
+        assertThat(result.isSuccess()).as("bundle since " + since + ": " + result.fold(cause -> cause.message(), _ -> "")).isTrue();
+        return result.unwrap();
+    }
+
+    private Path bareClone(String name) throws Exception {
+        var clone = directory.resolve(name);
+
+        git(directory, "init", "-q", "--bare", clone.toString());
+
+        return clone;
+    }
+
+    @Test
+    void bundle_ofABaseGitDoesNotKnow_isUsageNamingGitsText() {
+        var failure = GitSources.GIT.bundle(work.toString(), "no-such-rev").fold(cause -> cause, _ -> null);
+
+        assertThat(failure).isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+        assertThat(failure.message()).contains("no-such-rev");
+    }
+
+    @Test
+    void bundle_ofADirectoryThatIsNoRepository_isUsage() throws Exception {
+        var plain = Files.createDirectories(directory.resolve("plain"));
+
+        var failure = GitSources.GIT.bundle(plain.toString(), "main").fold(cause -> cause, _ -> null);
+
+        assertThat(failure).isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+    }
+
+    @Test
+    void bundle_ofABaseThatIsHead_isAnEmptyRangeGitRefuses() {
+        var failure = GitSources.GIT.bundle(work.toString(), head).fold(cause -> cause, _ -> null);
+
+        assertThat(failure).as("git refuses to create an empty bundle").isInstanceOf(Refusal.class);
+        assertThat(failure.message()).containsIgnoringCase("empty");
+    }
+
+    @Test
+    void bundle_ofATreeWithAnUncommittedEdit_isUsage30NamingTheCountOfChangedPaths() throws Exception {
+        Files.writeString(work.resolve("a.txt"), "edited, not committed\n");
+
+        var failure = GitSources.GIT.bundle(work.toString(), base).fold(cause -> cause, _ -> null);
+
+        assertThat(failure).as("an uncommitted edit is refused, never silently left out of the bundle").isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+        assertThat(failure.message()).contains("1 changed path");
+    }
+
+    @Test
+    void bundle_ofATreeWithAnUntrackedFileAndAStagedOne_countsEveryChangedPath() throws Exception {
+        Files.writeString(work.resolve("untracked.txt"), "never bundled\n");
+        Files.writeString(work.resolve("staged.txt"), "staged\n");
+        git(work, "add", "staged.txt");
+
+        var failure = GitSources.GIT.bundle(work.toString(), base).fold(cause -> cause, _ -> null);
+
+        assertThat(failure).isInstanceOf(Refusal.class);
+        assertThat(((Refusal) failure).code()).isEqualTo(30);
+        assertThat(failure.message()).contains("2 changed paths");
+    }
+
+    private String commit(String message) throws Exception {
+        git(work, "add", "-A");
+        git(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", message);
+
+        return git(work, "rev-parse", "HEAD").strip();
+    }
+
+    private static String git(Path in, String... args) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of("git", "-C", in.toString()));
+
+        command.addAll(List.of(args));
+
+        var builder = new ProcessBuilder(command).redirectErrorStream(true);
+
+        builder.environment().keySet().removeIf(name -> name.startsWith("GIT_"));
+
+        var process = builder.start();
+        var output = new String(process.getInputStream().readAllBytes());
+
+        assertThat(process.waitFor()).as(String.join(" ", command) + ": " + output).isZero();
+        return output;
+    }
+}

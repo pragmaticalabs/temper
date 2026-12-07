@@ -122,18 +122,83 @@ class WindowReaderTest {
                   .containsExactly(3L);
     }
 
+    /// F216-1 shape A: a descendant (a container's cgroup) that is gone at the seal is counted by its root child, because the
+    /// window reads the hierarchical `memory.events` of every root child, never `memory.events.local`. Only the queue's `oom`
+    /// is local (row 5). The paths asked pin that choice: a local read of a root child would drop the child as absent.
     @Test
-    void aCounterBelowItsBaselineIsACgroupRecreatedAndCountsFromZero(@TempDir Path root) {
+    void everyRootChildIsReadFromTheHierarchicalEventsFileAndOnlyTheQueueFromTheLocalOne(@TempDir Path root) {
+        var fixture = host(root);
+        var asked = new ArrayList<String>();
+        HostFiles recording = new HostFiles() {
+            @Override
+            public Result<Option<String>> find(String path) {
+                asked.add(path);
+
+                return fixture.files()
+                              .find(path);
+            }
+
+            @Override
+            public Result<Boolean> present(String path) {
+                return fixture.files()
+                              .present(path);
+            }
+        };
+
+        var baseline = fixture.readerOver(recording).baseline().unwrap();
+
+        assertThat(baseline.roots()).containsOnlyKeys("user.slice", "temper.slice");
+        assertThat(asked).contains(HostPath.CGROUP_MEMORY_EVENTS.in("user.slice").unwrap(),
+                                   HostPath.CGROUP_MEMORY_EVENTS.in("temper.slice").unwrap())
+                  .filteredOn(path -> path.endsWith("memory.events.local"))
+                  .containsExactly(HostPath.CGROUP_MEMORY_EVENTS_LOCAL.in("temper.slice").unwrap());
+    }
+
+    /// F216-1 shape A at the seal: the descendant's directory is gone, its root child's counters carry the kill, the window shows it.
+    @Test
+    void aKillInADescendantThatIsGoneAtTheSealIsCountedThroughItsRootChild(@TempDir Path root) {
         var fixture = host(root);
         var baseline = fixture.reader().baseline().unwrap();
 
-        fixture.root("user.slice", 2, 0).own(JOB, 0, 0);
-        var deltas = fixture.reader().close(baseline, List.of(JOB), FAILED).unwrap().deltas();
+        fixture.vmstat(11).root("temper.slice", 2, 2).own(JOB, 1, 1);
+        var window = fixture.reader().close(baseline, List.of(JOB), FAILED).unwrap();
 
-        assertThat(deltas.rootChildren()).filteredOn(child -> child.name()
-                                                                   .equals("user.slice"))
-                  .extracting("oomKill")
-                  .containsExactly(2L);
+        assertThat(window.deltas().vmstatOomKill()).isEqualTo(1);
+        assertThat(window.deltas().rootChildren()).extracting("name", "oomKill", "oom")
+                  .containsExactly(tuple("temper.slice", 1L, 1L),
+                                   tuple("user.slice", 0L, 0L));
+        assertThat(window.kills()).isEqualTo(WindowKills.OWN);
+    }
+
+    /// F216-1 shape B, the stated failure input: a root child present at the baseline (`oom_kill` 4) is gone at the seal and one
+    /// kill happened in between. No parent reads its counters (the cgroup root has no `memory.events`), so `V` is the enforcer:
+    /// the kill is in `V` and in no surviving root child, row 2 reads it as `host-oom`. The vanished child's own `oom` is lost,
+    /// so the table cannot tell a limit kill from a global one: the one attribution this shape cannot give.
+    @Test
+    void aRootChildGoneAtTheSealWithAKillInBetweenReadsAsHostOomThroughV(@TempDir Path root) {
+        var fixture = host(root).root("scratch.slice", 4, 1);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.goneRoot("scratch.slice").vmstat(11).own(JOB, 0, 0);
+        var window = fixture.reader().close(baseline, List.of(JOB), FAILED).unwrap();
+
+        assertThat(baseline.roots()).containsKey("scratch.slice");
+        assertThat(window.deltas().vmstatOomKill()).isEqualTo(1);
+        assertThat(window.deltas().rootChildren()).extracting("name").containsExactly("temper.slice", "user.slice");
+        assertThat(window.kills()).isEqualTo(WindowKills.HOST_OOM);
+    }
+
+    /// The other direction of shape B: a root child that is gone with no kill in between is not an alarm, `V` did not move.
+    @Test
+    void aRootChildGoneAtTheSealWithNoKillInBetweenReadsAsNone(@TempDir Path root) {
+        var fixture = host(root).root("scratch.slice", 4, 1);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.goneRoot("scratch.slice").own(JOB, 0, 0);
+        var window = fixture.reader().close(baseline, List.of(JOB), FAILED).unwrap();
+
+        assertThat(window.deltas().vmstatOomKill()).isZero();
+        assertThat(window.kills()).isEqualTo(WindowKills.NONE);
     }
 
     @Test

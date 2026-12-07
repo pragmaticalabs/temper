@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 
 import org.junit.jupiter.api.Test;
@@ -20,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// (under the list's lane, state and `since` filters); it is never a `tickets` row, so it is never offered. MARKED GUESS: the budget
 /// refusals carry `budget-over-score-bound`; a body that does not parse, a source not held and a pin to an unknown host seal nothing.
 class SubmitRefusalSealsHttpTest extends SubmitTestBase {
-    private static final Pattern TICKET = Pattern.compile("ticket ([0-9a-f-]{36})");
+    private static final Pattern TICKET = Pattern.compile("ticket ([0-9a-z-]+)");
 
     @Test
     void submit_specTheProtocolRefuses_isSealedRefusedWithItsReason() throws Exception {
@@ -82,7 +83,7 @@ class SubmitRefusalSealsHttpTest extends SubmitTestBase {
     void submit_sourceNotHeld_sealsNothing() throws Exception {
         var refused = harness.postJson("/api/v1/tickets",
                                        SUBMIT_KEY,
-                                       body(raw(1), "c".repeat(64), Option.none(), "v1"));
+                                       body(raw(1), "c".repeat(64), Option.none()));
 
         assertThat(refused.statusCode()).isEqualTo(422);
         assertThat(refusals()).isEqualTo("0");
@@ -120,7 +121,7 @@ class SubmitRefusalSealsHttpTest extends SubmitTestBase {
 
         assertThat(found.find()).as("the 422 names the ticket it sealed: %s", refused.body()).isTrue();
 
-        return found.group(1);
+        return TicketId.ticketId(found.group(1)).unwrap().value();
     }
 
     private static List<String> ids(HttpResponse<String> response) {

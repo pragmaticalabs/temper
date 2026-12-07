@@ -11,21 +11,21 @@ class RecordConflictKeepsFirstHttpTest extends AgentsTestBase {
     @Test
     void secondHash_isConflict_andFirstStaysStored() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
-        var first = recordJson("held", HOST_A, 1, "agent-first");
-        var second = recordJson("held", HOST_A, 1, "agent-second");
-        stateSealed(HOST_A, 1, "held", first);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
+        var first = recordJson("held00000000", HOST_A, 1, "agent-first");
+        var second = recordJson("held00000000", HOST_A, 1, "agent-second");
+        stateSealed(HOST_A, 1, "held00000000", first);
 
-        var stored = uploadRecord(keyOf(HOST_A), "held", first);
-        var repeat = uploadRecord(keyOf(HOST_A), "held", first);
-        var conflict = uploadRecord(keyOf(HOST_A), "held", second);
+        var stored = uploadRecord(keyOf(HOST_A), "held00000000", first);
+        var repeat = uploadRecord(keyOf(HOST_A), "held00000000", first);
+        var conflict = uploadRecord(keyOf(HOST_A), "held00000000", second);
 
         assertThat(stored.statusCode()).isEqualTo(201);
         assertThat(repeat.statusCode()).as("a repeat of the stored hash").isEqualTo(200);
         assertThat(conflict.statusCode()).as("a second, different hash").isEqualTo(409);
         assertThat(query("SELECT count(*) FROM records")).isEqualTo("1");
-        assertThat(query("SELECT hash FROM records WHERE id = 'held'")).isEqualTo(stored.body());
-        assertThat(query("SELECT body->>'agent_version' FROM records WHERE id = 'held'")).isEqualTo("agent-first");
-        assertThat(query("SELECT state_detail->>'hash' FROM tickets WHERE id = 'held'")).isEqualTo(stored.body());
+        assertThat(query("SELECT hash FROM records WHERE id = 'held00000000'")).isEqualTo(stored.body());
+        assertThat(query("SELECT convert_from(raw, 'UTF8')::jsonb->>'agent_version' FROM records WHERE id = 'held00000000'")).isEqualTo("agent-first");
+        assertThat(query("SELECT state_detail->>'hash' FROM tickets WHERE id = 'held00000000'")).isEqualTo(stored.body());
     }
 }

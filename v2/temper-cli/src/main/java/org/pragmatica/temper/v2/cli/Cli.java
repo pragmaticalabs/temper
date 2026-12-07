@@ -10,9 +10,8 @@ import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
 
 
 /// The CLI's one entry (D:1343-1347): the arguments and what the verbs run on in, the exit code and the two texts out;
-/// `adapter.Main` builds the environment, prints the texts and exits. Every verb of S5 is dispatched here. `build` and `exec`
-/// refuse with 30 and name why (MARKED GUESS: a build needs a source-bundle format the controller does not fix on main); the
-/// rest read or act on the controller route their file names.
+/// `adapter.Main` builds the environment, prints the texts and exits. Every verb of S5 is dispatched here. `build` and `exec` bundle, upload and submit
+/// (`SubmitVerbs`); `log` reads the log route (`LogVerb`); the rest read or act on the controller route their file names.
 public sealed interface Cli {
     String VERSION = "0.1.0-SNAPSHOT";
     int USAGE = ExitCodes.USAGE;
@@ -31,25 +30,34 @@ public sealed interface Cli {
     }
 
     static Answer run(List<String> args, Result<Env> env) {
+        return run(args, env, Fallback.NONE);
+    }
+
+    /// The same run with what a `wait` that has no environment leaves its result file with (L1: the result file is the contract
+    /// of every exit of `wait` given `--result`).
+    static Answer run(List<String> args, Result<Env> env, Fallback fallback) {
         return args.isEmpty()
                ? usage(SYNOPSIS)
                : dispatch(args.getFirst(),
                           args.subList(1, args.size()),
-                          env);
+                          env,
+                          fallback);
     }
 
-    private static Answer dispatch(String verb, List<String> rest, Result<Env> env) {
+    private static Answer dispatch(String verb, List<String> rest, Result<Env> env, Fallback fallback) {
         return switch (verb) {
             case "--version" -> Answer.answer(0, VERSION + "\n", "");
-            case "wait" -> using(env, wired -> WaitVerb.run(rest, wired));
+            case "wait" -> env.fold(cause -> WaitVerb.refused(rest, cause, fallback.results(), fallback.clock()),
+                                    wired -> WaitVerb.run(rest, wired));
             case "show" -> using(env, wired -> PlainVerbs.show(rest, wired));
             case "queue" -> using(env, wired -> PlainVerbs.queue(rest, wired));
             case "hosts" -> using(env, wired -> PlainVerbs.hosts(rest, wired));
             case "alarms" -> using(env, wired -> PlainVerbs.alarms(rest, wired));
             case "lane" -> using(env, wired -> PlainVerbs.lane(rest, wired));
             case "cancel" -> using(env, wired -> PlainVerbs.cancel(rest, wired));
+            case "build" -> using(env, wired -> SubmitVerbs.build(rest, wired));
+            case "exec" -> using(env, wired -> SubmitVerbs.exec(rest, wired));
             case "log" -> using(env, wired -> LogVerb.run(rest, wired));
-            case "build", "exec" -> usage(verb + ": a source bundle has no format on the controller yet, so nothing is submitted");
             default -> usage("unknown verb: " + verb + " (" + SYNOPSIS + ")");
         };
     }

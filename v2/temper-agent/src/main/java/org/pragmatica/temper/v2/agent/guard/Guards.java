@@ -21,11 +21,13 @@ public sealed interface Guards {
                                                  DiskProbe disk,
                                                  GuardTerms terms,
                                                  Option<ArcReading> arc) {
-        return Result.all(ReserveGuard.pinnedUncharged(files,
-                                                       arc.map(ArcReading::size).or(0L),
-                                                       terms),
-                          disk.freeBytes(terms.workspace()))
-                     .map((used, free) -> reading(terms, arc, used, free));
+        return ReserveGuard.pinnedUncharged(files,
+                                            arc.map(ArcReading::size).or(0L),
+                                            terms)
+                           .map(used -> reading(terms,
+                                                arc,
+                                                used,
+                                                DiskGuard.free(disk, terms)));
     }
 
     private static GuardReading reading(GuardTerms terms, Option<ArcReading> arc, long used, long free) {

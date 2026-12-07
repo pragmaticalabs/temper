@@ -24,7 +24,8 @@ sealed interface IngestChecks {
 
     Cause ARCHIVE_CHANGED = Causes.cause("The archive is not the sealed one: its hash is not the record's archive.sha256");
 
-    Cause ARCHIVE_NOT_TAR = Causes.cause("The archive is not an uncompressed tar: the record is refused");
+    Cause ARCHIVE_NOT_TAR = Causes.cause("The archive is not a canonical uncompressed tar (unreadable, or a member name twice): the record is refused");
+
     Cause LOG_MISSING = Causes.cause("The archive has no log member: the record is refused");
     Cause LOG_OVERSIZE = Causes.cause("The log member is over 2 MiB: the record is refused");
 
@@ -58,7 +59,7 @@ sealed interface IngestChecks {
                                                                : ARCHIVE_CHANGED.<Candidate> result());
     }
 
-    /// Check 3: the archive parses as an uncompressed tar.
+    /// Check 3: the archive parses as an uncompressed tar that names no member twice ([Tar] is the enforcer).
     static Result<Tar> tarParses(Candidate candidate) {
         return Tar.parsed(candidate.bytes()).mapError(_ -> ARCHIVE_NOT_TAR);
     }

@@ -9,6 +9,7 @@ import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
 
+import static org.pragmatica.temper.v2.temperd.admin.RaceTickets.ticketOf;
 import static org.pragmatica.temper.v2.temperd.admin.Together.together;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -38,7 +39,7 @@ class PollRacesCancelOfOneOfferHttpTest extends AdminTestBase {
     private void raceRounds(String prefix, Function<String, String> cancelPath, String key) throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         for (var round = 0; round < ROUNDS; round++) {
-            raceRound(prefix + round, cancelPath, key);
+            raceRound(prefix + String.format("%02d", round), cancelPath, key);
         }
     }
 
@@ -69,9 +70,9 @@ class PollRacesCancelOfOneOfferHttpTest extends AdminTestBase {
         var ids = new ArrayList<String>();
 
         for (var index = 0; index < OFFERS; index++) {
-            ids.add(round + "-" + index);
-            insertTicket(round + "-" + index, "OFFERED", offered(HOST_A, 1, 1), 1);
-            sql("UPDATE tickets SET lane = 'lane-z' WHERE id = '" + round + "-" + index + "'");
+            ids.add(ticketOf(round, index));
+            insertTicket(ticketOf(round, index), "OFFERED", offered(HOST_A, 1, 1), 1);
+            sql("UPDATE tickets SET lane = 'lane-z' WHERE id = '" + ticketOf(round, index) + "'");
         }
 
         return ids;

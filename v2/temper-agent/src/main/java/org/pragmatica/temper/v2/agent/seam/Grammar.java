@@ -92,8 +92,9 @@ public record Grammar(String what,
         }
     }
 
-    /// How a file lays its text out. `Lines` is every file above (keyed or bare lines, the rule of this record); the other two are
-    /// the files that are not lines of figures (C-S2-PARSE-4, C-S2-PARSE-5), each read by the same one parser.
+    /// How a file lays its text out. `Lines` is every file above (keyed or bare lines, the rule of this record); the others are
+    /// the texts that are not lines of figures (C-S2-PARSE-4, C-S2-PARSE-5, the line of words of a command's output and the opening
+    /// line of a refusal), each read by the same one parser.
     public sealed interface Form {
         /// Lines of keyed or bare figures, read against `keys`, `generic` and `required`.
         Form LINES = new Lines();
@@ -111,7 +112,38 @@ public record Grammar(String what,
             return new Records(separator, fields);
         }
 
+        /// One text that opens with the line `line`, whatever follows (the refusal of `git bundle verify` opens with the line that names the
+        /// missing prerequisite commits and then lists them): the table holds the opening line. Any other opening, an empty text included,
+        /// is unreadable.
+        static Form opening(String line) {
+            return new Opening(line);
+        }
+
+        /// One line of one or more words, each pair of them at one space (`id -Gn <user>`: the names of the groups of a user). A text
+        /// that is not exactly one line, and an empty word (a leading, a trailing or a doubled space) are each unreadable.
+        static Form words() {
+            return new Words();
+        }
+
+        /// Lines of mounts (`/proc/self/mountinfo`): each line is `id parent major:minor root point options`, any number of optional
+        /// fields, a `-`, and then the filesystem type, the source and the super-options. A line that does not fit is unreadable; a
+        /// text that ends inside a line, or holds no mount, is unreadable.
+        static Form mounts() {
+            return new Mounts();
+        }
+
         record Lines() implements Form {}
+
+        record Mounts() implements Form {}
+
+        record Opening(String line) implements Form {
+            public Opening(String line) {
+                this.line = line;
+                Components.nonNull(this);
+            }
+        }
+
+        record Words() implements Form {}
 
         record Text(String lead) implements Form {
             public Text(String lead) {
@@ -137,9 +169,7 @@ public record Grammar(String what,
             /// Any text (it holds no separator, and no line end).
             WORD,
             /// A decimal number.
-            NUMBER,
-            /// No text or comma-separated words, none of them empty: the members of a group.
-            LIST
+            NUMBER
         }
 
         public Field(String name, Kind kind) {
@@ -292,7 +322,9 @@ public record Grammar(String what,
                                                               List.of("oom_kill", "oom"));
 
     /// `/proc/<pid>/status` (and `/proc/self/status`): `Key:\tvalue...`. `Uid:` is required with its four ids (real, effective, saved,
-    /// filesystem; the agent reads the first) and `Groups:` with 0..n group ids (an empty `Groups:` is no group). Every other key
+    /// filesystem; the agent reads the first), `Gid:` likewise with its four ids (all four are read: `Groups:` lists only the
+    /// supplementary groups, so the primary gid is the one place a docker-gid process shows) and `Groups:` with 0..n group ids (an
+    /// empty `Groups:` is no group). Every other key
     /// (`Name:`, `State:`, `Cpus_allowed_list:` which holds `0-3,5`, which is not a number) is any `Key:` line, and its value is
     /// never read: `Cpus_allowed_list` stays unlisted until something reads it (C-S2-PARSE-3).
     public static final Grammar PROC_STATUS = grammar("status",
@@ -300,10 +332,12 @@ public record Grammar(String what,
                                                       List.of(),
                                                       Map.of("Uid",
                                                              Shape.shape(true, 5, 1, Unit.NONE),
+                                                             "Gid",
+                                                             Shape.shape(true, 5, 1, Unit.NONE, true),
                                                              "Groups",
                                                              Shape.VARIADIC),
                                                       List.of(Shape.VARIADIC),
-                                                      List.of("Uid", "Groups"));
+                                                      List.of("Uid", "Gid", "Groups"));
 
     public static final Grammar MIN_FREE_KBYTES = grammar("min_free_kbytes");
     public static final Grammar WATERMARK_SCALE_FACTOR = grammar("watermark_scale_factor");
@@ -321,16 +355,14 @@ public record Grammar(String what,
     /// `/proc/<pid>/cgroup` of a host that is cgroup v2 only: the one line `0::<path>`, the path absolute. The kernel writes one row
     /// per hierarchy, so a hybrid or v1 host (more than one line) is unreadable, never read as its first or last row.
     public static final Grammar PROC_CGROUP = grammar("cgroup", Form.text("0::"));
-
-    /// `getent group <gid>`: `name:passwd:gid:members`, `members` a comma list that is empty for a group with no member. One row.
-    public static final Grammar GROUP_ROW = grammar("getent group",
-                                                    Form.records(":",
-                                                                 List.of(Field.ANY_WORD,
-                                                                         Field.ANY_WORD,
-                                                                         Field.field("gid", Field.Kind.NUMBER),
-                                                                         Field.field("members", Field.Kind.LIST))));
-
+    /// `id -Gn <user>`: the names of the groups of the user, the primary group among them, on one line. The agent reads the set of
+    /// `temper` through it (S6), and the names are what a difference names.
+    public static final Grammar GROUP_NAMES = grammar("id -Gn", Form.words());
     /// `getent passwd <name>`: `name:passwd:uid:gid:gecos:home:shell`; the numbers are checked and `uid` and `gid` are read. One row.
+    /// `/proc/self/mountinfo`: one mount per line, `id parent major:minor root point options [optional fields] - fstype source
+    /// super-options`. The table holds, under each filesystem type, the super-options of every mount of that type.
+    public static final Grammar MOUNTINFO = grammar("mountinfo", Form.mounts());
+
     public static final Grammar PASSWD_ROW = grammar("getent passwd",
                                                      Form.records(":",
                                                                   List.of(Field.ANY_WORD,
@@ -340,6 +372,32 @@ public record Grammar(String what,
                                                                           Field.ANY_WORD,
                                                                           Field.ANY_WORD,
                                                                           Field.ANY_WORD)));
+
+    /// `git bundle list-heads <bundle> HEAD`: the one record `<sha> HEAD`, the sha of the bundle's `HEAD` ref read as `head`. No record
+    /// (a bundle without a `HEAD`), a second record or a record of another shape is unreadable.
+    public static final Grammar BUNDLE_HEAD = grammar("git bundle list-heads",
+                                                      Form.records(" ",
+                                                                   List.of(Field.field("head", Field.Kind.WORD),
+                                                                           Field.ANY_WORD)));
+
+    /// `git rev-parse HEAD`: the one line of the commit `HEAD` names, read as `sha`.
+    public static final Grammar COMMIT_ID = grammar("git rev-parse",
+                                                    Form.records(" ",
+                                                                 List.of(Field.field("sha", Field.Kind.WORD))));
+
+    /// `git status --porcelain`: a line for every changed or untracked path, so a clean tree is the text with no line, and any line is
+    /// unreadable (it names a path that is not the submitted tree).
+    public static final Grammar CLEAN_TREE = grammar("git status --porcelain",
+                                                     "",
+                                                     List.of(),
+                                                     Map.of(),
+                                                     List.of(),
+                                                     List.of());
+
+    /// The refusal of `git bundle verify` for a base the repository lacks (`LC_ALL=C`: the line is git's own wording, so a git whose
+    /// wording differs reads as another refusal, never as this one).
+    public static final Grammar PREREQUISITES_MISSING = grammar("git bundle verify",
+                                                                Form.opening("error: Repository lacks these prerequisite commits:"));
 
     /// The grammar of an entry that is not read as text (a directory the agent lists, a program it runs): it names no key and has
     /// no generic form, so any line of text read against it is malformed.

@@ -4,7 +4,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
 import org.junit.jupiter.api.Test;
-import org.pragmatica.temper.v2.temperd.rows.Blobs;
+import org.pragmatica.temper.v2.temperd.rows.Archives;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.lang.io.TimeSpan.timeSpan;
@@ -15,12 +15,12 @@ class TicketLogMissingVsExpiredTest extends TicketLogTestBase {
     @Test
     void theRowDeleted_is500ArchiveMissing_andTheRowExpired_is410LogExpired() throws Exception {
         arrangeIngested();
-        sql("UPDATE blobs SET last_ref_at = now() - interval '400 days'");
-        Blobs.expire(connector(), Instant.now().minus(30, ChronoUnit.DAYS)).await(timeSpan(15).seconds()).unwrap();
+        sql("UPDATE tickets SET submitted_at = now() - interval '400 days' WHERE id = '" + ID + "'");
+        Archives.expire(connector(), Instant.now().minus(30, ChronoUnit.DAYS)).await(timeSpan(15).seconds()).unwrap();
 
         var expired = log(ID);
 
-        sql("DELETE FROM blobs WHERE sha256 = '" + sha256(archive) + "'");
+        sql("DELETE FROM archives WHERE id = '" + ID + "'");
         var missing = log(ID);
 
         assertThat(expired.statusCode()).isEqualTo(410);

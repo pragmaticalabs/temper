@@ -30,9 +30,4 @@ public record MemInfo(HostTable table) {
     public Result<Long> field(String key) {
         return table.bytes(key);
     }
-
-    /// The named count: a key written without a unit.
-    public Result<Long> count(String key) {
-        return table.plain(key);
-    }
 }

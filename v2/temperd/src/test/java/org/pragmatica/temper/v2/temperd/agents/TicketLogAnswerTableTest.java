@@ -5,7 +5,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 
 import org.junit.jupiter.api.Test;
-import org.pragmatica.temper.v2.temperd.rows.Blobs;
+import org.pragmatica.temper.v2.temperd.rows.Archives;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.lang.io.TimeSpan.timeSpan;
@@ -86,6 +86,7 @@ class TicketLogAnswerTableTest extends TicketLogTestBase {
     @Test
     void row4a_noRecordsRow_is500RecordChainBroken() throws Exception {
         arrangeIngested();
+        sql("DELETE FROM archives WHERE id = '" + ID + "'");
         sql("DELETE FROM records WHERE id = '" + ID + "'");
 
         answers(ID, 500, "record-chain-broken(");
@@ -94,8 +95,8 @@ class TicketLogAnswerTableTest extends TicketLogTestBase {
     @Test
     void row4c_anExpiredArchive_is410LogExpired() throws Exception {
         arrangeIngested();
-        sql("UPDATE blobs SET last_ref_at = now() - interval '400 days'");
-        Blobs.expire(connector(), Instant.now().minus(30, ChronoUnit.DAYS)).await(timeSpan(15).seconds()).unwrap();
+        sql("UPDATE tickets SET submitted_at = now() - interval '400 days' WHERE id = '" + ID + "'");
+        Archives.expire(connector(), Instant.now().minus(30, ChronoUnit.DAYS)).await(timeSpan(15).seconds()).unwrap();
 
         answers(ID, 410, "log-expired(");
     }
@@ -103,7 +104,7 @@ class TicketLogAnswerTableTest extends TicketLogTestBase {
     @Test
     void row4d_noArchiveRow_is500ArchiveMissing() throws Exception {
         arrangeIngested();
-        sql("DELETE FROM blobs WHERE sha256 = '" + sha256(archive) + "'");
+        sql("DELETE FROM archives WHERE id = '" + ID + "'");
 
         answers(ID, 500, "archive-missing");
     }
@@ -111,7 +112,7 @@ class TicketLogAnswerTableTest extends TicketLogTestBase {
     @Test
     void row4e_anArchiveThatDoesNotMatchItsHash_is500ArchiveCorrupt() throws Exception {
         arrangeIngested();
-        sql("UPDATE blobs SET content = set_byte(content, 600, get_byte(content, 600) # 1) WHERE sha256 = '" + sha256(archive) + "'");
+        sql("UPDATE archives SET tar = set_byte(tar, 600, get_byte(tar, 600) # 1) WHERE id = '" + ID + "'");
 
         answers(ID, 500, "archive-corrupt");
     }

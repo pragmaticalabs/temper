@@ -87,16 +87,16 @@ public sealed interface AgentError extends Cause {
         }
     }
 
-    record Unwired(String seam, String message) implements AgentError {
-        public Unwired(String seam, String message) {
+    record Pending(String seam, String message) implements AgentError {
+        public Pending(String seam, String message) {
             this.seam = seam;
             this.message = message;
             Components.nonNull(this);
         }
 
-        static final Fn1<Unwired, String> FACTORY = Causes.forOneValue("Not wired yet: %s", Unwired::new);
+        static final Fn1<Pending, String> FACTORY = Causes.forOneValue("pending %s", Pending::new);
 
-        public static Unwired unwired(String seam) {
+        public static Pending pending(String seam) {
             return FACTORY.apply(seam);
         }
     }

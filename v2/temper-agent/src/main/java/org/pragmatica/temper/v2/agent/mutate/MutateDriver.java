@@ -1,0 +1,112 @@
+package org.pragmatica.temper.v2.agent.mutate;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.mutate.Edits.Original;
+import org.pragmatica.temper.v2.agent.mutate.MutantBuild.BuildEnd;
+import org.pragmatica.temper.v2.agent.mutate.MutateEnd.ControlRed;
+import org.pragmatica.temper.v2.agent.mutate.MutateEnd.Finished;
+import org.pragmatica.temper.v2.protocol.check.Components;
+import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock.MutantRow;
+
+
+/// The mutate driver (MU1): the control first, then each mutant in order, one at a time. A red control ends the run before any mutant
+/// is built (G6); each other mutant is applied, built in its own sub-cgroup, restored (on every path out of the build), classified
+/// and sealed as one row. A restore that fails ends the run as a failure: the workspace is not trustworthy for the next mutant (MU6).
+public record MutateDriver(Edits edits, MutantBuild builds, RowSink rows) {
+    private static final String CONTROL = "control";
+
+    public MutateDriver(Edits edits, MutantBuild builds, RowSink rows) {
+        this.edits = edits;
+        this.builds = builds;
+        this.rows = rows;
+        Components.nonNull(this);
+    }
+
+    public static MutateDriver mutateDriver(Edits edits, MutantBuild builds, RowSink rows) {
+        return new MutateDriver(edits, builds, rows);
+    }
+
+    public Result<MutateEnd> run(MutateJob job) {
+        return builds.build(CONTROL,
+                            job.argv(),
+                            Option.none())
+                     .flatMap(end -> afterControl(job, end));
+    }
+
+    private Result<MutateEnd> afterControl(MutateJob job, BuildEnd control) {
+        var verdict = Control.of(control.run(), job.expectAll());
+
+        return switch (verdict) {
+            case CONTROL_RED -> Result.success(ControlRed.controlRed());
+            case GREEN -> Bound.bound(control.cpuUsec(), control.wallMillis()).flatMap(bound -> mutants(job,
+                                                                                                        verdict,
+                                                                                                        bound));
+        };
+    }
+
+    private Result<MutateEnd> mutants(MutateJob job, Control control, Bound bound) {
+        return job.definitions()
+                  .stream()
+                  .reduce(Result.success(List.<MutantRow> of()),
+                          (done, definition) -> done.flatMap(rows -> one(job, control, bound, definition).map(row -> with(rows,
+                                                                                                                          row))),
+                          (first, _) -> first)
+                  .map(Finished::finished);
+    }
+
+    private static List<MutantRow> with(List<MutantRow> rows, MutantRow row) {
+        var all = new ArrayList<>(rows);
+
+        all.add(row);
+
+        return all;
+    }
+
+    /// FER (degrade forward): a definition that does not apply becomes an `APPLY-INVALID` row, which carries no verdict, so the run
+    /// ends `INCOMPLETE` and names it; nothing was edited, so nothing needs restoring. Pinned by
+    /// `aDefinitionThatDoesNotApply_isApplyInvalid_andNothingIsBuilt`.
+    private Result<MutantRow> one(MutateJob job, Control control, Bound bound, MutantDef definition) {
+        return edits.apply(definition)
+                    .fold(_ -> sealed(control,
+                                      MutantRow.mutantRow(definition.id(),
+                                                          MutantOutcome.APPLY_INVALID)),
+                          original -> built(job, control, bound, definition, original));
+    }
+
+    /// The build is made before the restore and its result is read after it, so the restore runs whether the build ended or could not
+    /// start. FER: a build that could not start is a `NOT-RUN` row (no verdict), pinned by
+    /// `theRestoreRunsWhenTheBuildCannotStart_andTheRowCarriesNoVerdict`.
+    private Result<MutantRow> built(MutateJob job,
+                                    Control control,
+                                    Bound bound,
+                                    MutantDef definition,
+                                    Original original) {
+        var ended = builds.build(definition.id(), job.mutantArgv(), Option.some(bound));
+
+        return edits.restore(original)
+                    .map(_ -> rowOf(definition, bound, ended))
+                    .flatMap(row -> sealed(control, row));
+    }
+
+    private static MutantRow rowOf(MutantDef definition, Bound bound, Result<BuildEnd> ended) {
+        return MutantRow.mutantRow(definition.id(),
+                                   ended.fold(_ -> MutantOutcome.NOT_RUN, end -> classified(definition, bound, end)));
+    }
+
+    private static MutantOutcome classified(MutantDef definition, Bound bound, BuildEnd end) {
+        return MutantOutcomes.classify(end.run(),
+                                       definition.expect(),
+                                       end.oom(),
+                                       bound.read(end.cpuUsec(), end.wallMillis()));
+    }
+
+    /// The row is sealed only as the control allows (`Control.recordable`): under a red control nothing is recorded.
+    private Result<MutantRow> sealed(Control control, MutantRow row) {
+        return Result.allOf(control.recordable(List.of(row)).stream().map(rows::seal)).map(_ -> row);
+    }
+}

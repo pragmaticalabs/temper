@@ -208,6 +208,11 @@ abstract class AgentsTestBase {
         }
     }
 
+    /// The base URI of the launched controller, for a client that is not this class's (the agent's own transport).
+    URI controller() {
+        return URI.create("http://localhost:" + server.port());
+    }
+
     private HttpRequest request(String host, PollBody body) {
         return HttpRequest.newBuilder(URI.create("http://localhost:" + server.port() + "/agent/v1/poll"))
                           .header("X-API-Key", keyOf(host))

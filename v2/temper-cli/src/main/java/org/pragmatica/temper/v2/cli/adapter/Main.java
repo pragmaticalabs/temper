@@ -21,7 +21,7 @@ public sealed interface Main {
     /// The whole process minus the exit: the arguments and the environment in, the answer out. The production wiring is here, so
     /// a test drives the same entry the shim `exec`s.
     static Cli.Answer run(List<String> args, Function<String, String> environment) {
-        return Cli.run(args, Wiring.environment(environment));
+        return Cli.run(args, Wiring.environment(environment), Wiring.fallback());
     }
 
     @TerminalOperation

@@ -17,7 +17,7 @@ import static org.pragmatica.lang.io.TimeSpan.timeSpan;
 /// (`archive {sha256, size}`, written by the agent's seal before H is computed), the archive as an uncompressed ustar tar of `log` and
 /// the report XML, and an upload that carries both as `{"record_b64", "archive_b64"}` (MARKED GUESS: the wire field names of RP-B).
 abstract class IngestTestBase extends AgentsTestBase {
-    static final String ID = "held";
+    static final String ID = "held00000000";
 
     /// The record of `host` on `epoch` with its `archive {sha256, size}` field naming `archive`.
     static String sealedRecord(String id, String host, long epoch, String version, byte[] archive) {
@@ -42,7 +42,7 @@ abstract class IngestTestBase extends AgentsTestBase {
     /// The upload is stored whole or not at all: nothing of it is in the database and the ticket is still `RUNNING`.
     void assertNothingStored() throws Exception {
         assertThat(query("SELECT count(*) FROM records")).as("no records row").isEqualTo("0");
-        assertThat(query("SELECT count(*) FROM blobs WHERE kind = 'archive'")).as("no archive blob").isEqualTo("0");
+        assertThat(query("SELECT count(*) FROM archives")).as("no archive row").isEqualTo("0");
         assertThat(query("SELECT state FROM tickets WHERE id = '" + ID + "'")).isEqualTo("RUNNING");
     }
 

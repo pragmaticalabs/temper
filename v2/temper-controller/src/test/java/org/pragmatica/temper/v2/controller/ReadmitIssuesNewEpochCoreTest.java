@@ -37,11 +37,11 @@ class ReadmitIssuesNewEpochCoreTest {
     @Test
     void aPollOfTheOldEpoch_afterReadmit_isAnsweredFromTheNewEpoch_andOldHeldIdsAreRevoked() {
         var readmitted = retired.readmitted().unwrap();
-        var stale = running("t1", "h1", 1);
-        var round = (Answered) PollRound.round(readmitted, holding(1, id("t1")), List.of(stale), Fleet.fleet(List.of(readmitted)), clock(0, 10));
+        var stale = running("t00000000001", "h1", 1);
+        var round = (Answered) PollRound.round(readmitted, holding(1, id("t00000000001")), List.of(stale), Fleet.fleet(List.of(readmitted)), clock(0, 10));
 
         assertThat(round.issued()).isEqualTo(Option.some(2L));
-        assertThat(round.statement().revoked()).containsExactly(id("t1"));
+        assertThat(round.statement().revoked()).containsExactly(id("t00000000001"));
         assertThat(round.statement().running()).isEmpty();
     }
 

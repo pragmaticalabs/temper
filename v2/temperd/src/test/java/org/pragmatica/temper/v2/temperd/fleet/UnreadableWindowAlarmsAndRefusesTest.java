@@ -29,22 +29,22 @@ class UnreadableWindowAlarmsAndRefusesTest extends FleetTestBase {
     @Test
     void aPollListingAnUnreadableWindow_opensTheAlarm_andRefusesTheHostAnOffer() throws Exception {
         insertHost(HOST_B, 5, 1000);
-        insertTicket("t1", 10, 10, Waiting.waiting());
+        insertTicket("t00000000001", 10, 10, Waiting.waiting());
 
         assertThat(offeredTo(HOST_B, List.of(Alarms.WINDOW_UNREADABLE))).isEmpty();
 
         assertThat(alarmIds()).containsExactly("window-unreadable(host-b)");
-        assertThat(query("SELECT state FROM tickets WHERE id = 't1'")).isEqualTo("WAITING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 't00000000001'")).isEqualTo("WAITING");
         assertThat(host(HOST_B).path("local_alarms").get(0).asString()).isEqualTo("window-unreadable");
     }
 
     @Test
     void theNextPollWithoutIt_closesTheAlarm_andOffersAgain() throws Exception {
         insertHost(HOST_B, 5, 1000);
-        insertTicket("t1", 10, 10, Waiting.waiting());
+        insertTicket("t00000000001", 10, 10, Waiting.waiting());
         assertThat(offeredTo(HOST_B, List.of(Alarms.WINDOW_UNREADABLE))).isEmpty();
 
-        assertThat(offeredTo(HOST_B, List.of())).containsExactly("t1");
+        assertThat(offeredTo(HOST_B, List.of())).containsExactly("t00000000001");
 
         assertThat(alarmIds()).isEmpty();
     }
@@ -53,9 +53,9 @@ class UnreadableWindowAlarmsAndRefusesTest extends FleetTestBase {
     void anotherHostWithAReadableWindow_isStillOffered() throws Exception {
         insertHost(HOST_A, 5, 1000);
         insertHost(HOST_B, 5, 1000);
-        insertTicket("t1", 10, 10, Waiting.waiting());
+        insertTicket("t00000000001", 10, 10, Waiting.waiting());
         assertThat(offeredTo(HOST_B, List.of(Alarms.WINDOW_UNREADABLE))).isEmpty();
 
-        assertThat(offeredTo(HOST_A, List.of())).containsExactly("t1");
+        assertThat(offeredTo(HOST_A, List.of())).containsExactly("t00000000001");
     }
 }

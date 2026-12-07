@@ -66,19 +66,19 @@ abstract class SubmitTestBase {
     }
 
     HttpResponse<String> submit(RawSpec raw) throws Exception {
-        return submit(raw, Option.none(), "v1");
+        return submit(raw, Option.none());
     }
 
-    HttpResponse<String> submit(RawSpec raw, Option<String> pin, String agentVersion) throws Exception {
-        return submitBody(body(raw, BUNDLE, pin, agentVersion));
+    HttpResponse<String> submit(RawSpec raw, Option<String> pin) throws Exception {
+        return submitBody(body(raw, BUNDLE, pin));
     }
 
     HttpResponse<String> submitBody(String body) throws Exception {
         return harness.postJson("/api/v1/tickets", SUBMIT_KEY, body);
     }
 
-    static String body(RawSpec raw, String source, Option<String> pin, String agentVersion) {
-        return ProtocolJson.mapper().writeAsString(SubmitCommand.submitCommand(LANE, raw, source, pin, agentVersion)).unwrap();
+    static String body(RawSpec raw, String source, Option<String> pin) {
+        return ProtocolJson.mapper().writeAsString(SubmitCommand.submitCommand(LANE, raw, source, pin)).unwrap();
     }
 
     static String idOf(HttpResponse<String> response) {

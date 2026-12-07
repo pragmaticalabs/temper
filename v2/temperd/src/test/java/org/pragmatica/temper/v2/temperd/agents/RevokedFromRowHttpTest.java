@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// keeps the id under `revoked_held` (the alarm `revoked-held`). A held id whose row is `RUNNING` on the caller's epoch is the
 /// control: stated `running`, nothing audited.
 class RevokedFromRowHttpTest extends AgentsTestBase {
-    private static final String SEALED_ID = "sealed-held";
+    private static final String SEALED_ID = "sealedheld00";
 
     @Test
     void poll_heldIdWithSealedRow_isStatedRevokedWithAuditAndRevokedHeld() throws Exception {
@@ -41,13 +41,13 @@ class RevokedFromRowHttpTest extends AgentsTestBase {
     @Test
     void poll_heldIdWithRunningRowOnTheCallersEpoch_isStatedRunningAndNothingIsAudited() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("running-held", "RUNNING", "{\"host\":\"" + HOST_A + "\",\"epoch\":1,\"cancel_requested\":false}", 1);
+        insertTicket("runningheld0", "RUNNING", "{\"host\":\"" + HOST_A + "\",\"epoch\":1,\"cancel_requested\":false}", 1);
 
-        var stated = answer(post(HOST_A, holding(1, "running-held")));
+        var stated = answer(post(HOST_A, holding(1, "runningheld0")));
 
-        assertThat(stated.running()).extracting(id -> id.value()).containsExactly("running-held");
+        assertThat(stated.running()).extracting(id -> id.value()).containsExactly("runningheld0");
         assertThat(stated.revoked()).isEmpty();
-        assertThat(query("SELECT audit FROM tickets WHERE id = 'running-held'")).isEmpty();
+        assertThat(query("SELECT audit FROM tickets WHERE id = 'runningheld0'")).isEmpty();
     }
 
     /// A poll of the host on `epoch` that lists `ids` under `held[]` (units with a `grant.json`, not yet sealed).

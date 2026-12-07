@@ -16,7 +16,7 @@
 # bound_hit=, "exit124" with job_end=. A hung job is a detached child that sleeps 20 s, so bb-mutate must kill the build by its bound.
 # Fault "boundeddone" is "bounded" in the production order: bb-build writes .bb/rc 124 while the ticket (with bound_hit=) is still in running/, then its
 # waiter moves the ticket to done/ (state=done); the fake does both before it exits, so bb-mutate reads the ticket from done/ only.
-# Top-level "mvnSecs":N makes .bb/start read N seconds before now (a fake clock: the control's Maven time is N s at once).
+# Top-level "mvnSecs":N makes .bb/start read N seconds before now (a fake clock: the control's Maven time is exactly N s: the run's one clock read gives start = clock - N and, in the normal ending, end = clock; the "bounded"/"boundeddone" endings still read the real clock).
 # A module with a failed or skipped dependency is skipped; without -fae every module after a failure is. -Dmaven.test.failure.ignore=true (#162) makes a
 # failing testcase leave its module green for the reactor: nothing is skipped after it and rc stays 0 (as surefire's testFailureIgnore does).
 # #167: a call with `test-compile` in its args is the compile preflight: no report, its own log compile.log (`[mutated] args cp=<BB_NO_CP_RECORD>`), so
@@ -98,8 +98,9 @@ for f in ("rc", "end", "start"):  # as bb-build's call does: what .bb holds from
     if os.path.exists(b + "/" + f):
         os.remove(b + "/" + f)
 faults = [m.get("fault") for m in sc["modules"] if m["name"] in mutated]
+clock = int(time.time())  # read ONCE: with "mvnSecs" both .bb/start and .bb/end derive from it, so a second boundary during the fake's run cannot add 1 s
 if "nostart" not in faults:
-    open(b + "/start", "w").write(str(int(time.time()) - sc.get("mvnSecs", 0)) + "\n")
+    open(b + "/start", "w").write(str(clock - sc.get("mvnSecs", 0)) + "\n")
 open(home + "/builds.log", "a").write("[" + ",".join(mutated) + "] " + str(fae).lower() + "\n")
 open(home + "/args.log", "a").write("[" + ",".join(mutated) + "] " + " ".join(args) + "\n")
 ign = "-Dmaven.test.failure.ignore=true" in args
@@ -175,6 +176,6 @@ open(b + "/build.log", "a").write("[INFO] Reactor Summary:\n" + "\n".join(summar
 if "exit124" in faults:
     ticket("job_end=%d" % time.time())
     rc = 124
-open(b + "/end", "w").write(str(int(time.time())) + "\n")
+open(b + "/end", "w").write(str(clock if "mvnSecs" in sc else int(time.time())) + "\n")
 open(b + "/rc", "w").write(f"{1 if sc.get('rcWhen') == len(mutated) else 0 if sc.get('ignoreFailures') else rc}\n")
 print("ticket=T1")

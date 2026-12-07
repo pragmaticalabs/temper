@@ -13,7 +13,7 @@ import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.seam.HostTree;
 
 /// A clean fake host for the drift guard: the three slices at their terms, `init.scope` holding PID 1, the user manager (uid
-/// 1001, pid 4242) in `temper.slice`, eight empty mount units, no docker group on the live sets or in the database, cron and at
+/// 1001, pid 4242) in `temper.slice`, eight empty mount units, the group set of `temper` is {temper} in the database and on the live sets, cron and at
 /// fenced, a rootless `temper-docker`. A test changes one thing and reads again.
 final class DriftFixture {
     static final long Q = 40_000_000_000L;
@@ -23,12 +23,10 @@ final class DriftFixture {
     static final long WATERMARK_SCALE = 10;
     static final int UID = 1001;
     static final int MANAGER_PID = 4242;
-    static final int DOCKER_GID = 998;
     static final long MIB = 1024L * 1024L;
     static final String MAIN_PID = "systemctl show user@1001.service --property=MainPID --value";
     static final String DOCKER_ADJ = "systemctl --user show temper-docker.service --property=OOMScoreAdjust --value";
-    static final String SOCKET_GID = "stat -c %g /run/docker.sock";
-    static final String GROUP_ROW = "getent group 998";
+    static final String ID_GROUPS = "id -Gn temper";
     static final String PASSWD_ROW = "getent passwd temper";
     static final String CRONTAB = "crontab -l";
     static final String ATQ = HostPath.ATQ.path();
@@ -136,14 +134,18 @@ final class DriftFixture {
 
     /// A `/proc/<pid>/status` of uid 1001 with the given supplementary gids, as the kernel spells the line.
     static String statusOf(String groups) {
-        return "Name:\tjava\nUid:\t1001\t1001\t1001\t1001\nGid:\t1001\t1001\t1001\t1001\nGroups:\t" + groups + " \nThreads:\t4\n";
+        return statusOf("1001\t1001\t1001\t1001", groups);
+    }
+
+    /// The same with the `Gid:` line spelled as given (its four ids, or what the test makes of it).
+    static String statusOf(String gids, String groups) {
+        return "Name:\tjava\nUid:\t1001\t1001\t1001\t1001\nGid:\t" + gids + "\nGroups:\t" + groups + " \nThreads:\t4\n";
     }
 
     private void scriptCommands() {
         commands.on(MAIN_PID, 0, MANAGER_PID + "\n")
                 .on(DOCKER_ADJ, 0, "-950\n")
-                .on(SOCKET_GID, 0, DOCKER_GID + "\n")
-                .on(GROUP_ROW, 0, "docker:x:998:aether\n")
+                .on(ID_GROUPS, 0, "temper\n")
                 .on(PASSWD_ROW, 0, "temper:x:1001:1001::/home/temper:/bin/bash\n")
                 .on(CRONTAB, 1, CRON_REFUSAL)
                 .on(DOCKER_SECURITY, 0, ROOTLESS)

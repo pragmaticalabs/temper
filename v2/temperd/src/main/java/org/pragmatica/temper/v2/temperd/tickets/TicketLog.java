@@ -15,10 +15,10 @@ import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import org.pragmatica.temper.v2.temperd.agents.ArchiveLog;
-import org.pragmatica.temper.v2.temperd.rows.Blobs;
-import org.pragmatica.temper.v2.temperd.rows.Blobs.Found.Absent;
-import org.pragmatica.temper.v2.temperd.rows.Blobs.Found.Expired;
-import org.pragmatica.temper.v2.temperd.rows.Blobs.Found.Present;
+import org.pragmatica.temper.v2.temperd.rows.Archives;
+import org.pragmatica.temper.v2.temperd.rows.Archives.Found.Absent;
+import org.pragmatica.temper.v2.temperd.rows.Archives.Found.Expired;
+import org.pragmatica.temper.v2.temperd.rows.Archives.Found.Present;
 import org.pragmatica.temper.v2.temperd.rows.ControllerClock;
 import org.pragmatica.temper.v2.temperd.rows.StateCodec;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
@@ -34,7 +34,7 @@ import org.pragmatica.temper.v2.temperd.tickets.TicketLogError.RecordChainBroken
 
 /// The answer table of the log route (delta-log-laneclose 1.3, Invariant G): the answer is a total function of the ticket's state and the
 /// chain. The state is an exhaustive switch over the sealed ticket-state type, so a new state does not compile; the `INGESTED` arm reads
-/// the record through [VerifiedRecord] (hash recompute) and the archive through [Blobs#read] (the one reader of the archive), then
+/// the record through [VerifiedRecord] (hash recompute) and the archive through [Archives#read] (the one reader of the archive, keyed by the ticket id), then
 /// recomputes the archive's SHA-256 against the record's `archive.sha256` before it parses the `log` member. The state is read with the
 /// lazy lapses applied, as the ticket GET reads it, so a lapsed `WAITING` ticket answers `no-record(EXPIRED)` on both routes.
 /// MARKED GUESS (G1): a broken chain answers `500` only; no alarm is raised on a read.
@@ -95,30 +95,30 @@ public sealed interface TicketLog {
                                        TicketLog::chained,
                                        id.text())
                         .flatMap(found -> found.fold(() -> RecordChainBroken.recordChainBroken(NO_RECORD_ROW).<LogServed> promise(),
-                                                     verified -> named(connector, verified)));
+                                                     verified -> named(connector, id, verified)));
     }
 
     private static Result<VerifiedRecord> chained(RowAccessor row) {
         return ArchiveLog.chain(row).mapError(cause -> RecordChainBroken.recordChainBroken(cause.message()));
     }
 
-    private static Promise<LogServed> named(SqlConnector connector, VerifiedRecord verified) {
+    private static Promise<LogServed> named(SqlConnector connector, TicketId id, VerifiedRecord verified) {
         return verified.archive()
                        .fold(() -> RecordChainBroken.recordChainBroken(NO_ARCHIVE_FIELD).<LogServed> promise(),
-                             ref -> stored(connector, ref));
+                             ref -> stored(connector, id, ref));
     }
 
     /// Rows 4c and 4d: the archive row, or why there is none (retention expired it, or the row is gone).
-    private static Promise<LogServed> stored(SqlConnector connector, ArchiveRef ref) {
-        return Blobs.read(connector,
-                          ref.sha256())
-                    .flatMap(found -> served(found, ref));
+    private static Promise<LogServed> stored(SqlConnector connector, TicketId id, ArchiveRef ref) {
+        return Archives.read(connector,
+                             id.text())
+                       .flatMap(found -> served(found, ref));
     }
 
-    private static Promise<LogServed> served(Blobs.Found found, ArchiveRef ref) {
+    private static Promise<LogServed> served(Archives.Found found, ArchiveRef ref) {
         return switch (found) {
             case Absent _ -> Fixed.ARCHIVE_MISSING.<LogServed> promise();
-            case Expired expired -> LogExpired.logExpired(expired.deletedAt()).<LogServed> promise();
+            case Expired expired -> LogExpired.logExpired(expired.expiredAt()).<LogServed> promise();
             case Present present -> checked(present.bytes(), ref).async();
         };
     }

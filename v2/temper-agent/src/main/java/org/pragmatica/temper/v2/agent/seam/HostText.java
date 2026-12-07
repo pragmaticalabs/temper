@@ -77,13 +77,92 @@ public sealed interface HostText {
 
     /// The text read against the grammar, by the grammar's form: lines (a text that ends inside a line is unreadable, then the header,
     /// then every line, then the required keys; the table holds the figures of the keys the grammar names and nothing of any other
-    /// key), one line of text, or one record.
+    /// key), one line of text, one record, one line of words, or an opening line.
     static Result<HostTable> table(Grammar grammar, String text) {
         return switch (grammar.form()) {
             case Form.Lines _ -> lines(grammar, text);
             case Form.Text form -> oneText(grammar, form, text);
             case Form.Records form -> oneRecord(grammar, form, text);
+            case Form.Opening form -> opened(grammar, form, text);
+            case Form.Words _ -> oneWords(grammar, text);
+            case Form.Mounts _ -> mounts(grammar, text);
         };
+    }
+
+    /// A text of mounts: complete lines, one or more, each one mount (`id parent major:minor root point options [optional fields] - type
+    /// source super-options`). The table holds, under each filesystem type, the super-options of every mount of that type, in the order
+    /// of the lines; the mount options column is the mount's own and is never read.
+    private static Result<HostTable> mounts(Grammar grammar, String text) {
+        return complete(grammar.what(),
+                        text).flatMap(whole -> inOrder(whole.lines().map(line -> mount(grammar, line)).toList()))
+                       .flatMap(found -> mountsPresent(grammar, found))
+                       .map(found -> mountTable(grammar, found));
+    }
+
+    private static Result<List<Mount>> mountsPresent(Grammar grammar, List<Mount> found) {
+        return found.isEmpty()
+               ? HostError.Malformed.malformed(grammar.what(),
+                                               "no mount")
+                                    .result()
+               : success(found);
+    }
+
+    private static HostTable mountTable(Grammar grammar, List<Mount> found) {
+        return HostTable.hostTable(grammar.what(),
+                                   Map.of(),
+                                   Map.of(),
+                                   Map.of(),
+                                   found.stream()
+                                        .collect(Collectors.groupingBy(Mount::type,
+                                                                       Collectors.flatMapping(mount -> mount.options()
+                                                                                                            .stream(),
+                                                                                              Collectors.toList()))));
+    }
+
+    private static Result<Mount> mount(Grammar grammar, String line) {
+        var columns = columns(line);
+        var separator = mountSeparator(columns);
+
+        return fitsMount(columns, separator)
+               ? success(Mount.mount(columns.get(separator + 1),
+                                     List.of(columns.get(separator + 3).split(",", -1))))
+               : HostError.Malformed.malformed(grammar.what(),
+                                               "not a mount: " + line)
+                                    .result();
+    }
+
+    /// The column of the `-` that ends a mount's optional fields (after id, parent, major:minor, root, point and options), or `-1`.
+    private static int mountSeparator(List<String> columns) {
+        return IntStream.range(6,
+                               columns.size())
+                        .filter(index -> columns.get(index)
+                                                .equals("-"))
+                        .findFirst()
+                        .orElse(-1);
+    }
+
+    /// A mount fits when the separator is there, exactly the type, the source and the super-options follow it, the id and the parent
+    /// are numbers and the device is `major:minor`.
+    private static boolean fitsMount(List<String> columns, int separator) {
+        return separator >= 6
+               && columns.size() == separator + 4
+               && isNumber(columns.get(0))
+               && isNumber(columns.get(1))
+               && isDevice(columns.get(2));
+    }
+
+    private static boolean isDevice(String column) {
+        var parts = column.split(":", -1);
+
+        return parts.length == 2
+               && isNumber(parts[0])
+               && isNumber(parts[1]);
+    }
+
+    private static boolean isNumber(String column) {
+        return ! column.isEmpty()
+               && column.chars()
+                        .allMatch(code -> code >= '0' && code <= '9');
     }
 
     private static Result<HostTable> lines(Grammar grammar, String text) {
@@ -128,6 +207,37 @@ public sealed interface HostText {
                                     .result();
     }
 
+    /// A text whose first line is the form's line: the table holds that line.
+    private static Result<HostTable> opened(Grammar grammar, Form.Opening form, String text) {
+        return Option.from(text.lines().findFirst())
+                     .filter(form.line()::equals)
+                     .toResult(HostError.Malformed.malformed(grammar.what(),
+                                                             "does not open with " + form.line()))
+                     .map(line -> HostTable.hostTable(grammar.what(),
+                                                      line));
+    }
+
+    /// One line of words at single spaces: the table holds them as the names under the grammar's `what`.
+    private static Result<HostTable> oneWords(Grammar grammar, String text) {
+        return theOnlyLine(grammar, text).map(line -> List.of(line.split(" ", -1)))
+                          .flatMap(words -> unempty(grammar, words))
+                          .map(words -> HostTable.hostTable(grammar.what(),
+                                                            Map.of(),
+                                                            Map.of(),
+                                                            Map.of(),
+                                                            Map.of(grammar.what(),
+                                                                   words)));
+    }
+
+    private static Result<List<String>> unempty(Grammar grammar, List<String> words) {
+        return words.stream()
+                    .noneMatch(String::isEmpty)
+               ? success(words)
+               : HostError.Malformed.malformed(grammar.what(),
+                                               "a word of the line is empty")
+                                    .result();
+    }
+
     /// One record: its fields at the separator, as many as the grammar declares, each of its kind.
     private static Result<HostTable> oneRecord(Grammar grammar, Form.Records form, String text) {
         return theOnlyLine(grammar, text).map(line -> List.of(line.split(Pattern.quote(form.separator()),
@@ -149,12 +259,11 @@ public sealed interface HostText {
     }
 
     private static Result<HostTable> recorded(Grammar grammar, Form.Records form, List<String> fields) {
-        return Result.all(numbered(grammar, form, fields), listed(grammar, form, fields)).map((figures, names) -> HostTable.hostTable(grammar.what(),
-                                                                                                                                      figures,
-                                                                                                                                      Map.of(),
-                                                                                                                                      words(form,
-                                                                                                                                            fields),
-                                                                                                                                      names));
+        return numbered(grammar, form, fields).map(figures -> HostTable.hostTable(grammar.what(),
+                                                                                  figures,
+                                                                                  Map.of(),
+                                                                                  words(form, fields),
+                                                                                  Map.of()));
     }
 
     /// The figures of the NUMBER fields: every one is checked as a number, and the ones with a name are kept.
@@ -172,21 +281,6 @@ public sealed interface HostText {
         return figure(what, name, Shape.NUMBER, field).map(figure -> Map.entry(name, figure));
     }
 
-    /// The comma lists of the LIST fields: every one is checked (none of its words empty), and the ones with a name are kept.
-    private static Result<Map<String, List<String>>> listed(Grammar grammar, Form.Records form, List<String> fields) {
-        return inOrder(IntStream.range(0,
-                                       fields.size())
-                                .filter(index -> kindOf(form, index) == Field.Kind.LIST)
-                                .mapToObj(index -> listCell(grammar.what(),
-                                                            form.fields().get(index).name(),
-                                                            fields.get(index)))
-                                .toList()).map(HostText::kept);
-    }
-
-    private static Result<Map.Entry<String, List<String>>> listCell(String what, String name, String field) {
-        return names(what, field).map(names -> Map.entry(name, names));
-    }
-
     private static <V> Map<String, V> kept(List<Map.Entry<String, V>> entries) {
         return entries.stream()
                       .filter(HostText::named)
@@ -196,18 +290,6 @@ public sealed interface HostText {
     private static boolean named(Map.Entry<String, ?> entry) {
         return ! entry.getKey()
                       .isEmpty();
-    }
-
-    /// The words of a comma list: none for an empty one, and no word of it empty.
-    private static Result<List<String>> names(String what, String field) {
-        var words = field.isEmpty()
-                    ? List.<String> of()
-                    : List.of(field.split(",", -1));
-
-        return words.stream()
-                    .noneMatch(String::isEmpty)
-               ? success(words)
-               : HostError.Malformed.malformed(what, "a name of the list is empty: " + field).result();
     }
 
     private static Map<String, String> words(Form.Records form, List<String> fields) {

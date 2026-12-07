@@ -3,7 +3,6 @@ package org.pragmatica.temper.v2.temperd.tickets;
 import java.time.OffsetDateTime;
 import java.util.Comparator;
 import java.util.List;
-import java.util.UUID;
 import java.util.stream.Stream;
 
 import org.pragmatica.aether.resource.db.SqlConnector;
@@ -88,10 +87,15 @@ sealed interface Refusals {
                                               SubmitCommand command,
                                               Cause cause,
                                               RefusalReason reason) {
-        return Promise.all(TicketId.ticketId(UUID.randomUUID().toString()).async(),
-                           ControllerClock.read().map(ReadClock::now).async(),
+        return Promise.all(ControllerClock.read().map(ReadClock::now).async(),
                            ProtocolJson.mapper().writeAsString(command.spec()).async())
-                      .flatMap((id, at, spec) -> written(connector, command, cause, reason, id, at, spec));
+                      .flatMap((at, spec) -> written(connector,
+                                                     command,
+                                                     cause,
+                                                     reason,
+                                                     TicketId.fresh(),
+                                                     at,
+                                                     spec));
     }
 
     private static Promise<SubmitAnswer> written(SqlConnector connector,

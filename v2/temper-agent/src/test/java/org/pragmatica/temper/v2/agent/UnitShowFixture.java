@@ -1,0 +1,122 @@
+package org.pragmatica.temper.v2.agent;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.pragmatica.lang.Option;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.seam.CommandOutput;
+import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.unit.UnitManager;
+import org.pragmatica.temper.v2.agent.unit.UnitStatus;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+
+/// `systemctl show` texts and a runner that answers one: the unit layer's only view of a unit.
+final class UnitShowFixture {
+    static final String UNIT = "temper-job-t00000000001";
+    static final String STARTED = "Fri 2026-12-04 20:44:59 UTC";
+    static final String EXITED = "Fri 2026-12-04 20:49:30 UTC";
+
+    private UnitShowFixture() {}
+
+    /// A loaded unit that has ended, in the order `systemctl` prints (not the order the argument vector asks).
+    /// The user manager of the job uid the unit reads are addressed to.
+    static final UnitManager MANAGER = new UnitManager("1001");
+
+    static String ended(String result, String code, int status) {
+        return text("ActiveState=active", "SubState=exited", "Result=" + result, "ExecMainCode=" + code, "ExecMainStatus=" + status,
+                    "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=" + EXITED);
+    }
+
+    /// A loaded unit whose main process exited, in the given manager state (a stop job leaves it `inactive` or `deactivating`, never `active/exited`).
+    static String shown(String activeState, String subState, String result, String code, int status) {
+        return text("ActiveState=" + activeState, "SubState=" + subState, "Result=" + result, "ExecMainCode=" + code, "ExecMainStatus=" + status,
+                    "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=" + EXITED);
+    }
+
+    /// A loaded unit whose main process has not exited.
+    static String running() {
+        return text("ActiveState=active", "SubState=running", "Result=success", "ExecMainCode=0", "ExecMainStatus=0",
+                    "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=");
+    }
+
+    /// A loaded, running unit with the given identity and placement, for the stop and the start.
+    static String identified(String fragmentPath, String invocationId, String controlGroup) {
+        return String.join("\n",
+                           "LoadState=loaded", "ActiveState=active", "SubState=running", "Result=success", "ExecMainCode=0", "ExecMainStatus=0",
+                           "ExecMainStartTimestamp=" + STARTED, "ExecMainExitTimestamp=", "FragmentPath=" + fragmentPath,
+                           "InvocationID=" + invocationId, "ControlGroup=" + controlGroup) + "\n";
+    }
+
+    /// A loaded unit that failed before its main process ran: no start, no exit.
+    static String failedToStart() {
+        return String.join("\n",
+                           "LoadState=loaded", "ActiveState=failed", "SubState=failed", "Result=resources", "ExecMainCode=0", "ExecMainStatus=0",
+                           "ExecMainStartTimestamp=", "ExecMainExitTimestamp=", "FragmentPath=/run/user/1001/systemd/transient/temper-job-t00000000001.service",
+                           "InvocationID=0f1e2d3c4b5a69788796a5b4c3d2e1f0", "ControlGroup=") + "\n";
+    }
+
+    /// A loaded unit whose `Result` is `timeout` and whose main process never ran (a start-phase timeout): no start, no exit.
+    static String timedOutBeforeMain(String activeState) {
+        return String.join("\n",
+                           "LoadState=loaded", "ActiveState=" + activeState, "SubState=" + activeState, "Result=timeout", "ExecMainCode=0", "ExecMainStatus=0",
+                           "ExecMainStartTimestamp=", "ExecMainExitTimestamp=", "FragmentPath=/run/user/1001/systemd/transient/temper-job-t00000000001.service",
+                           "InvocationID=0f1e2d3c4b5a69788796a5b4c3d2e1f0", "ControlGroup=") + "\n";
+    }
+
+    private static String text(String... lines) {
+        var all = new ArrayList<String>();
+
+        all.add("LoadState=loaded");
+        all.addAll(List.of(lines));
+        all.addAll(List.of("FragmentPath=/run/user/1001/systemd/transient/temper-job-t00000000001.service",
+                           "InvocationID=0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+                           "ControlGroup=/user.slice/user-1001.slice/user@1001.service/temper.slice/temper-job-t00000000001.service"));
+        return String.join("\n", all) + "\n";
+    }
+
+    /// The text of a unit that is not in memory: `systemctl show` still prints its defaults.
+    static String notFound() {
+        return "LoadState=not-found\nActiveState=inactive\nSubState=dead\nResult=success\nExecMainCode=0\nExecMainStatus=0\n"
+               + "ExecMainStartTimestamp=\nExecMainExitTimestamp=\nFragmentPath=\nInvocationID=\nControlGroup=\n";
+    }
+
+    /// A loaded status, built directly, for the exit table's rows.
+    static UnitStatus.Loaded loaded(String result, String code, int status, boolean exited) {
+        return new UnitStatus.Loaded(UNIT,
+                                     "active",
+                                     "exited",
+                                     result,
+                                     code,
+                                     status,
+                                     Option.some(UtcInstant.fromWire("2026-12-04T20:44:59Z")),
+                                     exited
+                                     ? Option.some(UtcInstant.fromWire("2026-12-04T20:49:30Z"))
+                                     : Option.none(),
+                                     "/run/user/1001/systemd/transient/temper-job-t00000000001.service",
+                                     "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+                                     "/user.slice/x.service");
+    }
+
+    /// A runner that answers every command with the text and exit, and keeps the commands it was asked.
+    static final class Showing implements RendersEnvironment {
+        final List<List<String>> commands = new ArrayList<>();
+        private final int exit;
+        private final String text;
+
+        Showing(int exit, String text) {
+            this.exit = exit;
+            this.text = text;
+        }
+
+        static Showing showing(String text) {
+            return new Showing(0, text);
+        }
+
+        @Override
+        public Result<CommandOutput> run(List<String> argv) {
+            commands.add(argv);
+            return Result.success(CommandOutput.commandOutput(exit, text));
+        }
+    }
+}

@@ -13,7 +13,7 @@ import org.pragmatica.temper.v2.temperd.rows.VerifiedRecord;
 /// RP-B 14b, Invariant R (delta-log-laneclose 1.2): the stored record as it was stored, read as a [VerifiedRecord]: `records.raw` verified
 /// against `records.hash` and `tickets.sealed_hash`, then served as the exact text that was hashed, never as the JSONB `body`. A chain
 /// that does not verify (a changed `raw`, a changed `sealed_hash`) is a failure of the read (`500`), not a record. The archive is not
-/// served here: the log route (WP-LOGLANE) reads it through `Blobs.read`.
+/// served here: the log route (WP-LOGLANE) reads it through `Archives`.
 sealed interface RecordRead {
     String SELECT = "SELECT r.raw, r.hash, t.sealed_hash FROM records r JOIN tickets t ON t.id = r.id WHERE r.id = ?";
 

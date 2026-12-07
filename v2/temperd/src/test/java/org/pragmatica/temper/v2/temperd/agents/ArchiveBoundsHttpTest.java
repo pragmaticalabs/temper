@@ -5,8 +5,8 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-S3-ARCHIVE (design-v2-r13.md:1006) as C-LOGLANE reads it (delta-log-laneclose 1.1): the controller enforces the bounds itself. Record
-/// and archive over 16 MiB together are refused `413` before any row is read, and NOTHING is stored (the `log` bound of 2 MiB is an ingest
-/// check, `409`: [IngestRefusesOversizeLogTest]). The archive is one `blobs` row of kind `archive`, named by its SHA-256; a repeat of the
+/// and archive over `RecordBound.STORED_LIMIT` together (decoded) are refused `413` before any row is read, and NOTHING is stored (the `log` bound of 2 MiB is an ingest
+/// check, `409`: [IngestRefusesOversizeLogTest]). The archive is one `archives` row keyed by the ticket id; a repeat of the
 /// stored record is `200` and writes nothing, so the archive blob stays the first.
 class ArchiveBoundsHttpTest extends IngestTestBase {
     private static final int MIB = 1 << 20;
@@ -33,7 +33,7 @@ class ArchiveBoundsHttpTest extends IngestTestBase {
 
         assertThat(stored.statusCode()).isEqualTo(201);
         assertThat(query("SELECT count(*) FROM records")).isEqualTo("1");
-        assertThat(query("SELECT kind || '/' || size FROM blobs WHERE sha256 = '" + sha256(archive) + "'")).isEqualTo("archive/" + archive.length);
+        assertThat(query("SELECT encode(sha256(tar), 'hex') || '/' || octet_length(tar) FROM archives WHERE id = '" + ID + "'")).isEqualTo(sha256(archive) + "/" + archive.length);
     }
 
     @Test
@@ -47,7 +47,7 @@ class ArchiveBoundsHttpTest extends IngestTestBase {
 
         assertThat(first.statusCode()).isEqualTo(201);
         assertThat(repeat.statusCode()).as("the same record").isEqualTo(200);
-        assertThat(query("SELECT count(*) FROM blobs")).isEqualTo("1");
-        assertThat(query("SELECT sha256 FROM blobs")).isEqualTo(sha256(archive));
+        assertThat(query("SELECT count(*) FROM archives")).isEqualTo("1");
+        assertThat(query("SELECT encode(sha256(tar), 'hex') FROM archives")).isEqualTo(sha256(archive));
     }
 }

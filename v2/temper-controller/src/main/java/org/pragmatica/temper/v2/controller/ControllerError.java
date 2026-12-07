@@ -119,4 +119,15 @@ public sealed interface ControllerError extends Cause {
             return FACTORY.apply(id);
         }
     }
+
+    /// C-V228-R2: a poll whose `local_alarms[]` is over a bound of the intake (`400`); nothing of the poll is stored. `what` names the
+    /// measure (the count, or the widest alarm in characters).
+    record LocalAlarmsOutOfBound(String what, long found, long limit, String message) implements ControllerError {
+        static final Fn3<LocalAlarmsOutOfBound, String, Long, Long> FACTORY = Causes.forThreeValues("The poll's local alarms are out of bound: %s is %s, over the limit of %s",
+                                                                                                    LocalAlarmsOutOfBound::new);
+
+        public static LocalAlarmsOutOfBound localAlarmsOutOfBound(String what, long found, long limit) {
+            return FACTORY.apply(what, found, limit);
+        }
+    }
 }

@@ -40,8 +40,7 @@ abstract class TicketLogTestBase extends IngestTestBase {
         var changed = text.replace(oldSha, newSha).replace("\"size\":" + archive.length, "\"size\":" + tar.length);
         var hash = hashOf(changed);
 
-        sql("UPDATE blobs SET sha256 = '" + newSha + "', content = decode('" + hexOf(tar) + "', 'hex'), size = " + tar.length
-            + " WHERE sha256 = '" + oldSha + "'");
+        sql("UPDATE archives SET tar = decode('" + hexOf(tar) + "', 'hex') WHERE id = '" + ID + "'");
         sql("UPDATE records SET raw = convert_to('" + changed + "', 'UTF8'), hash = '" + hash + "' WHERE id = '" + ID + "'");
         sql("UPDATE tickets SET sealed_hash = '" + hash + "' WHERE id = '" + ID + "'");
     }

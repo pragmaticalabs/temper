@@ -10,7 +10,7 @@ import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 /// `/var/lib/temper-docker` as its root; a rootful daemon installed by hand in its place is drift. The two facts are two
 /// `docker info --format` calls, each printing one value, so no output is split by hand (`HostReadGateTest`, PARSE); the
 /// `--format` templates are this lane's spelling (GAP-6).
-sealed interface Rootless {
+public sealed interface Rootless {
     String OPTION = "\"name=rootless\"";
     String ROOT_DIR = "/var/lib/temper-docker";
 

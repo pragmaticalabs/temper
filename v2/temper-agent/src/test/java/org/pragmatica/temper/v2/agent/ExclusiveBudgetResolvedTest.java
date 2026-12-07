@@ -18,7 +18,7 @@ class ExclusiveBudgetResolvedTest {
     @Test
     void theResolvedBudgetIsHWhenHIsBelowTheScoreBound(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
-        var offer = BookFixture.exclusive("t1");
+        var offer = BookFixture.exclusive("t00000000001");
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.accepted(offer, 8 * GIB));
     }
@@ -26,15 +26,15 @@ class ExclusiveBudgetResolvedTest {
     @Test
     void theResolvedBudgetIsThreeQuartersOfMemTotalWhenHIsAboveIt(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root, 100 * GIB), FakeTickets.empty());
-        var offer = BookFixture.exclusive("t1");
+        var offer = BookFixture.exclusive("t00000000001");
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.accepted(offer, 12 * GIB));
     }
 
     @Test
     void anExclusiveOfferIsRefusedWhileTheBookHoldsAnyJob(@TempDir Path root) {
-        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().accepted("acc1", 1, GIB));
-        var offer = BookFixture.exclusive("t1");
+        var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty().accepted("acc000000001", 1, GIB));
+        var offer = BookFixture.exclusive("t00000000001");
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.refused(offer, Refusal.EXCLUSIVE_NOT_ALONE));
     }
@@ -43,7 +43,7 @@ class ExclusiveBudgetResolvedTest {
     void anExclusiveOfferIsRefusedWhenHIsNotPositive(@TempDir Path root) {
         // Q = 2 GiB: H = 2 - 1 - 1 = 0
         var admission = BookFixture.admission(BookFixture.host(root, 2 * GIB), FakeTickets.empty());
-        var offer = BookFixture.exclusive("t1");
+        var offer = BookFixture.exclusive("t00000000001");
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.refused(offer, Refusal.NON_POSITIVE_BUDGET));
     }
@@ -51,7 +51,7 @@ class ExclusiveBudgetResolvedTest {
     @Test
     void anOverrideBelowTheResolvedBudgetRefusesTheExclusiveOffer(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root), FakeTickets.empty());
-        var offer = BookFixture.exclusive("t1");
+        var offer = BookFixture.exclusive("t00000000001");
 
         assertThat(admission.decide(offer, Option.some(4 * GIB)).unwrap()).isEqualTo(Decision.refused(offer, Refusal.OVER_HEADROOM));
     }
@@ -59,7 +59,7 @@ class ExclusiveBudgetResolvedTest {
     @Test
     void aNonExclusiveOfferStatesItsOwnBudgetAndAZeroBudgetIsRefused(@TempDir Path root) {
         var admission = BookFixture.admission(BookFixture.host(root, 100 * GIB, BookFixture.DEFAULT_MEM_TOTAL, Map.of()), FakeTickets.empty());
-        var zero = BookFixture.offer("t1", 0);
+        var zero = BookFixture.offer("t00000000001", 0);
 
         assertThat(admission.decide(zero, Option.none()).unwrap()).isEqualTo(Decision.refused(zero, Refusal.NON_POSITIVE_BUDGET));
     }

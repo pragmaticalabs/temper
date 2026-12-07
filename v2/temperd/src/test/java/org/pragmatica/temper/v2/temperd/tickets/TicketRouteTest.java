@@ -38,18 +38,18 @@ class TicketRouteTest {
     @Test
     void start_emptyDatabase_createsTheTenTablesThroughTerraMigrations() throws Exception {
         assertThat(List.of(harness.tablesPresent(TABLES).split(","))).containsExactlyInAnyOrderElementsOf(TABLES);
-        assertThat(harness.queryString("SELECT COUNT(*) FROM aether_schema_history WHERE status = 'SUCCESS'")).isEqualTo("7");
+        assertThat(harness.queryString("SELECT COUNT(*) FROM aether_schema_history WHERE status = 'SUCCESS'")).isEqualTo("8");
     }
 
     @Test
     void get_storedTicket_answers200WithTheRow() throws Exception {
-        harness.insertTicket("t-1", "lane-a", Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS), Waiting.waiting());
+        harness.insertTicket("t10000000000", "lane-a", Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS), Waiting.waiting());
 
-        var response = harness.get("/api/v1/tickets/t-1", SUBMIT_KEY);
+        var response = harness.get("/api/v1/tickets/t10000000000", SUBMIT_KEY);
         var body = json(response.body());
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(body.get("id").asString()).isEqualTo("t-1");
+        assertThat(body.get("id").asString()).isEqualTo("t10000000000");
         assertThat(body.get("state").asString()).isEqualTo("WAITING");
         assertThat(body.get("last_seq").asLong()).isEqualTo(1);
         assertThat(body.get("priority").asInt()).isEqualTo(5);
@@ -58,14 +58,14 @@ class TicketRouteTest {
 
     @Test
     void get_missingTicket_answers404() throws Exception {
-        assertThat(harness.get("/api/v1/tickets/absent", SUBMIT_KEY).statusCode()).isEqualTo(404);
+        assertThat(harness.get("/api/v1/tickets/absent000000", SUBMIT_KEY).statusCode()).isEqualTo(404);
     }
 
     @Test
     void get_keyWithoutTheSubmitRole_isRefusedWith403() throws Exception {
-        harness.insertTicket("t-2", "lane-a", Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS), Waiting.waiting());
+        harness.insertTicket("t20000000000", "lane-a", Instant.now().minus(1, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS), Waiting.waiting());
 
-        var response = harness.get("/api/v1/tickets/t-2", AGENT_KEY);
+        var response = harness.get("/api/v1/tickets/t20000000000", AGENT_KEY);
 
         assertThat(response.statusCode()).isEqualTo(403);
         assertThat(response.body()).as("no row data in a refusal").doesNotContain("\"state\"", "\"source\"");
@@ -73,6 +73,6 @@ class TicketRouteTest {
 
     @Test
     void get_unknownKey_isRefusedWith401() throws Exception {
-        assertThat(harness.get("/api/v1/tickets/t-1", "not-a-configured-key-0123456789abcdef").statusCode()).isEqualTo(401);
+        assertThat(harness.get("/api/v1/tickets/t10000000000", "not-a-configured-key-0123456789abcdef").statusCode()).isEqualTo(401);
     }
 }

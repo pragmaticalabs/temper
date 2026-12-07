@@ -16,7 +16,7 @@ class RetireSealsAtTheTimeUnderTheLockHttpTest extends AdminTestBase {
     @Test
     void retire_waitingForTheHostRow_sealsAtTheTimeItGotIt() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
         Instant observed;
 
         try (var held = holdHosts()) {
@@ -28,7 +28,7 @@ class RetireSealsAtTheTimeUnderTheLockHttpTest extends AdminTestBase {
             assertThat(pending.join().statusCode()).isEqualTo(200);
         }
 
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("SEALED");
-        assertThat(Instant.parse(query("SELECT state_detail->>'at' FROM tickets WHERE id = 'held'"))).isAfterOrEqualTo(observed);
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("SEALED");
+        assertThat(Instant.parse(query("SELECT state_detail->>'at' FROM tickets WHERE id = 'held00000000'"))).isAfterOrEqualTo(observed);
     }
 }

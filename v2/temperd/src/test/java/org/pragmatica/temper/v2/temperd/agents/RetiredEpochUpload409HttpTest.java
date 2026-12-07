@@ -14,26 +14,26 @@ class RetiredEpochUpload409HttpTest extends AgentsTestBase {
     @Test
     void upload_ofLeaseHolder_isStoredAndIngests() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
-        stateSealed(HOST_A, 1, "held", recordJson("held", HOST_A, 1, "agent-1"));
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
+        stateSealed(HOST_A, 1, "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1"));
 
-        var response = uploadRecord(keyOf(HOST_A), "held", recordJson("held", HOST_A, 1, "agent-1"));
+        var response = uploadRecord(keyOf(HOST_A), "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1"));
 
         assertThat(response.statusCode()).isEqualTo(201);
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("INGESTED");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("INGESTED");
         assertThat(query(RECORD_ROWS)).isEqualTo("1");
-        assertThat(query("SELECT hash FROM records WHERE id = 'held'")).isEqualTo(response.body());
+        assertThat(query("SELECT hash FROM records WHERE id = 'held00000000'")).isEqualTo(response.body());
     }
 
     @Test
     void upload_fromRevokedEpoch_isConflictAndWritesNothing() throws Exception {
         insertHost(HOST_A, "ACTIVE", 2);
-        insertTicket("rerun", "RUNNING", running(HOST_A, 2), 1);
+        insertTicket("rerun0000000", "RUNNING", running(HOST_A, 2), 1);
 
-        var response = uploadRecord(keyOf(HOST_A), "rerun", recordJson("rerun", HOST_A, 1, "agent-1"));
+        var response = uploadRecord(keyOf(HOST_A), "rerun0000000", recordJson("rerun0000000", HOST_A, 1, "agent-1"));
 
         assertThat(response.statusCode()).isEqualTo(409);
-        assertThat(query("SELECT state FROM tickets WHERE id = 'rerun'")).isEqualTo("RUNNING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'rerun0000000'")).isEqualTo("RUNNING");
         assertThat(query(RECORD_ROWS)).isEqualTo("0");
     }
 
@@ -41,46 +41,46 @@ class RetiredEpochUpload409HttpTest extends AgentsTestBase {
     void upload_fromHostThatDoesNotHoldTheLease_isConflict() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertHost(HOST_B, "ACTIVE", 1);
-        insertTicket("ofB", "RUNNING", running(HOST_B, 1), 1);
-        insertTicket("waiting", "WAITING", "{}", 0);
+        insertTicket("ofb000000000", "RUNNING", running(HOST_B, 1), 1);
+        insertTicket("waiting00000", "WAITING", "{}", 0);
 
-        assertThat(uploadRecord(keyOf(HOST_A), "ofB", recordJson("ofB", HOST_A, 1, "agent-1")).statusCode()).isEqualTo(409);
-        assertThat(uploadRecord(keyOf(HOST_A), "waiting", recordJson("waiting", HOST_A, 1, "agent-1")).statusCode()).isEqualTo(409);
-        assertThat(query("SELECT string_agg(id || '/' || state, ',' ORDER BY id) FROM tickets")).isEqualTo("ofB/RUNNING,waiting/WAITING");
+        assertThat(uploadRecord(keyOf(HOST_A), "ofb000000000", recordJson("ofb000000000", HOST_A, 1, "agent-1")).statusCode()).isEqualTo(409);
+        assertThat(uploadRecord(keyOf(HOST_A), "waiting00000", recordJson("waiting00000", HOST_A, 1, "agent-1")).statusCode()).isEqualTo(409);
+        assertThat(query("SELECT string_agg(id || '/' || state, ',' ORDER BY id) FROM tickets")).isEqualTo("ofb000000000/RUNNING,waiting00000/WAITING");
         assertThat(query(RECORD_ROWS)).isEqualTo("0");
     }
 
     @Test
     void upload_ofRetiredHost_isGoneAndWritesNothing() throws Exception {
         insertHost(HOST_A, "RETIRED", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
 
-        var response = uploadRecord(keyOf(HOST_A), "held", recordJson("held", HOST_A, 1, "agent-1"));
+        var response = uploadRecord(keyOf(HOST_A), "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1"));
 
         assertThat(response.statusCode()).isEqualTo(410);
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("RUNNING");
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("RUNNING");
         assertThat(query(RECORD_ROWS)).isEqualTo("0");
     }
 
     @Test
     void upload_ofUnknownTicketOrOfAnotherRecord_isNotFoundOrBadRequest() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
 
-        assertThat(uploadRecord(keyOf(HOST_A), "nobody", recordJson("nobody", HOST_A, 1, "agent-1")).statusCode()).isEqualTo(404);
-        assertThat(uploadRecord(keyOf(HOST_A), "held", recordJson("other", HOST_A, 1, "agent-1")).statusCode()).as("the record names another ticket").isEqualTo(400);
-        assertThat(uploadRecord(keyOf(HOST_A), "held", recordJson("held", HOST_B, 1, "agent-1")).statusCode()).as("the record names another host").isEqualTo(400);
-        assertThat(uploadRecord(keyOf(HOST_A), "held", "{not json").statusCode()).isEqualTo(400);
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("RUNNING");
+        assertThat(uploadRecord(keyOf(HOST_A), "nobody000000", recordJson("nobody000000", HOST_A, 1, "agent-1")).statusCode()).isEqualTo(404);
+        assertThat(uploadRecord(keyOf(HOST_A), "held00000000", recordJson("other0000000", HOST_A, 1, "agent-1")).statusCode()).as("the record names another ticket").isEqualTo(400);
+        assertThat(uploadRecord(keyOf(HOST_A), "held00000000", recordJson("held00000000", HOST_B, 1, "agent-1")).statusCode()).as("the record names another host").isEqualTo(400);
+        assertThat(uploadRecord(keyOf(HOST_A), "held00000000", "{not json").statusCode()).isEqualTo(400);
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("RUNNING");
         assertThat(query(RECORD_ROWS)).isEqualTo("0");
     }
 
     @Test
     void upload_withTheSubmitKey_isRefusedByRole() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("held", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("held00000000", "RUNNING", running(HOST_A, 1), 1);
 
-        assertThat(uploadRecord(SUBMIT_KEY, "held", recordJson("held", HOST_A, 1, "agent-1")).statusCode()).isEqualTo(403);
-        assertThat(query("SELECT state FROM tickets WHERE id = 'held'")).isEqualTo("RUNNING");
+        assertThat(uploadRecord(SUBMIT_KEY, "held00000000", recordJson("held00000000", HOST_A, 1, "agent-1")).statusCode()).isEqualTo(403);
+        assertThat(query("SELECT state FROM tickets WHERE id = 'held00000000'")).isEqualTo("RUNNING");
     }
 }

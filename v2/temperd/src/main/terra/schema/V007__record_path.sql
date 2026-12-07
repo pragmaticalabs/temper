@@ -31,18 +31,21 @@ CREATE TABLE upload_refusals (
     refused_at TIMESTAMPTZ NOT NULL
 );
 
--- `records.raw`: the record's exact bytes as stored; the hash covers them. `body` (JSONB) is derived from `raw` and is an index only
--- (Invariant R): it reorders keys and drops whitespace, so no verdict, no GET and no wait field is read from it. No default: a row
+-- `records.raw`: the record's exact bytes as stored; the hash covers them. It is the only copy of the record: the JSONB `body` column of
+-- V001 is dropped (C-LOGLANE v4 F9, Invariant R), so no verdict, no GET and no wait field has a second source. No default: a row
 -- written before this migration has no bytes and is not silently given empty ones.
 ALTER TABLE records ADD COLUMN raw BYTEA NOT NULL DEFAULT ''::bytea;
 ALTER TABLE records ALTER COLUMN raw DROP DEFAULT;
+ALTER TABLE records DROP COLUMN body;
 
--- The archive (an uncompressed tar of `log` and the report XML, named by `archive.sha256` of the record) is one `blobs` row of kind
--- 'archive'; it replaces the `archives` table (log tail and reports as text), (v2 is not in production: GUESS that no archives row needs carrying over).
--- `content` is NULL only in an archive's tombstone (retention): the row stays with `deleted_at`, a bundle's row is deleted instead.
+-- The archive (an uncompressed tar of `log` and the report XML, named by `archive.sha256` of the record) is one `archives` row per
+-- ingested ticket, keyed by the ticket id (C-LOGLANE v4 F8). It replaces V004's `log_tail` and `reports` columns, which carry no single
+-- byte string that `archive.sha256` could cover (v2 is not in production: GUESS that no archives row needs carrying over). Retention
+-- nulls one row's `tar` and sets `expired_at`; the row stays. `blobs` is unchanged and holds bundles only.
 DROP TABLE archives;
-ALTER TABLE blobs ADD COLUMN kind TEXT NOT NULL DEFAULT 'bundle' CHECK (kind IN ('archive', 'bundle'));
-ALTER TABLE blobs ADD COLUMN deleted_at TIMESTAMPTZ;
-ALTER TABLE blobs ALTER COLUMN content DROP NOT NULL;
-ALTER TABLE blobs ADD CONSTRAINT blobs_bytes_null_only_in_an_archive_tombstone
-    CHECK ((content IS NOT NULL AND deleted_at IS NULL) OR (kind = 'archive' AND content IS NULL AND deleted_at IS NOT NULL));
+CREATE TABLE archives (
+    id TEXT PRIMARY KEY REFERENCES records (id),
+    tar BYTEA,
+    expired_at TIMESTAMPTZ,
+    CONSTRAINT archives_tar_null_iff_expired CHECK ((tar IS NULL) = (expired_at IS NOT NULL))
+);

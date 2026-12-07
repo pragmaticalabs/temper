@@ -11,7 +11,7 @@ class TicketLogCorruptArchiveTest extends TicketLogTestBase {
     @Test
     void oneFlippedByte_is500ArchiveCorrupt_notTheLog() throws Exception {
         arrangeIngested();
-        sql("UPDATE blobs SET content = set_byte(content, 520, get_byte(content, 520) # 1) WHERE sha256 = '" + sha256(archive) + "'");
+        sql("UPDATE archives SET tar = set_byte(tar, 520, get_byte(tar, 520) # 1) WHERE id = '" + ID + "'");
 
         var answer = log(ID);
 

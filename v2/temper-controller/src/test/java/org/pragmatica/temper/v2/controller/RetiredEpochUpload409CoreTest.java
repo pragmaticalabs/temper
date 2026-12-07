@@ -12,7 +12,7 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 /// controller that accepted an upload from any epoch would store the stale one. The Terra IT `RetiredEpochUpload409Test` is a
 /// later lane's.
 class RetiredEpochUpload409CoreTest {
-    private final Ticket running = running("t1", "h1", 2);
+    private final Ticket running = running("t00000000001", "h1", 2);
 
     @Test
     void theLeaseHolder_stores_andTheRowTurnsIngested() {
@@ -41,7 +41,7 @@ class RetiredEpochUpload409CoreTest {
 
     @Test
     void anUploadForAnUnstartedTicket_isNotTheLeaseHolder() {
-        assertThat(failureOf(waiting("t2", 0, 1).uploaded(host("h1"), 1, "hash-a", at(9)))).isInstanceOf(NotLeaseHolder.class);
-        assertThat(failureOf(offered("t3", "h1", 1, 1, 0).uploaded(host("h1"), 1, "hash-a", at(9)))).isInstanceOf(NotLeaseHolder.class);
+        assertThat(failureOf(waiting("t00000000002", 0, 1).uploaded(host("h1"), 1, "hash-a", at(9)))).isInstanceOf(NotLeaseHolder.class);
+        assertThat(failureOf(offered("t00000000003", "h1", 1, 1, 0).uploaded(host("h1"), 1, "hash-a", at(9)))).isInstanceOf(NotLeaseHolder.class);
     }
 }

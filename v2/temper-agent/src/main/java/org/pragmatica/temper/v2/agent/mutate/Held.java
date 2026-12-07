@@ -1,5 +1,6 @@
 package org.pragmatica.temper.v2.agent.mutate;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 
@@ -10,4 +11,6 @@ public interface Held {
     long pid();
     Result<Unit> release();
     Result<Unit> abort();
+    /// The build's exit code once it has ended, `none` while it runs.
+    Option<Integer> exitCode();
 }

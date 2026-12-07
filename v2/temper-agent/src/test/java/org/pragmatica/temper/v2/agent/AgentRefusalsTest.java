@@ -11,6 +11,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.pragmatica.temper.v2.agent.adapter.AgentEnvironment;
 import org.pragmatica.temper.v2.agent.adapter.AgentMain;
+import org.pragmatica.temper.v2.agent.adapter.AgentSeams;
 import org.pragmatica.temper.v2.agent.entry.AgentKey;
 import org.pragmatica.temper.v2.agent.entry.FaultPoint;
 
@@ -26,6 +27,8 @@ class AgentRefusalsTest {
         env.put("TEMPER_AGENT_KEY", KEY_VALUE);
         env.put("TEMPER_AGENT_HOST", "cloudbb-10");
         env.put("HOME", "/home/temper");
+        env.put("TEMPER_AGENT_UID", "1001");
+        env.put("TEMPER_AGENT_JOB_SCRIPT", "/home/temper/.temper/agent/job.sh");
         for (int i = 0; i < overrides.length; i += 2) {
             if (overrides[i + 1] == null) {
                 env.remove(overrides[i]);
@@ -38,6 +41,10 @@ class AgentRefusalsTest {
 
     private static String refusal(Map<String, String> env) {
         return AgentEnvironment.read(env).fold(cause -> cause.message(), config -> "ACCEPTED");
+    }
+
+    private static String unitRefusal(Map<String, String> env) {
+        return AgentEnvironment.unitArgv(env).fold(cause -> cause.message(), argv -> "ACCEPTED");
     }
 
     @Test
@@ -123,12 +130,25 @@ class AgentRefusalsTest {
     void assemble_refusesWithoutAKey_andBuildsWithOne(@TempDir Path home) {
         var good = env("HOME", home.toString());
 
-        assertThat(AgentMain.assemble(env("TEMPER_AGENT_KEY", null, "HOME", home.toString())).isFailure()).isTrue();
-        assertThat(AgentMain.assemble(good).isSuccess()).isTrue();
+        assertThat(AgentMain.assemble(env("TEMPER_AGENT_KEY", null, "HOME", home.toString()), MountFixture.clean(home), AgentSeams.production()).isFailure()).isTrue();
+        assertThat(AgentMain.assemble(good, MountFixture.clean(home), AgentSeams.production()).isSuccess()).isTrue();
     }
 
     @Test
-    void assemble_refusesWithoutAHomeToKeepTheEpochIn() {
-        assertThat(AgentMain.assemble(env("HOME", null)).isFailure()).isTrue();
+    void assemble_refusesWithoutAHomeToKeepTheEpochIn(@TempDir Path home) {
+        assertThat(AgentMain.assemble(env("HOME", null), MountFixture.clean(home), AgentSeams.production()).isFailure()).isTrue();
+    }
+
+    @Test
+    void assemble_refusesWithoutTheJobUidOrTheJobScript_namingTheVariable(@TempDir Path home) {
+        assertThat(unitRefusal(env("HOME", home.toString(), "TEMPER_AGENT_UID", null))).contains("TEMPER_AGENT_UID");
+        assertThat(unitRefusal(env("HOME", home.toString(), "TEMPER_AGENT_JOB_SCRIPT", null))).contains("TEMPER_AGENT_JOB_SCRIPT");
+        assertThat(AgentMain.assemble(env("HOME", home.toString(), "TEMPER_AGENT_UID", null), MountFixture.clean(home), AgentSeams.production()).isFailure()).isTrue();
+    }
+
+    @Test
+    void assemble_refusesAUidThatIsNotDigitsAndAScriptThatIsNotAbsolute(@TempDir Path home) {
+        assertThat(AgentMain.assemble(env("HOME", home.toString(), "TEMPER_AGENT_UID", "temper"), MountFixture.clean(home), AgentSeams.production()).isFailure()).isTrue();
+        assertThat(AgentMain.assemble(env("HOME", home.toString(), "TEMPER_AGENT_JOB_SCRIPT", "job.sh"), MountFixture.clean(home), AgentSeams.production()).isFailure()).isTrue();
     }
 }

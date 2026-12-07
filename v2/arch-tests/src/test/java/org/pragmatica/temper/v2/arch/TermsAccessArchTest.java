@@ -15,9 +15,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// them to the real classes. `DoNotIncludeTests` leaves out this module's own test classes and fixtures.
 @AnalyzeClasses(packages = "org.pragmatica.temper", importOptions = ImportOption.DoNotIncludeTests.class)
 class TermsAccessArchTest {
-    /// The classes that may call TermsClient: the agent's poll and start classes. Neither exists on main yet, so the set is
-    /// empty; T3 adds them (fully-qualified class names; a name that is not among the analysed classes is red).
-    static final Set<String> PINNED = Set.of();
+    /// The classes that may call TermsClient: the agent's poll and start classes (fully-qualified class names; a name that is
+    /// not among the analysed classes is red). `TermsProgram` is the poll's reading of the terms (S2 WP9, C-WP9-TERMS); the start
+    /// class is S2 WP8's and joins when it merges.
+    static final Set<String> PINNED = Set.of("org.pragmatica.temper.v2.agent.adapter.TermsProgram");
 
     /// The meminfo exception CEILING (CTO ruling C-AG4-T1): exactly the sites that may keep reading `/proc/meminfo` until T3
     /// moves them behind TermsClient, as `<package path>/<File>.java:<symbol>`, and no others:

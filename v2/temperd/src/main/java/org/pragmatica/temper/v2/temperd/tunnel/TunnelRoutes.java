@@ -18,6 +18,7 @@ import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Promise;
 import org.pragmatica.temper.v2.controller.ControllerError.TunnelEventRefused;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.tunnel.Tunnel.Posted;
 import org.pragmatica.temper.v2.temperd.tunnel.Tunnel.TunnelPost;
 
@@ -52,10 +53,7 @@ public record TunnelRoutes() implements SliceRouterFactory<Tunnel> {
 
     @Override
     public SliceRouter create(Tunnel slice, JsonMapper jsonMapper, RouteMountMode mountMode) {
-        return SliceRouter.sliceRouter(RouteSource.routeSource(tunnelRoute(slice)),
-                                       errors(),
-                                       ProtocolJson.mapper(),
-                                       mountMode);
+        return FaultLog.router(RouteSource.routeSource(tunnelRoute(slice)), errors(), ProtocolJson.mapper(), mountMode);
     }
 
     static ErrorMapper errors() {

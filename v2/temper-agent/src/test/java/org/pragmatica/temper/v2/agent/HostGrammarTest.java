@@ -20,6 +20,7 @@ import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.window.EventCounts;
 import org.pragmatica.temper.v2.agent.window.Vmstat;
 
+import org.pragmatica.temper.v2.agent.seam.HostPathFlags;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -36,8 +37,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class HostGrammarTest {
     private static final long RESERVE = 1L<< 40;
     private static final int PID = 4242;
-    /// `/proc/<pid>/status`: `Uid:` with its four ids and `Groups:` are the keys read.
-    private static final List<String> STATUS = List.of("Uid:\t1000\t1000\t1000\t1000", "Groups:\t4 24 27");
+    /// `/proc/<pid>/status`: `Uid:` and `Gid:` with their four ids and `Groups:` are the keys read.
+    private static final List<String> STATUS = List.of("Uid:\t1000\t1000\t1000\t1000", "Gid:\t1000\t1000\t1000\t1000", "Groups:\t4 24 27");
 
     /// One host file: where it is, its valid lines, which of them the reader needs (`required`), which carry the `kB` unit
     /// (`kilobytes`), and the reader of the agent that consumes it.
@@ -107,8 +108,8 @@ class HostGrammarTest {
                                    List.of(3, 4),
                                    List.of(),
                                    files -> Host.events(files, HostPath.CGROUP_MEMORY_EVENTS_LOCAL)),
-        PROC_SELF_STATUS(HostPath.PROC_SELF_STATUS.path(), STATUS, List.of(0, 1), List.of(), Host::selfStatus),
-        PROC_STATUS(HostPath.PROC_STATUS.of(PID), STATUS, List.of(0, 1), List.of(), Host::pidStatus),
+        PROC_SELF_STATUS(HostPath.PROC_SELF_STATUS.path(), STATUS, List.of(0, 1, 2), List.of(), Host::selfStatus),
+        PROC_STATUS(HostPath.PROC_STATUS.of(PID), STATUS, List.of(0, 1, 2), List.of(), Host::pidStatus),
         VM_MIN_FREE_KBYTES(HostPath.VM_MIN_FREE_KBYTES.path(), List.of("67584"), List.of(0), List.of(), Host::minFreeKbytes),
         VM_WATERMARK_SCALE_FACTOR(HostPath.VM_WATERMARK_SCALE_FACTOR.path(),
                                   List.of("10"),
@@ -194,7 +195,8 @@ class HostGrammarTest {
         }
 
         /// The required lines of a fixed number of columns: `Groups:` takes 0..n figures, so it has no wrong arity (a token that is
-        /// not a number is refused, which `anExtraColumnOnAnyLineIsRefused` pins).
+        /// not a number is refused, which `anExtraColumnOnAnyLineIsRefused` pins); `Gid:` is variadic in the grammar and its count of four is
+        /// held by `ProcStatus` (`GroupSetIsTemperOnlyTest`), so it has none here either.
         List<Integer> fixedArity() {
             return this == PROC_SELF_STATUS || this == PROC_STATUS
                    ? List.of(0)
@@ -216,9 +218,9 @@ class HostGrammarTest {
             return Cgroups.cgroups(files).memoryMax(Cgroups.QUEUE);
         }
 
-        /// The keys the drift guard reads of a status file: the real uid and the supplementary groups.
+        /// The keys the drift guard reads of a status file: the real uid, the gids and the supplementary groups.
         private static Result<?> fields(HostTable table) {
-            return Result.all(table.plain("Uid"), table.tokens("Groups")).map((uid, groups) -> groups);
+            return Result.all(table.plain("Uid"), table.tokens("Gid"), table.tokens("Groups")).map((uid, gids, groups) -> groups);
         }
 
         private static Result<?> selfStatus(HostFiles files) {
@@ -551,13 +553,13 @@ class HostGrammarTest {
     /// The entries read as lines: a listed directory and a program have no grammar of their own, and an entry of the text or record
     /// form is covered by `HostFormsTest`.
     private static List<HostPath> textEntries() {
-        return List.of(HostPath.values()).stream().filter(HostPath::hasText).filter(entry -> entry.grammar().form().equals(Form.LINES)).toList();
+        return List.of(HostPath.values()).stream().filter(HostPathFlags::hasText).filter(entry -> entry.grammar().form().equals(Form.LINES)).toList();
     }
 
     private static String pathOf(HostPath entry) {
-        return entry.perPid()
+        return HostPathFlags.perPid(entry)
                ? entry.of(PID)
-               : entry.perCgroup()
+               : HostPathFlags.perCgroup(entry)
                  ? entry.in(Cgroups.QUEUE).unwrap()
                  : entry.path();
     }

@@ -12,7 +12,9 @@ import org.pragmatica.lang.utils.Causes;
 
 
 /// The archive of a record (delta-log-laneclose 1.1): an uncompressed POSIX (ustar) tar. This reads only what ingest needs: the regular
-/// members by name, with their bytes. A header whose checksum or `ustar` magic is wrong (a gzip stream, any other format) is not a tar;
+/// members by name, with their bytes. The archive is canonical (round 1 F1): a tar that names one member twice is not read, because a
+/// reader that keeps the first and one that keeps the last would see two different archives under one hash; the reader here is the
+/// enforcer, so no check after it can be shown a member that the bytes stored contradict. A header whose checksum or `ustar` magic is wrong (a gzip stream, any other format) is not a tar;
 /// a member is read at its declared size and the archive must hold its bytes. MARKED GUESS: the writer is the agent's seal (lane
 /// RP-A); a name over 100 bytes (the ustar `prefix` field) is not read, and the members ingest names are short.
 record Tar(Map<String, byte[]> members) {
@@ -31,7 +33,7 @@ record Tar(Map<String, byte[]> members) {
     }
 
     /// The members are read by header: a block of zeros ends the archive. A header that is no ustar header (checksum, magic, size past
-    /// the end) or an archive with no member is none; a malformed number or range is an exception of the JDK, lifted by [#parsed].
+    /// the end), a member name that repeats, or an archive with no member is none; a malformed number or range is an exception of the JDK, lifted by [#parsed].
     private static Option<Tar> read(byte[] bytes) {
         var members = new LinkedHashMap<String, byte[]>();
         var at = 0;
@@ -44,7 +46,7 @@ record Tar(Map<String, byte[]> members) {
 
             wellFormed = end <= bytes.length && ustar(header);
             if (wellFormed && (header[TYPE_AT] == '0' || header[TYPE_AT] == 0)) {
-                members.put(text(header, 0, NAME), Arrays.copyOfRange(bytes, at + BLOCK, end));
+                wellFormed = members.putIfAbsent(text(header, 0, NAME), Arrays.copyOfRange(bytes, at + BLOCK, end)) == null;
             }
 
             at = at + BLOCK + (size + BLOCK - 1) / BLOCK * BLOCK;
