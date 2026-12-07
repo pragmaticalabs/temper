@@ -73,6 +73,25 @@ class CutoverUserUnitIT {
         assertThat(h.calls().subList(n, h.calls().size()).stream().filter(l -> l.matches(".* (stop|disable|start|enable) .*")).toList()).as("no act").isEmpty();
     }
 
+    /// G-c (lead ruling): a rollback never stops halfway. The temper manager answered the preflight, then fails the stop: every other v2 unit and
+    /// the whole v1 restore still happen, and the run ends RED naming the agent.
+    @Test
+    void aTemperManagerThatFailsMidAct_doesNotStopTheRestOfTheRollback_andIsRedNamingTheAgent(@TempDir Path dir) throws Exception {
+        var h = CutoverIT.fresh(dir);
+        assertThat(h.script("v1-stop", "--live", CutoverIT.TIP).rc()).isZero();
+        CutoverIT.installV2(h);
+        h.fail("systemctl", "--machine=temper@.host&stop", "Failed to connect to bus: Connection refused");
+
+        var back = h.script("temper-rollback", "--live", CutoverIT.TIP);
+
+        assertThat(back.rc()).as("RED, not a halt and not green: " + back.output()).isEqualTo(2);
+        assertThat(back.output()).as("the agent is named").contains("v2 unit still on: temper-agent.service");
+        assertThat(h.get("fake/units/system/temperd.service")).as("the system unit was still stopped").contains("active=inactive");
+        assertThat(h.get("fake/containers/temper2-pg")).as("the v2 container was still stopped").contains("status=exited");
+        assertThat(h.get("fake/containers/temper-pg")).as("v1 was still restored").contains("status=running");
+        assertThat(h.get("fake/units/user/kiln.service")).as("v1's user units were still restored").contains("active=active");
+    }
+
     @Test
     void aHostWithoutTheTemperAccount_noteAndSkip(@TempDir Path dir) throws Exception {
         var h = stoppedWithAgent(dir, "temper-user temper-agent.service");
