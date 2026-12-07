@@ -45,11 +45,15 @@ ROWS_PATH, TERMS_PATH, LEDGER = INPUT_DIR + "/host-gates.rows", INPUT_DIR + "/te
 PROVISIONED = INPUT_DIR + "/provisioned"
 Q_MIN = 8 << 30
 SIZE = re.compile(r"^[1-9][0-9]*[KMGT]?$")
-TIP = re.compile(r"^[0-9a-f]{40}$")
-REV = re.compile(r"^[0-9a-f]{32}$")
-# the ledger grammar (the constant of root-io, which also checks it): a seed-host line is refused here, before the first write, rather than there, after it
-LEDGER_LINE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z ([A-Za-z0-9][A-Za-z0-9._-]*) [0-9a-f]{32} [0-9a-f]{32} "
-                         r"([A-Za-z0-9][A-Za-z0-9._-]*) ([0-9a-f]{40})")
+HEX = frozenset("0123456789abcdef")
+# the ledger grammar is defined once (ops/v2/gate/lib/ledger_form.py, and root-io's append check): this script reads a ledger line by its six fields only, and root-io
+# refuses a malformed line at the append
+
+
+def is_hex(text, length):
+    return len(text) == length and set(text) <= HEX
+
+
 STAGES = ("S2", "S3")
 # the two port ranges (C-R1-TC-PORTS-2): the kernel's outgoing ports (host sysctl) and docker's published ports (the child network namespace) never overlap
 HOST_RANGE, DOCKER_RANGE = (49152, 60999), (32768, 49151)
@@ -378,9 +382,9 @@ def ledger_lines(ctx):
     if raw is None:
         return None
     lines = raw.decode("utf-8", "replace").splitlines()
-    if not lines or not raw.endswith(b"\n") or not LEDGER_LINE.fullmatch(lines[-1]):
+    if not lines or not raw.endswith(b"\n") or len(lines[-1].split()) != 6:
         raise Refuse("the ledger is empty or its last line is torn: nothing is appended")
-    if LEDGER_LINE.fullmatch(lines[0]) is None or lines[0].split()[1] not in ("provision", "seed-host"):
+    if len(lines[0].split()) != 6 or lines[0].split()[1] not in ("provision", "seed-host"):
         raise Refuse("ledger line 1 is neither the provisioner's nor seed-host's")
     return lines
 
@@ -518,7 +522,7 @@ def check_ports(ctx):
 
 def described(ctx, lines):
     """True when the last seed-host line of the ledger describes the installed rows and terms (a run that stopped before its append does not)"""
-    ours = [l.split() for l in (lines or []) if LEDGER_LINE.fullmatch(l) and l.split()[1] == "seed-host"]
+    ours = [l.split() for l in (lines or []) if len(l.split()) == 6 and l.split()[1] == "seed-host"]
     return bool(ours) and ours[-1][2:4] == list(installed_digests(ctx))
 
 
@@ -610,7 +614,6 @@ def unseed(ctx):
     if lines is None:
         raise Refuse("there is no ledger to append the unseed line to")
     rows_md5, terms_md5 = installed_digests(ctx)
-    last = LEDGER_LINE.fullmatch(lines[-1])
     ctx.acting = True
     ctx.run("systemctl", "--user", "-M", TEMPER + "@", "stop", "temper-docker", ok=(0, 5))
     for row in todo:
@@ -658,7 +661,7 @@ def parse(argv):
     if not real_root(args.root) and not (args.tools and args.seam_anchor is not None):
         print("usage: a fake --root needs --tools and the seam: it never reaches the real tools", file=sys.stderr)
         return None
-    if args.verb == "apply" and not (TIP.match(args.tip) and REV.match(args.rev)):
+    if args.verb == "apply" and not (is_hex(args.tip, 40) and is_hex(args.rev, 32)):
         print("usage: --tip is 40 lowercase hex, --rev 32", file=sys.stderr)
         return None
     return args

@@ -4,6 +4,7 @@
 lib/root-io
 provision/temper-provision
 provision/oomd-dropins
+provision/seed-host
 cutover/cutover-lib.sh
 cutover/v1-stop
 cutover/temper-rollback
