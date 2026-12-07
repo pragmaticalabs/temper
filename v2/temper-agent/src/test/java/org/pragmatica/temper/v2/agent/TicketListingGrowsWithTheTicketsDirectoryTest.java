@@ -110,7 +110,7 @@ class TicketListingGrowsWithTheTicketsDirectoryTest {
 
     /// C-V2-TICKET-SCAN-2 (ii) (CTO): a quiet poll lists `tickets/` at most once. [guess] The bound is ONE listing, #258's proposal, which the CTO's ruling took.
     @Test
-    @Disabled("#258 C-V2-TICKET-SCAN-2 (ii): a quiet poll lists tickets/ five times today (six with SealSweep); the fix is at most one listing per poll, level B after cutover")
+    @Disabled("#258 C-V2-TICKET-SCAN-2 (ii): a quiet poll lists tickets/ five times today (six with SealSweep); the fix is at most one listing per poll, level B, before cutover")
     void aQuietPoll_listsTheTicketsDirectoryAtMostOnce(@TempDir Path state, @TempDir Path host) throws IOException {
         assertThat(quietPoll(state, host, 10).listings()).as("listings of tickets/ per quiet poll (C-V2-TICKET-SCAN-2 (ii))").isLessThanOrEqualTo(1);
     }
@@ -126,7 +126,7 @@ class TicketListingGrowsWithTheTicketsDirectoryTest {
     /// FAILING INPUT: 6000 settled tickets plus ONE new (accepted) one. The poll must read the new one and must not read any of the 6000. The reads counted are `HostFiles.find` and `present`
     /// under `DiskTickets`/`DiskTicketBytes` (each byte read of a record is preceded by a counted `present`); the single listing of tickets/ is not counted (that is (ii)).
     @Test
-    @Disabled("#258 C-V2-TICKET-SCAN-2 (i): a quiet poll reads every settled ticket's files, 8 reads per ticket today, so reads grow with N; the fix is a poll that skips settled tickets, level B after cutover")
+    @Disabled("#258 C-V2-TICKET-SCAN-2 (i): a quiet poll reads every settled ticket's files, 8 reads per ticket today, so reads grow with N; the fix is a poll that skips settled tickets, level B, before cutover")
     void aQuietPoll_readsAsManyTicketFilesAtSixThousandSettledAsAtTen_andOnlyTheNewOneOfSixThousandAndOne(@TempDir Path root, @TempDir Path templateState, @TempDir Path stateA, @TempDir Path hostA, @TempDir Path stateB,
                                                                                                             @TempDir Path hostB, @TempDir Path stateC, @TempDir Path hostC) throws Exception {
         var template = SettledTicketsFixture.template(root, templateState);
