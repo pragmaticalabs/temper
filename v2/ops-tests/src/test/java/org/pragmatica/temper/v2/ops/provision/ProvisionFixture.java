@@ -130,20 +130,39 @@ final class ProvisionFixture {
         // the ledger line; `seed.fail` fails after the partial write.
         Files.writeString(seed, """
                 #!/bin/bash
-                W="$(dirname "$PROVISION_ROOT")"
-                S="$PROVISION_ROOT/etc/systemd/system/temper.slice"
-                echo "seed-host $*" >> "$W/trace.log"
+                # argv (C-SH-PLAN 3, 5, 13, 15): apply --tip T --rev R --q0 Q [--through S] [--move] --root R --tools T --seam-anchor A --seam-uid U.
+                # The environment carries no PROVISION_ROOT: the root is read from --root only.
+                ARGV="$*"; ENV_ROOT="${PROVISION_ROOT-unset}"; VERB=$1; shift
+                R=""; TIP=""; REV=""
+                while [ $# -gt 0 ]; do
+                  case $1 in --root) R=$2; shift;; --tip) TIP=$2; shift;; --rev) REV=$2; shift;; esac
+                  shift
+                done
+                [ -n "$R" ] || { echo "seed-host: no --root" >&2; exit 2; }
+                W="$(dirname "$R")"
+                S="$R/etc/systemd/system/temper.slice"
+                echo "seed-host $VERB" >> "$W/trace.log"
+                echo "$ARGV" >> "$W/seed-argv.log"
+                echo "PROVISION_ROOT=$ENV_ROOT" >> "$W/seed-env.log"
                 if [ -e "$S" ]; then echo "seed-host sees temper.slice $(md5sum < "$S" | cut -d' ' -f1)" >> "$W/trace.log"; else echo "seed-host sees temper.slice absent" >> "$W/trace.log"; fi
                 [ -e "$W/seed.noop" ] && exit 0
                 if [ -e "$W/seed.faithful" ]; then
-                  sed -i 's/<A>/7777/g' "$PROVISION_ROOT/etc/temper/host-gates.rows"
-                  mkdir -p "$PROVISION_ROOT/etc/systemd/system"
+                  sed -i 's/<A>/7777/g' "$R/etc/temper/host-gates.rows"
+                  mkdir -p "$R/etc/systemd/system"
                   printf '[Unit]\\nDescription=temper party\\n\\n[Slice]\\nMemoryMax=seed\\nDelegate=yes\\n' > "$S"
                 fi
                 [ -e "$W/seed.fail" ] && { echo "seed-host: partial write" >&2; exit 1; }
-                echo "2026-01-01T00:00:00Z seed-host 00000000000000000000000000000000 00000000000000000000000000000000 r1 0000000000000000000000000000000000000000" >> "$PROVISION_ROOT/etc/temper/ledger"
+                # the line describes the installed bytes (lane-sh-c's I7): `<utc> seed-host <md5 rows> <md5 terms> <rev> <tip>`
+                echo "2026-01-01T00:00:00Z seed-host $(md5sum < "$R/etc/temper/host-gates.rows" | cut -d' ' -f1) $(md5sum < "$R/etc/temper/terms" | cut -d' ' -f1) $REV $TIP" >> "$R/etc/temper/ledger"
                 """);
         Files.setPosixFilePermissions(seed, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
+    /// A new commit whose drift-read is `source` (tip() moves). S3's reader is loaded from the commit, never the working tree.
+    void commitDriftRead(String source) throws IOException, InterruptedException {
+        Files.writeString(src.resolve("ops/v2/gate/lib/drift-read"), source);
+        git("add", ".");
+        git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "drift-read");
     }
 
     /// The commit no longer holds provision/seed-host (a new commit; tip() moves).
@@ -171,6 +190,8 @@ final class ProvisionFixture {
                 shift 3
                 exec "$@"
                 """);
+        // S3's reader runs under it: the real interpreter, so the committed drift-read source is what executes
+        tool("python3", "exec %s \"$@\"\n".formatted(Stream.of("/usr/bin/python3", "/bin/python3", "/usr/local/bin/python3").filter(p -> Files.isExecutable(Path.of(p))).findFirst().orElse("/usr/bin/python3")));
         tool("test", "exec /usr/bin/test \"$@\"\n");
         tool("mv", "exec /bin/mv \"$@\"\n");
         tool("mkdir", "exec /bin/mkdir \"$@\"\n");
