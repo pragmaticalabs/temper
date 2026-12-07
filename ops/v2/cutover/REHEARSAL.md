@@ -45,6 +45,18 @@ confirm each line below. A check that disagrees is a finding for the fake, not a
 - Linger advice: the REFUSE for an unanswering user manager tells the owner to enable linger; the scripts never do. Settle: `loginctl show-user aether -p Linger` on the host and the owner's wording of the advice.
 - F3 (this round): the timers' services are stopped and checked, see the first section; the timers re-fire them after a rollback.
 
+## One generation of the key set (C-V268-R1 F1; temper-keys, PR #268): rows for the rehearsal host, NOT run in CI
+Dependency: `temper-keys check` stops a service only where a unit or installer calls it. Those calls are merged by three other lanes: gap5a (temperd.service
+`ExecStartPre=+... check controller` and its install preflight), tun-a (temper-tunnel@.service, the same line and its preflight), gap4 (`check agent` in the agent's
+USER unit, no `+`, so it runs as uid temper). THIS ROW REFUSES (is NOT RUN, not skipped) while any of the three is unmerged: read the three units in the tree at
+the rehearsal head and quote the `ExecStartPre` line of each.
+- Mixed set refused at a real start: on the host with generation one placed and its units running, stop them; run `place --live TIP` with a NEW tar under
+  `timeout -s KILL` after its third write (or `kill -KILL` from a second shell once `/etc/temper/keys.gen` reads `switching`); `systemctl start temperd`,
+  `temper-tunnel@<host>` and `systemctl --user --machine=temper@.host start temper-agent` each FAIL at their `ExecStartPre` (`systemctl status` names it); then re-run the
+  same `place --live` and the same three starts succeed. Evidence: the three failing statuses, `check controller` rc 1, then rc 0 and one generation id.
+- Group-only reader: `sudo -u temper LIB/install/temper-keys check agent` exits 0 (agent.env root:temper 0640, keys.gen 0644, no root), and `sudo -u temper ... check controller` is
+  refused or unreadable (the 0600 files are root's), which is why the controller and tunnel units use `ExecStartPre=+`.
+
 ## Honest limits
 - aether is root-equivalent by the owner's choice, like root: a compromise of the owner's session on bigboy reaches v2 (C-BB-AETHER-HUMAN).
 - The final check proves that no v1 unit is active or enabled and that no process runs from v1's directories. It does NOT prove that no process

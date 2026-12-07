@@ -155,4 +155,26 @@ class KeysCheckTest {
             assertThat(out.text()).doesNotContain(secret);
         }
     }
+
+    /// The agent's USER unit runs `check agent` as uid temper with no root (`ExecStartPre=+` grants nothing on a user unit). So the agent check may open only
+    /// what temper can: agent.env (root:temper 0640, group read) and the stamp (0644). The test uid is the OWNER of the fixture files, so it stands in for
+    /// temper only through this: every other key file is made unreadable (mode 0000) and the check must still pass and must not name one of them. A real
+    /// group-only reader is the rehearsal row (ops/v2/cutover/REHEARSAL.md, one-generation row).
+    @Test
+    void checkAgentOpensOnlyAgentEnvAndTheStampSoItRunsWithoutRoot() throws Exception {
+        placed();
+        for (var name : java.util.List.of("temperd.env", "temper2-pg.pw", "tunnel.env", "tunnel-key")) {
+            mode(name, "---------");
+        }
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(fx.etc("agent.env")))).as("<<group read, no world read>>").isEqualTo("rw-r-----");
+
+        var mark = fx.rioLog().length();
+        var out = fx.check("agent");
+        var calls = fx.rioLog().substring(mark);
+
+        assertThat(out.rc()).as("<<check agent must not need the 0600 files>>" + out.text()).isZero();
+        assertThat(calls).contains("/etc/temper/agent.env").contains("/etc/temper/keys.gen");
+        assertThat(calls).doesNotContain("temperd.env").doesNotContain("temper2-pg.pw").doesNotContain("tunnel.env").doesNotContain("tunnel-key");
+        assertThat(System.getProperty("user.name")).as("<<the seam refuses uid 0: this test runs without root>>").isNotEqualTo("root");
+    }
 }
