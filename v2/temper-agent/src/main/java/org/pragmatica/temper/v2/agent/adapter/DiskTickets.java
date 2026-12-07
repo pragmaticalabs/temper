@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -22,7 +23,7 @@ import static org.pragmatica.lang.Result.success;
 
 /// The production `TicketFiles`: `<dir>/<id>/<file>` on the host (`dir` is `tickets` under the state directory, D448, D1023). Both
 /// reads are three-way: a tickets directory the host proves absent is an empty book (a host that has accepted nothing), one that
-/// cannot be listed is a failure, and so is a directory whose name is not a ticket id.
+/// cannot be listed is a failure; a directory whose name is not a ticket id is skipped and logged.
 /// The listing is read once per poll (`refresh` begins a poll, and every read after it shares the listing), and a ticket proven settled is remembered (`TicketIndex`): the work of a quiet poll does not
 /// grow with the tickets the agent is done with (#258).
 public final class DiskTickets implements TicketFiles {
@@ -66,15 +67,34 @@ public final class DiskTickets implements TicketFiles {
                                          ? success(List.<HostDirectory.Entry> of())
                                          : cause.<List<HostDirectory.Entry>> result(),
                                 found -> success(found))
-                          .flatMap(found -> ids(found).map(ids -> index.offer(read,
-                                                                              ids,
-                                                                              found.stream()
-                                                                                   .map(HostDirectory.Entry::modified)
-                                                                                   .toList())));
+                          .map(this::ticketEntries)
+                          .map(kept -> index.offer(read,
+                                                   kept.stream().map(entry -> TicketId.fromWire(entry.name())).toList(),
+                                                   kept.stream().map(HostDirectory.Entry::modified).toList()));
     }
 
-    private static Result<List<TicketId>> ids(List<HostDirectory.Entry> found) {
-        return Result.allOf(found.stream().map(entry -> TicketId.ticketId(entry.name())).toList());
+    /// The entries that are ticket ids; a stray one is skipped and named in the log once while it stays (C-V274): it never stops the listing of the tickets beside it.
+    private List<HostDirectory.Entry> ticketEntries(List<HostDirectory.Entry> found) {
+        var names = found.stream().map(HostDirectory.Entry::name).collect(Collectors.toSet());
+
+        reported.retainAll(names);
+
+        return found.stream()
+                    .filter(this::isTicket)
+                    .toList();
+    }
+
+    private boolean isTicket(HostDirectory.Entry entry) {
+        return TicketId.ticketId(entry.name()).fold(cause -> skipped(entry.name(), cause.message()),
+                                                    id -> true);
+    }
+
+    private boolean skipped(String name, String reason) {
+        if (reported.add(name)) {
+            log.accept("temper-agent skips tickets/" + name + ": " + reason);
+        }
+
+        return false;
     }
 
     @Override
