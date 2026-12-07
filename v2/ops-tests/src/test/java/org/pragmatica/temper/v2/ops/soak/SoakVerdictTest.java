@@ -18,8 +18,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// can never pass is caught). SOFT rows fail loudly in their line but never move the verdict.
 class SoakVerdictTest {
     static final Path VERDICT = SoakFixture.script("soak-verdict");
-    static final List<String> HARD = List.of("R1", "R1b", "R2", "R4", "R5", "R6", "R9", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R19");
+    static final List<String> HARD = List.of("R1", "R1b", "R2", "R3", "R4", "R5", "R6", "R9", "R10", "R11", "R12", "R13", "R14", "R15", "R16", "R19");
 
+    /// R1 (median of quiet polls <= 10% of the period) is implied by R3 (p95 of all P2 polls <= 10%): slowing most quiet polls past R1's
+    /// bound necessarily breaks R3's p95 too, so that one pair cannot be told apart by data; every other pair is.
     @TempDir
     Path dir;
 
@@ -48,7 +50,7 @@ class SoakVerdictTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"R1,R1", "R1b,R1b", "R2,R2", "R4,R4", "R4rss,R4", "R5,R5", "R6,R6", "R9,R9", "R10,R10", "R11,R11", "R12,R12", "R13,R13",
+    @CsvSource({"R1,R1", "R1b,R1b", "R2,R2", "R3,R3", "R4,R4", "R4rss,R4", "R5,R5", "R6,R6", "R9,R9", "R10,R10", "R11,R11", "R12,R12", "R13,R13",
                 "R14,R14", "R15,R15", "R16,R16", "R19,R19"})
     void aBrokenHardRowPrintsFailForThatRowAndOnlyThatHardRow(String broken, String row) throws Exception {
         var r = verdict(broken);
@@ -57,14 +59,14 @@ class SoakVerdictTest {
         assertThat(r.out()).contains("VERDICT FAIL");
         assertThat(r.rc()).isEqualTo(1);
         for (var other : HARD) {
-            if (!other.equals(row)) {
+            if (!other.equals(row) && !(broken.equals("R1") && other.equals("R3"))) {
                 assertThat(line(r.out(), other)).as("other hard row, break " + broken).startsWith(other + " PASS ");
             }
         }
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"R3", "R4g", "R7", "R8", "R14b", "R17", "R18", "R20"})
+    @ValueSource(strings = {"R4g", "R7", "R8", "R14b", "R17", "R18", "R20"})
     void aBrokenSoftRowPrintsFailButTheVerdictStillPasses(String row) throws Exception {
         var r = verdict(row);
 

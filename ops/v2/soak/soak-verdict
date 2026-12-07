@@ -20,13 +20,14 @@ BACKLOG_TICKETS = 6000            # "at 6k"
 R2_WINDOW_S = 900                 # [guess] first/last 15 min of P2
 R2_SPREAD = 0.10                  # [guess] +-10%; settle: P0's poll-to-poll spread
 R2_VS_P0 = 2.0                    # [guess] <= 2x P0's syscr per poll
-R3_P95_S = 2.5                    # [guess] half a period; settle: CTO (SOFT)
+R3_P95_FRACTION = 0.10            # R3 (HARD, C-SOAK-1 ruling 2): poll p95 wall <= 10% of the period (C-V2-TICKET-SCAN-2 iii)
+R3_MAX_FRACTION = 0.50            # R3: max wall < 50% of the period
 R4_GROWTH_FRACTION = 0.10         # [guess] 10% of A (SOFT)
 R4_GROWTH_WINDOW_S = 1800
 R7_AGENT_CPU = 0.10               # [guess] 10% of one core (SOFT)
 R7_HOST_SY = 0.20                 # [guess] 20% sys (SOFT)
 R8_P50_S = 10.0                   # [guess] (SOFT)
-R8_P95_S = 30.0                   # [guess] (SOFT)
+R8_P95_S = 30.0                   # [guess] (SOFT); C-SOAK-1: the limit is P0's unloaded p95 x 1.5 when that is larger (param p0_unloaded_p95_s)
 R14_GONE_BY_S = 900               # [guess] 15 min; settle: GcWorker cadence x 2 (SOFT)
 R15_AT_S = 1800                   # the T_upload alarm is due at P2 T+30 min
 R20_DISK_PCT = 70.0               # [guess] (SOFT)
@@ -153,12 +154,17 @@ def r2(raw):
 
 
 def r3(raw):
-    s, e = raw.p("p2_start"), raw.p("p2_end")
-    walls = [w for lp, w, _ in raw.walls() if s <= lp < e]
+    """All P2 polls, except those that overlap the deliberate controller outage (the agent backs off then, by design: R19 owns that
+    gap). [guess] the exclusion window is outage_start .. outage_end + backoff_ceiling_s."""
+    s, e, period = raw.p("p2_start"), raw.p("p2_end"), raw.p("period_s")
+    starts, ends = raw.event("outage_start"), raw.event("outage_end")
+    lo, hi = (starts[0], ends[0] + raw.p("backoff_ceiling_s")) if starts and ends else (0.0, -1.0)
+    walls = [w for lp, w, nxt in raw.walls() if s <= lp < e and not (lp <= hi and nxt >= lo)]
+    p95lim, maxlim = R3_P95_FRACTION * period, R3_MAX_FRACTION * period
     if not walls:
-        return False, "no polls", "p95<=%.1fs max<%.1fs" % (R3_P95_S, raw.p("period_s"))
+        return False, "no polls", "p95<=%.3fs max<%.3fs" % (p95lim, maxlim)
     p95, mx = pct(walls, 0.95), max(walls)
-    return p95 <= R3_P95_S and mx < raw.p("period_s"), "p95=%.3fs max=%.3fs" % (p95, mx), "p95<=%.1fs max<%.1fs" % (R3_P95_S, raw.p("period_s"))
+    return p95 <= p95lim and mx < maxlim, "p95=%.3fs max=%.3fs n=%d" % (p95, mx, len(walls)), "p95<=%.3fs max<%.3fs" % (p95lim, maxlim)
 
 
 def r4(raw):
@@ -216,7 +222,8 @@ def r8(raw):
     if not lat:
         return False, "no latencies", "p50<=%.0fs p95<=%.0fs" % (R8_P50_S, R8_P95_S)
     p50, p95 = pct(lat, 0.5), pct(lat, 0.95)
-    return p50 <= R8_P50_S and p95 <= R8_P95_S, "p50=%.1fs p95=%.1fs n=%d" % (p50, p95, len(lat)), "p50<=%.0fs p95<=%.0fs" % (R8_P50_S, R8_P95_S)
+    lim95 = max(R8_P95_S, 1.5 * float(raw.params.get("p0_unloaded_p95_s", 0)))
+    return p50 <= R8_P50_S and p95 <= lim95, "p50=%.1fs p95=%.1fs n=%d" % (p50, p95, len(lat)), "p50<=%.0fs p95<=%.0fs" % (R8_P50_S, lim95)
 
 
 def expected_ok(cls, state, rc, cause):
@@ -373,7 +380,7 @@ def r20(raw):
     return last < R20_DISK_PCT, "used=%.1f%% bytes_per_ticket=%.0f" % (last, per), "<%.0f%% [guess]" % R20_DISK_PCT
 
 
-ROWS = [("R1", r1, True), ("R1b", r1b, True), ("R2", r2, True), ("R3", r3, False), ("R4", r4, True), ("R4g", r4g, False), ("R5", r5, True),
+ROWS = [("R1", r1, True), ("R1b", r1b, True), ("R2", r2, True), ("R3", r3, True), ("R4", r4, True), ("R4g", r4g, False), ("R5", r5, True),
         ("R6", r6, True), ("R7", r7, False), ("R8", r8, False), ("R9", r9, True), ("R10", r10, True), ("R11", r11, True), ("R12", r12, True),
         ("R13", r13, True), ("R14", r14, True), ("R14b", r14b, False), ("R15", r15, True), ("R16", r16, True), ("R17", r17, False),
         ("R18", r18, False), ("R19", r19, True), ("R20", r20, False)]

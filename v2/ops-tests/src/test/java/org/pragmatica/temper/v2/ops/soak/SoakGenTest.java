@@ -34,20 +34,20 @@ class SoakGenTest {
     @Test
     void traceKeepsOffsetDurationClassAndLaneAndNeverAnOwnerName() throws Exception {
         var raw = String.join("\n",
-                              "1010\t1010\t1070\tfinished\t0\talice-secret",
-                              "1020\t1022\t1040\tfinished\t1\tbob-secret",
-                              "1030\t1031\t1100\tfinished\t19\talice-secret",
-                              "1040\t1041\t1050\tfinished\t143\tcarol-secret",
-                              "1050\t\t1055\tcancelled\t\tbob-secret",
-                              "1060\t1061\t1090\tabandoned\t\tdave-secret",
-                              "5\t6\t9\tfinished\t0\tbefore-the-day",
-                              "99999\t99999\t99999\tfinished\t0\tafter-the-day",
+                              "alice-secret\t1010\t1010\t1070\tfinished\t0\t0",
+                              "bob-secret\t1020\t1022\t1040\tfinished\t1\t0",
+                              "alice-secret\t1030\t1031\t1100\tfinished\t19\t0",
+                              "carol-secret\t1040\t1041\t1050\tfinished\t143\t0",
+                              "bob-secret\t1050\t-\t1055\tcancelled\t-\t0",
+                              "dave-secret\t1060\t1061\t1090\tabandoned\t-\t0",
+                              "before-the-day\t5\t6\t9\tfinished\t0\t0",
+                              "after-the-day\t99999\t99999\t99999\tfinished\t0\t0",
                               "");
         var r = SoakFixture.py(GEN, Map.of(), raw, "trace", "--t0", "1000");
 
         assertThat(r.rc()).as(r.err()).isZero();
         assertThat(r.out()).doesNotContain("secret").doesNotContain("alice").doesNotContain("before").doesNotContain("after");
-        assertThat(r.out().lines().filter(l -> l.startsWith("#")).collect(Collectors.joining("\n"))).contains("ssh").contains("done-archive");
+        assertThat(r.out().lines().filter(l -> l.startsWith("#")).collect(Collectors.joining("\n"))).contains("soak-a-data").contains("soak-gen trace");
         var table = rows(r.out()).stream().map(c -> String.join(",", c)).toList();
 
         assertThat(table).containsExactly("10,60,pass,0", "20,18,fail,1", "30,69,bound,0", "40,9,cancel,2", "50,5,cancel,1", "60,29,abandoned,3");
@@ -107,7 +107,7 @@ class SoakGenTest {
         assertThat(table.stream().filter(c -> c[2].equals("bound"))).hasSize(2);
         assertThat(table.stream().filter(c -> c[2].equals("abandoned"))).hasSize(1);
         assertThat(table.stream().filter(c -> c[2].equals("fail"))).hasSize(511);
-        assertThat(text.lines().filter(l -> l.startsWith("#")).collect(Collectors.joining("\n"))).contains("soak-gen trace").contains("ControlMaster=no");
+        assertThat(text.lines().filter(l -> l.startsWith("#")).collect(Collectors.joining("\n"))).contains("soak-gen trace --t0 1796083200").contains("soak-a-data/cloudbb-9.tsv");
     }
 
     @Test

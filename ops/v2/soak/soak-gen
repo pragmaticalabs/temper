@@ -2,8 +2,8 @@
 """soak-gen: the soak's ticket generator (soak-design 2). Standard library only. Runs on the soak host as the operator account and
 submits ONLY through the installed v2 CLI (`temper` on PATH): no test seam, no direct ticket writes, no fault hooks.
 
-  soak-gen trace --t0 EPOCH < rows          archive rows (created started ended state rc owner, tab-separated, epoch seconds) of the
-                                            day starting at EPOCH -> the trace TSV `offset duration class lane` on stdout. Owner names
+  soak-gen trace --t0 EPOCH < rows          archive rows (owner created started ended state rc group, tab-separated, epoch seconds; `-`
+                                            or empty for a missing time) of the day starting at EPOCH -> the trace TSV `offset duration class lane` on stdout. Owner names
                                             never reach the output: a lane is the owner's order of first appearance.
   soak-gen plan --trace FILE [--k 12] [--f 5] [--dmax-s 21600] [--h-mb 8192]
                                             trace rows + the special rows (2.4) -> the plan, tab-separated, sorted by time:
@@ -27,11 +27,6 @@ import threading
 import time
 
 K, F, DMAX_S, H_MB, LANES = 12, 5.0, 21600, 8192, 27
-EXTRACT = ("for h in cloudbb-9 cloudbb-11; do ssh -o ControlMaster=no -o ControlPath=none -o BatchMode=yes $h "
-           "'cd ~/work/queue; for f in done/* done-archive-20261207/*; do case $f in */MANIFEST) continue;; esac; [ -f \"$f\" ] && "
-           "awk -F= '\"'\"'$1==\"owner\"{o=$2} $1==\"created\"{c=substr($2,1,10)} $1==\"started\"{s=$2} $1==\"ended\"{e=$2} "
-           "$1==\"state\"{st=$2} $1==\"rc\"{rc=$2} END{print c\"\\t\"s\"\\t\"e\"\\t\"st\"\\t\"rc\"\\t\"o}'\"'\"' \"$f\"; done'; done")
-
 
 def opts(argv, names, flags=()):
     out, i = {}, 0
@@ -60,18 +55,19 @@ def trace(argv):
     t0 = int(o["--t0"])
     rows = []
     for line in sys.stdin:
-        c = line.rstrip("\n").split("\t")
-        if len(c) < 6 or not c[0].isdigit() or not t0 <= int(c[0]) < t0 + 86400:
+        owner, created, started, ended, state, rc = line.rstrip("\n").split("\t")[:6]
+        if not created.isdigit() or not t0 <= int(created) < t0 + 86400:
             continue
-        created, started, ended = int(c[0]), c[1], c[2]
-        dur = int(ended) - int(started) if started and ended else (int(ended) - created if ended else 0)
-        rows.append((created - t0, max(dur, 0), classify(c[3], c[4]), c[5]))
+        created = int(created)
+        dur = int(ended) - int(started) if started.isdigit() and ended.isdigit() else (int(ended) - created if ended.isdigit() else 0)
+        rows.append((created - t0, max(dur, 0), classify(state, rc), owner))
     rows.sort(key=lambda r: r[0])
     lanes = {}
     print("# soak trace: the real day starting at %d (2026-12-01 00:00Z), one row per ticket. Columns: offset_s duration_s class lane." % t0)
     print("# classes: pass fail bound (v1 bound kill, rc 19) cancel (state cancelled or rc 143) abandoned. lane = owner order of first appearance, mod %d;" % LANES)
-    print("# no v1 owner name is kept. Generated read-only, ControlMaster=no, on cloudbb-9 and cloudbb-11 (done/ and done-archive-20261207/):")
-    print("#   ( %s ) | soak-gen trace --t0 %d" % (EXTRACT, t0))
+    print("# no v1 owner name is kept. Input: the archive extract of cloudbb-9 and cloudbb-11 (owner created started ended state rc group, from")
+    print("# done/ and done-archive-20261207/ read 2026-12-07, read-only, ControlMaster=no), day 2026-12-01 00:00Z. Generator command:")
+    print("#   cat soak-a-data/cloudbb-9.tsv soak-a-data/cloudbb-11.tsv | soak-gen trace --t0 %d" % t0)
     for off, dur, cls, owner in rows:
         lane = lanes.setdefault(owner, len(lanes)) % LANES
         print("%d\t%d\t%s\t%d" % (off, dur, cls, lane))
