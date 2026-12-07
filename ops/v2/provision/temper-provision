@@ -57,10 +57,10 @@ REAL_TOOLS = {"getent": "/usr/bin/getent", "apt-get": "/usr/bin/apt-get", "dpkg-
               "useradd": "/usr/sbin/useradd", "usermod": "/usr/sbin/usermod", "loginctl": "/usr/bin/loginctl",
               "visudo": "/usr/sbin/visudo", "systemctl": "/usr/bin/systemctl", "sshd": "/usr/sbin/sshd", "setpriv": "/usr/bin/setpriv",
               "git": "/usr/bin/git", "mv": "/usr/bin/mv", "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test", "find": "/usr/bin/find"}
-# the real flags each tool must advertise (`<tool> --help`), checked before any write
+# the real flags each tool must advertise (`<tool> --help`), checked before any write. apt-get is checked for its `install` command: apt 2.8 lists no options in --help, so `-y` is not there to be found
 FLAGS = {"useradd": ("--create-home", "--shell", "--comment", "--password", "--system", "--no-create-home"),
          "usermod": ("--add-subuids", "--add-subgids"), "visudo": ("--check", "--file"),
-         "loginctl": ("enable-linger",), "apt-get": ("-y",), "systemctl": ("daemon-reload",), "dpkg-query": ("--show",)}
+         "loginctl": ("enable-linger",), "apt-get": ("install",), "systemctl": ("daemon-reload",), "dpkg-query": ("--show",)}
 REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 INCLUDE = re.compile(r"^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf\s*$", re.M)
 

@@ -42,7 +42,7 @@ final class ProvisionFixture {
                                                                        "usermod", "--add-subuids --add-subgids",
                                                                        "visudo", "--check --file",
                                                                        "loginctl", "enable-linger",
-                                                                       "apt-get", "-y",
+                                                                       "apt-get", "install",
                                                                        "systemctl", "daemon-reload",
                                                                        "dpkg-query", "--show"));
 
