@@ -72,6 +72,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
 
         assertThat(out.rc()).as("<<remove never removes a directory>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not a regular file");
         assertThat(dir).as("<<the directory stays>>").isDirectory();
     }
 
@@ -86,6 +87,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
 
         assertThat(out.rc()).as("<<remove never follows a link>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
         assertThat(target).hasContent("KEEP\n");
         assertThat(fx.root.resolve("etc/ssh/sshd_config.d/90-temper-login.conf")).isSymbolicLink();
     }
@@ -103,6 +105,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
 
         assertThat(out.rc()).as("<<remove never walks a link>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
         assertThat(behind.resolve("90-temper-login.conf")).hasContent("KEEP\n");
     }
 
@@ -117,6 +120,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/90-temper-login.conf");
 
         assertThat(out.rc()).as("<<a file temper could write is not root's to remove blind>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("group/other-writable");
         assertThat(file).exists();
     }
 
@@ -130,6 +134,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/ssh/sshd_config.d/10-other.conf");
 
         assertThat(out.rc()).as("<<remove refuses a path that is not on its list>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
         assertThat(other).as("<<a path off the list stays>>").hasContent("# other\n");
     }
 
@@ -142,6 +147,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/sudoers.d/temper-gate");
 
         assertThat(out.rc()).as("<<remove never takes the gate's sudoers file>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
         assertThat(sudoers).as("<<the sudoers file stays>>").exists();
     }
 
@@ -150,6 +156,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/nothing/there.conf");
 
         assertThat(out.rc()).as("<<the list check comes before the walk: REFUSE, not ABSENT>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
     }
 
     /// [guess] the list is compared on the normalized path (`//` and `/./` collapse as they do for the walk, `..` and a trailing `/` stay refused):
@@ -177,6 +184,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/ssh/x/../sshd_config.d/90-temper-login.conf");
 
         assertThat(out.rc()).as("<<remove refuses a path with '..'>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("contains '..'");
         assertThat(file).exists();
     }
 
@@ -189,6 +197,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/temper/ledger");
 
         assertThat(out.rc()).as("<<remove never takes the change ledger>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
         assertThat(ledger).as("<<the ledger stays>>").hasContent("2026-12-06T00:00:00Z provision x\n");
     }
 
@@ -237,6 +246,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", path);
 
         assertThat(out.rc()).as("<<a seed-host file temper could write is not removed blind: " + path + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("group/other-writable");
         assertThat(file).exists();
     }
 
@@ -252,6 +262,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", path);
 
         assertThat(out.rc()).as("<<remove never follows a link at " + path + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
         assertThat(target).hasContent("KEEP\n");
     }
 
@@ -268,6 +279,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", path);
 
         assertThat(out.rc()).as("<<remove refuses " + path + " (not on its list)>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
         assertThat(file).as("<<" + path + " stays>>").exists();
     }
 
@@ -293,6 +305,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", WANTS);
 
         assertThat(out.rc()).as("<<the link path takes a link only>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not a symlink");
         assertThat(file).exists();
     }
 
@@ -330,6 +343,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", path);
 
         assertThat(out.rc()).as("<<remove refuses " + path + " (not on its list)>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
         assertThat(file).as("<<" + path + " stays>>").exists();
     }
 
@@ -345,6 +359,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", PORTS);
 
         assertThat(out.rc()).as("<<remove never follows a link at the sysctl drop-in>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
         assertThat(target).hasContent("KEEP\n");
     }
 
@@ -377,6 +392,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", WRAPPER);
 
         assertThat(out.rc()).as("<<the wrapper is LIB code: remove refuses it>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
         assertThat(file).as("<<the wrapper stays>>").hasContent("#!/bin/sh\n");
     }
 
@@ -392,6 +408,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", WRAPPER);
 
         assertThat(out.rc()).as("<<remove refuses a link at the wrapper path>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
         assertThat(target).hasContent("KEEP\n");
     }
 
@@ -406,6 +423,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", path);
 
         assertThat(out.rc()).as("<<remove refuses " + path + " (not on its list)>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
         assertThat(file).as("<<" + path + " stays>>").exists();
     }
 
@@ -422,6 +440,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", path);
 
         assertThat(out.rc()).as("<<remove never follows a link at " + path + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
         assertThat(target).hasContent("KEEP\n");
     }
 
@@ -456,6 +475,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", path);
 
         assertThat(out.rc()).as("<<remove refuses " + path + " (not on its list)>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of paths remove unlinks");
         assertThat(file).as("<<" + path + " stays>>").exists();
     }
 
@@ -471,6 +491,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/etc/systemd/system/user-1001.slice.d/90-temper.conf");
 
         assertThat(out.rc()).as("<<remove never follows a link at the per-uid slice drop-in>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
         assertThat(target).hasContent("KEEP\n");
     }
 
@@ -496,6 +517,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", "/srv/temper/m2-seed");
 
         assertThat(out.rc()).as("<<the symlink-leaf rule takes a link only>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not a symlink");
         assertThat(file).exists();
     }
 
@@ -511,6 +533,7 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", path);
 
         assertThat(out.rc()).as("<<remove unlinks a symlink leaf only for W4 and W9, not " + path + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains(path.equals("/etc/systemd/system/temper.slice") ? "symlink at" : "is not on the list of paths remove unlinks");
         assertThat(fx.root.resolve(path.substring(1))).isSymbolicLink();
         assertThat(target).hasContent("KEEP\n");
     }
