@@ -174,7 +174,7 @@ class JobShMutateTest {
         var code = launched(spec("build", List.of()), Map.of());
 
         assertThat(code).as(output()).isZero();
-        assertThat(fx.calls()).as("the build's mvn ran").anyMatch(call -> call.contains("ARGS=verify -pl v2"));
+        assertThat(fx.calls()).as("the build's mvn ran").anyMatch(call -> call.contains("ARGS=-B verify -pl v2"));
         assertThat(driverSaw()).as("no driver for a build").isEmpty();
     }
 

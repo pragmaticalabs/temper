@@ -45,7 +45,9 @@ class MutateRowsBecomeTheMutateBlockTest {
         return run;
     }
 
-    private static TicketRecord sealed(Path out, Path workspaces, Exit exit) {
+    private static TicketRecord sealed(Path out, Path workspaces, Exit exit) throws IOException {
+        Files.createDirectories(workspaces.resolve(ID.value()));
+
         var found = ReportFindings.reportFindings(workspaces, out)
                                   .findings(ID, Option.some(mutate()))
                                   .fold(cause -> RecordFindings.absent(FindingsAbsent.unreadable(cause.message())), findings -> findings);
