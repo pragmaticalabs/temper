@@ -56,7 +56,7 @@ FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "apt-get": "/usr/bin/apt-get", "dpkg-query": "/usr/bin/dpkg-query",
               "useradd": "/usr/sbin/useradd", "usermod": "/usr/sbin/usermod", "loginctl": "/usr/bin/loginctl",
               "visudo": "/usr/sbin/visudo", "systemctl": "/usr/bin/systemctl", "sshd": "/usr/sbin/sshd", "setpriv": "/usr/bin/setpriv",
-              "git": "/usr/bin/git", "mv": "/usr/bin/mv", "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test"}
+              "git": "/usr/bin/git", "mv": "/usr/bin/mv", "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test", "find": "/usr/bin/find"}
 # the real flags each tool must advertise (`<tool> --help`), checked before any write
 FLAGS = {"useradd": ("--create-home", "--shell", "--comment", "--password", "--system", "--no-create-home"),
          "usermod": ("--add-subuids", "--add-subgids"), "visudo": ("--check", "--file"),
@@ -275,8 +275,8 @@ def load_sources(ctx):
     if not [n for n in listing if n.startswith("gate/lib/")]:
         raise Refuse("no gate lib files in the commit")
     for line in srcs["rows"].decode("utf-8", "replace").splitlines():
-        if not line.strip().startswith("#") and ("<A>" in line or V1_LOGIN in line.lower()):
-            raise Refuse("rows line %r carries <A> or the v1 login: a rebuilt host has no such uid" % line.strip()[:60])
+        if not line.strip().startswith("#") and "<A>" in line:  # the v1 login is refused on the host's passwd (preflight), never on what the rows' prose says
+            raise Refuse("rows line %r carries <A>: nothing substitutes it" % line.strip()[:60])
     repos = [l.strip() for l in source_bytes(ctx, "provision/mirrors.txt").decode("utf-8", "replace").splitlines() if l.strip() and not l.strip().startswith("#")]
     for repo in repos:
         if not REPO.match(repo):
@@ -334,8 +334,26 @@ def preflight(ctx):
 
 # ---- steps: plan(ctx, srcs) -> (state, detail, inverse); act(ctx, srcs) ---------------------------------------------------
 
+CRONTAB_FIND = ("/var/spool/cron", "-mindepth", "2", "-maxdepth", "2", "-path", "/var/spool/cron/crontabs/*", "-type", "f", "-printf", "%u\\t%f\\0")
+
+
+def crontab_users(ctx):
+    """The users with a crontab. A stock host's /var/spool/cron/crontabs is root:crontab 1730, written by the setgid `crontab` binary, so root-io's walk
+    (no component writable by anyone but root, the leaf included) refuses to list it and is NOT relaxed for it. The names come from `find`, and a file
+    counts only when it is OWNED by the user it names (what cron itself requires): a writer of the directory can add a name, never an owner."""
+    if not exists(ctx, "/var/spool/cron"):
+        return set()
+    present, out = host_read(ctx, "find", *CRONTAB_FIND)
+    users = set()
+    for rec in out.decode("utf-8", "replace").split("\0")[:-1]:
+        owner, _, name = rec.partition("\t")
+        if owner == name:
+            users.add(name)
+    return users
+
+
 def crontab_owners(ctx):
-    return sorted((set(listdir(ctx, "/var/spool/cron/crontabs")) | {"root"}) - {TEMPER, TPC, V1_LOGIN})
+    return sorted((crontab_users(ctx) | {"root"}) - {TEMPER, TPC, V1_LOGIN})
 
 
 def allow_bytes(ctx):
@@ -393,6 +411,8 @@ def free_subid_range(ctx):
 
 def plan_user_temper(ctx, s):
     if passwd(ctx, TEMPER) is None:
+        if exists(ctx, temper_home(ctx)):  # useradd would keep the directory as it is and leave it root-owned (a temper that cannot write its own home)
+            return "REFUSE", "%s exists and uid %s does not: useradd would leave it root-owned; move it away or remove it" % (temper_home(ctx), TEMPER), ""
         return "DO", "useradd locked uid %s + subuid/subgid %s" % (TEMPER, free_subid_range(ctx)), "userdel -r %s; remove its /etc/subuid, /etc/subgid lines" % TEMPER
     if subid_present(ctx):
         return "SKIP", "uid temper recorded by this provisioner", ""
@@ -464,7 +484,8 @@ def check_sshd(ctx, before):
     t = ctx.run("sshd", "-t", ok=range(0, 256))
     if t.returncode != 0:  # nothing was reloaded: the running sshd keeps its old configuration
         raise Failed("sshd -t rejects the configuration with %s: %s" % (SSHD_DROPIN, (t.stderr or t.stdout).strip()[:200]))
-    seen = sshd_view(ctx, TEMPER).decode("utf-8", "replace").lower().split("\n")
+    # sshd -T prints the token %u unexpanded (OpenSSH 9.6): expand it to the user the view was asked for, then compare
+    seen = sshd_view(ctx, TEMPER).decode("utf-8", "replace").lower().replace("%u", TEMPER).split("\n")
     if "authorizedkeysfile " + KEY_DIR + "/" + TEMPER not in seen:
         raise Failed("sshd -T does not select %s for user %s: check %s" % (KEY_FILE, TEMPER, SSHD_DROPIN))
     for user, view in before.items():
