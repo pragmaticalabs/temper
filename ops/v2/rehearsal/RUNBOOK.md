@@ -30,7 +30,7 @@ Who: LEAD runs 0.2; CTO reads. Evidence: `EV/00-registers.txt`.
 - Drift.read wiring (the REQUIRED seam; with SourceWorkspace.fromSha and SourceGate.run, folded into #213 per C-REHEARSAL-GAP-LANES).
 - LOGLANE (C-LOGLANE-V4: `log` and `lane --close`; today `temper log` answers usage "the controller serves no log route yet").
 - The `<state>/out/` required-host row (F7) and the out/<id> collection (F4), the one follow-up PR of C-V213 round 2.
-- The pre-rehearsal gate C-V210-ACCEPT: temperd logs every 5xx cause and every alarm raised to stdout/stderr (no logger in `v2/temperd/src/main` on `a6a1f9472`). GAP-2.
+- The pre-rehearsal gate C-V210-ACCEPT: temperd logs every 5xx cause and every alarm raised to stderr: DONE by #228 (bc6999b99, `v2/temperd/src/main/java/org/pragmatica/temper/v2/temperd/fault/FaultLog.java`); the rehearsal's journal row checks it (lead correction of GAP-2).
 - The source-bundle WP (C-S5M-VERBS: `temper build` submits a bundle, never curl) and #214's routed verbs.
 Red = any of these not on `H`.
 0.4 Cost guard. EUR 25/day cap; the host is created and destroyed by CTO through `with-hcloud` only (no token in the shell; never re-export it).
@@ -147,11 +147,11 @@ A finding is a disagreement between a fake and the host (R-C, R-P): fix the scri
 ## GAP list (10)
 
 1. GAP-1: no v2 `seed-host` script in the tree (S2's; `ops/seed-host.sh` is v1's). The provisioner refuses a commit without `ops/v2/provision/seed-host`.
-2. GAP-2: temperd has no logger in `v2/temperd/src/main` on `a6a1f9472` (C-V210-ACCEPT pre-rehearsal gate).
+2. GAP-2: WITHDRAWN (lead): #228 (bc6999b99) ships FaultLog, which writes every 5xx cause and every open alarm to stderr.
 3. GAP-3: no script or argv recorded for creating and deleting the rehearsal host (the CTO's `with-hcloud` recipe).
 4. GAP-4: no install step for the v2 artifacts (temperd, agent jar and `job.sh`, the CLI under `~/.temper/cli/`, `temper-terms`, `temper-gate`, the `/usr/local/lib/temper-v2/` layout, a JDK and Maven for step 13.3); the lead reads packaging separately.
 5. GAP-5: no unit, script or compose file for temperd and its `temper2-pg` container and volume (image, port, credentials, agent keys, env).
-6. GAP-6: no `mutate` entry point in the CLI or `ops/v2` (REQUIRED-LATER rows, S6 WP3).
+6. GAP-6: no `mutate` verb in the CLI. The agent side is merged (#242, 64bac1182: S6 WP3 mutate driver); how a lane submits a mutate ticket is unread [settle: CTO / #242's PR body].
 7. GAP-7: no `temper gate` verb; the gate is only `temper-gate <row> -- <argv>` as the broker, and the "PR with ACCEPT and red CI is refused" row needs a real PR.
 8. GAP-8: S0's C-checks are not listed in any file read.
 9. GAP-9: no kill-matrix definition (cases, script or test) on main.
