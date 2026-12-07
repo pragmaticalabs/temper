@@ -59,7 +59,14 @@ final class KeysFixture {
                 #!/bin/sh
                 W=$(cd "$(dirname "$0")/../.." && pwd)
                 echo "$*" >> "$W/rio.log"
-                exec "$(dirname "$0")/root-io.real" "$@"
+                "$(dirname "$0")/root-io.real" "$@"
+                rc=$?
+                # the kill hook: once `kill.after` (a count) key-file writes are in the log, the caller (the script under test) dies as by SIGKILL
+                if [ -f "$W/kill.after" ]; then
+                  n=$(grep -cE ' write .*/etc/temper/(temperd[.]env|temper2-pg[.]pw|tunnel[.]env|tunnel-key|agent[.]env)$' "$W/rio.log")
+                  [ "$n" -ge "$(cat "$W/kill.after")" ] && kill -KILL $PPID
+                fi
+                exit $rc
                 """, "rwxr-xr-x");
         write(tools.resolve("stat"), """
                 #!/bin/sh
@@ -117,6 +124,17 @@ final class KeysFixture {
 
     void keygenFails() throws IOException {
         Files.writeString(work.resolve("keygen.fail"), "x");
+    }
+
+    /// The next `place --live` dies as by SIGKILL right after its `n`-th key-file write has landed (the journal write is not a key file).
+    void killAfterKeyWrites(int n) throws IOException {
+        long done = rioLog().lines().filter(l -> l.matches(".* write .*/etc/temper/(temperd[.]env|temper2-pg[.]pw|tunnel[.]env|tunnel-key|agent[.]env)")).count();
+
+        Files.writeString(work.resolve("kill.after"), Long.toString(done + n));
+    }
+
+    void noKill() throws IOException {
+        Files.deleteIfExists(work.resolve("kill.after"));
     }
 
     String rioLog() throws IOException {
