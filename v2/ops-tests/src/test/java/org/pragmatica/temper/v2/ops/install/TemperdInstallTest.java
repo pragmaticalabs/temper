@@ -333,7 +333,7 @@ class TemperdInstallTest {
 
         var fx = new InstallFixture(Files.createDirectories(work.resolve("host")));
 
-        assertThat(fx.temperd(mutant, true).rc()).isZero();
+        assertThat(fx.temperd(mutant, true).rc()).as("the post-check refuses it too").isEqualTo(4);
         assertThatThrownBy(() -> G4.assertHolds(fx)).isInstanceOf(AssertionError.class);
     }
 
