@@ -238,6 +238,11 @@ class SubmitVerbsTest {
                            }
 
                            @Override
+                           public Result<String> log(String ticketId) {
+                               throw new AssertionError("a submit reads nothing");
+                           }
+
+                           @Override
                            public Result<String> cancel(String ticketId, String lane) {
                                throw new AssertionError("a submit cancels nothing");
                            }
