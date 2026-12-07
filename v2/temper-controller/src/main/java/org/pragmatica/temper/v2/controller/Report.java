@@ -2,15 +2,40 @@ package org.pragmatica.temper.v2.controller;
 
 import java.util.List;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 
 /// What the controller keeps of a host's latest poll for its own functions: `h` and `free` (AD3; the book is `h - free`, so an
 /// empty book is `free == h`), the agent's `local_alarms[]` and the ids the answer to that poll revoked from `held[]`
 /// (`revoked-held`). Both alarm lists are open while the latest poll keeps them (§9: computed on read).
-public record Report(long h, long free, List<String> localAlarms, List<TicketId> revokedHeld) {
+/// `releasedAt` is the controller's time of the latest poll whose `free` was above the report before it (a slot was released), or of the host's first
+/// poll: the stored time from which a free slot is counted (`slot-unfilled`, C-QUEUE-CONVOY v2). It is absent in a report stored before it existed.
+public record Report(long h,
+                     long free,
+                     List<String> localAlarms,
+                     List<TicketId> revokedHeld,
+                     Option<UtcInstant> releasedAt) {
     public static Report report(long h, long free, List<String> localAlarms, List<TicketId> revokedHeld) {
-        return new Report(h, free, List.copyOf(localAlarms), List.copyOf(revokedHeld));
+        return new Report(h, free, List.copyOf(localAlarms), List.copyOf(revokedHeld), Option.none());
+    }
+
+    /// The report of a poll at `at` that follows `previous`: a `free` above the previous one (or no previous report) is a release at `at`.
+    public static Report report(long h,
+                                long free,
+                                List<String> localAlarms,
+                                List<TicketId> revokedHeld,
+                                Option<Report> previous,
+                                UtcInstant at) {
+        return new Report(h, free, List.copyOf(localAlarms), List.copyOf(revokedHeld), released(free, previous, at));
+    }
+
+    private static Option<UtcInstant> released(long free, Option<Report> previous, UtcInstant at) {
+        return previous.map(last -> free > last.free()
+                                    ? Option.some(at)
+                                    : last.releasedAt())
+                       .or(Option.some(at));
     }
 
     public boolean bookEmpty() {

@@ -57,7 +57,12 @@ public record Host(HostName name,
                         epoch,
                         Option.some(at),
                         tunnel,
-                        Option.some(Report.report(poll.h(), poll.free(), poll.localAlarms(), statement.revokedHeld())));
+                        Option.some(Report.report(poll.h(),
+                                                  poll.free(),
+                                                  poll.localAlarms(),
+                                                  statement.revokedHeld(),
+                                                  report,
+                                                  at)));
     }
 
     /// `POST /api/v1/hosts/{h}/tunnel`.
