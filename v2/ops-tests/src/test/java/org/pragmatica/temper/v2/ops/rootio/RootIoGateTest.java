@@ -342,13 +342,13 @@ class RootIoGateTest {
     }
 
     @Test
-    void theRealGateList_isInTheRepo_namesRootIoAndTheCutoverScripts_andTheRealTreeIsClean() throws IOException {
+    void theRealGateList_isInTheRepo_namesRootIoTheProvisionerAndTheCutoverScripts_andTheRealTreeIsClean() throws IOException {
         var list = OPS.resolve(LIST);
 
         assertThat(list).as("ops/v2/" + LIST + ": the named file set the gate reads").exists();
-        assertThat(Files.readAllLines(list)).as("the list names the helper itself and the three cutover scripts, the first callers of root-io")
-            .contains("lib/root-io", "cutover/cutover-lib.sh", "cutover/v1-stop", "cutover/temper-rollback");
-        assertThat(RootIoGate.scanOps(OPS)).as("evidence now: the cutover scripts are scanned, and no site outside root-io is left").isEmpty();
+        assertThat(Files.readAllLines(list)).as("the list names the helper itself, the provisioner and the three cutover scripts, the callers of root-io")
+            .contains("lib/root-io", "provision/temper-provision", "cutover/cutover-lib.sh", "cutover/v1-stop", "cutover/temper-rollback");
+        assertThat(RootIoGate.scanOps(OPS)).as("the real tree: every listed script is present and carries no banned form").isEmpty();
     }
 
     static Stream<String> failureDroppingForms() {
