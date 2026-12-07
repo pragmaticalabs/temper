@@ -131,4 +131,76 @@ class InstallTermsTest {
         assertThat(out.rc()).as(out.out()).isEqualTo(REFUSED);
         assertThat(fx.snapshot()).isEqualTo(before);
     }
+
+    // ---- C-V269-R1 F3: an interrupted install is completed by the rerun or refused with the recovery named; never a wedge --------------------------------
+
+    private Path libTerms() {
+        return fx.root.resolve(InstallFixture.LIB + "/terms");
+    }
+
+    @Test
+    void anEmptyLibTermsLeftByAKilledInstallIsCompletedByTheRerun() throws Exception {
+        InstallFixture.dir(libTerms());  // the kill came after root-io made the directory, before it wrote the first file
+
+        var out = fx.terms(fx.tip(), "--live");
+
+        assertThat(out.rc()).as("<<the rerun completes it>> " + out.out()).isEqualTo(0);
+        assertThat(terms).hasContent(InstallFixture.TERMS_BODY);
+        assertThat(fx.terms(fx.tip(), "--live").out()).as("<<and the next run skips>>").contains("skip terms");
+    }
+
+    @Test
+    void aLibTermsHoldingPartOfTheCommitIsCompletedByTheRerun() throws Exception {
+        Files.writeString(fx.src.resolve(InstallFixture.TERMS_SUBDIR + "/second.py"), "# second\n");
+        fx.git("add", ".");
+        fx.git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "two files");
+
+        var tip = fx.tip();
+
+        assertThat(fx.terms(tip, "--live").rc()).isEqualTo(0);
+        Files.delete(libTerms().resolve("second.py"));  // the kill came between the two files
+
+        var out = fx.terms(tip, "--live");
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(0);
+        assertThat(libTerms().resolve("second.py")).hasContent("# second\n");
+    }
+
+    @Test
+    void aLibTermsHoldingAFileTheCommitDoesNotHoldIsRefusedNamingTheRecovery() throws Exception {
+        InstallFixture.dir(libTerms());
+        Files.writeString(libTerms().resolve("foreign"), "x");
+        Files.setPosixFilePermissions(libTerms().resolve("foreign"), java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+
+        var before = fx.snapshot();
+        var out = fx.terms(fx.tip(), "--live");
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(REFUSED);
+        assertThat(out.out()).as("<<the recovery is named>>").contains("foreign", "rm -r", InstallFixture.LIB + "/terms");
+        assertThat(fx.snapshot()).isEqualTo(before);
+    }
+
+    @Test
+    void aLibTermsWhoseFileDiffersIsRefusedNamingTheRecovery() throws Exception {
+        assertThat(fx.terms(fx.tip(), "--live").rc()).isEqualTo(0);
+
+        var next = fx.commitTerms("#!/usr/bin/python3 -IS\n# another temper-terms\n");
+        var out = fx.terms(next, "--live");
+
+        assertThat(out.rc()).isEqualTo(REFUSED);
+        assertThat(out.out()).contains("rm -r", InstallFixture.LIB + "/terms");
+    }
+
+    @Test
+    void anInstallThatDoesNotReadBackIsAFailure() throws Exception {
+        fx.wrapRootIo("""
+                for a in "$@"; do [ "$a" = install-from-commit ] && { echo "installed 0 files (test hook)"; exit 0; }; done
+                exec "$(dirname "$0")/root-io.real" "$@"
+                """);
+
+        var out = fx.terms(fx.tip(), "--live");
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(4);
+        assertThat(out.out()).contains("does not read back");
+    }
 }

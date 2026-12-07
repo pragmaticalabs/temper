@@ -85,4 +85,28 @@ class ReleaseShaTest {
         assertThat(run.rc()).as("<<no commit: no release file>> " + run.out()).isNotEqualTo(0);
         assertThat(out).doesNotExist();
     }
+
+    @Test
+    void aTreeWithAModifiedTrackedFileIsRefusedAndWritesNothing() throws Exception {
+        Files.writeString(repo.resolve("pom.xml"), "<project/>\n");
+        git("add", "v2/temperd/pom.xml");
+        git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "pom");
+        Files.write(target.resolve("a-terra.zip"), new byte[] {1});
+        Files.writeString(repo.resolve("pom.xml"), "<project>edited</project>\n");  // one modified tracked file
+
+        var run = script();
+
+        assertThat(run.rc()).as("<<a RELEASE-<HEAD> file over bytes that are not HEAD's>> " + run.out()).isNotEqualTo(0);
+        assertThat(run.out()).contains("pom.xml");
+        assertThat(out).doesNotExist();
+    }
+
+    @Test
+    void anUntrackedFileDoesNotBlockTheRelease() throws Exception {
+        Files.write(target.resolve("a-terra.zip"), new byte[] {1});
+        Files.writeString(repo.resolve("scratch.txt"), "build output, not tracked");
+
+        assertThat(script().rc()).isEqualTo(0);
+        assertThat(out.resolve("RELEASE-" + tip + ".sha256")).exists();
+    }
 }
