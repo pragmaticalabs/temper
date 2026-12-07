@@ -5,10 +5,19 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.window.Window;
 import org.pragmatica.temper.v2.agent.window.WindowSample;
+import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
+import org.pragmatica.temper.v2.protocol.record.ManifestResult;
+import org.pragmatica.temper.v2.protocol.record.Summary;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
 import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -173,5 +182,71 @@ class ContainerKillReadsLostTest {
         fixture.ownGone(WindowFixture.parentOf(GROUP).substring(1));
 
         assertThat(fixture.reader().close(baseline, OWN, FAILED).isFailure()).isTrue();
+    }
+
+    /// C-R1-OOM-ATTRIB-2: the `app.slice` counter is hierarchical, so a killed container's own cgroup vanishing with it loses
+    /// nothing. Verdict mapping, unchanged: `VerdictRules.lostInWindow` (VerdictRules.java:159-165, `wouldNotPass` :113) turns a window's `lostReason`
+    /// into LOST only for a run that would not pass; `CauseTable.oom` (CauseTable.java:80) names host-oom an oom cause.
+
+    @Test
+    void aRedJobWhoseNeighbourContainerVanishedKilledReadsLostHostOom(@TempDir Path root) {
+        var window = vanishedKill(root, 1);
+
+        assertThat(window.kills()).isEqualTo(WindowKills.HOST_OOM);
+        assertThat(verdict(window, Exit.Exited.exited(1))).isEqualTo("LOST(host-oom)");
+    }
+
+    @Test
+    void aGreenJobInTheSameWindowStaysPassed(@TempDir Path root) {
+        var window = vanishedKill(root, 1);
+
+        assertThat(window.deltas().serviceOomKill()).isEqualTo(1);
+        assertThat(verdict(window, Exit.Exited.exited(0))).isEqualTo("PASSED");
+    }
+
+    @Test
+    void aRedJobWithNoServiceKillStaysRed(@TempDir Path root) {
+        var window = vanishedKill(root, 0);
+
+        assertThat(window.deltas().serviceOomKill()).isEqualTo(0);
+        assertThat(verdict(window, Exit.Exited.exited(1))).isEqualTo("FAILED(rc)");
+    }
+
+    /// The container's `<id>` cgroup is created and gone inside the window, so only the hierarchical `app.slice` counter shows it.
+    private static Window vanishedKill(Path root, long kills) {
+        var fixture = host(root);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.beside(GROUP, CONTAINER, 0, kills).serviceEvents(GROUP, 0, kills).goneBeside(GROUP, CONTAINER);
+
+        return fixture.reader().close(baseline, OWN, FAILED).unwrap();
+    }
+
+    private static String verdict(Window window, Exit exit) {
+        var at = UtcInstant.utcInstant("2026-12-02T10:00:00Z").unwrap();
+        var rc = exit instanceof Exit.Exited exited ? Option.some(exited.rc()) : Option.<Integer>none();
+        var record = TicketRecord.ticketRecord(TicketId.ticketId("t00000000001").unwrap(),
+                                               Option.none(),
+                                               "host-1",
+                                               1,
+                                               "agent-1",
+                                               at,
+                                               Option.some(at),
+                                               Option.some(at),
+                                               Option.some(at),
+                                               Option.none(),
+                                               exit,
+                                               rc,
+                                               false,
+                                               window.kills(),
+                                               window.deltas(),
+                                               Counts.counts(Counts.PluginCount.pluginCount(1, 0), Counts.PluginCount.pluginCount(0, 0)),
+                                               ManifestResult.unspecified(),
+                                               Summary.empty(),
+                                               Option.none(),
+                                               Option.none(),
+                                               Option.none()).unwrap();
+
+        return VerdictRules.verdict(record).unwrap().text();
     }
 }

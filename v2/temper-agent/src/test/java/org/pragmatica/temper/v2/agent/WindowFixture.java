@@ -146,6 +146,17 @@ final class WindowFixture {
         return own(parentOf(dockerGroup).substring(1) + "/" + name, oom, oomKill);
     }
 
+    /// A cgroup beside the docker unit that is gone at the end: a killed container's directory goes with it.
+    WindowFixture goneBeside(String dockerGroup, String name) {
+        try (var walk = Files.walk(onDisk(parentOf(dockerGroup) + "/" + name))) {
+            walk.sorted(Comparator.reverseOrder()).forEach(WindowFixture::delete);
+
+            return this;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     static String parentOf(String group) {
         return group.substring(0, group.lastIndexOf('/'));
     }
