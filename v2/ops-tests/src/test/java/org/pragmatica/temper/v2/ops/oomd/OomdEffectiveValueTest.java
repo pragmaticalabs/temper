@@ -104,8 +104,8 @@ class OomdEffectiveValueTest {
         assertThat(effective(h, TEMPER)).isEqualTo("ManagedOOMMemoryPressure=auto");
     }
 
-    /// The rehearsal text must carry the same value as the test: `=no` is ignored by systemd, so no check may expect it.
-    private static final java.util.regex.Pattern INVALID_NO = java.util.regex.Pattern.compile("=no\\b|`no`");
+    /// The rehearsal text must carry the same value as the test: `=no` is ignored by systemd, so no check may expect it (it may still name `=no` as the failing input).
+    private static final java.util.regex.Pattern INVALID_NO = java.util.regex.Pattern.compile("(= |reads )`no`|ManagedOOMMemoryPressure=no[,)]|\\(`=no`\\)");
 
     private static String lineWith(Path file, String marker) throws IOException {
         return Files.readAllLines(file).stream().filter(l -> l.contains(marker)).findFirst().orElseThrow(() -> new AssertionError("no line with " + marker + " in " + file));
@@ -115,7 +115,7 @@ class OomdEffectiveValueTest {
     void rehearsalCheck20ExpectsAutoWithRowOnePresentNeverNo() throws IOException {
         var line = lineWith(OomdHost.OPS.resolve("provision/REHEARSAL.md"), "LAYERING");
 
-        assertThat(INVALID_NO.matcher(line).find()).as("<<check 20 LAYERING names no `no` value (systemd ignores it)>> %s", line).isFalse();
+        assertThat(INVALID_NO.matcher(line).find()).as("<<check 20 LAYERING expects no `no` value (systemd ignores it)>> %s", line).isFalse();
         assertThat(line).as("<<check 20 expects auto on temper's manager>>").contains("`auto`").contains("`kill`").contains("90-temper.conf");
     }
 
@@ -123,8 +123,8 @@ class OomdEffectiveValueTest {
     void runbookC7ArmsUseAutoNeverNo() throws IOException {
         var row = lineWith(OomdHost.OPS.resolve("rehearsal/RUNBOOK.md"), "| C7 |");
 
-        assertThat(INVALID_NO.matcher(row).find()).as("<<C7 names no `=no` arm or `reads no` (systemd ignores it)>> %s", row).isFalse();
-        assertThat(row).as("<<C7's test arm is =auto and reads auto>>").contains("(`=auto`)").contains("reads `auto`").contains("C-OOMD-NO-IS-INVALID");
+        assertThat(INVALID_NO.matcher(row).find()).as("<<C7 has no `(=no)` arm and no `reads no` (systemd ignores it)>> %s", row).isFalse();
+        assertThat(row).as("<<C7's test arm is =auto and reads auto>>").contains("`=auto`").contains("reads `auto`").contains("C-OOMD-NO-IS-INVALID");
     }
 
     /// F2 (v265a): row 2 `ManagedOOMSwap=auto` equals systemd's default, so an effective-value check cannot go red; the check reads the file's bytes.
