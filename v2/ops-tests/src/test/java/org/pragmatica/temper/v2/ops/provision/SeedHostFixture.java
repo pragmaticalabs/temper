@@ -291,7 +291,7 @@ final class SeedHostFixture {
         org.assertj.core.api.Assertions.assertThat(out.rc()).as(out.out()).isEqualTo(3);
         org.assertj.core.api.Assertions.assertThat(snapshot()).isEqualTo(before);
         org.assertj.core.api.Assertions.assertThat(writeCalls(0)).isEmpty();
-        org.assertj.core.api.Assertions.assertThat(dropLines().stream().filter(l -> l.contains(" mkdir ")).toList()).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(writingDrops(0)).as("a refused run runs only read-only commands as temper").isEmpty();
     }
 
     /// `seed-host table [--through S]`: the one write table, `id stage kind path` per line (`<T>` and `<home>` unexpanded).
@@ -393,6 +393,21 @@ final class SeedHostFixture {
 
     List<String> restarts() throws IOException {
         return systemctlCalls().stream().filter(l -> l.startsWith("systemctl restart")).toList();
+    }
+
+    /// the commands a run may run as temper without changing anything: an ALLOW-list, so a `rm`, `ln`, `chmod`, `systemctl --user restart` or docker call fails by name
+    static final java.util.Set<String> READ_ONLY_DROPS = java.util.Set.of("test", "cat");
+
+    /// the tool a drop line runs: `setpriv --reuid=temper --regid=temper --init-groups TOOL ARGS`
+    static String dropVerb(String line) {
+        return Path.of(line.split(" ")[4]).getFileName().toString();
+    }
+
+    /// the drop lines from line `from` on whose tool is not on the read-only list
+    List<String> writingDrops(int from) throws IOException {
+        var lines = dropLines();
+
+        return lines.subList(from, lines.size()).stream().filter(l -> !READ_ONLY_DROPS.contains(dropVerb(l))).toList();
     }
 
     List<String> dropLines() throws IOException {

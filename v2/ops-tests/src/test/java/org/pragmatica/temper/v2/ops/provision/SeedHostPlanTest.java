@@ -75,7 +75,7 @@ class SeedHostPlanTest {
         assertThat(fx.writeCalls(rioLines)).isEmpty();
         assertThat(fx.snapshot()).isEqualTo(snapshot);
         assertThat(ledger()).hasSize(ledgerLines);
-        assertThat(fx.dropLines().subList(drops, fx.dropLines().size()).stream().filter(l -> l.contains(" mkdir ")).toList()).isEmpty();
+        assertThat(fx.writingDrops(drops)).isEmpty();
     }
 
     @Test
