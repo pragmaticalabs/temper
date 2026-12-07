@@ -400,7 +400,7 @@ class RootIoArchiveTest {
 
         assertThat(archive.length).as("<<the bomb is small on the wire>>").isLessThan(1 << 20);
         assertThat(out.rc()).as("<<past the byte cap>> " + out.err()).isEqualTo(REFUSE);
-        assertThat(out.err()).as("<<the cause: the total uncompressed size>>").contains("unpacks to " + (MAX_BYTES + 1) + " bytes").contains("more than " + MAX_BYTES);
+        assertThat(out.err()).as("<<the cause: the total uncompressed size>>").contains("unpacks to " + (MAX_BYTES + 1) + " bytes").contains("more than the " + MAX_BYTES + " install-archive accepts");
         assertNothingInstalled();
     }
 
@@ -410,7 +410,7 @@ class RootIoArchiveTest {
         var out = install(archive, sha(archive), DEST);
 
         assertThat(out.rc()).as("<<past the entry cap>> " + out.err()).isEqualTo(REFUSE);
-        assertThat(out.err()).as("<<the cause: the entry count>>").contains("holds " + (MAX_ENTRIES + 1) + " entries").contains("more than " + MAX_ENTRIES);
+        assertThat(out.err()).as("<<the cause: the entry count>>").contains("holds " + (MAX_ENTRIES + 1) + " entries").contains("more than the " + MAX_ENTRIES + " install-archive accepts");
         assertNothingInstalled();
     }
 

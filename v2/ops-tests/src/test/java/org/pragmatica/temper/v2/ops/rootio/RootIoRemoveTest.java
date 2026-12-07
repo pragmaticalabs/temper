@@ -408,7 +408,8 @@ class RootIoRemoveTest {
         var out = fx.call().run("remove", WRAPPER);
 
         assertThat(out.rc()).as("<<remove refuses a link at the wrapper path>> " + out.err()).isEqualTo(REFUSE);
-        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
+        // the wrapper is not on REMOVABLE, so the LIST refuses before the link is looked at; the symlink enforcer is pinned by the sshd and sysctl drop-in tests
+        assertThat(out.err()).as("<<the cause: the list, the wrapper is not removable>>").contains("is not on the list of paths remove unlinks");
         assertThat(target).hasContent("KEEP\n");
     }
 
