@@ -44,9 +44,9 @@ import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 /// 3. the candidates for an offer, read WITHOUT a lock: the first `SCAN_CAP` `WAITING` rows in the walk's order (the reservation is the first
 ///    ticket that fits no host, so the head is read as it is) and the first `SCAN_CAP` that the polling host can take (not pinned elsewhere,
 ///    `budget <= free`: a ticket past the head's cap is not starved behind wider ones);
-/// 4. the rows the round changed out of those candidates (an offer, an expiry) are claimed `FOR UPDATE` and must read as the round read them;
-///    a claim that finds one changed (another poll took it, a cancel sealed it) re-reads the candidates, so two polls offering concurrently
-///    take different tickets and the oldest eligible one is granted first, whichever poll commits first.
+/// 4. the rows the round changed out of those candidates (an offer, an expiry) are claimed `FOR UPDATE SKIP LOCKED` and must read as the round read them;
+///    a claim that finds one held or changed (another poll took it, a cancel sealed it) re-reads the candidates without it, so two polls offering
+///    concurrently take different tickets, the oldest ticket nobody holds is granted first, and no poll waits for a lock on a ticket.
 /// The rules are `PollRound`'s; this class reads the rows, calls it, and writes what it changed: the host, the changed tickets, the audit line
 /// of every revocation.
 /// MARKED GUESSES: a host with no row is inserted `NEW` with `H_nominal` = its reported `H` (the Fleet slice may pre-create it); the
@@ -70,9 +70,12 @@ sealed interface PollTransaction {
 
     String OTHER_OFFERS = " WHERE t.state = 'OFFERED' AND t.state_detail->>'host' <> ? ORDER BY t.id FOR UPDATE SKIP LOCKED";
 
-    String HEAD = " WHERE t.state = 'WAITING'" + ORDER;
-    String FITTING = " WHERE t.state = 'WAITING' AND (t.pin IS NULL OR t.pin = ?) AND t.budget <= ?" + ORDER;
-    String CLAIM = " WHERE t.id = ANY (string_to_array(?, ',')) AND t.state = 'WAITING' ORDER BY t.id FOR UPDATE";
+    String NOT_LOST = " AND t.id <> ALL (string_to_array(?, ','))";
+    String HEAD = " WHERE t.state = 'WAITING'" + NOT_LOST + ORDER;
+    String FITTING = " WHERE t.state = 'WAITING' AND (t.pin IS NULL OR t.pin = ?) AND t.budget <= ?" + NOT_LOST + ORDER;
+
+    String CLAIM = " WHERE t.id = ANY (string_to_array(?, ',')) AND t.state = 'WAITING' ORDER BY t.id FOR UPDATE SKIP LOCKED";
+
     /// The problem detail of a refused poll whose cause may quote the body: the status text, nothing of the body.
     String GENERIC_DETAIL = "Bad Request";
 
@@ -180,7 +183,10 @@ sealed interface PollTransaction {
                          parsed.poll().h())
                  .flatMap(_ -> hosts(tx, parsed))
                  .flatMap(hosts -> lockRows(tx, parsed, hosts))
-                 .flatMap(held -> admitted(tx, held, 0));
+                 .flatMap(held -> admitted(tx,
+                                           held,
+                                           0,
+                                           Set.of()));
     }
 
     /// (1): the polling host's own row locked, every other host as committed.
@@ -240,23 +246,31 @@ sealed interface PollTransaction {
     }
 
     /// (3), the round, (4): `attempt` counts the re-reads after a lost claim; past `MAX_REREADS` the round runs with no candidate and so offers nothing.
-    private static Promise<PollReply> admitted(SqlConnector tx, Held held, int attempt) {
-        return candidates(tx, held, attempt).flatMap(candidates -> clocked(held, candidates))
-                         .flatMap(considered -> answered(tx, held, considered, attempt));
+    /// `lost` are the candidates an earlier claim did not win (held by another transaction, or no longer as read): the re-read leaves them out, so it
+    /// reaches the oldest ticket nobody holds and never waits for a lock.
+    private static Promise<PollReply> admitted(SqlConnector tx, Held held, int attempt, Set<String> lost) {
+        return candidates(tx, held, attempt, lost).flatMap(candidates -> clocked(held, candidates))
+                         .flatMap(considered -> answered(tx, held, considered, attempt, lost));
     }
 
-    private static Promise<List<Ticket>> candidates(SqlConnector tx, Held held, int attempt) {
+    private static Promise<List<Ticket>> candidates(SqlConnector tx, Held held, int attempt, Set<String> lost) {
         return attempt >= MAX_REREADS
                ? Promise.success(List.of())
-               : tx.queryList(TicketRows.SELECT_ROWS + HEAD, TicketRows::ticket)
-                   .flatMap(head -> fittingBehind(tx, held, head));
+               : tx.queryList(TicketRows.SELECT_ROWS + HEAD,
+                              TicketRows::ticket,
+                              String.join(",", lost))
+                   .flatMap(head -> fittingBehind(tx, held, head, lost));
     }
 
-    private static Promise<List<Ticket>> fittingBehind(SqlConnector tx, Held held, List<Ticket> head) {
+    private static Promise<List<Ticket>> fittingBehind(SqlConnector tx,
+                                                       Held held,
+                                                       List<Ticket> head,
+                                                       Set<String> lost) {
         return tx.queryList(TicketRows.SELECT_ROWS + FITTING,
                             TicketRows::ticket,
                             held.parsed().host().text(),
-                            held.parsed().poll().free())
+                            held.parsed().poll().free(),
+                            String.join(",", lost))
                  .map(fitting -> unheld(held, head, fitting));
     }
 
@@ -291,7 +305,11 @@ sealed interface PollTransaction {
                      .orElse("");
     }
 
-    private static Promise<PollReply> answered(SqlConnector tx, Held held, Considered considered, int attempt) {
+    private static Promise<PollReply> answered(SqlConnector tx,
+                                               Held held,
+                                               Considered considered,
+                                               int attempt,
+                                               Set<String> lost) {
         var locked = considered.locked();
 
         return switch (PollRound.round(locked.host(),
@@ -300,26 +318,44 @@ sealed interface PollTransaction {
                                        locked.fleet(),
                                        locked.clock())) {
             case Gone _ -> Promise.success(PollReply.gone());
-            case Answered answered -> claimed(tx, considered.claims(answered)).flatMap(won -> won
-                                                                                              ? stored(tx,
-                                                                                                       locked,
-                                                                                                       answered)
-                                                                                              : admitted(tx,
-                                                                                                         held,
-                                                                                                         attempt + 1));
+            case Answered answered -> claimed(tx, considered.claims(answered)).flatMap(losses -> losses.isEmpty()
+                                                                                                 ? stored(tx,
+                                                                                                          locked,
+                                                                                                          answered)
+                                                                                                 : admitted(tx,
+                                                                                                            held,
+                                                                                                            attempt + 1,
+                                                                                                            union(lost,
+                                                                                                                  losses)));
         };
     }
 
-    /// (4): every candidate the round changed is locked and must be, in the table, the row the round read. A row that is gone, no longer `WAITING` or
-    /// changed (an offer by another poll, a cancel, a lapse written by another poll) is not in the result, or differs: the round is read again.
-    private static Promise<Boolean> claimed(SqlConnector tx, List<Ticket> read) {
+    /// (4): every candidate the round changed is claimed `FOR UPDATE SKIP LOCKED` and must be, in the table, the row the round read. The result is the ids that
+    /// are not: a row held by another transaction, gone, no longer `WAITING` or changed (an offer by another poll, a cancel, a lapse written by another poll).
+    /// None lost means the round's offers stand; otherwise the round is read again without them.
+    private static Promise<Set<String>> claimed(SqlConnector tx, List<Ticket> read) {
         return read.isEmpty()
-               ? Promise.success(true)
+               ? Promise.success(Set.of())
                : tx.queryList(TicketRows.SELECT_ROWS + CLAIM,
                               TicketRows::ticket,
                               read.stream().map(row -> row.id()
                                                           .text()).collect(Collectors.joining(",")))
-                   .map(found -> Set.copyOf(found).equals(Set.copyOf(read)));
+                   .map(found -> lostFrom(read,
+                                          Set.copyOf(found)));
+    }
+
+    private static Set<String> lostFrom(List<Ticket> read, Set<Ticket> found) {
+        return read.stream()
+                   .filter(row -> !found.contains(row))
+                   .map(row -> row.id()
+                                  .text())
+                   .collect(Collectors.toSet());
+    }
+
+    private static Set<String> union(Set<String> first, Set<String> second) {
+        return Stream.concat(first.stream(),
+                             second.stream())
+                     .collect(Collectors.toSet());
     }
 
     private static Promise<PollReply> stored(SqlConnector tx, Locked locked, Answered answered) {

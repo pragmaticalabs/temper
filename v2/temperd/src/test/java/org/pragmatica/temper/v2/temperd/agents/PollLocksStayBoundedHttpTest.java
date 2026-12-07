@@ -49,7 +49,9 @@ class PollLocksStayBoundedHttpTest extends AgentsTestBase {
     void poll_withTwoHundredWaitingBehindWiderOnes_offersTheOldestThatFits() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
         insertWaiting(WAITING);
-        sql("UPDATE tickets SET budget = 2 WHERE id <= '" + idOf(150) + "'");
+        // wider than every host's H_nominal (1000): they reserve nothing (F14), they only wait, so the walk passes them (a wider ticket that a host
+        // could hold would reserve the polling host, and rightly offer nothing behind it)
+        sql("UPDATE tickets SET budget = 2000 WHERE id <= '" + idOf(150) + "'");
 
         var answer = answer(post(HOST_A, pollFree(1, 1, List.of())));
 
