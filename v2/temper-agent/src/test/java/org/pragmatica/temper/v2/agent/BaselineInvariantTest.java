@@ -183,12 +183,12 @@ class BaselineInvariantTest {
     @Test
     void everyBaselineRecordRefusesANegativeCounterAtConstruction() {
         var at = UtcInstant.utcInstant(WindowFixture.START).unwrap();
-        var docker = DockerMark.dockerMark(0, 0, ENTER);
+        var docker = DockerMark.dockerMark(0, 0, 0, ENTER);
 
         assertThatThrownBy(() -> EventCounts.eventCounts(-1, 0)).hasMessageContaining("EventCounts.oomKill");
         assertThatThrownBy(() -> EventCounts.eventCounts(0, -1)).hasMessageContaining("EventCounts.oom");
-        assertThatThrownBy(() -> DockerMark.dockerMark(-1, 0, ENTER)).hasMessageContaining("DockerMark.oomKill");
-        assertThatThrownBy(() -> DockerMark.dockerMark(0, -1, ENTER)).hasMessageContaining("DockerMark.restarts");
+        assertThatThrownBy(() -> DockerMark.dockerMark(-1, 0, 0, ENTER)).hasMessageContaining("DockerMark.oomKill");
+        assertThatThrownBy(() -> DockerMark.dockerMark(0, 0, -1, ENTER)).hasMessageContaining("DockerMark.restarts");
         assertThatThrownBy(() -> WindowSample.windowSample(at, -1, Map.of(), 0, docker)).hasMessageContaining("WindowSample.vmstat");
         assertThatThrownBy(() -> WindowSample.windowSample(at, 0, Map.of(), -1, docker)).hasMessageContaining("WindowSample.queueOomLocal");
     }

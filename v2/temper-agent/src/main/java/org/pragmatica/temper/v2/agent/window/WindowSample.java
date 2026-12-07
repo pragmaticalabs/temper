@@ -51,15 +51,17 @@ public record WindowSample(UtcInstant at,
         return Result.all(Counter.since(baseline.vmstat, vmstat),
                           rootDeltas(baseline.roots),
                           Counter.since(baseline.queueOomLocal, queueOomLocal),
-                          docker.oomKillSince(baseline.docker))
-                     .map((vmstatKills, rootChildren, queueKills, dockerKills) -> WindowDeltas.windowDeltas(vmstatKills,
-                                                                                                            rootChildren,
-                                                                                                            queueKills,
-                                                                                                            own.oom(),
-                                                                                                            own.oomKill(),
-                                                                                                            dockerKills,
-                                                                                                            docker.restartedSince(baseline.docker),
-                                                                                                            journalGlobalKill));
+                          docker.oomKillSince(baseline.docker),
+                          docker.serviceOomKillSince(baseline.docker))
+                     .map((vmstatKills, rootChildren, queueKills, dockerKills, serviceKills) -> WindowDeltas.windowDeltas(vmstatKills,
+                                                                                                                          rootChildren,
+                                                                                                                          queueKills,
+                                                                                                                          own.oom(),
+                                                                                                                          own.oomKill(),
+                                                                                                                          dockerKills,
+                                                                                                                          serviceKills,
+                                                                                                                          docker.restartedSince(baseline.docker),
+                                                                                                                          journalGlobalKill));
     }
 
     /// One delta per root child read at the end; a baseline child with no end entry is dropped, and the drop loses no kill (F216-1).

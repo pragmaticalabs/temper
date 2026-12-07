@@ -132,7 +132,7 @@ final class WindowFixture {
 
         return controlGroup.isEmpty()
                ? this
-               : own(controlGroup.substring(1), 0, oomKill);
+               : own(controlGroup.substring(1), 0, oomKill).serviceEvents(controlGroup, 0, oomKill);
     }
 
     /// The `memory.events` of the cgroup that holds the docker unit (its `app.slice`): hierarchical, so it counts the unit, the

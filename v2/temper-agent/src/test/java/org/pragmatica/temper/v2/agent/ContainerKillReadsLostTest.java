@@ -147,4 +147,31 @@ class ContainerKillReadsLostTest {
     void aWindowWithNoKillStaysNone(@TempDir Path root) {
         assertThat(closed(host(root), FAILED)).isEqualTo(WindowKills.NONE);
     }
+
+    /// The service's counter follows the unit's rule: a restart of the unit may begin its cgroup again at zero (the end is the
+    /// delta); without a restart a lower end is a failure, never a delta.
+    @Test
+    void theServiceCounterResetsLikeTheUnitsAndOtherwiseNeverGoesBackwards(@TempDir Path root) {
+        var fixture = host(root).docker(0, ENTER, GROUP, 0).serviceEvents(GROUP, 0, 5);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.serviceEvents(GROUP, 0, 2);
+        assertThat(fixture.reader().close(baseline, OWN, FAILED).isFailure()).isTrue();
+
+        fixture.docker(1, ENTER, GROUP, 0).serviceEvents(GROUP, 0, 2);
+        var window = fixture.reader().close(baseline, OWN, FAILED).unwrap();
+        assertThat(window.deltas().serviceOomKill()).isEqualTo(2);
+        assertThat(window.kills()).isEqualTo(WindowKills.DOCKER_RESTART);
+    }
+
+    /// A service cgroup that cannot be read is a failure of the close, never "no kills" (as every host read).
+    @Test
+    void aServiceCgroupThatIsGoneFailsTheCloseNeverReadsZero(@TempDir Path root) {
+        var fixture = host(root);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.ownGone(WindowFixture.parentOf(GROUP).substring(1));
+
+        assertThat(fixture.reader().close(baseline, OWN, FAILED).isFailure()).isTrue();
+    }
 }
