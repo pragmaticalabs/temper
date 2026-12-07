@@ -117,11 +117,6 @@ public record DiskTicketBytes(TicketFiles files, HostFiles host, Path root, Stri
     }
 
     @Override
-    public Unit created(TicketId id) {
-        return files.created(id);
-    }
-
-    @Override
     public Result<Option<byte[]>> findBytes(TicketId id, String file) {
         var path = dir + "/" + id.value() + "/" + file;
 

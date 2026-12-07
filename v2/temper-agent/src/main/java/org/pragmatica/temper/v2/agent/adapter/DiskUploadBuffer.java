@@ -22,13 +22,6 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// is only what a file proven absent says (the three-way read of `HostFiles`; a file-existence probe answers `false` for a
 /// path it cannot see). No failure text carries a file's content.
 public sealed interface DiskUploadBuffer {
-    static UploadBuffer diskUploadBuffer(Path tickets) {
-        return diskUploadBuffer(tickets,
-                                DiskTickets.diskTickets(HostDirectories.rootedDirectories(tickets),
-                                                        HostAdapters.rootedFiles(tickets),
-                                                        "/"));
-    }
-
     /// The buffer that finds the half-cleaned tickets in the agent's own listing of the tickets (`TicketFiles`, shared with the poll) and does not read a ticket proven settled (#258).
     static UploadBuffer diskUploadBuffer(Path tickets, TicketFiles listing) {
         return new UploadBuffer() {

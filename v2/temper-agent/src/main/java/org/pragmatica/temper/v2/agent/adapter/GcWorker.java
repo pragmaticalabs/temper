@@ -36,14 +36,14 @@ public final class GcWorker {
     private static final String COLLECTION = "gc";
 
     private final Path root;
-    private final Option<TicketFiles> tickets;
+    private final TicketFiles tickets;
     private final ExecutorService worker;
     private final Clock clock;
     private final Consumer<TicketAlarm> alarms;
     private final Map<String, Future<Result<Unit>>> flying = new ConcurrentHashMap<>();
 
     private GcWorker(Path root,
-                     Option<TicketFiles> tickets,
+                     TicketFiles tickets,
                      ExecutorService worker,
                      Clock clock,
                      Consumer<TicketAlarm> alarms) {
@@ -54,17 +54,13 @@ public final class GcWorker {
         this.alarms = alarms;
     }
 
-    public static GcWorker gcWorker(Path root, ExecutorService worker, Clock clock, Consumer<TicketAlarm> alarms) {
-        return new GcWorker(root, Option.none(), worker, clock, alarms);
-    }
-
     /// The collector over the agent's own reading of `tickets/` (`DiskTickets`): it reads the listing of the poll that handed it the work, and a ticket proven settled is not read again (#258).
     public static GcWorker gcWorker(Path root,
                                     TicketFiles tickets,
                                     ExecutorService worker,
                                     Clock clock,
                                     Consumer<TicketAlarm> alarms) {
-        return new GcWorker(root, Option.some(tickets), worker, clock, alarms);
+        return new GcWorker(root, tickets, worker, clock, alarms);
     }
 
     /// Starts a collection on the worker unless one is in flight, and returns without waiting for it.
@@ -92,9 +88,7 @@ public final class GcWorker {
     }
 
     private Result<List<GcTicket>> read() {
-        return tickets.map(known -> GcTickets.read(root.resolve("tickets"),
-                                                   known))
-                      .or(() -> GcTickets.read(root.resolve("tickets")));
+        return GcTickets.read(root.resolve("tickets"), tickets);
     }
 
     private Result<List<GcTicket>> withOrphans(List<GcTicket> tickets) {
