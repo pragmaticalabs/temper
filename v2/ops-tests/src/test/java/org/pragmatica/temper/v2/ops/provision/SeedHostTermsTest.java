@@ -202,6 +202,7 @@ class SeedHostTermsTest {
     }
 
     private void deleteRows() throws Exception {
+        fx.resetLogs();
         fx.unplant("etc/temper/ledger");
 
         for (var r : fx.table()) {

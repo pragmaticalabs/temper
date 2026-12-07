@@ -51,7 +51,7 @@ class SeedHostWriteTableTest {
 
         assertThat(table.stream().map(r -> r[0]).toList()).containsExactlyInAnyOrder("w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8", "w9", "w13", "w14", "w18", "wp1", "wp2", "w12");
         assertWrites(table);
-        assertThat(fx.table("--through", "S3")).isEqualTo(table);
+        assertThat(fx.table("--through", "S3")).usingRecursiveComparison().isEqualTo(table);
     }
 
     @Test

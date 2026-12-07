@@ -226,7 +226,7 @@ final class SeedHostFixture {
 
         Files.copy(script, installed, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         Files.copy(ROOT_IO, real, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        Files.writeString(wrapper, wrapperText(Files.readString(ROOT_IO).contains("\"symlink\""), Files.readString(ROOT_IO).contains("90-temper-ports.conf")));
+        Files.writeString(wrapper, wrapperText(Files.readString(ROOT_IO).contains("\"symlink\""), Files.readString(ROOT_IO).contains("90-temper-ports.conf"), Files.readString(ROOT_IO).contains("user-[1-9]")));
 
         for (var p : List.of(installed, real, wrapper)) {
             Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
@@ -241,7 +241,7 @@ final class SeedHostFixture {
 
     /// The root-io wrapper (while root-io's REMOVABLE list lacks the three port rows, `remove` of them is the same shim): logs `SUB ARGS` (global options dropped) to rio.log, then runs the real one. When the real root-io lacks `symlink` or
     /// `remove`, those two are a test shim (an atomic link, an unlink) that refuses anything the NEW verbs would refuse for a bare name or `../name`.
-    private static String wrapperText(boolean realHasVerbs, boolean realRemovesPorts) {
+    private static String wrapperText(boolean realHasVerbs, boolean realRemovesPorts, boolean realRemovesUidSlice) {
         return """
                 #!/bin/bash
                 D="$(cd "$(dirname "$0")" && pwd)"; WORK="$D/../../.."
@@ -262,16 +262,17 @@ final class SeedHostFixture {
                   mkdir -p "$(dirname "$root$link")" && ln -sfn "$target" "$root$link" || exit 13
                   exit 0
                 fi
-                isport=false
-                case "${rest[0]}" in /etc/sysctl.d/90-temper-ports.conf|/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf) isport=true;; esac
-                if [ "$sub" = remove ] && { [ "%s" = false ] || { [ "$isport" = true ] && [ "%s" = false ]; }; }; then
+                shimpath=false
+                case "${rest[0]}" in /etc/systemd/system/user-[0-9]*.slice.d/90-temper.conf) [ "%s" = false ] && shimpath=true;; esac
+                case "${rest[0]}" in /etc/sysctl.d/90-temper-ports.conf|/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf) [ "%s" = false ] && shimpath=true;; esac
+                if [ "$sub" = remove ] && { [ "%s" = false ] || [ "$shimpath" = true ]; }; then
                   p=${rest[0]}
                   [ -e "$root$p" ] || [ -L "$root$p" ] || { echo "ABSENT: $p" >&2; exit 10; }
                   rm -f "$root$p" || exit 13
                   exit 0
                 fi
                 exec "$D/root-io.real" "$@"
-                """.formatted(realHasVerbs, realHasVerbs, realRemovesPorts);
+                """.formatted(realHasVerbs, realRemovesUidSlice, realRemovesPorts, realHasVerbs);
     }
 
     static String uid() throws IOException, InterruptedException {
@@ -390,6 +391,13 @@ final class SeedHostFixture {
         return calls;
     }
 
+    /// the logs of the runs so far are emptied: the next run is read alone
+    void resetLogs() throws IOException {
+        for (var log : List.of(rioLog, drops, trace)) {
+            Files.writeString(log, "");
+        }
+    }
+
     int rioLines() throws IOException {
         var text = rioLog();
 
@@ -482,6 +490,8 @@ final class SeedHostFixture {
     /// Every file, directory and link under the root with its type, mode and bytes: two equal snapshots are a byte-identical root.
     Map<String, String> snapshot() throws IOException {
         var m = new TreeMap<String, String>();
+
+        tighten();
 
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             @Override

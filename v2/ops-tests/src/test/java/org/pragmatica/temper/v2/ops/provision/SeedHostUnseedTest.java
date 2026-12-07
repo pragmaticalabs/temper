@@ -176,7 +176,7 @@ class SeedHostUnseedTest {
     @Test
     void aDerivedFileWithOtherNumbersIsRemovedAsSeedHostsOwn() throws Exception {
         seeded();
-        Files.writeString(fx.root.resolve("etc/systemd/system/temper.slice"), "[Unit]\nDescription=temper party\n\n[Slice]\nMemoryMax=12345\nMemorySwapMax=0\nDelegate=yes\n");
+        Files.writeString(fx.root.resolve("etc/systemd/system/temper.slice"), "[Unit]\nDescription=temper party\n\n[Slice]\nMemoryMax=12345\nMemorySwapMax=0\n");
 
         var out = fx.unseed();
 
