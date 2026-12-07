@@ -122,9 +122,9 @@ class TicketListingGrowsWithTheTicketsDirectoryTest {
     }
 
     /// C-V2-TICKET-SCAN-2 (i) and its failing input (CTO). The work of a quiet poll does not grow with the number of SETTLED tickets (sealed, durable, uploaded: `SettledTicketsFixture`).
-    /// [guess, lead] "Equal" means the TOTAL ticket-file reads per quiet poll are the same number at N=10 and at N=6000, not the same count per ticket: today that total grows by 8 per ticket.
+    /// CTO C-V2-TICKET-SCAN-2 confirmed: "equal" means the TOTAL ticket-file reads per quiet poll are the same number at N=10 and at N=6000, not the same count per ticket: today that total grows by 8 per ticket.
     /// FAILING INPUT: 6000 settled tickets plus ONE new (accepted) one. The poll must read the new one and must not read any of the 6000. The reads counted are `HostFiles.find` and `present`
-    /// under `DiskTickets`/`DiskTicketBytes` (each byte read of a record is preceded by a counted `present`); the listing is not a read (that is (ii)).
+    /// under `DiskTickets`/`DiskTicketBytes` (each byte read of a record is preceded by a counted `present`); the single listing of tickets/ is not counted (that is (ii)).
     @Test
     @Disabled("#258 C-V2-TICKET-SCAN-2 (i): a quiet poll reads every settled ticket's files, 8 reads per ticket today, so reads grow with N; the fix is a poll that skips settled tickets, level B after cutover")
     void aQuietPoll_readsAsManyTicketFilesAtSixThousandSettledAsAtTen_andOnlyTheNewOneOfSixThousandAndOne(@TempDir Path root, @TempDir Path templateState, @TempDir Path stateA, @TempDir Path hostA, @TempDir Path stateB,
