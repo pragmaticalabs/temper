@@ -260,10 +260,20 @@ def check_lib(sums_bytes, jars, where):
             raise Refuse("%s: lib/%s differs from SHA256SUMS" % (where, name))
 
 
+def parents_of(path):
+    """every directory above `path`: a/b/c -> a, a/b"""
+    parts = path.split("/")
+    return ["/".join(parts[:j]) for j in range(1, len(parts))]
+
+
 def archive_files(data):
+    """({path: bytes} of every file the archive holds, {path} of every directory it holds or implies); REFUSE for an archive that is not a readable zip."""
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
-        return {i.filename: zf.read(i) for i in zf.infolist() if not i.is_dir()}
+        files = {i.filename: zf.read(i) for i in zf.infolist() if not i.is_dir()}
+        dirs = {i.filename.rstrip("/") for i in zf.infolist() if i.is_dir()}
+        dirs |= {d for f in files for d in parents_of(f)}
+        return files, dirs
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, ValueError, zlib.error) as e:
         raise Refuse("the archive is not a readable zip: %s" % e)
 
@@ -288,16 +298,43 @@ def controller_source(ctx):
     stated = [l.split("  ", 1)[0] for l in text.decode("utf-8", "replace").splitlines() if l.endswith("  " + os.path.basename(a.zip))]
     if stated != [a.sha256]:
         raise Refuse("%s does not state sha256 %s for %s" % (release, a.sha256, os.path.basename(a.zip)))
-    files = archive_files(zip_bytes)
+    files, dirs = archive_files(zip_bytes)
     sums = files.get("SHA256SUMS")
     if sums is None:
         raise Refuse("the archive has no SHA256SUMS")
     check_lib(sums, {n[4:]: b for n, b in files.items() if n.startswith("lib/")}, "the archive")
-    return zip_bytes, sums
+    return zip_bytes, sums, files, dirs
 
 
-def verify_installed(ctx, dest, sums):
-    """the installed tree is this release's: its SHA256SUMS is the archive's and every jar on disk matches it. REFUSE (Failed once acting)."""
+def check_tree(ctx, root, files, dirs, allow_missing=False):
+    """the tree at `root` holds exactly `files` ({path: bytes}) in `dirs` ({path}), byte for byte, and nothing else; with allow_missing a file or directory
+    may be absent (an interrupted install). REFUSE naming the first path off."""
+    def walk(rel):
+        here = root + ("/" + rel if rel else "")
+        names = list_names(ctx, here)
+        for name in names:
+            path = rel + "/" + name if rel else name
+            if path in files:
+                data = read_bytes(ctx, root + "/" + path)
+                if data is None:
+                    raise Refuse("%s/%s vanished while it was read" % (root, path))
+                if data != files[path]:
+                    raise Refuse("%s/%s differs from the archive's" % (root, path))
+            elif path in dirs:
+                walk(path)
+            else:
+                raise Refuse("%s/%s is not in the archive" % (root, path))
+        if not allow_missing:
+            for want in sorted(files.keys() | dirs):
+                if posixpath.dirname(want) == rel and posixpath.basename(want) not in names:
+                    raise Refuse("%s/%s is missing" % (root, want))
+    walk("")
+
+
+def verify_installed(ctx, dest, s):
+    """the installed tree is this release's: its SHA256SUMS is the archive's, every jar on disk matches it, and EVERY file the archive holds is there byte for
+    byte (application/, bin/, lib/, everything) with no file or directory the archive does not hold. REFUSE (Failed once acting)."""
+    sums, files, dirs = s[1], s[2], s[3]
     have = read_bytes(ctx, dest + "/SHA256SUMS")
     if have != sums:
         raise Refuse("%s/SHA256SUMS is missing or differs from the archive's" % dest)
@@ -308,13 +345,14 @@ def verify_installed(ctx, dest, sums):
             raise Refuse("%s/lib/%s vanished while it was read" % (dest, name))
         jars[name] = data
     check_lib(sums, jars, dest)
+    check_tree(ctx, dest, files, dirs)
 
 
 def plan_controller_dir(ctx, s):
     dest = controller_dest(ctx)
     if not exists(ctx, dest):
         return "DO", "unpack the archive into %s (root-owned, a-w)" % dest, "rm -r " + dest
-    verify_installed(ctx, dest, s[1])
+    verify_installed(ctx, dest, s)
     return "SKIP", "%s holds this release" % dest, ""
 
 
@@ -324,7 +362,7 @@ def act_controller_dir(ctx, s):
         check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", SRV), "mkdir " + SRV)
     check(ctx, rio(ctx, "install-archive", "--sha256", ctx.args.sha256, dest, data=s[0]), "install-archive " + dest)
     try:
-        verify_installed(ctx, dest, s[1])
+        verify_installed(ctx, dest, s)
     except Refuse as e:
         raise Failed("%s: the installed tree is not the release (%s); the link was NOT moved" % (dest, e))
 
@@ -384,7 +422,14 @@ def plan_terms(ctx, files):
     if not exists(ctx, TERMS_DEST):
         return "DO", "install %s from the commit into %s (root-owned)" % (TERMS_SUBDIR, TERMS_DEST), "rm -r " + TERMS_DEST
     if not terms_matches(ctx, files):
-        raise Refuse("%s exists and differs from the commit (bytes, mode, owner or names); no upgrade path" % TERMS_DEST)
+        # an install that was killed part way leaves a strict part of the commit's tree (an empty directory, some of its files): root-io completes it.
+        # Anything else (a differing byte, a name the commit does not hold) is foreign: no upgrade path.
+        paths = {p: d for p, (m, d) in files.items()}
+        try:
+            check_tree(ctx, TERMS_DEST, paths, {d for p in paths for d in parents_of(p)}, allow_missing=True)
+        except Refuse as e:
+            raise Refuse("%s exists and differs from the commit (%s); no upgrade path. Recovery: as root `rm -r %s`, then run this again" % (TERMS_DEST, e, TERMS_DEST))
+        return "DO", "complete the interrupted install of %s from the commit (root-owned)" % TERMS_DEST, "rm -r " + TERMS_DEST
     return "SKIP", "%s holds the commit's temper-terms" % TERMS_DEST, ""
 
 
