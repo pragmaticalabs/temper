@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
+import org.pragmatica.temper.v2.cli.adapter.ProtocolSubmitCodec;
 import org.pragmatica.temper.v2.cli.wait.Reads;
 import org.pragmatica.temper.v2.cli.wait.TicketReading;
 
@@ -97,7 +98,11 @@ class LogTailClientTest {
                        () -> Instant.parse("2026-12-05T10:00:00Z"),
                        _ -> Unit.unit(),
                        Option::none,
-                       (_, _) -> Result.success(Unit.unit()));
+                       (_, _) -> Result.success(Unit.unit()),
+                       (_, _) -> {
+                           throw new AssertionError("log bundles nothing");
+                       },
+                       ProtocolSubmitCodec.PROTOCOL);
     }
 
     private record LogOnly(Result<String> log) implements Wire {
@@ -133,6 +138,16 @@ class LogTailClientTest {
 
         @Override
         public Result<String> cancel(String ticketId, String lane) {
+            throw new AssertionError("log reads only the log route");
+        }
+
+        @Override
+        public Result<String> upload(byte[] bundle) {
+            throw new AssertionError("log reads only the log route");
+        }
+
+        @Override
+        public Result<String> submit(String body) {
             throw new AssertionError("log reads only the log route");
         }
     }
