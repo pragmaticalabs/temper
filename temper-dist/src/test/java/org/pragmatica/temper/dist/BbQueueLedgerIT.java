@@ -410,6 +410,123 @@ class BbQueueLedgerIT {
         }
     }
 
+    /// O-1207-QUEUE2 (C-QUEUE-CONVOY fix 2): one reap reads the process table ONCE, whatever the number of tickets (it was one pgrep per
+    /// waiting ticket, ~3 s of lock hold at N=50 with the lock held in every sample). `ps` and `pgrep` on PATH are counting wrappers that
+    /// call the real tool; 50 waiting tickets (49 dead waiters, 1 live) and 3 running ones (dead waiter, nothing else; a live reactor in its
+    /// checkout; a live waiter) go through one `reap`, and the call count must be 1. The outcomes are asserted too, so a reap that stops
+    /// early cannot pass. Mutation: waiter_alive back to its own pgrep -> the count is red (it is 50+ today).
+    @Test
+    void reap_readsTheProcessTableOnce_whateverTheNumberOfTickets() throws Exception {
+        var calls = dir.resolve("table-calls");
+        var wrappers = Files.createDirectories(dir.resolve("wrappers"));
+        var live = "w-live-" + BbFixtures.RUN;
+        var runDead = "r-dead-" + BbFixtures.RUN;
+        var runReactor = "r-reactor-" + BbFixtures.RUN;
+        var runLive = "r-live-" + BbFixtures.RUN;
+        var started = new ArrayList<Process>();
+
+        for (var tool : List.of("ps", "pgrep")) {
+            BbFixtures.executable(wrappers.resolve(tool),
+                                  "#!/bin/sh\necho \"" + tool + " $*\" >> \"" + calls + "\"\nexec \"" + realTool(tool) + "\" \"$@\"\n");
+        }
+
+        var dead = new ArrayList<String>();
+
+        for (var i = 0; i < 49; i++) {
+            dead.add("w-dead" + i + "-" + BbFixtures.RUN);
+            ticket("waiting", dead.get(i), dir);
+        }
+
+        ticket("waiting", live, dir);
+        var reactorCo = Files.createDirectories(dir.resolve("work").resolve("reactor-co"));
+
+        ticket("running", runDead, Files.createDirectories(dir.resolve("work").resolve("dead-co")));
+        ticket("running", runReactor, reactorCo);
+        ticket("running", runLive, dir);
+
+        try {
+            started.add(BbFixtures.process("bash", "-c", "sleep 600; :", "bb-build __run " + live).start());
+            started.add(BbFixtures.process("bash", "-c", "sleep 600; :", "bb-build __run " + runLive).start());
+            started.add(BbFixtures.process(List.of("bash", "-c", "sleep 600; :", "qc1-fake-reactor"), Map.of()).directory(reactorCo.toFile()).start());
+            assertThat(within(10_000, () -> alive(live) && alive(runLive))).as("the two live waiters are visible to pgrep").isTrue();
+            Files.deleteIfExists(calls);
+            var run = lib("r=$(reap); echo \"reap=$r\"",
+                          Map.of("PATH", wrappers + ":" + System.getenv("PATH"), "BB_TEST_REACTOR_PATTERN", "[q]c1-fake-reactor"));
+
+            assertThat(run.rc()).as(run.stdout() + run.stderr()).isZero();
+            assertThat(run.stdout().strip()).as(run.stderr()).isEqualTo("reap=0");
+            for (var id : dead) {
+                assertThat(in("done", id)).as(id + ": a dead waiter's ticket is abandoned").isTrue();
+            }
+
+            assertThat(in("waiting", live)).as("a live waiter's ticket stays waiting").isTrue();
+            assertThat(in("done", runDead)).as("a running ticket with no waiter, no launch and no reactor is orphaned").isTrue();
+            assertThat(in("running", runReactor)).as("a running ticket whose reactor still runs in its checkout stays").isTrue();
+            assertThat(in("running", runLive)).as("a running ticket with a live waiter stays").isTrue();
+            assertThat(Files.exists(calls) ? Files.readAllLines(calls) : List.<String>of())
+                      .as("ps/pgrep calls of ONE reap over 53 tickets").hasSize(1);
+        } finally {
+            started.forEach(BbFixtures::destroyTree);
+        }
+    }
+
+    /// The reap semantics the snapshot must keep, one process table read or not: a dead waiter's ticket is abandoned (rc 9 for its poller),
+    /// a live one is kept, and a waiting ticket whose checkout directory is gone has its waiter stopped by PID and is abandoned.
+    /// Mutation: waiter_pids answers nothing -> the waiter of the removed checkout survives and this is red.
+    @Test
+    void reap_abandonsADeadWaiter_keepsALiveOne_andStopsTheWaiterOfARemovedCheckout() throws Exception {
+        var dead = "w-dead-" + BbFixtures.RUN;
+        var live = "w-live-" + BbFixtures.RUN;
+        var gone = "w-gone-" + BbFixtures.RUN;
+        var started = new ArrayList<Process>();
+
+        ticket("waiting", dead, dir);
+        ticket("waiting", live, dir);
+        ticket("waiting", gone, dir.resolve("work").resolve("removed-co"));
+
+        try {
+            var liveWaiter = BbFixtures.process("bash", "-c", "sleep 600; :", "bb-build __run " + live).start();
+            var goneWaiter = BbFixtures.process("bash", "-c", "sleep 600; :", "bb-build __run " + gone).start();
+
+            started.add(liveWaiter);
+            started.add(goneWaiter);
+            assertThat(within(10_000, () -> alive(live) && alive(gone))).as("both waiters are visible to pgrep").isTrue();
+            var run = lib("r=$(reap); echo \"reap=$r\"", Map.of());
+
+            assertThat(run.rc()).as(run.stdout() + run.stderr()).isZero();
+            assertThat(Files.readString(queue.resolve("done").resolve(dead))).as("a dead waiter's ticket is abandoned").contains("state=abandoned");
+            assertThat(in("waiting", live)).as("a live waiter's ticket stays waiting").isTrue();
+            assertThat(liveWaiter.isAlive()).as("and its waiter is left alone").isTrue();
+            assertThat(Files.readString(queue.resolve("done").resolve(gone))).as("a removed checkout's ticket is abandoned").contains("state=abandoned");
+            assertThat(within(10_000, () -> !goneWaiter.isAlive())).as("its waiter is stopped by PID").isTrue();
+        } finally {
+            started.forEach(BbFixtures::destroyTree);
+        }
+    }
+
+    private Path ticket(String state, String id, Path co) throws Exception {
+        return Files.writeString(queue.resolve(state).resolve(id),
+                                 "owner=" + ME + "\ncap=5\ncreated=" + (System.currentTimeMillis() * 1_000_000L) + "\nco=" + co + "\nargs=-B install\n");
+    }
+
+    private boolean alive(String id) {
+        try {
+            return !BbFixtures.waiters(id).isEmpty();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String realTool(String tool) {
+        for (var d : System.getenv("PATH").split(":")) {
+            if (Files.isExecutable(Path.of(d, tool))) {
+                return Path.of(d, tool).toString();
+            }
+        }
+
+        throw new IllegalStateException("no " + tool + " on PATH");
+    }
+
     @Test
     void aSecondWaiter_takesASlot_whileTheFirstLaunchRuns() throws Exception {
         Files.writeString(capFile, "2\n");
