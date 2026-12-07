@@ -146,12 +146,12 @@ universe() {
 }
 
 # props <scope> unit...: PROPS = one line per unit AS ASKED (an alias keeps the name asked for): name|UnitFileState|ActiveState|User|Triggers|exec|wd
-# (exec = the path of ExecStart). A manager that does not answer REFUSES.
+# (exec = the path of ExecStart). A manager that does not answer REFUSES (RED after the first act), unless PROPS_SOFT=1: then props returns 1.
 props() {
   local scope=$1; shift
   PROPS=
   [ $# -gt 0 ] || return 0
-  hrs "$scope" show --no-pager -p Id -p User -p Triggers -p UnitFileState -p ActiveState -p ExecStart -p WorkingDirectory "$@" || bail "systemctl ($scope) does not answer"
+  hrs "$scope" show --no-pager -p Id -p User -p Triggers -p UnitFileState -p ActiveState -p ExecStart -p WorkingDirectory "$@" || { [ "${PROPS_SOFT:-0}" = 1 ] && return 1; bail "systemctl ($scope) does not answer"; }
   WANTED=$(printf '%s\n' "$@")
   PROPS=$(awk -v want="$WANTED" "$PROPS_AWK" <<< "$OUT")
 }

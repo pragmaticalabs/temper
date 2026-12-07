@@ -78,10 +78,20 @@ for n in ${V2_SYS[@]+"${V2_SYS[@]}"}; do
   ! is_active "$as" || act r1-stop-v2 sc system stop "$n" # act:r1-stop-v2
   ! is_enabled "$ufs" || act r2-disable-v2 sc system disable "$n" # act:r2-disable-v2
 done
+# tu_act <id> <verb> <unit>: an act on a unit of uid temper's manager that never halts the rollback (G-c: a rollback does not stop halfway): a
+# failure is recorded in TU_FAIL, everything else still runs, and the final check ends RED naming the unit
+TU_FAIL=()
+tu_act() {
+  local id=$1; shift
+  if [ $LIVE = 0 ]; then act "$id" sc temper-user "$@"; return; fi
+  echo "act $id: sc temper-user $*"
+  sc temper-user "$@" || { echo "act $id failed: sc temper-user $*; going on with the rest of the rollback" >&2; TU_FAIL+=("$2"); }
+}
 for n in ${V2_TU[@]+"${V2_TU[@]}"}; do # the agent: uid temper's own manager (G-a: stop, then disable, like the system units)
-  props temper-user "$n"; IFS='|' read -r _ ufs as _ <<< "$PROPS"
-  ! is_active "$as" || act r1u-stop-v2-user sc temper-user stop "$n" # act:r1u-stop-v2-user
-  ! is_enabled "$ufs" || act r2u-disable-v2-user sc temper-user disable "$n" # act:r2u-disable-v2-user
+  PROPS_SOFT=1 props temper-user "$n" || { TU_FAIL+=("$n"); echo "cannot read $n in uid $TEMPER's manager; going on with the rest of the rollback" >&2; continue; }
+  IFS='|' read -r _ ufs as _ <<< "$PROPS"
+  ! is_active "$as" || tu_act r1u-stop-v2-user stop "$n" # act:r1u-stop-v2-user
+  ! is_enabled "$ufs" || tu_act r2u-disable-v2-user disable "$n" # act:r2u-disable-v2-user
 done
 for c in ${V2_CT[@]+"${V2_CT[@]}"}; do
   cstate "$c" || continue
@@ -120,8 +130,9 @@ if [ $LIVE = 1 ]; then
     if is_on "$ufs" "$as"; then bad="$bad${NL}v2 unit still on: $n ($ufs $as)"; fi
   done
   for n in ${V2_TU[@]+"${V2_TU[@]}"}; do
-    props temper-user "$n"; IFS='|' read -r _ ufs as _ <<< "$PROPS"
-    if is_on "$ufs" "$as"; then bad="$bad${NL}v2 unit still on: $n ($ufs $as)"; fi
+    if grep -Fqx -- "$n" < <(printf '%s\n' ${TU_FAIL[@]+"${TU_FAIL[@]}"}); then bad="$bad${NL}v2 unit still on: $n (an act on it failed or its manager did not answer; stop and disable it by hand: systemctl --user --machine=$TEMPER@.host)"; continue; fi
+    if PROPS_SOFT=1 props temper-user "$n"; then IFS='|' read -r _ ufs as _ <<< "$PROPS"; else ufs=unknown as=unknown; fi
+    if is_on "$ufs" "$as" || [ "$ufs" = unknown ]; then bad="$bad${NL}v2 unit still on: $n ($ufs $as)"; fi
   done
   for c in ${V2_CT[@]+"${V2_CT[@]}"}; do
     cstate "$c" || continue
