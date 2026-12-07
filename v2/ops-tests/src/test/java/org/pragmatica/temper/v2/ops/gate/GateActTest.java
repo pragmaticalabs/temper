@@ -9,12 +9,15 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -26,7 +29,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 ///
 /// Failure inputs, by test: an argv not in the row ([#anArgvNotInTheRow_is81_withNoExec]), a prefix of the row's argv
 /// ([#aPrefixOfTheRowsArgv_is81_withNoExec], [#noArgv_is81]), a hole of the wrong type or starting with a dash
-/// ([#aHoleOfTheWrongType_is81], [#aHoleStartingWithADash_is81]), an argv of another row ([#anArgvOfAnotherRow_is81_orIs87]),
+/// ([#aHoleOfTheWrongType_is81], a value outside the one token class: [#aHoleStartingWithADash_is83_namingTheHole],
+/// [#aHoleValueOutsideItsClass_is83_namingTheHole_withNoExec]; a gate outside the install prefix:
+/// [#aGateInstalledOutsideThePrefix_is83_withNoExec_inTheActForm]), an argv of another row ([#anArgvOfAnotherRow_is81_orIs87]),
 /// a dropped row id ([#aDroppedRowId_is83_withNoExec]), a caller that is not uid temper ([#aCallerThatIsNotUidTemper_is84],
 /// [#aMissingTemperLogin_is84], [#theCallerIsRefusedBeforeAnySourceIsRead]), a flipped byte of an installed input
 /// ([#aFlippedByteOfAnInstalledInput_is83_beforeTheAct]), the check re-run through the one evaluator
@@ -45,7 +50,7 @@ class GateActTest {
     static final String SYSTEMD_RUN = "/usr/bin/systemd-run";
     static final String BOUND = "bound: bytes <= memory.max(user.slice) + 1073741824, read at the call; an uncapped slice (`max`) refuses 82\n";
 
-    /// Read-kind rows (no condition) carry the act-matching cases; `reboot`, `C1`, `seed-host` (ROWS) carry the rest.
+    /// Read-kind rows (no condition) carry the act-matching cases; `reboot`, `C1`, `capped-row` (ROWS) carry the rest.
     static final String ACT_ROWS = GateFixture.ROWS + """
 
             id: h-cid
@@ -80,6 +85,16 @@ class GateActTest {
             act: gate /usr/local/lib/temper-gate/alloc {bytes} | target: the driver unit
             """ + BOUND + """
 
+            id: h-lit
+            kind: read
+            act: gate /usr/bin/tool {cid} | target: the host
+            act: gate /usr/bin/tool --now | target: the same
+
+            id: h-prov
+            kind: read
+            act: gate /usr/local/lib/temper-v2/provision/oomd-dropins on | target: the host
+            act: gate /usr/local/lib/temper-v2/provision/oomd-dropins off | target: the same
+
             id: h-nobound
             kind: read
             act: gate /usr/local/lib/temper-gate/alloc {bytes} | target: the driver unit
@@ -105,10 +120,6 @@ class GateActTest {
             id: h-builtin
             kind: read
             act: gate @drop-ins apply | target: the host
-
-            id: h-dash
-            kind: read
-            act: gate /usr/bin/systemctl stop {unit:a.service|--now} | target: the host
             """;
 
     @TempDir
@@ -119,11 +130,15 @@ class GateActTest {
     /// The write trap's control: when set, the harness itself tries this write and the trap must end it.
     String selftest;
 
+    /// When set, the gate file the harness loads (a copy at another place); null: the fixture's own install.
+    Path gateOverride;
+
     @BeforeEach
     void installedQuietHostWithActRows() throws Exception {
         host = new GateFixture(dir).cgroup("/user.slice");
         host.write("etc/passwd", PASSWD);
         host.write("etc/temper/host-gates.rows", ACT_ROWS).installed();
+        installGateProgramsOfTheRows();
         host.write("sys/fs/cgroup/user.slice/memory.max", "1000000\n");
         host.systemctl("""
                        if [ "$1 $2 $3" = "show --property=FragmentPath --value" ]; then
@@ -135,6 +150,36 @@ class GateActTest {
         host.write("frag.temperd.service", "/etc/systemd/system/temperd.service\n");
         host.write("proc/1/limits", "Limit                     Soft Limit           Hard Limit           Units\n"
                                     + "Max cpu time              unlimited            unlimited            seconds\n");
+    }
+
+    /// Every program the fixture rows name under `<prefix>/gate/` is installed (root-owned in the fixture's terms, 0755): the gate execs nothing
+    /// under the prefix that is not (C-V2-LAYOUT-B). `provision/` and `gate/lib/` programs are installed by the tests that exercise them.
+    private void installGateProgramsOfTheRows() throws IOException {
+        var m = Pattern.compile("/usr/local/lib/temper-v2/gate/[a-z-]+(?= )").matcher(ACT_ROWS);
+
+        while (m.find()) {
+            var program = dir.resolve(m.group().substring(1));
+
+            installProgram(program, "rwxr-xr-x");
+        }
+    }
+
+    /// A program the gate may exec: every directory from the fixture root down to it 0755 (the gate walks them all, C-V245-R1 F1; the host's umask may be
+    /// 002, so the modes are set, not inherited), the file with `mode`.
+    private void installProgram(Path program, String mode) throws IOException {
+        var parents = new ArrayList<Path>();
+
+        for (var d = program.getParent(); !d.equals(dir); d = d.getParent()) {
+            parents.addFirst(d);
+        }
+
+        for (var d : parents) {
+            Files.createDirectories(d);
+            Files.setPosixFilePermissions(d, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+
+        Files.writeString(program, "#!/bin/sh\n");
+        Files.setPosixFilePermissions(program, PosixFilePermissions.fromString(mode));
     }
 
     // ---- the harness ------------------------------------------------------------------------------------------------
@@ -161,7 +206,7 @@ class GateActTest {
                            selftest == null
                            ? "null"
                            : "\"" + selftest + "\"");
-        var command = new ArrayList<>(List.of("python3", "-I", ACT_HARNESS.toString(), host.gate().toString(), dir.toString(), config, row, "--"));
+        var command = new ArrayList<>(List.of("python3", "-I", ACT_HARNESS.toString(), (gateOverride == null ? host.gate() : gateOverride).toString(), dir.toString(), config, row, "--"));
 
         command.addAll(List.of(argv));
 
@@ -251,14 +296,14 @@ class GateActTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host apply --extra
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host apply ;
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host apply x
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host apply apply
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host applyX
-            seed-host | /usr/local/lib/temper-v2/gate/seed-hos apply
-            seed-host | /bin/sh -c apply
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row apply --extra
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row apply ;
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row apply x
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row apply apply
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row applyX
+            capped-row | /usr/local/lib/temper-v2/gate/capped-ro apply
+            capped-row | /bin/sh -c apply
             reboot    | /usr/bin/systemctl reboot --force
             reboot    | /usr/bin/systemctl reboot now
             reboot    | /usr/bin/systemctl poweroff
@@ -272,7 +317,7 @@ class GateActTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
             reboot    | /usr/bin/systemctl
-            seed-host | /usr/local/lib/temper-v2/gate/seed-host
+            capped-row | /usr/local/lib/temper-v2/gate/capped-row
             h-two     | /usr/local/lib/temper-gate/two two 9
             h-num     | /usr/local/lib/temper-gate/probe 4242
             """)
@@ -322,11 +367,13 @@ class GateActTest {
             h-cid  | /usr/bin/docker -H unix:///var/run/docker.sock stop --all
             h-num  | /usr/local/lib/temper-gate/probe -1 5
             h-num  | /usr/local/lib/temper-gate/probe 5 -1
-            h-ts   | /usr/local/lib/temper-gate/events --since --until --until
             h-unit | /usr/bin/systemctl stop -a.service
             """)
-    void aHoleStartingWithADash_is81(String row, String line) throws Exception {
-        refused(asTemper(row.trim(), line.trim().split(" ")), 81);
+    void aHoleStartingWithADash_is83_namingTheHole(String row, String line) throws Exception {
+        var result = asTemper(row.trim(), line.trim().split(" "));
+
+        refused(result, 83);
+        assertThat(result.err()).contains("is outside the class of hole {");
     }
 
     @ParameterizedTest
@@ -334,7 +381,7 @@ class GateActTest {
             drift-read | /usr/bin/systemctl reboot
             reboot     | /usr/local/lib/temper-v2/gate/drift-read
             h-two      | /usr/bin/systemctl reboot
-            h-cid      | /usr/local/lib/temper-v2/gate/seed-host apply
+            h-cid      | /usr/local/lib/temper-v2/gate/capped-row apply
             C1         | /usr/bin/systemctl reboot
             """)
     void anArgvOfAnotherRow_is81_orIs87(String row, String line) throws Exception {
@@ -357,7 +404,7 @@ class GateActTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"sockwatch-stop", "aether-terminate", "v1-closed-read", "controller-hosts-read", "v1-controller-restart",
-                            "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop", "unseed"})
+                            "kiln-stop", "temper-pg-recreate", "s3a-rollback", "temperd-stop", "unseed", "seed-host", "controller-deploy"})
     void aDroppedRowId_is83_withNoExec(String id) throws Exception {
         host.write("etc/temper/host-gates.rows",
                    ACT_ROWS + "\nid: %s\nkind: read\nact: gate /usr/local/lib/temper-gate/%s | target: the host\n".formatted(id, id))
@@ -482,7 +529,7 @@ class GateActTest {
 
     @Test
     void aRowWithNoCheckFormCondition_is83_evenForItsExactArgv() throws Exception {
-        refused(asTemper("seed-host", "/usr/local/lib/temper-v2/gate/seed-host", "apply"), 83);
+        refused(asTemper("capped-row", "/usr/local/lib/temper-v2/gate/capped-row", "apply"), 83);
     }
 
     // ---- step 5: the target identity -----------------------------------------------------------------------------------
@@ -527,10 +574,12 @@ class GateActTest {
     // ---- step 4 and 7: holes never match a dash token, a builtin is not built ------------------------------------------
 
     @Test
-    void aHoleNeverMatchesATokenStartingWithADash_even_whenTheRowsOwnChoicesListOne() throws Exception {
-        assertThat(asTemper("h-dash", "/usr/bin/systemctl", "stop", "a.service").rc()).as("a choice without a dash").isZero();
-        Files.delete(log());
-        refused(asTemper("h-dash", "/usr/bin/systemctl", "stop", "--now"), 81);
+    void aHoleNeverMatchesATokenStartingWithADash_andARowsChoiceThatStartsWithOneIsAMalformedHole() throws Exception {
+        host.write("etc/temper/host-gates.rows", ACT_ROWS + "\nid: h-dash\nkind: read\nact: gate /usr/bin/systemctl stop {unit:a.service|--now} | target: the host\n").installed();
+        var result = asTemper("h-dash", "/usr/bin/systemctl", "stop", "a.service");
+
+        refused(result, 83);
+        assertThat(result.err()).contains("row h-dash has a malformed hole {unit:a.service|--now}");
     }
 
     @Test
@@ -548,7 +597,7 @@ class GateActTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"0", "01", "-5", "+5", "1_0", "\u0664", "1e3", "10000000000000", "x"})
+    @ValueSource(strings = {"0", "01", "+5", "1_0", "\u0664", "1e3", "10000000000000", "x"})
     void aBytesHoleOfTheWrongType_is81(String bytes) throws Exception {
         refused(asTemper("h-bytes", "/usr/local/lib/temper-gate/alloc", bytes), 81);
     }
@@ -769,5 +818,255 @@ class GateActTest {
 
         assertThat(Files.readAllBytes(dir.resolve("etc/temper/ledger"))).isEqualTo(ledger);
         assertThat(execs()).as("each act exec'd once, the record file whole").hasSize(8);
+    }
+
+    /// A hostile token at one act's hole is no refusal while another act of the row takes it as a literal: the 83 is for a value NO act takes.
+    @Test
+    void aTokenOneActTakesAsALiteral_isNotRefusedForAnotherActsHole() throws Exception {
+        assertThat(asTemper("h-lit", "/usr/bin/tool", "--now").rc()).isZero();
+        assertThat(theOneExec()).contains("argv --now");
+        Files.delete(log());
+        var result = asTemper("h-lit", "/usr/bin/tool", "-rf");
+
+        refused(result, 83);
+        assertThat(result.err()).contains("hole {cid}");
+    }
+
+    // ---- B2 (C-V2-LAYOUT-B, CTO C7 ruling): a program under the prefix that is not installed refuses 83, never a fallback ----------
+
+    private Path provisionProgram() {
+        return dir.resolve("usr/local/lib/temper-v2/provision/oomd-dropins");
+    }
+
+    private void installOomdDropins(String mode) throws IOException {
+        installProgram(provisionProgram(), mode);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"on", "off"})
+    void aProgramUnderThePrefix_thatIsInstalled_isExecd(String verb) throws Exception {
+        installOomdDropins("rwxr-xr-x");
+
+        assertThat(asTemper("h-prov", "/usr/local/lib/temper-v2/provision/oomd-dropins", verb).rc()).isZero();
+        assertThat(theOneExec()).contains("argv /usr/local/lib/temper-v2/provision/oomd-dropins", "argv " + verb);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"on", "off"})
+    void aProgramUnderThePrefix_thatIsNotInstalled_is83_namingIt_withNoExec(String verb) throws Exception {
+        var result = asTemper("h-prov", "/usr/local/lib/temper-v2/provision/oomd-dropins", verb);
+
+        refused(result, 83);
+        assertThat(result.err()).contains("/usr/local/lib/temper-v2/provision/oomd-dropins").contains("unreadable");
+    }
+
+    /// C-V245-R1 F1/F2: a program is reached by the lib's one per-component no-follow walk, so every refusal of it is 83 (the leaf's own mode included).
+    @Test
+    void aProgramUnderThePrefix_thatIsGroupWritable_is83_withNoExec() throws Exception {
+        installOomdDropins("rwxrwxr-x");
+
+        refused(asTemper("h-prov", "/usr/local/lib/temper-v2/provision/oomd-dropins", "on"), 83);
+    }
+
+    private static final String PROVISION = "/usr/local/lib/temper-v2/provision/oomd-dropins";
+
+    /// F1: a directory above the program that is group- or other-writable (the prefix itself, an inner directory) refuses 83; the control passes.
+    @ParameterizedTest
+    @ValueSource(strings = {"usr/local/lib/temper-v2/provision", "usr/local/lib/temper-v2", "usr/local"})
+    void aProgramBehindAWritableDirectory_is83_withNoExec(String directory) throws Exception {
+        installOomdDropins("rwxr-xr-x");
+        assertThat(asTemper("h-prov", PROVISION, "on").rc()).as("the control: the same install, no writable directory").isZero();
+        Files.delete(log());
+        Files.setPosixFilePermissions(dir.resolve(directory), PosixFilePermissions.fromString("rwxrwxrwx"));
+
+        refused(asTemper("h-prov", PROVISION, "on"), 83);
+    }
+
+    /// F1, the failure input: `provision/` a symlink to a 0777 directory that holds the program.
+    @Test
+    void aProgramBehindASymlinkedDirectory_is83_withNoExec() throws Exception {
+        installOomdDropins("rwxr-xr-x");
+        var real = dir.resolve("elsewhere");
+
+        Files.move(provisionProgram().getParent(), real);
+        Files.setPosixFilePermissions(real, PosixFilePermissions.fromString("rwxrwxrwx"));
+        Files.createSymbolicLink(dir.resolve("usr/local/lib/temper-v2/provision"), real);
+
+        refused(asTemper("h-prov", PROVISION, "on"), 83);
+    }
+
+    /// F2: the program itself a symlink to an installed program is 83 (the same walk, no follow), not another code.
+    @Test
+    void aProgramThatIsASymlink_is83_withNoExec() throws Exception {
+        installOomdDropins("rwxr-xr-x");
+        var real = provisionProgram().resolveSibling("real-oomd-dropins");
+
+        Files.move(provisionProgram(), real);
+        Files.createSymbolicLink(provisionProgram(), real);
+
+        refused(asTemper("h-prov", PROVISION, "on"), 83);
+    }
+
+    // ---- C-V245-R1 F4: the whole ledger is one total reader's, not its last line ------------------------------------------------
+
+    /// F4: a bad MIDDLE line (the last one well formed) refuses 83 in the act form; a last line without its newline is 83 too (a pin, green before).
+    @ParameterizedTest
+    @ValueSource(strings = {"garbage", "", "2026-12-04T00:00:00Z first-act", "SEVEN", "UPPER", "DOUBLE"})
+    void aBadMiddleLedgerLine_is83_inTheActForm(String defect) throws Exception {
+        var file = dir.resolve("etc/temper/ledger");
+        var good = Files.readString(file);
+        var f = good.stripTrailing().split(" ");
+        var bad = switch (defect) {
+            case "SEVEN" -> good.stripTrailing() + " extra\n";
+            case "UPPER" -> good.replace(f[2], f[2].toUpperCase());
+            case "DOUBLE" -> good.replace(f[1] + " ", f[1] + "  ");
+            default -> defect + "\n";
+        };
+
+        Files.writeString(file, good + bad + good);
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+
+        refused(asTemper("reboot", "/usr/bin/systemctl", "reboot"), 83);
+    }
+
+    @Test
+    void aWellFormedLastLineWithoutItsNewline_is83_inTheActForm() throws Exception {
+        var file = dir.resolve("etc/temper/ledger");
+        var good = Files.readString(file);
+
+        Files.writeString(file, good + good.stripTrailing());
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+
+        refused(asTemper("reboot", "/usr/bin/systemctl", "reboot"), 83);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"apply", "ledger", "on off", "", "ON"})
+    void anOomdDropinsVerbOutsideTheTemplate_is81_evenWhenInstalled(String verb) throws Exception {
+        installOomdDropins("rwxr-xr-x");
+        var argv = verb.isEmpty()
+                   ? new String[] {"/usr/local/lib/temper-v2/provision/oomd-dropins"}
+                   : Stream.concat(Stream.of("/usr/local/lib/temper-v2/provision/oomd-dropins"), Stream.of(verb.split(" "))).toArray(String[]::new);
+
+        refused(asTemper("h-prov", argv), 81);
+    }
+
+    // ---- B2 (C-V2-LAYOUT-C): the two OOM-test rows' own act and bound lines, run through the gate -------------------------------------------------
+
+    private static final String ALLOC = "/usr/local/lib/temper-v2/gate/lib/alloc";
+
+    /// The act and bound lines of `login-cap-oom` / `system-cap-oom` as the live rows file holds them (so a row edit that moves the program or
+    /// the bound is seen here), as two read-kind fixture rows.
+    private static String liveAllocRows() {
+        var live = GateData.read("host-gates.rows").split("\n\n");
+        var out = new StringBuilder();
+
+        for (var id : List.of("login-cap-oom", "system-cap-oom")) {
+            var block = java.util.Arrays.stream(live).filter(b -> ("\n" + b).contains("\nid: " + id + "\n")).findFirst().orElseThrow();
+            var lines = block.lines().filter(l -> l.startsWith("act: ") || l.startsWith("bound: ")).toList();
+
+            out.append("\nid: alloc-").append(id).append("\nkind: read\n").append(String.join("\n", lines)).append("\n");
+        }
+
+        return out.toString();
+    }
+
+    private void installAllocHost(boolean programInstalled) throws IOException {
+        host.write("etc/temper/host-gates.rows", ACT_ROWS + liveAllocRows()).installed();
+        host.write("sys/fs/cgroup/system.slice/memory.max", "2000000\n");
+        host.cgroup("/system.slice");
+        if (programInstalled) {
+            installProgram(dir.resolve("usr/local/lib/temper-v2/gate/lib/alloc"), "rwxr-xr-x");
+        }
+    }
+
+    private static String[] allocArgv(String slice, String bytes) {
+        return new String[] {"/usr/bin/systemd-run", "--wait", "--collect", "--uid=temper", "--slice=" + slice, ALLOC, bytes};
+    }
+
+    /// user.slice: memory.max 1000000 + 1 GiB; system.slice: 2000000 + 1 GiB (the fixture's caps).
+    @ParameterizedTest
+    @CsvSource({"alloc-login-cap-oom, user.slice, 1074741824, 1074741825", "alloc-system-cap-oom, system.slice, 1075741824, 1075741825"})
+    void theAllocRows_exec_atTheBound_andAboveIt_is81(String row, String slice, String atBound, String above) throws Exception {
+        installAllocHost(true);
+
+        assertThat(asTemper(row, allocArgv(slice, atBound)).rc()).isZero();
+        assertThat(theOneExec()).contains("argv " + ALLOC, "argv " + atBound);
+        Files.delete(log());
+        refused(asTemper(row, allocArgv(slice, above)), 81);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-1", "../x", "1 2", "0", "x", "<NUL>"})
+    void theAllocRows_refuse_aBytesValueThatIsNotACount(String bytes) throws Exception {
+        installAllocHost(true);
+        var result = asTemper("alloc-login-cap-oom", allocArgv("user.slice", bytes));
+
+        assertThat(result.rc()).as(result.err()).isIn(81, 83);
+        assertThat(execs()).isEmpty();
+    }
+
+    /// The program is a token inside the template (systemd-run's argument), not its first token: the installed check covers every token under the prefix.
+    @Test
+    void theAllocRows_withTheProgramNotInstalled_are83_namingIt_withNoExec() throws Exception {
+        installAllocHost(false);
+        var result = asTemper("alloc-login-cap-oom", allocArgv("user.slice", "1000"));
+
+        refused(result, 83);
+        assertThat(result.err()).contains(ALLOC).contains("unreadable");
+    }
+
+    // ---- B2 (C-V224-R1 item 3): a hole's value outside its class is 83 naming the hole; the class is one table -----------------
+
+    /// One target per hole kind and position: (row, the argv with %V% at the hole under test, the hole's kind). `h-unit`'s hole is the choice kind `unit`.
+    static Stream<Arguments> hostileHoleTargets() {
+        var values = List.of("../x", "-rf", "a b", "<NUL>", "a/b", "x..y", "\ta", "-", "");
+        var targets = List.of(Arguments.of("h-cid", "/usr/bin/docker -H unix:///var/run/docker.sock stop %V%", "cid"),
+                              Arguments.of("h-sha", "/usr/local/lib/temper-gate/deploy %V%", "sha256"),
+                              Arguments.of("h-num", "/usr/local/lib/temper-gate/probe %V% 1", "bytes"),
+                              Arguments.of("h-num", "/usr/local/lib/temper-gate/probe 4 %V%", "bytes"),
+                              Arguments.of("h-bytes", "/usr/local/lib/temper-gate/alloc %V%", "bytes"),
+                              Arguments.of("h-ts", "/usr/local/lib/temper-gate/events --since %V% --until 2026-12-04T10:20:30Z", "ts"),
+                              Arguments.of("h-unit", "/usr/bin/systemctl stop %V%", "unit"));
+
+        return targets.stream().flatMap(t -> values.stream().map(v -> Arguments.of(t.get()[0], t.get()[1], t.get()[2], v)));
+    }
+
+    /// Failure inputs `<T>=../x`, `<T>=-rf`, `<T>="a b"` and a NUL, a "/" in a non-path class: refused 83 naming the hole, nothing exec'd.
+    /// (No hole kind is a path class, so "a path outside its fixed root" has no object: a `{path}` hole is a malformed kind, GateHolesTest.)
+    @ParameterizedTest
+    @MethodSource("hostileHoleTargets")
+    void aHoleValueOutsideItsClass_is83_namingTheHole_withNoExec(String row, String line, String kind, String value) throws Exception {
+        var argv = Stream.of(line.split(" ")).map(t -> t.equals("%V%") ? value : t).toArray(String[]::new);
+        var result = asTemper(row, argv);
+
+        refused(result, 83);
+        assertThat(result.err()).as(value).contains("hole {" + kind + "}");
+    }
+
+    /// The screen is for hole positions: a hostile token where the row has a literal is a plain mismatch (81), and a clean token of the
+    /// wrong type stays 81 (aHoleOfTheWrongType_is81): the 83 is for a value no class could take.
+    @Test
+    void aHostileTokenAtALiteralPosition_isStill81() throws Exception {
+        refused(asTemper("h-ts", "/usr/local/lib/temper-gate/events", "--since", "--until", "--until"), 81);
+        refused(asTemper("h-cid", "/usr/bin/docker", "-rf", "unix:///var/run/docker.sock", "stop", CID), 81);
+        refused(asTemper("h-cid", "/usr/bin/docker", "-H", "unix:///var/run/docker.sock", "stop", "xyz"), 81);
+    }
+
+    /// C-V2-LAYOUT (failure input: a gate installed outside the prefix -> 83, never a fallback): the act form from a copy of the gate
+    /// that is not at `<prefix>/gate/temper-gate` refuses before any source is read; the same arguments from the install exec.
+    @Test
+    void aGateInstalledOutsideThePrefix_is83_withNoExec_inTheActForm() throws Exception {
+        var elsewhere = dir.resolve("elsewhere");
+
+        Files.createDirectories(elsewhere.resolve("lib"));
+        Files.copy(GateFixture.GATE, elsewhere.resolve("temper-gate"));
+        Files.copy(GateFixture.LEDGER_FORM, elsewhere.resolve("lib").resolve("ledger_form.py"));
+        gateOverride = elsewhere.resolve("temper-gate");
+
+        var result = asTemper("reboot", "/usr/bin/systemctl", "reboot");
+
+        refused(result, 83);
+        assertThat(result.err()).contains("not " + dir.resolve("opt/gate-tree/gate/temper-gate"));
     }
 }

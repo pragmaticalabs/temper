@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# temper-rollback [--live <tip>]: the exact inverse of v1-stop (bigbang-plan section 3, "Rollback"), as the owner's root command (C-BB-AETHER-HUMAN).
+# Stops and disables the v2 units and containers (v2-units) FIRST, then restores what the record says v1-stop changed and nothing else: v1
+# containers (restart policy, started, a paused one paused again), then every v1 unit's enable links and active state, system and aether's user
+# units (the user manager re-makes the five enable links under ~aether). aether's account is not touched: v1-stop did not change it. Prints the
+# Mac PATH line that restores the v1 CLI.
+# DRY unless --live <tip>. No record (or a rolled-back one), or a record that others can write or that root does not own -> REFUSE (root-io's
+# walk of the record's chain). The final check reads the state again and diffs it against the record: any difference is RED (exit 2). The
+# record is archived by writing a copy (v1-record.rolled-back.<time>) and replacing v1-record with a one-line tombstone: root-io has no rename or
+# delete [guess]. The services the listed timers start are not restarted here: v1-stop stopped them without recording them (the inverse-pair
+# asymmetry is deliberate: a timer restored by r8 fires its service again; a one-shot run that was in progress at step 2 is not resumed). Honest limit: rollback restores v1 on bigboy only; rebuilt cloud hosts carry no v1.
+set -u
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT_IO=${HERE%/*}/lib/root-io
+SEAM=(); [ -z "${CUTOVER_ANCHOR:-}" ] || SEAM=(--seam-anchor "$CUTOVER_ANCHOR" --seam-uid "${CUTOVER_SEAM_UID:-0}")
+# the chain of this script and its lib is judged before the lib runs as root (item 5); everything the lib reads afterwards is trusted the same way
+if TRUST_MSG=$("$ROOT_IO" ${SEAM[@]+"${SEAM[@]}"} --root "${CUTOVER_ANCHOR:-/}" --trust "$HERE/${0##*/}" --trust "$HERE/cutover-lib.sh" canon 2>&1); then :
+else echo "REFUSE: root-io or the chain of ${0##*/} and cutover-lib.sh is not trusted (root-owned, not writable by others, no symlink): $TRUST_MSG" >&2; exit 1; fi
+. "$HERE/cutover-lib.sh"
+parse_args "$@"
+[ $CENSUS = 0 ] || refuse "temper-rollback has no --census"
+ROLLBACK_LINE="$HERE/temper-rollback --live ${TIP:-<tip>}"
+has_record || refuse "no record at $REC: v1-stop has not run on this host (or its record was already rolled back); nothing to restore" # guard:no-record
+need_root
+load_account
+WANT=$(grep -v '^#' <<< "$REC_TEXT")
+load_set "$WANT"
+rdc "$HERE/v2-units" || refuse "no unit list $HERE/v2-units"
+V2_LIST=$(grep -v '^[[:space:]]*#' <<< "$OUT")
+
+# --- v2 units and containers to stop: v2-units entries that exist on this host ---
+V2_SYS=() V2_CT=()
+universe system || refuse "cannot read the system manager (systemctl list-unit-files failed)"
+containers
+unverified=$(grep -c '# unverified' <<< "$V2_LIST")
+while read -r kind pat; do
+  case $kind in
+    system)
+      hit=0
+      while read -r n; do
+        [ -n "$n" ] || continue
+        # shellcheck disable=SC2053
+        if [[ $n == $pat ]]; then V2_SYS+=("$n"); hit=1; fi
+      done <<< "$UN"
+      [ $hit = 1 ] || echo "note: v2 unit $pat is not on this host (nothing to stop)" >&2;;
+    container)
+      if grep -Fqx -- "$pat" <<< "$CT_ALL"; then V2_CT+=("$pat"); else echo "note: v2 container $pat is not on this host (nothing to stop)" >&2; fi;;
+    *) refuse "v2-units: cannot read the line '$kind $pat'";;
+  esac
+done < <(sed 's/[[:space:]]*#.*//' <<< "$V2_LIST" | awk 'NF')
+[ "$unverified" = 0 ] || echo "WARNING: $unverified line(s) of v2-units are marked '# unverified'; after the run check: systemctl list-units 'temper*' (nothing v2 may stay active)" >&2
+
+# rec <unit-scope> <name>: the recorded "<UnitFileState> <ActiveState>" of a unit ("" when the record has none)
+rec() { awk -v s=$1 -v n="$2" '$1=="unit"&&$2==s&&$3==n{print $4" "$5; exit}' <<< "$WANT"; }
+
+# --- acts: v2 off (units, containers) first, then v1 containers, then v1 units (enable everything, then start services before their timers) ---
+ACTING=$LIVE
+for n in ${V2_SYS[@]+"${V2_SYS[@]}"}; do
+  props system "$n"; IFS='|' read -r _ ufs as _ <<< "$PROPS"
+  ! is_active "$as" || act r1-stop-v2 sc system stop "$n" # act:r1-stop-v2
+  ! is_enabled "$ufs" || act r2-disable-v2 sc system disable "$n" # act:r2-disable-v2
+done
+for c in ${V2_CT[@]+"${V2_CT[@]}"}; do
+  cstate "$c" || continue
+  read -r st _ <<< "$CST"
+  ! ct_up "$st" || act r1b-stop-v2-container docker stop "$c" # act:r1b-stop-v2-container
+done
+for c in ${CT_SET[@]+"${CT_SET[@]}"}; do # v1 containers before v1 units: the units may need them (temper-pg's port is free now)
+  read -r st rp <<< "$(awk -v n="$c" '$1=="container"&&$2==n{print $3" "$4; exit}' <<< "$WANT")"
+  [ "${st:-absent}" != absent ] || continue
+  [ "${rp:-no}" = no ] || act r9-restart-policy docker update "--restart=$rp" "$c" # act:r9-restart-policy
+  case ${st:-} in running|restarting|paused) act r10-start-container docker start "$c";; esac # act:r10-start-container
+  [ "${st:-}" != paused ] || act r10b-repause-container docker pause "$c" # act:r10b-repause-container
+done
+for scope in system user; do
+  if [ $scope = user ]; then set_=(${USER_SET[@]+"${USER_SET[@]}"}); else set_=(${SYS_SET[@]+"${SYS_SET[@]}"}); fi
+  for n in ${set_[@]+"${set_[@]}"}; do
+    read -r ufs _ <<< "$(rec $scope "$n")"
+    [ "${ufs:-}" != enabled ] || act r7-enable-unit sc "$scope" enable "$n" # act:r7-enable-unit
+    [ "${ufs:-}" != enabled-runtime ] || act r7-enable-runtime sc "$scope" enable --runtime "$n" # act:r7-enable-runtime
+  done
+done
+for scope in system user; do
+  if [ $scope = user ]; then set_=(${USER_SET[@]+"${USER_SET[@]}"}); else set_=(${SYS_SET[@]+"${SYS_SET[@]}"}); fi
+  for ((i = ${#set_[@]} - 1; i >= 0; i--)); do
+    n=${set_[$i]}
+    read -r _ as <<< "$(rec $scope "$n")"
+    ! is_active "${as:-}" || act r8-start-unit sc "$scope" start "$n" # act:r8-start-unit
+  done
+done
+
+# --- the check: v2 off, and the state equals the record ---
+if [ $LIVE = 1 ]; then
+  bad=
+  for n in ${V2_SYS[@]+"${V2_SYS[@]}"}; do
+    props system "$n"; IFS='|' read -r _ ufs as _ <<< "$PROPS"
+    if is_on "$ufs" "$as"; then bad="$bad${NL}v2 unit still on: $n ($ufs $as)"; fi
+  done
+  for c in ${V2_CT[@]+"${V2_CT[@]}"}; do
+    cstate "$c" || continue
+    read -r st _ <<< "$CST"
+    if ct_up "$st"; then bad="$bad${NL}v2 container still on: $c ($st)"; fi
+  done
+  read_state
+  if [ "$(state_norm "$STATE")" != "$(state_norm "$WANT")" ]; then
+    diffs=$(diff <(state_norm "$WANT") <(state_norm "$STATE") | grep '^[<>]')
+    bad="$bad${NL}the state differs from the record (record first, then now):${NL}$diffs"
+  fi
+  [ -z "$bad" ] || { echo "$bad" >&2; red "the rollback did not restore the record"; }
+  STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+  if printf '%s\n' "$REC_TEXT" | put_file 600 "$REC.rolled-back.$STAMP" && printf '# rolled back at %s (tip %s); the record is v1-record.rolled-back.%s\n' "$STAMP" "$TIP" "$STAMP" | put_file 600 "$REC"; then # act:r12-archive-record
+    echo "temper-rollback: done; the recorded v1 state is back (tip $TIP); record archived as $REC.rolled-back.$STAMP"
+  else red "cannot archive the record $REC"; fi
+else
+  echo "DRY: would restore $(grep -c . <<< "$WANT") recorded lines"
+fi
+mac_line

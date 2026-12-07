@@ -87,13 +87,15 @@ public record IdentityStop(CommandRunner runner, UnitManager manager, UnitIdenti
     }
 
     private Result<Unit> command(List<String> argv) {
-        return runner.run(argv)
+        return runner.run(argv,
+                          manager.environment())
                      .flatMap(output -> output.stdout(argv))
                      .map(text -> unit());
     }
 
     private Result<Unit> reset(String name, List<String> argv) {
-        return runner.run(argv)
+        return runner.run(argv,
+                          manager.environment())
                      .flatMap(output -> output.exit() == 0
                                         ? success(unit())
                                         : unlessGone(name, argv, output));

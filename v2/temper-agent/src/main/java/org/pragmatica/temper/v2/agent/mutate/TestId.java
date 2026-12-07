@@ -34,6 +34,13 @@ public record TestId(String className, Option<String> method) {
                         Option.some(taken(text.chars().skip(className.length() + 1L))));
     }
 
+    /// The canonical spelling, `classname#name` (a class-level entry is its class alone): the one place the separator is written,
+    /// so `parse(id.text())` gives the id back.
+    public String text() {
+        return method.fold(() -> className,
+                           name -> className + "#" + name);
+    }
+
     /// Whether this entry names the failing testcase `failure`.
     public boolean covers(TestId failure) {
         return coversClass(failure.className) && method.fold(() -> true,

@@ -27,4 +27,17 @@ class TestIdTest {
     void aTrailingHashNamesAnEmptyMethod() {
         assertThat(TestId.parse("ATest#")).isEqualTo(TestId.testId("ATest", Option.some("")));
     }
+
+    @Test
+    void theTextOfAMethodEntryIsClassHashMethodAndParsesBack() {
+        var id = TestId.testId("org.x.ATest$Nested", Option.some("m(int)[2]"));
+
+        assertThat(id.text()).isEqualTo("org.x.ATest$Nested#m(int)[2]");
+        assertThat(TestId.parse(id.text())).isEqualTo(id);
+    }
+
+    @Test
+    void theTextOfAClassEntryIsTheClassAlone() {
+        assertThat(TestId.testId("org.x.ATest", Option.none()).text()).isEqualTo("org.x.ATest");
+    }
 }

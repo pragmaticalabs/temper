@@ -69,8 +69,8 @@ class GateSurfaceTest {
             if (m.find()) sites.add(m.group(1) != null ? m.group(1) : function + ":" + m.group(2));
         }
 
-        assertThat(sites).containsExactly("ID", "DECIMAL", "ROW_LINE", "HOLE", "BOUND", "FRAGMENT_TARGET", "NO_IDENTITY", "UNIT_TOKEN",
-                                          "LIMIT_LINE", "NOT_PRINTABLE", "hole_fits:fullmatch");
+        assertThat(sites).containsExactly("ID", "DECIMAL", "ROW_LINE", "PLACEHOLDER", "HOLE", "BOUND", "FRAGMENT_TARGET", "NO_IDENTITY", "UNIT_TOKEN",
+                                          "LIMIT_LINE", "NOT_PRINTABLE", "literal_fits:fullmatch", "hole_fits:fullmatch");
         var text = String.join("\n", source);
 
         assertThat(text.split(java.util.regex.Pattern.quote("[A-Za-z0-9][A-Za-z0-9._-]*"), -1)).as("the id grammar").hasSize(2);
@@ -121,7 +121,8 @@ class GateSurfaceTest {
                                           "state, data = host_read(FILE, env.path(\"/etc/passwd\"))",
                                           "state, data = host_read(FILE, memory_max_path(env, m.group(1)))",
                                           "state, out = host_read(COMMAND, (\"systemctl show %s\" % unit, command))",
-                                          "state, data = host_read(FILE, env.path(\"/proc/1/limits\"))");
+                                          "state, data = host_read(FILE, env.path(\"/proc/1/limits\"))",
+                                          "host_read(CODE, (env.path(token), env.lib_top), env.lib_owner)");
         assertThat(lines).as("--parse is given its input as bytes, never a path").contains("def parse_form(stdin):");
     }
 }

@@ -749,7 +749,7 @@ def load_ledger_form():
 def ledger_rules(o, pin, take):
     last = load_ledger_form()(need(LEDGER).data)
     if last is None:
-        raise Unread("ledger has no well-formed last line")
+        raise Unread("ledger is not well formed (a line, or the ending newline)")
     md5_rows, md5_terms, rev = last
     for path, want in zip(INPUTS, (md5_rows, md5_terms)):
         if md5_nofollow(path) != want:

@@ -84,7 +84,7 @@ final class RowsLint {
     record ReadAct(String tokens, boolean open) {}
 
     static final List<ReadAct> READ_ACTS = List.of(new ReadAct("/usr/bin/docker -H unix:///var/run/docker.sock events", true),
-                                                   new ReadAct("/usr/local/lib/temper-gate/drift-read", false));
+                                                   new ReadAct("/usr/local/lib/temper-v2/gate/lib/drift-read", false));
 
     /// BB3 (bigbang-plan.md §1, C-BB-PLAN §5.3): the ten rows dropped from the gate's data. The lint refuses each as a whole token in any
     /// of the three rows files, comments and prose included (a row's id, a step's last field, a surviving row's text).
@@ -97,10 +97,21 @@ final class RowsLint {
                                                     "temper-pg-recreate",
                                                     "s3a-rollback",
                                                     "temperd-stop",
-                                                    "unseed");
+                                                    "unseed",
+                                                    "controller-deploy");
+
+    /// C-V2-LAYOUT-B: `seed-host` is a root provisioning act (home: /usr/local/lib/temper-v2/provision/seed-host), not a gate row: its ROW is
+    /// refused by id. The word itself is still the script's name in other rows' prose and acts, so this is not a whole-token ban.
+    static final List<String> DROPPED_ROW_IDS = List.of("seed-host");
 
     static List<String> droppedIds(String text) {
         var errs = new ArrayList<String>();
+
+        for (var id : DROPPED_ROW_IDS) {
+            if (text.lines().anyMatch(l -> l.equals("id: " + id))) {
+                errs.add("dropped row id " + id + " (C-V2-LAYOUT-B)");
+            }
+        }
 
         for (var id : DROPPED_IDS) {
             if (Pattern.compile("(?<![A-Za-z0-9_-])" + Pattern.quote(id) + "(?![A-Za-z0-9_-])").matcher(text).find()) {
@@ -180,11 +191,67 @@ final class RowsLint {
 
         errs.addAll(placeholders(text, PLACEHOLDERS));
         errs.addAll(droppedIds(text));
+        errs.addAll(paths(text));
         if (seen.isEmpty()) {
             errs.add("no rows");
         }
 
         return errs;
+    }
+
+    /// C-V2-LAYOUT-A: the installed layout mirrors ops/v2 under ONE root-owned prefix. Every absolute path in a live gate act's template is a
+    /// system program on the allow list or under [#TEMPER_PREFIX] (no `..`), and the superseded `/usr/local/lib/temper-gate` appears nowhere in
+    /// the file, prose included. `unix:///...` is a socket URL, not a path (it does not start with `/`).
+    static final String TEMPER_PREFIX = "/usr/local/lib/temper-v2/";
+    static final String SUPERSEDED = "/usr/local/lib/temper-gate";
+    static final Set<String> SYSTEM_PROGRAMS = Set.of("/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run");
+
+    static List<String> paths(String text) {
+        var errs = new ArrayList<String>();
+        var lines = text.split("\n", -1);
+
+        for (var i = 0; i < lines.length; i++) {
+            var line = lines[i];
+
+            if (line.contains(SUPERSEDED)) {
+                errs.add("paths: line " + (i + 1) + " names the superseded " + SUPERSEDED);
+            }
+
+            if (line.startsWith("act: ")) {
+                for (var path : pathsOf(Act.parse(line.substring("act: ".length())).body())) {
+                    if (!ownedPath(path)) {
+                        errs.add("paths: line " + (i + 1) + " " + path + " is not under " + TEMPER_PREFIX + " and not a system program");
+                    }
+                }
+            }
+        }
+
+        return errs;
+    }
+
+    /// C-V245-R1 F3: every path an act's body names, in any act mode (a `confined` act's prose included), wherever it sits in a token: the token itself
+    /// or the part after any `=` (`--opt=/x`), behind backticks, quotes or a parenthesis, before a trailing mark (not a `.`: a trailing `..` is a path segment). A path is a `/` followed
+    /// by a name (a lone `/` is prose), and not a URL's (`unix:///...` does not start with it).
+    static List<String> pathsOf(String body) {
+        var out = new ArrayList<String>();
+
+        for (var token : body.split("\\s+")) {
+            for (var part : token.split("=", -1)) {
+                var path = PATH_EDGE.matcher(part).replaceAll("");
+
+                if (path.startsWith("/") && path.length() > 1) {
+                    out.add(path);
+                }
+            }
+        }
+
+        return out;
+    }
+
+    private static final Pattern PATH_EDGE = Pattern.compile("^[`'\"(\\[]+|[`'\")\\],;:]+$");
+
+    private static boolean ownedPath(String path) {
+        return SYSTEM_PROGRAMS.contains(path) || path.startsWith(TEMPER_PREFIX) && path.length() > TEMPER_PREFIX.length() && !path.contains("..");
     }
 
     private static void row(Block row, Set<String> seen, Map<String, Exemption> exempt, List<String> errs) {

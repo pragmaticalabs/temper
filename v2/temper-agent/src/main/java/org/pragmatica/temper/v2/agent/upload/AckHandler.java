@@ -28,15 +28,15 @@ import static org.pragmatica.lang.Unit.unit;
 /// next answer repeats the removal (it is repeatable).
 public record AckHandler(UploadBuffer buffer, Consumer<String> log) implements AnswerExtras {
     /// The archive first (the cleanup has begun once it is gone), the book's files next, the durable marker, `record.json`, and the
-    /// `uploaded` mark last (it is what says the cleanup is unfinished).
-    static final List<String> DELETE_ORDER = List.of(UploadPaths.ARCHIVE,
-                                                     UploadPaths.LOG_TAIL,
-                                                     UploadPaths.REPORTS,
-                                                     BookPaths.ACCEPT,
-                                                     BookPaths.GRANT,
-                                                     BookPaths.DURABLE,
-                                                     BookPaths.SEALED,
-                                                     UploadPaths.UPLOADED);
+    /// `uploaded` mark last (it is what says the cleanup is unfinished). Public: the collector reads it, a ticket is acknowledged when NONE of these files is in its directory (`GcTickets`).
+    public static final List<String> DELETE_ORDER = List.of(UploadPaths.ARCHIVE,
+                                                            UploadPaths.LOG_TAIL,
+                                                            UploadPaths.REPORTS,
+                                                            BookPaths.ACCEPT,
+                                                            BookPaths.GRANT,
+                                                            BookPaths.DURABLE,
+                                                            BookPaths.SEALED,
+                                                            UploadPaths.UPLOADED);
 
     public AckHandler(UploadBuffer buffer, Consumer<String> log) {
         this.buffer = buffer;

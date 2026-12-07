@@ -74,6 +74,9 @@ jobs:
               temper-dist/src/test/java/org/pragmatica/temper/dist/gate/*) return 0 ;;
               temper-dist/src/test/java/org/pragmatica/temper/dist/rootio/*) return 0 ;;
               temper-dist/src/test/resources/gate/*) return 0 ;;
+              # the cutover scripts' failsafe ITs and their fake host tools, now v2/ops-tests
+              temper-dist/src/test/java/org/pragmatica/temper/dist/Cutover*IT.java) return 0 ;;
+              temper-dist/src/test/resources/cutover-fakes/*) return 0 ;;
             esac
             return 1
           }
@@ -90,7 +93,7 @@ jobs:
           echo "v1-frozen: every changed path is in the v2 set"
 
   # temper v2 (S1+): its own reactor under v2/, the jbct gate included (CTO ruling C-V2-LAYOUT). It does not build v1 (C-CI-V1-FROZEN);
-  # the ops/v2 host-script tests are its module v2/ops-tests (the same step runs them: surefire, bash and /usr/bin/python3 on the runner).
+  # the ops/v2 host-script tests are its module v2/ops-tests (the same step runs them: surefire and failsafe, bash and /usr/bin/python3 on the runner).
   v2:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -144,6 +147,7 @@ jobs:
           name: v2-test-reports
           path: |
             v2/**/target/surefire-reports*/
+            v2/**/target/failsafe-reports*/
           if-no-files-found: ignore
 
   # The one required check (C-CI-V1-FROZEN 3). Always runs; green only when every job in `needs` succeeded. A job that was skipped

@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,6 +35,83 @@ class RowsLintTest {
     void thePlaceholderSet_isTheThree_inBothFiles() {
         assertThat(RowsLint.placeholders(ROWS, RowsLint.PLACEHOLDERS)).isEmpty();
         assertThat(RowsLint.placeholders(ENTRY, RowsLint.ENTRY_PLACEHOLDERS)).isEmpty();
+    }
+
+    // ---- C-V2-LAYOUT-A: temper-owned paths of a live row sit under the one prefix ----
+    @Test
+    void theLiveRows_runEachScriptAtItsMirroredPathUnderThePrefix() {
+        assertThat(ROWS).contains("act: gate /usr/local/lib/temper-v2/gate/lib/drift-read | target:",
+                                  "--slice=user.slice /usr/local/lib/temper-v2/gate/lib/alloc {bytes} | target:",
+                                  "--slice=system.slice /usr/local/lib/temper-v2/gate/lib/alloc {bytes} | target:");
+        assertThat(ROWS).doesNotContain(RowsLint.SUPERSEDED);
+        assertThat(RowsLint.paths(ROWS)).isEmpty();
+    }
+
+    /// C-V2-LAYOUT-B (CTO C7 ruling): the two C7 acts run the narrow root program `provision/oomd-dropins` (drop-ins and `systemd-oomd` only: no ledger,
+    /// no gate input), argv pinned `on` | `off` in the template; the script `seed-host` is in no live act.
+    @Test
+    void theC7Acts_runOomdDropinsOnOrOff_andNoActRunsSeedHost() {
+        assertThat(ROWS).contains("act: gate /usr/local/lib/temper-v2/provision/oomd-dropins on | target:",
+                                  "act: gate /usr/local/lib/temper-v2/provision/oomd-dropins off | target:");
+        assertThat(ROWS.lines().filter(l -> l.startsWith("act: gate ") && l.contains("seed-host")).toList()).isEmpty();
+        assertThat(ROWS).doesNotContain("/usr/local/sbin/");
+    }
+
+    @Test
+    void aSupersededTemperGatePath_isRed() {
+        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/bin/systemctl reboot", "/usr/local/lib/temper-gate/reboot")))
+                .anyMatch(e -> e.startsWith("paths: ") && e.contains("names the superseded /usr/local/lib/temper-gate"))
+                .anyMatch(e -> e.startsWith("paths: ") && e.contains("/usr/local/lib/temper-gate/reboot is not under /usr/local/lib/temper-v2/"));
+    }
+
+    @Test
+    void aSupersededPathInProse_isRed() {
+        assertThat(RowsLint.rows(mutate(ROWS, "id: reboot\n", "id: reboot\n# see /usr/local/lib/temper-gate\n"))).anyMatch(e -> e.startsWith("paths: ") && e.contains("names the superseded"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/opt/temper/x", "/usr/local/lib/temper-v2x/gate/x", "/usr/local/lib/temper-v2", "/usr/local/lib/temper-v2/", "/usr/local/lib/temper-v2/../x", "/usr/local/sbin/other",
+                            "/usr/bin/other", "/usr/local/lib/temper-v2/gate/../../x", "/usr/local/sbin/seed-host"})
+    void aTemperOwnedPathOutsideThePrefix_isRed(String path) {
+        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/bin/systemctl reboot", path + " reboot"))).anyMatch(e -> e.startsWith("paths: ") && e.contains(path + " is not under"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/usr/local/lib/temper-v2/gate/lib/x", "/usr/local/lib/temper-v2/provision/temper-provision", "/usr/bin/docker", "/usr/bin/systemctl", "/usr/bin/systemd-run"})
+    void aPathUnderThePrefixOrOnTheAllowList_isClean(String path) {
+        assertThat(RowsLint.paths(mutateAct(ROWS, "/usr/bin/systemctl reboot", path + " reboot"))).isEmpty();
+    }
+
+    /// C-V245-R1 F3: every path a live act names is checked, wherever it sits in the token: after an `=` (`--opt=/x`), in a `confined` act's body,
+    /// behind a backtick or a parenthesis. A socket URL (`unix:///...`) is not a path.
+    @ParameterizedTest
+    @ValueSource(strings = {"--opt=/x", "--opt=/usr/local/lib/temper-v2/../x", "--opt=/usr/local/sbin/other", "--a=--b=/x"})
+    void aPathBehindAnEquals_isRed(String token) {
+        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/bin/systemctl reboot", "/usr/bin/systemctl " + token + " reboot"))).anyMatch(e -> e.startsWith("paths: ") && e.contains(token.substring(token.lastIndexOf('=') + 1)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"--opt=/usr/local/lib/temper-v2/gate/lib/x", "--opt=unix:///var/run/docker.sock", "--opt=a/b", "--opt=/usr/bin/docker"})
+    void aPathBehindAnEqualsUnderThePrefixOrAllowed_isClean(String token) {
+        assertThat(RowsLint.paths(mutateAct(ROWS, "/usr/bin/systemctl reboot", "/usr/bin/systemctl " + token + " reboot"))).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"write /etc/shadow", "write `/etc/shadow`", "run (/opt/x) now", "write --to=/etc/x", "write /usr/local/lib/temper-v2/../x"})
+    void aPathInAConfinedActsBody_outsideThePrefix_isRed(String body) {
+        var rows = ROWS.replace("act: confined `systemd-run --user -p MemoryMax=256M …` and its OOM / `RuntimeMaxSec` end | boundary:", "act: confined " + body + " | boundary:");
+
+        assertThat(rows).as("the mutation took").isNotEqualTo(ROWS);
+        assertThat(RowsLint.paths(rows)).as(body).isNotEmpty().allMatch(e -> e.startsWith("paths: "));
+    }
+
+    @Test
+    void aConfinedActsBodyUnderThePrefix_andItsBoundaryProse_areClean() {
+        var rows = ROWS.replace("act: confined `systemd-run --user -p MemoryMax=256M …` and its OOM / `RuntimeMaxSec` end | boundary:",
+                                "act: confined write `/usr/local/lib/temper-v2/x` and (/usr/bin/docker) | boundary: reads /etc/subuid and /etc/shadow;");
+
+        assertThat(rows).as("the mutation took").isNotEqualTo(ROWS);
+        assertThat(RowsLint.paths(rows)).isEmpty();
     }
 
     // ---- mutations: one field corrupted ----
@@ -321,7 +400,7 @@ class RowsLintTest {
     // ---- F2: a read row's acts are read acts, and only then is it exempt from the precondition ----
     @Test
     void aReadRowWithAWriteAct_andNoPrecondition_isRed() {
-        var row = mutateAct(ROWS, "/usr/local/lib/temper-gate/drift-read", "/usr/bin/systemctl stop temperd.service");
+        var row = mutateAct(ROWS, "/usr/local/lib/temper-v2/gate/lib/drift-read", "/usr/bin/systemctl stop temperd.service");
 
         assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"))
                                       .anyMatch(e -> e.startsWith("read-drift:") && e.contains("kill-capable row without a precondition"));
@@ -329,7 +408,7 @@ class RowsLintTest {
 
     @Test
     void aReadRowWithAConfinedAct_isRed() {
-        var row = mutate(ROWS, "act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)", "act: confined stop it | boundary: none");
+        var row = mutate(ROWS, "act: gate /usr/local/lib/temper-v2/gate/lib/drift-read | target: none (no hole)", "act: confined stop it | boundary: none");
 
         assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
     }
@@ -348,7 +427,7 @@ class RowsLintTest {
 
     @Test
     void aReadActWithAnExtraArgument_isNotTheReadAct() {
-        var row = mutateAct(ROWS, "/usr/local/lib/temper-gate/drift-read", "/usr/local/lib/temper-gate/drift-read --fix");
+        var row = mutateAct(ROWS, "/usr/local/lib/temper-v2/gate/lib/drift-read", "/usr/local/lib/temper-v2/gate/lib/drift-read --fix");
 
         assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
     }
@@ -371,8 +450,8 @@ class RowsLintTest {
     @Test
     void aReadRowWithOneReadActAndOneWriteAct_isStillKillCapable() {
         var row = mutate(ROWS,
-                         "act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)\n",
-                         "act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)\nact: gate /usr/bin/systemctl stop temperd.service | target: x\n");
+                         "act: gate /usr/local/lib/temper-v2/gate/lib/drift-read | target: none (no hole)\n",
+                         "act: gate /usr/local/lib/temper-v2/gate/lib/drift-read | target: none (no hole)\nact: gate /usr/bin/systemctl stop temperd.service | target: x\n");
 
         assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("kill-capable row without a precondition"));
     }
@@ -394,8 +473,8 @@ class RowsLintTest {
     @Test
     void aConfinedActNamingTheReadProgram_isNotAReadAct() {
         var row = mutate(ROWS,
-                         "act: gate /usr/local/lib/temper-gate/drift-read | target: none (no hole)",
-                         "act: confined /usr/local/lib/temper-gate/drift-read | boundary: x");
+                         "act: gate /usr/local/lib/temper-v2/gate/lib/drift-read | target: none (no hole)",
+                         "act: confined /usr/local/lib/temper-v2/gate/lib/drift-read | boundary: x");
 
         assertThat(RowsLint.rows(row)).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
     }
@@ -437,7 +516,7 @@ class RowsLintTest {
     @Test
     void aV1ReadProgram_isNotAReadAct() {
         assertThat(RowsLint.READ_ACTS).noneMatch(r -> r.tokens().contains("v1-closed") || r.tokens().contains("controller-hosts"));
-        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/local/lib/temper-gate/drift-read", "/usr/local/lib/temper-gate/controller-hosts"))).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
+        assertThat(RowsLint.rows(mutateAct(ROWS, "/usr/local/lib/temper-v2/gate/lib/drift-read", "/usr/local/lib/temper-gate/controller-hosts"))).anyMatch(e -> e.startsWith("read-drift:") && e.contains("not a read act"));
     }
 
     // ---- helpers ----
