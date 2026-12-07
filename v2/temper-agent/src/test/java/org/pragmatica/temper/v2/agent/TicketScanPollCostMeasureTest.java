@@ -42,7 +42,7 @@ class TicketScanPollCostMeasureTest {
             var done = counted.poll();
 
             polls.add(done);
-            System.out.printf("SCAN-D poll=%d tickets=%d wallMs=%.1f cpuMs=%.1f syscr=%d %s%n", poll, TICKETS, done.wallMs(), done.cpuMs(), done.syscr(), done.counts().line());
+            System.out.printf("SCAN-D poll=%d tickets=%d wallMs=%.1f cpuMs=%.1f %s%n", poll, TICKETS, done.wallMs(), done.cpuMs(), done.counts().line());
         }
         try (var children = java.nio.file.Files.list(counted.tickets())) {
             assertThat(children.count()).as("nothing pruned: a settled ticket survives the poll's collector").isEqualTo(TICKETS);

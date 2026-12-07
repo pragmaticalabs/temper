@@ -65,8 +65,8 @@ final class CountedPoll {
         }
     }
 
-    /// `wallMs` and `cpuMs` span the `pollOnce` call only (the poll thread's CPU), `syscr` the process's `read` syscalls in that span (`/proc/self/io`, Linux only, -1 elsewhere: read(2) calls, not stat/open/getdents; the workers' reads are in it).
-    record Poll(Counts counts, double wallMs, double cpuMs, long syscr) {}
+    /// `wallMs` and `cpuMs` span the `pollOnce` call only (the poll thread's CPU) (the file-system work itself is the tape's `counts`).
+    record Poll(Counts counts, double wallMs, double cpuMs) {}
 
     private final Tape tape;
     private final PollLoop loop;
@@ -101,28 +101,14 @@ final class CountedPoll {
         var mark = tape.size();
         var threads = ManagementFactory.getThreadMXBean();
         var cpu0 = threads.getCurrentThreadCpuTime();
-        var reads0 = syscr();
         var t0 = System.nanoTime();
         var result = loop.pollOnce();
         var wallMs = (System.nanoTime() - t0) / 1_000_000.0;
         var cpuMs = (threads.getCurrentThreadCpuTime() - cpu0) / 1_000_000.0;
-        var reads = syscr() - reads0;
 
         assertThat(result.isSuccess()).as("the poll succeeded").isTrue();
         idle();
-        return new Poll(Counts.of(tape, tape.since(mark)), wallMs, cpuMs, reads);
-    }
-
-    private static long syscr() {
-        var io = Path.of("/proc/self/io");
-
-        try {
-            return Files.isReadable(io)
-                   ? Files.readAllLines(io).stream().filter(line -> line.startsWith("syscr:")).mapToLong(line -> Long.parseLong(line.substring(6).trim())).findFirst().orElse(-1)
-                   : -1;
-        } catch (IOException e) {
-            return -1;
-        }
+        return new Poll(Counts.of(tape, tape.since(mark)), wallMs, cpuMs);
     }
 
     private void idle() {
