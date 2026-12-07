@@ -311,8 +311,9 @@ final class ProvisionFixture {
     }
 
     /// `<tool> --help` prints exactly `text` (a stock host's real output, quoted in the test that uses it).
-    ProvisionFixture helpText(String tool, String text) {
+    ProvisionFixture helpText(String tool, String text) throws IOException {
         helpFlags.put(tool, text);
+        writeTools();  // the fakes are written once by fresh(): without this the text never reaches the tool
 
         return this;
     }
