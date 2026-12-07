@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.mutate.adapter.JobFile;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -82,7 +83,7 @@ class JobShMutateTest {
         builder.environment().put("REAL_GIT", "/usr/bin/git");
         builder.environment().put("TEMPER_MUTATE_CMD", driver + " mutate");
         builder.environment().put("TEMPER_PROC_CGROUP", proc.toString());
-        builder.environment().put("TEMPER_CGROUP_ROOT", "/sys/fs/cgroup");
+        builder.environment().put("TEMPER_CGROUP_ROOT", HostPath.CGROUP_ROOT.path());
         builder.environment().putAll(env);
 
         var process = builder.start();
@@ -137,7 +138,7 @@ class JobShMutateTest {
         assertThat(job.pl()).isEmpty();
         assertThat(job.argv()).as("every build is `mvn -B` and the spec's Maven arguments").containsExactly("mvn", "-B", "verify", "-pl", "v2");
         assertThat(job.cgroup()).as("the unit's own cgroup, read from /proc/self/cgroup").isEqualTo(
-        "/sys/fs/cgroup/user.slice/user-1001.slice/user@1001.service/temper.slice/temper-job-" + ID.value() + ".service");
+        HostPath.CGROUP_ROOT.path() + "/user.slice/user-1001.slice/user@1001.service/temper.slice/temper-job-" + ID.value() + ".service");
     }
 
     @Test
