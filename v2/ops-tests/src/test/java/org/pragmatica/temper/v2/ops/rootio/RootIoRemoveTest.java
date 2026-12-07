@@ -303,6 +303,51 @@ class RootIoRemoveTest {
         assertThat(fx.call().run("remove", WANTS).rc()).as("<<an absent link is ABSENT>>").isEqualTo(ABSENT);
     }
 
+    // ---- CTO C-R1-TC-PORTS-2: seed-host's sysctl drop-in, which unseed takes back -----------------------------------------------------------------
+
+    static final String PORTS = "/etc/sysctl.d/90-temper-ports.conf";
+
+    @Test
+    void theSysctlPortsDropInIsRemovedAndItsNeighbourStays() throws Exception {
+        directories("/etc/sysctl.d");
+
+        var gone = fx.file(PORTS, "net.ipv4.ip_local_port_range = 32768 60999\n");
+        var kept = fx.file("/etc/sysctl.d/10-other.conf", "# other\n");
+        var out = fx.call().run("remove", PORTS);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(gone).as("<<remove unlinks the sysctl ports drop-in>>").doesNotExist();
+        assertThat(kept).as("<<the neighbour stays>>").hasContent("# other\n");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/etc/sysctl.d/91-x.conf", "/etc/sysctl.d/90-temper-ports.conf.bak", "/etc/sysctl.d/90-temper.conf", "/etc/sysctl.conf",
+                            "/etc/sysctl.d/90-temper-ports.conf/x", "/etc/sysctl.d/sub/90-temper-ports.conf"})
+    void aSiblingOfTheSysctlPortsDropInIsRefusedAndKept(String path) throws Exception {
+        directories(path.substring(0, path.lastIndexOf('/')));
+
+        var file = fx.file(path, "x\n");
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as("<<remove refuses " + path + " (not on its list)>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(file).as("<<" + path + " stays>>").exists();
+    }
+
+    @Test
+    void aSymlinkAtTheSysctlPortsDropInIsRefusedAndItsTargetIsKept() throws Exception {
+        var target = fx.decoy.resolve("data");
+
+        Files.writeString(target, "KEEP\n");
+        var dir = directories("/etc/sysctl.d");
+
+        Files.createSymbolicLink(dir.resolve("90-temper-ports.conf"), target);
+
+        var out = fx.call().run("remove", PORTS);
+
+        assertThat(out.rc()).as("<<remove never follows a link at the sysctl drop-in>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(target).hasContent("KEEP\n");
+    }
+
     @Test
     void theSeedLinkIsRemovedAndItsTargetIsKept() throws Exception {
         var dir = directories("/srv/temper");
