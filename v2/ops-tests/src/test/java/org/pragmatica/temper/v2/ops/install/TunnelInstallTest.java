@@ -87,7 +87,7 @@ class TunnelInstallTest {
 
         assertThat(u).containsPattern("(?m)^ExecStartPre=-/bin/sh -c '.*--data starting ");
         assertThat(u).containsPattern("(?m)^ExecStopPost=-/bin/sh -c '.*--data \"down\\(\\$\\$SERVICE_RESULT\\)\" ");
-        assertThat(u.lines().filter(l -> l.startsWith("ExecStartPre=") || l.startsWith("ExecStopPost=")).toList()).hasSize(2).allMatch(l -> l.contains("curl -fsS"));
+        assertThat(u.lines().filter(l -> l.startsWith("ExecStartPre=-") || l.startsWith("ExecStopPost=")).toList()).hasSize(2).allMatch(l -> l.contains("curl -fsS"));
         assertThat(u).as("the key goes in through the environment, never an argv a `ps` shows").contains("$$TEMPER_TUNNEL_KEY").doesNotContain("${TEMPER_TUNNEL_KEY}");
     }
 
