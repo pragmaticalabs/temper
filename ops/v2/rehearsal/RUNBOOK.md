@@ -1,7 +1,7 @@
 # v2 rehearsal runbook (bigbang-plan section 3 step 0; C-PROD-PATH, 2026-12-07)
 
 One day, one fresh cloud host, v2 end to end. Written from main a6a1f9472 and the plan; every command below was read from a script header or the code,
-never invented. Where a script or flag does not exist the line says `GAP-n` (the list is at the end). Every other unknown is a `[guess]` with what settles it.
+never invented. Where a script or flag does not exist the line says `GAP-n` (the list is at the end; the CTO's rulings of 2026-12-07, C-RUNBOOK-GAPS, are folded in). Every other unknown is a `[guess]` with what settles it.
 
 Overrides applied (they govern over the plan's stale text): C-BB-AETHER-HUMAN (no lock, linger change or pkill at step 2), C-V2-LAYOUT (`/usr/local/lib/temper-v2/...`),
 C-134N 2 (no hosts.map), C-FAST-P3A (replaces P3), C-V210-NOIMPORT, C-REQUIRED-HOST.
@@ -25,7 +25,8 @@ Who: LEAD runs 0.2; CTO reads. Evidence: `EV/00-registers.txt`.
 0.3 Merged first (named by subject; numbers where they exist). [unverified: merge state is read today only for #247, which is OPEN]
 - #247 `feat: temper-provision on root-io (provisioner conversion, per-host terms, ledger values)`.
 - The per-host terms files for `cloudbb-r1` (`ops/v2/provision/terms/cloudbb-r1.toml`; leaves the required-host row `terms`) and the terms/loader PRs (`feat/v2-t1-terms` family).
-- seed-host (S2's script; `ops/v2/provision/seed-host`, executable; the provisioner refuses a commit without it, R-P 17). GAP-1.
+- seed-host (S2's script; `ops/v2/provision/seed-host`, executable; the provisioner refuses a commit without it, R-P 17). GAP-1 (open work item).
+- The CLI `mutate` verb (GAP-6, C-RUNBOOK-GAPS): a precondition PR on the prod path (level B). Without it step 11 is NOT RUN.
 - oomd-dropins (`ops/v2/provision/oomd-dropins`; leaves the row `oomd-dropins`; the C7 acts refuse 83 without it).
 - Drift.read wiring (the REQUIRED seam; with SourceWorkspace.fromSha and SourceGate.run, folded into #213 per C-REHEARSAL-GAP-LANES).
 - LOGLANE (C-LOGLANE-V4: `log` and `lane --close`; today `temper log` answers usage "the controller serves no log route yet").
@@ -37,10 +38,10 @@ Red = any of these not on `H`.
 
 ## 1. The host
 
-1.1 Create. CTO: `with-hcloud <create command>` for ONE fresh Debian host named `cloudbb-r1` [guess: the name; settle: CTO]. The exact `hcloud server create` argv (type, image, location, ssh key) is the CTO's recorded fleet recipe. GAP-3: no rehearsal-host create script exists in the tree; the CTO names the argv in `EV/01-host.txt`.
-Expected: the host answers `ssh`; `cat /etc/os-release` is Debian. Red: unreachable, or not fresh (`getent passwd aether` succeeds: the provisioner refuses such a host).
-1.2 Record the start time and the day's running cost estimate in `EV/01-host.txt` (the cap is checked again at 1.3 and at the end).
-1.3 Cleanup is step 17 and is not optional: a host alive after the day is a red of the rehearsal.
+1.1 Create (C-RUNBOOK-GAPS GAP-3, RULED). CTO, through `with-hcloud` only: first `with-hcloud hcloud server describe cloudbb-9` and copy its server type, location and ssh key; then `with-hcloud hcloud server create --name cloudbb-r1 --type <cloudbb-9's> --location <cloudbb-9's> --ssh-key <cloudbb-9's> --image ubuntu-24.04` (ubuntu-24.04 gives bigboy's systemd 255.4-1ubuntu8 line, which the C rows read; it is NOT Debian). The exact argv is written into `EV/01-host.txt` BEFORE the run.
+Expected: the host answers `ssh`; `cat /etc/os-release` says Ubuntu 24.04; `systemctl --version` is 255. Red: unreachable; not fresh (`getent passwd aether` succeeds: the provisioner refuses such a host); a systemd other than 255.
+1.2 Record the start time and the day's running cost estimate in `EV/01-host.txt`; the day counts against the EUR 25/day cap (checked again at 1.3 and at the end).
+1.3 Cleanup is step 17 (`with-hcloud hcloud server delete cloudbb-r1`, checked by `hcloud server list`) and is not optional: a host alive after the day is a red of the rehearsal.
 
 ## 2. Install the repo's v2 files on the host
 
@@ -75,11 +76,28 @@ Evidence: `EV/05-agent.txt`.
 ## 6. The installed CLI
 
 6.1 Install `temper` (v2 CLI) under `~/.temper/cli/` of the operator account on the host (test install, full path used in every later command). GAP-4 (no CLI install step). Check `~/.temper/cli/<path>/temper --version`.
-6.2 Verbs that exist on main: `wait show queue hosts alarms lane cancel build exec`; `log` refuses with a usage line. There is NO `mutate` verb and NO `gate` verb (GAP-6 and GAP-7), see steps 11 and 12.
+6.2 Verbs that exist on main: `wait show queue hosts alarms lane cancel build exec`; `log` refuses with a usage line. There is NO `mutate` verb (GAP-6: a precondition PR, step 11). No `gate` verb is needed (GAP-7 RULED, step 12).
 
-## 7. S0's C-checks
+## 7. S0's C-checks (C-RUNBOOK-GAPS GAP-8, RULED)
 
-7.1 The plan names them ("S0's C-checks") without a list in the files read. GAP-8: the list and the commands of the C-checks are not in the cutover scripts' headers or in `ops/v2`. Until the CTO names them, the C-checks run are the R-P items not already taken in step 3 (R-P 1-18 in full) and the R-C "Real-host behaviours" bullets. Record each as PASS / FINDING-FOR-THE-FAKE in `EV/07-checks.txt`. A check that disagrees is a finding for the fake, not a pass (R-C preface).
+S0's C-checks are the C rows of `stages/S0.md` (the Checks table, lines 88-110 of `~/IdeaProjects/oss/internal/temper-v2/stages/S0.md`). On the rehearsal host run every row that is not bigboy-, Mac- or read-only-specific: C1, C2, C3, C5, C6, C7, C8, C10, C15. Not run here: C11 (the Mac), C12 and C13 and C17 (read-only or bigboy), C16 (not in the ruling's list). C4 is adapted (below). `cloudbb-10` in the rows reads `cloudbb-r1`; `T` is uid `temper`. Roles: root steps (drop-ins, packages, `temper-docker`) are OWNER-ROOT, reads and uid-`temper` steps are TEMPER. Each row's own command is the check; each writes `EV/07-C<n>.txt` with command, exit and the read values, and records PASS / FINDING-FOR-THE-FAKE (a disagreement is a finding for the fake, not a pass; R-C preface). Red = the row's own red column; it stops the day at that step.
+
+Order (guess [guess]; settle: the first row that contradicts it): C5's sampler first (it needs the day), C1, C8, C10, C15, C7, C6, C3, then C2 last because its (a) reboot arm restarts the host and C5's sampler is stopped before it (S0 C5 row); the kill-matrix reboot case (step 9, case 5) shares that reboot.
+
+| Row | Step | Check (S0.md) | Pass condition | Red |
+|---|---|---|---|---|
+| C1 | 7.1 | precondition: `cgroup.controllers` of `user@<T>.service` lists `memory`; `command -v stress`. `systemd-run --user --unit=temper-job-c1 -p MemoryMax=256M -p RemainAfterExit=yes -p CollectMode=inactive -p RuntimeMaxSec=60` with `stress --vm-bytes 300M`; a 64M run; a `sleep 120` | 300M run reads `Result=oom-kill`; 64M run `exited(0)`; `sleep 120` reads `Result=timeout`, `ExecMainCode=killed` | any read is another `Result`/`ExecMainCode` pair than AD5's exit table |
+| C2 | 7.7 | precondition: `loginctl show-user temper -p Linger` = `yes`; `--gate reboot` exits 0 before (a) and `--gate login-cap-oom` before (b); C5's sampler stopped. (a) `user@<T>.service.d/90-temper.conf` `Slice=temper.slice`; (b) `user.slice.d/90-temper.conf` `MemoryMax=L`, sessions of `aether` and root each allocating L/2+1 | (a) the manager sits at `/temper.slice/user@<T>.service` after restart and after a reboot with linger, `systemd-run --user` works; (b) one of the two is OOM-killed inside `user.slice`, the kernel `oom-kill` line names one of the two allocators' pids, a job unit in `temper.slice` meanwhile is untouched. The command after the check removes `user.slice.d/90-temper.conf` | manager not under `temper.slice`, or linger breaks; the cap applies per uid; a job dies; the victim is neither allocator (contaminated: re-run, never green). Needs the `aether` stand-in (step 14) or another login uid [guess; settle: CTO] |
+| C3 | 7.6 | precondition: `/srv/temper/m2-seed` root-owned and `a-w` (`stat`). A pragmatica root build at `96f7df9ae661` with `MAVEN_ARGS="-Dmaven.repo.local=<ws>/.m2-local -Dmaven.repo.local.tail=/srv/temper/m2-seed"` | build passes and `git status` is clean | the build writes the tail, fails on the read-only seed, or dirties the tree. The seed is not made by any script in the tree [unverified: seed-host may make it, GAP-1] |
+| C5 | 7.0 | precondition: sampler running at 10 s; `memory.stat` carries `file_dirty`, `file_writeback`, `slab_reclaimable`. Transient user unit `temper-c5-sampler` of the working uid, one TSV under `~/work/temper-c5/`, run over the day | the terms of AD1 as sampled pinned peaks (`pinned = memory.current - (active_file + inactive_file - file_dirty - file_writeback) - slab_reclaimable`), each term measured or marked `provisional=true` with `measured_in`. The unit is stopped before C2's `--gate reboot` read | a term neither measured nor marked provisional; `Q < Q_min` with every term final. A one-day host gives a sampler of less than the row's "at least one working day" only if started at step 7.0, so it starts first |
+| C6 | 7.5 | precondition: `docker info` reads the systemd cgroup driver and `Firewall Backend: iptables`; no `daemon.json`; uid `temper` not in group `docker`; `--gate C6` exits 0 (and `--gate C6-g4` before (g4)). Owner command writes `temper-docker.service` (own `--data-root`, `--exec-root`, socket `/run/temper-docker.sock`, `--cgroup-parent=temper.slice`, `--bridge=temper0`, ...) and starts it; order (a), (b), (c), (e), (f), (g1)-(g3), (d)'s `temper-docker` arms, (g4)-(g6) | the row's arms (a)-(g6): containers land where stated, (d)'s system-daemon pair keeps connectivity, (e) uid `temper` is refused on the system socket and `temper-docker.sock` reads `root:temper-docker 660`, (g1)-(g4) print `/var/lib/temper-docker` | a container lands elsewhere than stated; the pair loses connectivity; (e) uid `temper` reaches the system daemon; (d)'s events read shows a create other than the recorded ids; (d)'s PostgreSQLContainer or Ryuk cannot start. The full text of the row is the check: read it from S0.md, do not paraphrase |
+| C7 | 7.4 | precondition: the owner's command has installed `systemd-oomd` (255.4-1ubuntu8.18) with bigboy's `10-oomd-user-service-defaults.conf` and `10-oomd-root-slice-defaults.conf` drop-ins; `systemctl is-active systemd-oomd` = `active`; `/proc/pressure/memory` exists; `stress-ng` installed; `--gate C7` exits 0 before oomd is installed. The `oomd-dropins` row of 0.3 exists (refusal 83 without it) | control arm (`ManagedOOMMemoryPressure=kill` on `user@<T>.service`): an oomd kill in the journal, the killed unit reads `Result=oom-kill` with `memory.events` `oom_kill` delta 0; test arm (`=no`): no oomd kill while PSI `full avg10` stays >= 50%; `systemctl show user@<T>.service -p ManagedOOMMemoryPressure` reads `no` with both `10-oomd` and `90-temper` present. The command after the check removes the package and drop-ins | the control gets no kill (change the load, not the claim); the control shows a kernel `oom_kill`; the test arm gets a kill; `10-oomd` wins over `90-temper` |
+| C8 | 7.3 | precondition as C1. Start `temper-job-c8` (`exit 3` after 20 s), stop the would-be agent before 20 s, wait 60 s; a unit that exited 0 and then passed its `RuntimeMaxSec` | `systemctl --user show` gives `ExecMainCode=exited`, `ExecMainStatus=3`; the second unit reads `ExecMainCode=exited` with `Result=timeout` | the unit is unloaded, or `ExecMainStatus` is lost |
+| C10 | 7.2 | precondition: `Delegate=yes` accepted by `systemd-run --user` (`cgroup.subtree_control` writable by uid temper) | the main process creates `driver/` and `m-1/`, moves itself and a child, sets `m-1/memory.max`, raises the child's `oom_score_adj`, reads `cpu.stat`, ends `m-1/` by `cgroup.kill` while `driver/` survives; an allocation past `m-1/memory.max` is killed inside `m-1/` (`memory.events.local` `oom` there), the driver lives | no writable sub-cgroup; `cgroup.kill` or the OOM kills the driver |
+| C15 | 7.3b | precondition: `memory.oom.group` reads 0 in every cgroup under each root child (`find /sys/fs/cgroup -name memory.oom.group`); `--gate C15` exits 0. A test slice with `MemoryMax=2G` holds a process at adj 0 using 0.5 GiB and one at -800 using 1 GiB | pushing the slice past its limit kills the adj-0 process first; one `oom` event per kill (IK's one-victim premise) | the -800 process is killed first; `memory.oom.group` = 1 in any cgroup under any root child. (The row's "also on bigboy and cloudbb-9, read-only" part is not run here) |
+| C4 (adapted) | 7.8 | the original (`stages/S3A.md:56`) reads `temperd` on bigboy's `127.0.0.1:8443` through a tunnel from cloudbb-10 and a restricted key that gives no shell. Adapted per C-RUNBOOK-GAPS: the check runs against the controller port on the SAME host (step 4's temperd) | `curl` of `127.0.0.1:<controller port>` on cloudbb-r1 reaches temperd; no tunnel unit exists, so the "tunnel unit reads active" and "restricted key gives no shell" halves are not run (the tunnel is tested at cutover step 6, step 4.4) | no route to temperd on the controller port. Port: [guess: from the temperd unit, GAP-5; settle: that unit] |
+
+The `--gate <name>` preconditions are the `S0-gate` reads named in each row; where that reader is absent at `H` the row is `NOT RUN` naming it. The positive controls of S0 (the section after the table: "each check's red arm must go red once") are run for the rows above where cheap: C1 without `MemoryMax` reads `exited`; C8 with `RemainAfterExit=no` loses the unit; C10 writing `cgroup.kill` at the unit's root kills the driver; C15 with both adj values equal kills the larger process. Evidence `EV/07-C<n>.txt` plus the controls in `EV/07-controls.txt`.
 
 ## 8. FIRST ROW and the C-FAST-P3A row
 
@@ -92,10 +110,21 @@ Also record inputs 2-4 as far as the host allows without a uid-model row: 2 = sa
 Evidence: `EV/08-p3a.txt`, with the raw `show` output.
 8.3 No uid-model row runs here (not U5 P1-P8, FS-9, FS-11 off-host, FS-13). Jobs run as uid `temper`; the section 0 limit applies.
 
-## 9. The kill matrix
+## 9. The kill matrix (C-RUNBOOK-GAPS GAP-9, RULED; level B)
 
-9.1 Level B, IB correctness not security (plan section 1). GAP-9: no kill-matrix script, test or row list exists on main (a search of `ops/` and `v2/` for it finds none). The CTO names the cases (kill the agent mid-job, kill temperd mid-accept, kill the DB container, kill the job's unit) or the step is recorded `not run`. Each case's expected outcome: the next poll or read says so (no verdict is invented), and the ticket ends LOST or is re-run, never ACCEPT.
-Evidence: `EV/09-killmatrix.txt`.
+IB correctness, not security (plan section 1). Expected outcomes come from the IK row (`design-v2-r13.md:323`; `design-v2-r9.md:283`): "A non-passing run reads `FAILED` only when every kill that could reach it in its window is explained by its own limit. A global kill, a queue-limit kill, a kill in the queue's standing dependencies, an oomd kill and a `temper-docker` restart read `LOST(<cause>)`. A passing run is never reclassified." (attribution over `/proc/vmstat oom_kill`, each limited cgroup's `memory.events`, `docker.service` and `containerd.service` restarts). Each case is run with a real ticket (step 10's `temper build` form) in flight, by OWNER-ROOT or TEMPER as the kill needs, then `temper wait ticket:<id>` and `temper show`.
+
+| # | Kill | Command (who) | Records |
+|---|---|---|---|
+| 1 | the agent mid-job | `systemctl --user --machine=temper@.host kill temper-agent.service` (TEMPER) | ticket final state: FAILED or LOST(<cause>); whether the record is unchanged afterwards |
+| 2 | temperd mid-accept | `systemctl kill temperd.service` while a ticket is being accepted (OWNER-ROOT) | same |
+| 3 | the `temper2-pg` container mid-poll | `docker kill temper2-pg` while the agent polls (OWNER-ROOT) | same |
+| 4 | the job's unit | `systemctl --user --machine=temper@.host kill <the job's temper-job-<id> unit>` (TEMPER) | same |
+| 5 | reboot the host mid-job | `systemctl reboot` (OWNER-ROOT); linger restarts the agent | same, plus the agent is `active` again without a login |
+
+Expected per IK (a case the row does not predict is a FINDING, never a pass): a kill the job's own limit does not explain types the ticket `LOST(<cause>)`; a ticket that had already passed stays ACCEPT; no case ends ACCEPT for a run whose evidence was cut off. The per-case cause label is [guess]: the exact `<cause>` strings are in the agent's attribution code and settle each case's expectation before the day; read them there.
+Red: an outcome the IK row does not predict, or a record that differs after the case without a stated cause. The reboot case shares the host reboot with C2 (a) (step 7): run the two in one reboot only if the CTO accepts the combined read [guess]; otherwise two reboots.
+Evidence `EV/09-killmatrix.txt` (one block per case: command, ticket id, final state, record before and after).
 
 ## 10. One build and the live acceptance (C-S5M-ACCEPT, s5-minimal:19)
 
@@ -104,14 +133,19 @@ Evidence: `EV/09-killmatrix.txt`.
 Quote in `EV/10-build.txt`: the full command, the exit code, the result file contents. Red: a wait that ends non-terminal (refused/unreadable), a verdict on a ticket whose findings are absent, or any exit other than the documented one.
 10.3 The same ticket is the plan's per-host "one `temper build` waited to its verdict" (step 6 acceptance).
 
-## 11. One mutate
+## 11. One mutate (C-RUNBOOK-GAPS GAP-6, RULED)
 
-11.1 GAP-6: the CLI has no `mutate` verb (`Cli.dispatch` knows wait, show, queue, hosts, alarms, lane, cancel, build, exec; plan 1927: the mutate rows are REQUIRED-LATER and make S6 WP3 a cutover-critical item). The rehearsal runs one mutate once S6 WP3 ships its entry point; the command is then `<mutate entry> <args>` [guess]. Evidence `EV/11-mutate.txt`; if absent at the rehearsal head this row is `not run` and the plan's "one mutate" is carried to cutover step 6, which the CTO decides.
+11.1 A CLI `mutate` verb is MISSING (`Cli.dispatch` knows wait, show, queue, hosts, alarms, lane, cancel, build, exec) and becomes a NEW prod-path item (level B): after cutover v1's `bb-mutate` is gone, so lanes need it. Precondition PR, listed in 0.3: it submits a mutate ticket that the #242 agent side runs (`temper-agent mutate <job.json>`; the exit table already holds control-red 16 and preflight-undecided 12). Work item: the lane that builds it (not yet named; CTO to name; [guess]).
+11.2 Once the verb is on `H`: TEMPER runs one mutate through it, `~/.temper/cli/<path>/temper mutate <args>` [guess: argv; settle: the verb's usage line], then `temper wait ticket:<id>`; expected: exit 0, or one of the documented 16 (control-red) / 12 (preflight-undecided) with the verdict printed. Red: a mutate that never reaches the agent, or an exit outside the table. Evidence `EV/11-mutate.txt`.
+11.3 If the verb is not on `H` the row is `NOT RUN (GAP-6)` and the day continues; the plan's "one mutate" is then carried to cutover step 6 by the CTO.
 
-## 12. One gate run
+## 12. One gate run (C-RUNBOOK-GAPS GAP-7, RULED)
 
-12.1 The gate (`/usr/local/lib/temper-v2/gate/temper-gate <row> -- <argv...>`, run by TEMPER; refuses with exit 80-87 or 64) is exercised by one real act, for example `temper-gate read-drift -- ` [guess: row id and argv; settle: `ops/v2/gate/rows/host-gates.rows`]. GAP-7: there is no `temper gate` verb; the plan's "gate run" at acceptance also needs "one PR with temper ACCEPT and a red CI is refused", which is a cutover row and needs a real PR, not this host.
-Expected: exit 0 with the row's output, a refusal (80-87) for an argv the row does not allow. Red: any act outside a row succeeds. Evidence `EV/12-gate.txt`.
+No `temper gate` verb is needed. Two parts.
+12.1 (a) One real act through the broker, run by TEMPER: `/usr/local/lib/temper-v2/gate/temper-gate read-drift -- <argv of the row's act>` (row `read-drift`, `host-gates.rows:369`; its act is `gate /usr/local/lib/temper-v2/gate/lib/drift-read`, so the argv after `--` is that one command [guess: the exact token form; settle: `temper-gate --check read-drift`]). Expected: exit 0 with the row's output.
+Then the refusals, 8 codes 80-87 (read from the `Refusal(...)` sites of `ops/v2/gate/temper-gate`): 80 no such row (`temper-gate nosuchrow -- x`); 81 argv matches no act of the row (`temper-gate read-drift -- /bin/true`); 82 a target uncapped (`memory.max max`); 83 an input unreadable, outside the layout, or not root-owned (the catch-all; for example the gate run from a copy outside `PREFIX/gate/`); 84 the caller is not uid 0 (the gate runs as the sudo target; run it without sudo); 85 the argv names not exactly one system unit; 86 a file or lib is a symlink / not root:root / writable; 87 the row has no gate act. Exit 64 is usage. The act that is expected to refuse with 81 is the one required refusal ("one argv outside the row is refused 8x"); the other seven are exercised where the host can produce them cheaply and recorded `NOT RUN` otherwise, each naming its code. Red: any act outside a row succeeds.
+12.2 (b) The merge-gate row runs read-only against the closed probe PR #252 (`test: probe v1-frozen and the v2 Docker guard on main (never merges)`; `ci-ok` red): it must REFUSE. Control: the same row on #250's merged head (`a6a1f9472`, "ci: v1 leaves CI (C-CI-V1-FROZEN phase 2)") must PASS. Expected: refusal for #252, pass for #250; a pass for #252 or a refusal for #250 is red (the control makes a refusal-always gate show). No merge-gate row id or entry point exists in `ops/v2/gate/rows/host-gates.rows` or `entry-points.rows` at `a6a1f9472` [verified: grep of both for `merge`, nothing]; this part is a work item: the S7 merge gate (tier A in the plan), CTO to name the row id and argv [guess].
+Evidence `EV/12-gate.txt` (the act, one block per refusal with its exit code, the #252 and #250 reads).
 
 ## 13. Drift-read, the journal 5xx row, the root-only tests
 
@@ -121,7 +155,9 @@ Expected: exit 0 with the row's output, a refusal (80-87) for an argv the row do
 
 ## 14. Rollback and its inverse once (OWNER-ROOT)
 
-The cutover scripts are proven against fakes only (R-C). On a fresh host there is no v1, so the v1 units and containers do not exist: seed them first. GAP-10: no script creates stand-in v1 units (`kiln.service`, `temper-controller.service`, `bb-co-gc.timer`, `bb-co-gc-pressure.timer`, `temper-alarm.timer` as aether user units; system `bb-jdk-update.timer`; containers `kiln-pg`, `temper-pg`). Also `aether` must exist for the user units, which contradicts the provisioner's "no aether" refusal on a fresh host [guess: create `aether` AFTER step 3 by hand for this step only; settle: the CTO].
+The cutover scripts are proven against fakes only (R-C). On a fresh host there is no v1, so the stand-ins are made AFTER v2 is provisioned (C-RUNBOOK-GAPS GAP-10, RULED: order solves it, no seam change).
+Precondition, with its check (state it before step 14 starts): steps 3-5 are complete on this host (provisioner live run exit 0, ledger last line the provisioner's) BEFORE any `aether` exists. Check: `getent passwd aether` EMPTY at the start of 14.0, and `/etc/temper/ledger` last line is the provisioner's; red = `aether` exists before the provisioner ran (the provisioner refuses such a host) or the provisioner is re-run after the stand-ins (never done: the provisioner is not re-run after the stand-ins exist).
+14.0 Stand-ins (OWNER-ROOT): create the account `aether` (with linger); as `aether`, the five v1 user units `kiln.service`, `temper-controller.service`, `bb-co-gc.timer`, `bb-co-gc-pressure.timer`, `temper-alarm.timer`, each a `sleep infinity` service or a no-op timer; and a docker container `temper-pg` (the second v1 container `kiln-pg` for the paused-container case, 14.6) [guess: images and unit text; settle: the CTO, GAP-10 names only the set]. The system `bb-jdk-update.timer` as a no-op system timer. Check: `systemctl --user --machine=aether@.host list-units` shows the five; `docker ps` shows both containers. These stand-ins are fixtures of this step only, not production files. Work item: a script for them if the CTO wants one (none in the tree).
 14.1 Census, read only: `/usr/local/lib/temper-v2/cutover/v1-stop --census`. Expected: exit 0, lists units that run as aether (R-C F1, F9). Evidence `EV/14-census.txt`.
 14.2 R-C pre-reads of the six units (A3 ActiveState, A5 ExecStart/WorkingDirectory, F9 alias, PATH `command -v systemctl docker ps id` all `/usr/bin/*`, linger text).
 14.3 Dry: `v1-stop` (no flags). Expected: prints each act and the rollback line; no usermod/passwd/loginctl/crontab/atrm/pkill in the output; exit 0.
@@ -142,17 +178,18 @@ A finding is a disagreement between a fake and the host (R-C, R-P): fix the scri
 
 ## 17. Destroy the host (CTO, last)
 
-`with-hcloud <delete command>` for `cloudbb-r1` [guess: argv; same recipe as 1.1]. Expected: the host is gone from the project's server list; the day's spend is within EUR 25 (record the figure in `EV/17-destroy.txt`). Red: the host survives, or the cap is exceeded.
+`with-hcloud hcloud server delete cloudbb-r1` (GAP-3, RULED). Expected: `with-hcloud hcloud server list` no longer shows `cloudbb-r1`; the day's spend is within EUR 25 (record the figure in `EV/17-destroy.txt`). Red: the host survives, or the cap is exceeded.
 
-## GAP list (10)
+## GAP list (10; 6 RULED, 1 withdrawn, 3 open; GAP-6 and GAP-7 keep one work item each)
 
-1. GAP-1: no v2 `seed-host` script in the tree (S2's; `ops/seed-host.sh` is v1's). The provisioner refuses a commit without `ops/v2/provision/seed-host`.
+Rulings: C-RUNBOOK-GAPS (CTO, 2026-12-07, `round2-inputs.md:2399`).
+1. GAP-1 OPEN (work item): no v2 `seed-host` script in the tree (S2's; `ops/seed-host.sh` is v1's). The provisioner refuses a commit without `ops/v2/provision/seed-host`. Owner of the fix: S2's lane [unverified: lane name not read].
 2. GAP-2: WITHDRAWN (lead): #228 (bc6999b99) ships FaultLog, which writes every 5xx cause and every open alarm to stderr.
-3. GAP-3: no script or argv recorded for creating and deleting the rehearsal host (the CTO's `with-hcloud` recipe).
-4. GAP-4: no install step for the v2 artifacts (temperd, agent jar and `job.sh`, the CLI under `~/.temper/cli/`, `temper-terms`, `temper-gate`, the `/usr/local/lib/temper-v2/` layout, a JDK and Maven for step 13.3); the lead reads packaging separately.
-5. GAP-5: no unit, script or compose file for temperd and its `temper2-pg` container and volume (image, port, credentials, agent keys, env).
-6. GAP-6: no `mutate` verb in the CLI. The agent side is merged (#242, 64bac1182: S6 WP3 mutate driver); how a lane submits a mutate ticket is unread [settle: CTO / #242's PR body].
-7. GAP-7: no `temper gate` verb; the gate is only `temper-gate <row> -- <argv>` as the broker, and the "PR with ACCEPT and red CI is refused" row needs a real PR.
-8. GAP-8: S0's C-checks are not listed in any file read.
-9. GAP-9: no kill-matrix definition (cases, script or test) on main.
-10. GAP-10: no stand-in v1 setup for step 14 on a host that never had v1, and `aether` conflicts with the provisioner's refusal.
+3. GAP-3: RULED (C-RUNBOOK-GAPS): argv copied from `describe cloudbb-9`, image ubuntu-24.04, delete at step 17. Step 1.1.
+4. GAP-4 OPEN (work item): no install step for the v2 artifacts (temperd, agent jar and `job.sh`, the CLI under `~/.temper/cli/`, `temper-terms`, `temper-gate`, the `/usr/local/lib/temper-v2/` layout, a JDK and Maven for step 13.3). Not in C-RUNBOOK-GAPS; the lead reads packaging separately (INSTALL item).
+5. GAP-5 OPEN (work item): no unit, script or compose file for temperd and its `temper2-pg` container and volume (image, port, credentials, agent keys, env). Not in C-RUNBOOK-GAPS.
+6. GAP-6: RULED as a NEW prod-path item (level B): the CLI `mutate` verb; precondition PR in 0.3, work item OPEN until it lands (lane not yet named). Step 11.
+7. GAP-7: RULED: one broker act plus the 8 refusals, and the merge-gate refusal on #252 with #250 as control. Step 12. Remaining work item inside it: the merge-gate row id and argv are not in the gate rows (12.2).
+8. GAP-8: RULED: S0.md C rows C1-3, 5-8, 10, 15, C4 adapted to the controller port on the same host. Step 7.
+9. GAP-9: RULED: the five kill cases against the IK row. Step 9.
+10. GAP-10: RULED: provision v2 first, then the stand-ins, then rollback and its inverse. Step 14.
