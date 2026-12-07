@@ -15,10 +15,17 @@ class InstallSourceScanTest {
                                                   "os.rmdir", "shutil", "write_text", "write_bytes", "tempfile", "os.system", "import ctypes");
 
     @Test
-    void theFragmentNamesNoWriterOtherThanRootIo() throws Exception {
-        var code = String.join("\n", Files.readAllLines(InstallFixture.FRAGMENT).stream().map(l -> l.replaceFirst("#.*$", "")).toList());
+    void theControllerAndTermsSectionNamesNoWriterOtherThanRootIo() throws Exception {
+        var whole = Files.readString(InstallFixture.SCRIPT);
+        var begin = whole.indexOf("==== BEGIN subcommand: controller, terms");
+        var end = whole.indexOf("==== END subcommand: controller, terms");
+
+        assertThat(begin).as("<<the marker lines of this lane are in the file>>").isNotNegative();
+        assertThat(end).isGreaterThan(begin);
+
+        var code = String.join("\n", whole.substring(begin, end).lines().map(l -> l.replaceFirst("#.*$", "")).toList());
 
         assertThat(FORBIDDEN.stream().filter(code::contains).toList()).as("<<a root write outside root-io>>").isEmpty();
-        assertThat(code).as("<<the fragment really goes through root-io: this scan is not reading an empty file>>").contains("install-archive", "symlink", "install-from-commit");
+        assertThat(code).as("<<the section really goes through root-io: this scan is not reading an empty file>>").contains("install-archive", "symlink", "install-from-commit");
     }
 }

@@ -183,6 +183,242 @@ SUBCOMMANDS = {}  # name -> (add_args(parser), steps(args)): steps are (name, pl
 
 
 # ==== BEGIN subcommand: controller, terms (lane gap5b: INSTALL C2, C3) ====
+import hashlib
+import io
+import posixpath
+import zipfile
+import zlib
+
+SHA_ARG = re.compile(r"^[0-9a-f]{64}$")
+TIP_ARG = re.compile(r"^[0-9a-f]{40}$")
+
+
+def list_names(ctx, path):
+    r = rio(ctx, "read", "--list", path)
+    return [] if r.returncode == 10 else check(ctx, r, "read --list " + path).stdout.decode("utf-8", "replace").split("\n")[:-1]
+
+
+def sha_arg(value):
+    if not SHA_ARG.match(value):
+        raise argparse.ArgumentTypeError("64 lowercase hex")
+    return value
+
+
+def tip_arg(value):
+    if not TIP_ARG.match(value):
+        raise argparse.ArgumentTypeError("40 lowercase hex")
+    return value
+
+
+def zip_arg(value):
+    if not value.startswith("/") or posixpath.normpath(value) != value:
+        raise argparse.ArgumentTypeError("a plain absolute path")
+    return value
+
+
+# ---- C2: controller (temper-install controller ZIP --sha256 HEX --tip TIP): the release archive, unpacked by root-io into /srv/temper/controller-<TIP>
+# (root-owned, a-w); every lib jar is checked against the archive's SHA256SUMS before and after; the link /srv/temper/controller moves LAST.
+
+
+SRV = "/srv/temper"
+CONTROLLER_LINK = SRV + "/controller"
+SUMS_LINE = re.compile(r"^([0-9a-f]{64})  lib/([^/\\\x00-\x1f][^/\\\x00-\x1f]*)$")
+
+
+def sha256_hex(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def parse_sums(data):
+    """{jar name: sha256} of an archive's SHA256SUMS (`<hex>  lib/<name>`); REFUSE for a line off that form, a name twice, or no line."""
+    try:
+        lines = data.decode("ascii").splitlines()
+    except UnicodeDecodeError:
+        raise Refuse("SHA256SUMS is not ASCII")
+    sums = {}
+    for line in lines:
+        m = SUMS_LINE.match(line)
+        if m is None:
+            raise Refuse("SHA256SUMS line %r is not '<sha256>  lib/<name>'" % line[:80])
+        if m.group(2) in sums:
+            raise Refuse("SHA256SUMS lists lib/%s twice" % m.group(2))
+        sums[m.group(2)] = m.group(1)
+    if not sums:
+        raise Refuse("SHA256SUMS lists no jar")
+    return sums
+
+
+def check_lib(sums_bytes, jars, where):
+    """every jar of lib/ is listed with its hash, and every listed jar is there (both directions): REFUSE otherwise. jars = {name: bytes}."""
+    sums = parse_sums(sums_bytes)
+    for name in sorted(set(jars) - set(sums)):
+        raise Refuse("%s: lib/%s is not in SHA256SUMS" % (where, name))
+    for name in sorted(set(sums) - set(jars)):
+        raise Refuse("%s: SHA256SUMS lists lib/%s, which is absent" % (where, name))
+    for name, want in sorted(sums.items()):
+        if sha256_hex(jars[name]) != want:
+            raise Refuse("%s: lib/%s differs from SHA256SUMS" % (where, name))
+
+
+def archive_files(data):
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+        return {i.filename: zf.read(i) for i in zf.infolist() if not i.is_dir()}
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, ValueError, zlib.error) as e:
+        raise Refuse("the archive is not a readable zip: %s" % e)
+
+
+def controller_dest(ctx):
+    return SRV + "/controller-" + ctx.args.tip
+
+
+def controller_source(ctx):
+    """(archive bytes, its SHA256SUMS bytes), after every check that needs no write: the sha256 against argv and the release file, the lib jars against the sums."""
+    a = ctx.args
+    zip_bytes = read_bytes(ctx, a.zip)
+    if zip_bytes is None:
+        raise Refuse("%s does not exist" % a.zip)
+    got = sha256_hex(zip_bytes)
+    if got != a.sha256:
+        raise Refuse("the sha256 of %s is %s, not --sha256 %s" % (a.zip, got, a.sha256))
+    release = os.path.dirname(a.zip) + "/RELEASE-%s.sha256" % a.tip
+    text = read_bytes(ctx, release)
+    if text is None:
+        raise Refuse("%s is missing: the build's release file sits beside the archive" % release)
+    stated = [l.split("  ", 1)[0] for l in text.decode("utf-8", "replace").splitlines() if l.endswith("  " + os.path.basename(a.zip))]
+    if stated != [a.sha256]:
+        raise Refuse("%s does not state sha256 %s for %s" % (release, a.sha256, os.path.basename(a.zip)))
+    files = archive_files(zip_bytes)
+    sums = files.get("SHA256SUMS")
+    if sums is None:
+        raise Refuse("the archive has no SHA256SUMS")
+    check_lib(sums, {n[4:]: b for n, b in files.items() if n.startswith("lib/")}, "the archive")
+    return zip_bytes, sums
+
+
+def verify_installed(ctx, dest, sums):
+    """the installed tree is this release's: its SHA256SUMS is the archive's and every jar on disk matches it. REFUSE (Failed once acting)."""
+    have = read_bytes(ctx, dest + "/SHA256SUMS")
+    if have != sums:
+        raise Refuse("%s/SHA256SUMS is missing or differs from the archive's" % dest)
+    jars = {}
+    for name in list_names(ctx, dest + "/lib"):
+        data = read_bytes(ctx, dest + "/lib/" + name)
+        if data is None:
+            raise Refuse("%s/lib/%s vanished while it was read" % (dest, name))
+        jars[name] = data
+    check_lib(sums, jars, dest)
+
+
+def plan_controller_dir(ctx, s):
+    dest = controller_dest(ctx)
+    if not exists(ctx, dest):
+        return "DO", "unpack the archive into %s (root-owned, a-w)" % dest, "rm -r " + dest
+    verify_installed(ctx, dest, s[1])
+    return "SKIP", "%s holds this release" % dest, ""
+
+
+def act_controller_dir(ctx, s):
+    dest = controller_dest(ctx)
+    if not exists(ctx, SRV):
+        check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", SRV), "mkdir " + SRV)
+    check(ctx, rio(ctx, "install-archive", "--sha256", ctx.args.sha256, dest, data=s[0]), "install-archive " + dest)
+    try:
+        verify_installed(ctx, dest, s[1])
+    except Refuse as e:
+        raise Failed("%s: the installed tree is not the release (%s); the link was NOT moved" % (dest, e))
+
+
+def plan_controller_link(ctx, s):
+    if "controller" in list_names(ctx, SRV):
+        r = rio(ctx, "read", "--mode", CONTROLLER_LINK)  # root-io answers a link leaf with REFUSE "symlink at ..."; only a non-link answers rc 0
+        if r.returncode == 0:
+            raise Refuse("%s exists and is not a link" % CONTROLLER_LINK)
+        if not (r.returncode == 12 and b"symlink" in (r.stderr or b"")):
+            check(ctx, r, "read --mode " + CONTROLLER_LINK)
+    return "DO", "link %s -> controller-%s (last, atomically replacing a link)" % (CONTROLLER_LINK, ctx.args.tip), "link %s back to the previous controller-<TIP>" % CONTROLLER_LINK
+
+
+def act_controller_link(ctx, s):
+    check(ctx, rio(ctx, "symlink", "controller-" + ctx.args.tip, CONTROLLER_LINK), "symlink " + CONTROLLER_LINK)
+
+
+
+
+
+
+
+# ---- C3: terms (temper-install terms --src SRC --tip TIP): LIB/terms/temper-terms from v2/temper-terms/src/main/python at TIP, by root-io from git
+# objects; root never runs the temper-owned copy.
+TERMS_SUBDIR = "v2/temper-terms/src/main/python"
+TERMS_DEST = LIB + "/terms"
+
+
+def terms_source(ctx):
+    """{path: (mode, bytes)} of the commit's temper-terms tree, from git objects; REFUSE for a commit without it."""
+    a = ctx.args
+    r = rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, "--list")
+    out = b"" if r.returncode == 10 else check(ctx, r, "commit " + a.tip).stdout
+    listing = {l.split(" ", 1)[1]: int(l.split(" ", 1)[0], 8) for l in out.decode("utf-8", "replace").splitlines()}
+    if not listing:
+        raise Refuse("the commit holds no files under %s" % TERMS_SUBDIR)
+    files = {}
+    for path, mode in listing.items():
+        files[path] = (mode, check(ctx, rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, path), "commit file " + path).stdout)
+    return files
+
+
+def terms_matches(ctx, files):
+    """every file of the commit is installed with its bytes and mode, owned by the trusted uid, and nothing else is in LIB/terms."""
+    if set(list_names(ctx, TERMS_DEST)) != {p.split("/")[0] for p in files}:
+        return False
+    for path, (mode, data) in files.items():
+        if read_bytes(ctx, TERMS_DEST + "/" + path) != data or mode_of(ctx, TERMS_DEST + "/" + path) != (mode & 0o777, ctx.trusted_uid):
+            return False
+    return True
+
+
+def plan_terms(ctx, files):
+    if not exists(ctx, LIB):
+        raise Refuse("%s is absent: the provisioner installs it first" % LIB)
+    if not exists(ctx, TERMS_DEST):
+        return "DO", "install %s from the commit into %s (root-owned)" % (TERMS_SUBDIR, TERMS_DEST), "rm -r " + TERMS_DEST
+    if not terms_matches(ctx, files):
+        raise Refuse("%s exists and differs from the commit (bytes, mode, owner or names); no upgrade path" % TERMS_DEST)
+    return "SKIP", "%s holds the commit's temper-terms" % TERMS_DEST, ""
+
+
+def act_terms(ctx, files):
+    a = ctx.args
+    check(ctx, rio(ctx, "install-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, "--dest", TERMS_DEST), "install-from-commit")
+    if not terms_matches(ctx, files):
+        raise Failed("%s was installed but does not read back as the commit's tree" % TERMS_DEST)
+
+
+def controller_args(ap):
+    ap.add_argument("zip", type=zip_arg)
+    ap.add_argument("--sha256", required=True, type=sha_arg)
+    ap.add_argument("--tip", required=True, type=tip_arg)
+
+
+def controller_steps(ctx):
+    s = controller_source(ctx)  # every read-only check runs here, before the plan: a REFUSE writes nothing
+    return [("controller-dir", lambda c: plan_controller_dir(c, s), lambda c: act_controller_dir(c, s)),
+            ("controller-link", lambda c: plan_controller_link(c, s), lambda c: act_controller_link(c, s))]
+
+
+def terms_args(ap):
+    ap.add_argument("--src", required=True)
+    ap.add_argument("--tip", required=True, type=tip_arg)
+
+
+def terms_steps(ctx):
+    files = terms_source(ctx)
+    return [("terms", lambda c: plan_terms(c, files), lambda c: act_terms(c, files))]
+
+
+SUBCOMMANDS["controller"] = (controller_args, controller_steps)
+SUBCOMMANDS["terms"] = (terms_args, terms_steps)
 # ==== END subcommand: controller, terms ====
 
 

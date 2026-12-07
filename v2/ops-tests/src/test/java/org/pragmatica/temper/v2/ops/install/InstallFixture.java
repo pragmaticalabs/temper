@@ -22,12 +22,11 @@ import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 
 /// A fake root for the `temper-install` controller and terms subcommands (INSTALL C2, C3). `root/` is the host's `/`; the layout `work/ops/v2/{lib,install}`
-/// mirrors the host's, so the fragment finds root-io where it expects it, and `work` is the seam anchor. `src/` is a one-commit git checkout holding temper-terms.
-/// The fragment runs through `entry.py` (python3 -IS), which is a test entry and not a dispatcher.
+/// mirrors the host's, so the script finds root-io where it expects it, and `work` is the seam anchor. `src/` is a one-commit git checkout holding temper-terms.
+/// `temper-install` runs from the same layout (its shebang is python3 -IS); `tools/` is an empty fake tool directory, which a fake root requires.
 final class InstallFixture {
     static final Path ROOT_IO = Path.of("..", "..", "ops", "v2", "lib", "root-io").toAbsolutePath().normalize();
-    static final Path FRAGMENT = Path.of("..", "..", "ops", "v2", "install", "temper-install-controller.py-fragment").toAbsolutePath().normalize();
-    static final Path ENTRY = Path.of("src", "test", "resources", "install", "entry.py").toAbsolutePath().normalize();
+    static final Path SCRIPT = Path.of("..", "..", "ops", "v2", "install", "temper-install").toAbsolutePath().normalize();
     static final String TIP = "0123456789abcdef0123456789abcdef01234567";
     static final String OLD_TIP = "fedcba9876543210fedcba9876543210fedcba98";
     static final String ZIP_NAME = "temperd-terra.zip";
@@ -56,11 +55,10 @@ final class InstallFixture {
         dir(work.resolve("ops/v2/lib"));
         dir(work.resolve("ops/v2/install"));
         Files.copy(ROOT_IO, work.resolve("ops/v2/lib/root-io"));
-        Files.copy(ENTRY, work.resolve("ops/v2/install/entry.py"));
-        Files.copy(FRAGMENT, work.resolve("ops/v2/install/temper-install-controller.py-fragment"));
+        Files.copy(SCRIPT, work.resolve("ops/v2/install/temper-install"));
+        dir(work.resolve("tools"));
         Files.setPosixFilePermissions(work.resolve("ops/v2/lib/root-io"), PosixFilePermissions.fromString("rwxr-xr-x"));
-        Files.setPosixFilePermissions(work.resolve("ops/v2/install/entry.py"), PosixFilePermissions.fromString("rw-r--r--"));
-        Files.setPosixFilePermissions(work.resolve("ops/v2/install/temper-install-controller.py-fragment"), PosixFilePermissions.fromString("rw-r--r--"));
+        Files.setPosixFilePermissions(work.resolve("ops/v2/install/temper-install"), PosixFilePermissions.fromString("rwxr-xr-x"));
         dir(root);
 
         for (var p : List.of("srv", "srv/temper", "usr", "usr/local", "usr/local/lib", LIB)) {
@@ -171,10 +169,10 @@ final class InstallFixture {
     }
 
     Out run(List<String> args) throws Exception {
-        var command = new ArrayList<String>(List.of("/usr/bin/python3", "-IS", work.resolve("ops/v2/install/entry.py").toString()));
+        var command = new ArrayList<String>(List.of(work.resolve("ops/v2/install/temper-install").toString()));
 
         command.addAll(args);
-        command.addAll(List.of("--root", root.toString(), "--seam-anchor", work.toString(), "--seam-uid", uid));
+        command.addAll(List.of("--root", root.toString(), "--tools", work.resolve("tools").toString(), "--seam-anchor", work.toString(), "--seam-uid", uid));
         return exec(command);
     }
 
