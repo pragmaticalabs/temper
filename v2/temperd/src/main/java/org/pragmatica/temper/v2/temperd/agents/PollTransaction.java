@@ -1,6 +1,10 @@
 package org.pragmatica.temper.v2.temperd.agents;
 
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.pragmatica.aether.resource.db.SqlConnector;
@@ -30,18 +34,45 @@ import org.pragmatica.temper.v2.temperd.rows.HostRows.Stored;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows;
 
 
-/// One `POST /agent/v1/poll` in ONE transaction, in the lock order every writer of these tables keeps: the `hosts` rows
-/// `FOR UPDATE` (in name order), then the `tickets` rows the poll reads `FOR UPDATE` (in id order). Two polls therefore never
-/// interleave their CAS on one offer: the second reads the row the first committed. The rules are `PollRound`'s; this class reads
-/// the rows, calls it, and writes what it changed: the host, the changed tickets, the audit line of every revocation.
-/// MARKED GUESSES: a host with no row is inserted `NEW` with `H_nominal` = its reported `H` (the Fleet slice may pre-create it);
-/// the controller's start is `ControllerClock`'s (the process start); a revocation is audited on every poll that states it. The clock
-/// of the poll is read after the `hosts` and `tickets` locks are held, so a wait for them never leaves the offers and the CAS on
-/// an older time.
+/// One `POST /agent/v1/poll` in ONE transaction. C-QUEUE-CONVOY (v2), G-S4: the work under any lock is O(1) in the queue's length, and no
+/// grant waits for a particular poll to win a race. Lock order, the one every writer of these tables keeps (hosts, then tickets):
+/// 1. the polling host's OWN `hosts` row `FOR UPDATE` (this serialises the polls of one host, so each answers its own `answer_seq` once);
+///    the other hosts are read without a lock, stale by at most one poll, which is safe because every offer is confirmed by the row's claim (4);
+/// 2. the tickets this poll must write for a reason of its own, `FOR UPDATE` in id order: the ids it reports, the rows `RUNNING` or `OFFERED` on
+///    its host, and (`SKIP LOCKED`, a row another transaction holds is that transaction's) the `OFFERED` rows of the other hosts, which this poll
+///    may lapse; their number is bounded by the hosts' capacity, not by the queue;
+/// 3. the candidates for an offer, read WITHOUT a lock: the first `SCAN_CAP` `WAITING` rows in the walk's order (the reservation is the first
+///    ticket that fits no host, so the head is read as it is) and the first `SCAN_CAP` that the polling host can take (not pinned elsewhere,
+///    `budget <= free`: a ticket past the head's cap is not starved behind wider ones);
+/// 4. the rows the round changed out of those candidates (an offer, an expiry) are claimed `FOR UPDATE` and must read as the round read them;
+///    a claim that finds one changed (another poll took it, a cancel sealed it) re-reads the candidates, so two polls offering concurrently
+///    take different tickets and the oldest eligible one is granted first, whichever poll commits first.
+/// The rules are `PollRound`'s; this class reads the rows, calls it, and writes what it changed: the host, the changed tickets, the audit line
+/// of every revocation.
+/// MARKED GUESSES: a host with no row is inserted `NEW` with `H_nominal` = its reported `H` (the Fleet slice may pre-create it); the
+/// controller's start is `ControllerClock`'s (the process start); a revocation is audited on every poll that states it. The clock of the poll
+/// is read after the locks of (1) and (2) are held and again on every re-read, so a wait for them never leaves the offers and the CAS on an older
+/// time. A `WAITING` ticket past its deadline seals `EXPIRED` when a poll reads it among the candidates; deeper in the queue it reads as expired
+/// (`Ticket.lapsed` on every read) and is sealed when it reaches the head.
 sealed interface PollTransaction {
-    String ROWS_WHERE = " WHERE id = ANY (string_to_array(?, ',')) OR state IN ('WAITING', 'OFFERED')"
-                      + " OR (state = 'RUNNING' AND state_detail->>'host' = ?) ORDER BY id FOR UPDATE";
+    /// The scan cap K of one poll's candidate read (each of the two sets). It is a knob; what governs it: the longest run of tickets at the head of
+    /// the order that the fleet may hold back (a head wider than any host's free reserves a host; the tickets behind it that fit stay candidates through
+    /// the second set), against what a poll reads and parses under its host's lock (K rows twice, no lock on them). Raise it when a reservation's
+    /// walk needs more of the head; lower it when the poll's own cost shows in the slot-fill measure of SlotFillIndependentOfQueueLengthHttpTest.
+    int SCAN_CAP = 64;
+    /// Re-reads after a lost claim before a poll answers with no new offer: each re-read follows another transaction's commit of a candidate, so
+    /// the number of rounds is bounded by the hosts that poll at once, not by the queue.
+    int MAX_REREADS = 8;
+    String ORDER = " ORDER BY t.priority DESC, t.submitted_at, t.id LIMIT " + SCAN_CAP;
 
+    String OWN_ROWS = " WHERE t.id = ANY (string_to_array(?, ',')) OR (t.state IN ('RUNNING', 'OFFERED') AND t.state_detail->>'host' = ?)"
+                    + " ORDER BY t.id FOR UPDATE";
+
+    String OTHER_OFFERS = " WHERE t.state = 'OFFERED' AND t.state_detail->>'host' <> ? ORDER BY t.id FOR UPDATE SKIP LOCKED";
+
+    String HEAD = " WHERE t.state = 'WAITING'" + ORDER;
+    String FITTING = " WHERE t.state = 'WAITING' AND (t.pin IS NULL OR t.pin = ?) AND t.budget <= ?" + ORDER;
+    String CLAIM = " WHERE t.id = ANY (string_to_array(?, ',')) AND t.state = 'WAITING' ORDER BY t.id FOR UPDATE";
     /// The problem detail of a refused poll whose cause may quote the body: the status text, nothing of the body.
     String GENERIC_DETAIL = "Bad Request";
 
@@ -52,7 +83,38 @@ sealed interface PollTransaction {
         }
     }
 
-    /// The rows the transaction holds locked, and the clock read once they were.
+    /// The rows the transaction holds locked before it reads its candidates: the hosts as the poll read them and the tickets of (2).
+    record Held(Parsed parsed, List<Stored> hosts, List<Ticket> rows) {
+        static Held held(Parsed parsed, List<Stored> hosts, List<Ticket> rows) {
+            return new Held(parsed, hosts, rows);
+        }
+
+        Set<String> ids() {
+            return rows.stream()
+                       .map(row -> row.id()
+                                      .text())
+                       .collect(Collectors.toSet());
+        }
+    }
+
+    /// One read of the candidates, and the rows and clock the round used.
+    record Considered(Locked locked, List<Ticket> candidates) {
+        static Considered considered(Locked locked, List<Ticket> candidates) {
+            return new Considered(locked, candidates);
+        }
+
+        /// The candidates as read, of the ids the round changed: what the claim must find in the table.
+        List<Ticket> claims(Answered answered) {
+            var changed = answered.changed().stream().map(row -> row.id()
+                                                                    .text()).collect(Collectors.toSet());
+
+            return candidates.stream()
+                             .filter(row -> changed.contains(row.id().text()))
+                             .toList();
+        }
+    }
+
+    /// The rows the round reads (the locked ones and the candidates), and the clock read once they were.
     record Locked(Parsed parsed, List<Stored> hosts, List<Ticket> rows, ReadClock clock) {
         static Locked locked(Parsed parsed, List<Stored> hosts, List<Ticket> rows, ReadClock clock) {
             return new Locked(parsed, hosts, rows, clock);
@@ -116,23 +178,106 @@ sealed interface PollTransaction {
         return tx.update(HostRows.INSERT,
                          parsed.host().text(),
                          parsed.poll().h())
-                 .flatMap(_ -> tx.queryList(HostRows.SELECT + " ORDER BY name FOR UPDATE", HostRows::stored))
+                 .flatMap(_ -> hosts(tx, parsed))
                  .flatMap(hosts -> lockRows(tx, parsed, hosts))
-                 .flatMap(locked -> answered(tx, locked));
+                 .flatMap(held -> admitted(tx, held, 0));
     }
 
-    private static Promise<Locked> lockRows(SqlConnector tx, Parsed parsed, List<Stored> hosts) {
-        return tx.queryList(TicketRows.SELECT_ROWS + ROWS_WHERE,
+    /// (1): the polling host's own row locked, every other host as committed.
+    private static Promise<List<Stored>> hosts(SqlConnector tx, Parsed parsed) {
+        return tx.queryList(HostRows.SELECT + " WHERE name = ? FOR UPDATE",
+                            HostRows::stored,
+                            parsed.host().text())
+                 .flatMap(own -> otherHosts(tx, parsed, own));
+    }
+
+    private static Promise<List<Stored>> otherHosts(SqlConnector tx, Parsed parsed, List<Stored> own) {
+        return tx.queryList(HostRows.SELECT + " WHERE name <> ? ORDER BY name",
+                            HostRows::stored,
+                            parsed.host().text())
+                 .map(others -> byName(own, others));
+    }
+
+    private static List<Stored> byName(List<Stored> own, List<Stored> others) {
+        return Stream.concat(own.stream(),
+                             others.stream())
+                     .sorted(Comparator.comparing(row -> row.host()
+                                                            .name()
+                                                            .text()))
+                     .toList();
+    }
+
+    /// (2).
+    private static Promise<Held> lockRows(SqlConnector tx, Parsed parsed, List<Stored> hosts) {
+        return tx.queryList(TicketRows.SELECT_ROWS + OWN_ROWS,
                             TicketRows::ticket,
                             reportedIds(parsed.poll()),
                             parsed.host().text())
-                 .flatMap(rows -> clocked(parsed, hosts, rows));
+                 .flatMap(own -> otherOffers(tx, parsed, hosts, own));
     }
 
-    private static Promise<Locked> clocked(Parsed parsed, List<Stored> hosts, List<Ticket> rows) {
+    private static Promise<Held> otherOffers(SqlConnector tx, Parsed parsed, List<Stored> hosts, List<Ticket> own) {
+        return tx.queryList(TicketRows.SELECT_ROWS + OTHER_OFFERS,
+                            TicketRows::ticket,
+                            parsed.host().text())
+                 .map(others -> Held.held(parsed,
+                                          hosts,
+                                          distinct(own, others)));
+    }
+
+    /// One row per id, the first one met: a row this transaction locked in (2) twice is the same row.
+    private static List<Ticket> distinct(List<Ticket> first, List<Ticket> second) {
+        return Stream.concat(first.stream(),
+                             second.stream())
+                     .collect(Collectors.toMap(row -> row.id()
+                                                         .text(),
+                                               row -> row,
+                                               (kept, _) -> kept,
+                                               LinkedHashMap::new))
+                     .values()
+                     .stream()
+                     .toList();
+    }
+
+    /// (3), the round, (4): `attempt` counts the re-reads after a lost claim; past `MAX_REREADS` the round runs with no candidate and so offers nothing.
+    private static Promise<PollReply> admitted(SqlConnector tx, Held held, int attempt) {
+        return candidates(tx, held, attempt).flatMap(candidates -> clocked(held, candidates))
+                         .flatMap(considered -> answered(tx, held, considered, attempt));
+    }
+
+    private static Promise<List<Ticket>> candidates(SqlConnector tx, Held held, int attempt) {
+        return attempt >= MAX_REREADS
+               ? Promise.success(List.of())
+               : tx.queryList(TicketRows.SELECT_ROWS + HEAD, TicketRows::ticket)
+                   .flatMap(head -> fittingBehind(tx, held, head));
+    }
+
+    private static Promise<List<Ticket>> fittingBehind(SqlConnector tx, Held held, List<Ticket> head) {
+        return tx.queryList(TicketRows.SELECT_ROWS + FITTING,
+                            TicketRows::ticket,
+                            held.parsed().host().text(),
+                            held.parsed().poll().free())
+                 .map(fitting -> unheld(held, head, fitting));
+    }
+
+    private static List<Ticket> unheld(Held held, List<Ticket> head, List<Ticket> fitting) {
+        var heldIds = held.ids();
+
+        return distinct(head, fitting).stream()
+                       .filter(row -> !heldIds.contains(row.id().text()))
+                       .toList();
+    }
+
+    private static Promise<Considered> clocked(Held held, List<Ticket> candidates) {
         return ControllerClock.read()
                               .async()
-                              .map(clock -> Locked.locked(parsed, hosts, rows, clock));
+                              .map(clock -> Considered.considered(Locked.locked(held.parsed(),
+                                                                                held.hosts(),
+                                                                                Stream.concat(held.rows().stream(),
+                                                                                              candidates.stream())
+                                                                                      .toList(),
+                                                                                clock),
+                                                                  candidates));
     }
 
     private static String reportedIds(PollBody poll) {
@@ -146,15 +291,35 @@ sealed interface PollTransaction {
                      .orElse("");
     }
 
-    private static Promise<PollReply> answered(SqlConnector tx, Locked locked) {
+    private static Promise<PollReply> answered(SqlConnector tx, Held held, Considered considered, int attempt) {
+        var locked = considered.locked();
+
         return switch (PollRound.round(locked.host(),
                                        locked.parsed().poll(),
                                        locked.rows(),
                                        locked.fleet(),
                                        locked.clock())) {
             case Gone _ -> Promise.success(PollReply.gone());
-            case Answered answered -> stored(tx, locked, answered);
+            case Answered answered -> claimed(tx, considered.claims(answered)).flatMap(won -> won
+                                                                                              ? stored(tx,
+                                                                                                       locked,
+                                                                                                       answered)
+                                                                                              : admitted(tx,
+                                                                                                         held,
+                                                                                                         attempt + 1));
         };
+    }
+
+    /// (4): every candidate the round changed is locked and must be, in the table, the row the round read. A row that is gone, no longer `WAITING` or
+    /// changed (an offer by another poll, a cancel, a lapse written by another poll) is not in the result, or differs: the round is read again.
+    private static Promise<Boolean> claimed(SqlConnector tx, List<Ticket> read) {
+        return read.isEmpty()
+               ? Promise.success(true)
+               : tx.queryList(TicketRows.SELECT_ROWS + CLAIM,
+                              TicketRows::ticket,
+                              read.stream().map(row -> row.id()
+                                                          .text()).collect(Collectors.joining(",")))
+                   .map(found -> Set.copyOf(found).equals(Set.copyOf(read)));
     }
 
     private static Promise<PollReply> stored(SqlConnector tx, Locked locked, Answered answered) {

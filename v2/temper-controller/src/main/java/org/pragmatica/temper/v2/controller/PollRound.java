@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.controller;
 
 import java.util.List;
+import java.util.Set;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
@@ -135,8 +136,10 @@ public sealed interface PollRound {
     }
 
     private static List<Ticket> changedRows(List<Ticket> before, List<Ticket> after) {
+        var unchanged = Set.copyOf(before);
+
         return after.stream()
-                    .filter(row -> !before.contains(row))
+                    .filter(row -> !unchanged.contains(row))
                     .toList();
     }
 
