@@ -31,6 +31,10 @@ final class InstallFixture {
     static final String PG_IP = "172.17.0.2";
     static final Path NAMES = Path.of("..", "..", "ops", "v2", "install", "temper2-pg.names").toAbsolutePath().normalize();
     static final String NAMES_FILE = "usr/local/lib/temper-v2/install/temper2-pg.names";
+    static final String GEN_FILE = "etc/temper/keys.gen";
+    static final String PG_GEN_FILE = "etc/temper/temper2-pg.gen";
+    static final String GEN1 = "0123456789abcdef";
+    static final String GEN2 = "fedcba9876543210";
     static final String ENV_FILE = "etc/temper/temperd.env";
     static final String PW_FILE = "etc/temper/temper2-pg.pw";
     static final String UNIT = "etc/systemd/system/temperd.service";
@@ -64,6 +68,7 @@ final class InstallFixture {
         Files.writeString(root.resolve("etc/shadow"), "root:*:19000:0:99999:7:::\ntemper:!:19000:0:99999:7:::\n");
         Files.writeString(root.resolve("srv/temper/controller/bin/terra"), "#!/bin/sh\n");
         Files.setPosixFilePermissions(root.resolve("srv/temper/controller/bin/terra"), PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.writeString(root.resolve(GEN_FILE), "complete controller " + GEN1 + "\n");
         secret(ENV_FILE, "TERRA_API_KEYS__ADMIN__KEY=" + CANARY + "\n", "rw-------");
         secret(PW_FILE, CANARY + "-pw\n", "rw-------");
         writeTools();
@@ -264,6 +269,23 @@ final class InstallFixture {
         var command = new ArrayList<String>(List.of(install(script).toString(), "temperd", "--pg-image", IMAGE, "--java-home", JAVA_HOME));
 
         command.addAll(List.of(extra));
+
+        if (live) {
+            command.add("--live");
+        }
+
+        command.addAll(List.of("--root", root.toString(), "--tools", tools.toString(), "--seam-anchor", work.toString(), "--seam-uid", uid()));
+
+        return run(command);
+    }
+
+    void stopContainer(String name) throws IOException {
+        Files.writeString(state.resolve("ct." + name + ".running"), "false");
+        Files.writeString(state.resolve("ct." + name + ".ip"), "");
+    }
+
+    Out pgRecord(boolean live) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "pg-record"));
 
         if (live) {
             command.add("--live");

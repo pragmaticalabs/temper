@@ -318,6 +318,89 @@ class TemperdInstallTest {
                 .doesNotContain("ExecStartPre=+/usr/local/lib/temper-v2/install/temper-keys check controller");
     }
 
+    // C-V268-R1 F2 (ii), fail-closed: the generation of keys.gen against the one temper2-pg's role password was set at. Non-secret facts only.
+    @Test
+    void aFreshPgdataIsInitialisedAndTheGenerationRecorded() throws Exception {
+        var fx = fx();
+
+        assertThat(fx.temperd(true).rc()).isZero();
+        assertThat(fx.file(InstallFixture.PG_GEN_FILE)).isEqualTo(InstallFixture.GEN1 + "\n");
+    }
+
+    @Test
+    void theSameGenerationStartsAStoppedContainer() throws Exception {
+        var fx = fx();
+
+        assertThat(fx.temperd(true).rc()).isZero();
+        fx.stopContainer("temper2-pg");
+
+        var mark = fx.traceText().length();
+        var r = fx.temperd(true);
+
+        assertThat(r.rc()).as(r.out()).isZero();
+        assertThat(fx.traceText().substring(mark)).contains("docker start temper2-pg");
+    }
+
+    @Test
+    void aNewGenerationWithOldPgdataRefusesAndNamesTheAlterRoleStep() throws Exception {
+        var fx = fx();
+
+        assertThat(fx.temperd(true).rc()).isZero();
+        Rotation.assertRefused(fx);
+    }
+
+    @Test
+    void anInterruptedKeySwitchRefusesTheInstall() throws Exception {
+        var fx = fx();
+
+        fx.plant(InstallFixture.GEN_FILE, "switching controller " + InstallFixture.GEN2 + "\n");
+
+        var before = fx.snapshot();
+        var r = fx.temperd(true);
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.out()).contains("keys.gen");
+        assertThat(fx.snapshot()).isEqualTo(before);
+        assertNothingMutated(fx.traceText());
+    }
+
+    @Test
+    void theRecordAdvancesOnlyThroughPgRecordAndTheControllerThenStarts() throws Exception {
+        var fx = fx();
+
+        assertThat(fx.temperd(true).rc()).isZero();
+        fx.plant(InstallFixture.GEN_FILE, "complete controller " + InstallFixture.GEN2 + "\n");
+        assertThat(fx.temperd(true).rc()).isEqualTo(3);
+
+        var before = fx.snapshot();
+
+        assertThat(fx.pgRecord(false).rc()).isZero();
+        assertThat(fx.snapshot()).as("dry run writes nothing").isEqualTo(before);
+        assertThat(fx.pgRecord(true).rc()).isZero();
+        assertThat(fx.file(InstallFixture.PG_GEN_FILE)).isEqualTo(InstallFixture.GEN2 + "\n");
+
+        var r = fx.temperd(true);
+
+        assertThat(r.rc()).as(r.out()).isZero();
+    }
+
+    @Test
+    void aMutantThatDropsTheGenerationCompareGoesRed() throws Exception {
+        var original = Files.readString(InstallFixture.SCRIPT);
+        var mutated = original.replace("if rec != ctx.gen:", "if False:");
+
+        assertThat(mutated).as("the mutation must change the script").isNotEqualTo(original);
+
+        var mutant = Files.createDirectories(work.resolve("mutant")).resolve("temper-install");
+
+        Files.writeString(mutant, mutated);
+
+        var fx = new InstallFixture(Files.createDirectories(work.resolve("host")));
+
+        assertThat(fx.temperd(mutant, true).rc()).isZero();
+        assertThatThrownBy(() -> Rotation.assertRefused(fx, mutant)).isInstanceOf(AssertionError.class);
+    }
+
     // I10: temper2-pg's port is free before create and is never 55432 or 55433.
     @Test
     void thePortsOfV1sDatabasesAreRefused() throws Exception {
@@ -442,6 +525,26 @@ class TemperdInstallTest {
 
         assertThat(fx.temperd(mutant, true).rc()).as("the post-check refuses it too").isEqualTo(4);
         assertThatThrownBy(() -> G4.assertHolds(fx)).isInstanceOf(AssertionError.class);
+    }
+
+    /// After a rotation (keys.gen moved to a new generation) the install against the old pgdata must refuse before any write.
+    static final class Rotation {
+        static void assertRefused(InstallFixture fx) throws Exception {
+            assertRefused(fx, InstallFixture.SCRIPT);
+        }
+
+        static void assertRefused(InstallFixture fx, Path script) throws Exception {
+            fx.plant(InstallFixture.GEN_FILE, "complete controller " + InstallFixture.GEN2 + "\n");
+
+            var before = fx.snapshot();
+            var mark = fx.traceText().length();
+            var r = fx.temperd(script, true);
+
+            assertThat(r.rc()).as(r.out()).isEqualTo(3);
+            assertThat(r.out()).contains("ALTER ROLE");
+            assertThat(fx.snapshot()).isEqualTo(before);
+            assertNothingMutated(fx.traceText().substring(mark));
+        }
     }
 
     /// What makes the EACCES true, asserted on the files a job would meet: the unit's user is temperd, which is not temper; the env file is

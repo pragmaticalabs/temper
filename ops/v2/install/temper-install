@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IS
-"""temper-install: the controller-host installer (INSTALL WP, bigbang-plan section 3 step 3). Standard library only; run as root on the controller host.
+r"""temper-install: the controller-host installer (INSTALL WP, bigbang-plan section 3 step 3). Standard library only; run as root on the controller host.
 
 One file, one subcommand per install piece; each piece is a STEPS list in the provisioner's plan/act form (temper-provision). DRY by default: it
 reads the host, prints each step as SKIP (done), DO (would act) or REFUSE (a foreign state) and the step's inverse, and writes nothing. It acts
@@ -15,8 +15,16 @@ made here. Host tools (docker, systemctl, useradd) are run as subprocesses with 
 
 Subcommands (each lane owns the functions between its two marker lines and nothing else, so a merge is mechanical):
   temperd      the system user temperd, the temper2-pg container, temperd.service and its start (lane gap5a: INSTALL C4, C5, C6)
+  pg-record    records keys.gen's generation as the one temper2-pg's role password was set at (lane gap5a; the last line of the rotation runbook below)
   controller   the temperd artifact (lane gap5b: INSTALL C2)
   terms        the root-owned temper-terms (lane gap5b: INSTALL C3)
+
+PG ROTATION RUNBOOK (C-V268-R1 F2, fail-closed). The postgres image applies the password only at initdb. After `temper-keys place --live` with a new tar the
+keys.gen generation differs from /etc/temper/temper2-pg.gen, and `temper-install temperd` REFUSES (exit 3) until this step has run, as root on the controller host.
+The controller stays down after a rotation until then (accepted cost). The record advances only after ALTER ROLE succeeded; the password goes by stdin, never argv:
+  { printf "\\set pw '%s'\n" "$(cat /etc/temper/temper2-pg.pw)"; echo "ALTER ROLE temper PASSWORD :'pw';"; } \
+    | docker exec -i temper2-pg psql -U temper -d temper -v ON_ERROR_STOP=1 -q && /usr/local/lib/temper-v2/install/temper-install pg-record --live
+then `temper-install temperd --live ...` again. (Role name: the `user` line of temper2-pg.names.)
 
 Exit: 0 done (or dry plan with no REFUSE), 2 usage, 3 refused (nothing written by this run), 4 a step failed.
 """
@@ -201,6 +209,10 @@ IPFILTER = UNIT_D + "/20-ipfilter.conf"
 PG_NAMES = LIB + "/install/temper2-pg.names"  # THE one source of the database user, database and port (C-INSTALL-TUNNEL (2)); keys-lane reads the same file
 SQL_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 KEYS_CHECK = LIB + "/install/temper-keys check controller"  # temper-keys arrives with #268; its exit code is the whole answer (values are never printed)
+KEYS_GEN = INPUT_DIR + "/keys.gen"  # temper-keys' stamp: `<switching|complete> <controller|agent> <16 hex>`, root:root 0644, non-secret
+PG_GEN = INPUT_DIR + "/temper2-pg.gen"  # [guess: place] the generation temper2-pg's role password was set at: `<16 hex>`, root:root 0644, never a password or a hash
+KEYS_GEN_FORM = re.compile(rb"(switching|complete) (controller|agent) ([0-9a-f]{16})\n")
+PG_GEN_FORM = re.compile(rb"[0-9a-f]{16}\n")
 IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
 JAVA_HOME = re.compile(r"^/[A-Za-z0-9._/-]*$")
 IPV4 = re.compile(r"^(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})$")
@@ -308,8 +320,35 @@ def ipfilter_text(address):
     return ("[Service]\nIPAddressAllow=%s\n" % address).encode()
 
 
+def keys_generation(ctx):
+    """the generation of the placed controller key set, from the non-secret stamp only; `switching`, an agent-only set or no stamp is a REFUSE."""
+    raw = read_bytes(ctx, KEYS_GEN)
+    if raw is None:
+        raise Refuse("%s is missing: no `temper-keys place --live` completed" % KEYS_GEN)
+    found = KEYS_GEN_FORM.fullmatch(raw)
+    if not found:
+        raise Refuse("%s cannot be read as `<state> <set> <gen>`" % KEYS_GEN)
+    state, placed, gen = (g.decode() for g in found.groups())
+    if state != "complete":
+        raise Refuse("%s says a switch to generation %s was interrupted: re-run `temper-keys place --live` first" % (KEYS_GEN, gen))
+    if placed != "controller":
+        raise Refuse("%s: generation %s placed the %s set only" % (KEYS_GEN, gen, placed))
+    return gen
+
+
+def recorded_generation(ctx):
+    """the generation temper2-pg's role password was set at, or None; the record is advanced only by the rotation runbook step (pg-record)."""
+    raw = read_bytes(ctx, PG_GEN)
+    if raw is None:
+        return None
+    if not PG_GEN_FORM.fullmatch(raw):
+        raise Refuse("%s cannot be read as one 16-hex generation" % PG_GEN)
+    return raw.decode().strip()
+
+
 def plan_preflight(ctx):
     ctx.pg = pg_names(ctx)
+    ctx.gen = keys_generation(ctx)
     if ctx.pg["port"] in V1_PG_PORTS:
         raise Refuse("port %d in %s is v1's database port (I10)" % (ctx.pg["port"], PG_NAMES))
     for path in (ENV_FILE, PG_PW):
@@ -348,6 +387,11 @@ def plan_pg(ctx):
     containers = docker_lines(ctx, "ps", "-a", "--format", "{{.Names}}")
     if PG in volumes and docker_lines(ctx, "volume", "inspect", "--format", VOLUME_LABEL, PG) != ["v2"]:
         raise Refuse("volume %s exists without the label %s: not ours" % (PG, PG_LABEL))
+    if PG in volumes:
+        rec = recorded_generation(ctx)
+        if rec != ctx.gen:
+            raise Refuse("keys generation %s is not the one %s's role password was set at (%s): the database still accepts the old password; run the ALTER ROLE "
+                         "step of the pg rotation runbook (temper-install --help), then the controller may start" % (ctx.gen, PG, rec or "not recorded"))
     if PG in containers:
         for fmt, want, what in ((MOUNTS, PG, "mounts a volume other than " + PG), (IMAGE_OF, ctx.args.pg_image, "runs another image"),
                                 (CONTAINER_LABEL, "v2", "lacks the label " + PG_LABEL)):
@@ -372,6 +416,7 @@ def act_pg(ctx):
     import time
     a = ctx.args
     if PG not in docker_lines(ctx, "volume", "ls", "--format", "{{.Name}}"):
+        put_file(ctx, PG_GEN, (ctx.gen + "\n").encode(), 0o644)  # a fresh pgdata is initdb'd with the password of this generation; recorded BEFORE it exists
         ctx.run("docker", "volume", "create", "--label", PG_LABEL, PG)
     if PG in docker_lines(ctx, "ps", "-a", "--format", "{{.Names}}"):
         ctx.run("docker", "start", PG)
@@ -450,12 +495,32 @@ def act_start(ctx):
     print("journal: " + journal[-1][:200])
 
 
+def plan_gen_preflight(ctx):
+    ctx.gen = keys_generation(ctx)
+    return "SKIP", "keys.gen: complete controller set, generation " + ctx.gen, ""
+
+
+def plan_record(ctx):
+    if recorded_generation(ctx) == ctx.gen:
+        return "SKIP", "generation %s already recorded" % ctx.gen, ""
+    return "DO", "record generation %s in %s (only after ALTER ROLE succeeded)" % (ctx.gen, PG_GEN), ""
+
+
+def act_record(ctx):
+    put_file(ctx, PG_GEN, (ctx.gen + "\n").encode(), 0o644)
+
+
+def pg_record_steps(ctx):
+    return [("preflight", plan_gen_preflight, lambda c: None), ("record", plan_record, act_record)]
+
+
 def temperd_steps(ctx):
     return [("preflight", plan_preflight, lambda c: None), ("user", plan_user, act_user), ("pg", plan_pg, act_pg), ("unit", plan_unit, act_unit),
             ("start", plan_start, act_start)]
 
 
 SUBCOMMANDS["temperd"] = (add_temperd_args, temperd_steps)
+SUBCOMMANDS["pg-record"] = (lambda ap: None, pg_record_steps)
 # ==== END subcommand: temperd ====
 
 
@@ -464,7 +529,8 @@ SUBCOMMANDS["temperd"] = (add_temperd_args, temperd_steps)
 def parse(argv):
     names = sorted(SUBCOMMANDS)
     if not argv or argv[0] in ("-h", "--help") or argv[0] not in SUBCOMMANDS:
-        print("usage: temper-install {%s} [options] [--live]" % "|".join(names), file=sys.stderr)
+        print(__doc__ if argv and argv[0] in ("-h", "--help") else "usage: temper-install {%s} [options] [--live]" % "|".join(names),
+              file=sys.stdout if argv and argv[0] in ("-h", "--help") else sys.stderr)
         return 0 if argv and argv[0] in ("-h", "--help") else None
     ap = argparse.ArgumentParser(prog="temper-install " + argv[0], add_help=True)
     ap.add_argument("--live", action="store_true")
