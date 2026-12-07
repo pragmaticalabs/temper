@@ -1,0 +1,483 @@
+package org.pragmatica.temper.v2.ops.provision;
+
+import java.io.IOException;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
+
+import org.pragmatica.temper.v2.ops.HermeticProcess;
+
+
+/// A fake root for `seed-host`: `root/` is the host's `/`, `tools/` holds fake `getent`, `dpkg-query`, `systemctl`, `setpriv`, `mkdir`, `test` and
+/// `readlink`; every call of a fake tool and every root-io call is logged OUTSIDE the root (`trace.log`, `rio.log`, `drops.log`), so a refusal can be
+/// shown to have made no write call. root-io is wrapped: the wrapper logs the call, and supplies the verbs `symlink` and `remove` (lane-sh-b's) ONLY when
+/// the real root-io lacks them, so only `SeedHostLinksTest` depends on the real verbs.
+final class SeedHostFixture {
+    static final Path SCRIPT = Path.of("..", "..", "ops", "v2", "provision", "seed-host").toAbsolutePath().normalize();
+    static final Path ROOT_IO = Path.of("..", "..", "ops", "v2", "lib", "root-io").toAbsolutePath().normalize();
+    static final String TIP = "ab".repeat(20);
+    static final String REV = "cd".repeat(16);
+    static final String Q0 = "8G";
+    static final long GIB = 1L << 30;
+    static final long MEMTOTAL = 67108864000L;
+    static final long ARC_CAP = 4294967296L;
+    static final long L = 8589934592L;
+    static final long T_L = 3221225472L;
+    static final long S = 5368709120L;
+    static final long S_MIN = 2147483648L;
+    static final long RESERVE = 2214592512L;
+    static final long WATERMARK = 167772160L;
+    static final long CEILING = MEMTOTAL - ARC_CAP - L - S - RESERVE - WATERMARK;
+    static final String UID_T = "1001";
+    static final String HOME = "/home/temper";
+
+    record Out(int rc, String out) {}
+
+    final Path work;
+    final Path root;
+    final Path tools;
+    final Path rioLog;
+    final Path drops;
+    final Path trace;
+    String terms = termsText(Map.of());
+
+    SeedHostFixture(Path work) throws IOException {
+        this.work = work;
+        this.root = work.resolve("root");
+        this.tools = work.resolve("tools");
+        this.rioLog = work.resolve("rio.log");
+        this.drops = work.resolve("drops.log");
+        this.trace = work.resolve("trace.log");
+        Files.createDirectories(tools);
+        Files.writeString(rioLog, "");
+        Files.writeString(drops, "");
+        Files.writeString(trace, "");
+        plant("etc/passwd", "root:x:0:0:root:/root:/bin/bash\ntemper:x:" + UID_T + ":" + UID_T + "::" + HOME + ":/bin/bash\n");
+        plant("etc/group", "root:x:0:\ntemper:x:" + UID_T + ":\ndocker:x:999:\n");
+        plant("etc/subuid", "temper:100000:65536\n");
+        plant("etc/subgid", "temper:100000:65536\n");
+        plant("etc/temper/provisioned", "temper " + UID_T + "\n");
+        plant("etc/temper/host-gates.rows", "# fixture rows\nrow one\n");
+        plant("var/lib/fake-dpkg", "uidmap\nslirp4netns\npasst\n");
+        plant("sys/kernel/security/apparmor/profiles", "rootlesskit (enforce)\n");
+        Files.createDirectories(root.resolve("home/temper"));
+        writeTools();
+        writeTerms();
+        tighten();
+    }
+
+    /// The terms file of a fixture host: the fixture's numbers, with `replacements` (a whole-line `key = value` or a `[terms.X]` value) swapped in.
+    static String termsText(Map<String, String> replacements) {
+        var text = new StringBuilder("schema = 1\nhost = \"cloudbb-11\"\ncontroller = false\nmemtotal = " + MEMTOTAL + "\n\n[m]\nvalue = 0.25\nprovisional = false\nbasis = \"fixture\"\n");
+        var values = new TreeMap<String, String>(Map.of("arc_cap", "" + ARC_CAP, "L", "" + L, "t_L", "" + T_L, "S", "" + S, "S_min", "" + S_MIN,
+                                                        "reserve", "" + RESERVE, "watermark", "" + WATERMARK));
+
+        values.putAll(replacements);
+
+        for (var e : values.entrySet()) {
+            var v = e.getValue();
+
+            if (v.equals("-")) {
+                continue;
+            }
+
+            text.append("\n[terms.").append(e.getKey()).append("]\n");
+            text.append(v.startsWith("{") ? v.substring(1, v.length() - 1).replace(";", "\n") + "\n" : "value = " + v + "\nprovisional = false\n");
+            text.append("measured_in = \"S0\"\nbasis = \"fixture m=0.25\"\n");
+        }
+
+        return text.toString();
+    }
+
+    void writeTerms() throws IOException {
+        Files.writeString(root.resolve("etc/temper/terms"), terms);
+    }
+
+    void terms(Map<String, String> replacements) throws IOException {
+        terms = termsText(replacements);
+        writeTerms();
+        tighten();
+    }
+
+    void plant(String relative, String content) throws IOException {
+        var p = root.resolve(relative);
+
+        Files.createDirectories(p.getParent());
+        Files.writeString(p, content);
+    }
+
+    void unplant(String relative) throws IOException {
+        Files.delete(root.resolve(relative));
+    }
+
+    void flag(String name) throws IOException {
+        Files.writeString(work.resolve(name), "x");
+    }
+
+    void unflag(String name) throws IOException {
+        Files.deleteIfExists(work.resolve(name));
+    }
+
+    /// A fake cgroup: memory.current and the memory.stat fields the pinned formula reads (IA'': current - (active_file + inactive_file - file_dirty
+    /// - file_writeback) - slab_reclaimable).
+    void cgroup(String slice, long current, long file, long dirty, long writeback, long slabReclaimable) throws IOException {
+        plant("sys/fs/cgroup/" + slice + "/memory.current", current + "\n");
+        plant("sys/fs/cgroup/" + slice + "/memory.stat",
+              "anon 1\nactive_file " + file + "\ninactive_file 0\nfile_dirty " + dirty + "\nfile_writeback " + writeback + "\nslab_reclaimable " + slabReclaimable + "\n");
+        tighten();
+    }
+
+    /// pinned = `bytes` exactly (no cache, nothing reclaimable)
+    void pinned(String slice, long bytes) throws IOException {
+        cgroup(slice, bytes, 0, 0, 0, 0);
+    }
+
+    private void tool(String name, String body) throws IOException {
+        var p = tools.resolve(name);
+
+        Files.writeString(p, "#!/bin/bash\nWORK=\"$(cd \"$(dirname \"$0\")/..\" && pwd)\"; ROOT=\"$WORK/root\"; TRACE=\"$WORK/trace.log\"\n" + body);
+        Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
+    private void writeTools() throws IOException {
+        tool("getent", """
+                db=$1; name=$2
+                case $db in passwd|group) ;; *) exit 1;; esac
+                line=$(grep "^$name:" "$ROOT/etc/$db" 2>/dev/null | head -1)
+                [ -n "$line" ] || exit 2
+                echo "$line"
+                """);
+        tool("dpkg-query", """
+                fmt=; pk=(); rc=0
+                while [ $# -gt 0 ]; do
+                  case $1 in
+                    --show|-W) shift;;
+                    -f) fmt=$2; shift 2;;
+                    *) pk+=("$1"); shift;;
+                  esac
+                done
+                for p in "${pk[@]}"; do
+                  if grep -qx "$p" "$ROOT/var/lib/fake-dpkg" 2>/dev/null; then printf 'ii '; else echo "dpkg-query: no packages found matching $p" >&2; rc=1; fi
+                done
+                exit $rc
+                """);
+        tool("systemctl", """
+                echo "systemctl $*" >> "$TRACE"
+                case "$*" in
+                  *daemon-reload*) [ -e "$WORK/systemctl.fail" ] && { echo "systemctl: Failed to reload" >&2; exit 1; }; exit 0;;
+                  is-active*) [ -e "$WORK/agent.active" ] && { echo active; exit 0; }; echo inactive; exit 3;;
+                  list-units*) [ -e "$WORK/jobs.loaded" ] && cat "$WORK/jobs.loaded"; exit 0;;
+                esac
+                exit 0
+                """);
+        // runs the rest as itself: the test cannot change uid. What it records is the drop.
+        tool("setpriv", """
+                echo "setpriv $*" >> "$WORK/drops.log"
+                [ "$1" = --reuid=temper ] && [ "$2" = --regid=temper ] && [ "$3" = --init-groups ] || { echo "setpriv: bad drop" >&2; exit 1; }
+                shift 3
+                exec "$@"
+                """);
+        tool("test", "exec test \"$@\"\n");
+        tool("mkdir", "exec mkdir \"$@\"\n");
+        tool("readlink", "exec readlink \"$@\"\n");
+    }
+
+    /// Installs the script and the wrapped root-io as <work>/ops/v2/provision/seed-host and <work>/ops/v2/lib/root-io (the layout the script derives root-io's
+    /// path from, and the seam anchor).
+    Path install(Path script) throws IOException {
+        var provisionDir = Files.createDirectories(work.resolve("ops/v2/provision"));
+        var libDir = Files.createDirectories(work.resolve("ops/v2/lib"));
+        var installed = provisionDir.resolve("seed-host");
+        var real = libDir.resolve("root-io.real");
+        var wrapper = libDir.resolve("root-io");
+
+        Files.copy(script, installed, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.copy(ROOT_IO, real, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.writeString(wrapper, wrapperText(Files.readString(ROOT_IO).contains("\"symlink\"")));
+
+        for (var p : List.of(installed, real, wrapper)) {
+            Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+
+        for (var d : List.of(work.resolve("ops"), work.resolve("ops/v2"), provisionDir, libDir, tools, work)) {
+            Files.setPosixFilePermissions(d, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+
+        return installed;
+    }
+
+    /// The root-io wrapper: logs `SUB ARGS` (global options dropped) to rio.log, then runs the real one. When the real root-io lacks `symlink` or
+    /// `remove`, those two are a test shim (an atomic link, an unlink) that refuses anything the NEW verbs would refuse for a bare name or `../name`.
+    private static String wrapperText(boolean realHasVerbs) {
+        return """
+                #!/bin/bash
+                D="$(cd "$(dirname "$0")" && pwd)"; WORK="$D/../../.."
+                args=("$@"); i=0; root=/
+                while [ $i -lt $# ]; do
+                  case ${args[$i]} in
+                    --root) root=${args[$((i+1))]}; i=$((i+2));;
+                    --seam-anchor|--seam-uid|--trust|--seam-swap|--seam-term-after) i=$((i+2));;
+                    *) break;;
+                  esac
+                done
+                sub=${args[$i]}; rest=("${args[@]:$((i+1))}")
+                echo "$sub ${rest[*]}" >> "$WORK/rio.log"
+                if [ "%s" = false ] && [ "$sub" = symlink ]; then
+                  target=${rest[0]}; link=${rest[1]}
+                  [[ "$target" =~ ^(\\.\\./)?[A-Za-z0-9._-]+$ ]] || { echo "REFUSE: shim: bad target" >&2; exit 12; }
+                  case "$link" in /etc/systemd/user/default.target.wants/temper-docker.service|/srv/temper/m2-seed) ;; *) echo "REFUSE: shim: link not on the list" >&2; exit 12;; esac
+                  mkdir -p "$(dirname "$root$link")" && ln -sfn "$target" "$root$link" || exit 13
+                  exit 0
+                fi
+                if [ "%s" = false ] && [ "$sub" = remove ]; then
+                  p=${rest[0]}
+                  [ -e "$root$p" ] || [ -L "$root$p" ] || { echo "ABSENT: $p" >&2; exit 10; }
+                  rm -f "$root$p" || exit 13
+                  exit 0
+                fi
+                exec "$D/root-io.real" "$@"
+                """.formatted(realHasVerbs, realHasVerbs);
+    }
+
+    static String uid() throws IOException, InterruptedException {
+        return run(List.of("id", "-u")).out().trim();
+    }
+
+    List<String> seam() throws IOException, InterruptedException {
+        return List.of("--root", root.toString(), "--tools", tools.toString(), "--seam-anchor", work.toString(), "--seam-uid", uid());
+    }
+
+    /// `seed-host apply` with the fixture's tip, rev and q0 and the seam; `extra` follows, so a repeated option overrides (the last one wins).
+    Out apply(String... extra) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "apply", "--tip", TIP, "--rev", REV, "--q0", Q0));
+
+        command.addAll(seam());
+        command.addAll(List.of(extra));
+
+        return run(command);
+    }
+
+    Out unseed(String... extra) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "unseed"));
+
+        command.addAll(seam());
+        command.addAll(List.of(extra));
+
+        return run(command);
+    }
+
+    /// `seed-host table [--through S]`: the one write table, `id stage kind path` per line (`<T>` and `<home>` unexpanded).
+    List<String[]> table(String... extra) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "table"));
+
+        command.addAll(List.of(extra));
+
+        var out = run(command);
+
+        if (out.rc() != 0) {
+            throw new AssertionError("table failed: " + out);
+        }
+
+        var rows = new ArrayList<String[]>();
+
+        for (var line : out.out().split("\n")) {
+            if (!line.isBlank()) {
+                rows.add(line.trim().split("\\s+"));
+            }
+        }
+
+        return rows;
+    }
+
+    Out raw(String... args) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of(install(SCRIPT).toString()));
+
+        command.addAll(List.of(args));
+
+        return run(command);
+    }
+
+    /// the physical path of a table path: `<T>` the fixture's uid, `<home>` its home, below the fake root
+    Path physical(String logical) {
+        return root.resolve(logical.replace("<T>", UID_T).replace("<home>", HOME).substring(1));
+    }
+
+    String logical(String tablePath) {
+        return tablePath.replace("<T>", UID_T).replace("<home>", HOME);
+    }
+
+    /// the expanded logical paths of table rows, one per row
+    List<String> tablePaths(List<String[]> table) {
+        return table.stream().map(r -> logical(r[3])).toList();
+    }
+
+    /// the paths and every ancestor directory of each: what a run may touch (mkdir -p of a parent is part of landing the row)
+    static TreeSet<String> withAncestors(List<String> paths) {
+        var all = new TreeSet<String>();
+
+        for (var p : paths) {
+            for (var q = Path.of(p); q != null && !q.toString().equals("/"); q = q.getParent()) {
+                all.add(q.toString());
+            }
+        }
+
+        return all;
+    }
+
+    String rioLog() throws IOException {
+        return Files.readString(rioLog);
+    }
+
+    /// the root-io calls that can change the host: `sub args` lines of rio.log from line `from` on
+    List<String> writeCalls(int from) throws IOException {
+        var calls = new ArrayList<String>();
+        var lines = rioLog().split("\n");
+
+        for (var i = from; i < lines.length; i++) {
+            var sub = lines[i].split(" ", 2)[0];
+
+            if (List.of("write", "mkdir", "symlink", "remove", "ledger-append", "install-from-commit").contains(sub)) {
+                calls.add(lines[i]);
+            }
+        }
+
+        return calls;
+    }
+
+    int rioLines() throws IOException {
+        var text = rioLog();
+
+        return text.isEmpty() ? 0 : text.split("\n").length;
+    }
+
+    List<String> dropLines() throws IOException {
+        return Files.readAllLines(drops).stream().filter(l -> !l.isBlank()).toList();
+    }
+
+    List<String> ledgerLines() throws IOException {
+        var p = root.resolve("etc/temper/ledger");
+
+        return Files.exists(p) ? Files.readAllLines(p) : List.of();
+    }
+
+    static String md5(String text) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
+    String installedMd5(String relative) throws Exception {
+        return md5(Files.readString(root.resolve(relative)));
+    }
+
+    /// a plausible `provision` ledger line, for a host whose ledger exists before seed-host runs
+    static String ledgerLine(String act) {
+        return "2026-12-07T10:00:00Z " + act + " " + "11".repeat(16) + " " + "22".repeat(16) + " " + REV + " " + TIP;
+    }
+
+    void tighten() throws IOException {
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes a) throws IOException {
+                Files.setPosixFilePermissions(d, PosixFilePermissions.fromString("rwxr-xr-x"));
+
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    /// Everything makes writable again, so JUnit can delete a tree the script left read-only (the 0555 seed directory).
+    void relax() throws IOException {
+        relax(work);
+    }
+
+    private static void relax(Path p) throws IOException {
+        if (Files.isSymbolicLink(p)) {
+            return;
+        }
+
+        if (Files.isDirectory(p)) {
+            Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
+
+            try (var s = Files.list(p)) {
+                for (var child : (Iterable<Path>) s::iterator) {
+                    relax(child);
+                }
+            }
+        }
+    }
+
+    /// Every file, directory and link under the root with its type, mode and bytes: two equal snapshots are a byte-identical root.
+    Map<String, String> snapshot() throws IOException {
+        var m = new TreeMap<String, String>();
+
+        Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes a) throws IOException {
+                m.put(root.relativize(d).toString(), "dir " + PosixFilePermissions.toString(Files.getPosixFilePermissions(d)));
+
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path p, BasicFileAttributes a) throws IOException {
+                var rel = root.relativize(p).toString();
+
+                if (a.isSymbolicLink()) {
+                    m.put(rel, "link " + Files.readSymbolicLink(p));
+                } else {
+                    m.put(rel, "file " + PosixFilePermissions.toString(Files.getPosixFilePermissions(p)) + " " + Files.readString(p));
+                }
+
+                return FileVisitResult.CONTINUE;
+            }
+        });
+
+        return m;
+    }
+
+    /// The entries of `after` that are not in `before` or differ: the paths a run changed (files, links and directories alike).
+    static TreeSet<String> changed(Map<String, String> before, Map<String, String> after) {
+        var paths = new TreeSet<String>();
+
+        after.forEach((k, v) -> {
+            if (!v.equals(before.get(k))) {
+                paths.add(k);
+            }
+        });
+        before.keySet().stream().filter(k -> !after.containsKey(k)).forEach(paths::add);
+
+        return paths;
+    }
+
+    static Out run(List<String> command) throws IOException, InterruptedException {
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
+        var out = Files.createTempFile("seed-host-out", ".txt");
+
+        builder.redirectErrorStream(true);
+        builder.redirectOutput(out.toFile());
+
+        var process = builder.start();
+
+        if (!process.waitFor(120, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+
+            throw new AssertionError("timed out: " + command);
+        }
+
+        var text = Files.readString(out);
+
+        Files.delete(out);
+
+        return new Out(process.exitValue(), text);
+    }
+}
