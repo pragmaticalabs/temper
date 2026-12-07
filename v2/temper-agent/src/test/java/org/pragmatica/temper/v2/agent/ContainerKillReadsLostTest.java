@@ -200,7 +200,7 @@ class ContainerKillReadsLostTest {
     void aGreenJobInTheSameWindowStaysPassed(@TempDir Path root) {
         var window = vanishedKill(root, 1);
 
-        assertThat(window.deltas().serviceOomKill()).isEqualTo(1);
+        assertThat(window.kills()).isEqualTo(WindowKills.HOST_OOM);
         assertThat(verdict(window, Exit.Exited.exited(0))).isEqualTo("PASSED");
     }
 
@@ -208,7 +208,7 @@ class ContainerKillReadsLostTest {
     void aRedJobWithNoServiceKillStaysRed(@TempDir Path root) {
         var window = vanishedKill(root, 0);
 
-        assertThat(window.deltas().serviceOomKill()).isEqualTo(0);
+        assertThat(window.kills()).isEqualTo(WindowKills.NONE);
         assertThat(verdict(window, Exit.Exited.exited(1))).isEqualTo("FAILED(rc)");
     }
 
