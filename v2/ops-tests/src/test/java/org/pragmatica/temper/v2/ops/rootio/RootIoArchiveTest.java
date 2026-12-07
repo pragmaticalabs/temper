@@ -274,7 +274,7 @@ class RootIoArchiveTest {
         return Stream.of(new Object[] {"an absolute name", zip(ok, E.file("/etc/evil", "x"))}, new Object[] {"a leading ..", zip(ok, E.file("../evil", "x"))},
                          new Object[] {"a .. in the middle", zip(ok, E.file("a/../../evil", "x"))}, new Object[] {"a .. that stays inside", zip(ok, E.file("a/../b", "x"))},
                          new Object[] {"a .. directory entry", zip(ok, E.dir("../evil/"))}, new Object[] {"a . component", zip(ok, E.file("./a", "x"))},
-                         new Object[] {"an empty component", zip(ok, E.file("a//b", "x"))}, new Object[] {"a backslash", zip(ok, E.file("a\\b", "x"))},
+                         new Object[] {"an empty component", zip(ok, E.file("a//b", "x"))}, new Object[] {"a backslash", zip(ok, E.file("a\\b", "x"))}, new Object[] {"a line break in a name", zip(ok, E.file("a\nb", "x"))},
                          new Object[] {"a symlink entry", zip(ok, E.mode("link", "/etc/passwd", 0120777))},
                          new Object[] {"a character device entry", zip(ok, E.mode("dev", "", 020666))}, new Object[] {"a fifo entry", zip(ok, E.mode("fifo", "", 010644))},
                          new Object[] {"a socket entry", zip(ok, E.mode("sock", "", 0140755))}, new Object[] {"a block device entry", zip(ok, E.mode("blk", "", 060660))},

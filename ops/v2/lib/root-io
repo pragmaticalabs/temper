@@ -7,6 +7,8 @@ subprocess and never imports it.
   canon                                       print the canonical root
   read [--exists|--list|--mode] PATH          the file's bytes | present? | sorted names | `MODE UID` of the file or directory (fstat of the walked fd)
   write [--mode OCT] [--append] PATH          stdin to PATH, atomically (rename), or appended
+  write --mode OCT --group NAME PATH          the same, and the file's group is set (before the rename). NAME is on the fixed list GROUPS (`temper`); any other
+                                              name is REFUSED with nothing written. --mode is required and --append is not allowed with it (both USAGE)
   mkdir [--mode OCT] [-p] PATH                a directory, its mode exact whatever the umask
   install-from-commit --src DIR --commit SHA --dest PATH [--subdir P]
                                               the tree of one commit, from git objects, never the working tree
@@ -18,6 +20,12 @@ subprocess and never imports it.
   symlink TARGET LINK                         a symlink at LINK, created or replaced atomically (a temp name beside it, then rename over); LINK is on the fixed
                                               list SYMLINKS and TARGET is the one that list allows for it; anything else is REFUSED with nothing changed. The
                                               directory of LINK must exist and passes the trust walk; an existing LINK that is not a symlink is REFUSED
+  install-archive --sha256 HEX DEST          the zip on stdin, unpacked into the NEW directory DEST, which is /srv/temper/controller-<40 hex> and nothing else. REFUSED
+                                              unless the zip's sha256 is HEX (64 lowercase hex digits) before anything is unpacked, unless DEST does not exist
+                                              (a link counts as existing), and unless every entry is a regular file or a directory with a plain relative name
+                                              (an absolute name, `..`, `.`, an empty component, a backslash, a symlink, a device, a FIFO or a socket is REFUSED, the
+                                              archive whole). Built under a temporary name beside DEST and renamed into place, so DEST is whole or absent; files
+                                              and directories end a-w (an executable stays executable, no setuid), owned by the user root-io runs as
   ledger-append [--utc STAMP] LEDGER FIELD...  one line `<UTC> FIELD...` (single spaces, UTC from root-io's clock unless --utc) appended to the change
                                               ledger; the line and the ledger's last line must fit the ledger grammar or nothing is written (REFUSE)
   host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
@@ -35,7 +43,7 @@ component owned by uid 0 and not group/other-writable, no check-then-open. root-
 path, never found by PATH or env), to the source of install-from-commit and to every --trust path, then to the operation. The environment
 is never read: this file is run with -I, children get a fixed environment.
 
-TEST SEAM (--seam-anchor DIR --seam-uid N [--seam-swap NAME=TARGET] [--seam-term-after K]), for tests that cannot be uid 0: walks start
+TEST SEAM (--seam-anchor DIR --seam-uid N [--seam-swap NAME=TARGET] [--seam-term-after K] [--seam-gid G]), for tests that cannot be uid 0: walks start
 at DIR instead of `/`, N counts as the trusted owner, the swap hook replaces the first component NAME (or the first directory NAME that
 install's prune or wipe is about to open) by a symlink to TARGET just before it is opened, and the term hook sends root-io SIGTERM right
 after its K-th host change is noted and before it is made. Refused with the real root `/`, and when the effective uid is 0. It
@@ -298,9 +306,9 @@ def parse_mode(text):
 
 def parse_global(argv):
     c = Ctx()
-    c.root, c.trust, c.anchor, c.uid, c.swap, c.term = "/", [], None, None, None, 0
+    c.root, c.trust, c.anchor, c.uid, c.swap, c.term, c.gid = "/", [], None, None, None, 0, None
     i = 0
-    wants = {"--root", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap", "--seam-term-after"}
+    wants = {"--root", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap", "--seam-term-after", "--seam-gid"}
     while i < len(argv) and argv[i].startswith("--") and argv[i] in wants:
         if i + 1 >= len(argv):
             usage("%s wants a value" % argv[i])
@@ -321,6 +329,10 @@ def parse_global(argv):
             if not re.fullmatch("[1-9][0-9]*", val):
                 usage("--seam-term-after wants a positive integer")
             c.term = int(val)
+        elif key == "--seam-gid":
+            if not re.fullmatch("[0-9]+", val):
+                usage("--seam-gid wants a non-negative integer")
+            c.gid = int(val)
         else:
             if "=" not in val:
                 usage("--seam-swap wants NAME=TARGET")
@@ -328,12 +340,12 @@ def parse_global(argv):
             c.swap = [name, target, False]
     if (c.anchor is None) != (c.uid is None):
         usage("--seam-anchor and --seam-uid go together")
-    if (c.swap or c.term) and c.anchor is None:
-        usage("--seam-swap and --seam-term-after need the seam")
+    if (c.swap or c.term or c.gid is not None) and c.anchor is None:
+        usage("--seam-swap, --seam-term-after and --seam-gid need the seam")
     TERM_AFTER[0] = c.term
     c.rest = argv[i:]
     if not c.rest:
-        usage("no subcommand (canon read write mkdir install-from-commit show-from-commit host-read ledger-append remove symlink)")
+        usage("no subcommand (canon read write mkdir install-from-commit show-from-commit host-read ledger-append remove symlink install-archive)")
     return c
 
 
@@ -408,7 +420,7 @@ def ensure_dirs(c, comps, final_mode, parents):
     return fd
 
 
-def write_in(parent, name, label, data, mode, append, explicit_mode):
+def write_in(parent, name, label, data, mode, append, explicit_mode, gid=None):
     """Write `data` to `name` (host path `label`) under the directory fd: atomically by rename, or appended (O_NOFOLLOW; a link at the leaf
     is refused, so is anything that is not a regular file: a FIFO is never opened for writing). The change is noted before it is made; the
     temp file is no change: it is removed again on every exit, so a stop before the rename leaves the old file."""
@@ -452,6 +464,8 @@ def write_in(parent, name, label, data, mode, append, explicit_mode):
         view = memoryview(data)
         while view:
             view = view[os.write(fd, view):]
+        if gid is not None:
+            os.fchown(fd, -1, gid)
         os.fchmod(fd, mode)
         os.fsync(fd)
         os.close(fd)
@@ -571,12 +585,32 @@ def cmd_read(c, args):
     return OK
 
 
+# `write --group` takes exactly these names (lead interface 3): the group of the key files the installer places for the agent (INSTALL K2). [guess: `temper`]
+GROUPS = ("temper",)
+
+
+def group_gid(c, name):
+    """The gid of the listed group `name` (the seam's --seam-gid when given); a name off the list, or a group the host does not have, is REFUSED."""
+    if name not in GROUPS:
+        refuse("group %r is not on the list of groups write --group sets" % name)
+    if c.gid is not None:
+        return c.gid
+    import grp  # lazily: only this verb needs it
+    try:
+        return grp.getgrnam(name).gr_gid
+    except KeyError:
+        refuse("this host has no group %s" % name)
+
+
 def cmd_write(c, args):
-    mode, append, rest, explicit = 0o644, False, [], False
+    mode, append, rest, explicit, group = 0o644, False, [], False, None
     i = 0
     while i < len(args):
         if args[i] == "--mode" and i + 1 < len(args):
             mode, explicit = parse_mode(args[i + 1]), True
+            i += 2
+        elif args[i] == "--group" and i + 1 < len(args) and group is None:
+            group = args[i + 1]
             i += 2
         elif args[i] == "--append":
             append = True
@@ -586,12 +620,15 @@ def cmd_write(c, args):
             i += 1
     if len(rest) != 1:
         usage("write [--mode OCT] [--append] PATH   (data on stdin)")
+    if group is not None and not (explicit and not append):
+        usage("write --group needs --mode and does not combine with --append")
     comps = file_target(c, rest[0])
+    gid = None if group is None else group_gid(c, group)  # before any walk or read of stdin
     if not comps:
         raise Done(FAIL, "FAIL: cannot write the root")
     parent = open_parent(c, comps)
     try:
-        write_in(parent, comps[-1], rest[0], sys.stdin.buffer.read(), mode, append, explicit)
+        write_in(parent, comps[-1], rest[0], sys.stdin.buffer.read(), mode, append, explicit, gid)
     finally:
         os.close(parent)
     return OK
@@ -862,6 +899,194 @@ def cmd_install(c, args):
     return OK
 
 
+# `install-archive` makes exactly one kind of directory (lead interface 4; INSTALL C2): /srv/temper/controller-<40 hex>, from a zip whose sha256 the caller states.
+ARCHIVE_PARENT = ("srv", "temper")
+ARCHIVE_NAME = re.compile(r"controller-[0-9a-f]{40}")
+SHA256_ARG = re.compile(r"[0-9a-f]{64}")
+
+
+def archive_plan(data):
+    """The entries of the zip `data` as [(info, parts, is_dir)], every one checked: REFUSED, the archive whole, for an entry that is not a regular file or a
+    directory with a plain relative name, for a name that is used twice or as a file and a directory, and for an archive that is not a readable zip."""
+    import io
+    import zipfile
+    import zlib  # lazily: only this verb needs them
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+        bad = zf.testzip()
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, ValueError, zlib.error) as e:
+        raise Done(REFUSE, "REFUSE: the archive is not a readable zip: %s" % e)
+    if bad is not None:
+        refuse("the archive entry %r fails its checksum" % bad)
+    files, dirs, explicit, plan = set(), set(), set(), []
+    for info in zf.infolist():
+        name = info.filename
+        is_dir = name.endswith("/")
+        parts = (name[:-1] if is_dir else name).split("/")
+        if name.startswith("/") or "\\" in name or LINE_BREAK.search(name) or any(p in ("", ".", "..") for p in parts):
+            refuse("the archive entry %r is not a plain relative name" % name)
+        if info.flag_bits & 0x1:
+            refuse("the archive entry %r is encrypted" % name)
+        kind = stat.S_IFMT(info.external_attr >> 16) if info.create_system == 3 else 0
+        if kind and kind != (stat.S_IFDIR if is_dir else stat.S_IFREG):
+            refuse("the archive entry %r is not a regular file or a directory (mode type %o)" % (name, kind))
+        path = "/".join(parts)
+        if path in files or path in explicit or (is_dir and path in files) or (not is_dir and path in dirs):
+            refuse("the archive names %r twice or as a file and a directory" % path)
+        for j in range(1, len(parts)):
+            above = "/".join(parts[:j])
+            if above in files:
+                refuse("the archive entry %r lies below the file %r" % (name, above))
+            dirs.add(above)
+        (explicit if is_dir else files).add(path)
+        if is_dir:
+            dirs.add(path)
+        plan.append((info, parts, is_dir))
+    if not plan:
+        refuse("the archive holds no entry")
+    return zf, plan
+
+
+def wipe_writable(walker, fd):
+    """`wipe_dir` for a tree whose directories may already be a-w: each directory is made writable (by us, its owner) before it is emptied."""
+    os.fchmod(fd, 0o700)
+    for name in os.listdir(fd):
+        if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+            sub = open_dir_at(walker, fd, name)
+            try:
+                wipe_writable(walker, sub)
+            finally:
+                os.close(sub)
+            os.rmdir(name, dir_fd=fd)
+        else:
+            os.unlink(name, dir_fd=fd)
+
+
+def open_rel(c, root_fd, base, parts, create):
+    """The directory `parts` below `root_fd` (host path `base`), made when `create`; every step O_NOFOLLOW and checked."""
+    fd = os.dup(root_fd)
+    try:
+        for j, d in enumerate(parts):
+            label = base + "/" + "/".join(parts[:j + 1])
+            try:
+                nxt = c.walker.open_at(fd, d, label, 0, True)
+            except Gone:
+                if not create:
+                    raise
+                os.mkdir(d, 0o700, dir_fd=fd)
+                nxt = c.walker.open_at(fd, d, label, 0, True)
+                os.fchmod(nxt, 0o755)
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def unpack_archive(c, zf, plan, root_fd, base):
+    """The entries below the directory `root_fd` (nothing exists there yet); then every directory a-w, deepest first."""
+    dir_paths = set()
+    for info, parts, is_dir in plan:
+        dir_parts = parts if is_dir else parts[:-1]
+        for j in range(1, len(dir_parts) + 1):
+            dir_paths.add(tuple(dir_parts[:j]))
+        dfd = open_rel(c, root_fd, base, dir_parts, True)
+        try:
+            if is_dir:
+                continue
+            attr = info.external_attr >> 16 if info.create_system == 3 else 0
+            fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dfd)
+            try:
+                with zf.open(info) as src:
+                    while True:
+                        chunk = src.read(1 << 20)
+                        if not chunk:
+                            break
+                        view = memoryview(chunk)
+                        while view:
+                            view = view[os.write(fd, view):]
+                os.fchmod(fd, 0o555 if attr & 0o111 else 0o444)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dfd)
+    for parts in sorted(dir_paths, key=len, reverse=True):
+        dfd = open_rel(c, root_fd, base, list(parts), False)
+        try:
+            os.fchmod(dfd, 0o555)
+        finally:
+            os.close(dfd)
+
+
+def cmd_install_archive(c, args):
+    sha, rest, i = None, [], 0
+    while i < len(args):
+        if args[i] == "--sha256" and i + 1 < len(args) and sha is None:
+            sha = args[i + 1]
+            i += 2
+        else:
+            rest.append(args[i])
+            i += 1
+    if sha is None or len(rest) != 1:
+        usage("install-archive --sha256 HEX DEST   (the zip on stdin)")
+    if not SHA256_ARG.fullmatch(sha):
+        usage("--sha256 must be 64 lowercase hex digits")
+    comps = file_target(c, rest[0])
+    logical = components(rest[0], "path")
+    if not (len(logical) == 3 and tuple(logical[:2]) == ARCHIVE_PARENT and ARCHIVE_NAME.fullmatch(logical[2])):  # before any walk or read of stdin
+        refuse("%s is not /srv/temper/controller-<40 hex>, the one directory install-archive makes" % rest[0])
+    import hashlib  # lazily: only this verb needs it
+    data = sys.stdin.buffer.read()
+    got = hashlib.sha256(data).hexdigest()
+    if got != sha:
+        refuse("the sha256 of the archive is %s, not %s" % (got, sha))
+    zf, plan = archive_plan(data)
+    parent = open_parent(c, comps)
+    tmp = ".root-io.%d.dir" % os.getpid()
+    base = rest[0].rsplit("/", 1)[0] + "/" + tmp
+    made = None
+    try:
+        try:
+            os.stat(comps[-1], dir_fd=parent, follow_symlinks=False)
+            refuse("%s exists: install-archive never replaces or writes into it" % rest[0])
+        except FileNotFoundError:
+            pass
+        what = changing("new directory %s" % base)
+        try:
+            os.mkdir(tmp, 0o700, dir_fd=parent)
+        except FileExistsError:
+            unchanged(what)
+            refuse("%s already exists (left by an earlier killed run?); root-io never writes through or over it" % base)
+        made = tmp
+        root_fd = c.walker.open_at(parent, tmp, base, 0, True)
+        try:
+            os.fchmod(root_fd, 0o755)
+            unpack_archive(c, zf, plan, root_fd, base)
+            changing("installed %s" % rest[0])
+            os.rename(tmp, comps[-1], src_dir_fd=parent, dst_dir_fd=parent)
+            made = None
+            os.fchmod(root_fd, 0o555)
+            os.fsync(parent)
+        except BaseException:
+            if made is not None:
+                try:
+                    wipe_writable(c.walker, root_fd)
+                    os.rmdir(tmp, dir_fd=parent)
+                except OSError:
+                    pass
+            raise
+        finally:
+            os.close(root_fd)
+    except OSError as e:
+        raise Done(FAIL, "FAIL: cannot install %s: %s" % (rest[0], e.strerror))
+    finally:
+        os.close(parent)
+    sys.stdout.write("installed %d entries into %s\n" % (len(plan), rest[0]))
+    return OK
+
+
 def cmd_show(c, args):
     opts = {"--src": None, "--commit": None, "--subdir": None}
     listing, rest, i = False, [], 0
@@ -1075,7 +1300,7 @@ def cmd_host_read(c, args):
 
 
 COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install, "show-from-commit": cmd_show,
-            "host-read": cmd_host_read, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink}
+            "host-read": cmd_host_read, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive}
 
 
 def one_line(message):
