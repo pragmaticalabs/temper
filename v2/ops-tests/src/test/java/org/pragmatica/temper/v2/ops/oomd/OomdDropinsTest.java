@@ -290,6 +290,27 @@ class OomdDropinsTest {
         assertThat(h.files()).isEmpty();
     }
 
+    /// I2/I8: the program judges its own chain and root-io's before it reads or writes anything: a group/other-writable directory on either
+    /// chain is refused (12) with no row written and no systemctl call, for both verbs.
+    static Stream<String> chainDirectories() {
+        return Stream.of("on:ops/provision", "off:ops/provision", "on:ops/lib", "off:ops/lib");
+    }
+
+    @ParameterizedTest
+    @MethodSource("chainDirectories")
+    void aWritableDirectoryOnTheProgramsChainIsRefusedBeforeAnyReadOrWrite(String verbAndDir) throws Exception {
+        var verb = verbAndDir.substring(0, verbAndDir.indexOf(':'));
+        var dir = verbAndDir.substring(verbAndDir.indexOf(':') + 1);
+        var h = host("pkg");
+
+        Files.setPosixFilePermissions(h.base.resolve(dir), PosixFilePermissions.fromString("rwxr-xrwx"));
+        var out = h.run(verb);
+
+        assertThat(out.rc()).as("<<%s with a world-writable %s is refused (12)>> %s", verb, dir, out.output()).isEqualTo(REFUSE);
+        assertThat(h.files()).as("<<no row was written>>").isEmpty();
+        assertThat(h.calls()).as("<<no systemctl call was made>>").isEmpty();
+    }
+
     /// I7: a stop after the first write is FAIL, not REFUSE. The reload hangs on a file latch; SIGTERM, then the latch is released.
     @Test
     void aSigtermAfterTheFirstWriteIsFailNamingTheWrittenRows() throws Exception {
