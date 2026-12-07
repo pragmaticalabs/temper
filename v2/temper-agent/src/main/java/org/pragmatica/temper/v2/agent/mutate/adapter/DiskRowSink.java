@@ -7,6 +7,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.List;
+import java.util.stream.Stream;
 
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Cause;
@@ -18,6 +20,8 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.mutate.RowSink;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.MutateBlock.MutantRow;
 
 
@@ -45,6 +49,36 @@ public record DiskRowSink(Path rows) implements RowSink {
                      .flatMap(target -> MAPPER.writeAsString(RowFile.rowFile(row.id(),
                                                                              row.outcome().text())).flatMap(text -> durable(target,
                                                                                                                             text)));
+    }
+
+    /// The block of the rows sealed in `rows` (C-MUTATE-WIRE-2): every whole `<mid>.json` (a `.tmp` of a sealing that did not finish is not a row), in file-name order. No directory is no row: an empty block (the control-red end seals none). A row that cannot be read, or one
+    /// whose outcome is not a known text, fails the read: the seal records that as unreadable findings and never a block short of a mutant.
+    public static Result<MutateBlock> read(Path rows) {
+        return Files.isDirectory(rows)
+               ? listed(rows).flatMap(files -> Result.allOf(files.stream().map(DiskRowSink::row).toList()))
+                       .flatMap(MutateBlock::mutateBlock)
+               : MutateBlock.mutateBlock(List.of());
+    }
+
+    private static Result<List<Path>> listed(Path rows) {
+        return Result.lift(Causes::fromThrowable,
+                           () -> {
+                               try (Stream<Path> found = Files.list(rows)) {
+                               return found.filter(file -> file.getFileName()
+                                                               .toString()
+                                                               .endsWith(".json"))
+                                           .sorted()
+                                           .toList();
+                           }
+                           });
+    }
+
+    private static Result<MutantRow> row(Path file) {
+        return Result.lift(Causes::fromThrowable,
+                           () -> Files.readString(file))
+                     .flatMap(text -> MAPPER.readString(text, RowFile.class))
+                     .flatMap(parsed -> MutantOutcome.mutantOutcome(parsed.outcome()).map(outcome -> MutantRow.mutantRow(parsed.id(),
+                                                                                                                         outcome)));
     }
 
     private static Result<Unit> durable(Path target, String text) {

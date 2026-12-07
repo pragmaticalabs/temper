@@ -11,6 +11,7 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.manifest.ManifestOutcome;
 import org.pragmatica.temper.v2.agent.manifest.ManifestPlanner;
 import org.pragmatica.temper.v2.agent.manifest.ManifestResults;
+import org.pragmatica.temper.v2.agent.mutate.adapter.DiskRowSink;
 import org.pragmatica.temper.v2.agent.report.LaunchMarker;
 import org.pragmatica.temper.v2.agent.report.Tally;
 import org.pragmatica.temper.v2.agent.seam.HostText;
@@ -18,6 +19,7 @@ import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 
@@ -31,6 +33,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 public record ReportFindings(Path workspaces, Path out) implements FindingsSource {
     static final String MARKER = "marker";
     static final String RUNS = "runs";
+    static final String ROWS = "rows";
 
     public static ReportFindings reportFindings(Path workspaces, Path out) {
         return new ReportFindings(workspaces, out);
@@ -53,8 +56,18 @@ public record ReportFindings(Path workspaces, Path out) implements FindingsSourc
                                         Path workspace,
                                         List<Path> roots,
                                         LaunchMarker marker) {
-        return ReportCounter.tally(roots, marker).flatMap(tally -> manifest(id, spec, workspace, roots, marker).map(manifest -> found(tally,
-                                                                                                                                      manifest)));
+        return isMutate(spec)
+               ? ReportCounter.tally(roots, marker).flatMap(tally -> DiskRowSink.read(out.resolve(id.value())
+                                                                                         .resolve(ROWS)).map(block -> found(tally,
+                                                                                                                            ManifestResult.unspecified()).withMutate(block)))
+               : ReportCounter.tally(roots, marker).flatMap(tally -> manifest(id, spec, workspace, roots, marker).map(manifest -> found(tally,
+                                                                                                                                        manifest)));
+    }
+
+    /// A mutate ticket's result is its driver's rows (C-MUTATE-WIRE-2, `<out>/<id>/rows`, MU1): its manifest is not planned, because the builds are the driver's and the unit runs no effective-POM step.
+    private static boolean isMutate(Option<Spec> spec) {
+        return spec.map(known -> known.kind() == JobKind.MUTATE)
+                   .or(false);
     }
 
     /// The unit wrote the epoch as text before anything else of the run; none, or not a moment, is a failure.
