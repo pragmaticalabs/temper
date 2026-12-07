@@ -28,5 +28,10 @@ case "$*" in
       case "$x" in auto|kill) v=$x;; esac
     done
     echo "ManagedOOMMemoryPressure=$v"; exit 0;;
+  "show -.slice -p DropInPaths")
+    # What the row changes (ManagedOOMSwap=auto is the default, so its value cannot show the row): the loaded drop-in files, space-separated.
+    D=$here/../root/etc/systemd/system/-.slice.d; l=
+    for p in "$D"/*.conf; do [ -e "$p" ] && l="$l${l:+ }${p#$here/../root}"; done
+    echo "DropInPaths=$l"; exit 0;;
   *) echo "UNEXPECTED $*" >> "$here/../calls.log"; exit 99;;
 esac

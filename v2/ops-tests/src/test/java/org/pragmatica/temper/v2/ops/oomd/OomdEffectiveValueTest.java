@@ -119,16 +119,43 @@ class OomdEffectiveValueTest {
         assertThat(line).as("<<check 20 expects auto on temper's manager>>").contains("`auto`").contains("`kill`").contains("90-temper.conf");
     }
 
-    /// F2 (v265a): row 2 `ManagedOOMSwap=auto` equals systemd's default, so an effective-value check cannot go red; the check reads the file's bytes.
+    /// F2 (v265a): row 2 `ManagedOOMSwap=auto` equals systemd's default, so an effective-value check cannot go red. Check 20 asserts what the row changes:
+    /// the drop-in is loaded (`show -.slice -p DropInPaths`), plus the file's bytes. F3: G5's settler is `oomctl dump`, not PID 1's property.
     @Test
-    void rehearsalChecksRowTwoByTheFileBytesNotTheEffectiveValue() throws IOException {
+    void rehearsalChecksRowTwoByItsLoadedDropInAndBytesNotTheDefaultValue() throws IOException {
         var line = lineWith(OomdHost.OPS.resolve("provision/REHEARSAL.md"), "After `on`:");
 
-        assertThat(line).as("<<the effective ManagedOOMSwap read cannot go red: it equals the default>>").doesNotContain("systemctl show -.slice -p ManagedOOMSwap");
-        assertThat(line).as("<<row 2 is read as bytes, marked a guess settled by V21>>")
+        assertThat(line).as("<<the effective ManagedOOMSwap value is the default: it cannot go red, so it is not the check>>")
+                        .doesNotContain("`systemctl show -.slice -p ManagedOOMSwap` = ");
+        assertThat(line).as("<<row 2 is checked by what it changes: the loaded drop-in, and its bytes, marked a guess settled by V21>>")
+                        .contains("systemctl show -.slice -p DropInPaths")
                         .contains("10-oomd-root-slice-defaults.conf")
                         .contains("[Slice]")
                         .contains("ManagedOOMSwap=auto")
-                        .contains("[guess, settle V21]");
+                        .contains("[guess, settle V21");
+        assertThat(line).as("<<G5's settler reads oomd's monitoring, not PID 1's property>>").contains("oomctl dump").contains("r2");
+        assertThat(line).as("<<the old settler is gone>>").doesNotContain("still reads the old value after `on`");
+    }
+
+    @Test
+    void theFakeListsRowTwoAsLoadedOnlyWhileItIsInstalled() throws Exception {
+        var h = hostWithRowOne();
+
+        assertThat(dropInPaths(h)).as("<<after on row 2 is loaded>>").contains("/" + OomdHost.SLICE_ROW);
+        assertThat(h.run("off").rc()).isZero();
+        assertThat(dropInPaths(h)).as("<<after off the check reads red: row 2 is not loaded>>").doesNotContain("/" + OomdHost.SLICE_ROW);
+    }
+
+    private static String dropInPaths(OomdHost h) throws IOException, InterruptedException {
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(h.base.resolve("bin/systemctl").toString(), "show", "-.slice", "-p", "DropInPaths"));
+
+        builder.environment().put("PATH", "/usr/bin:/bin");
+        builder.redirectErrorStream(true);
+        var process = builder.start();
+        var output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
+
+        assertThat(process.waitFor(30, TimeUnit.SECONDS)).as("<<the fake show returns>>").isTrue();
+        assertThat(process.exitValue()).as("<<the fake show succeeds>> %s", output).isZero();
+        return output;
     }
 }

@@ -10,9 +10,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// C-REQUIRED-HOST (CTO): `ops/v2/gate/rows/required-host.tsv` registers the REQUIRED host items that are not agent seam methods (programs,
 /// directories, provisioning a later package ships); `pending-seams.tsv` stays methods only. The rehearsal refuses while either holds a row. No
 /// rehearsal check exists in code yet (the U5 rehearsal is described in `pending-seams.tsv` and ratcheted by `v2/arch-tests` for methods only), so
-/// this pins the file's format and its first row; the check that reads it lands with the rehearsal. A row leaves only in the PR that ships its item.
+/// this pins the file's format and that a shipped item's row is gone; the check that reads it lands with the rehearsal. A row leaves only in the PR that ships its item.
 ///
-/// Mutations: the header changed or dropped; a row with two or four fields; a duplicate item; the first row removed while the C7 acts still run it.
+/// Mutations: the header changed or dropped; a row with two or four fields; a duplicate item; the oomd-dropins row put back (a shipped item) or the program removed while the C7 acts still run it.
 class RowsRequiredHostTest {
     static final String FILE = "required-host.tsv";
 
