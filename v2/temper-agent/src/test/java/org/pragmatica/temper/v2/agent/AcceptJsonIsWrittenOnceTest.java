@@ -31,7 +31,7 @@ class AcceptJsonIsWrittenOnceTest {
 
         var again = creation.create(id, BookPaths.ACCEPT, "second");
 
-        assertThat(again.fold(cause -> cause, done -> null)).as("the second write is refused").isInstanceOf(UnitError.AlreadyRecorded.class);
+        assertThat(UnitFixture.causeOf(again)).as("the second write is refused").isInstanceOf(UnitError.AlreadyRecorded.class);
         assertThat(Files.readString(accept)).as("the first text stands").isEqualTo("first");
         assertThat(Files.getLastModifiedTime(accept).toInstant()).as("the first time stands").isEqualTo(FIRST);
     }
