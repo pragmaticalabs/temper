@@ -50,7 +50,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// test keys (two `admin`-role keys, `ops-admin` and `owner-gate`, so a test can tell whose name the log row carries; one
 /// `agent`-role key per host, named by the host; one `submit`-role key), a schema per test, and helpers for rows, admin calls
 /// and polls. The pattern is the Agents tests' base, which is package-private to its slice.
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 abstract class AdminTestBase {
     static final String SHA = "0123456789abcdef0123456789abcdef01234567";
     static final String HOST_A = "host-a";
