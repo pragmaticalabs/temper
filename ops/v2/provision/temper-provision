@@ -1,0 +1,813 @@
+#!/usr/bin/python3 -IS
+"""temper-provision: the fresh-host provisioner (bigbang-plan section 4, G5). Standard library only; run as root on a REBUILT host.
+
+DRY by default: it reads the host, prints each step as SKIP (done), DO (would act) or REFUSE (a foreign state), and the step's inverse,
+and writes nothing. It acts only with `--live`. Resumable: every step reads its own result first. Live, the whole plan is read BEFORE
+the first write: any REFUSE ends the run with the host untouched.
+
+Every read of the host, every write and every commit read goes through root-io (C-ROOT-IO), found at ../lib/root-io beside this file:
+no file operation is made here. The one exception is what git does AS uid temper for the mirror (C-B5-GAPS2: a temper-owned path is
+written only by uid temper, never by root).
+
+  temper-provision --src DIR --tip SHA --host NAME --q0 SIZE --digest SHA256 --login-key FILE [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+
+  --src        a git checkout of temper: the commit --tip is read from its git objects, never its working tree
+  --tip        the 40-lowercase-hex commit to provision from (required, also for a dry run; root never resolves a ref). The ledger records it
+  --host       the host's name (an id token): its terms file is ops/v2/provision/terms/NAME.toml at --tip, installed as /etc/temper/terms
+  --q0         the owner's temper.slice MemoryMax: bytes or K/M/G/T suffix, validated here. An argument, never computed from the host
+               (C-S0-CODE (3)). temper.slice itself is written by seed-host only, never by this script
+  --digest     the pinned fixture image digest, 64 hex: substituted for <D> in the rows
+  --login-key  one OpenSSH public key line (a path inside the root): the temper session's login key
+  --root, --tools, --seam-anchor, --seam-uid   a fake root, its fake tools and root-io's test seam (tests only; refused with the real root "/")
+
+Exit: 0 done (or dry plan with no REFUSE), 2 usage, 3 refused (nothing written by this run), 4 a step failed.
+The provisioner never creates, reads or names uid `aether`: a host where `getent passwd aether` succeeds is refused before any write.
+"""
+import argparse
+import hashlib
+import os
+import re
+import subprocess
+import sys
+
+ROOT_IO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "root-io"))
+V1_LOGIN = "aether"
+TEMPER, TPC = "temper", "tpc"
+TEMPER_GECOS, TPC_GECOS = "temper (provisioned)", "temper drift scratch (provisioned)"
+PACKAGES = ("uidmap", "slirp4netns", "passt")
+LIB = "/usr/local/lib/temper-v2"  # C-V2-LAYOUT: the whole committed ops/v2 tree lands here, modes from git
+SEED_HOST = LIB + "/provision/seed-host"
+GATE_BROKER = LIB + "/gate/temper-gate"  # the one sudo target (bigbang-plan section 2 S1)
+SUDOERS_DIR, SUDOERS = "/etc/sudoers.d", "/etc/sudoers.d/temper-gate"
+CHECK_DIR = "/run/temper-provision"  # root-owned 0700: the sudoers check copy (C-B5-GAPS2 Q5)
+SUDOERS_LINE = "%s ALL=(root) NOPASSWD: %s\n" % (TEMPER, GATE_BROKER)
+INPUT_DIR = "/etc/temper"
+RECORD = INPUT_DIR + "/provisioned"  # "<name> <uid>" per uid this script created: the only proof a uid is ours
+SSHD_CONFIG, SSHD_DROPIN_DIR = "/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d"
+SSHD_DROPIN = SSHD_DROPIN_DIR + "/90-temper-login.conf"
+KEY_DIR = "/etc/ssh/authorized_keys"  # root-owned: a key file the unprivileged account could write would be a way to grant itself access
+KEY_FILE = KEY_DIR + "/" + TEMPER
+DROPIN_TEXT = "Match User %s\nAuthorizedKeysFile %s/%%u\n" % (TEMPER, KEY_DIR)
+HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # the ledger id grammar (C-LEDGER-FORM)
+TERMS_PATH = INPUT_DIR + "/terms"
+ROWS_PATH = INPUT_DIR + "/host-gates.rows"
+SUBID_START, SUBID_COUNT = 100000, 65536  # the first block of this size that no existing /etc/subuid or /etc/subgid range touches
+FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+REAL_TOOLS = {"getent": "/usr/bin/getent", "apt-get": "/usr/bin/apt-get", "dpkg-query": "/usr/bin/dpkg-query",
+              "useradd": "/usr/sbin/useradd", "usermod": "/usr/sbin/usermod", "loginctl": "/usr/bin/loginctl",
+              "visudo": "/usr/sbin/visudo", "systemctl": "/usr/bin/systemctl", "sshd": "/usr/sbin/sshd", "setpriv": "/usr/bin/setpriv",
+              "git": "/usr/bin/git", "mv": "/usr/bin/mv", "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test"}
+# the real flags each tool must advertise (`<tool> --help`), checked before any write
+FLAGS = {"useradd": ("--create-home", "--shell", "--comment", "--password", "--system", "--no-create-home"),
+         "usermod": ("--add-subuids", "--add-subgids"), "visudo": ("--check", "--file"),
+         "loginctl": ("enable-linger",), "apt-get": ("-y",), "systemctl": ("daemon-reload",), "dpkg-query": ("--show",)}
+REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
+INCLUDE = re.compile(r"^\s*Include\s+/etc/ssh/sshd_config\.d/\*\.conf\s*$", re.M)
+
+
+class Refuse(Exception):
+    pass
+
+
+class Failed(Exception):
+    pass
+
+
+class Ctx:
+    def __init__(self, args):
+        self.args, self.root, self.tools = args, args.root, args.tools
+        self.seam = args.seam_anchor is not None
+        self.trusted_uid = int(args.seam_uid) if self.seam else 0
+        self.rio_opts = ["--root", args.root] + (["--seam-anchor", args.seam_anchor, "--seam-uid", args.seam_uid] if self.seam else [])
+        self.uid_t = None
+        self.acting = False  # set when the first write is about to be made: a refused read is a REFUSE before it, a FAIL after
+        self.mirrors = []
+        self.changing = []  # the steps planned DO so far: the ledger line is appended iff the act changes a host byte (C-B5-LEDGER-VALUES-R addendum)
+
+    def p(self, path):
+        """the host path a real tool is given (fake root: inside it). root-io is given the logical path and its own --root."""
+        return self.root.rstrip("/") + path if self.root.strip("/.") else path
+
+    def tool(self, name):
+        return os.path.join(self.tools, name) if self.tools else REAL_TOOLS[name]
+
+    def run(self, name, *argv, ok=(0,), env=None):
+        r = subprocess.run([self.tool(name)] + list(argv), env=env or {"PATH": FIXED_PATH, "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive"},
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+        if r.returncode not in ok:
+            raise Failed("%s %s: rc %d: %s" % (name, " ".join(argv[:3]), r.returncode, (r.stderr or r.stdout).strip()[:200]))
+        return r
+
+
+def real_root(root):
+    """`/` in any spelling ('//', '/./', '/../'): no component names a directory."""
+    return not [c for c in root.split("/") if c not in ("", ".", "..")]
+
+
+def md5(data):
+    return hashlib.md5(data).hexdigest()
+
+
+# ---- root-io: the one way this script reads the trusted host, writes it, or reads a commit -------------------------------------
+
+def rio(ctx, *argv, data=None, trust=None):
+    opts = ctx.rio_opts + (["--trust", trust] if trust else [])
+    return subprocess.run([ROOT_IO] + opts + list(argv), env={"PATH": FIXED_PATH, "LC_ALL": "C"}, input=data, capture_output=True, check=False)
+
+
+def said(r):
+    return (r.stderr or b"").decode("utf-8", "replace").strip()[:300]
+
+
+def check(ctx, r, what):
+    """rc 0 passes; 11 UNREADABLE and 12 REFUSE are a REFUSE before the first write (nothing was changed), a FAIL after it; the rest is a FAIL."""
+    if r.returncode == 0:
+        return r
+    refuse = r.returncode in (11, 12) and not ctx.acting
+    raise (Refuse if refuse else Failed)("%s: root-io rc %d: %s" % (what, r.returncode, said(r)))
+
+
+def read_bytes(ctx, path):
+    """the file's bytes, None when it is absent; a link, a foreign owner or an unreadable path is a REFUSE (root-io's walk)."""
+    r = rio(ctx, "read", path)
+    return None if r.returncode == 10 else check(ctx, r, "read " + path).stdout
+
+
+def exists(ctx, path):
+    r = rio(ctx, "read", "--exists", path)
+    if r.returncode == 10:
+        return False
+    check(ctx, r, "read --exists " + path)
+    return True
+
+
+def mode_of(ctx, path):
+    """(mode, uid) of the file, from the fd root-io walked."""
+    mode, uid = check(ctx, rio(ctx, "read", "--mode", path), "read --mode " + path).stdout.split()
+    return int(mode, 8), int(uid)
+
+
+def listdir(ctx, path):
+    r = rio(ctx, "read", "--list", path)
+    return [] if r.returncode == 10 else check(ctx, r, "read --list " + path).stdout.decode("utf-8", "replace").split("\n")[:-1]
+
+
+def host_read(ctx, name, *argv):
+    """a host command's answer through root-io: (True, stdout) or (False, b"") when the tool's table says ABSENT; UNREADABLE is a REFUSE."""
+    r = rio(ctx, "host-read", "--", ctx.tool(name), *argv)
+    return (False, b"") if r.returncode == 10 else (True, check(ctx, r, "host-read " + name).stdout)
+
+
+def put_file(ctx, path, data, mode):
+    check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", os.path.dirname(path)), "mkdir " + os.path.dirname(path))
+    check(ctx, rio(ctx, "write", "--mode", "%04o" % mode, path, data=data), "write " + path)
+
+
+def source_list(ctx):
+    """`MODE PATH` per file of the commit's ops/v2 tree: read-only, from the git objects (root-io hashes the commit)."""
+    out = check(ctx, rio(ctx, "show-from-commit", "--src", ctx.args.src, "--commit", ctx.args.tip, "--subdir", "ops/v2", "--list"), "commit " + ctx.args.tip).stdout
+    return {line.split(" ", 1)[1]: int(line.split(" ", 1)[0], 8) for line in out.decode("utf-8", "replace").splitlines()}
+
+
+def source_bytes(ctx, path):
+    r = rio(ctx, "show-from-commit", "--src", ctx.args.src, "--commit", ctx.args.tip, "--subdir", "ops/v2", path)
+    if r.returncode == 10:
+        raise Refuse("the commit holds no ops/v2/%s" % path)
+    return check(ctx, r, "commit file " + path).stdout
+
+
+def file_state(ctx, path, data, mode, same=None, restore=False):
+    """absent -> DO; same bytes and mode, owned by the trusted uid -> SKIP; anything else is foreign -> REFUSE. `same(have, want)` overrides byte
+    equality. `restore`: different bytes under the right owner and mode are DO (the file is the provisioner's to rewrite), never a REFUSE."""
+    have = read_bytes(ctx, path)
+    if have is None:
+        return "DO", path
+    got, uid = mode_of(ctx, path)
+    if uid != ctx.trusted_uid:
+        return "REFUSE", "%s is owned by uid %d" % (path, uid)
+    if (same(have, data) if same else have == data) and got == mode:
+        return "SKIP", path
+    if restore and got == mode:
+        return "DO", path
+    return "REFUSE", "%s exists and differs (bytes or mode %o)" % (path, got)
+
+
+def all_states(sts):
+    """the state of several files: any REFUSE refuses, all SKIP skips, else DO. (state, detail)"""
+    for st, d in sts:
+        if st == "REFUSE":
+            return st, d
+    return ("SKIP", "") if all(st == "SKIP" for st, _ in sts) else ("DO", "")
+
+
+def passwd(ctx, name):
+    present, out = host_read(ctx, "getent", "passwd", name)
+    if not present:
+        return None
+    f = out.decode("utf-8", "replace").strip().split(":")
+    if len(f) < 7:
+        raise Refuse("getent passwd %s answered a line that is not a passwd entry" % name)
+    return f
+
+
+def locked(ctx, name):
+    present, out = host_read(ctx, "getent", "shadow", name)
+    f = out.decode("utf-8", "replace").strip().split(":")
+    return present and len(f) > 1 and f[1][:1] in ("!", "*")
+
+
+def recorded(ctx, name):
+    """the uid the provisioner recorded when it created `name`, or None. GECOS proves nothing: any user can chfn it."""
+    for line in (read_bytes(ctx, RECORD) or b"").decode("utf-8", "replace").splitlines():
+        f = line.split()
+        if len(f) == 2 and f[0] == name:
+            return f[1]
+    return None
+
+
+def record_created(ctx, name):
+    e = passwd(ctx, name)
+    if e is None:
+        raise Failed("uid %s is missing after useradd" % name)
+    put_file(ctx, RECORD, (read_bytes(ctx, RECORD) or b"") + ("%s %s\n" % (name, e[2])).encode(), 0o644)
+
+
+def is_ours(ctx, name):
+    e = passwd(ctx, name)
+    return e is not None and recorded(ctx, name) == e[2] and locked(ctx, name)
+
+
+# ---- preflight: reads only ---------------------------------------------------------------------------------------------
+
+SIZE = re.compile(r"^[1-9][0-9]*[KMGT]?$")
+DIGEST = re.compile(r"^[0-9a-f]{64}$")
+TIP = re.compile(r"^[0-9a-f]{40}$")
+KEY = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9]+|sk-[a-z0-9@.-]+) [A-Za-z0-9+/=]+( [^\n]*)?$")
+
+
+def terms_bytes(ctx, listing):
+    """the host's terms: the commit's ops/v2/provision/terms/<host>.toml at --tip (C-B5-LEDGER-VALUES-R 1); absent is a REFUSE, never a stub."""
+    rel = "provision/terms/%s.toml" % ctx.args.host
+    if rel not in listing:
+        raise Refuse("terms-absent: the commit holds no ops/v2/%s" % rel)
+    return source_bytes(ctx, rel)
+
+
+def terms_readback_ok(ctx, s):
+    """after the write, the installed terms read back through root-io must be the commit's blob byte for byte (terms-not-repo): md5 compared."""
+    return md5(read_bytes(ctx, TERMS_PATH) or b"") == md5(s["terms"])
+
+
+def rows_revision(s):
+    """the rows revision: md5 of the UNSUBSTITUTED host-gates.rows at --tip (host-gates.rows:17-19)."""
+    return md5(s["rows"])
+
+
+def load_sources(ctx):
+    a = ctx.args
+    listing = source_list(ctx)
+    srcs = {"gate": source_bytes(ctx, "gate/temper-gate"), "rows": source_bytes(ctx, "gate/rows/host-gates.rows"), "files": listing}
+    srcs["terms"] = terms_bytes(ctx, listing)
+    if listing.get("provision/seed-host", 0) & 0o111 == 0:
+        raise Refuse("the commit holds no executable ops/v2/provision/seed-host: S2's seed-host ships in it (never a stub)")
+    if "lib/root-io" not in listing:
+        raise Refuse("the commit holds no ops/v2/lib/root-io")
+    if not [n for n in listing if n.startswith("gate/lib/")]:
+        raise Refuse("no gate lib files in the commit")
+    for line in srcs["rows"].decode("utf-8", "replace").splitlines():
+        if not line.strip().startswith("#") and ("<A>" in line or V1_LOGIN in line.lower()):
+            raise Refuse("rows line %r carries <A> or the v1 login: a rebuilt host has no such uid" % line.strip()[:60])
+    repos = [l.strip() for l in source_bytes(ctx, "provision/mirrors.txt").decode("utf-8", "replace").splitlines() if l.strip() and not l.strip().startswith("#")]
+    for repo in repos:
+        if not REPO.match(repo):
+            raise Refuse("mirrors.txt line %r is not owner/name" % repo[:60])
+    ctx.mirrors = repos
+    key = read_bytes(ctx, a.login_key)
+    if key is None:
+        raise Refuse("login key file unreadable: %s" % a.login_key)
+    text = key.decode("utf-8", "replace").strip("\n")
+    if "\n" in text or not KEY.match(text):
+        raise Refuse("login key file is not exactly one OpenSSH public key line")
+    if V1_LOGIN in text.lower():
+        raise Refuse("login key names the v1 identity")
+    srcs["key"] = (text + "\n").encode()
+    return srcs
+
+
+def preflight(ctx):
+    a = ctx.args
+    if real_root(ctx.root) and (ctx.tools or ctx.seam):
+        raise Refuse("--tools and --seam-anchor are for a fake root only")
+    if not real_root(ctx.root) and not ctx.tools:
+        raise Refuse("--root needs --tools: a fake root never reaches the real tools")
+    if real_root(ctx.root) and a.live and os.geteuid() != 0:
+        raise Refuse("--live needs root")
+    owner_login()  # a Refuse before any read of the host and any write (addendum (b))
+    # S4 first: a rebuilt host carries no v1 identity
+    if passwd(ctx, V1_LOGIN) is not None:
+        raise Refuse("getent passwd %s succeeds: a rebuilt host carries no v1 identity" % V1_LOGIN)
+    for name, flags in sorted(FLAGS.items()):
+        try:
+            r = ctx.run(name, "--help", ok=range(0, 256))
+        except OSError as e:
+            raise Refuse("tool %s unusable: %s" % (name, e))
+        have = (r.stdout or "") + (r.stderr or "")
+        for fl in flags:
+            if fl not in have:
+                raise Refuse("%s --help does not advertise %s" % (name, fl))
+    if not SIZE.match(a.q0 or ""):
+        raise Refuse("--q0 is bytes or K/M/G/T suffixed, given by the owner and never computed from the host")
+    if not DIGEST.match(a.digest or ""):
+        raise Refuse("--digest is 64 lowercase hex")
+    for name in (TEMPER, TPC):
+        if passwd(ctx, name) is not None and not is_ours(ctx, name):
+            raise Refuse("uid %s exists and the provisioner's record does not name it (or it is not locked)" % name)
+        if passwd(ctx, name) is None and recorded(ctx, name) is not None:
+            raise Refuse("the provisioner's record names uid %s, which does not exist" % name)
+    if passwd(ctx, TEMPER) is None and any(l.startswith(TEMPER + ":") for f in ("/etc/subuid", "/etc/subgid")
+                                           for l in (read_bytes(ctx, f) or b"").decode().splitlines()):
+        raise Refuse("a stale %s range in /etc/subuid or /etc/subgid names no uid" % TEMPER)
+    e = passwd(ctx, TEMPER)
+    ctx.uid_t = e[2] if e else None
+    return load_sources(ctx)
+
+
+# ---- steps: plan(ctx, srcs) -> (state, detail, inverse); act(ctx, srcs) ---------------------------------------------------
+
+def crontab_owners(ctx):
+    return sorted((set(listdir(ctx, "/var/spool/cron/crontabs")) | {"root"}) - {TEMPER, TPC, V1_LOGIN})
+
+
+def allow_bytes(ctx):
+    return ("\n".join(crontab_owners(ctx)) + "\n").encode()
+
+
+def plan_packages(ctx, s):
+    present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${db:Status-Abbrev}\\n", *PACKAGES)
+    if present and len(out.split()) == len(PACKAGES) and all(o == b"ii" for o in out.split()):
+        return "SKIP", "packages installed", ""
+    return "DO", "apt-get install -y " + " ".join(PACKAGES), "apt-get remove " + " ".join(PACKAGES) + " (only if absent before)"
+
+
+def act_packages(ctx, s):
+    ctx.run("apt-get", "install", "-y", *PACKAGES)
+
+
+def plan_allow(ctx, s):
+    data = allow_bytes(ctx)
+    st, d = all_states([file_state(ctx, p, data, 0o644) for p in ("/etc/cron.allow", "/etc/at.allow")])
+    if st != "DO":
+        return st, d or "cron.allow, at.allow", ""
+    return "DO", "write /etc/cron.allow, /etc/at.allow: " + " ".join(crontab_owners(ctx)), "rm /etc/cron.allow /etc/at.allow"
+
+
+def act_allow(ctx, s):
+    for p in ("/etc/cron.allow", "/etc/at.allow"):
+        put_file(ctx, p, allow_bytes(ctx), 0o644)
+
+
+def subid_present(ctx):
+    return all(any(l.startswith(TEMPER + ":") for l in (read_bytes(ctx, f) or b"").decode().splitlines())
+               for f in ("/etc/subuid", "/etc/subgid"))
+
+
+def free_subid_range(ctx):
+    """one block that no range in /etc/subuid or /etc/subgid overlaps (both files take the same block); an unreadable line refuses."""
+    taken = []
+    for f in ("/etc/subuid", "/etc/subgid"):
+        for line in (read_bytes(ctx, f) or b"").decode("utf-8", "replace").splitlines():
+            if not line.strip():
+                continue
+            fields = line.split(":")
+            if len(fields) != 3 or not fields[1].isdigit() or not fields[2].isdigit():
+                raise Refuse("%s holds a line that is not name:start:count: %r" % (f, line[:60]))
+            taken.append((int(fields[1]), int(fields[1]) + int(fields[2])))
+    start = SUBID_START
+    for lo, hi in sorted(taken):
+        if lo < start + SUBID_COUNT and start < hi:
+            start = hi
+    if start + SUBID_COUNT > 2 ** 32:
+        raise Refuse("no free subuid/subgid block of %d ids" % SUBID_COUNT)
+    return "%d-%d" % (start, start + SUBID_COUNT - 1)
+
+
+def plan_user_temper(ctx, s):
+    if passwd(ctx, TEMPER) is None:
+        return "DO", "useradd locked uid %s + subuid/subgid %s" % (TEMPER, free_subid_range(ctx)), "userdel -r %s; remove its /etc/subuid, /etc/subgid lines" % TEMPER
+    if subid_present(ctx):
+        return "SKIP", "uid temper recorded by this provisioner", ""
+    return "DO", "subuid/subgid %s for temper" % free_subid_range(ctx), "remove temper's /etc/subuid, /etc/subgid lines"
+
+
+def act_user_temper(ctx, s):
+    if passwd(ctx, TEMPER) is None:
+        ctx.run("useradd", "--create-home", "--shell", "/bin/bash", "--comment", TEMPER_GECOS, "--password", "!", TEMPER)
+        record_created(ctx, TEMPER)
+    if not subid_present(ctx):
+        block = free_subid_range(ctx)
+        ctx.run("usermod", "--add-subuids", block, "--add-subgids", block, TEMPER)
+    e = passwd(ctx, TEMPER)
+    if e is None or not subid_present(ctx):
+        raise Failed("uid temper or its subuid/subgid is missing after useradd")
+    ctx.uid_t = e[2]
+
+
+def plan_linger(ctx, s):
+    if exists(ctx, "/var/lib/systemd/linger/" + TEMPER):
+        return "SKIP", "linger on", ""
+    return "DO", "loginctl enable-linger temper", "loginctl disable-linger temper"
+
+
+def act_linger(ctx, s):
+    ctx.run("loginctl", "enable-linger", TEMPER)
+
+
+def plan_tpc(ctx, s):
+    if passwd(ctx, TPC) is not None:
+        return "SKIP", "uid tpc recorded by this provisioner", ""
+    return "DO", "useradd system uid tpc, locked, no login", "userdel tpc"
+
+
+def act_tpc(ctx, s):
+    ctx.run("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", TPC_GECOS, "--password", "!", TPC)
+    record_created(ctx, TPC)
+
+
+def plan_login_key(ctx, s):
+    """C-B5-KEYS-MODE 1: the key at a root-owned path, selected by a drop-in; sshd_config is read, never edited."""
+    conf = read_bytes(ctx, SSHD_CONFIG)
+    if conf is None or not INCLUDE.search(conf.decode("utf-8", "replace")):
+        return "REFUSE", "%s holds no `Include %s/*.conf` line: the provisioner never edits sshd_config" % (SSHD_CONFIG, SSHD_DROPIN_DIR), ""
+    st, d = all_states([file_state(ctx, KEY_FILE, s["key"], 0o644), file_state(ctx, SSHD_DROPIN, DROPIN_TEXT.encode(), 0o644)])
+    return st, d or "key and drop-in", "rm %s %s; reload sshd" % (KEY_FILE, SSHD_DROPIN)
+
+
+def owner_login():
+    """the owner's login user: SUDO_USER of the provisioner's own environment (C-V247-R1 addendum (b)); absent, root, temper or not an id token is a REFUSE"""
+    owner = os.environ.get("SUDO_USER", "")
+    if not HOST_ID.fullmatch(owner) or owner in ("root", TEMPER):
+        raise Refuse("SUDO_USER must name the owner's login user (an id token, not root or %s): the drop-in is checked against root's and that user's sshd settings" % TEMPER)
+    return owner
+
+
+def other_users():
+    """the users whose sshd settings the drop-in must not change: root and the owner's login user"""
+    return ["root", owner_login()]
+
+
+def sshd_view(ctx, user):
+    return host_read(ctx, "sshd", "-T", "-C", "user=%s,host=x,addr=127.0.0.1" % user)[1]
+
+
+def check_sshd(ctx, before):
+    """C-V247-R1 2: sshd accepts the configuration, selects the root-owned key file for temper, and answers every other user as it did before."""
+    t = ctx.run("sshd", "-t", ok=range(0, 256))
+    if t.returncode != 0:  # nothing was reloaded: the running sshd keeps its old configuration
+        raise Failed("sshd -t rejects the configuration with %s: %s" % (SSHD_DROPIN, (t.stderr or t.stdout).strip()[:200]))
+    seen = sshd_view(ctx, TEMPER).decode("utf-8", "replace").lower().split("\n")
+    if "authorizedkeysfile " + KEY_DIR + "/" + TEMPER not in seen:
+        raise Failed("sshd -T does not select %s for user %s: check %s" % (KEY_FILE, TEMPER, SSHD_DROPIN))
+    for user, view in before.items():
+        if sshd_view(ctx, user) != view:
+            raise Failed("sshd -T for user %s differs with %s: a Match leaks out of the drop-in" % (user, SSHD_DROPIN))
+
+
+def act_login_key(ctx, s):
+    """The invariant: a failed check leaves every sshd config file byte-identical to before: the drop-in is removed again when it was absent (when it was
+    there its bytes are the same, plan_login_key refuses any other). Only then does the key file go in, so a failed step plans DO again on the rerun."""
+    before = {user: sshd_view(ctx, user) for user in other_users()}
+    existed = exists(ctx, SSHD_DROPIN)
+    put_file(ctx, SSHD_DROPIN, DROPIN_TEXT.encode(), 0o644)
+    try:
+        check_sshd(ctx, before)
+    except Failed as e:
+        if not existed:
+            removed = rio(ctx, "remove", SSHD_DROPIN)
+            if removed.returncode not in (0, 10):
+                raise Failed("%s; and %s could NOT be removed again: %s" % (e, SSHD_DROPIN, said(removed)))
+        raise
+    put_file(ctx, KEY_FILE, s["key"], 0o644)
+    ctx.run("systemctl", "reload", "ssh")
+
+
+def temper_home(ctx):
+    e = passwd(ctx, TEMPER)
+    return e[5] if e else "/home/" + TEMPER
+
+
+def as_temper(ctx, name, *argv, ok=(0,)):
+    """C-B5-GAPS2: a temper-owned path is written only AS uid temper. The drop, then a fixed environment (PATH, HOME, no system git config,
+    no prompt); the tool the dropped process runs is named by its absolute path."""
+    env = {"PATH": FIXED_PATH, "HOME": ctx.p(temper_home(ctx)), "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+    return ctx.run("setpriv", "--reuid=" + TEMPER, "--regid=" + TEMPER, "--init-groups", ctx.tool(name), *argv, ok=ok, env=env)
+
+
+def mirror_path(ctx, repo):
+    return ctx.p(temper_home(ctx) + "/.temper/mirror/" + repo + ".git")
+
+
+def mirror_state(ctx, repo):
+    """AS temper: a bare repository -> SKIP; absent -> DO; anything else is foreign -> REFUSE (never deleted)."""
+    m = mirror_path(ctx, repo)
+    if as_temper(ctx, "test", "-e", m, ok=(0, 1)).returncode == 1 and as_temper(ctx, "test", "-L", m, ok=(0, 1)).returncode == 1:
+        return "DO", m
+    r = as_temper(ctx, "git", "--git-dir=" + m, "rev-parse", "--is-bare-repository", ok=range(0, 256))
+    return ("SKIP", m) if r.returncode == 0 and r.stdout.strip() == "true" else ("REFUSE", "%s exists and is not a bare repository: left as it is" % m)
+
+
+def plan_mirror(ctx, s):
+    if passwd(ctx, TEMPER) is None:  # no uid to ask as: nothing can exist that is ours
+        return "DO", "git clone --mirror as temper: " + " ".join(ctx.mirrors), "rm -r ~temper/.temper/mirror"
+    st, d = all_states([mirror_state(ctx, r) for r in ctx.mirrors])
+    return st, d or "mirrors " + " ".join(ctx.mirrors), "rm -r ~temper/.temper/mirror"
+
+
+def act_mirror(ctx, s):
+    for repo in ctx.mirrors:
+        if mirror_state(ctx, repo)[0] != "DO":
+            continue
+        final = mirror_path(ctx, repo)
+        as_temper(ctx, "mkdir", "-p", os.path.dirname(final))
+        as_temper(ctx, "git", "clone", "--mirror", "https://github.com/%s.git" % repo, final + ".new")
+        as_temper(ctx, "mv", final + ".new", final)
+
+
+def plan_gate(ctx, s):
+    sts = []
+    for rel, mode in sorted(s["files"].items()):
+        path = LIB + "/" + rel
+        have = read_bytes(ctx, path)
+        if have is None:
+            sts.append(("DO", path))
+        elif mode_of(ctx, path) == (mode, ctx.trusted_uid) and have == source_bytes(ctx, rel):
+            sts.append(("SKIP", path))
+        else:
+            sts.append(("REFUSE", "%s exists and differs (bytes, mode or owner)" % path))
+    st, d = all_states(sts)
+    if st != "DO":
+        return st, d or "temper-v2 tree", ""
+    return "DO", "install the commit's ops/v2 tree (gate, lib, provision) under " + LIB, "rm -r " + LIB
+
+
+def act_gate(ctx, s):
+    check(ctx, rio(ctx, "install-from-commit", "--src", ctx.args.src, "--commit", ctx.args.tip, "--subdir", "ops/v2", "--dest", LIB), "install-from-commit")
+
+
+def plan_sudoers(ctx, s):
+    st, d = file_state(ctx, SUDOERS, SUDOERS_LINE.encode(), 0o440)
+    return st, d, "rm " + SUDOERS
+
+
+def act_sudoers(ctx, s):
+    copy = CHECK_DIR + "/temper-gate"
+    check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0700", CHECK_DIR), "mkdir " + CHECK_DIR)
+    check(ctx, rio(ctx, "write", "--mode", "0440", copy, data=SUDOERS_LINE.encode()), "write " + copy)
+    ctx.run("visudo", "--check", "--file", ctx.p(copy))
+    put_file(ctx, SUDOERS, SUDOERS_LINE.encode(), 0o440)
+    try:
+        ctx.run("visudo", "--check")
+    except Failed as e:
+        raise Failed("%s was written and the whole configuration check fails: %s" % (SUDOERS, e))
+
+
+def substitute(ctx, data):
+    if ctx.uid_t is None:
+        return None
+    return data.replace(b"<T>", ctx.uid_t.encode()).replace(b"<D>", ctx.args.digest.encode())
+
+
+def rows_same(have, want):
+    """seed-host rewrites <A> in the installed rows (and may do so before it fails): every other byte must be the substituted source's."""
+    parts = [re.escape(x) for x in want.split(b"<A>")]
+    return re.fullmatch(rb"\S+".join(parts), have, re.S) is not None
+
+
+def etc_targets(ctx, s):
+    """(path, bytes or None before uid temper exists, mode): the rows with <T>/<D> substituted, the host's terms blob, the root-only empty admins list."""
+    return [(ROWS_PATH, substitute(ctx, s["rows"]), 0o644), (TERMS_PATH, s["terms"], 0o644), (INPUT_DIR + "/admins", b"", 0o600)]
+
+
+def etc_states(ctx, s):
+    """[(path, bytes, mode, state, detail)] per /etc/temper input. Only the terms file is restored when its bytes differ: the rows are seed-host's to rewrite
+    (<A>) and the admins list is the owner's."""
+    out = []
+    for p, d, m in etc_targets(ctx, s):
+        if ctx.uid_t is None:  # uid temper does not exist yet: only an absent file is not foreign
+            st = ("DO", p) if read_bytes(ctx, p) is None else ("REFUSE", "%s exists but uid temper does not" % p)
+        else:
+            st = file_state(ctx, p, d, m, rows_same if p.endswith("/host-gates.rows") else None, restore=p == TERMS_PATH)
+        out.append((p, d, m) + st)
+    return out
+
+
+def plan_etc(ctx, s):
+    st, d = all_states([(x[3], x[4]) for x in etc_states(ctx, s)])
+    if st != "DO":
+        return st, d or "/etc/temper inputs", ""
+    return "DO", "write %s: rows (<T>,<D> substituted), terms (the commit's blob for %s), admins (empty, root-only)" % (INPUT_DIR, ctx.args.host), "rm -r " + INPUT_DIR
+
+
+def act_etc(ctx, s):
+    for p, d, m, st, _ in etc_states(ctx, s):
+        if st == "SKIP":
+            continue
+        put_file(ctx, p, d, m)
+        if p == TERMS_PATH and not terms_readback_ok(ctx, s):
+            raise Failed("terms-not-repo: %s reads back as other bytes than the commit's ops/v2/provision/terms/%s.toml" % (TERMS_PATH, ctx.args.host))
+
+
+def installed_digests(ctx):
+    """(md5 of the rows, md5 of the terms) as INSTALLED, read back through root-io: the ledger line describes these bytes, never the source's
+    (seed-host rewrites `<A>` in the rows, so the installed rows are not the substituted source's)."""
+    return md5(read_bytes(ctx, ROWS_PATH) or b""), md5(read_bytes(ctx, TERMS_PATH) or b"")
+
+
+def installed_as_tip(ctx, s):
+    """True when the installed rows are the tip's substituted rows (but for seed-host's `<A>` rewrite) and the installed terms are the tip's blob."""
+    rows, terms = read_bytes(ctx, ROWS_PATH), read_bytes(ctx, TERMS_PATH)
+    return rows is not None and terms == s["terms"] and rows_same(rows, substitute(ctx, s["rows"]))
+
+
+def ledger_fields(ctx, s):
+    """[act, md5 rows, md5 terms (both READ BACK), rev (md5 of the unsubstituted rows at --tip), tip]: root-io composes the UTC and the line."""
+    return ["provision", *installed_digests(ctx), rows_revision(s), ctx.args.tip]
+
+
+def ledger_lines(ctx):
+    d = read_bytes(ctx, INPUT_DIR + "/ledger")
+    return None if d is None else [l for l in d.decode("utf-8", "replace").splitlines() if l.strip()]
+
+
+def plan_ledger(ctx, s):
+    """C-V247-R1 1 and addendum (a): the line describes the bytes INSTALLED, read back after seed-host (which may rewrite `<A>` in the rows) and the gate reads the
+    LAST line. Appended iff this run changes a host byte (every step before this one, seed-host and slices included) or no provision line, or the last
+    one, does not describe the bytes read back (a run stopped before its append). It is the LAST host write of the run."""
+    inv = "truncate the ledger (line 1 is the host's first act)"
+    raw = read_bytes(ctx, INPUT_DIR + "/ledger")
+    if raw is None:
+        return "DO", "append ledger line 1: provision, md5 of the installed rows, terms, rows revision, tip", inv
+    lines = ledger_lines(ctx)
+    if not lines or not raw.endswith(b"\n"):
+        return "REFUSE", "the ledger is empty or its last line is torn", ""
+    ours = [l.split()[1:] for l in lines if l.split()[1:2] == ["provision"]]
+    if lines[0].split()[1:2] not in (["provision"], ["seed-host"]):  # the host's first act: seed-host's line when it ran before the provisioner's first
+        return "REFUSE", "ledger line 1 is not this provisioner's or seed-host's", ""
+    if ctx.changing:
+        return "DO", "append a provision line: %s changes the host" % ", ".join(ctx.changing), ""
+    if ctx.uid_t is None:
+        return "REFUSE", "the ledger exists but uid %s does not" % TEMPER, ""
+    if lines[-1].split()[1:2] != ["provision"]:  # also the ledger that holds no provision line: the gate reads the last line
+        return "DO", "append a provision line: the last line is not this provisioner's", ""
+    if ours[-1][1:3] != list(installed_digests(ctx)):
+        return "DO", "append a provision line: the last one does not describe the installed rows and terms", ""
+    return "SKIP", "no host byte changes: no ledger line", ""
+
+
+def act_ledger(ctx, s):
+    if not installed_as_tip(ctx, s):  # REFUSE-equivalent after the writes: a Failed, nothing appended
+        raise Failed("the installed rows or terms are not what %s installs: no ledger line" % ctx.args.tip)
+    check(ctx, rio(ctx, "ledger-append", INPUT_DIR + "/ledger", *ledger_fields(ctx, s)), "ledger-append")
+
+
+def slice_targets(ctx):
+    # temper.slice has ONE writer, seed-host (bigbang-plan section 2 S5: Q/S, MemoryMax, Delegate=yes); this step writes the drop-in only
+    drop = "[Slice]\nMemoryMax=infinity\n".encode()
+    return [("/etc/systemd/system/user-%s.slice.d/90-temper.conf" % ctx.uid_t, drop)]
+
+
+def plan_slices(ctx, s):
+    if ctx.uid_t is None:
+        d = "/etc/systemd/system"
+        stray = sorted(n for n in listdir(ctx, d) if n.startswith("user-") and exists(ctx, d + "/" + n + "/90-temper.conf"))
+        if stray:  # no uid temper yet, so a drop-in of that name belongs to no uid of ours
+            return "REFUSE", "%s/%s/90-temper.conf exists but uid temper does not" % (d, stray[0]), ""
+        return "DO", "user-<T>.slice drop-in MemoryMax=infinity", "rm the drop-in; systemctl daemon-reload"
+    st, d = all_states([file_state(ctx, p, data, 0o644) for p, data in slice_targets(ctx)])
+    if st != "DO":
+        return st, d or "slices", ""
+    return "DO", "user-%s.slice drop-in MemoryMax=infinity" % ctx.uid_t, "rm the drop-in; systemctl daemon-reload"
+
+
+def act_slices(ctx, s):
+    for p, d in slice_targets(ctx):
+        put_file(ctx, p, d, 0o644)
+    ctx.run("systemctl", "daemon-reload")
+
+
+def seed_done(ctx):
+    """seed-host's own result is a ledger line it appended; no other appender's line counts (guess: its second field is `seed-host`). The ledger
+    step runs after seed-host, so on a fresh host seed-host's line is line 1."""
+    lines = ledger_lines(ctx) or []
+    return any(l.split()[1:2] == ["seed-host"] for l in lines)
+
+
+def plan_seed(ctx, s):
+    if seed_done(ctx):
+        return "SKIP", "ledger holds a seed-host line: seed-host applied", ""
+    return "DO", SEED_HOST + " apply", "seed-host's own inverse (S2)"
+
+
+def act_seed(ctx, s):
+    check(ctx, rio(ctx, "canon", trust=ctx.p(SEED_HOST)), "trust of " + SEED_HOST)  # the installed seed-host's chain is proven before it runs
+    env = {"PATH": FIXED_PATH, "LC_ALL": "C"}
+    if ctx.tools:
+        env["PROVISION_ROOT"] = ctx.root
+    r = subprocess.run([ctx.p(SEED_HOST), "apply"], env=env, capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        raise Failed("seed-host apply: rc %d: %s" % (r.returncode, (r.stderr or r.stdout).strip()[:200]))
+    if not seed_done(ctx):
+        raise Failed("seed-host apply exited 0 and left no ledger line: not done")
+
+
+STEPS = [
+    ("packages", plan_packages, act_packages),
+    ("allow-lists", plan_allow, act_allow),
+    ("user-temper", plan_user_temper, act_user_temper),
+    ("linger", plan_linger, act_linger),
+    ("user-tpc", plan_tpc, act_tpc),
+    ("login-key", plan_login_key, act_login_key),
+    ("mirror", plan_mirror, act_mirror),
+    ("gate-files", plan_gate, act_gate),
+    ("sudoers", plan_sudoers, act_sudoers),
+    ("etc-temper", plan_etc, act_etc),
+    ("slices", plan_slices, act_slices),
+    ("seed-host", plan_seed, act_seed),
+    ("ledger", plan_ledger, act_ledger),
+]
+
+
+def parse(argv):
+    ap = argparse.ArgumentParser(prog="temper-provision", add_help=True)
+    ap.add_argument("--src", required=True)
+    ap.add_argument("--tip", required=True)
+    ap.add_argument("--host", required=True)
+    ap.add_argument("--q0", required=True)
+    ap.add_argument("--digest", required=True)
+    ap.add_argument("--login-key", required=True)
+    ap.add_argument("--live", action="store_true")
+    ap.add_argument("--root", default="/")
+    ap.add_argument("--tools", default=None)
+    ap.add_argument("--seam-anchor", default=None)
+    ap.add_argument("--seam-uid", default=None)
+    try:
+        args = ap.parse_args(argv)
+    except SystemExit as e:
+        return None if e.code else 0
+    if not HOST_ID.fullmatch(args.host):
+        print("usage: --host is an id token ([A-Za-z0-9][A-Za-z0-9._-]*)", file=sys.stderr)
+        return None
+    if not TIP.match(args.tip) or (args.seam_anchor is None) != (args.seam_uid is None) or (args.seam_uid is not None and not args.seam_uid.isdigit()):
+        print("usage: --tip is 40 lowercase hex; --seam-anchor and --seam-uid (a number) go together", file=sys.stderr)
+        return None
+    return args
+
+
+def main(argv):
+    args = parse(argv)
+    if args is None:
+        return 2
+    if args == 0:
+        return 0
+    os.umask(0o022)
+    ctx = Ctx(args)
+    try:
+        srcs = preflight(ctx)
+        print("preflight ok: no %s, uid temper absent or ours, tools advertise their flags, seed-host in the commit, tip %s" % (V1_LOGIN, args.tip))
+        plans, refused = [], False
+        for name, plan, act in STEPS:
+            try:
+                st, detail, inverse = plan(ctx, srcs)
+            except Refuse as e:
+                st, detail, inverse = "REFUSE", str(e), ""
+            plans.append((name, st, act))
+            if st == "DO":
+                ctx.changing.append(name)
+            print("plan %-12s %-6s %s" % (name, st, detail))
+            if inverse and st != "SKIP":
+                print("     undo: " + inverse)
+            refused = refused or st == "REFUSE"
+        if refused:
+            print("REFUSED: a step is in a foreign state; nothing was written")
+            return 3
+        if not args.live:
+            print("DRY: nothing written. Re-run with --live to act.")
+            return 0
+        ctx.acting = True
+        for name, st, act in plans:
+            if st == "SKIP":
+                print("skip %s" % name)
+                continue
+            act(ctx, srcs)
+            print("act  %s done" % name)
+        print("DONE tip %s" % args.tip)
+        return 0
+    except Refuse as e:
+        print("REFUSED: %s; nothing was written" % e)
+        return 3
+    except (Failed, OSError) as e:
+        print("FAILED: %s" % e)
+        return 4
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

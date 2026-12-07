@@ -1,7 +1,8 @@
 # The scripts the root-io gate scans (RootIoGateTest, RootIoGate.scanOps): one path relative to ops/v2 per line.
 # lib/root-io is exempt from the scan but must be named. Every script that mentions root-io must be listed; a listed file that is
-# missing from the tree fails the gate. Add temper-provision and drift-read here when they land.
+# missing from the tree fails the gate. Add drift-read here when it lands.
 lib/root-io
+provision/temper-provision
 cutover/cutover-lib.sh
 cutover/v1-stop
 cutover/temper-rollback
