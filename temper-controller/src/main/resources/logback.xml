@@ -12,3 +12,4 @@
         <appender-ref ref="STDERR"/>
     </root>
 </configuration>
+<!-- probe for #250: a v1 source edit must turn v1-frozen and ci-ok red; this PR never merges -->
