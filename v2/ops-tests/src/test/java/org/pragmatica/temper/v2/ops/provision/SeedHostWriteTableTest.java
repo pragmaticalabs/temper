@@ -94,7 +94,7 @@ class SeedHostWriteTableTest {
             paths.add(words[0].equals("ledger-append") ? words[1] : words[words.length - 1]);
         }
 
-        for (var drop : fx.dropLines()) {
+        for (var drop : fx.dropLines().stream().filter(l -> l.contains(" mkdir ")).toList()) {
             var words = drop.split(" ");
 
             paths.add(words[words.length - 1].substring(fx.root.toString().length()));

@@ -35,10 +35,7 @@ class SeedHostTermsTest {
     }
 
     private void refused(SeedHostFixture.Out out, java.util.Map<String, String> before) throws Exception {
-        assertThat(out.rc()).as(out.out()).isEqualTo(3);
-        assertThat(fx.snapshot()).isEqualTo(before);
-        assertThat(fx.writeCalls(0)).isEmpty();
-        assertThat(fx.dropLines()).isEmpty();
+        fx.assertRefused(out, before);
     }
 
     @Test
