@@ -105,7 +105,7 @@ class OomdEffectiveValueTest {
     }
 
     /// The rehearsal text must carry the same value as the test: `=no` is ignored by systemd, so no check may expect it (it may still name `=no` as the failing input).
-    private static final java.util.regex.Pattern INVALID_NO = java.util.regex.Pattern.compile("(= |reads )`no`|ManagedOOMMemoryPressure=no[,)]|\\(`=no`\\)");
+    private static final java.util.regex.Pattern INVALID_NO = java.util.regex.Pattern.compile("(= |reads )`no`|ManagedOOMMemoryPressure=no(?![a-z])|\\(`=no`\\)");
 
     private static String lineWith(Path file, String marker) throws IOException {
         return Files.readAllLines(file).stream().filter(l -> l.contains(marker)).findFirst().orElseThrow(() -> new AssertionError("no line with " + marker + " in " + file));
