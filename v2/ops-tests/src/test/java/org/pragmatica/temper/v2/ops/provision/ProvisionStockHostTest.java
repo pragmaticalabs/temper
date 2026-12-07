@@ -2,9 +2,12 @@ package org.pragmatica.temper.v2.ops.provision;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -143,5 +146,94 @@ Security details are available in apt-secure(8).
         assertThat(r.out()).as("<<F5 pre-existing home: the refusal names the home>>").contains("/home/temper");
         assertThat(f.snapshot()).as("<<F5 pre-existing home: root unchanged>>").isEqualTo(before);
         assertThat(f.traceText()).as("<<F5 pre-existing home: useradd never ran>>").doesNotContain("useradd");
+    }
+
+    /// C-V267-R1 1 (invariant): the check passes ONLY when sshd's effective AuthorizedKeysFile for temper is exactly KEY_DIR/temper, every sshd token other than `%u`
+    /// (`%U`, `%h`, `%%`, ...) being not-temper's. Probe P1: each line below is what a drop-in could make `sshd -T` print; none selects /etc/ssh/authorized_keys/temper.
+    static Stream<String> keyFilesThatAreNotTempersKeyFile() {
+        return Stream.of("authorizedkeysfile /etc/ssh/authorized_keys/%U",
+                         "authorizedkeysfile /etc/ssh/authorized_keys/%%u",
+                         "authorizedkeysfile /etc/ssh/authorized_keys/%h",
+                         "authorizedkeysfile /ETC/ssh/authorized_keys/%u",
+                         "authorizedkeysfile /etc/ssh/authorized_keys/Temper",
+                         "authorizedkeysfile /etc/ssh/Authorized_Keys/%u",
+                         "AuthorizedKeysFile /etc/ssh/authorized_keys/%u");
+    }
+
+    @ParameterizedTest(name = "sshd -T prints {0}")
+    @MethodSource("keyFilesThatAreNotTempersKeyFile")
+    void aKeyPathThatIsNotExactlyTheRootOwnedFileOfTemperFailsTheSshdCheck(String printed) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.flagWith("sshd.say", printed + "\n");
+
+        var r = f.live(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as("<<P1 %s: live rc>> %s", printed, r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<P1 %s: the sshd check says why>>", printed).contains("sshd -T does not select");
+    }
+
+    /// m08 (C-V267-R1 3): a crontab counts only when its owner IS the name (`rootx` owned by `root` merely extends its owner's name).
+    @Test
+    void aCrontabWhoseNameOnlyExtendsItsOwnersNameIsNotAllowed() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.plant("var/spool/cron/crontabs/backup", "# crontab of backup\n");
+        f.plant("var/spool/cron/crontabs/rootx", "# a crontab named after root, owned by root\n");
+        f.flagWith("find.owner.rootx", "root");
+
+        var r = f.dry(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as("<<F3 rootx owned by root: dry rc>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<F3 rootx owned by root is not allowed>>").contains("write /etc/cron.allow, /etc/at.allow: backup root").doesNotContain("rootx");
+    }
+
+    /// m22 (C-V267-R1 3): `/home` exists and holds other homes, temper's own is absent: useradd creates it, the run is not refused.
+    @Test
+    void aHomeParentThatExistsWithoutTempersHomeIsNoReasonToRefuse() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        Files.createDirectories(f.root.resolve("home/rhx"));
+        f.tighten();
+
+        var r = f.live(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as("<<F5 /home present, temper home absent: live rc>> %s", r.out()).isZero();
+        assertThat(f.root.resolve("home/temper")).as("<<F5 temper home created by useradd>>").isDirectory();
+    }
+
+    /// m02 (C-V267-R1 3): every other test hands the script its own tools dir, so REAL_TOOLS (the map a real host runs) was never read. Each tool the fixture fakes (the
+    /// set the script runs) must resolve through the production map to an absolute path under the fixed PATH.
+    @Test
+    void everyToolTheProvisionerRunsResolvesThroughTheProductionToolMap() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+        var names = new java.util.ArrayList<String>();
+
+        try (var list = Files.list(f.tools)) {
+            list.map(p -> p.getFileName().toString()).sorted().forEach(names::add);
+        }
+
+        var py = """
+                import importlib.machinery as m, importlib.util as u, sys, os
+                l = m.SourceFileLoader("tp", sys.argv[1]); s = u.spec_from_loader("tp", l); mod = u.module_from_spec(s); l.exec_module(mod)
+                class A: root = "/"; tools = None; seam_anchor = None; seam_uid = "0"
+                c = mod.Ctx(A())
+                bad = []
+                for n in sys.argv[2:]:
+                    try: p = c.tool(n)
+                    except KeyError: bad.append(n + ": absent"); continue
+                    if os.path.dirname(p) not in mod.FIXED_PATH.split(":"): bad.append(n + ": " + p)
+                print("bad=" + ",".join(bad))
+                """;
+        var cmd = new java.util.ArrayList<>(java.util.List.of("python3", "-I", "-c", py, ProvisionFixture.SCRIPT.toString()));
+
+        cmd.addAll(names);
+
+        var pr = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        var out = new String(pr.getInputStream().readAllBytes());
+
+        assertThat(pr.waitFor()).as("<<m02 python rc>> %s", out).isZero();
+        assertThat(names).as("<<m02 the fixture fakes tools>>").isNotEmpty();
+        assertThat(out.strip()).as("<<m02 tools missing from REAL_TOOLS>>").isEqualTo("bad=");
     }
 }
