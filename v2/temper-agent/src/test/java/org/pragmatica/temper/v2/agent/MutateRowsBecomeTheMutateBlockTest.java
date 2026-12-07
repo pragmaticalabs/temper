@@ -40,6 +40,8 @@ class MutateRowsBecomeTheMutateBlockTest {
     private static Path run(Path out) throws IOException {
         var run = Files.createDirectories(out.resolve(ID.value()));
 
+        Files.createDirectories(run.resolve("runs"));
+
         Files.writeString(run.resolve("marker"), "1000\n");
 
         return run;
@@ -69,7 +71,7 @@ class MutateRowsBecomeTheMutateBlockTest {
 
         var record = sealed(out, workspaces, Exit.Exited.exited(0));
 
-        assertThat(record.mutate().isPresent()).as("the mutate block").isTrue();
+        assertThat(record.mutate().isPresent()).as("the mutate block; findings absent: " + record.findingsAbsent()).isTrue();
         assertThat(record.mutate().unwrap().rows()).containsExactlyInAnyOrderEntriesOf(Map.of("m1", MutantOutcome.RED, "m2", MutantOutcome.SURVIVED));
         assertThat(record.findingsAbsent().isPresent()).as("findings absent: " + record.findingsAbsent()).isFalse();
     }
@@ -80,7 +82,7 @@ class MutateRowsBecomeTheMutateBlockTest {
 
         var record = sealed(out, workspaces, Exit.Exited.exited(16));
 
-        assertThat(record.mutate().isPresent()).as("the mutate block of a run that sealed no row").isTrue();
+        assertThat(record.mutate().isPresent()).as("the mutate block of a run that sealed no row; findings absent: " + record.findingsAbsent()).isTrue();
         assertThat(record.mutate().unwrap().rows()).isEmpty();
     }
 
