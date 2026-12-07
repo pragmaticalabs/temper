@@ -14,7 +14,7 @@ file operation goes through root-io (C-ROOT-IO), found at ../lib/root-io beside 
   --q0 SIZE     temper.slice's MemoryMax, bytes or K/M/G/T (binary): the owner's argument, never computed. Refused below Q_min (8 GiB) and above the closed sum
                 memtotal - arc_cap - L - S - reserve - watermark of the host's terms
   --rev, --tip  the rows revision (md5) and the commit the provisioner installed from: the fields of the ledger line
-  --move        a move onto this host: a provisional term is refused
+  --move        a move onto this host: a provisional term is refused, and user@T may restart under a running agent or job
 
 Every read of the host goes through root-io. The whole plan is read BEFORE the first write: any REFUSE ends the run with the host untouched. Idempotent: a rerun
 with equal inputs makes no write call and appends nothing. The ledger line (`seed-host <md5 rows> <md5 terms> <rev> <tip>`) is appended by root-io, LAST, when a
@@ -100,9 +100,9 @@ def selected(through):
 def content(row, v):
     """the bytes of a file row, from the numbers `v` (Q, L, S, S_min, t_L)"""
     if row.arg == "queue-slice":
-        return "[Unit]\nDescription=temper party\n\n[Slice]\nMemoryMax=%d\nMemorySwapMax=0\nDelegate=yes\n" % v["Q"]
+        return "[Unit]\nDescription=temper party\n\n[Slice]\nMemoryMax=%d\nMemorySwapMax=0\n" % v["Q"]
     if row.arg == "user-manager":
-        return "[Service]\nSlice=temper.slice\nOOMScoreAdjust=-950\nManagedOOMMemoryPressure=no\n"
+        return "[Service]\nSlice=temper.slice\nDelegate=yes\nOOMScoreAdjust=-950\nManagedOOMMemoryPressure=no\n"
     if row.arg == "docker-unit":
         return ("[Unit]\nDescription=temper rootless docker\nConditionUser=temper\n\n[Service]\n"
                 "ExecStart=/usr/bin/dockerd-rootless.sh --data-root %h/.local/share/docker --exec-opt native.cgroupdriver=systemd --bip=10.212.0.1/24 "
@@ -452,6 +452,18 @@ def state(ctx, row, v):
 
 # ---- apply -----------------------------------------------------------------------------------------------------------------------------
 
+def effective_slice(ctx):
+    """the slice user@T.service runs in now: systemd's loaded Slice property, read BEFORE the drop-in is written (C-R1-PROBE-B 3)"""
+    return host_read(ctx, "systemctl", "show", "-p", "Slice", "--value", "user@%s.service" % ctx.uid_t)[1].decode("utf-8", "replace").strip()
+
+
+def in_use(ctx):
+    """True when uid temper's agent is active or a job unit is loaded: what a restart of user@T would kill"""
+    if host_read(ctx, "systemctl", "is-active", "--user", "-M", TEMPER + "@", "temper-agent")[0]:
+        return True
+    return bool(host_read(ctx, "systemctl", "list-units", "--user", "-M", TEMPER + "@", "--plain", "--no-legend", "temper-job-*")[1].strip())
+
+
 def described(ctx, lines):
     """True when the last seed-host line of the ledger describes the installed rows and terms (a run that stopped before its append does not)"""
     ours = [l.split() for l in (lines or []) if LEDGER_LINE.fullmatch(l) and l.split()[1] == "seed-host"]
@@ -475,7 +487,10 @@ def apply(ctx):
         print("plan %-4s %-4s %s" % (row.id, st, ctx.path(row)))
     changed = [r for r, st in plan if st == "DO"]
     finished = described(ctx, lines)
-    if not changed and finished:
+    restart = effective_slice(ctx) != "temper.slice"
+    if restart and not ctx.args.move and in_use(ctx):
+        raise Refuse("user@%s must restart to enter temper.slice and a job or the agent is running: stop them, or pass --move" % ctx.uid_t)
+    if not changed and finished and not restart:
         print("DONE nothing changed: no ledger line")
         return 0
     ctx.acting = True
@@ -483,6 +498,12 @@ def apply(ctx):
         land(ctx, row, v)
         print("act  %-4s done" % row.id)
     ctx.run("systemctl", "daemon-reload")
+    if restart:
+        ctx.run("systemctl", "restart", "user@%s.service" % ctx.uid_t)
+        print("act  restart user@%s.service" % ctx.uid_t)
+    if not changed and finished:
+        print("DONE restarted only: no ledger line")
+        return 0
     rows_md5, terms_md5 = installed_digests(ctx)
     land(ctx, LEDGER_ROW, rio_fields=["seed-host", rows_md5, terms_md5, ctx.args.rev, ctx.args.tip])
     print("DONE tip %s" % ctx.args.tip)
@@ -513,10 +534,8 @@ def unseed_state(ctx, row):
 
 def unseed(ctx):
     temper_identity(ctx)
-    if host_read(ctx, "systemctl", "is-active", "--user", "-M", TEMPER + "@", "temper-agent")[0]:
-        raise Refuse("temper-agent is active")
-    if host_read(ctx, "systemctl", "list-units", "--user", "-M", TEMPER + "@", "--plain", "--no-legend", "temper-job-*")[1].strip():
-        raise Refuse("a temper-job unit is loaded")
+    if in_use(ctx):
+        raise Refuse("temper-agent is active or a temper-job unit is loaded")
     removable = [r for r in reversed(ROWS) if r.kind in ("file", "link")]
     plan = [(r, unseed_state(ctx, r)) for r in removable]
     for row, st in plan:
