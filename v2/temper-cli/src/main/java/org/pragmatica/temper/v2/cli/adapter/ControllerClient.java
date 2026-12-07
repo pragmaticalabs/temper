@@ -71,6 +71,15 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
         return get("/api/v1/alarms");
     }
 
+    /// The log route has its own status table (delta-log-laneclose 1.4), not `ReadFailure.ofStatus`'s: 200 is the body as served; 404, 409 and
+    /// 410 are the controller's answer and end like a refusal (30) naming its reason; 500 is a broken record chain, the error code (32)
+    /// with the reason, and not the retried `Unreachable` every other route reads a 5xx as. MARKED GUESS (G2): the code numbers are
+    /// the table's own (30 as `Missing`, 32 as `Protocol`), the design leaves them to #214. Every other status goes through `ofStatus`.
+    @Override
+    public Result<String> log(String ticketId) {
+        return exchange(request("/api/v1/tickets/" + segment(ticketId) + "/log", "GET")).flatMap(ControllerClient::logAnswer);
+    }
+
     @Override
     public Result<String> cancel(String ticketId, String lane) {
         return send(request("/api/v1/tickets/" + segment(ticketId) + "/cancel?lane=" + segment(lane), "POST"));
@@ -137,6 +146,30 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
             default -> served(response, request);
         };
     }
+
+    private static Result<String> logAnswer(HttpResponse<String> response) {
+        return switch (response.statusCode()) {
+            case 200 -> Result.success(response.body());
+            case 404, 409, 410 -> Refusal.usage(reasonOf(response.body())).result();
+            case 500 -> ReadFailure.Protocol.protocol("log", reasonOf(response.body())).result();
+            default -> ReadFailure.ofStatus(response.statusCode(),
+                                            response.request().uri().getRawPath()).map(_ -> response.body());
+        };
+    }
+
+    /// The reason of an error answer: the `detail` (or `message`) of its problem JSON, else the body as it came.
+    private static String reasonOf(String body) {
+        return ProtocolJson.mapper()
+                           .readString(body, Problem.class)
+                           .fold(_ -> body.strip(),
+                                 problem -> problem.detail()
+                                                   .fold(() -> problem.message()
+                                                                      .or(body.strip()),
+                                                         detail -> detail));
+    }
+
+    /// The members of an error answer's JSON this client reads; the mapper ignores every other member.
+    private record Problem(Option<String> detail, Option<String> message) {}
 
     private HttpRequest request(String path, String method) {
         return HttpRequest.newBuilder(URI.create(baseUrl + path))
