@@ -348,14 +348,14 @@ class RootIoRemoveTest {
         assertThat(target).hasContent("KEEP\n");
     }
 
-    // ---- seed-host's port rows: the dockerd wrapper and the docker unit's drop-in, which unseed takes back --------------------------------------------
+    // ---- seed-host's port row: the docker unit's dockerd drop-in, which unseed takes back; the dockerd wrapper is LIB code and is NOT removable (C-R1-TC-PORTS-3) --------------------------------------------
 
     static final String WRAPPER = "/usr/local/lib/temper-v2/dockerd-narrow";
     static final String DOCKERD_DROPIN = "/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf";
 
     @ParameterizedTest
-    @ValueSource(strings = {WRAPPER, DOCKERD_DROPIN})
-    void aPortRowFileIsRemovedAndItsNeighbourStays(String path) throws Exception {
+    @ValueSource(strings = {DOCKERD_DROPIN})
+    void theDockerdDropInIsRemovedAndItsNeighbourStays(String path) throws Exception {
         var parent = path.substring(0, path.lastIndexOf('/'));
 
         directories(parent);
@@ -369,11 +369,37 @@ class RootIoRemoveTest {
         assertThat(kept).as("<<the neighbour stays>>").hasContent("# other\n");
     }
 
+    @Test
+    void theDockerdWrapperIsRefusedAndKept() throws Exception {
+        directories("/usr/local/lib/temper-v2");
+
+        var file = fx.file(WRAPPER, "#!/bin/sh\n");
+        var out = fx.call().run("remove", WRAPPER);
+
+        assertThat(out.rc()).as("<<the wrapper is LIB code: remove refuses it>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(file).as("<<the wrapper stays>>").hasContent("#!/bin/sh\n");
+    }
+
+    @Test
+    void aSymlinkAtTheDockerdWrapperIsRefusedAndItsTargetIsKept() throws Exception {
+        var target = fx.decoy.resolve("data");
+
+        Files.writeString(target, "KEEP\n");
+        var dir = directories("/usr/local/lib/temper-v2");
+
+        Files.createSymbolicLink(dir.resolve("dockerd-narrow"), target);
+
+        var out = fx.call().run("remove", WRAPPER);
+
+        assertThat(out.rc()).as("<<remove refuses a link at the wrapper path>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(target).hasContent("KEEP\n");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"/usr/local/lib/temper-v2/other", "/usr/local/lib/temper-v2/dockerd-narrow.bak", "/usr/local/lib/dockerd-narrow", "/usr/local/bin/dockerd-narrow",
                             "/etc/xdg/systemd/user/temper-docker.service.d/other.conf", "/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf.bak",
                             "/etc/xdg/systemd/user/other.service.d/dockerd.conf", "/etc/systemd/user/temper-docker.service.d/dockerd.conf"})
-    void aSiblingOfAPortRowFileIsRefusedAndKept(String path) throws Exception {
+    void aSiblingOfTheDockerdDropInOrWrapperIsRefusedAndKept(String path) throws Exception {
         directories(path.substring(0, path.lastIndexOf('/')));
 
         var file = fx.file(path, "x\n");
@@ -384,8 +410,8 @@ class RootIoRemoveTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {WRAPPER, DOCKERD_DROPIN})
-    void aSymlinkAtAPortRowFileIsRefusedAndItsTargetIsKept(String path) throws Exception {
+    @ValueSource(strings = {DOCKERD_DROPIN})
+    void aSymlinkAtTheDockerdDropInIsRefusedAndItsTargetIsKept(String path) throws Exception {
         var target = fx.decoy.resolve("data");
 
         Files.writeString(target, "KEEP\n");
