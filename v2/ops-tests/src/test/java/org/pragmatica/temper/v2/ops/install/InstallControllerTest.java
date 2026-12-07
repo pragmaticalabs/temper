@@ -43,6 +43,12 @@ class InstallControllerTest {
         return fx.publish(release.zip(), release.sha());
     }
 
+    /// a file as root-io's trust walk accepts it whatever the host's umask: 0644
+    private static void put(Path path, String content) throws Exception {
+        Files.writeString(path, content);
+        Files.setPosixFilePermissions(path, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+    }
+
     private InstallFixture.Out refused(String zip, String sha) throws Exception {
         var before = fx.snapshot();
         var out = fx.controller(zip, sha, "--live");
@@ -177,10 +183,10 @@ class InstallControllerTest {
         var dest = InstallFixture.dir(fx.root.resolve(DEST));
 
         // a half-made or altered earlier install: the sums are the release's, a jar is not
-        Files.writeString(dest.resolve("SHA256SUMS"), InstallFixture.sums(InstallFixture.files()));
         InstallFixture.dir(dest.resolve("lib"));
-        Files.writeString(dest.resolve("lib/a.jar"), "JAR-A-OTHER");
-        Files.writeString(dest.resolve("lib/b.jar"), "JAR-B");
+        put(dest.resolve("SHA256SUMS"), InstallFixture.sums(InstallFixture.files()));
+        put(dest.resolve("lib/a.jar"), "JAR-A-OTHER");
+        put(dest.resolve("lib/b.jar"), "JAR-B");
 
         assertThat(refused(zip, release.sha()).out()).contains("lib/a.jar");
         assertThat(Files.exists(fx.root.resolve("srv/temper/controller"), java.nio.file.LinkOption.NOFOLLOW_LINKS)).as("<<no link was made>>").isFalse();
