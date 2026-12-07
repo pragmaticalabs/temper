@@ -19,6 +19,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
@@ -94,7 +96,7 @@ abstract class AgentsTestBase {
                 key = "%s"
                 roles = ["submit"]
                 authorization_role = "VIEWER"
-                """.formatted(shippedBodyCap(), HOST_A, KEY_A, HOST_B, KEY_B, SUBMIT_KEY));
+                """.formatted(shippedBodyCap(), HOST_A, KEY_A, HOST_B, KEY_B, SUBMIT_KEY) + extraHostKeys());
         Files.writeString(directory.resolve("resources.toml"), "[database]\njdbc_url = \"" + jdbcUrl + "\"\n");
         server = TerraLaunchPlan.load(directory).await(timeSpan(15).seconds()).unwrap()
                                 .start().await(timeSpan(60).seconds()).unwrap();
@@ -120,7 +122,23 @@ abstract class AgentsTestBase {
     static String keyOf(String host) {
         return HOST_A.equals(host)
                ? KEY_A
-               : KEY_B;
+               : HOST_B.equals(host)
+                 ? KEY_B
+                 : "test-agent-" + host + "-key-0123456789abcdef0123";
+    }
+
+    /// The `agent` keys of `host-c0`..`host-c(EXTRA_HOSTS-1)`, the polling contenders of a many-host test (the key's name is the host's name).
+    static final int EXTRA_HOSTS = 12;
+
+    static String extraHost(int index) {
+        return "host-c" + index;
+    }
+
+    private static String extraHostKeys() {
+        return IntStream.range(0, EXTRA_HOSTS)
+                        .mapToObj(index -> "\n[api_keys." + extraHost(index) + "]\nkey = \"" + keyOf(extraHost(index))
+                                           + "\"\nroles = [\"agent\"]\nauthorization_role = \"VIEWER\"\n")
+                        .collect(Collectors.joining());
     }
 
     /// A plain `build` spec, as the controller core's fixtures make one.
@@ -164,6 +182,12 @@ abstract class AgentsTestBase {
     /// A poll of the host on `epoch` with `free` of `h` 100, reporting `accepted`.
     static PollBody poll(long epoch, List<Accepted> accepted) {
         return new PollBody(epoch, "v1", "terms", 100, 100, 0, 0, 0, Partitions.partitions(0, 0, 0), accepted,
+                            List.of(), List.of(), List.of(), List.of(), List.of());
+    }
+
+    /// A poll of the host on `epoch` with `free` of `h` 100, reporting `accepted`: `free` is what the host can still take.
+    static PollBody pollFree(long epoch, long free, List<Accepted> accepted) {
+        return new PollBody(epoch, "v1", "terms", 100, free, 0, 0, 0, Partitions.partitions(0, 0, 0), accepted,
                             List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
@@ -360,6 +384,17 @@ abstract class AgentsTestBase {
         connection.setAutoCommit(false);
         try (var handle = connection.createStatement()) {
             handle.execute("SELECT name FROM hosts FOR UPDATE");
+        }
+        return HeldLock.heldLock(connection);
+    }
+
+    /// A second connection holding the rows `selection` selects (a `SELECT ... FOR UPDATE`) until it is released.
+    HeldLock holdRows(String selection) throws SQLException {
+        var connection = DriverManager.getConnection(jdbcUrl);
+
+        connection.setAutoCommit(false);
+        try (var handle = connection.createStatement()) {
+            handle.execute(selection);
         }
         return HeldLock.heldLock(connection);
     }
