@@ -1,6 +1,6 @@
 # Rehearsal-host checks for the cutover scripts (fixlist B6 item 10, as C-BB-AETHER-HUMAN rules them)
 
-The scripts are proven against fakes only (`temper-dist/src/test/resources/cutover-fakes/fake-tool`, written from man pages: [unverified]
+The scripts are proven against fakes only (`v2/ops-tests/src/test/resources/cutover-fakes/fake-tool`, written from man pages: [unverified]
 against a real host). Before bigboy, run v1-stop (DRY, then --live) and temper-rollback on the rehearsal host (plan section 3 step 0) and
 confirm each line below. A check that disagrees is a finding for the fake, not a pass.
 

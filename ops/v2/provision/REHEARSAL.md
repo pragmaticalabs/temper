@@ -1,6 +1,6 @@
 # temper-provision: rehearsal-host checks (B5 r1)
 
-The fake root and fake tools in `temper-dist` cannot show these. Run each on a REBUILT Debian rehearsal host (a disposable cloud host, never a live one),
+The fake root and fake tools in `v2/ops-tests` cannot show these. Run each on a REBUILT Debian rehearsal host (a disposable cloud host, never a live one),
 record the answer in the hand-off, and fix the script or the fake where they differ. Nothing here is guessed in the script without a test; each line is a
 place where a fake stands in for a host tool.
 
