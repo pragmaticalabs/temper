@@ -12,7 +12,7 @@ subprocess and never imports it.
                                               the tree of one commit, from git objects, never the working tree
   show-from-commit --src DIR --commit SHA [--subdir P] (--list | PATH)
                                               one file of the tree of one commit, or `MODE PATH` per file: read-only, never the working tree
-  remove PATH                                 one regular file of the fixed list REMOVABLE (the sshd drop-in), unlinked (ABSENT when it is not there; a path off
+  remove PATH                                 one regular file of the fixed list REMOVABLE (the sshd drop-in, oomd-dropins' three rows), unlinked (ABSENT when it is not there; a path off
                                               the list, a link, a directory or a foreign owner is REFUSED)
   ledger-append [--utc STAMP] LEDGER FIELD...  one line `<UTC> FIELD...` (single spaces, UTC from root-io's clock unless --utc) appended to the change
                                               ledger; the line and the ledger's last line must fit the ledger grammar or nothing is written (REFUSE)
@@ -79,9 +79,13 @@ CHANGES = []
 # the test seam's [K, notes so far]: SIGTERM to root-io after the K-th note; [0, 0] is off
 TERM_AFTER = [0, 0]
 SHOWN_CHANGES = 8
-# `remove` unlinks exactly these paths, as components (C-V247-G2 6): the sshd drop-in the provisioner takes back out when sshd rejects it. A new
-# entry needs a CTO ruling. No sudoers path, ever: the gate's sudoers file is not removable through root-io.
-REMOVABLE = (("etc", "ssh", "sshd_config.d", "90-temper-login.conf"),)
+# `remove` unlinks exactly these paths, as components (C-V247-G2 6): the sshd drop-in the provisioner takes back out when sshd rejects it, and the three
+# files `provision/oomd-dropins off` takes out (C-OOMD-PLAN G2). A new entry needs a CTO ruling. No sudoers path, ever: the gate's sudoers file is not
+# removable through root-io; nor is the change ledger.
+REMOVABLE = (("etc", "ssh", "sshd_config.d", "90-temper-login.conf"),
+             ("etc", "systemd", "system", "user@.service.d", "10-oomd-user-service-defaults.conf"),
+             ("etc", "systemd", "system", "-.slice.d", "10-oomd-root-slice-defaults.conf"),
+             ("etc", "systemd", "system", "systemd-oomd.service.d", "90-oomd-dropins-started.conf"))
 
 
 def changing(what):
