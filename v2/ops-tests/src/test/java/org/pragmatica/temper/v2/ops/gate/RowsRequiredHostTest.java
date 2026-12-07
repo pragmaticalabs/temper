@@ -46,10 +46,12 @@ class RowsRequiredHostTest {
         assertThat(rows().stream().map(f -> f[0]).toList()).doesNotHaveDuplicates();
     }
 
-    /// oomd-dropins: the program the C7 acts run; owner B5 installs it; until then the gate refuses those acts 83 (GateActTest, the absent program).
+    /// oomd-dropins shipped (C-OOMD-PLAN): the program exists in the tree, so its register row left in the PR that ships it (the ratchet rule), and
+    /// the C7 acts still name it.
     @Test
-    void theFirstRowIsOomdDropins_ownedByB5_andTheC7ActsStillNameIt() {
-        assertThat(rows().getFirst()).containsExactly("oomd-dropins", "B5", "the C7 acts refuse 83 (program absent)");
+    void oomdDropinsLeftTheRegister_theProgramExists_andTheC7ActsStillNameIt() {
+        assertThat(rows().stream().map(f -> f[0])).as("<<the shipping PR deleted the row>>").doesNotContain("oomd-dropins");
+        assertThat(java.nio.file.Files.isExecutable(java.nio.file.Path.of("..", "..", "ops", "v2", "provision", "oomd-dropins"))).as("<<the program is in the tree>>").isTrue();
         assertThat(GateData.read("host-gates.rows")).contains("/usr/local/lib/temper-v2/provision/oomd-dropins on |", "/usr/local/lib/temper-v2/provision/oomd-dropins off |");
     }
 }

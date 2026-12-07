@@ -1,0 +1,21 @@
+#!/bin/sh
+# Fake systemctl for the oomd-dropins tests: the only calls the program may make, one line per call in ../calls.log, state as files in ../fake.
+# root-io's host-read runs a tool with a fixed environment, so the fake finds its state from where it lives (dir/bin/systemctl).
+here=$(cd "$(dirname "$0")" && pwd)
+S=$here/../fake
+echo "$*" >> "$here/../calls.log"
+case "$*" in
+  "list-unit-files systemd-oomd.service --no-legend")
+    [ -e "$S/pkg" ] && echo "systemd-oomd.service enabled enabled"
+    exit 0;;
+  "is-active systemd-oomd")
+    if [ -e "$S/active" ]; then echo active; exit 0; fi
+    echo inactive; exit 3;;
+  "daemon-reload")
+    if [ -e "$S/hang-reload" ]; then : > "$S/reload-started"; while [ ! -e "$S/release" ]; do sleep 0.05; done; fi
+    [ -e "$S/fail-reload" ] && exit 1
+    exit 0;;
+  "start systemd-oomd") [ -e "$S/fail-start" ] && exit 1; : > "$S/active"; exit 0;;
+  "stop systemd-oomd") [ -e "$S/fail-stop" ] && exit 1; rm -f "$S/active"; exit 0;;
+  *) echo "UNEXPECTED $*" >> "$here/../calls.log"; exit 99;;
+esac
