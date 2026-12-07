@@ -42,7 +42,10 @@ class CutoverIT {
     static final List<String> V1_LIST = List.of("user kiln.service", "user temper-controller.service", "user bb-co-gc.timer", "user bb-co-gc-pressure.timer",
                                                 "user temper-alarm.timer", "system bb-jdk-update.timer", "container kiln-pg", "container temper-pg");
     static final List<String> USER_UNITS = List.of("kiln.service", "temper-controller.service", "bb-co-gc.timer", "bb-co-gc-pressure.timer", "temper-alarm.timer");
-    static final List<String> V2_UNITS = List.of("temperd.service", "temper-agent.service");
+    static final List<String> V2_UNITS = List.of("temperd.service");
+    /// The agent is a USER unit of uid temper (design 0), reached through that uid's own manager; the fake keeps it under fake/units/temper-user.
+    static final List<String> V2_USER_UNITS = List.of("temper-agent.service");
+    static final String ACTIVE_V2_UNIT = "enabled=enabled\nactive=active\nuser=temper\nexec=/usr/local/bin/temperd\nwd=\ntriggers=\n";
     static final String RECORD = "var/lib/temper-cutover/v1-record";
     static final String TIP = "abc1234";
 
@@ -121,7 +124,8 @@ class CutoverIT {
                 for (var p : (Iterable<Path>) walk::iterator) {
                     var rel = root().relativize(p).toString();
                     if (rel.isEmpty() || rel.startsWith("var/lib/temper-cutover") || rel.equals("fake/procs") || rel.equals("fake/um-pending")
-                        || V2_UNITS.stream().anyMatch(u -> rel.equals("fake/units/system/" + u))) { continue; }
+                        || V2_UNITS.stream().anyMatch(u -> rel.equals("fake/units/system/" + u))
+                        || V2_USER_UNITS.stream().anyMatch(u -> rel.equals("fake/units/temper-user/" + u))) { continue; }
                     out.put(rel, Files.isDirectory(p) ? "<dir>" : Files.readString(p));
                 }
             }
@@ -208,7 +212,8 @@ class CutoverIT {
 
     /// Adds v2 (two units, a container) as installed after step 2.
     static void installV2(Host h) throws IOException {
-        for (var u : V2_UNITS) { h.put("fake/units/system/" + u, "enabled=enabled\nactive=active\nuser=temper\nexec=/usr/local/bin/temperd\nwd=\ntriggers=\n"); }
+        for (var u : V2_UNITS) { h.put("fake/units/system/" + u, ACTIVE_V2_UNIT); }
+        for (var u : V2_USER_UNITS) { h.put("fake/units/temper-user/" + u, ACTIVE_V2_UNIT); }
         h.put("fake/containers/temper2-pg", "status=running\npolicy=always\nretries=0\n");
     }
 
@@ -230,6 +235,11 @@ class CutoverIT {
         for (var k : after.keySet()) { if (!before.containsKey(k) && !k.equals("fake/containers/temper2-pg")) { bad.add("left behind: " + k); } }
         if (!h.get("fake/containers/temper2-pg").contains("status=exited")) { bad.add("temper2-pg still running after the rollback"); }
         for (var u : V2_UNITS) { if (!h.get("fake/units/system/" + u).contains("active=inactive")) { bad.add(u + " still active after the rollback"); } }
+        for (var u : V2_USER_UNITS) {
+            var f = h.get("fake/units/temper-user/" + u);
+            if (!f.contains("active=inactive")) { bad.add(u + " (user unit of temper) still active after the rollback"); }
+            if (!f.contains("enabled=disabled")) { bad.add(u + " (user unit of temper) still enabled after the rollback"); }
+        }
         return bad;
     }
 
