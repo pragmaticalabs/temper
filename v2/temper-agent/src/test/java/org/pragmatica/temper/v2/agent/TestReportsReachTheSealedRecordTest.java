@@ -65,10 +65,10 @@ class TestReportsReachTheSealedRecordTest {
         loop.pollOnce().unwrap();
         var summary = summaryOf(wiring.ticket(StartPathFixture.ID).resolve(BookPaths.SEALED));
         var modules = (List<Map<String, Object>>) summary.get("modules");
-        var details = (List<Map<String, Object>>) summary.get("failureDetails");
+        var details = (List<Map<String, Object>>) summary.get("failure_details");
 
         assertThat(modules).as("per-module rows").containsExactly(Map.of("module", "m-a", "plugin", "surefire", "testcases", 3, "failed", 0, "skipped", 1),
                                                                    Map.of("module", "m-b", "plugin", "surefire", "testcases", 2, "failed", 1, "skipped", 0));
-        assertThat(details).as("the failing test's class, method and message").containsExactly(Map.of("className", "p.BTest", "method", "breaks", "message", "expected 4 but was 5"));
+        assertThat(details).as("the failing test's class, method and message").containsExactly(Map.of("class_name", "p.BTest", "method", "breaks", "message", "expected 4 but was 5"));
     }
 }

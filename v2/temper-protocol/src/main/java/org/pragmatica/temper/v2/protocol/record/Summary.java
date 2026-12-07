@@ -12,33 +12,65 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// The record's summary (VR1): the first failures, up to 50 tests, and the first error, up to 4 KiB, cut on a line boundary
 /// (#69): never half a line, so a reader never sees a torn stack frame. A first line that alone exceeds 4 KiB is cut at the
 /// largest code-point boundary that fits (marked guess: the design names no rule for it).
-public record Summary(List<String> failures, String firstError) {
+///
+/// C-PARITY adds what a lane needs without ssh: `modules`, the per-module testcase, failed and skipped counts (at most 500 rows), and `failureDetails`, the class, method and message of each of
+/// the first 50 failures (`failures` names the same tests, in the same order). A record written before they existed reads with both empty.
+public record Summary(List<String> failures,
+                      String firstError,
+                      List<ModuleCount> modules,
+                      List<FailureDetail> failureDetails) {
     public static final int MAX_FAILURES = 50;
     public static final int MAX_ERROR_BYTES = 4096;
+    public static final int MAX_MODULES = 500;
 
-    private static final Cause UNBOUNDED = Causes.cause("A summary holds at most 50 failures and 4096 bytes of first error");
+    private static final Cause UNBOUNDED = Causes.cause("A summary holds at most 50 failures and 4096 bytes of first error, 500 module rows and a detail for no more than its failures");
 
     /// Every way in is bounded by the type itself: the canonical constructor refuses what `summary` would have cut. A
     /// constructor has no failure channel but an exception; the JSON read turns it into a typed failure.
-    public Summary(List<String> failures, String firstError) {
-        failures = List.copyOf(bounded(failures, firstError).unwrap());
+    public Summary(List<String> failures,
+                   String firstError,
+                   List<ModuleCount> modules,
+                   List<FailureDetail> failureDetails) {
+        modules = modules == null
+                  ? List.of()
+                  : modules;
+        failureDetails = failureDetails == null
+                         ? List.of()
+                         : failureDetails;
+        failures = List.copyOf(bounded(failures, firstError, modules, failureDetails).unwrap());
         this.failures = failures;
         this.firstError = firstError;
+        this.modules = List.copyOf(modules);
+        this.failureDetails = List.copyOf(failureDetails);
         Components.nonNull(this);
     }
 
     public static Summary summary(List<String> failures, String firstError) {
-        return new Summary(failures.stream().limit(MAX_FAILURES).toList(),
-                           cutOnLine(firstError, MAX_ERROR_BYTES));
+        return summary(failures, firstError, List.of(), List.of());
     }
 
-    private static Result<List<String>> bounded(List<String> failures, String firstError) {
+    public static Summary summary(List<String> failures,
+                                  String firstError,
+                                  List<ModuleCount> modules,
+                                  List<FailureDetail> failureDetails) {
+        return new Summary(failures.stream().limit(MAX_FAILURES).toList(),
+                           cutOnLine(firstError, MAX_ERROR_BYTES),
+                           modules.stream().limit(MAX_MODULES).toList(),
+                           failureDetails.stream().limit(MAX_FAILURES).toList());
+    }
+
+    private static Result<List<String>> bounded(List<String> failures,
+                                                String firstError,
+                                                List<ModuleCount> modules,
+                                                List<FailureDetail> details) {
         return Verify.ensure(firstError, Verify.Is::notNull, UNBOUNDED)
                      .filter(UNBOUNDED,
                              text -> utf8Length(text) <= MAX_ERROR_BYTES)
                      .flatMap(_ -> Verify.ensure(failures, Verify.Is::notNull, UNBOUNDED))
                      .filter(UNBOUNDED,
-                             list -> list.size() <= MAX_FAILURES);
+                             list -> list.size() <= MAX_FAILURES
+                                     && modules.size() <= MAX_MODULES
+                                     && details.size() <= MAX_FAILURES);
     }
 
     public static Summary empty() {

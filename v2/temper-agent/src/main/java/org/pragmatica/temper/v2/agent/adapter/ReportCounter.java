@@ -8,6 +8,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiPredicate;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
@@ -42,7 +43,7 @@ public sealed interface ReportCounter {
     String SUFFIX = ".xml";
 
     static Result<Tally> tally(Path root, LaunchMarker marker) {
-        return reports(root, marker).flatMap(ReportCounter::tallied);
+        return reports(root, marker).flatMap(reports -> tallied(root, reports));
     }
 
     /// The same over several trees (a workspace and the reports earlier runs kept), the tallies added.
@@ -64,8 +65,8 @@ public sealed interface ReportCounter {
                                      && marker.precedes(attributes.lastModifiedTime().to(TimeUnit.NANOSECONDS));
     }
 
-    private static Result<Tally> tallied(List<Path> reports) {
-        return Result.allOf(reports.stream().map(ReportCounter::tallyOf).toList()).map(ReportCounter::summed);
+    private static Result<Tally> tallied(Path root, List<Path> reports) {
+        return Result.allOf(reports.stream().map(report -> tallyOf(root, report)).toList()).map(ReportCounter::summed);
     }
 
     private static Tally summed(List<Tally> tallies) {
@@ -106,8 +107,29 @@ public sealed interface ReportCounter {
     }
 
     /// One report: opened, scanned, and closed whichever way the scan ended.
-    private static Result<Tally> tallyOf(Path report) {
-        return opened(report).flatMap(stream -> closing(stream, scanned(report, stream), report));
+    private static Result<Tally> tallyOf(Path root, Path report) {
+        return opened(report).flatMap(stream -> closing(stream, scanned(root, report, stream), report));
+    }
+
+    /// The module a report belongs to: the workspace path of the directory holding its `target` (`.` for the root project). A report kept under `runs/<i>/reports/<path>` is the workspace's `<path>`.
+    private static String moduleOf(Path root, Path report) {
+        var directory = option(report.getParent()).flatMap(plugin -> option(plugin.getParent()))
+                              .flatMap(target -> option(target.getParent()))
+                              .or(root);
+        var relative = root.relativize(directory);
+        var names = IntStream.range(0,
+                                    relative.getNameCount())
+                             .mapToObj(index -> relative.getName(index)
+                                                        .toString())
+                             .filter(name -> !name.isEmpty())
+                             .toList();
+        var kept = names.size() >= 2 && ReportFindings.RUNS.equals(name(root)) && "reports".equals(names.get(1))
+                   ? names.subList(2, names.size())
+                   : names;
+
+        return kept.isEmpty()
+               ? "."
+               : String.join("/", kept);
     }
 
     /// The one open of a report file: the report readers (the tally here, the reported classes) are the adapter the access gate
@@ -123,10 +145,10 @@ public sealed interface ReportCounter {
         return scanned.flatMap(tally -> closed.map(_ -> tally));
     }
 
-    private static Result<Tally> scanned(Path report, InputStream stream) {
+    private static Result<Tally> scanned(Path root, Path report, InputStream stream) {
         return Result.lift(thrown -> failed(report, thrown),
                            () -> factory().createXMLStreamReader(stream))
-                     .flatMap(reader -> drained(reader, report));
+                     .flatMap(reader -> drained(reader, root, report));
     }
 
     /// No DTD and no external entity: the parser has nothing to resolve, and `drained` refuses the DOCTYPE event itself.
@@ -139,7 +161,7 @@ public sealed interface ReportCounter {
         return factory;
     }
 
-    private static Result<Tally> drained(XMLStreamReader reader, Path report) {
+    private static Result<Tally> drained(XMLStreamReader reader, Path root, Path report) {
         var scan = ReportScan.reportScan();
         var more = success(true);
 
@@ -147,7 +169,8 @@ public sealed interface ReportCounter {
             more = step(reader, scan, report);
         }
 
-        return more.map(_ -> scan.tally(SUREFIRE.equals(name(report.getParent()))));
+        return more.map(_ -> scan.tally(SUREFIRE.equals(name(report.getParent())),
+                                        moduleOf(root, report)));
     }
 
     private static Result<Boolean> step(XMLStreamReader reader, ReportScan scan, Path report) {

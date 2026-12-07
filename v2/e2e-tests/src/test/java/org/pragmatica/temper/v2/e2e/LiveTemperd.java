@@ -93,8 +93,13 @@ final class LiveTemperd implements AutoCloseable {
     /// way ingest stores it (`RecordTransaction`): the record's exact bytes in `records.raw`, their SHA-256 as `records.hash`, as the
     /// `INGESTED` state's hash and as `tickets.sealed_hash`. No `archives` row: the reads of the CLI's wait do not touch it.
     void insertPassedTicket(String id, String lane) throws Exception {
+        insertTicket(id, lane, Summary.empty());
+    }
+
+    /// The same ticket, its record carrying the given summary (C-PARITY: the per-module counts and the failure details a lane reads through `temper show`).
+    void insertTicket(String id, String lane, Summary summary) throws Exception {
         var submittedAt = Instant.now().minusSeconds(3600);
-        var raw = ProtocolJson.mapper().writeAsString(record(id)).unwrap().getBytes(StandardCharsets.UTF_8);
+        var raw = ProtocolJson.mapper().writeAsString(record(id, summary)).unwrap().getBytes(StandardCharsets.UTF_8);
         var hash = sha256(raw);
         var state = StateCodec.encode(TicketState.Ingested.ingested(hash, UtcInstant.fromWire(submittedAt.toString()))).unwrap();
 
@@ -122,13 +127,13 @@ final class LiveTemperd implements AutoCloseable {
                    .unwrap();
     }
 
-    private static TicketRecord record(String id) {
+    private static TicketRecord record(String id, Summary summary) {
         var at = UtcInstant.fromWire("2026-12-03T10:00:00Z");
 
         return TicketRecord.ticketRecord(TicketId.fromWire(id), Option.none(), "h1", 1, "v1", at, Option.some(at), Option.some(at),
                                          Option.some(at), Option.<Long> none(), Exit.Exited.exited(0), Option.some(0), false,
                                          WindowKills.NONE, WindowDeltas.quiet(), Counts.none(), ManifestResult.unspecified(),
-                                         Summary.empty(), Option.none(), Option.none(), Option.none())
+                                         summary, Option.none(), Option.none(), Option.none())
                            .unwrap();
     }
 
