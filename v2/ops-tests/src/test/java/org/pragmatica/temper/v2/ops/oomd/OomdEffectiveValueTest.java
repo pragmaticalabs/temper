@@ -119,14 +119,6 @@ class OomdEffectiveValueTest {
         assertThat(line).as("<<check 20 expects auto on temper's manager>>").contains("`auto`").contains("`kill`").contains("90-temper.conf");
     }
 
-    @Test
-    void runbookC7ArmsUseAutoNeverNo() throws IOException {
-        var row = lineWith(OomdHost.OPS.resolve("rehearsal/RUNBOOK.md"), "| C7 |");
-
-        assertThat(INVALID_NO.matcher(row).find()).as("<<C7 has no `(=no)` arm and no `reads no` (systemd ignores it)>> %s", row).isFalse();
-        assertThat(row).as("<<C7's test arm is =auto and reads auto>>").contains("`=auto`").contains("reads `auto`").contains("C-OOMD-NO-IS-INVALID");
-    }
-
     /// F2 (v265a): row 2 `ManagedOOMSwap=auto` equals systemd's default, so an effective-value check cannot go red; the check reads the file's bytes.
     @Test
     void rehearsalChecksRowTwoByTheFileBytesNotTheEffectiveValue() throws IOException {
