@@ -277,6 +277,14 @@ final class SeedHostFixture {
         return run(command);
     }
 
+    /// A refusal: rc 3, the root byte-identical to `before`, no write call to root-io and no drop to uid temper.
+    void assertRefused(Out out, Map<String, String> before) throws Exception {
+        org.assertj.core.api.Assertions.assertThat(out.rc()).as(out.out()).isEqualTo(3);
+        org.assertj.core.api.Assertions.assertThat(snapshot()).isEqualTo(before);
+        org.assertj.core.api.Assertions.assertThat(writeCalls(0)).isEmpty();
+        org.assertj.core.api.Assertions.assertThat(dropLines().stream().filter(l -> l.contains(" mkdir ")).toList()).isEmpty();
+    }
+
     /// `seed-host table [--through S]`: the one write table, `id stage kind path` per line (`<T>` and `<home>` unexpanded).
     List<String[]> table(String... extra) throws IOException, InterruptedException {
         var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "table"));
