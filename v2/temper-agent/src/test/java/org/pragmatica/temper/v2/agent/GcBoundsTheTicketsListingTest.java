@@ -77,19 +77,19 @@ class GcBoundsTheTicketsListingTest {
     }
 
     /// The invariant of the CTO ruling on #258: `tickets/` is age-bounded whatever the ack state, enforced by `GcPlan`. A sealed, durable ticket the controller never acked, older than the bound, is collected.
-    /// [guess] The bound: any age past 7 days (`GcPlan.TICKET_LIFE`); #258 leaves the figure open (question 1), so 30 days stands for "past any bound".
+    /// The bound is the collector's existing keep, 7 days (`GcPlan.TICKET_LIFE`; CTO ruling via the lead, 12-07), applied whatever the ack state and measured from the ticket's own creation or seal time when there is no ack.
     @Test
     @Disabled("#258: GcPlan yields no target for a never-acked ticket, so it is never collected; the fix is level B after cutover")
     void anUnackedTicketPastTheBound_isCollected(@TempDir Path root, @TempDir Path state, @TempDir Path quiet) throws Exception {
         try (var path = new StartPathFixture(root)) {
             var wiring = path.wiring(state);
             var tickets = Files.createDirectories(wiring.state().resolve("tickets"));
-            var stale = ticket(tickets, "s00000000001", Duration.ofDays(30), BookPaths.SEALED, BookPaths.DURABLE, UploadPaths.UPLOADED);
+            var stale = ticket(tickets, "s00000000001", Duration.ofDays(8), BookPaths.SEALED, BookPaths.DURABLE, UploadPaths.UPLOADED);
             var loop = wiring.loopSending(WiredFixture.quiet(quiet), new ArrayList<>(), Collections.nCopies(600, ProductionWiringFixture.running(List.of())));
 
             var pruned = StartPathFixture.pollsUntil(loop, () -> !Files.exists(stale), 20);
 
-            assertThat(pruned).as("an unacked ticket 30 days old was collected by the agent's own poll").isTrue();
+            assertThat(pruned).as("an unacked ticket 8 days old (past the 7-day keep) was collected by the agent's own poll").isTrue();
         }
     }
 }
