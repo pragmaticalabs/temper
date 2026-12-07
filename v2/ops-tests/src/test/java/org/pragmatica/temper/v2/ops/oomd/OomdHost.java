@@ -105,9 +105,9 @@ final class OomdHost {
         return Files.readAllLines(log());
     }
 
-    /// Calls that change the host (everything but the two reads).
+    /// Calls that change the host (everything but the reads).
     List<String> acts() throws IOException {
-        return calls().stream().filter(c -> !c.startsWith("list-unit-files") && !c.startsWith("is-active")).toList();
+        return calls().stream().filter(c -> !c.startsWith("list-unit-files") && !c.startsWith("is-active") && !c.startsWith("show ")).toList();
     }
 
     void put(String relative, String content) throws IOException {
