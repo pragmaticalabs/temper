@@ -51,6 +51,7 @@ final class AgentInstallFixture {
         Files.createDirectories(dir.resolve("incoming"));
         copy(SCRIPT, dir.resolve("lib/install/agent-install"), true);
         copy(UNIT, dir.resolve("lib/agent/temper-agent.service"), false);
+        write(dir.resolve("lib/install/temper-keys"), "#!/bin/sh\necho \"$*\" >> \"$FAKE_DIR/keys.log\"\n[ -f \"$FAKE_DIR/keys-rc\" ] && { echo 'temper-keys: keys.gen says switching' >&2; exit \"$(cat \"$FAKE_DIR/keys-rc\")\"; }\nexit 0\n", true);
         write(dir.resolve("bin/systemctl"), "#!/bin/sh\necho \"$*\" >> \"$FAKE_DIR/systemctl.log\"\nexit 0\n", true);
         write(dir.resolve("bin/stat"), "#!/bin/sh\ncase \"$*\" in *agent.env) cat \"$FAKE_DIR/stat-answer\";; *) exec /usr/bin/stat \"$@\";; esac\n", true);
         write(dir.resolve("bin/id"), "#!/bin/sh\ncase \"$*\" in -u) echo \"${FAKE_UID:-1000}\";; *) exec /usr/bin/id \"$@\";; esac\n", true);
@@ -67,6 +68,15 @@ final class AgentInstallFixture {
     List<String> systemctlCalls() throws IOException {
         return Files.exists(systemctlLog()) ? Files.readAllLines(systemctlLog()) : List.of();
     }
+
+    List<String> keysCalls() throws IOException {
+        var log = dir.resolve("fake/keys.log");
+
+        return Files.exists(log) ? Files.readAllLines(log) : List.of();
+    }
+
+    /// The fake temper-keys refuses (exit `rc`) from now on.
+    void keysRefuse(int rc) throws IOException { write(dir.resolve("fake/keys-rc"), rc + "\n", false); }
 
     void statAnswer(String answer) throws IOException { write(dir.resolve("fake/stat-answer"), answer + "\n", false); }
 

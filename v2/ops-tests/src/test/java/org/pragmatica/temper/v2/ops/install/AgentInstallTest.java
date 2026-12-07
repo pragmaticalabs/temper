@@ -276,6 +276,52 @@ class AgentInstallTest {
     }
 
     @Test
+    void keySetNotOneGeneration_isRefused_hostUntouched(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+
+        host.keysRefuse(1);
+
+        var out = host.live(host.bundle(TIP, "jar"), TIP);
+
+        refused(out, "temper-keys check agent");
+        assertThat(out.err()).contains("switching");
+        assertThat(host.snapshot()).isEmpty();
+        assertThat(host.systemctlCalls()).isEmpty();
+    }
+
+    @Test
+    void keySetCheck_isAskedForTheAgentSet_inDryAndLive(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var tar = host.bundle(TIP, "jar");
+
+        assertThat(host.run("--bundle", tar.toString(), "--sha256", sha256(tar)).rc()).isZero();
+        assertThat(host.keysCalls()).containsExactly("check agent");
+        assertThat(host.live(tar, TIP).rc()).isZero();
+        assertThat(host.keysCalls()).containsExactly("check agent", "check agent");
+    }
+
+    @Test
+    void temperKeysAbsent_isRefused(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+
+        Files.delete(dir.resolve("lib/install/temper-keys"));
+
+        var out = host.live(host.bundle(TIP, "jar"), TIP);
+
+        refused(out, "temper-keys missing");
+        assertThat(host.snapshot()).isEmpty();
+    }
+
+    @Test
+    void unit_checksTheKeySetBeforeStart_asUidTemper_notWithPlus() throws Exception {
+        var pre = Files.readAllLines(UNIT).stream().filter(l -> l.startsWith("ExecStartPre=")).toList();
+
+        assertThat(pre).as("the unit refuses to start on a mixed key set (C-V268-R1 (b))").contains("ExecStartPre=/usr/local/lib/temper-v2/install/temper-keys check agent");
+        assertThat(pre).as("on a user unit + grants nothing: no prefix on the keys check").noneMatch(l -> l.matches("ExecStartPre=[+!@:-]+.*temper-keys.*"));
+        assertThat(pre.indexOf("ExecStartPre=/usr/local/lib/temper-v2/install/temper-keys check agent")).as("before the JVM-facing MemoryMax check").isZero();
+    }
+
+    @Test
     void usage_missingBundleOrSha_exits2(@TempDir Path dir) throws Exception {
         var host = new AgentInstallFixture(dir);
 

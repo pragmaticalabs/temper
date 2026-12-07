@@ -13,7 +13,8 @@
 # Refusals worth knowing (each pinned by AgentInstallTest): root; a bundle not named agent-<40 hex>.tar; a sha256 that differs; a member other than
 # agent.jar, job.sh, temper-terms (a flat tar of regular files); /etc/temper/agent.env absent or not root:temper 0640 (K2's file: only stat'ed and
 # tested here, NEVER opened, so its key cannot reach this script's output, I2/I3); `temper-terms derive agent memory_max|xmx` failing or not a
-# decimal count (the limits come ONLY from it, I5: this file names no figure); ~/.temper/agent being a real directory.
+# decimal count (the limits come ONLY from it, I5: this file names no figure); `LIB/install/temper-keys check agent` failing or absent (the key set is
+# not one generation, C-V268-R1 (b); the unit's ExecStartPre makes the same call); ~/.temper/agent being a real directory.
 # The derive runs the bundle's temper-terms as `python3 -I FILE` (what its shebang says), so a noexec /tmp does not matter.
 set -u
 umask 022
@@ -56,6 +57,12 @@ if [ -n "$live" ]; then [ -d "${XDG_RUNTIME_DIR:-}" ] || refuse "XDG_RUNTIME_DIR
 [ -e "$AGENT_ENV" ] || refuse "agent.env absent at $AGENT_ENV (K2 places it)"
 st=$(stat -c '%U:%G %a' "$AGENT_ENV" 2>/dev/null) || refuse "agent.env cannot be statted"
 [ "$st" = "root:temper 640" ] || refuse "agent.env is '$st', not 'root:temper 640'"
+
+# The key set must be one generation (C-V268-R1 (b)): temper-keys check agent, the same call the unit's ExecStartPre makes. It prints at most a reason; no key is read.
+KEYS=$LIB/install/temper-keys
+[ -x "$KEYS" ] || refuse "temper-keys missing at $KEYS (it arrives with #268): cannot check the key set"
+reason=$("$KEYS" check agent 2>&1); kc=$?
+[ "$kc" = 0 ] || refuse "temper-keys check agent failed (rc $kc): $(printf '%s' "$reason" | head -n 1)"
 
 T=$HOME/.temper
 A=$T/agent

@@ -24,6 +24,10 @@ MemorySwapMax=0
 # Invariant: the agent never runs without its MemoryMax. Without the drop-in above the unit's effective MemoryMax is `infinity`, so this
 # ExecStartPre= (before ExecStart, hence before the JVM) refuses the start unless systemd reports a byte figure for this very unit.
 # An empty answer, a failing query or a non-byte value refuses too. It names no figure, so the literal-figure rule holds.
+# C-V268-R1 (b): the five key files are one generation. temper-keys check agent refuses (rc != 0) when /etc/temper/keys.gen is absent, says `switching` or names another
+# set, so a half-placed key set never starts the agent. On a user unit `+` grants nothing, so it runs as uid temper: agent.env (root:temper 0640) and keys.gen (0644) are
+# readable by that uid (lane-keys-b-facts.md, #268). The path is LIB (C-V2-LAYOUT), root-owned, installed with the ops/v2 tree.
+ExecStartPre=/usr/local/lib/temper-v2/install/temper-keys check agent
 ExecStartPre=/bin/sh -c 'm=$$(systemctl --user show -p MemoryMax --value %n) && case "$$m" in ""|*[!0-9]*) exit 1;; esac'
 ExecStart=/usr/bin/java -Xmx${TEMPER_AGENT_XMX} -jar %h/.temper/agent/agent.jar
 # The job units (temper-job-<id>) survive the agent, so a restart adopts them from the book; IB1 makes every state restartable.
