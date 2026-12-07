@@ -24,12 +24,15 @@ import static org.pragmatica.lang.Option.some;
 /// with the modification time of its directory at the moment it was read. A ticket is settled only while its directory still has that time: any file created, removed or renamed in it, by this agent or by anything
 /// else, moves the time, so the next listing finds it unsettled and every scan reads it again. A ticket just read is only a candidate (`settle`): the next listing, a poll later, promotes it when the directory's time is the same,
 /// so two changes inside one coarse file-time tick cannot hide behind one reading.
-/// In memory only: a restart reads every ticket once. The settled map is concurrent because the upload and collection workers read the agent's state beside the poll thread; a listing a worker reads
+/// In memory only: a restart reads every ticket once, and for a ticket stored and not yet acknowledged that includes one `accept.json` modification time (its birth, `born`): the rebuild after a restart reads N mtimes once, a startup
+/// cost outside the quiet-poll invariant (C-V2-TICKET-SCAN-2). `born` is cached with the classification because `accept.json` is written once and never again (`DiskTicketCreation.create`, `DiskRecordWriter.writeOnce`: a second
+/// write is refused), so its time cannot change while the ticket's directory has not; the collector (`GcTickets`) dates the ticket's collection by it and reads no ticket file in a quiet poll (#258 C-V2-GC-LIMITS).
+/// The rest is in memory only too. The settled map is concurrent because the upload and collection workers read the agent's state beside the poll thread; a listing a worker reads
 /// is stored only if no poll started a newer one meanwhile (`generation`).
 final class TicketIndex {
     private record Listing(List<TicketId> ids, Map<TicketId, Option<Instant>> modified) {}
 
-    private record Settled(Instant modified, Option<String> hash) {}
+    private record Settled(Instant modified, Option<String> hash, Instant born) {}
 
     private final Map<TicketId, Settled> settled = new ConcurrentHashMap<>();
     private final Map<TicketId, Settled> candidates = new ConcurrentHashMap<>();
@@ -131,9 +134,18 @@ final class TicketIndex {
                : none();
     }
 
-    /// `id` was read and nothing is left to do: a candidate at the time its directory has in this poll's listing, settled by the next listing that finds the same time.
-    Unit settle(TicketId id, Option<String> hash) {
-        time(id).onPresent(at -> candidates.put(id, new Settled(at, hash)));
+    /// The birth of a settled ticket that is stored and not yet acknowledged, as read when it was classified; `none` for a cleaned one and for one not settled.
+    Option<Instant> born(TicketId id) {
+        return settled(id) && settled.get(id)
+                                     .hash()
+                                     .isPresent()
+               ? some(settled.get(id).born())
+               : none();
+    }
+
+    /// `id` was read and nothing is left to do: a candidate at the time its directory has in this poll's listing, settled by the next listing that finds the same time. `born` is `accept.json`'s time, or the directory's where there is none.
+    Unit settle(TicketId id, Option<String> hash, Option<Instant> born) {
+        time(id).onPresent(at -> candidates.put(id, new Settled(at, hash, born.or(at))));
 
         return Unit.unit();
     }

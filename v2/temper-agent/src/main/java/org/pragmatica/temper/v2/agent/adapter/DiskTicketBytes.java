@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -98,9 +100,24 @@ public record DiskTicketBytes(TicketFiles files, HostFiles host, Path root, Stri
     }
 
     private Result<Unit> hashed(TicketId id) {
-        return findBytes(id, BookPaths.SEALED).flatMap(found -> found.map(body -> RecordDigest.sha256(body).map(hash -> files.settle(id,
-                                                                                                                                     some(hash))))
-                                                                     .or(() -> success(unit())));
+        return Result.all(findBytes(id, BookPaths.SEALED), born(id)).flatMap((found, born) -> found.map(body -> RecordDigest.sha256(body).map(hash -> files.settle(id,
+                                                                                                                                                                   some(hash),
+                                                                                                                                                                   born)))
+                                                                                                   .or(() -> success(unit())));
+    }
+
+    /// `accept.json`'s modification time, read here once for the ticket being classified: the collector dates the ticket's collection by it (`GcTickets`), and no later poll reads it (`TicketIndex`). `none` where the ticket has no `accept.json`.
+    private Result<Option<Instant>> born(TicketId id) {
+        var path = dir + "/" + id.value() + "/" + BookPaths.ACCEPT;
+
+        return host.present(path)
+                   .flatMap(present -> present
+                                       ? Result.lift(thrown -> HostAdapters.failure(thrown, path),
+                                                     () -> Files.getLastModifiedTime(root.resolve(FILESYSTEM_ROOT.relativize(Path.of(path))),
+                                                                                     LinkOption.NOFOLLOW_LINKS)
+                                                                .toInstant())
+                                               .map(Option::some)
+                                       : success(none()));
     }
 
     /// Not sealed and none of the ack's files in the directory: acknowledged and cleaned (the collector's own reading, `GcTickets`).
@@ -108,6 +125,7 @@ public record DiskTicketBytes(TicketFiles files, HostFiles host, Path root, Stri
         return Result.allOf(AckHandler.DELETE_ORDER.stream().map(name -> present(id, name)).toList()).map(found -> found.stream()
                                                                                                                         .noneMatch(Boolean::booleanValue)
                                                                                                                    ? files.settle(id,
+                                                                                                                                  none(),
                                                                                                                                   none())
                                                                                                                    : unit());
     }
