@@ -1,0 +1,97 @@
+package org.pragmatica.temper.v2.agent;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.adapter.ReportFindings;
+import org.pragmatica.temper.v2.agent.unit.RecordBuilder;
+import org.pragmatica.temper.v2.agent.unit.RecordFindings;
+import org.pragmatica.temper.v2.agent.unit.SealFacts;
+import org.pragmatica.temper.v2.agent.window.Window;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
+import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
+import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
+import org.pragmatica.temper.v2.protocol.spec.NetMode;
+import org.pragmatica.temper.v2.protocol.spec.Spec;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// C-MUTATE-WIRE-2: the record's `mutate` block is what the driver sealed in `<out>/<id>/rows` (`DiskRowSink`'s `{id, outcome}` files), read by the production `ReportFindings` and carried by `RecordBuilder`.
+/// A whole row only: a `.tmp` left by a sealing that did not finish is not a row. A row that cannot be read is the seal's degrade (`unreadable`), never a block missing a mutant without a word.
+class MutateRowsBecomeTheMutateBlockTest {
+    private static final TicketId ID = TicketId.fromWire("abcdefghij12");
+
+    private static Spec mutate() {
+        return Spec.spec("pragmaticalabs/temper", StartPathFixture.HEAD, JobKind.MUTATE, List.of("compile"), List.of(), List.of(), Option.none(), 1, false, List.of("m1", "m2"), false, NetMode.HOST, Option.some(3600)).unwrap();
+    }
+
+    private static Path run(Path out) throws IOException {
+        var run = Files.createDirectories(out.resolve(ID.value()));
+
+        Files.writeString(run.resolve("marker"), "1000\n");
+
+        return run;
+    }
+
+    private static TicketRecord sealed(Path out, Path workspaces, Exit exit) {
+        var found = ReportFindings.reportFindings(workspaces, out)
+                                  .findings(ID, Option.some(mutate()))
+                                  .fold(cause -> RecordFindings.absent(FindingsAbsent.unreadable(cause.message())), findings -> findings);
+        var at = UtcInstant.fromWire("2026-12-07T08:00:00Z");
+        var window = Window.window(WindowKills.NONE, new WindowDeltas(0, List.of(), 0, 0, 0, 0, false, false));
+
+        return RecordBuilder.recordBuilder(ID, "host", 1, "agent", at, Option.some(mutate()), false)
+                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window), found, Option.none())
+                            .unwrap();
+    }
+
+    @Test
+    void theSealedRowsAreTheBlock_andAHalfWrittenTmpIsNotARow(@TempDir Path out, @TempDir Path workspaces) throws IOException {
+        var rows = Files.createDirectories(run(out).resolve("rows"));
+
+        Files.writeString(rows.resolve("m1.json"), "{\"id\":\"m1\",\"outcome\":\"RED\"}");
+        Files.writeString(rows.resolve("m2.json"), "{\"id\":\"m2\",\"outcome\":\"SURVIVED\"}");
+        Files.writeString(rows.resolve("m3.json.tmp"), "{\"id\":\"m3\",\"outc");
+
+        var record = sealed(out, workspaces, Exit.Exited.exited(0));
+
+        assertThat(record.mutate().isPresent()).as("the mutate block").isTrue();
+        assertThat(record.mutate().unwrap().rows()).containsExactlyInAnyOrderEntriesOf(Map.of("m1", MutantOutcome.RED, "m2", MutantOutcome.SURVIVED));
+        assertThat(record.findingsAbsent().isPresent()).as("findings absent: " + record.findingsAbsent()).isFalse();
+    }
+
+    @Test
+    void noRowsDirectory_isABlockOfZeroRows_notAMissingBlock(@TempDir Path out, @TempDir Path workspaces) throws IOException {
+        run(out);
+
+        var record = sealed(out, workspaces, Exit.Exited.exited(16));
+
+        assertThat(record.mutate().isPresent()).as("the mutate block of a run that sealed no row").isTrue();
+        assertThat(record.mutate().unwrap().rows()).isEmpty();
+    }
+
+    @Test
+    void aRowThatCannotBeRead_isUnreadableFindings_andNoBlock(@TempDir Path out, @TempDir Path workspaces) throws IOException {
+        var rows = Files.createDirectories(run(out).resolve("rows"));
+
+        Files.writeString(rows.resolve("m1.json"), "{\"id\":\"m1\",\"outcome\":\"RED\"}");
+        Files.writeString(rows.resolve("m2.json"), "not json");
+
+        var record = sealed(out, workspaces, Exit.Exited.exited(0));
+
+        assertThat(record.findingsAbsent().isPresent()).as("a corrupt row is unreadable findings").isTrue();
+        assertThat(record.mutate().isPresent()).as("no block from a corrupt row").isFalse();
+    }
+}

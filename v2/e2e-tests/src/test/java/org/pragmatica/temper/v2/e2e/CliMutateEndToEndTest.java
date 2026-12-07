@@ -11,13 +11,28 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.adapter.ReportFindings;
 import org.pragmatica.temper.v2.agent.mutate.adapter.JobFile;
+import org.pragmatica.temper.v2.agent.unit.RecordBuilder;
+import org.pragmatica.temper.v2.agent.unit.RecordFindings;
+import org.pragmatica.temper.v2.agent.unit.SealFacts;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
+import org.pragmatica.temper.v2.agent.window.Window;
 import org.pragmatica.temper.v2.cli.SubmitRequest;
 import org.pragmatica.temper.v2.cli.adapter.Main;
 import org.pragmatica.temper.v2.cli.adapter.Wiring;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.record.Exit;
+import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
+import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.record.TicketRecord;
+import org.pragmatica.temper.v2.protocol.record.WindowDeltas;
+import org.pragmatica.temper.v2.protocol.record.WindowKills;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.FailureKind;
+import org.pragmatica.temper.v2.protocol.verdict.Verdict;
+import org.pragmatica.temper.v2.protocol.verdict.VerdictRules;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 
@@ -81,7 +96,89 @@ class CliMutateEndToEndTest {
         assertThatTheUnitLaunchesTheDriver(work, temperd.onlyTicket());
     }
 
+    /// C-MUTATE-WIRE-2, the verdict half: the rows the driver sealed in `<out>/rows` are the record's `mutate` block, so the kills of the run reach the controller. The driver is a recorder that
+    /// seals two rows the way `DiskRowSink` does (`{id, outcome}`), one killed and one that survived.
+    @Test
+    void theDriversRows_areTheKillsInTheRecordsMutateBlock() throws Exception {
+        var work = repository();
+        var stored = submitted(work);
+        var ran = runUnit(work, stored, "rows=\"$(dirname \"$2\")/rows\"\nmkdir -p \"$rows\"\n"
+                                        + "printf '{\"id\":\"m1\",\"outcome\":\"RED\"}' > \"$rows/m1.json\"\n"
+                                        + "printf '{\"id\":\"m2\",\"outcome\":\"SURVIVED\"}' > \"$rows/m2.json\"\nexit 0\n");
+
+        assertThat(ran.code()).as("job.sh: " + ran.output()).isZero();
+
+        var record = sealed(ran, stored, Exit.Exited.exited(ran.code()));
+
+        assertThat(record.mutate().isPresent()).as("the record's mutate block of a mutate ticket").isTrue();
+        assertThat(record.mutate().unwrap().rows()).as("the kills from the driver's rows")
+                                                   .containsExactlyInAnyOrderEntriesOf(Map.of("m1", MutantOutcome.RED, "m2", MutantOutcome.SURVIVED));
+    }
+
+    /// The control-red end (G6): the driver exits 16 before any mutant is built, so there is no row; the record holds the exit 16 and a block with zero kills, and its verdict is `FAILED(control-red)`.
+    @Test
+    void aControlRedDriver_exit16_isARecordWithAMutateBlockOfZeroKills() throws Exception {
+        var work = repository();
+        var stored = submitted(work);
+        var ran = runUnit(work, stored, "exit 16\n");
+
+        assertThat(ran.code()).as("job.sh: " + ran.output()).isEqualTo(16);
+
+        var record = sealed(ran, stored, Exit.Exited.exited(ran.code()));
+
+        assertThat(record.mutate().isPresent()).as("the record's mutate block of a control-red mutate ticket").isTrue();
+        assertThat(record.mutate().unwrap().rows().values()).as("no kill, no row with a verdict").noneMatch(MutantOutcome::carriesVerdict);
+        assertThat(VerdictRules.verdict(record).unwrap()).isEqualTo(Verdict.Failed.failed(FailureKind.CONTROL_RED));
+    }
+
+    private LiveTemperd.Stored submitted(Path work) throws Exception {
+        var spec = work.resolve(".temper/mutants.json");
+        var answer = Main.run(List.of("mutate", "--src", work.toString(), "--spec", spec.toString(), "--base", "HEAD~1", "--repo", REPO, "--lane", LANE, "--mem", "8", "--deadline", "10", "--",
+                                      "verify", "-pl", "v2"),
+                              Map.of("TEMPER_URL", temperd.url(), "TEMPER_KEY", LiveTemperd.KEY)::get);
+
+        assertThat(answer.code()).as("the verb: " + answer.err()).isZero();
+
+        return temperd.onlyTicket();
+    }
+
+    /// The seal as the agent does it: the findings from the production `ReportFindings` (a failed read is `unreadable`, the seal's own degrade, `Sealer.expected`), the record from `RecordBuilder`.
+    private TicketRecord sealed(Ran ran, LiveTemperd.Stored stored, Exit exit) {
+        var found = ReportFindings.reportFindings(ran.workspaces(), directory.resolve("out"))
+                                  .findings(ran.id(), Option.some(stored.spec()))
+                                  .fold(cause -> RecordFindings.absent(FindingsAbsent.unreadable(cause.message())), findings -> findings);
+        var window = Window.window(WindowKills.NONE, new WindowDeltas(0, List.of(), 0, 0, 0, 0, false, false));
+        var at = UtcInstant.fromWire("2026-12-07T08:00:00Z");
+
+        return RecordBuilder.recordBuilder(ran.id(), "e2e-host", 1, "agent", at, Option.some(stored.spec()), false)
+                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window), found, Option.none())
+                            .unwrap();
+    }
+
     private void assertThatTheUnitLaunchesTheDriver(Path work, LiveTemperd.Stored stored) throws Exception {
+        var ran = runUnit(work, stored, "echo \"ARGS=$*\" > \"$STUB_DRIVER\"\ncp \"$2\" \"$STUB_DRIVER.job\"\n");
+        var id = ran.id();
+        var workspace = ran.workspaces().resolve(id.value());
+        var out = ran.out();
+
+        assertThat(ran.code()).as("job.sh: " + ran.output()).isZero();
+        assertThat(Files.exists(directory.resolve("mvn.calls")) ? Files.readString(directory.resolve("mvn.calls")) : "")
+                .as("a mutate ticket ran mvn in job.sh, as a build, instead of handing over to the driver").isEmpty();
+        assertThat(directory.resolve("driver.seen")).as("the driver was never started").exists();
+        assertThat(Files.readString(directory.resolve("driver.seen"))).contains("ARGS=mutate " + out + "/mutate-job.json");
+
+        var job = ProtocolJson.mapper().readString(Files.readString(directory.resolve("driver.seen.job")), JobFile.class).unwrap();
+
+        assertThat(job.workspace()).isEqualTo(workspace.toString());
+        assertThat(job.mutants()).isEqualTo(".temper/mutants.json");
+        assertThat(job.budget()).isEqualTo(stored.budget());
+    }
+
+    /// What one run of the unit's `job.sh` left: its exit, its output, the ticket's id, and the agent's directories (`<ws>/<id>` the workspace, `<out>/<id>` the out directory).
+    private record Ran(int code, String output, TicketId id, Path workspaces, Path out) {}
+
+    /// The unit as the agent starts it: `UnitArgv`'s vector for the stored spec, run by the real `job.sh`, whose driver (`TEMPER_MUTATE_CMD`) is a recorder running `driverBody`.
+    private Ran runUnit(Path work, LiveTemperd.Stored stored, String driverBody) throws Exception {
         var id = TicketId.fromWire(stored.id());
         var mirror = directory.resolve("mirrors").resolve(REPO + ".git");
         var workspace = directory.resolve("ws").resolve(id.value());
@@ -95,7 +192,7 @@ class CliMutateEndToEndTest {
         git(mirror, "worktree", "add", "--detach", workspace.toString(), stored.spec().sha());
         Files.writeString(bin.resolve("mvn"), "#!/usr/bin/env bash\necho \"ARGS=$*\" >> \"$STUB_CALLS\"\nexit 0\n");
         bin.resolve("mvn").toFile().setExecutable(true);
-        Files.writeString(driver, "#!/usr/bin/env bash\necho \"ARGS=$*\" > \"$STUB_DRIVER\"\ncp \"$2\" \"$STUB_DRIVER.job\"\n");
+        Files.writeString(driver, "#!/usr/bin/env bash\n" + driverBody);
         driver.toFile().setExecutable(true);
         Files.writeString(directory.resolve("proc-cgroup"), "0::/user.slice/temper-job-" + id.value() + ".service\n");
 
@@ -116,17 +213,7 @@ class CliMutateEndToEndTest {
         var process = builder.start();
         var output = new String(process.getInputStream().readAllBytes());
 
-        assertThat(process.waitFor()).as("job.sh: " + output).isZero();
-        assertThat(Files.exists(directory.resolve("mvn.calls")) ? Files.readString(directory.resolve("mvn.calls")) : "")
-                .as("a mutate ticket ran mvn in job.sh, as a build, instead of handing over to the driver").isEmpty();
-        assertThat(directory.resolve("driver.seen")).as("the driver was never started").exists();
-        assertThat(Files.readString(directory.resolve("driver.seen"))).contains("ARGS=mutate " + out + "/mutate-job.json");
-
-        var job = ProtocolJson.mapper().readString(Files.readString(directory.resolve("driver.seen.job")), JobFile.class).unwrap();
-
-        assertThat(job.workspace()).isEqualTo(workspace.toString());
-        assertThat(job.mutants()).isEqualTo(".temper/mutants.json");
-        assertThat(job.budget()).isEqualTo(stored.budget());
+        return new Ran(process.waitFor(), output, id, directory.resolve("ws"), out);
     }
 
     /// Two commits: the base, and the head that adds the definitions file at the fixed path.
