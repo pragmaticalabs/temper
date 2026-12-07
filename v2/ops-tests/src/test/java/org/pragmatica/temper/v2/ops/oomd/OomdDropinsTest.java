@@ -192,6 +192,44 @@ class OomdDropinsTest {
         assertThat(h.acts()).as("<<off made no act>>").isEqualTo(acts);
     }
 
+    /// I3 for the MARKER row (v265b m27): a marker with other bytes is not ours, so `on` and `off` refuse, whichever the state of oomd; `off` never
+    /// stops an oomd for a marker it did not write and never deletes that file.
+    static Stream<String> foreignMarkerBytes() {
+        return Stream.of("# written by the owner\n", MARKER_TEXT + "\n", MARKER_TEXT.substring(0, MARKER_TEXT.length() - 1), "");
+    }
+
+    @ParameterizedTest
+    @MethodSource("foreignMarkerBytes")
+    void onOverAMarkerThatIsNotOursRefusesAndChangesNothing(String foreign) throws Exception {
+        var h = host("pkg");
+
+        h.put(MARKER_ROW, foreign);
+        var out = h.run("on");
+
+        assertThat(out.rc()).as("<<a foreign marker is refused before any write>> " + out.output()).isEqualTo(REFUSE);
+        assertThat(h.get(MARKER_ROW)).as("<<the foreign marker bytes stay>>").isEqualTo(foreign);
+        assertThat(h.files().keySet()).as("<<no row was written>>").containsExactly(MARKER_ROW);
+        assertThat(h.acts()).as("<<no systemctl act>>").isEmpty();
+    }
+
+    @ParameterizedTest
+    @MethodSource("foreignMarkerBytes")
+    void offOverAMarkerThatIsNotOursRefusesStopsNothingAndRemovesNothing(String foreign) throws Exception {
+        var h = host("pkg");
+
+        assertThat(h.run("on").rc()).isZero();
+        var acts = h.acts();
+
+        h.put(MARKER_ROW, foreign);
+        var out = h.run("off");
+
+        assertThat(out.rc()).as("<<off refuses a marker it did not write>> " + out.output()).isEqualTo(REFUSE);
+        assertThat(h.get(MARKER_ROW)).as("<<the foreign marker stays>>").isEqualTo(foreign);
+        assertThat(h.has(USER_ROW) && h.has(SLICE_ROW)).as("<<the rows stay: refused before any removal>>").isTrue();
+        assertThat(h.acts()).as("<<off stopped nothing and reloaded nothing>>").isEqualTo(acts);
+        assertThat(h.flagged("active")).as("<<oomd still runs>>").isTrue();
+    }
+
     /// I2: a unit directory that is a link (to anywhere) is refused before ANY write: rc 12, the link's target and the other rows untouched.
     static Stream<String> unitDirectories() {
         return DIRS.stream();
