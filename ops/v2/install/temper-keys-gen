@@ -6,7 +6,8 @@ Makes DIR (mode 0700; it must not exist: an old key set is never overwritten, be
   temperd.env    root:root 0600 on the host: TERRA_API_KEYS__{AGENT,TUNNEL,SUBMIT,ADMIN}__KEY and TERRA_DATABASE__JDBC_URL
   temper2-pg.pw  root:root 0600: the database password
   tunnel.env     root:root 0600: TEMPER_TUNNEL_KEY
-  tunnel-key     root:temper 0640: the tunnel's ssh private key (ed25519); tunnel-key.pub is its public half (not secret: the provisioner's input)
+  tunnel-key     root:temper 0640: the tunnel's ssh private key (ed25519); tunnel-key.pub is its public half (not secret: the provisioner's input;
+                 the restrict/permitlisten line that confines it on a cloud host is added by temper-provision --tunnel-key (T2), never here)
   agent.env      root:temper 0640: TEMPER_AGENT_KEY (one key shared by every agent, C-INSTALL-PLAN G11)
   bigboy.tar     the five files above, for `temper-keys place` on the controller host
   agent.tar      agent.env alone, for `temper-keys place` on a cloud host

@@ -3,7 +3,8 @@
 
   temper-keys gen DIR [--ssh-keygen PATH]       the owner's machine: new keys into the new 0700 directory DIR (the work of temper-keys-gen)
   temper-keys place [--live TIP]                a host, as root: a tar of key files on STDIN, written through root-io. DRY unless --live <tip>
-  temper-keys check controller|agent            a host: refuses unless every key file of the set is present with its owner, group and mode
+  temper-keys check controller|agent            a host: refuses unless every key file of the set is present with its owner, group and mode AND the stamp says one
+                                                generation was placed whole
 
 The owner pipes the tar from the owner's own machine (C-INSTALL-PLAN G6): `ssh -t siy@bigboy 'sudo LIB/install/temper-keys place --live TIP' < keys/bigboy.tar`; the shell
 that opens the redirect is the owner's, never root's. `place` accepts exactly the five controller files (bigboy.tar) or exactly agent.env (agent.tar, the cloud
@@ -18,6 +19,14 @@ hosts). The table (G5), all in /etc/temper:
 No value is ever read back, printed or logged (I2): a tar member is checked by form in memory, and `check` reads the owner, group and mode only (I3). A key set that
 disagrees with itself (the agent key of agent.env is not the controller's, the password of the pw file is not the one in the JDBC URL, two API keys the same, a blank
 key) is REFUSED, because the host would come up unable to talk to itself.
+
+ONE GENERATION (INSTALL G11, C-V268-R1 F1). The five files are five root-io renames, so root-io cannot switch them as one step. The live set is kept to one
+generation by a non-secret stamp instead: /etc/temper/keys.gen (root:root 0644), one line `<state> <set> <gen>`, state `switching` or `complete`, gen 16 random hex
+digits (derived from no secret). `place --live` writes `switching` BEFORE its first key file and `complete` AFTER the last one and its table check. A kill, a crash or a
+power loss in between leaves `switching`, and `check` refuses it, naming the interrupted switch; a re-run of `place --live` with any valid tar rewrites every file and
+completes the stamp. `check` never reads a key file's content (I2), so a key file edited by hand outside `place` is not seen: that is the honest limit. The
+readers that never call `check` (systemd reading an EnvironmentFile, a preflight that tests modes itself) are stopped only by a unit `ExecStartPre=+... check` or a
+preflight that calls it: those lines belong to the unit's and the installer's own lanes.
 
 Exit: 0 done, 1 REFUSE (nothing was changed), 2 RED (a write failed or a file differs after it: state may have changed) or a usage error.
 Test seam: --root DIR --tools DIR --seam-anchor DIR --seam-uid N [--seam-gid G]: a fake root, its fake `stat` and root-io's own seam (refused with the real root).
@@ -35,6 +44,8 @@ GEN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "temper-keys-gen"
 NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "temper2-pg.names")  # the one source of the database's user, name and port
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 INPUT_DIR = "/etc/temper"
+STAMP = INPUT_DIR + "/keys.gen"
+STAMP_FORM = re.compile(rb"(?P<state>switching|complete) (?P<set>controller|agent) (?P<gen>[0-9a-f]{16})\n")
 TIP = re.compile(r"[0-9a-f]{7,40}")
 MAX_TAR, MAX_MEMBER = 1 << 20, 16384
 # name -> (mode, group): the G5 table. The group None is root's own.
@@ -196,17 +207,43 @@ def check_set(ctx, which):
     return problems, shown
 
 
+def check_stamp(ctx, which):
+    """(problems, ok lines): the stamp of the generation, non-secret and read as trusted. `controller` needs a stamp of the controller set; `agent` takes either (the
+    controller set holds agent.env). A `switching` stamp is an interrupted `place --live`: the files may be of two generations."""
+    r = rio(ctx, "read", STAMP)
+    if r.returncode == 10:
+        return ["%s: missing (no `place --live` completed this set; run it with the owner's tar)" % STAMP], []
+    found = STAMP_FORM.fullmatch(r.stdout) if r.returncode == 0 else None
+    if not found:
+        return ["%s: cannot be read as `<state> <set> <gen>` (root-io rc %d: %s)" % (STAMP, r.returncode, said(r))], []
+    state, placed, gen = found.group("state").decode(), found.group("set").decode(), found.group("gen").decode()
+    if state != "complete":
+        return ["%s: a switch to generation %s was interrupted (the files may be of two generations); re-run `place --live <tip>` with the same tar" % (STAMP, gen)], []
+    if placed != which and not (placed == "controller" and which == "agent"):
+        return ["%s: generation %s placed the %s set only, not the %s set" % (STAMP, gen, placed, which)], []
+    return [], ["ok %s %s %s %s" % (STAMP, state, placed, gen)]
+
+
 # ---- subcommands -------------------------------------------------------------------------------------------------------------
 
 def do_check(ctx, args):
     problems, shown = check_set(ctx, args.set)
+    more, ok_stamp = check_stamp(ctx, args.set)
+    problems, shown = problems + more, shown + ok_stamp
     for line in shown:
         print(line)
     if problems:
         for line in problems:
             print(line, file=sys.stderr)
-        raise Refuse("the %s key files differ from the table (%d problem%s); nothing was changed" % (args.set, len(problems), "" if len(problems) == 1 else "s"))
+        raise Refuse("the %s key files are not one placed generation matching the table (%d problem%s); nothing was changed" % (args.set, len(problems), "" if len(problems) == 1 else "s"))
     return 0
+
+
+def stamp(ctx, state, which, gen):
+    """The one non-secret fact `check` reads. Written through root-io like every file; a failure is RED (state may have changed)."""
+    r = rio(ctx, "write", "--mode", "0644", STAMP, data=("%s %s %s\n" % (state, which, gen)).encode())
+    if r.returncode != 0:
+        raise Red("write %s (%s) failed (root-io rc %d: %s)" % (STAMP, state, r.returncode, said(r)))
 
 
 def do_place(ctx, args):
@@ -224,13 +261,16 @@ def do_place(ctx, args):
     for name in SETS[which]:
         mode, group = FILES[name]
         print("plan write %s/%s %s root:%s" % (INPUT_DIR, name, mode, group or "root"))
+    print("plan write %s 0644 root:root (the stamp: switching before, complete after)" % STAMP)
     if args.live is None:
         print("DRY: nothing written. Re-run with --live <tip> to place the %s files." % which)
         return 0
     placed = []
+    gen = os.urandom(8).hex()
     made = rio(ctx, "mkdir", "-p", "--mode", "0755", INPUT_DIR)
     if made.returncode != 0:
         raise Refuse("mkdir %s: root-io rc %d: %s" % (INPUT_DIR, made.returncode, said(made)))
+    stamp(ctx, "switching", which, gen)
     for name in SETS[which]:
         mode, group = FILES[name]
         path = INPUT_DIR + "/" + name
@@ -240,10 +280,12 @@ def do_place(ctx, args):
         placed.append(name)
     problems, _ = check_set(ctx, which)
     if problems:
-        raise Red("the files are written but differ from the table: " + "; ".join(problems))
+        raise Red("the files are written but differ from the table: " + "; ".join(problems) + "; the stamp stays `switching`")
+    stamp(ctx, "complete", which, gen)
     for name in SETS[which]:
         mode, group = FILES[name]
         print("placed %s/%s %s root:%s" % (INPUT_DIR, name, mode, group or "root"))
+    print("generation %s" % gen)
     print("tip %s" % args.live)
     return 0
 
