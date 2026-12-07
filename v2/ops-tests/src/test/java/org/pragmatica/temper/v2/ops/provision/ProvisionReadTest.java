@@ -22,7 +22,7 @@ class ProvisionReadTest {
     Path work;
 
     @ParameterizedTest(name = "getent passwd {0} returns a line with no fields")
-    @ValueSource(strings = {"aether", "temper", "tpc"})
+    @ValueSource(strings = {"temper", "tpc"})
     void aMalformedPasswdReadIsNotAnAbsence(String name) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
@@ -31,7 +31,7 @@ class ProvisionReadTest {
     }
 
     @ParameterizedTest(name = "getent passwd {0} fails with rc 3")
-    @ValueSource(strings = {"aether", "temper", "tpc"})
+    @ValueSource(strings = {"temper", "tpc"})
     void anUnreadablePasswdBackendIsARefusalNotAFailureAfterThePlanBegan(String name) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 

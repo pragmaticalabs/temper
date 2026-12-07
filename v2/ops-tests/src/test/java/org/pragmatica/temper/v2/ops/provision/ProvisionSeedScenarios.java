@@ -52,13 +52,14 @@ final class ProvisionSeedScenarios {
         var tip = f.tip();
         var r = f.live(script);
 
-        assertThat(r.rc()).as("<<RUN-CRASH seedArgv rc>> %s", r.out()).isZero();
-
+        // the argv and the environment are read BEFORE the exit code: a seed-host that is given a wrong argv may also fail the run later (the ledger line it wrote), and the
+        // assertion that names the argv must be the one that fires.
         var argv = Files.readAllLines(work.resolve("seed-argv.log"));
 
         assertThat(argv).as("<<seedArgv one apply>>").hasSize(1);
         assertThat(argv.get(0)).as("<<seedArgv exact argv>>").isEqualTo(seedArgv(f, tip, ""));
         assertThat(Files.readString(work.resolve("seed-env.log")).strip()).as("<<seedArgv the environment carries no PROVISION_ROOT>>").isEqualTo("PROVISION_ROOT=unset");
+        assertThat(r.rc()).as("<<RUN-CRASH seedArgv rc>> %s", r.out()).isZero();
     }
 
     static void throughAndMoveArePassedAsGiven(Path script, Path work) throws Exception {

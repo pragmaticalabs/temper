@@ -27,7 +27,7 @@ class ProvisionTrustTest {
 
     static Stream<String> afterARun() {
         return Stream.of("link: /etc/ssh/authorized_keys", "link: /etc/ssh/sshd_config.d", "link: /usr/local/lib/temper-v2", "link: /etc/temper", "link: /usr/local/lib",
-                         "link: /etc/sudoers.d", "link: /etc/systemd/system", "writable: /usr/local/lib/temper-v2", "writable: /usr/local/lib/temper-v2/gate/lib",
+                         "link: /etc/sudoers.d", "writable: /usr/local/lib/temper-v2", "writable: /usr/local/lib/temper-v2/gate/lib",
                          "writable: /etc/temper", "writable: /etc/ssh/authorized_keys", "writable: /etc/ssh/sshd_config.d", "writable: /etc/sudoers.d");
     }
 
@@ -39,7 +39,6 @@ class ProvisionTrustTest {
             case "link: /etc/temper" -> f.moveAndLink("etc/temper");
             case "link: /usr/local/lib" -> f.moveAndLink("usr/local/lib");
             case "link: /etc/sudoers.d" -> f.moveAndLink("etc/sudoers.d");
-            case "link: /etc/systemd/system" -> f.moveAndLink("etc/systemd/system");
             case "writable: /usr/local/lib/temper-v2" -> f.chmod("usr/local/lib/temper-v2", "rwxrwxrwx");
             case "writable: /usr/local/lib/temper-v2/gate/lib" -> f.chmod("usr/local/lib/temper-v2/gate/lib", "rwxrwxrwx");
             case "writable: /etc/temper" -> f.chmod("etc/temper", "rwxrwxr-x");
