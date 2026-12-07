@@ -232,7 +232,7 @@ final class SealFixture {
     }
 
     private Sealer sealerOver(RendersEnvironment commands) {
-        return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, findings, DiskArchiveStore.diskArchiveStore(archives));
+        return Sealer.sealer(commands, MANAGER, window(), BookStores.jsonStore(files), codec, writer, stopper, findings, DiskArchiveStore.diskArchiveStore(archives, archives.resolveSibling("no-ws"), archives.resolveSibling("no-out")));
     }
 
     private Result<CommandOutput> underManager(String uid, List<String> argv) {

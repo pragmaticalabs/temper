@@ -39,7 +39,14 @@ public sealed interface ArchiveParts {
     String ROOT = "reports";
     String ENTRY = "report";
 
+    /// A ticket the unit left no output for (it never started: no `<out>/<id>`) has nothing to write; the parts stay as they are, and a part proven absent reads as empty.
     static Result<Unit> written(Path ticket, Path workspace, Path run) {
+        return Files.isDirectory(run, LinkOption.NOFOLLOW_LINKS)
+               ? produced(ticket, workspace, run)
+               : success(unit());
+    }
+
+    private static Result<Unit> produced(Path ticket, Path workspace, Path run) {
         return Result.lift(unusable(ticket),
                            (ThrowingFn0<Path>)() -> Files.createDirectories(ticket))
                      .flatMap(_ -> logWritten(ticket.resolve(UploadPaths.LOG_TAIL),

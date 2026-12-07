@@ -21,7 +21,6 @@ import org.pragmatica.temper.v2.agent.upload.UploadPaths;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.pragmatica.lang.Result.success;
-import static org.pragmatica.lang.Unit.unit;
 
 
 /// The archive on the ticket's directory (`tickets/<id>/`). It reads `log-tail.txt` and `reports.xml` (S4's seal writes them), and a
@@ -32,21 +31,9 @@ import static org.pragmatica.lang.Unit.unit;
 public sealed interface DiskArchiveStore {
     String SIBLING = UploadPaths.ARCHIVE + ".tmp";
 
-    /// The archive of a run whose parts are already on the ticket's directory (no producer: tests that plant them).
-    static ArchiveStore diskArchiveStore(Path tickets) {
-        return diskArchiveStore(tickets, id -> success(unit()));
-    }
-
     /// The production archive: at the seal, `ArchiveParts` writes `log-tail.txt` and `reports.xml` from what the unit left in `out` and the workspace in `workspaces`
     /// (each under the ticket's id), then they are read as the parts of the archive.
     static ArchiveStore diskArchiveStore(Path tickets, Path workspaces, Path out) {
-        return diskArchiveStore(tickets,
-                                id -> ArchiveParts.written(tickets.resolve(id.value()),
-                                                           workspaces.resolve(id.value()),
-                                                           out.resolve(id.value())));
-    }
-
-    private static ArchiveStore diskArchiveStore(Path tickets, Fn1<Result<Unit>, TicketId> producer) {
         return new ArchiveStore() {
             @Override
             public Result<Archive> assemble(TicketId id) {
