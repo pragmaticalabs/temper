@@ -63,7 +63,7 @@ class SeedHostTermsTest {
 
         refused(fx.apply("--q0", "0"), before);
         refused(fx.apply("--q0", "8GB"), before);
-        refused(fx.apply("--q0", "-8G"), before);
+        refused(fx.apply("--q0=-8G"), before);
     }
 
     @Test

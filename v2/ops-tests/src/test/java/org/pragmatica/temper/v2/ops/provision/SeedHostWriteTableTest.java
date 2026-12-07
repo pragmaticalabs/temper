@@ -60,7 +60,7 @@ class SeedHostWriteTableTest {
             assertThat(row).hasSize(4);
             assertThat(row[1]).isIn("S2", "S3");
             assertThat(row[2]).isIn("file", "dir", "link", "tdir", "ledger");
-            assertThat(row[3]).startsWith("/").doesNotContain("..");
+            assertThat(row[3]).matches("(/|<home>/).*").doesNotContain("..");
         }
     }
 

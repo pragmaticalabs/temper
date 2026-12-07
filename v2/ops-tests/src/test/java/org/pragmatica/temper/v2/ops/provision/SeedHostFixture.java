@@ -266,6 +266,7 @@ final class SeedHostFixture {
 
         command.addAll(seam());
         command.addAll(List.of(extra));
+        tighten();
 
         return run(command);
     }
@@ -275,6 +276,7 @@ final class SeedHostFixture {
 
         command.addAll(seam());
         command.addAll(List.of(extra));
+        tighten();
 
         return run(command);
     }
@@ -314,6 +316,7 @@ final class SeedHostFixture {
         var command = new ArrayList<String>(List.of(install(SCRIPT).toString()));
 
         command.addAll(List.of(args));
+        tighten();
 
         return run(command);
     }
@@ -403,15 +406,34 @@ final class SeedHostFixture {
         return "2026-12-07T10:00:00Z " + act + " " + "11".repeat(16) + " " + "22".repeat(16) + " " + REV + " " + TIP;
     }
 
+    /// root-io refuses a path that is group- or other-writable, and the test process may run under umask 002: every file and directory under the root loses those bits (the
+    /// other bits stay as a test set them).
     void tighten() throws IOException {
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes a) throws IOException {
-                Files.setPosixFilePermissions(d, PosixFilePermissions.fromString("rwxr-xr-x"));
+                strip(d);
+
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path p, BasicFileAttributes a) throws IOException {
+                if (!a.isSymbolicLink()) {
+                    strip(p);
+                }
 
                 return FileVisitResult.CONTINUE;
             }
         });
+    }
+
+    private static void strip(Path p) throws IOException {
+        var perms = Files.getPosixFilePermissions(p);
+
+        if (perms.removeAll(java.util.Set.of(java.nio.file.attribute.PosixFilePermission.GROUP_WRITE, java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE))) {
+            Files.setPosixFilePermissions(p, perms);
+        }
     }
 
     /// Everything makes writable again, so JUnit can delete a tree the script left read-only (the 0555 seed directory).
