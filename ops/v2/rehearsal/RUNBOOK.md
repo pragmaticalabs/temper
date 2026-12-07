@@ -29,7 +29,7 @@ Who: LEAD runs 0.2; CTO reads. Evidence: `EV/00-registers.txt`.
 - The CLI `mutate` verb (GAP-6, C-RUNBOOK-GAPS): a precondition PR on the prod path (level B). Without it step 11 is NOT RUN.
 - oomd-dropins (`ops/v2/provision/oomd-dropins`; leaves the row `oomd-dropins`; the C7 acts refuse 83 without it).
 - Drift.read wiring (the REQUIRED seam; with SourceWorkspace.fromSha and SourceGate.run, folded into #213 per C-REHEARSAL-GAP-LANES).
-- LOGLANE (C-LOGLANE-V4: `log` and `lane --close`; today `temper log` answers usage "the controller serves no log route yet").
+- LOGLANE part 1 only (C-LOGLANE-SPLIT: the controller's log route and the CLI `log`; today `temper log` answers usage "the controller serves no log route yet"). Lane close/reopen moves to after cutover: `lane --close` stays refused with exit 30 (pinned), and no step of this runbook uses lane close or reopen.
 - The `<state>/out/` required-host row (F7) and the out/<id> collection (F4), the one follow-up PR of C-V213 round 2.
 - The pre-rehearsal gate C-V210-ACCEPT: temperd logs every 5xx cause and every alarm raised to stderr: DONE by #228 (bc6999b99, `v2/temperd/src/main/java/org/pragmatica/temper/v2/temperd/fault/FaultLog.java`); the rehearsal's journal row checks it (lead correction of GAP-2).
 - The source-bundle WP (C-S5M-VERBS: `temper build` submits a bundle, never curl) and #214's routed verbs.
