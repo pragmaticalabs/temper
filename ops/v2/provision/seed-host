@@ -115,7 +115,7 @@ def content(row, v):
     if row.arg == "queue-slice":
         return "[Unit]\nDescription=temper party\n\n[Slice]\nMemoryMax=%d\nMemorySwapMax=0\n" % v["Q"]
     if row.arg == "user-manager":
-        return "[Service]\nSlice=temper.slice\nDelegate=yes\nOOMScoreAdjust=-950\nManagedOOMMemoryPressure=no\n"
+        return "[Service]\nSlice=temper.slice\nDelegate=yes\nOOMScoreAdjust=-950\nManagedOOMMemoryPressure=auto\n"
     if row.arg == "docker-unit":
         return ("[Unit]\nDescription=temper rootless docker\nConditionUser=temper\n\n[Service]\n"
                 "ExecStart=/usr/bin/dockerd-rootless.sh --data-root %h/.local/share/docker --exec-opt native.cgroupdriver=systemd --bip=10.212.0.1/24 "
