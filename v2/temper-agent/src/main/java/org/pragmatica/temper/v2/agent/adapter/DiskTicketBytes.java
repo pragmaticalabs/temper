@@ -106,9 +106,9 @@ public record DiskTicketBytes(TicketFiles files, HostFiles host, Path root, Stri
 
     private Result<Unit> hashed(TicketId id) {
         return Result.all(findBytes(id, BookPaths.SEALED), acceptedAt(id)).flatMap((found, born) -> found.map(body -> RecordDigest.sha256(body).map(hash -> files.settle(id,
-                                                                                                                                                                   some(hash),
-                                                                                                                                                                   born)))
-                                                                                                   .or(() -> success(unit())));
+                                                                                                                                                                         some(hash),
+                                                                                                                                                                         born)))
+                                                                                                         .or(() -> success(unit())));
     }
 
     /// `accept.json`'s modification time, read here once for the ticket being classified: the collector dates the ticket's collection by it (`GcTickets`), and no later poll reads it (`TicketIndex`). `none` where the ticket has no `accept.json`.
