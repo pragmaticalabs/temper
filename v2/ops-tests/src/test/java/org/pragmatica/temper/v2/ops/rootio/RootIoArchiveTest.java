@@ -159,6 +159,28 @@ class RootIoArchiveTest {
         }
     }
 
+    private static int realMode(Path p) throws IOException {
+        return (Integer) Files.getAttribute(p, "unix:mode", LinkOption.NOFOLLOW_LINKS) & 07777;
+    }
+
+    // The mode is read as the integer the kernel holds: a PosixFilePermission string has no place for setuid, setgid or sticky, so it cannot see them (v262b m25).
+    @ParameterizedTest(name = "entry mode {0}")
+    @ValueSource(ints = {04755, 02755, 01755, 07755, 06777, 04644, 02644, 01644})
+    void noSetuidSetgidOrStickyBitIsInstalledWhateverTheEntryModeSays(int entryMode) throws Exception {
+        var executable = (entryMode & 0111) != 0;
+        var archive = zip(E.mode("f", "F", 0100000 | entryMode), E.mode("bare", "B", entryMode), E.mode("d/", null, 040000 | entryMode), E.file("d/inner", "I"));
+        var out = install(archive, sha(archive), DEST);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+
+        var dest = fx.root.resolve("srv/temper/controller-" + SHA40);
+
+        assertThat(realMode(dest.resolve("f"))).as("<<a file entry typed regular: only the read/exec bits, no 07000 bit>>").isEqualTo(executable ? 0555 : 0444);
+        assertThat(realMode(dest.resolve("bare"))).as("<<a file entry with permission bits only>>").isEqualTo(executable ? 0555 : 0444);
+        assertThat(realMode(dest.resolve("d"))).as("<<a directory entry: 0555, no setgid or sticky>>").isEqualTo(0555);
+        assertThat(realMode(dest)).as("<<the top directory>>").isEqualTo(0555);
+    }
+
     @Test
     void aWrongShaIsRefusedBeforeAnythingIsUnpacked() throws Exception {
         var archive = zip(E.file("a", "A"));
