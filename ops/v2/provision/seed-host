@@ -21,7 +21,7 @@ with equal inputs makes no write call and appends nothing. The ledger line (`see
 row changed or the last seed-host line does not describe the installed rows and terms (a run stopped before its append). `unseed` removes the files and links of
 the table, never a directory, and appends one `unseed` line.
 
-Exit: 0 done, 2 usage, 3 refused (nothing written by this run), 4 a step failed (something may have changed): the provisioner's codes.
+Exit: 0 done, 2 usage, 3 refused (nothing written by this run; after the writes, only the port-range check of I15 refuses, with no ledger line appended), 4 a step failed (something may have changed): the provisioner's codes.
 """
 import argparse
 import hashlib
@@ -36,7 +36,8 @@ ROOT_IO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__
 TEMPER = "temper"
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "dpkg-query": "/usr/bin/dpkg-query", "systemctl": "/usr/bin/systemctl", "setpriv": "/usr/bin/setpriv",
-              "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test", "readlink": "/usr/bin/readlink"}
+              "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test", "readlink": "/usr/bin/readlink", "sysctl": "/usr/sbin/sysctl",
+              "nsenter": "/usr/bin/nsenter", "cat": "/usr/bin/cat"}
 PACKAGES = ("uidmap", "slirp4netns", "passt")
 APPARMOR_PROFILES = "/sys/kernel/security/apparmor/profiles"
 INPUT_DIR = "/etc/temper"
@@ -50,6 +51,12 @@ REV = re.compile(r"^[0-9a-f]{32}$")
 LEDGER_LINE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z ([A-Za-z0-9][A-Za-z0-9._-]*) [0-9a-f]{32} [0-9a-f]{32} "
                          r"([A-Za-z0-9][A-Za-z0-9._-]*) ([0-9a-f]{40})")
 STAGES = ("S2", "S3")
+# the two port ranges (C-R1-TC-PORTS-2): the kernel's outgoing ports (host sysctl) and docker's published ports (the child network namespace) never overlap
+HOST_RANGE, DOCKER_RANGE = (49152, 60999), (32768, 49151)
+RANGE_KEY = "net.ipv4.ip_local_port_range"
+PORTS_CONF = "/etc/sysctl.d/90-temper-ports.conf"
+WRAPPER = "/usr/local/lib/temper-v2/dockerd-narrow"
+DOCKER_DROPIN = "/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf"
 SYSTEM = "/etc/systemd/system"
 # the terms a cap or a check reads
 NEEDED = ("arc_cap", "L", "t_L", "S", "S_min", "reserve", "watermark")
@@ -86,6 +93,9 @@ ROWS = [
     Row("w13", "S3", "file", SYSTEM + "/user.slice.d/90-temper.conf", derived=True, arg="login-cap"),
     Row("w14", "S3", "file", SYSTEM + "/system.slice.d/90-temper.conf", derived=True, arg="standing-cap"),
     Row("w18", "S3", "file", SYSTEM + "/user-<T>.slice.d/90-temper.conf", derived=True, arg="uid-cap"),
+    Row("wp1", "S2", "file", PORTS_CONF, arg="host-ports"),
+    Row("wp2", "S2", "file", WRAPPER, mode=0o755, arg="docker-wrapper"),
+    Row("wp3", "S2", "file", DOCKER_DROPIN, arg="docker-dropin"),
     Row("w12", "S2", "ledger", LEDGER),
 ]
 LEDGER_ROW = ROWS[-1]
@@ -108,6 +118,12 @@ def content(row, v):
                 "ExecStart=/usr/bin/dockerd-rootless.sh --data-root %h/.local/share/docker --exec-opt native.cgroupdriver=systemd --bip=10.212.0.1/24 "
                 "--default-address-pool base=10.213.0.0/16,size=24\nOOMScoreAdjust=-950\nEnvironment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns\n\n"
                 "[Install]\nWantedBy=default.target\n")
+    if row.arg == "host-ports":
+        return "%s = %d %d\n" % (RANGE_KEY, HOST_RANGE[0], HOST_RANGE[1])
+    if row.arg == "docker-wrapper":
+        return ('#!/bin/sh\nnsenter -n"$ROOTLESSKIT_STATE_DIR/netns" sysctl -w %s="%d %d" >&2\nexec dockerd "$@"\n' % (RANGE_KEY, DOCKER_RANGE[0], DOCKER_RANGE[1]))
+    if row.arg == "docker-dropin":
+        return "[Service]\nEnvironment=DOCKERD=%s\n" % WRAPPER
     if row.arg == "login-cap":
         return "[Slice]\nMemoryMax=%d\n" % v["L"]
     if row.arg == "standing-cap":
@@ -464,6 +480,30 @@ def in_use(ctx):
     return bool(host_read(ctx, "systemctl", "list-units", "--user", "-M", TEMPER + "@", "--plain", "--no-legend", "temper-job-*")[1].strip())
 
 
+def parse_range(text, what):
+    f = text.split()
+    if len(f) != 2 or not all(x.isdigit() for x in f) or int(f[0]) > int(f[1]):
+        raise Refuse("%s is not a port range: %r" % (what, text.strip()))
+    return int(f[0]), int(f[1])
+
+
+def check_ports(ctx):
+    """I15 (C-R1-TC-PORTS-2): the host's outgoing range and docker's child-namespace range are disjoint. Read as they are: the host sysctl, and, when docker runs, the
+    child value in its namespace (a docker that is not running will have the wrapper's range, which is a constant of this script)."""
+    host = parse_range(host_read(ctx, "sysctl", "-n", RANGE_KEY)[1].decode("utf-8", "replace"), "the host " + RANGE_KEY)
+    child, where = DOCKER_RANGE, "the range the wrapper sets"
+    pid_file = ctx.p("/run/user/%s/dockerd-rootless/child_pid" % ctx.uid_t)
+    r = as_temper(ctx, "cat", pid_file, ok=(0, 1))
+    if r.returncode == 0:
+        pid = r.stdout.strip()
+        if not pid.isdigit():
+            raise Refuse("%s does not hold a pid" % pid_file)
+        out = host_read(ctx, "nsenter", "-t", pid, "-U", "-n", "--preserve-credentials", "sysctl", "-n", RANGE_KEY)[1]
+        child, where = parse_range(out.decode("utf-8", "replace"), "docker's child " + RANGE_KEY), "docker's range in its namespace"
+    if host[0] <= child[1] and child[0] <= host[1]:
+        raise Refuse("the host range %d-%d overlaps %s %d-%d (restart temper-docker if its range is the old one)" % (host[0], host[1], where, child[0], child[1]))
+
+
 def described(ctx, lines):
     """True when the last seed-host line of the ledger describes the installed rows and terms (a run that stopped before its append does not)"""
     ours = [l.split() for l in (lines or []) if LEDGER_LINE.fullmatch(l) and l.split()[1] == "seed-host"]
@@ -491,16 +531,20 @@ def apply(ctx):
     if restart and not ctx.args.move and in_use(ctx):
         raise Refuse("user@%s must restart to enter temper.slice and a job or the agent is running: stop them, or pass --move" % ctx.uid_t)
     if not changed and finished and not restart:
+        check_ports(ctx)
         print("DONE nothing changed: no ledger line")
         return 0
     ctx.acting = True
     for row in changed:
         land(ctx, row, v)
         print("act  %-4s done" % row.id)
+    if any(r.id == "wp1" for r in changed):
+        ctx.run("sysctl", "-p", ctx.p(PORTS_CONF))
     ctx.run("systemctl", "daemon-reload")
     if restart:
         ctx.run("systemctl", "restart", "user@%s.service" % ctx.uid_t)
         print("act  restart user@%s.service" % ctx.uid_t)
+    check_ports(ctx)
     if not changed and finished:
         print("DONE restarted only: no ledger line")
         return 0
@@ -619,7 +663,7 @@ def main(argv):
             raise Refuse("seed-host needs root")
         return (apply if args.verb == "apply" else unseed)(ctx)
     except Refuse as e:
-        print("REFUSED: %s; nothing was written" % e)
+        print("REFUSED: %s; %s" % (e, "rows were written and NO ledger line was appended: fix it and rerun" if ctx.acting else "nothing was written"))
         return 3
     except (Failed, OSError) as e:
         print("FAILED: %s" % e)
