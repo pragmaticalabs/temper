@@ -300,7 +300,8 @@ class OomdDropinsTest {
             TimeUnit.MILLISECONDS.sleep(20);
         }
         assertThat(h.flagged("reload-started")).as("<<the program is inside the reload>>").isTrue();
-        process.destroy();
+        // Process.destroy() also closes the parent's pipe ends, so the later read throws "Stream closed"; the handle sends only SIGTERM.
+        process.toHandle().destroy();
         h.flag("release");
         var output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
 
