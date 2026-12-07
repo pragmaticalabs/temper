@@ -13,6 +13,7 @@
 # CUTOVER_BIN the directory of the fake host tools. Without them the host's own `/` and /usr/bin are used.
 LC_ALL=C; export LC_ALL
 AETHER=aether
+TEMPER=temper # the account whose user manager holds the v2 agent (design 0); temper-rollback only
 ANCHOR=${CUTOVER_ANCHOR:-}
 R=${CUTOVER_ROOT:-/}
 BIN=${CUTOVER_BIN:-/usr/bin}
@@ -70,23 +71,26 @@ hr() {
   [ "$rc" != 10 ] || { OUT=; return 1; }
   rio_fail "$t $*" "$rc"
 }
-# hrs <scope> systemctl-args: a systemctl read in the system manager or in aether's (--machine form: [unverified: not run on a real host]);
+# um_owner <scope>: the account whose user manager a scope names: user = aether (v1), temper-user = temper (the v2 agent)
+um_owner() { if [ "$1" = temper-user ]; then echo "$TEMPER"; else echo "$AETHER"; fi; }
+# hrs <scope> systemctl-args: a systemctl read in the system manager or in a user manager (--machine form: [unverified: not run on a real host]);
 # the user manager may need a moment to come up, so it is asked up to 5 times; 1 when it never answers (the caller decides)
 hrs() {
   local scope=$1 i=0 rc; shift
   if [ "$scope" = system ]; then hr systemctl "$@"; return; fi
   while :; do
-    if OUT=$("$ROOT_IO" "${RIO_BASE[@]}" --root "$R" "${RIO_TRUST[@]}" host-read -- "$BIN/systemctl" --user --machine="$AETHER@.host" "$@" 2>&1); then return 0; else rc=$?; fi
+    if OUT=$("$ROOT_IO" "${RIO_BASE[@]}" --root "$R" "${RIO_TRUST[@]}" host-read -- "$BIN/systemctl" --user --machine="$(um_owner "$scope")@.host" "$@" 2>&1); then return 0; else rc=$?; fi
     [ "$rc" = 11 ] || rio_fail "systemctl --user $*" "$rc"
     i=$((i + 1)); [ $i -lt 5 ] || return 1
     sleep "$WAIT"
   done
 }
-# sc <system|user> systemctl-args: an ACT on a unit; the user scope goes to aether's user manager, which writes the enable link
+# sc <system|user|temper-user> systemctl-args: an ACT on a unit; the user scope goes to aether's user manager, which writes the enable link;
+# temper-user goes to uid temper's own manager (the v2 agent)
 sc() {
   local scope=$1 i=0; shift
   if [ "$scope" = system ]; then systemctl "$@"; return; fi
-  until systemctl --user --machine="$AETHER@.host" "$@"; do
+  until systemctl --user --machine="$(um_owner "$scope")@.host" "$@"; do
     i=$((i + 1)); [ $i -lt 5 ] || return 1; sleep "$WAIT"
   done
 }

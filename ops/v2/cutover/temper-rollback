@@ -29,8 +29,17 @@ rdc "$HERE/v2-units" || refuse "no unit list $HERE/v2-units"
 V2_LIST=$(grep -v '^[[:space:]]*#' <<< "$OUT")
 
 # --- v2 units and containers to stop: v2-units entries that exist on this host ---
-V2_SYS=() V2_CT=()
+# kinds: system (the system manager), temper-user (a USER unit of uid temper: the bigboy agent), container; any other kind REFUSES
+V2_SYS=() V2_TU=() V2_CT=()
 universe system || refuse "cannot read the system manager (systemctl list-unit-files failed)"
+SYS_UN=$UN TU_UN= TU_ON=0
+if grep -Eq '^[[:space:]]*temper-user[[:space:]]' <<< "$V2_LIST"; then
+  rd /etc/passwd || refuse "no /etc/passwd under $R"
+  if grep -q "^$TEMPER:" <<< "$OUT"; then # an enabled agent returns with its manager, so a manager that does not answer REFUSES (nothing changed yet)
+    universe temper-user || refuse "cannot read uid $TEMPER's user manager (systemctl --user --machine=$TEMPER@.host failed); the agent may be enabled there"
+    TU_UN=$UN TU_ON=1
+  fi
+fi
 containers
 unverified=$(grep -c '# unverified' <<< "$V2_LIST")
 while read -r kind pat; do
@@ -41,8 +50,17 @@ while read -r kind pat; do
         [ -n "$n" ] || continue
         # shellcheck disable=SC2053
         if [[ $n == $pat ]]; then V2_SYS+=("$n"); hit=1; fi
-      done <<< "$UN"
+      done <<< "$SYS_UN"
       [ $hit = 1 ] || echo "note: v2 unit $pat is not on this host (nothing to stop)" >&2;;
+    temper-user)
+      hit=0
+      while read -r n; do
+        [ -n "$n" ] || continue
+        # shellcheck disable=SC2053
+        if [[ $n == $pat ]]; then V2_TU+=("$n"); hit=1; fi
+      done <<< "$TU_UN"
+      why=; [ $TU_ON = 1 ] || why="no account $TEMPER; "
+      [ $hit = 1 ] || echo "note: v2 user unit $pat is not on this host (${why}nothing to stop)" >&2;;
     container)
       if grep -Fqx -- "$pat" <<< "$CT_ALL"; then V2_CT+=("$pat"); else echo "note: v2 container $pat is not on this host (nothing to stop)" >&2; fi;;
     *) refuse "v2-units: cannot read the line '$kind $pat'";;
@@ -59,6 +77,11 @@ for n in ${V2_SYS[@]+"${V2_SYS[@]}"}; do
   props system "$n"; IFS='|' read -r _ ufs as _ <<< "$PROPS"
   ! is_active "$as" || act r1-stop-v2 sc system stop "$n" # act:r1-stop-v2
   ! is_enabled "$ufs" || act r2-disable-v2 sc system disable "$n" # act:r2-disable-v2
+done
+for n in ${V2_TU[@]+"${V2_TU[@]}"}; do # the agent: uid temper's own manager (G-a: stop, then disable, like the system units)
+  props temper-user "$n"; IFS='|' read -r _ ufs as _ <<< "$PROPS"
+  ! is_active "$as" || act r1u-stop-v2-user sc temper-user stop "$n" # act:r1u-stop-v2-user
+  ! is_enabled "$ufs" || act r2u-disable-v2-user sc temper-user disable "$n" # act:r2u-disable-v2-user
 done
 for c in ${V2_CT[@]+"${V2_CT[@]}"}; do
   cstate "$c" || continue
@@ -94,6 +117,10 @@ if [ $LIVE = 1 ]; then
   bad=
   for n in ${V2_SYS[@]+"${V2_SYS[@]}"}; do
     props system "$n"; IFS='|' read -r _ ufs as _ <<< "$PROPS"
+    if is_on "$ufs" "$as"; then bad="$bad${NL}v2 unit still on: $n ($ufs $as)"; fi
+  done
+  for n in ${V2_TU[@]+"${V2_TU[@]}"}; do
+    props temper-user "$n"; IFS='|' read -r _ ufs as _ <<< "$PROPS"
     if is_on "$ufs" "$as"; then bad="$bad${NL}v2 unit still on: $n ($ufs $as)"; fi
   done
   for c in ${V2_CT[@]+"${V2_CT[@]}"}; do

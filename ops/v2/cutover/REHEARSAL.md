@@ -51,3 +51,9 @@ confirm each line below. A check that disagrees is a finding for the fake, not a
   runs as aether, and it cannot see a v1 process whose command line names nothing under those directories.
 - Root starting a v1 unit after the check: root is trusted.
 - A unit enabled both persistently and in /run is recorded `enabled`: the rollback restores the persistent link only.
+
+## The v2 agent's user unit (F5, C-INSTALL-PLAN): each is settled by the rehearsal host, not by the fakes
+- v2-units line `temper-user temper-agent.service`: temper-rollback stops it, then disables it, through `systemctl --user --machine=temper@.host` (uid temper's own manager). Settle [guess]: with the agent active on r1, `temper-rollback --live` leaves `systemctl --user --machine=temper@.host show -p ActiveState -p UnitFileState temper-agent.service` at `inactive` / `disabled`, and `disable --now` as one act would do the same (the script uses two acts).
+- A temper manager that does not answer, while the account exists, REFUSES before any act (an enabled agent returns with its manager). Settle [guess]: stop the manager on r1 (no linger, no session) and confirm the REFUSE text; whether bigboy's temper manager is up without a session depends on linger, which the install owns.
+- No account `temper` on the host: the line is skipped with a note (a host that never had v2).
+- After the rollback: `systemctl list-units 'temper*'` and `systemctl --user --machine=temper@.host list-units 'temper*'` show nothing v2 active.
