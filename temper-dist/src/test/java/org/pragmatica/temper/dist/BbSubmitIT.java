@@ -595,6 +595,94 @@ class BbSubmitIT {
         assertThat(sshCalls()).isEmpty();
     }
 
+    /// BB_PORT_GROUP (O-1207-QUEUE, 3f5ef3777): a v2 ticket must not be host-exclusive, so the value must reach bb-build. Each row goes
+    /// red when the forward (or the known-variable entry, for the warning) is dropped from bb-submit.
+    @Test
+    void submit_forwardsBbPortGroup_zeroAndOne_withoutAnUnforwardedWarning() throws Exception {
+        for (var value : List.of("0", "1")) {
+            var run = submit(noAncestor("BB_PORT_GROUP", value), TARGET, "~/work/co/x", "-B");
+
+            assertThat(run.rc()).as(value + ": " + run.err()).isZero();
+            assertThat(run.err()).as(value).doesNotContain("warning").doesNotContain("BB_PORT_GROUP");
+        }
+
+        assertThat(sshCalls()).extracting(call -> call.get(7))
+                  .containsExactly("BB_OWNER=t3 BB_PORT_GROUP=0 ~/tools/bb-build ~/work/co/x -B",
+                                   "BB_OWNER=t3 BB_PORT_GROUP=1 ~/tools/bb-build ~/work/co/x -B");
+    }
+
+    @Test
+    void aMalformedBbPortGroup_isRefused_beforeAnyConnection() throws Exception {
+        for (var value : List.of("no", "2", "00", "0;id")) {
+            var viaTemper = bbTemper(env("BB_PORT_GROUP",
+                                         value,
+                                         "BB_SUBMIT",
+                                         dir.resolve("absent").toString()),
+                                     "build",
+                                     "t3-x");
+            var viaSubmit = submit(noAncestor("BB_PORT_GROUP", value), TARGET, "work/co/x");
+
+            assertThat(viaTemper.rc()).as("bb-temper BB_PORT_GROUP=" + value).isEqualTo(2);
+            assertThat(viaTemper.err()).contains("BB_PORT_GROUP must be 0 or 1");
+            assertThat(viaSubmit.rc()).as("bb-submit BB_PORT_GROUP=" + value).isEqualTo(2);
+            assertThat(viaSubmit.err()).contains("BB_PORT_GROUP must be 0 or 1");
+        }
+
+        assertThat(sshCalls()).isEmpty();
+    }
+
+    /// A v2 reactor build (`-f v2/pom.xml`) with the caller silent about the group is group 0, through bb-submit.
+    @Test
+    void bbTemper_v2Reactor_withBbPortGroupUnset_submitsGroupZero() throws Exception {
+        var run = bbTemper(noAncestor("BB_SUBMIT", MacScripts.SUBMIT.toString()), "build", "t3-x", "-B", "-f", "v2/pom.xml", "verify");
+
+        assertThat(run.rc()).as(run.err()).isZero();
+        assertThat(run.err()).doesNotContain("warning");
+        assertThat(sshCalls()).singleElement()
+                  .satisfies(call -> assertThat(call.getLast()).isEqualTo("BB_OWNER=t3 BB_PORT_GROUP=0 ~/tools/bb-build ~/work/co/t3-x -B -f v2/pom.xml verify"));
+    }
+
+    /// The caller's own value wins over the v2 default.
+    @Test
+    void bbTemper_v2Reactor_withBbPortGroupOne_keepsOne() throws Exception {
+        var run = bbTemper(noAncestor("BB_SUBMIT", MacScripts.SUBMIT.toString(), "BB_PORT_GROUP", "1"),
+                           "build",
+                           "t3-x",
+                           "-B",
+                           "-f",
+                           "v2/pom.xml",
+                           "verify");
+
+        assertThat(run.rc()).as(run.err()).isZero();
+        assertThat(sshCalls()).singleElement()
+                  .satisfies(call -> assertThat(call.getLast()).isEqualTo("BB_OWNER=t3 BB_PORT_GROUP=1 ~/tools/bb-build ~/work/co/t3-x -B -f v2/pom.xml verify"));
+    }
+
+    /// Without `v2/pom.xml` among the arguments the group is not touched: no BB_PORT_GROUP word reaches bb-build.
+    @Test
+    void bbTemper_withoutAV2Reactor_leavesBbPortGroupUnset() throws Exception {
+        var run = bbTemper(noAncestor("BB_SUBMIT", MacScripts.SUBMIT.toString()), "build", "t3-x", "-B", "-pl", "temper-dist", "verify");
+
+        assertThat(run.rc()).as(run.err()).isZero();
+        assertThat(sshCalls()).singleElement()
+                  .satisfies(call -> assertThat(call.getLast()).isEqualTo("BB_OWNER=t3 ~/tools/bb-build ~/work/co/t3-x -B -pl temper-dist verify"));
+    }
+
+    /// The no-submit fallback path forwards it too: the caller's value, and the v2 default.
+    @Test
+    void bbTemper_withoutBbSubmit_forwardsBbPortGroup_andDefaultsItForAV2Reactor() throws Exception {
+        var absent = dir.resolve("absent").toString();
+        var given = bbTemper(env("BB_SUBMIT", absent, "BB_PORT_GROUP", "1"), "build", "t3-x", "-B");
+        var v2 = bbTemper(env("BB_SUBMIT", absent), "build", "t3-x", "-B", "-f", "v2/pom.xml", "verify");
+
+        assertThat(given.rc()).as(given.err()).isZero();
+        assertThat(v2.rc()).as(v2.err()).isZero();
+        assertThat(given.err()).doesNotContain("BB_PORT_GROUP is set but");
+        assertThat(sshCalls()).extracting(call -> call.get(7))
+                  .containsExactly("BB_OWNER=t3 BB_PORT_GROUP=1 ~/tools/bb-build ~/work/co/t3-x -B ",
+                                   "BB_OWNER=t3 BB_PORT_GROUP=0 ~/tools/bb-build ~/work/co/t3-x -B -f v2/pom.xml verify ");
+    }
+
     /// A BB_* variable that neither tool forwards or reads is named on stderr (one line each) and the build is queued all the
     /// same; through bb-temper and bb-submit together it is named once. Mutation: drop the warning in either tool.
     @Test
