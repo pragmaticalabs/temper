@@ -14,6 +14,7 @@ import static org.pragmatica.lang.io.TimeSpan.timeSpan;
 /// the two `LOST` states included. Red if any row gives another status or another reason. MARKED GUESS (G4): the two headers of row 4h
 /// are not asserted, the slice router has no response-header seam on a success answer.
 class TicketLogAnswerTableTest extends TicketLogTestBase {
+    // Ticket ids are 12 characters of [0-9a-z] (TicketId); a malformed id is refused before the table, as on the ticket GET.
     private static final String SEALED = "SEALED";
 
     private void answers(String id, int status, String reason) throws Exception {
@@ -29,38 +30,38 @@ class TicketLogAnswerTableTest extends TicketLogTestBase {
 
     @Test
     void row1_noTicket_is404UnknownTicket() throws Exception {
-        answers("nosuch", 404, "unknown-ticket");
+        answers("nosuch000000", 404, "unknown-ticket");
     }
 
     @Test
     void row2_sealedByTheController_is404NoRecordNamingTheState() throws Exception {
-        sealedByController("cancelled", "CANCELLED");
-        sealedByController("expired", "EXPIRED");
-        sealedByController("lost-unknown", "LOST(agent-unknown)");
-        sealedByController("lost-retired", "LOST(host-retired)");
-        sql("INSERT INTO refusals(id, lane, spec, source, reason, refused_at) VALUES ('refused', 'main', '{}'::jsonb, 'source-sha256',"
+        sealedByController("cancelled000", "CANCELLED");
+        sealedByController("expired00000", "EXPIRED");
+        sealedByController("lostunknown0", "LOST(agent-unknown)");
+        sealedByController("lostretired0", "LOST(host-retired)");
+        sql("INSERT INTO refusals(id, lane, spec, source, reason, refused_at) VALUES ('refused00000', 'main', '{}'::jsonb, 'source-sha256',"
             + " 'budget-over-score-bound', now())");
 
-        answers("cancelled", 404, "no-record(CANCELLED)");
-        answers("expired", 404, "no-record(EXPIRED)");
-        answers("lost-unknown", 404, "no-record(LOST(agent-unknown))");
-        answers("lost-retired", 404, "no-record(LOST(host-retired))");
-        answers("refused", 404, "no-record(REFUSED");
+        answers("cancelled000", 404, "no-record(CANCELLED)");
+        answers("expired00000", 404, "no-record(EXPIRED)");
+        answers("lostunknown0", 404, "no-record(LOST(agent-unknown))");
+        answers("lostretired0", 404, "no-record(LOST(host-retired))");
+        answers("refused00000", 404, "no-record(REFUSED");
     }
 
     @Test
     void row3_notYetIngested_is409NotIngestedNamingTheState() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
-        insertTicket("waiting", "WAITING", "{}", 0);
-        insertTicket("offered", "OFFERED", offered(HOST_A, 1, 1, 0), 1);
-        insertTicket("running", "RUNNING", running(HOST_A, 1), 1);
-        insertTicket("sealed-on-host", "RUNNING", running(HOST_A, 1), 1);
-        sql("UPDATE tickets SET sealed_hash = repeat('a', 64) WHERE id = 'sealed-on-host'");
+        insertTicket("waiting00000", "WAITING", "{}", 0);
+        insertTicket("offered00000", "OFFERED", offered(HOST_A, 1, 1, 0), 1);
+        insertTicket("running00000", "RUNNING", running(HOST_A, 1), 1);
+        insertTicket("sealedonhost", "RUNNING", running(HOST_A, 1), 1);
+        sql("UPDATE tickets SET sealed_hash = repeat('a', 64) WHERE id = 'sealedonhost'");
 
-        answers("waiting", 409, "not-ingested(WAITING)");
-        answers("offered", 409, "not-ingested(OFFERED");
-        answers("running", 409, "not-ingested(RUNNING");
-        answers("sealed-on-host", 409, "not-ingested(SEALED)");
+        answers("waiting00000", 409, "not-ingested(WAITING)");
+        answers("offered00000", 409, "not-ingested(OFFERED");
+        answers("running00000", 409, "not-ingested(RUNNING");
+        answers("sealedonhost", 409, "not-ingested(SEALED)");
     }
 
     @Test
