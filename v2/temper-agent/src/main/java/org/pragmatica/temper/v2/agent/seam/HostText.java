@@ -325,6 +325,16 @@ public sealed interface HostText {
         return Number.parseLong(text.trim()).mapError(cause -> HostError.Malformed.malformed(what, cause.message()));
     }
 
+    /// The cgroup that holds the one `systemctl` names as a unit's `ControlGroup` (`/a/b/c` -> `/a/b`): text of a command, taken
+    /// apart here with the other host text. A cgroup with no parent (`/c`, or no slash) is its own holder.
+    static String holdingGroup(String controlGroup) {
+        var slash = controlGroup.lastIndexOf('/');
+
+        return slash > 0
+               ? controlGroup.substring(0, slash)
+               : controlGroup;
+    }
+
     private static Result<Long> nonNegative(String what, long value) {
         return Verify.ensure(value,
                              Verify.Is::nonNegative,

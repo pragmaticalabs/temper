@@ -172,15 +172,9 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     /// A unit whose `ControlGroup` has no parent is read as its own cgroup. Lapses when #256 (the systemd cgroup driver) puts the
     /// containers under a unit this window already reads.
     private Result<Long> serviceKills(String controlGroup) {
-        var parent = controlGroup.substring(0,
-                                            Math.max(controlGroup.lastIndexOf('/'), 0));
-
         return controlGroup.isBlank()
                ? success(0L)
-               : events(parent.isBlank()
-                        ? controlGroup
-                        : parent,
-                        HostPath.CGROUP_MEMORY_EVENTS).map(EventCounts::oomKill);
+               : events(HostText.holdingGroup(controlGroup), HostPath.CGROUP_MEMORY_EVENTS).map(EventCounts::oomKill);
     }
 
     /// The journal is a tie-break that may only add `host-oom` (D837-838), but a read of it that fails is not "no line": uid
