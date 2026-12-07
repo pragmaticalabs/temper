@@ -22,6 +22,7 @@ This file is the executable statement of the raw/ formats (soak-design 3, 4): ev
  planted.tsv      id class age_s                  class: lost-old t-upload unsealed
  gone-10s.tsv     t id class present              class: past-limit young running
  alarms-60s.tsv   first_seen_t kind subject
+ strace-windows.txt  (not TSV; the root chain's file) per window a start line `<n> <epoch> pid=<pid>` and an end line `<n> end <epoch>`
 """
 import os
 import sys
@@ -52,6 +53,9 @@ def main(d, brk):
     outage_end = T + 4500.0
     ev = [(restart, "aged_restart", ""), (T + 3600, "agent_kill", "4242"), (T + 4440, "outage_start", ""), (outage_end, "outage_end", "")]
     write(d, "events.tsv", ev)
+    with open(os.path.join(d, "strace-windows.txt"), "w") as f:
+        for n, at in ((1, 300), (2, 3720), (3, 6900)):
+            f.write("%d %d pid=4242\n%d end %d\n" % (n, T + at, n, T + at + 60))
 
     # polls: one every PERIOD + wall; walls[i] is the wall of poll i
     polls, lp, i = [], T - 300.0, 0
@@ -60,6 +64,10 @@ def main(d, brk):
         if b("R1") and lp >= T:
             wall = 0.7
         if b("R3") and i % 40 == 7 and lp >= T:
+            wall = 5.5
+        if b("R3in") and T + 300 <= lp <= T + 360:
+            wall = 5.5
+        if b("R3out") and T + 400 <= lp <= T + 460:
             wall = 5.5
         if b("R1b") and restart < lp <= restart + 40:
             wall = 0.9

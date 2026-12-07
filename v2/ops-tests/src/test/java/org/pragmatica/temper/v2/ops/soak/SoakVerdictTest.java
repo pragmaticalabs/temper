@@ -50,7 +50,7 @@ class SoakVerdictTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"R1,R1", "R1b,R1b", "R2,R2", "R3,R3", "R4,R4", "R4rss,R4", "R5,R5", "R6,R6", "R9,R9", "R10,R10", "R11,R11", "R12,R12", "R13,R13",
+    @CsvSource({"R1,R1", "R1b,R1b", "R2,R2", "R3,R3", "R3out,R3", "R4,R4", "R4rss,R4", "R5,R5", "R6,R6", "R9,R9", "R10,R10", "R11,R11", "R12,R12", "R13,R13",
                 "R14,R14", "R15,R15", "R16,R16", "R19,R19"})
     void aBrokenHardRowPrintsFailForThatRowAndOnlyThatHardRow(String broken, String row) throws Exception {
         var r = verdict(broken);
@@ -76,6 +76,18 @@ class SoakVerdictTest {
         for (var hard : HARD) {
             assertThat(line(r.out(), hard)).startsWith(hard + " PASS ");
         }
+    }
+
+    /// strace slows every poll it traces (R3 is HARD), so polls overlapping a window of `strace-windows.txt` are excluded, and the count is in the
+    /// line. The control is R3out (a parameterised case above): the SAME slow polls placed outside every window fail R3, and only R3.
+    @Test
+    void slowPollsInsideAStraceWindowAreExcludedAndCounted() throws Exception {
+        var r = verdict("R3in");
+        var r3 = line(r.out(), "R3");
+
+        assertThat(r3).as(r.out()).startsWith("R3 PASS ").containsPattern("excluded=[1-9]");
+        assertThat(r.out()).contains("VERDICT PASS");
+        assertThat(r.rc()).isZero();
     }
 
     @Test

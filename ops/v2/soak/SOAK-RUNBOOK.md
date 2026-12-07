@@ -36,13 +36,11 @@ T+115 min; the chain ends by T+116 min. Outputs, all under `/var/tmp/soak/`: `st
 (`strace -c` summaries), `strace-windows.txt` (start and end epoch of each window), `events-root.tsv` (`t outage_start` and
 `t outage_end`), `root-chain.log`, `root-chain.done` (written last; its absence at T+120 min means the chain died).
 
-After the soak, as the operator: `cat /var/tmp/soak/events-root.tsv >> raw/events.tsv`, so `soak-verdict` sees `outage_start` and `outage_end`
-(R3 excludes the polls overlapping them, R19 measures the poll resume from `outage_end`). Run `soak-gen run` WITHOUT `--event outage=...`
+After the soak, as the operator: `cp /var/tmp/soak/strace-windows.txt raw/` and `cat /var/tmp/soak/events-root.tsv >> raw/events.tsv`, so `soak-verdict` sees the strace windows, `outage_start` and `outage_end`
+(R1-R3 exclude the polls overlapping the strace windows and the outage, and print the excluded count; R19 measures the poll resume from `outage_end`). Run `soak-gen run` WITHOUT `--event outage=...`
 so the outage is not done twice; it then logs `outage_skipped`.
 
 Marked guesses in this block (settle at the rehearsal):
 - `systemctl --user -M temper@ show` reaches the agent's user manager as root; the fallback is `pgrep -u temper -f temper-agent`.
 - Window 2 is at T+62, not the design's T+60: the deliberate agent kill is at T+60 and would end a window opened at the same moment.
 - `restart` then `stop` is the design's wording ("restart, then a 60-s stop"); the end state equals one stop and start.
-- The strace polls are NOT yet excluded from the verdict's wall-time rows: `soak-verdict` does not read `strace-windows.txt`. R1-R3 will see
-  those polls until that is added (a follow-up, or the CTO rules them in).

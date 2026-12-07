@@ -78,6 +78,28 @@ class Raw:
                     out.append(float(v))
         return sorted(out)
 
+    def excluded_windows(self):
+        """Intervals whose polls the wall-time rows skip: the deliberate outage plus its backoff ceiling, and every strace window
+        (`strace-windows.txt`, written by the owner-root chain; absent = none). strace slows every poll it traces, and the outage is
+        the agent's designed back-off (R19 owns it). [guess] outage window = outage_start .. outage_end + backoff_ceiling_s."""
+        out = []
+        starts, ends = self.event("outage_start"), self.event("outage_end")
+        if starts and ends:
+            out.append((starts[0], ends[0] + self.p("backoff_ceiling_s")))
+        try:
+            with open(os.path.join(self.d, "strace-windows.txt")) as f:
+                begun = {}
+                for line in f:
+                    c = line.split()
+                    if len(c) >= 3 and c[1] == "end":
+                        out.append((begun.pop(c[0], float(c[2]) - 60), float(c[2])))
+                    elif len(c) >= 2 and c[1].replace(".", "", 1).isdigit():
+                        begun[c[0]] = float(c[1])
+                out += [(a, a + 60) for a in begun.values()]
+        except OSError:
+            pass
+        return out
+
     def event(self, name):
         return [float(r[0]) for r in self.rows("events.tsv") if r[1] == name]
 
@@ -85,6 +107,10 @@ class Raw:
 def quiet(times, a, b):
     i = bisect.bisect_left(times, a)
     return not (i < len(times) and times[i] < b)
+
+
+def overlaps(windows, a, b):
+    return any(a <= hi and b >= lo for lo, hi in windows)
 
 
 def pct(xs, q):
@@ -96,8 +122,11 @@ def r1(raw):
     times, tk = raw.ticket_times(), [(float(r[0]), int(r[1])) for r in raw.rows("tickets-60s.tsv")]
     tk_t = [t for t, _ in tk]
     s, e = raw.p("p2_start"), raw.p("p2_end")
-    walls = []
+    walls, skipped, win = [], 0, raw.excluded_windows()
     for lp, wall, nxt in raw.walls():
+        if overlaps(win, lp, nxt):
+            skipped += s <= lp < e
+            continue
         if s <= lp < e and quiet(times, lp, nxt):
             i = bisect.bisect_right(tk_t, lp) - 1
             if i >= 0 and tk[i][1] >= BACKLOG_TICKETS:
@@ -106,14 +135,15 @@ def r1(raw):
     if not walls:
         return False, "no quiet polls at 6k", "<=%.3fs" % limit
     m = statistics.median(walls)
-    return m <= limit, "median=%.3fs n=%d" % (m, len(walls)), "<=%.3fs" % limit
+    return m <= limit, "median=%.3fs n=%d excluded=%d" % (m, len(walls), skipped), "<=%.3fs" % limit
 
 
 def r1b(raw):
     starts = raw.event("aged_restart")
     if not starts:
         return False, "no aged_restart event", "<=500ms"
-    after = [w for lp, w, _ in raw.walls() if lp > starts[0]][1:5]
+    win = raw.excluded_windows()
+    after = [w for lp, w, nxt in raw.walls() if lp > starts[0] and not overlaps(win, lp, nxt)][1:5]
     limit = QUIET_WALL_FRACTION * raw.p("period_s")
     if len(after) < 4:
         return False, "only %d polls 2-5" % len(after), "<=%.3fs" % limit
@@ -126,7 +156,7 @@ def agent_rows(raw):
 
 
 def syscr_rate(raw, a, b):
-    times, ps = raw.ticket_times(), raw.polls()
+    times, ps, win = raw.ticket_times(), raw.polls(), raw.excluded_windows()
     sample_t = [p[0] for p in ps]
 
     def seq_at(t):
@@ -137,7 +167,7 @@ def syscr_rate(raw, a, b):
     cr = ds = 0.0
     for prev, cur in zip(rows, rows[1:]):
         t0, t1 = float(prev[0]), float(cur[0])
-        if a < t1 <= b and quiet(times, t0, t1):
+        if a < t1 <= b and quiet(times, t0, t1) and not overlaps(win, t0, t1):
             cr += float(cur[9]) - float(prev[9])
             ds += seq_at(t1) - seq_at(t0)
     return cr / ds if ds > 0 else None
@@ -154,17 +184,16 @@ def r2(raw):
 
 
 def r3(raw):
-    """All P2 polls, except those that overlap the deliberate controller outage (the agent backs off then, by design: R19 owns that
-    gap). [guess] the exclusion window is outage_start .. outage_end + backoff_ceiling_s."""
+    """All P2 polls except those overlapping an excluded window (the deliberate outage, the strace windows); the count is printed."""
     s, e, period = raw.p("p2_start"), raw.p("p2_end"), raw.p("period_s")
-    starts, ends = raw.event("outage_start"), raw.event("outage_end")
-    lo, hi = (starts[0], ends[0] + raw.p("backoff_ceiling_s")) if starts and ends else (0.0, -1.0)
-    walls = [w for lp, w, nxt in raw.walls() if s <= lp < e and not (lp <= hi and nxt >= lo)]
+    win = raw.excluded_windows()
+    inp2 = [(w, overlaps(win, lp, nxt)) for lp, w, nxt in raw.walls() if s <= lp < e]
+    walls, skipped = [w for w, x in inp2 if not x], sum(1 for _, x in inp2 if x)
     p95lim, maxlim = R3_P95_FRACTION * period, R3_MAX_FRACTION * period
     if not walls:
         return False, "no polls", "p95<=%.3fs max<%.3fs" % (p95lim, maxlim)
     p95, mx = pct(walls, 0.95), max(walls)
-    return p95 <= p95lim and mx < maxlim, "p95=%.3fs max=%.3fs n=%d" % (p95, mx, len(walls)), "p95<=%.3fs max<%.3fs" % (p95lim, maxlim)
+    return p95 <= p95lim and mx < maxlim, "p95=%.3fs max=%.3fs n=%d excluded=%d" % (p95, mx, len(walls), skipped), "p95<=%.3fs max<%.3fs" % (p95lim, maxlim)
 
 
 def r4(raw):
