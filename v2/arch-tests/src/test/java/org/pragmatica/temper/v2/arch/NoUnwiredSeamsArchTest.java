@@ -55,6 +55,10 @@ class NoUnwiredSeamsArchTest {
     private static final String REGISTER_BASELINE_FILE = "register-baseline.txt";
     /// REQUIRED by ruling (C-V219-F3): U1/U2 wire them, so no retag can move them out of the U5 precondition.
     private static final Set<String> REQUIRED_BY_RULING = Set.of("PendingUnitStop.stop", "JobBookWriter.accept", "JobBookWriter.start", "JobBookWriter.grant");
+    /// Registered though they build no pending failure: a production method that waits for a writer that does not exist yet, REQUIRED so the
+    /// U5 rehearsal refuses while it is unwired (`RUNBOOK.md` step 0.2). EMPTY since ARCHIVE PRODUCER (lane-arch-a) wrote `log-tail.txt` and
+    /// `reports.xml` at seal (`ArchiveParts`); the machinery stays for the next reader that lands before its writer. The pin: the register holds exactly these besides the stand-ins.
+    private static final Set<String> UNWIRED_REQUIRED = Set.of();
     private static final Set<String> TAGS = Set.of("REQUIRED", "NEVER-SENT");
     private static final Pattern CONTROLLER_CITE = Pattern.compile("\\w+\\.java:\\d+(-\\d+)?");
     private static final Pattern LAMBDA_OF = Pattern.compile("lambda\\$(.+)\\$\\d+");
@@ -250,7 +254,9 @@ class NoUnwiredSeamsArchTest {
     static void theStandInsForAPendingSeam_areExactlyTheRegisteredSeamMethods(JavaClasses classes) throws IOException {
         var registered = productionRegister().stream().map(Entry::seam).toList();
 
-        assertThat(registered).containsExactlyInAnyOrderElementsOf(standIns(classes));
+        var expected = Stream.of(standIns(classes).stream(), UNWIRED_REQUIRED.stream()).flatMap(stream -> stream).toList();
+
+        assertThat(registered).containsExactlyInAnyOrderElementsOf(expected);
         assertThat(registered).as("one line per seam method").doesNotHaveDuplicates();
     }
 
@@ -279,6 +285,14 @@ class NoUnwiredSeamsArchTest {
         var rows = productionRegister().stream().map(Entry::seam).toList();
 
         assertThat(registerRatchet(rows, Set.copyOf(baselineLines(REGISTER_BASELINE_FILE)))).as("register rows against the baseline").isEmpty();
+    }
+
+    @ArchTest
+    static void theUnwiredSeamsOutsideTheStandIns_existAndAreRequired(JavaClasses classes) throws IOException {
+        var entries = productionRegister().stream().filter(entry -> UNWIRED_REQUIRED.contains(entry.seam())).toList();
+
+        assertThat(entries.stream().map(Entry::seam)).as("the reader of the archive files is registered").containsExactlyInAnyOrderElementsOf(UNWIRED_REQUIRED);
+        assertThat(entries.stream().map(Entry::tag)).as("the reader is REQUIRED").containsOnly("REQUIRED");
     }
 
     /// `Drift.read` has a production caller (`HostDrift`, built by `AgentMain`, read at every poll), so it is no register row: the wiring rule
