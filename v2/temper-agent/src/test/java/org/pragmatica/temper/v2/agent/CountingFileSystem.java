@@ -324,6 +324,8 @@ final class CountingFileSystem {
 
         @Override
         public <V extends FileAttributeView> V getFileAttributeView(Path path, Class<V> type, LinkOption... options) {
+            // Counted as a stat when the view is taken (C-V2-TICKET-SCAN-2, v259): a poll that moved its stats onto attribute views must not look cheaper.
+            tape.note(Kind.STAT, unwrap(path));
             return real(path).getFileAttributeView(unwrap(path), type, options);
         }
 
