@@ -225,7 +225,8 @@ Security details are available in apt-secure(8).
                     if os.path.dirname(p) not in mod.FIXED_PATH.split(":"): bad.append(n + ": " + p)
                 print("bad=" + ",".join(bad))
                 """;
-        var cmd = new java.util.ArrayList<>(java.util.List.of("python3", "-I", "-c", py, ProvisionFixture.SCRIPT.toString()));
+        // -B: importing the script must not leave a __pycache__ .pyc beside it in the real tree, where RootIoGateTest would read it as text (bb5o-green2: MalformedInputException)
+        var cmd = new java.util.ArrayList<>(java.util.List.of("python3", "-I", "-B", "-c", py, ProvisionFixture.SCRIPT.toString()));
 
         cmd.addAll(names);
 
@@ -234,6 +235,7 @@ Security details are available in apt-secure(8).
 
         assertThat(pr.waitFor()).as("<<m02 python rc>> %s", out).isZero();
         assertThat(names).as("<<m02 the fixture fakes tools>>").isNotEmpty();
+        assertThat(ProvisionFixture.SCRIPT.resolveSibling("__pycache__")).as("<<m02 the import left no bytecode in the real tree>>").doesNotExist();
         assertThat(out.strip()).as("<<m02 tools missing from REAL_TOOLS>>").isEqualTo("bad=");
     }
 
