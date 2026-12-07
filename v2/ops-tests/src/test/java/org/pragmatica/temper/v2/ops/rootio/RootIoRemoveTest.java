@@ -304,15 +304,44 @@ class RootIoRemoveTest {
     }
 
     @Test
-    void theSeedLinkIsNotOnTheRemoveList() throws Exception {
+    void theSeedLinkIsRemovedAndItsTargetIsKept() throws Exception {
         var dir = directories("/srv/temper");
+        var seed = RootIoFixture.dir(dir.resolve("m2-seed-a"), "rwxr-xr-x");
 
         Files.createSymbolicLink(dir.resolve("m2-seed"), Path.of("m2-seed-a"));
 
         var out = fx.call().run("remove", "/srv/temper/m2-seed");
 
-        assertThat(out.rc()).as("<<unseed keeps the seed (plan s4)>> " + out.err()).isEqualTo(REFUSE);
-        assertThat(dir.resolve("m2-seed")).isSymbolicLink();
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+        assertThat(Files.exists(dir.resolve("m2-seed"), java.nio.file.LinkOption.NOFOLLOW_LINKS)).as("<<W9 is unlinked>>").isFalse();
+        assertThat(seed).as("<<the seed it pointed at stays>>").isDirectory();
+    }
+
+    @Test
+    void aRegularFileAtTheSeedLinkIsRefusedAndKept() throws Exception {
+        directories("/srv/temper");
+
+        var file = fx.file("/srv/temper/m2-seed", "x\n");
+        var out = fx.call().run("remove", "/srv/temper/m2-seed");
+
+        assertThat(out.rc()).as("<<the symlink-leaf rule takes a link only>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(file).exists();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/srv/temper/controller", "/etc/temper/ledger", "/etc/systemd/user/other.service", "/srv/temper/m2-seed-a", "/etc/systemd/system/temper.slice"})
+    void aSymlinkLeafOffTheLinkListIsRefusedAndKept(String path) throws Exception {
+        var target = fx.decoy.resolve("data");
+
+        Files.writeString(target, "KEEP\n");
+        directories(path.substring(0, path.lastIndexOf('/')));
+        Files.createSymbolicLink(fx.root.resolve(path.substring(1)), target);
+
+        var out = fx.call().run("remove", path);
+
+        assertThat(out.rc()).as("<<remove unlinks a symlink leaf only for W4 and W9, not " + path + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(fx.root.resolve(path.substring(1))).isSymbolicLink();
+        assertThat(target).hasContent("KEEP\n");
     }
 
     @Test

@@ -12,8 +12,12 @@ subprocess and never imports it.
                                               the tree of one commit, from git objects, never the working tree
   show-from-commit --src DIR --commit SHA [--subdir P] (--list | PATH)
                                               one file of the tree of one commit, or `MODE PATH` per file: read-only, never the working tree
-  remove PATH                                 one regular file of the fixed list REMOVABLE (the sshd drop-in), unlinked (ABSENT when it is not there; a path off
-                                              the list, a link, a directory or a foreign owner is REFUSED)
+  remove PATH                                 one regular file of the fixed list REMOVABLE (the sshd drop-in, seed-host's unit and drop-in files), or the one symlink of
+                                              the links of REMOVABLE_LINKS (W4, W9), unlinked (ABSENT when it is not there; a path off the list, a link where a
+                                              file is listed, a file where a link is listed, a directory or a foreign owner is REFUSED)
+  symlink TARGET LINK                         a symlink at LINK, created or replaced atomically (a temp name beside it, then rename over); LINK is on the fixed
+                                              list SYMLINKS and TARGET is the one that list allows for it; anything else is REFUSED with nothing changed. The
+                                              directory of LINK must exist and passes the trust walk; an existing LINK that is not a symlink is REFUSED
   ledger-append [--utc STAMP] LEDGER FIELD...  one line `<UTC> FIELD...` (single spaces, UTC from root-io's clock unless --utc) appended to the change
                                               ledger; the line and the ledger's last line must fit the ledger grammar or nothing is written (REFUSE)
   host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
@@ -79,9 +83,44 @@ CHANGES = []
 # the test seam's [K, notes so far]: SIGTERM to root-io after the K-th note; [0, 0] is off
 TERM_AFTER = [0, 0]
 SHOWN_CHANGES = 8
-# `remove` unlinks exactly these paths, as components (C-V247-G2 6): the sshd drop-in the provisioner takes back out when sshd rejects it. A new
-# entry needs a CTO ruling. No sudoers path, ever: the gate's sudoers file is not removable through root-io.
-REMOVABLE = (("etc", "ssh", "sshd_config.d", "90-temper-login.conf"),)
+# `remove` unlinks exactly these paths, as components (C-V247-G2 6; C-SH-PLAN 7c): the sshd drop-in the provisioner takes back out when sshd rejects it, and the
+# files seed-host's unseed takes back (W1 temper.slice, W2 the user manager's drop-in, W3 the docker unit, W13/W14 the user and system slice drop-ins). The one
+# non-literal component is W2's directory, `user@<uid>.service.d`: the uid is the host's, so it is matched as a positive decimal without a leading zero (never root's
+# `user@0`). A new entry needs a CTO ruling. No sudoers path, ever: the gate's sudoers file is not removable through root-io.
+UID_DROPIN = re.compile(r"user@[1-9][0-9]*\.service\.d")
+REMOVABLE = (("etc", "ssh", "sshd_config.d", "90-temper-login.conf"),
+             ("etc", "systemd", "system", "temper.slice"),
+             ("etc", "systemd", "system", UID_DROPIN, "90-temper.conf"),
+             ("etc", "systemd", "user", "temper-docker.service"),
+             ("etc", "systemd", "system", "user.slice.d", "90-temper.conf"),
+             ("etc", "systemd", "system", "system.slice.d", "90-temper.conf"))
+WANTS_TARGET = "../temper-docker.service"
+
+
+def plain_name(target):
+    """A relative name: no `/`, no NUL, and not `.` or `..` (and not empty)."""
+    return target not in ("", ".", "..") and "/" not in target and "\0" not in target
+
+
+CONTROLLER_TARGET = re.compile(r"controller-[0-9a-f]{40}")
+
+
+# `symlink` makes exactly these links, as components (C-SH-PLAN 7b, lead interface 1): link -> the rule of the target it may hold. W4 enables the docker unit for
+# uid temper's manager only (the unit's own ConditionUser) and points at the one unit beside its directory; W9 is the seed's tail path and points at a sibling name;
+# INSTALL's controller link points at one `controller-<40 hex>` sibling, the directory `install-archive` makes.
+SYMLINKS = {("etc", "systemd", "user", "default.target.wants", "temper-docker.service"): lambda target: target == WANTS_TARGET,
+            ("srv", "temper", "m2-seed"): plain_name,
+            ("srv", "temper", "controller"): lambda target: CONTROLLER_TARGET.fullmatch(target) is not None}
+
+
+# `remove` also unlinks a symlink leaf, but only these (lead interface 2): W4 and W9. The controller link and every other link stay refused.
+REMOVABLE_LINKS = (("etc", "systemd", "user", "default.target.wants", "temper-docker.service"),
+                   ("srv", "temper", "m2-seed"))
+
+
+def listed(table, comps):
+    """True when `comps` is one of the paths of `table` (a regex component matches the whole name)."""
+    return any(len(entry) == len(comps) and all(want == got if isinstance(want, str) else want.fullmatch(got) for want, got in zip(entry, comps)) for entry in table)
 
 
 def changing(what):
@@ -294,7 +333,7 @@ def parse_global(argv):
     TERM_AFTER[0] = c.term
     c.rest = argv[i:]
     if not c.rest:
-        usage("no subcommand (canon read write mkdir install-from-commit show-from-commit host-read ledger-append)")
+        usage("no subcommand (canon read write mkdir install-from-commit show-from-commit host-read ledger-append remove symlink)")
     return c
 
 
@@ -563,17 +602,27 @@ def cmd_remove(c, args):
         usage("remove PATH")
     comps = file_target(c, args[0])
     shown = args[0]
-    if tuple(components(shown, "path")) not in REMOVABLE:  # before any walk or open; the normalized path, as write's mapping sees it
+    logical = tuple(components(shown, "path"))  # the normalized path, as write's mapping sees it
+    link = logical in REMOVABLE_LINKS
+    if not link and not listed(REMOVABLE, logical):  # before any walk or open
         refuse("%s is not on the list of paths remove unlinks" % shown)
     try:
         parent = c.walker.open_dirs(comps[:-1])
         try:
-            fd = c.walker.open_at(parent, comps[-1], shown, os.O_NONBLOCK, False)
-            try:
-                if not stat.S_ISREG(os.fstat(fd).st_mode):
-                    raise Done(REFUSE, "REFUSE: %s is not a regular file" % shown)
-            finally:
-                os.close(fd)
+            if link:
+                try:
+                    st = os.stat(comps[-1], dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    raise Gone(shown)
+                if not stat.S_ISLNK(st.st_mode):
+                    raise Done(REFUSE, "REFUSE: %s is not a symlink" % shown)
+            else:
+                fd = c.walker.open_at(parent, comps[-1], shown, os.O_NONBLOCK, False)
+                try:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise Done(REFUSE, "REFUSE: %s is not a regular file" % shown)
+                finally:
+                    os.close(fd)
             changing("removed %s" % shown)
             os.unlink(comps[-1], dir_fd=parent)
             os.fsync(parent)
@@ -585,6 +634,45 @@ def cmd_remove(c, args):
         raise Done(UNREADABLE, "UNREADABLE: %s" % e)
     except OSError as e:
         raise Done(FAIL, "FAIL: cannot remove %s: %s" % (shown, e.strerror))
+    return OK
+
+
+def cmd_symlink(c, args):
+    if len(args) != 2:
+        usage("symlink TARGET LINK")
+    wanted, shown = args
+    comps = file_target(c, shown)
+    rule = SYMLINKS.get(tuple(components(shown, "link")))  # the normalized path, as write's mapping sees it; before any walk or open
+    if rule is None:
+        refuse("%s is not on the list of links symlink makes" % shown)
+    if not rule(wanted):
+        refuse("%r is not the target the list allows for %s" % (wanted, shown))
+    parent = open_parent(c, comps)
+    tmp = ".root-io.%d.lnk" % os.getpid()
+    try:
+        try:
+            if not stat.S_ISLNK(os.stat(comps[-1], dir_fd=parent, follow_symlinks=False).st_mode):
+                refuse("%s exists and is not a symlink: root-io never replaces it" % shown)
+        except FileNotFoundError:
+            pass
+        try:
+            os.symlink(wanted, tmp, dir_fd=parent)
+        except FileExistsError:
+            refuse("%s/%s already exists (left by an earlier killed run?); root-io never writes through or over it" % (shown.rsplit("/", 1)[0], tmp))
+        try:
+            changing("replaced link %s" % shown)
+            os.rename(tmp, comps[-1], src_dir_fd=parent, dst_dir_fd=parent)
+            os.fsync(parent)
+        except BaseException:
+            try:
+                os.unlink(tmp, dir_fd=parent)
+            except OSError:
+                pass
+            raise
+    except OSError as e:
+        raise Done(FAIL, "FAIL: cannot link %s: %s" % (shown, e.strerror))
+    finally:
+        os.close(parent)
     return OK
 
 
@@ -987,7 +1075,7 @@ def cmd_host_read(c, args):
 
 
 COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install, "show-from-commit": cmd_show,
-            "host-read": cmd_host_read, "ledger-append": cmd_ledger_append, "remove": cmd_remove}
+            "host-read": cmd_host_read, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink}
 
 
 def one_line(message):
