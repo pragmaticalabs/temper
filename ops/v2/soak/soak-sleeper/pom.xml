@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 Pragmatica Labs. Licensed under the Apache License, Version 2.0. -->
+<!-- soak-sleeper (soak-design 2.1): one module, one JUnit test that sleeps ${soak.ms} and then acts on ${soak.outcome}
+     (pass | fail | child | oom). Passed as `temper build ... -- -Dsoak.ms=N -Dsoak.outcome=X`. JUnit and surefire resolve from the host's
+     offline local repository; the versions are the v2 reactor's (v2/pom.xml). -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>org.pragmatica.soak</groupId>
+    <artifactId>soak-sleeper</artifactId>
+    <version>1.0.0</version>
+    <name>soak-sleeper</name>
+
+    <properties>
+        <maven.compiler.release>25</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <junit.version>5.13.4</junit.version>
+        <soak.ms>0</soak.ms>
+        <soak.outcome>pass</soak.outcome>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.5.4</version>
+                <configuration>
+                    <systemPropertyVariables>
+                        <soak.ms>${soak.ms}</soak.ms>
+                        <soak.outcome>${soak.outcome}</soak.outcome>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
