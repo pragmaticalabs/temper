@@ -122,7 +122,18 @@ IB correctness, not security (plan section 1). Expected outcomes come from the I
 | 4 | the job's unit | `systemctl --user --machine=temper@.host kill <the job's temper-job-<id> unit>` (TEMPER) | same |
 | 5 | reboot the host mid-job | `systemctl reboot` (OWNER-ROOT); linger restarts the agent | same, plus the agent is `active` again without a login |
 
-Expected per IK (a case the row does not predict is a FINDING, never a pass): a kill the job's own limit does not explain types the ticket `LOST(<cause>)`; a ticket that had already passed stays ACCEPT; no case ends ACCEPT for a run whose evidence was cut off. The per-case cause label is [guess]: the exact `<cause>` strings are in the agent's attribution code and settle each case's expectation before the day; read them there.
+
+PREDICTED causes (C-RUNBOOK-R2 (c); written before the day, from the IK row `design-v2-r9.md:283` and the code at `a6a1f9472`). Each is a `TicketCause` wire string (`v2/temper-protocol/.../verdict/TicketCause.java:13-25`), chosen by the first matching row of `CauseTable.java:35-44`. An observed cause that differs is a FINDING.
+
+| # | Kill | Predicted final state, cause | Why (code path) |
+|---|---|---|---|
+| 1 | the agent mid-job | the run's own result; cause `none` if it passes (or its own `product`/`timeout`/`oom-own`), never LOST | the job runs in its own `temper-job-<id>` unit (`UnitArgv.java:162`, KillMode=control-group on that unit, not the agent's); the agent restarts (`temper-agent.service:29` Restart=always, RestartSec=5) and adopts the unit for an id listed in `running[]` on its own epoch (grant row, `design-v2-r9.md:279`) |
+| 2 | temperd mid-accept | either no ticket (the CLI's submit fails with a mapped exit code, nothing stored) or a ticket that runs to its own result, cause `none`; never LOST, never two tickets | the accept is one transaction; a crash before commit stores nothing [guess: settle by reading the submit route's transaction boundary before the day]; temperd's restart depends on its unit (GAP-5, not yet written) |
+| 3 | `temper2-pg` mid-poll | the run's own result, cause `none` once the database is back; while it is down `temper show` may answer 5xx and the agent's polls fail, and the job keeps running | the agent changes a unit only on a positive statement; a failed poll changes nothing (grant row). `docker kill` does not trigger the container's restart policy, so OWNER-ROOT runs `docker start temper2-pg` [guess: the container's restart policy is in GAP-5's definition] |
+| 4 | the job's unit | `LOST`, cause `killed` | `systemctl kill` sends SIGTERM to the unit's control group; exit `Stopped` with no cancel request gives `Lost(SIGNAL)` (`VerdictRules.java:176-179`), which maps to `killed` (`CauseTable.java:103-105`) |
+| 5 | reboot mid-job | `LOST`, cause `orphaned` | after boot, linger restarts the agent and the job's transient unit is gone: `NotLoaded` gives `Lost(UNIT_VANISHED)` (`ExitTable.java:80`), which maps to `orphaned` (`CauseTable.java:93-101`). A kernel OOM or a docker restart in the same window would match earlier rows (`oom`, `docker-restart`) and is a finding to explain |
+
+Expected per IK (a case the row does not predict is a FINDING, never a pass): a kill the job's own limit does not explain types the ticket `LOST(<cause>)`; a ticket that had already passed stays ACCEPT; no case ends ACCEPT for a run whose evidence was cut off. The per-case causes are predicted in the table above.
 Red: an outcome the IK row does not predict, or a record that differs after the case without a stated cause. The reboot case shares the host reboot with C2 (a) (step 7): run the two in one reboot only if the CTO accepts the combined read [guess]; otherwise two reboots.
 Evidence `EV/09-killmatrix.txt` (one block per case: command, ticket id, final state, record before and after).
 
@@ -144,8 +155,8 @@ Quote in `EV/10-build.txt`: the full command, the exit code, the result file con
 No `temper gate` verb is needed. Two parts.
 12.1 (a) One real act through the broker, run by TEMPER: `/usr/local/lib/temper-v2/gate/temper-gate read-drift -- <argv of the row's act>` (row `read-drift`, `host-gates.rows:369`; its act is `gate /usr/local/lib/temper-v2/gate/lib/drift-read`, so the argv after `--` is that one command [guess: the exact token form; settle: `temper-gate --check read-drift`]). Expected: exit 0 with the row's output.
 Then the refusals, 8 codes 80-87 (read from the `Refusal(...)` sites of `ops/v2/gate/temper-gate`): 80 no such row (`temper-gate nosuchrow -- x`); 81 argv matches no act of the row (`temper-gate read-drift -- /bin/true`); 82 a target uncapped (`memory.max max`); 83 an input unreadable, outside the layout, or not root-owned (the catch-all; for example the gate run from a copy outside `PREFIX/gate/`); 84 the caller is not uid 0 (the gate runs as the sudo target; run it without sudo); 85 the argv names not exactly one system unit; 86 a file or lib is a symlink / not root:root / writable; 87 the row has no gate act. Exit 64 is usage. The act that is expected to refuse with 81 is the one required refusal ("one argv outside the row is refused 8x"); the other seven are exercised where the host can produce them cheaply and recorded `NOT RUN` otherwise, each naming its code. Red: any act outside a row succeeds.
-12.2 (b) The merge-gate row runs read-only against the closed probe PR #252 (`test: probe v1-frozen and the v2 Docker guard on main (never merges)`; `ci-ok` red): it must REFUSE. Control: the same row on #250's merged head (`a6a1f9472`, "ci: v1 leaves CI (C-CI-V1-FROZEN phase 2)") must PASS. Expected: refusal for #252, pass for #250; a pass for #252 or a refusal for #250 is red (the control makes a refusal-always gate show). No merge-gate row id or entry point exists in `ops/v2/gate/rows/host-gates.rows` or `entry-points.rows` at `a6a1f9472` [verified: grep of both for `merge`, nothing]; this part is a work item: the S7 merge gate (tier A in the plan), CTO to name the row id and argv [guess].
-Evidence `EV/12-gate.txt` (the act, one block per refusal with its exit code, the #252 and #250 reads).
+12.2 DROPPED (C-RUNBOOK-R2 (a)): v2 has no merge gate, so there is no merge-gate read. The gate run is 12.1 only: the broker act plus the one required 81 refusal ("one argv outside the row is refused 8x").
+Evidence `EV/12-gate.txt` (the act, one block per refusal with its exit code).
 
 ## 13. Drift-read, the journal 5xx row, the root-only tests
 
@@ -180,7 +191,7 @@ A finding is a disagreement between a fake and the host (R-C, R-P): fix the scri
 
 `with-hcloud hcloud server delete cloudbb-r1` (GAP-3, RULED). Expected: `with-hcloud hcloud server list` no longer shows `cloudbb-r1`; the day's spend is within EUR 25 (record the figure in `EV/17-destroy.txt`). Red: the host survives, or the cap is exceeded.
 
-## GAP list (10; 6 RULED, 1 withdrawn, 3 open; GAP-6 and GAP-7 keep one work item each)
+## GAP list (10; 6 RULED, 1 withdrawn, 3 open; GAP-6 keeps one work item)
 
 Rulings: C-RUNBOOK-GAPS (CTO, 2026-12-07, `round2-inputs.md:2399`).
 1. GAP-1 OPEN (work item): no v2 `seed-host` script in the tree (S2's; `ops/seed-host.sh` is v1's). The provisioner refuses a commit without `ops/v2/provision/seed-host`. Owner of the fix: S2's lane [unverified: lane name not read].
@@ -189,7 +200,7 @@ Rulings: C-RUNBOOK-GAPS (CTO, 2026-12-07, `round2-inputs.md:2399`).
 4. GAP-4 OPEN (work item): no install step for the v2 artifacts (temperd, agent jar and `job.sh`, the CLI under `~/.temper/cli/`, `temper-terms`, `temper-gate`, the `/usr/local/lib/temper-v2/` layout, a JDK and Maven for step 13.3). Not in C-RUNBOOK-GAPS; the lead reads packaging separately (INSTALL item).
 5. GAP-5 OPEN (work item): no unit, script or compose file for temperd and its `temper2-pg` container and volume (image, port, credentials, agent keys, env). Not in C-RUNBOOK-GAPS.
 6. GAP-6: RULED as a NEW prod-path item (level B): the CLI `mutate` verb; precondition PR in 0.3, work item OPEN until it lands (lane not yet named). Step 11.
-7. GAP-7: RULED: one broker act plus the 8 refusals, and the merge-gate refusal on #252 with #250 as control. Step 12. Remaining work item inside it: the merge-gate row id and argv are not in the gate rows (12.2).
+7. GAP-7: RULED (C-RUNBOOK-GAPS, amended by C-RUNBOOK-R2 (a)): one broker act plus the 81 refusal; the merge-gate part (b) is DROPPED, as v2 has no merge gate. Step 12.
 8. GAP-8: RULED: S0.md C rows C1-3, 5-8, 10, 15, C4 adapted to the controller port on the same host. Step 7.
 9. GAP-9: RULED: the five kill cases against the IK row. Step 9.
 10. GAP-10: RULED: provision v2 first, then the stand-ins, then rollback and its inverse. Step 14.
