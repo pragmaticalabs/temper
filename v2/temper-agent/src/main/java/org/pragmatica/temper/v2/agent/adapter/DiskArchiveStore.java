@@ -39,9 +39,11 @@ public sealed interface DiskArchiveStore {
             public Result<Archive> assemble(TicketId id) {
                 var ticket = tickets.resolve(id.value());
 
-                return producer.apply(id)
-                               .flatMap(_ -> logOf(ticket))
-                               .flatMap(tail -> assembled(ticket, tail));
+                return ArchiveParts.written(ticket,
+                                            workspaces.resolve(id.value()),
+                                            out.resolve(id.value()))
+                                   .flatMap(_ -> logOf(ticket))
+                                   .flatMap(tail -> assembled(ticket, tail));
             }
 
             @Override
@@ -88,7 +90,7 @@ public sealed interface DiskArchiveStore {
                            });
     }
 
-    private record LogTail(byte[] last, long length) {}
+    record LogTail(byte[] last, long length) {}
 
     private static Result<byte[]> partOf(Path ticket, String name) {
         return HostAdapters.rootedFiles(ticket)
