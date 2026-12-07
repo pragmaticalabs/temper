@@ -6,3 +6,4 @@ provision/temper-provision
 cutover/cutover-lib.sh
 cutover/v1-stop
 cutover/temper-rollback
+install/temper-install

@@ -1,0 +1,271 @@
+#!/usr/bin/python3 -IS
+"""temper-install: the controller-host installer (INSTALL WP, bigbang-plan section 3 step 3). Standard library only; run as root on the controller host.
+
+One file, one subcommand per install piece; each piece is a STEPS list in the provisioner's plan/act form (temper-provision). DRY by default: it
+reads the host, prints each step as SKIP (done), DO (would act) or REFUSE (a foreign state) and the step's inverse, and writes nothing. It acts
+only with `--live`. Live, the whole plan is read BEFORE the first write: any REFUSE ends the run with the host untouched. Resumable: every step
+reads its own result first.
+
+Every read of the host and every file write goes through root-io (C-ROOT-IO), found at ../lib/root-io beside this file: no file operation is
+made here. Host tools (docker, systemctl, useradd) are run as subprocesses with a fixed environment, as the provisioner runs useradd.
+
+  temper-install SUBCOMMAND [options] [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+
+  --root, --tools, --seam-anchor, --seam-uid   a fake root, its fake tools and root-io's test seam (tests only; refused with the real root "/")
+
+Subcommands (each lane owns the functions between its two marker lines and nothing else, so a merge is mechanical):
+  temperd      the system user temperd, the temper2-pg container, temperd.service and its start (lane gap5a: INSTALL C4, C5, C6)
+  controller   the temperd artifact (lane gap5b: INSTALL C2)
+  terms        the root-owned temper-terms (lane gap5b: INSTALL C3)
+
+Exit: 0 done (or dry plan with no REFUSE), 2 usage, 3 refused (nothing written by this run), 4 a step failed.
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+ROOT_IO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "root-io"))
+LIB = "/usr/local/lib/temper-v2"  # C-V2-LAYOUT
+INPUT_DIR = "/etc/temper"
+RECORD = INPUT_DIR + "/provisioned"  # "<name> <uid>" per uid a temper installer created: the only proof a uid is ours
+FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+REAL_TOOLS = {"getent": "/usr/bin/getent", "useradd": "/usr/sbin/useradd", "systemctl": "/usr/bin/systemctl", "docker": "/usr/bin/docker",
+              "curl": "/usr/bin/curl", "ss": "/usr/bin/ss", "journalctl": "/usr/bin/journalctl", "test": "/usr/bin/test",
+              "temper-terms": LIB + "/terms/temper-terms"}  # root runs temper-terms from LIB only, never from a temper-owned path
+HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+class Refuse(Exception):
+    pass
+
+
+class Failed(Exception):
+    pass
+
+
+class Ctx:
+    def __init__(self, args):
+        self.args, self.root, self.tools = args, args.root, args.tools
+        self.seam = args.seam_anchor is not None
+        self.trusted_uid = int(args.seam_uid) if self.seam else 0
+        self.rio_opts = ["--root", args.root] + (["--seam-anchor", args.seam_anchor, "--seam-uid", args.seam_uid] if self.seam else [])
+        self.acting = False  # set when the first write is about to be made: a refused read is a REFUSE before it, a FAIL after
+        self.changing = []  # the steps planned DO so far
+
+    def tool(self, name):
+        return os.path.join(self.tools, name) if self.tools else REAL_TOOLS[name]
+
+    def run(self, name, *argv, ok=(0,)):
+        r = subprocess.run([self.tool(name)] + list(argv), env={"PATH": FIXED_PATH, "LC_ALL": "C"}, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, check=False)
+        if r.returncode not in ok:
+            raise Failed("%s %s: rc %d: %s" % (name, " ".join(argv[:3]), r.returncode, (r.stderr or r.stdout).strip()[:200]))
+        return r
+
+
+def real_root(root):
+    """`/` in any spelling ('//', '/./', '/../'): no component names a directory."""
+    return not [c for c in root.split("/") if c not in ("", ".", "..")]
+
+
+# ---- root-io: the one way this script reads the trusted host or writes it ---------------------------------------------------------
+
+def rio(ctx, *argv, data=None):
+    return subprocess.run([ROOT_IO] + ctx.rio_opts + list(argv), env={"PATH": FIXED_PATH, "LC_ALL": "C"}, input=data, capture_output=True, check=False)
+
+
+def said(r):
+    return (r.stderr or b"").decode("utf-8", "replace").strip()[:300]
+
+
+def check(ctx, r, what):
+    """rc 0 passes; 11 UNREADABLE and 12 REFUSE are a REFUSE before the first write (nothing was changed), a FAIL after it; the rest is a FAIL."""
+    if r.returncode == 0:
+        return r
+    refuse = r.returncode in (11, 12) and not ctx.acting
+    raise (Refuse if refuse else Failed)("%s: root-io rc %d: %s" % (what, r.returncode, said(r)))
+
+
+def read_bytes(ctx, path):
+    """the file's bytes, None when it is absent; a link, a foreign owner or an unreadable path is a REFUSE (root-io's walk)."""
+    r = rio(ctx, "read", path)
+    return None if r.returncode == 10 else check(ctx, r, "read " + path).stdout
+
+
+def exists(ctx, path):
+    r = rio(ctx, "read", "--exists", path)
+    if r.returncode == 10:
+        return False
+    check(ctx, r, "read --exists " + path)
+    return True
+
+
+def mode_of(ctx, path):
+    """(mode, uid) of the file, from the fd root-io walked. The file's content is never read."""
+    mode, uid = check(ctx, rio(ctx, "read", "--mode", path), "read --mode " + path).stdout.split()
+    return int(mode, 8), int(uid)
+
+
+def host_read(ctx, name, *argv):
+    """a host command's answer through root-io: (True, stdout) or (False, b"") when the tool's table says ABSENT; UNREADABLE is a REFUSE."""
+    r = rio(ctx, "host-read", "--", ctx.tool(name), *argv)
+    return (False, b"") if r.returncode == 10 else (True, check(ctx, r, "host-read " + name).stdout)
+
+
+def put_file(ctx, path, data, mode):
+    check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", os.path.dirname(path)), "mkdir " + os.path.dirname(path))
+    check(ctx, rio(ctx, "write", "--mode", "%04o" % mode, path, data=data), "write " + path)
+
+
+def file_state(ctx, path, data, mode):
+    """absent -> DO; same bytes and mode, owned by the trusted uid -> SKIP; anything else is foreign -> REFUSE."""
+    have = read_bytes(ctx, path)
+    if have is None:
+        return "DO", path
+    got, uid = mode_of(ctx, path)
+    if uid != ctx.trusted_uid:
+        return "REFUSE", "%s is owned by uid %d" % (path, uid)
+    if have == data and got == mode:
+        return "SKIP", path
+    return "REFUSE", "%s exists and differs (bytes or mode %o)" % (path, got)
+
+
+def all_states(sts):
+    """the state of several files: any REFUSE refuses, all SKIP skips, else DO. (state, detail)"""
+    for st, d in sts:
+        if st == "REFUSE":
+            return st, d
+    return ("SKIP", "") if all(st == "SKIP" for st, _ in sts) else ("DO", "")
+
+
+def passwd(ctx, name):
+    present, out = host_read(ctx, "getent", "passwd", name)
+    if not present:
+        return None
+    f = out.decode("utf-8", "replace").strip().split(":")
+    if len(f) < 7:
+        raise Refuse("getent passwd %s answered a line that is not a passwd entry" % name)
+    return f
+
+
+def locked(ctx, name):
+    present, out = host_read(ctx, "getent", "shadow", name)
+    f = out.decode("utf-8", "replace").strip().split(":")
+    return present and len(f) > 1 and f[1][:1] in ("!", "*")
+
+
+def recorded(ctx, name):
+    """the uid an installer recorded when it created `name`, or None. GECOS proves nothing: any user can chfn it."""
+    for line in (read_bytes(ctx, RECORD) or b"").decode("utf-8", "replace").splitlines():
+        f = line.split()
+        if len(f) == 2 and f[0] == name:
+            return f[1]
+    return None
+
+
+def record_created(ctx, name):
+    e = passwd(ctx, name)
+    if e is None:
+        raise Failed("uid %s is missing after useradd" % name)
+    put_file(ctx, RECORD, (read_bytes(ctx, RECORD) or b"") + ("%s %s\n" % (name, e[2])).encode(), 0o644)
+
+
+def is_ours(ctx, name):
+    e = passwd(ctx, name)
+    return e is not None and recorded(ctx, name) == e[2] and locked(ctx, name)
+
+
+# ---- the subcommands: one lane owns the lines between its markers --------------------------------------------------------------
+
+SUBCOMMANDS = {}  # name -> (add_args(parser), steps(args)): steps are (name, plan(ctx) -> (state, detail, inverse), act(ctx)) triples
+
+
+# ==== BEGIN subcommand: controller, terms (lane gap5b: INSTALL C2, C3) ====
+# ==== END subcommand: controller, terms ====
+
+
+# ==== BEGIN subcommand: temperd (lane gap5a: INSTALL C4, C5, C6) ====
+# ==== END subcommand: temperd ====
+
+
+# ---- the runner ----------------------------------------------------------------------------------------------------------------
+
+def parse(argv):
+    names = sorted(SUBCOMMANDS)
+    if not argv or argv[0] in ("-h", "--help") or argv[0] not in SUBCOMMANDS:
+        print("usage: temper-install {%s} [options] [--live]" % "|".join(names), file=sys.stderr)
+        return 0 if argv and argv[0] in ("-h", "--help") else None
+    ap = argparse.ArgumentParser(prog="temper-install " + argv[0], add_help=True)
+    ap.add_argument("--live", action="store_true")
+    ap.add_argument("--root", default="/")
+    ap.add_argument("--tools", default=None)
+    ap.add_argument("--seam-anchor", default=None)
+    ap.add_argument("--seam-uid", default=None)
+    SUBCOMMANDS[argv[0]][0](ap)
+    try:
+        args = ap.parse_args(argv[1:])
+    except SystemExit as e:
+        return None if e.code else 0
+    args.subcommand = argv[0]
+    if (args.seam_anchor is None) != (args.seam_uid is None) or (args.seam_uid is not None and not args.seam_uid.isdigit()):
+        print("usage: --seam-anchor and --seam-uid (a number) go together", file=sys.stderr)
+        return None
+    return args
+
+
+def main(argv):
+    args = parse(argv)
+    if args is None:
+        return 2
+    if args == 0:
+        return 0
+    os.umask(0o022)
+    ctx = Ctx(args)
+    try:
+        if real_root(ctx.root) and (ctx.tools or ctx.seam):
+            raise Refuse("--tools and --seam-anchor are for a fake root only")
+        if not real_root(ctx.root) and not ctx.tools:
+            raise Refuse("--root needs --tools: a fake root never reaches the real tools")
+        if real_root(ctx.root) and args.live and os.geteuid() != 0:
+            raise Refuse("--live needs root")
+        steps = SUBCOMMANDS[args.subcommand][1](ctx)
+        plans, refused = [], False
+        for name, plan, act in steps:
+            try:
+                st, detail, inverse = plan(ctx)
+            except Refuse as e:
+                st, detail, inverse = "REFUSE", str(e), ""
+            plans.append((name, st, act))
+            if st == "DO":
+                ctx.changing.append(name)
+            print("plan %-12s %-6s %s" % (name, st, detail))
+            if inverse and st != "SKIP":
+                print("     undo: " + inverse)
+            refused = refused or st == "REFUSE"
+        if refused:
+            print("REFUSED: a step is in a foreign state; nothing was written")
+            return 3
+        if not args.live:
+            print("DRY: nothing written. Re-run with --live to act.")
+            return 0
+        ctx.acting = True
+        for name, st, act in plans:
+            if st == "SKIP":
+                print("skip %s" % name)
+                continue
+            act(ctx)
+            print("act  %s done" % name)
+        print("DONE %s" % args.subcommand)
+        return 0
+    except Refuse as e:
+        print("REFUSED: %s; nothing was written" % e)
+        return 3
+    except (Failed, OSError) as e:
+        print("FAILED: %s" % e)
+        return 4
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
