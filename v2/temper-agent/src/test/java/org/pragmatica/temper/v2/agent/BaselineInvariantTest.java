@@ -60,7 +60,7 @@ class BaselineInvariantTest {
     }
 
     private static Map<String, Object> grant() {
-        var docker = map("oom_kill", 5, "restarts", 3, "active_enter", ENTER);
+        var docker = map("oom_kill", 5, "service_oom_kill", 7, "restarts", 3, "active_enter", ENTER);
         var roots = map("user.slice", map("oom_kill", 4, "oom", 0));
         var baseline = map("at", "2026-12-03T10:00:00Z", "vmstat", 10, "roots", roots, "queue_oom_local", 2, "docker", docker);
 
@@ -113,6 +113,7 @@ class BaselineInvariantTest {
                 "baseline/queue_oom_local,queue_oom_local",
                 "baseline/docker,docker",
                 "baseline/docker/oom_kill,oom_kill",
+                "baseline/docker/service_oom_kill,service_oom_kill",
                 "baseline/docker/restarts,restarts",
                 "baseline/docker/active_enter,active_enter",
                 "baseline/roots/user.slice/oom_kill,oom_kill",
@@ -138,6 +139,7 @@ class BaselineInvariantTest {
                 "baseline/roots/user.slice/oom_kill,EventCounts.oomKill",
                 "baseline/roots/user.slice/oom,EventCounts.oom",
                 "baseline/docker/oom_kill,DockerMark.oomKill",
+                "baseline/docker/service_oom_kill,DockerMark.serviceOomKill",
                 "baseline/docker/restarts,DockerMark.restarts"})
     void aNegativeCounterFailsTheReadNeverReadsAsALowerBaseline(String path, String named) {
         var read = BookStores.grantRecord(with(path, -5));
@@ -152,6 +154,7 @@ class BaselineInvariantTest {
                 "baseline/roots/user.slice/oom_kill",
                 "baseline/roots/user.slice/oom",
                 "baseline/docker/oom_kill",
+                "baseline/docker/service_oom_kill",
                 "baseline/docker/restarts",
                 "epoch",
                 "answer_seq",
@@ -163,7 +166,7 @@ class BaselineInvariantTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"baseline/vmstat", "baseline/roots/user.slice/oom_kill", "baseline/docker/restarts"})
+    @CsvSource({"baseline/vmstat", "baseline/roots/user.slice/oom_kill", "baseline/docker/service_oom_kill", "baseline/docker/restarts"})
     void aCounterThatIsNotAnIntegerFailsTheRead(String path) {
         assertThat(BookStores.grantRecord(with(path, "10")).isFailure()).isTrue();
         assertThat(BookStores.grantRecord(with(path, 1.5)).isFailure()).isTrue();

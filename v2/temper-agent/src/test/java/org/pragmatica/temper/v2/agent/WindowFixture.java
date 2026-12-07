@@ -148,7 +148,7 @@ final class WindowFixture {
 
     /// A cgroup beside the docker unit that is gone at the end: a killed container's directory goes with it.
     WindowFixture goneBeside(String dockerGroup, String name) {
-        try (var walk = Files.walk(onDisk(parentOf(dockerGroup) + "/" + name))) {
+        try (var walk = Files.walk(onDisk(HostPath.cgroupRoot() + parentOf(dockerGroup) + "/" + name))) {
             walk.sorted(Comparator.reverseOrder()).forEach(WindowFixture::delete);
 
             return this;
