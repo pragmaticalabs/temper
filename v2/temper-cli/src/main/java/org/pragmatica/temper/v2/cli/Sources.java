@@ -9,6 +9,12 @@ public interface Sources {
     /// The bundle of `<base>..HEAD` of the repository at `directory`, with the full sha of its `HEAD`.
     Result<Bundle> bundle(String directory, String base);
 
+    /// The text of the definitions file `spec` of the working directory `directory` (`temper mutate`): `spec` must be `.temper/mutants.json` of `directory`, the one path the driver reads from the prepared workspace
+    /// (C-S6-DEFS). A source that reads no files refuses; the adapter that reads the working directory overrides this.
+    default Result<String> definitions(String directory, String spec) {
+        return Refusal.usage("mutate: this source reads no definitions file").result();
+    }
+
     /// The commit the bundle ends on and the bundle's bytes.
     record Bundle(String head, byte[] content) {
         public static Bundle bundle(String head, byte[] content) {

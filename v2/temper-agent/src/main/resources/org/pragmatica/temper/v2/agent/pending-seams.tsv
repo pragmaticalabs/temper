@@ -5,4 +5,3 @@
 # NoUnwiredSeamsArchTest holds the exact set of seam methods and the tag rules; U1/U2 delete entries.
 HostExtras.unstated	NEVER-SENT	hCtlOverride,desiredAgent,alarms	PollTransaction.java:196-199	the window, drift guard and self-update, for an answer that states one (the controller builds acks and alarms as List.of() and the override and desired agent as Option.none())
 Drift.read	REQUIRED	-	-	S-START wires the drift guard read at every poll (D675-703): no production caller yet, so the rehearsal refuses while it is unwired
-MutateUnit.flags	REQUIRED	-	-	C-MUTATE-WIRE wires the mutate branch of job.sh and the job file writer: a mutate ticket runs as a build until then, so the rehearsal refuses while it is unwired
