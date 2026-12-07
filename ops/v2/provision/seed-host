@@ -558,7 +558,7 @@ def apply(ctx):
     if restart:
         ctx.run("systemctl", "restart", "user@%s.service" % ctx.uid_t)
         print("act  restart user@%s.service" % ctx.uid_t)
-    if live_child(ctx) not in (None, DOCKER_RANGE):
+    if docker_stale and not restart:  # a restart of user@T brings temper-docker up again by itself
         ctx.run("systemctl", "--user", "-M", TEMPER + "@", "restart", "temper-docker")
         print("act  restart temper-docker")
         restart = True

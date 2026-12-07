@@ -92,6 +92,7 @@ class SeedHostPortsTest {
     @Test
     void aRunningDockerWithTheOldWideRangeIsRestartedOnce() throws Exception {
         liveDocker("32768 60999");
+        Files.writeString(work.resolve("slice.effective"), "temper.slice\n");
 
         var out = fx.apply();
 
@@ -103,6 +104,7 @@ class SeedHostPortsTest {
     @Test
     void aRunningJobOrAgentBlocksTheDockerRestartUnlessMove() throws Exception {
         liveDocker("32768 60999");
+        Files.writeString(work.resolve("slice.effective"), "temper.slice\n");
         Files.writeString(work.resolve("jobs.loaded"), "temper-job-7.service loaded active running a job\n");
 
         var before = fx.snapshot();

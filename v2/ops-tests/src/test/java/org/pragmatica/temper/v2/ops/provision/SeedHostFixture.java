@@ -182,7 +182,7 @@ final class SeedHostFixture {
                   *" restart temper-docker"*) echo "32768 49151" > "$WORK/child.range"; echo "$$" > "$WORK/docker.pid"; exit 0;;
                   *daemon-reload*) [ -e "$WORK/systemctl.fail" ] && { echo "systemctl: Failed to reload" >&2; exit 1; }; exit 0;;
                   show*) cat "$WORK/slice.effective" 2>/dev/null || echo user.slice; exit 0;;
-                  restart*) echo temper.slice > "$WORK/slice.effective"; echo "$$" > "$WORK/agent.pid"; exit 0;;
+                  restart*) echo temper.slice > "$WORK/slice.effective"; echo "$$" > "$WORK/agent.pid"; [ -e "$WORK/child.range" ] && echo "32768 49151" > "$WORK/child.range"; exit 0;;
                   is-active*) [ -e "$WORK/agent.active" ] && { echo active; exit 0; }; echo inactive; exit 3;;
                   list-units*) [ -e "$WORK/jobs.loaded" ] && cat "$WORK/jobs.loaded"; exit 0;;
                 esac

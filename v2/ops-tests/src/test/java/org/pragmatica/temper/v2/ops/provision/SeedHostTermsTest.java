@@ -182,7 +182,6 @@ class SeedHostTermsTest {
 
             refused(fx.apply(), before);
             assertThat(fx.apply("--through", "S2").rc()).as(cgroup[0] + " is not a cap of stage S2").isZero();
-            fx.relax();
             deleteRows();
         }
     }
