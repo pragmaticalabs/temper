@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.controller;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
@@ -105,8 +106,10 @@ public record Admission(List<Ticket> changed, List<Offer> offers, Option<Reserva
     }
 
     private static List<Ticket> changedRows(List<Ticket> before, List<Ticket> after) {
+        var unchanged = Set.copyOf(before);
+
         return after.stream()
-                    .filter(row -> !before.contains(row))
+                    .filter(row -> !unchanged.contains(row))
                     .toList();
     }
 
