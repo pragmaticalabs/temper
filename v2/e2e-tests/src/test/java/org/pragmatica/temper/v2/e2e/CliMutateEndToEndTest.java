@@ -3,6 +3,9 @@ package org.pragmatica.temper.v2.e2e;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Optional;
+import java.util.stream.Stream;
 import java.util.List;
 import java.util.Map;
 
@@ -212,7 +215,7 @@ class CliMutateEndToEndTest {
         var code = process.waitFor();
         var log = out.resolve("mutate.log");
 
-        output = output + (Files.exists(log) ? "\n--- the driver's build log:\n" + tail(Files.readString(log)) : "");
+        output = "PATH=" + builder.environment().get("PATH") + "\n" + output + (Files.exists(log) ? "\n--- the driver's build log:\n" + tail(Files.readString(log)) : "");
 
         return new Ran(code, output, id, directory.resolve("ws"), out);
     }
@@ -234,16 +237,14 @@ class CliMutateEndToEndTest {
         return Path.of(System.getProperty("java.home"), "bin", "java") + " -cp " + System.getProperty("java.class.path") + " " + RealMutateDriver.class.getName();
     }
 
-    /// The Maven that runs this test (its launcher passed `-Dmaven.home=` to its JVM, which is this JVM's parent): the fixture builds with it.
+    /// The Maven that runs this test: one of this JVM's ancestors is the Maven JVM, whose launcher passed `-Dmaven.home=`. The fixture builds with it.
     private static String mavenBin() {
-        return Option.from(ProcessHandle.current().parent()
-                                        .flatMap(parent -> parent.info().arguments())
-                                        .stream()
-                                        .flatMap(java.util.Arrays::stream)
-                                        .filter(argument -> argument.startsWith("-Dmaven.home="))
-                                        .map(argument -> argument.substring("-Dmaven.home=".length()))
-                                        .findFirst())
-                     .fold(() -> System.getProperty("maven.home", "/usr/share/maven"), home -> home) + "/bin";
+        return Stream.iterate(ProcessHandle.current().parent(), Optional::isPresent, handle -> handle.flatMap(ProcessHandle::parent))
+                     .flatMap(handle -> handle.get().info().arguments().stream().flatMap(Arrays::stream))
+                     .filter(argument -> argument.startsWith("-Dmaven.home="))
+                     .map(argument -> argument.substring("-Dmaven.home=".length()))
+                     .findFirst()
+                     .orElseGet(() -> System.getProperty("maven.home", "/usr/share/maven")) + "/bin";
     }
 
     /// The Maven repository this build resolved from: the fixture builds offline against it.
