@@ -17,6 +17,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.gc.GcPlan;
 import org.pragmatica.temper.v2.agent.gc.GcTicket;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
@@ -35,20 +36,31 @@ public final class GcWorker {
     private static final String COLLECTION = "gc";
 
     private final Path root;
+    private final TicketFiles tickets;
     private final ExecutorService worker;
     private final Clock clock;
     private final Consumer<TicketAlarm> alarms;
     private final Map<String, Future<Result<Unit>>> flying = new ConcurrentHashMap<>();
 
-    private GcWorker(Path root, ExecutorService worker, Clock clock, Consumer<TicketAlarm> alarms) {
+    private GcWorker(Path root,
+                     TicketFiles tickets,
+                     ExecutorService worker,
+                     Clock clock,
+                     Consumer<TicketAlarm> alarms) {
         this.root = root;
+        this.tickets = tickets;
         this.worker = worker;
         this.clock = clock;
         this.alarms = alarms;
     }
 
-    public static GcWorker gcWorker(Path root, ExecutorService worker, Clock clock, Consumer<TicketAlarm> alarms) {
-        return new GcWorker(root, worker, clock, alarms);
+    /// The collector over the agent's own reading of `tickets/` (`DiskTickets`): it reads the listing of the poll that handed it the work, and a ticket proven settled is not read again (#258).
+    public static GcWorker gcWorker(Path root,
+                                    TicketFiles tickets,
+                                    ExecutorService worker,
+                                    Clock clock,
+                                    Consumer<TicketAlarm> alarms) {
+        return new GcWorker(root, tickets, worker, clock, alarms);
     }
 
     /// Starts a collection on the worker unless one is in flight, and returns without waiting for it.
@@ -68,12 +80,15 @@ public final class GcWorker {
     }
 
     private Result<Unit> collection() {
-        return GcTickets.read(root.resolve("tickets"))
-                        .flatMap(this::withOrphans)
-                        .flatMap(tickets -> GcRun.run(root,
-                                                      GcPlan.plan(clock.instant(),
-                                                                  KEEP,
-                                                                  tickets)));
+        return read().flatMap(this::withOrphans)
+                   .flatMap(tickets -> GcRun.run(root,
+                                                 GcPlan.plan(clock.instant(),
+                                                             KEEP,
+                                                             tickets)));
+    }
+
+    private Result<List<GcTicket>> read() {
+        return GcTickets.read(root.resolve("tickets"), tickets);
     }
 
     private Result<List<GcTicket>> withOrphans(List<GcTicket> tickets) {

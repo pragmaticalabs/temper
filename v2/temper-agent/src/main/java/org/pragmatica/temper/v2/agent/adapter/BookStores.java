@@ -68,6 +68,11 @@ public sealed interface BookStores {
         }
 
         @Override
+        public boolean settled(TicketId id) {
+            return files.settled(id);
+        }
+
+        @Override
         public Result<Boolean> sealed(TicketId id) {
             return files.find(id, BookPaths.DURABLE)
                         .map(Option::isPresent);

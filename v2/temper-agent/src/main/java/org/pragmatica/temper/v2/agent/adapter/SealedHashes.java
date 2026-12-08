@@ -31,7 +31,14 @@ public sealed interface SealedHashes {
                                        .toList());
     }
 
+    /// A settled ticket is listed with the hash it was settled with, and a cleaned one is not listed: neither is read again (#258).
     private static Result<Option<Sealed>> sealedOf(TicketBytes files, TicketId id) {
+        return files.settled(id)
+               ? success(files.settledHash(id).map(hash -> Sealed.sealed(id, hash)))
+               : unsettled(files, id);
+    }
+
+    private static Result<Option<Sealed>> unsettled(TicketBytes files, TicketId id) {
         return files.findBytes(id, BookPaths.DURABLE)
                     .flatMap(marker -> marker.isPresent()
                                        ? recorded(files, id)
