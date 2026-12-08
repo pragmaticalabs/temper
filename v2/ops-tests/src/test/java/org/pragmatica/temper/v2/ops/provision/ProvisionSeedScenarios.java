@@ -276,6 +276,7 @@ final class ProvisionSeedScenarios {
             var r = live ? f.live(script) : f.dry(script);
 
             assertThat(r.rc()).as("<<realS3 second sudoer rc live=%s>> %s", live, r.out()).isEqualTo(3);
+            assertThat(Files.readString(work.resolve("sudo-calls.log"))).as("<<realS3 the reader asked sudo about bob (the fake tool found its work dir)>>").contains("sudo -l -U bob");
             assertThat(r.out()).as("<<realS3 second sudoer names bob, not the owner, live=%s>>", live).contains("S3").contains("rc 82").contains("principal bob")
                                .doesNotContain("principal owner");
             assertThat(f.snapshot()).as("<<realS3 second sudoer writes nothing live=%s>>", live).isEqualTo(before);
@@ -298,7 +299,7 @@ final class ProvisionSeedScenarios {
         assertThat(f.snapshot()).as("<<realS3 etc/temper 0777 writes nothing>>").isEqualTo(before);
     }
 
-    /// A refused read of the admins list is never green: the list itself group/other-writable under an otherwise clean /etc/temper is a refusal, nothing written.
+    /// A refused read of the admins list is never green: the list itself group/other-writable under an otherwise clean /etc/temper is a refusal, nothing written (whichever layer, the reader's own check of the list or the provisioner's fallback guard, refuses first).
     static void anAdminsListThatIsItselfWritableIsNeverGreen(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
@@ -310,7 +311,7 @@ final class ProvisionSeedScenarios {
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<adminsWritable rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<adminsWritable verdict>>").contains("S3").contains("admins list cannot be trusted");
+        assertThat(r.out()).as("<<adminsWritable verdict>>").contains("S3").contains("/etc/temper/admins");
         assertThat(f.snapshot()).as("<<adminsWritable writes nothing>>").isEqualTo(before);
     }
 

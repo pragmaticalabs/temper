@@ -209,6 +209,7 @@ final class ProvisionFixture {
         // the real drift-read's sudo read (`sudo -l -U NAME`): a rule file `sudo.NAME` in the work directory is the answer, none is "not allowed" (rc 1)
         tool("sudo", """
                 [ "$1" = -l ] && [ "$2" = -U ] || { echo "sudo: bad call $*" >&2; exit 2; }
+                echo "sudo $*" >> "$WORK/sudo-calls.log"
                 if [ -e "$WORK/sudo.$3" ]; then command -p cat "$WORK/sudo.$3"; exit 0; fi  # the reader runs tools with PATH = the tool dir alone
                 echo "User $3 is not allowed to run sudo on fixture." ; exit 1
                 """);
@@ -340,7 +341,7 @@ final class ProvisionFixture {
     private void tool(String name, String body) throws IOException {
         var p = tools.resolve(name);
 
-        Files.writeString(p, "#!/bin/bash\nWORK=\"$(cd \"$(dirname \"$0\")/..\" && pwd)\"; PROVISION_ROOT=\"$WORK/root\"; TRACE=\"$WORK/trace.log\"\n" + body);
+        Files.writeString(p, "#!/bin/bash\nWORK=\"$(cd \"$(command -p dirname \"$0\")/..\" && pwd)\"; PROVISION_ROOT=\"$WORK/root\"; TRACE=\"$WORK/trace.log\"\n" + body);
         Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
