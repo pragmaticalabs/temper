@@ -25,6 +25,8 @@ import org.pragmatica.temper.v2.ops.HermeticProcess;
 /// the real root-io lacks them, so only `SeedHostLinksTest` depends on the real verbs.
 final class SeedHostFixture {
     static final Path SCRIPT = Path.of("..", "..", "ops", "v2", "provision", "seed-host").toAbsolutePath().normalize();
+    /// the one terms reader seed-host asks (C-V284-R1 1): the real program, behind a fake-root wrapper
+    static final Path TERMS_PROGRAM = Path.of("..", "temper-terms", "src", "main", "python", "temper-terms").toAbsolutePath().normalize();
     static final Path ROOT_IO = Path.of("..", "..", "ops", "v2", "lib", "root-io").toAbsolutePath().normalize();
     static final String TIP = "ab".repeat(20);
     static final String REV = "cd".repeat(16);
@@ -38,6 +40,8 @@ final class SeedHostFixture {
     static final long S_MIN = 2147483648L;
     static final long RESERVE = 2214592512L;
     static final long WATERMARK = 167772160L;
+    static final long A = 1073741824L;
+    static final long DISK_FLOOR = 10737418240L;
     static final long CEILING = MEMTOTAL - ARC_CAP - L - S - RESERVE - WATERMARK;
     static final String UID_T = "1001";
     static final String HOME = "/home/temper";
@@ -78,6 +82,7 @@ final class SeedHostFixture {
         Files.setPosixFilePermissions(root.resolve(WRAPPER), PosixFilePermissions.fromString("rwxr-xr-x"));
         writeTools();
         writeTerms();
+        writeMeminfo(MEMTOTAL);
         tighten();
     }
 
@@ -85,7 +90,7 @@ final class SeedHostFixture {
     static String termsText(Map<String, String> replacements) {
         var text = new StringBuilder("schema = 1\nhost = \"cloudbb-11\"\ncontroller = false\nmemtotal = " + MEMTOTAL + "\n\n[m]\nvalue = 0.25\nprovisional = false\nbasis = \"fixture\"\n");
         var values = new TreeMap<String, String>(Map.of("arc_cap", "" + ARC_CAP, "L", "" + L, "t_L", "" + T_L, "S", "" + S, "S_min", "" + S_MIN,
-                                                        "reserve", "" + RESERVE, "watermark", "" + WATERMARK));
+                                                        "reserve", "" + RESERVE, "watermark", "" + WATERMARK, "A", "" + A, "disk_floor", "" + DISK_FLOOR));
 
         values.putAll(replacements);
 
@@ -101,7 +106,14 @@ final class SeedHostFixture {
             text.append("measured_in = \"S0\"\nbasis = \"fixture m=0.25\"\n");
         }
 
+        text.append("\n[drift]\nmin_free_kbytes = 67584\nwatermark_scale_factor = 10\n");
+
         return text.toString();
+    }
+
+    /// the host's live /proc/meminfo, as temper-terms reads it
+    void writeMeminfo(long memtotalBytes) throws IOException {
+        plant("proc/meminfo", "MemTotal:       " + memtotalBytes / 1024 + " kB\nMemFree:        1048576 kB\nKReclaimable:    1024 kB\n");
     }
 
     void writeTerms() throws IOException {
@@ -221,6 +233,8 @@ final class SeedHostFixture {
                 echo "nsenter $*" >> "$TRACE"
                 cat "$WORK/child.range" 2>/dev/null || echo "32768 49151"
                 """);
+        // the real temper-terms program; seed-host adds the fake root's --terms-file and --meminfo-file
+        tool("temper-terms", "exec /usr/bin/python3 -I \"" + TERMS_PROGRAM + "\" \"$@\"\n");
         tool("cat", "exec cat \"$@\"\n");
         tool("test", "exec test \"$@\"\n");
         tool("mkdir", "exec mkdir \"$@\"\n");
