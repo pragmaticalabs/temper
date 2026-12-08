@@ -210,7 +210,8 @@ Security details are available in apt-secure(8).
         var names = new java.util.ArrayList<String>();
 
         try (var list = Files.list(f.tools)) {
-            list.map(p -> p.getFileName().toString()).sorted().forEach(names::add);
+            // `sudo` is a tool of the S3 reader (drift-read looks it up in its own DRIFT_BIN), never one the provisioner runs: it has no REAL_TOOLS entry
+            list.map(p -> p.getFileName().toString()).filter(n -> !n.equals("sudo")).sorted().forEach(names::add);
         }
 
         var py = """
