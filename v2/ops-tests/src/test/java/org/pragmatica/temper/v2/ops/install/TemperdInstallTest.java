@@ -207,6 +207,18 @@ class TemperdInstallTest {
         assertNothingMutated(fx.traceText());
     }
 
+    // C-STK-R1 3 (vstkb-m2): a crashed temperd is restarted by systemd, 5 s apart, and only on failure (a clean stop stays stopped). Exactly one line each.
+    @Test
+    void theUnitRestartsTemperdOnFailureFiveSecondsApart() throws Exception {
+        var fx = fx();
+
+        assertThat(fx.temperd(true).rc()).isZero();
+        var lines = fx.file(InstallFixture.UNIT).lines().toList();
+
+        assertThat(lines.stream().filter(l -> l.startsWith("Restart=")).toList()).containsExactly("Restart=on-failure");
+        assertThat(lines.stream().filter(l -> l.startsWith("RestartSec=")).toList()).containsExactly("RestartSec=5");
+    }
+
     // I4: only loopback in, and out only to localhost and temper2-pg's address; the post-check reads what systemd enforces.
     @Test
     void theUnitDeniesAllAddressesAndAllowsLocalhostAndThePgAddressOnly() throws Exception {
@@ -417,11 +429,13 @@ class TemperdInstallTest {
     }
 
     // C-INSTALL-TUNNEL (2): ONE source of the names. Either side changed alone must show: the argv follows the file, and a file that cannot be read refuses.
+    // C-STK-R1 2: root-io's pg rows take user, db and port from the SAME file (one member each), so the table follows it too; the file is in temper-keys'
+    // one form (no comment line: root-io and temper-keys read that form only).
     @Test
     void theDockerArgvFollowsTheNamesFile() throws Exception {
         var fx = fx();
 
-        fx.plant(InstallFixture.NAMES_FILE, "# test names\nuser app_u\ndb app_db\nport 55500\n");
+        fx.plant(InstallFixture.NAMES_FILE, "user app_u\ndb app_db\nport 55500\n");
 
         var r = fx.temperd(true);
 
@@ -478,10 +492,11 @@ class TemperdInstallTest {
         assertNothingMutated(fx.traceText());
     }
 
+    // C-STK-R1 1: the image is root-io's pinned digest, never the caller's choice: any --pg-image, even the pinned one, is a usage error.
     @Test
-    void anImageWithoutADigestPinIsRefusedAsUsage() throws Exception {
+    void anImageArgumentIsRefusedAsUsage() throws Exception {
         var fx = fx();
-        var r = fx.raw("temperd", "--pg-image", "postgres:16", "--java-home", InstallFixture.JAVA_HOME, "--root", fx.root.toString(), "--tools",
+        var r = fx.raw("temperd", "--pg-image", InstallFixture.IMAGE, "--java-home", InstallFixture.JAVA_HOME, "--root", fx.root.toString(), "--tools",
                        fx.tools.toString(), "--seam-anchor", fx.work.toString(), "--seam-uid", InstallFixture.uid());
 
         assertThat(r.rc()).as(r.out()).isEqualTo(2);

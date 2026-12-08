@@ -31,6 +31,7 @@ class RootIoHostExecTest {
     @BeforeEach
     void fixture() throws IOException {
         fx = new RootIoFixture(tmp);
+        fx.file(RootIoHostExecPinsTest.NAMES_FILE, Files.readString(RootIoHostExecPinsTest.NAMES));  // the pg rows' user, db and port (C-STK-R1 1)
     }
 
     /// a fake `name` that leaves `<name>.ran` beside the tools when it is started
@@ -45,11 +46,10 @@ class RootIoHostExecTest {
     static Stream<Arguments> inTheTable() {
         return Stream.of(Arguments.of("getent", new String[]{"passwd", "temperd"}), Arguments.of("getent", new String[]{"shadow", "temperd"}),
                          Arguments.of("journalctl", new String[]{"-u", "temperd.service", "--no-pager", "-n", "50"}), Arguments.of("ss", new String[]{"-ltn"}),
-                         Arguments.of("test", new String[]{"-d", "/srv/temper"}), Arguments.of("systemctl", new String[]{"is-active", "temperd.service"}),
+                         Arguments.of("systemctl", new String[]{"show", "-p", "User,IPAddressDeny,IPAddressAllow,MemoryMax", "temperd.service"}),
                          Arguments.of("systemctl", new String[]{"restart", "temperd.service"}), Arguments.of("systemctl", new String[]{"daemon-reload"}),
                          Arguments.of("docker", new String[]{"inspect", "--format", "{{.State.Running}}", "temper2-pg"}),
                          Arguments.of("docker", new String[]{"ps", "-a", "--format", "{{.Names}}"}),
-                         Arguments.of("useradd", new String[]{"--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--password", "!", "temperd"}),
                          // temperd's rows (gap5a, ported onto the table after #269): every tool and argv shape `temper-install temperd` runs
                          Arguments.of("useradd", new String[]{"--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "temperd (installed)", "--password", "!", "temperd"}),
                          Arguments.of("test", new String[]{"-x", "/srv/temper/controller/bin/terra"}),
@@ -72,7 +72,7 @@ class RootIoHostExecTest {
     static final String[] PG_RUN = {"run", "-d", "--name", "temper2-pg", "--restart", "unless-stopped", "-p", "127.0.0.1:55442:5432", "--cgroup-parent=system.slice",
                                     "--memory=2147483648", "--memory-swap=2147483648", "--oom-score-adj=-900", "--label", "org.pragmatica.temper=v2", "-e", "POSTGRES_USER=temper",
                                     "-e", "POSTGRES_DB=temper", "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/pw", "-v", "/etc/temper/temper2-pg.pw:/run/secrets/pw:ro", "-v",
-                                    "temper2-pg:/var/lib/postgresql/data", "postgres:16@sha256:" + "ab".repeat(32)};
+                                    "temper2-pg:/var/lib/postgresql/data", RootIoHostExecPinsTest.IMAGE};
 
     private static String[] withArg(String[] argv, int at, String value) {
         var copy = argv.clone();
@@ -117,7 +117,11 @@ class RootIoHostExecTest {
                          Arguments.of("temper-terms", new String[]{"derive", "temperd", "../x"}), Arguments.of("temper-terms", new String[]{"set", "P", "1"}),
                          Arguments.of("systemctl", new String[]{"--quiet", "enable", "--now", "../x"}), Arguments.of("systemctl", new String[]{"show", "-p", "A;B", "x.service"}),
                          Arguments.of("systemctl", new String[]{"--now", "enable", "temperd.service"}),
-                         Arguments.of("useradd", new String[]{"--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "x", "--password", "!", "temperd"}));
+                         Arguments.of("useradd", new String[]{"--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "x", "--password", "!", "temperd"}),
+                         // C-STK-R1 1: rows of main's open patterns that no caller sends are gone (the table holds exact templates only)
+                         Arguments.of("test", new String[]{"-d", "/srv/temper"}), Arguments.of("systemctl", new String[]{"is-active", "temperd.service"}),
+                         Arguments.of("useradd", new String[]{"--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--password", "!", "temperd"}),
+                         Arguments.of("ss", new String[]{"-ltnH"}), Arguments.of("getent", new String[]{"passwd", "root"}));
     }
 
     @ParameterizedTest(name = "{0} {1}")
@@ -168,7 +172,7 @@ class RootIoHostExecTest {
     void getentsAbsentCodeIsStillAbsent() throws Exception {
         var path = marked("getent", "exit 2");
 
-        assertThat(fx.call().run("host-exec", "--", path.toString(), "passwd", "nobody").rc()).isEqualTo(ABSENT);
+        assertThat(fx.call().run("host-exec", "--", path.toString(), "passwd", "temperd").rc()).isEqualTo(ABSENT);
     }
 
     @Test

@@ -38,7 +38,7 @@ final class InstallFixture {
     static final String TERMS_SUBDIR = "v2/temper-terms/src/main/python";
     static final String TERMS_BODY = "#!/usr/bin/python3 -IS\n# temper-terms, fixture\n";
     static final String CANARY = "CANARY-8f3a91c7-key-value";
-    static final String IMAGE = "postgres:16@sha256:" + "ab".repeat(32);
+    static final String IMAGE = "postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a";  // root-io's PINS pg_image (C-STK-R1 1)
     static final String JAVA_HOME = "/usr/lib/jvm/jdk-25";
     static final String PG_IP = "172.17.0.2";
     static final Path NAMES = Path.of("..", "..", "ops", "v2", "install", "temper2-pg.names").toAbsolutePath().normalize();
@@ -391,7 +391,7 @@ final class InstallFixture {
     }
 
     Out temperd(Path script, boolean live, String... extra) throws Exception {
-        var command = new ArrayList<String>(List.of(install(script).toString(), "temperd", "--pg-image", IMAGE, "--java-home", JAVA_HOME));
+        var command = new ArrayList<String>(List.of(install(script).toString(), "temperd", "--java-home", JAVA_HOME));
 
         command.addAll(List.of(extra));
 
