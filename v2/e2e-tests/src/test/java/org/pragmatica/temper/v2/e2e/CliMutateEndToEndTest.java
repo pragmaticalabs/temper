@@ -149,7 +149,7 @@ class CliMutateEndToEndTest {
         var found = ReportFindings.reportFindings(ran.workspaces(), directory.resolve("out"), _ -> {})
                                   .findings(ran.id(), Option.some(stored.spec()))
                                   .fold(cause -> RecordFindings.absent(FindingsAbsent.unreadable(cause.message())), findings -> findings);
-        var window = Window.window(WindowKills.NONE, new WindowDeltas(0, List.of(), 0, 0, 0, 0, false, false));
+        var window = Window.window(WindowKills.NONE, new WindowDeltas(0, List.of(), 0, 0, 0, 0, 0, false, false));
         var at = UtcInstant.fromWire("2026-12-07T08:00:00Z");
 
         return RecordBuilder.recordBuilder(ran.id(), "e2e-host", 1, "agent", at, Option.some(stored.spec()), false)
