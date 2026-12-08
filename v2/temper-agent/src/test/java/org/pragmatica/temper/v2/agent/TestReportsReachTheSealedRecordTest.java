@@ -129,4 +129,31 @@ class TestReportsReachTheSealedRecordTest {
         assertThat(((Number) summary.getOrDefault("reports_cut_bytes", 0)).longValue()).as("the summary carries the cut").isPositive();
         assertThat(reports).as("a failing report is kept whole whatever its path").contains("sorts after the big report");
     }
+
+    /// C-V279-R3: 60 failing tests in ONE report larger than the archive's room, every failure after the padding, so the cut takes them from `reports.xml`. The record still carries the exact total (`failures_total`, 60, from the tally
+    /// read before the cut), the class, method and message of the first K (`Summary.MAX_FAILURES`), and the explicit marker `failures_not_shown` = 60 - K: a reader tells a cut from a pass by the record alone.
+    @Test
+    @SuppressWarnings("unchecked")
+    void sixtyFailuresInOneReportPastTheCutCarryTheExactTotalTheFirstDetailsAndHowManyAreNotShown(@TempDir Path root, @TempDir Path state, @TempDir Path hostRoot) throws IOException {
+        var shown = org.pragmatica.temper.v2.protocol.record.Summary.MAX_FAILURES;
+        var padding = "x".repeat(1 << 20);
+        var cases = new ArrayList<String>();
+
+        for (var i = 0; i < 17; i++) {
+            cases.add("<testcase name=\"pad" + i + "\" classname=\"p.HugeTest\"><system-out>" + padding + "</system-out></testcase>");
+        }
+        for (var i = 0; i < 60; i++) {
+            cases.add(failing("p.HugeTest", String.format("t%02d", i), "boom " + i));
+        }
+        var ticket = sealedTicket(root, state, hostRoot, workspace -> ReportFixture.report(workspace, "m-huge", "surefire", "HugeTest", cases.size(), cases.toArray(String[]::new)));
+        var summary = summaryOf(ticket.resolve(BookPaths.SEALED));
+        var details = (List<Map<String, Object>>) summary.get("failure_details");
+        var expected = java.util.stream.IntStream.range(0, shown).mapToObj(i -> String.format("p.HugeTest#t%02d: boom %d", i, i)).toList();
+
+        assertThat(((Number) summary.getOrDefault("reports_cut_bytes", 0)).longValue()).as("the report was cut from the archive").isPositive();
+        assertThat(details).as("the first K failures' class, method and message").extracting(detail -> detail.get("class_name") + "#" + detail.get("method") + ": " + detail.get("message"))
+                           .containsExactlyElementsOf(expected);
+        assertThat(summary.get("failures_total")).as("the exact total of failing tests").isEqualTo(60);
+        assertThat(summary.get("failures_not_shown")).as("the marker: N more failures not shown").isEqualTo(60 - shown);
+    }
 }
