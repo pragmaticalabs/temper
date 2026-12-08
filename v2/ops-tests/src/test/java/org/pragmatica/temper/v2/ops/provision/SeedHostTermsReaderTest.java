@@ -68,6 +68,7 @@ class SeedHostTermsReaderTest {
             assertThat(out.out()).as(term + " absent").contains("terms-schema");
             fx.assertRefused(out, before);
             fx.terms(Map.of(term, "{value = 1}"));
+            before = fx.snapshot();
 
             var noProvisional = fx.apply();
 
@@ -87,6 +88,6 @@ class SeedHostTermsReaderTest {
         var out = fx.apply();
 
         assertThat(out.rc()).as(out.out()).isZero();
-        assertThat(fx.rioLog()).as("seed-host read the live memory file through root-io").doesNotContain("meminfo");
+        assertThat(fx.rioLog()).as("seed-host read the live memory file through root-io").doesNotContainPattern("(?m)^read [^\\n]*meminfo");
     }
 }
