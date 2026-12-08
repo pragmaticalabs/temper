@@ -93,8 +93,6 @@ final class InstallFixture {
         Files.createDirectories(root.resolve("etc/temper"));
         Files.createDirectories(root.resolve("etc/systemd/system"));
         Files.createDirectories(state);
-        Files.createDirectories(root.resolve(NAMES_FILE).getParent());
-        Files.copy(NAMES, root.resolve(NAMES_FILE));
         Files.writeString(trace, "");
         Files.writeString(root.resolve("etc/passwd"), "root:x:0:0:root:/root:/bin/bash\ntemper:x:1001:1001:temper:/home/temper:/bin/bash\n");
         Files.writeString(root.resolve("etc/shadow"), "root:*:19000:0:99999:7:::\ntemper:!:19000:0:99999:7:::\n");
@@ -186,12 +184,14 @@ final class InstallFixture {
         Files.setPosixFilePermissions(rio, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
-    /// A host on which the controller is already installed (`temper-install temperd` needs `/srv/temper/controller/bin/terra`). The controller and terms tests start
+    /// A host on which the controller is already installed (`temper-install temperd` needs `/srv/temper/controller/bin/terra` and the installed `temper2-pg.names` under LIB). The controller and terms tests start
     /// from a host WITHOUT `srv/temper/controller`: their link step refuses a directory there.
     static InstallFixture forTemperd(Path work) throws Exception {
         var fx = new InstallFixture(work);
         var terra = fx.root.resolve("srv/temper/controller/bin/terra");
 
+        Files.createDirectories(fx.root.resolve(NAMES_FILE).getParent());
+        Files.copy(NAMES, fx.root.resolve(NAMES_FILE));
         Files.createDirectories(terra.getParent());
         Files.writeString(terra, "#!/bin/sh\n");
         Files.setPosixFilePermissions(terra, PosixFilePermissions.fromString("rwxr-xr-x"));
