@@ -103,6 +103,10 @@ final class ProvisionFixture {
         }
 
         git("init", "-q", "-b", "main");
+        // #288: no background git (maintenance, gc --auto) may run in the fixture repo: it creates and deletes files under .git while a test walks the tree.
+        git("config", "gc.auto", "0");
+        git("config", "maintenance.auto", "false");
+        git("config", "gc.autoDetach", "false");
         git("add", ".");
         git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "fixture");
     }

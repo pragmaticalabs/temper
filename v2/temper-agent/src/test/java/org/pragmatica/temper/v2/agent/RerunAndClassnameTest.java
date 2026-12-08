@@ -40,6 +40,15 @@ class RerunAndClassnameTest {
     }
 
     @Test
+    void aRerunOnlyFailureKeepsItsDetailRow() {
+        var findings = run(suite("p.T", "<testcase name=\"a\" classname=\"p.T\"><rerunFailure message=\"rerun boom\" type=\"t\">trace</rerunFailure></testcase>")).findings().unwrap();
+
+        assertThat(findings.summary().failureDetails()).extracting(detail -> detail.className() + "#" + detail.method() + ": " + detail.message())
+                                                       .as("C-V279-R4 B2: a rerun-only failure's detail row carries class, method and message")
+                                                       .containsExactly("p.T#a: rerun boom");
+    }
+
+    @Test
     void aFlakyTestThatPassedOnARerunIsNotFailed() {
         var findings = run(suite("p.T", "<testcase name=\"a\" classname=\"p.T\"><flakyFailure message=\"m\" type=\"t\">trace</flakyFailure></testcase>")).findings().unwrap();
 
