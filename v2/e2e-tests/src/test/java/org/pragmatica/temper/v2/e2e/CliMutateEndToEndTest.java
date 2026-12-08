@@ -146,7 +146,7 @@ class CliMutateEndToEndTest {
 
     /// The seal as the agent does it: the findings from the production `ReportFindings` (a failed read is `unreadable`, the seal's own degrade, `Sealer.expected`), the record from `RecordBuilder`.
     private TicketRecord sealed(Ran ran, LiveTemperd.Stored stored, Exit exit) {
-        var found = ReportFindings.reportFindings(ran.workspaces(), directory.resolve("out"))
+        var found = ReportFindings.reportFindings(ran.workspaces(), directory.resolve("out"), _ -> {})
                                   .findings(ran.id(), Option.some(stored.spec()))
                                   .fold(cause -> RecordFindings.absent(FindingsAbsent.unreadable(cause.message())), findings -> findings);
         var window = Window.window(WindowKills.NONE, new WindowDeltas(0, List.of(), 0, 0, 0, 0, false, false));

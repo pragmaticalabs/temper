@@ -39,10 +39,6 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     static final String RUNS = "runs";
     static final String ROWS = "rows";
 
-    public static ReportFindings reportFindings(Path workspaces, Path out) {
-        return new ReportFindings(workspaces, out, System.err::println);
-    }
-
     /// `log` takes the line the read says a row was dropped with (the agent's journal in production).
     public static ReportFindings reportFindings(Path workspaces, Path out, Consumer<String> log) {
         return new ReportFindings(workspaces, out, log);
