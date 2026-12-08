@@ -47,13 +47,13 @@ PROVISIONED = INPUT_DIR + "/provisioned"
 MEMINFO_SEAM = "/proc/meminfo"  # only the NAME of the live-memory file a fake root gives temper-terms as its --meminfo-file: this script never opens it
 Q_MIN = 8 << 30
 SIZE = re.compile(r"[1-9][0-9]*[KMGT]?")  # used with fullmatch: `$` would let a trailing newline through
-TIP_RE, REV_RE = re.compile(r"[0-9a-f]{40}"), re.compile(r"[0-9a-f]{32}")
+HEX = re.compile(r"[0-9a-f]+")  # argv tip (40) and rev (32) are lowercase hex of a fixed length; not the ledger grammar
 # the ledger grammar is defined once (ops/v2/gate/lib/ledger_form.py, and root-io's append check): this script reads a ledger line by its six fields only, and root-io
 # refuses a malformed line at the append
 
 
 def is_hex(text, length):
-    return (TIP_RE if length == 40 else REV_RE).fullmatch(text) is not None
+    return len(text) == length and HEX.fullmatch(text) is not None
 
 
 STAGES = ("S2", "S3")
