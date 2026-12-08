@@ -9,6 +9,9 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.mutate.TestId;
 import org.pragmatica.temper.v2.protocol.record.Counts;
 import org.pragmatica.temper.v2.protocol.record.Counts.PluginCount;
+import org.pragmatica.temper.v2.protocol.record.FailureDetail;
+import org.pragmatica.temper.v2.protocol.record.ModuleCount;
+import org.pragmatica.temper.v2.protocol.record.Summary;
 
 
 /// The reading of ONE report file, fed the file's elements in document order by whoever parses the XML, as v1's `ReportScan` reads it (C-V213-R1 item 2): a `<testcase>` is a testcase (never the `tests=` attribute); the FIRST of its direct
@@ -20,6 +23,7 @@ public final class ReportScan {
     static final int ERROR_CHARS = 8192;
 
     private final List<TestId> failures = new ArrayList<>();
+    private final List<FailureDetail> details = new ArrayList<>();
     private final Deque<String> suites = new ArrayDeque<>();
     private final StringBuilder text = new StringBuilder();
     private String classname = "";
@@ -28,6 +32,7 @@ public final class ReportScan {
     private String firstError = "";
     private Option<String> rerun = Option.none();
     private int testcases;
+    private int skipped;
     private int depth;
     private boolean inTestcase;
     private boolean decided;
@@ -59,9 +64,14 @@ public final class ReportScan {
     public ReportScan end(String element) {
         if (capturing && ("failure".equals(element) || "error".equals(element))) {
             capturing = false;
-            firstError = text.toString().isBlank()
-                         ? message
-                         : text.toString();
+            firstError = failures.size() == 1
+                         ? (text.toString().isBlank()
+                            ? message
+                            : text.toString())
+                         : firstError;
+            detail(message.isBlank()
+                   ? firstLine(text.toString())
+                   : message);
         }
 
         return inTestcase
@@ -69,8 +79,8 @@ public final class ReportScan {
                : endSuite(element);
     }
 
-    /// The file's tally, as the plugin whose directory it was found in.
-    public Tally tally(boolean surefire) {
+    /// The file's tally, as the plugin whose directory it was found in and the module (the workspace path of the module's directory) it belongs to.
+    public Tally tally(boolean surefire, String module) {
         var count = PluginCount.pluginCount(testcases, failures.size());
         var none = PluginCount.pluginCount(0, 0);
 
@@ -78,7 +88,29 @@ public final class ReportScan {
                            ? Counts.counts(count, none)
                            : Counts.counts(none, count),
                            failures,
-                           firstError);
+                           firstError,
+                           List.of(ModuleCount.moduleCount(module,
+                                                           surefire
+                                                           ? "surefire"
+                                                           : "failsafe",
+                                                           testcases,
+                                                           failures.size(),
+                                                           skipped)),
+                           details);
+    }
+
+    private void detail(String text) {
+        if (details.size() < Summary.MAX_FAILURES) {
+            details.add(FailureDetail.failureDetail(classname, name, text));
+        }
+    }
+
+    private static String firstLine(String text) {
+        return text.strip()
+                   .codePoints()
+                   .takeWhile(point -> point != '\n' && point != '\r')
+                   .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append)
+                   .toString();
     }
 
     private ReportScan outside(String element, Option<String> classname, String name) {
@@ -138,6 +170,9 @@ public final class ReportScan {
     }
 
     private ReportScan skipped() {
+        skipped += decided
+                   ? 0
+                   : 1;
         decided = true;
 
         return this;
@@ -167,7 +202,7 @@ public final class ReportScan {
         if (!decided) {
             decided = true;
             failures.add(testId());
-            capturing = failures.size() == 1;
+            capturing = true;
             this.message = message;
             text.setLength(0);
         }
@@ -182,6 +217,7 @@ public final class ReportScan {
         firstError = failures.size() == 1
                      ? message
                      : firstError;
+        detail(message);
 
         return this;
     }

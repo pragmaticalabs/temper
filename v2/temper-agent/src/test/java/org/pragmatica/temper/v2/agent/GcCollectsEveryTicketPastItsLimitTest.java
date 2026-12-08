@@ -36,6 +36,7 @@ class GcCollectsEveryTicketPastItsLimitTest {
     private static final List<String> TEXTS = List.of(BookPaths.ACCEPT, BookPaths.GRANT, BookPaths.UNIT, BookPaths.SEALED);
     private static final String ID = "t10000000001";
     private static final String CLEANED = "t10000000002";
+    private static final String UNSTORED = "t10000000003";
 
     /// The production seal of one ticket: the directory a sealed ticket holds (`accept.json`, `grant.json`, `unit.json`, the archive parts, `record.json`, `record.durable`).
     private static Path sealed(Path root, Path templateState) throws Exception {
@@ -229,19 +230,23 @@ class GcCollectsEveryTicketPastItsLimitTest {
         }
     }
 
-    /// An offer stored by the controller (S8) leaves the controller the record: its collection raises no alarm.
+    /// An offer stored by the controller (S8) leaves the controller the record: its collection raises no alarm. The alarm channel is observed, not assumed: a second ticket, sealed and never stored, is collected in the SAME
+    /// collection and raises `result-lost` (the collection's alarms reach the sink together), so the assertion of the first one's silence runs after the sink was proved to have been fed. Before this the assertion held
+    /// also when no alarm could arrive at all (the collection is read on a later poll than the one that saw the directory gone).
     @Test
     void aStoredButNeverAckedTicketIsCollectedWithoutAnAlarm(@TempDir Path root, @TempDir Path state, @TempDir Path quiet) throws Exception {
         try (var path = new StartPathFixture(root)) {
             var wiring = path.wiring(state);
             var template = sealed(root, Files.createTempDirectory(root, "template"));
-            var scene = scene(template, wiring, ID, PAST, SEALED, UploadPaths.UPLOADED);
+            var stored = scene(template, wiring, ID, PAST, SEALED, UploadPaths.UPLOADED);
+            var unstored = scene(template, wiring, UNSTORED, PAST, SEALED);
             var loop = wiring.loopSending(WiredFixture.quiet(quiet), new ArrayList<>(), Collections.nCopies(600, ProductionWiringFixture.running(List.of())));
 
-            StartPathFixture.pollsUntil(loop, scene::collected, SECONDS);
+            StartPathFixture.pollsUntil(loop, () -> stored.collected() && unstored.collected() && steps(wiring, UNSTORED).contains("result-lost"), SECONDS);
 
-            assertThat(scene.collected()).isTrue();
-            assertThat(steps(wiring, ID)).isEmpty();
+            assertThat(stored.collected()).isTrue();
+            assertThat(steps(wiring, UNSTORED)).as("the alarm channel delivered this collection's alarms").contains("result-lost");
+            assertThat(steps(wiring, ID)).as("the stored ticket raised no alarm").isEmpty();
         }
     }
 }

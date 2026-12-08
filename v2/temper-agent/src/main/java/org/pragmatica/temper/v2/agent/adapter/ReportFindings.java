@@ -98,7 +98,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     }
 
     /// The unit wrote the epoch as text before anything else of the run; none, or not a moment, is a failure.
-    private static Result<LaunchMarker> marker(Path run) {
+    static Result<LaunchMarker> marker(Path run) {
         return FileOps.readBytes(run.resolve(MARKER))
                       .mapError(origin -> Causes.cause("reports: no run marker " + MARKER,
                                                        Option.some(origin)))

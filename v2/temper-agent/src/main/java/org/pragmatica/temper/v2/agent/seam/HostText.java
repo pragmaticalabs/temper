@@ -312,6 +312,14 @@ public sealed interface HostText {
                    .kind();
     }
 
+    /// What follows the lead in a name the host listed (`<step>.<ticket>` -> `<ticket>`), `none` when the name does not begin with the lead
+    /// or nothing follows it: a name read from a listing is host text, taken apart here with the other host text (C-S2-PARSE).
+    public static Option<String> after(String lead, String name) {
+        return name.startsWith(lead) && name.length() > lead.length()
+               ? some(name.substring(lead.length()))
+               : Option.none();
+    }
+
     /// A decimal number that is not negative: one token of text that is not a host file, and the only parse of a figure of
     /// any host file (`figure` goes through it). Every figure of the agent is a byte count or an event count, which no kernel
     /// prints below zero; a negative one is unreadable, never a smaller bound (a negative `memory.current` raises `H`).
