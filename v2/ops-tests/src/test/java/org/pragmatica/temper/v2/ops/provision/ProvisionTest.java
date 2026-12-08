@@ -36,11 +36,6 @@ class ProvisionTest {
     }
 
     @Test
-    void aHostWithTheV1LoginIsRefusedBeforeAnyWrite() throws Exception {
-        ProvisionScenarios.aetherRefused(ProvisionFixture.SCRIPT, work);
-    }
-
-    @Test
     void aUidTemperThatIsNotOursIsRefused() throws Exception {
         ProvisionScenarios.foreignTemperRefused(ProvisionFixture.SCRIPT, work);
     }

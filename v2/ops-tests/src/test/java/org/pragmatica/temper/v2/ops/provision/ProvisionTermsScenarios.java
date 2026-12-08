@@ -319,24 +319,21 @@ final class ProvisionTermsScenarios {
         assertThat(lastProvisionField(f, 3)).as("<<R rewritten line carries the md5 of the terms as installed>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
     }
 
-    static void aSlicesOnlyChangeAppendsOneLine(Path script, Path work) throws Exception {
+    /// One step's host byte changes and no other: the rerun restores it and appends exactly one line (was the user-<T>.slice drop-in, deleted by C-SH-PLAN 6).
+    static void aOneStepChangeAppendsOneLine(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
-        assertThat(f.live(script).rc()).as("<<RUN-CRASH R slices first>>").isZero();
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R one step first>>").isZero();
 
-        Path slice;
+        var allow = f.root.resolve("etc/cron.allow");
 
-        try (var walk = Files.walk(f.root.resolve("etc/systemd/system"))) {
-            slice = walk.filter(p -> p.getFileName().toString().equals("90-temper.conf")).findFirst().orElseThrow();
-        }
-
-        Files.delete(slice);
+        Files.delete(allow);
 
         var r = f.live(script);
 
-        assertThat(r.rc()).as("<<R slices rc>> %s", r.out()).isZero();
-        assertThat(Files.exists(slice)).as("<<R slices drop-in restored>>").isTrue();
-        assertThat(provisionLines(f)).as("<<R slices only change appends one line>>").hasSize(2);
+        assertThat(r.rc()).as("<<R one step rc>> %s", r.out()).isZero();
+        assertThat(Files.exists(allow)).as("<<R one step byte restored>>").isTrue();
+        assertThat(provisionLines(f)).as("<<R one step change appends one line>>").hasSize(2);
     }
 
     /// A stop after seed-host and before the ledger append leaves no provision line (a fresh host): the rerun must append it, not refuse for ever.

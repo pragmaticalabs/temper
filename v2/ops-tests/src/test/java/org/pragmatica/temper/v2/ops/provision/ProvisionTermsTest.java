@@ -106,8 +106,8 @@ class ProvisionTermsTest {
     }
 
     @Test
-    void aSlicesOnlyChangeAppendsOneLine() throws Exception {
-        ProvisionTermsScenarios.aSlicesOnlyChangeAppendsOneLine(ProvisionFixture.SCRIPT, work);
+    void aOneStepChangeAppendsOneLine() throws Exception {
+        ProvisionTermsScenarios.aOneStepChangeAppendsOneLine(ProvisionFixture.SCRIPT, work);
     }
 
     @Test
