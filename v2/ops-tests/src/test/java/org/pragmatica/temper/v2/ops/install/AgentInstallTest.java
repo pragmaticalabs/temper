@@ -49,6 +49,8 @@ class AgentInstallTest {
         var out = host.live(host.bundle(TIP, "jar"), TIP);
 
         assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
+        assertThat(host.home().resolve(UNIT_DIR + "/temper-agent.service.d/10-limits.conf")).as("agent-install writes 10-limits.conf").exists();
+        assertThat(host.home().resolve(".temper/agent-limits.env")).as("agent-install writes agent-limits.env").exists();
         assertThat(Files.readString(host.home().resolve(UNIT_DIR + "/temper-agent.service.d/10-limits.conf"))).isEqualTo("[Service]\nMemoryMax=" + STUB_MAX + "\n");
         assertThat(Files.readString(host.home().resolve(".temper/agent-limits.env"))).isEqualTo("TEMPER_AGENT_XMX=" + STUB_XMX + "\n");
     }
@@ -60,6 +62,8 @@ class AgentInstallTest {
         var out = host.live(tar, TIP);
 
         assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
+        assertThat(host.home().resolve(UNIT_DIR + "/temper-agent.service.d/10-limits.conf")).as("agent-install writes 10-limits.conf").exists();
+        assertThat(host.home().resolve(".temper/agent-limits.env")).as("agent-install writes agent-limits.env").exists();
 
         var max = Files.readString(host.home().resolve(UNIT_DIR + "/temper-agent.service.d/10-limits.conf"));
         var xmx = Files.readString(host.home().resolve(".temper/agent-limits.env"));
@@ -99,6 +103,8 @@ class AgentInstallTest {
         var tar = host.bundle(TIP, "jar");
 
         assertThat(host.live(tar, TIP).rc()).isZero();
+        assertThat(host.home().resolve(".temper/agent-" + TIP + "/agent.jar")).as("the rerun compares against a real install").exists();
+        assertThat(host.systemctlCalls()).as("the first run enabled the unit").anyMatch(c -> c.contains("enable"));
 
         var before = host.snapshot();
         var calls = host.systemctlCalls().size();
@@ -114,6 +120,7 @@ class AgentInstallTest {
         var host = new AgentInstallFixture(dir);
 
         assertThat(host.live(host.bundle(TIP, "jar-one"), TIP).rc()).isZero();
+        assertThat(host.home().resolve(".temper/agent-" + TIP + "/agent.jar")).as("the first install unpacks agent.jar").exists();
 
         var old = Files.readString(host.home().resolve(".temper/agent-" + TIP + "/agent.jar"));
         var out = host.live(host.bundle(TIP2, "jar-two"), TIP2);
@@ -252,6 +259,8 @@ class AgentInstallTest {
             for (var p : (Iterable<Path>) walk.filter(Files::isRegularFile)::iterator) { seen.append(Files.readString(p)); }
         }
         assertThat(live.rc()).isZero();
+        assertThat(host.home().resolve(".temper/agent")).as("the scan covers a finished install, not an empty host").exists();
+        assertThat(host.systemctlCalls()).as("the scan covers the systemctl calls of a real install").isNotEmpty();
         assertThat(seen.toString()).doesNotContain("CANARY");
     }
 
