@@ -127,7 +127,10 @@ class InstallSourceScanTest {
         return Stream.of(
                          Arguments.of("p29-control-pure-read-chain", "zf.read('a').decode('utf-8').split('x')[0].join(['a'])"),
                          Arguments.of("p39-control-zipfile-read", "x = zipfile.ZipFile(io.BytesIO(d)); x.read('a')"),
-                         Arguments.of("p44-control-os-path-join", "os.path.join('a','b')"));
+                         Arguments.of("p44-control-os-path-join", "os.path.join('a','b')"),
+                         // the temperd section (gap5a, ported after #269): the ready poll waits and reads the clock; its plan-to-act data lives on ctx
+                         Arguments.of("p46-control-time-sleep-and-time", "time.sleep(1); time.time()"),
+                         Arguments.of("p47-control-ctx-plan-to-act-data", "ctx.pg = 1; ctx.gen = 2; ctx.figs = 3; ctx.was_active = False"));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -153,7 +156,9 @@ class InstallSourceScanTest {
                          "ctx.run('tee', '/a')", "ctx.run(name, '/a')", "ctx.run('cp', 'a', 'b')", "ctx.run(*argv)", "subprocess.check_call(['cp', 'a', 'b'])",
                          "z.extractall('/srv')", "(lambda g: g)(os.remove)('/a')", "w = os.remove; w('/a')", "shutil . copy('a', 'b')",
                          "zipfile.ZipFile('/a', 'w')", "zipfile.ZipFile(io.BytesIO(d), 'w')",
-                         "@os.remove\ndef f():\n    pass", "class W:\n    pass", "check = os.remove", "ctx.run = os.remove");
+                         "@os.remove\ndef f():\n    pass", "class W:\n    pass", "check = os.remove", "ctx.run = os.remove",
+                         // the clock is allowed, nothing else of it; a callable of it is never a value; ctx takes only its listed data attributes
+                         "time.system('x')", "from time import sleep", "ctx.other = 1", "ctx.pg.x = 1", "ctx.rio_opts = []");
     }
 
     @ParameterizedTest

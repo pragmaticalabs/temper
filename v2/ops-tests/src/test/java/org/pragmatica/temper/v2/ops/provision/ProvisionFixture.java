@@ -245,14 +245,21 @@ final class ProvisionFixture {
                       if [ -e "$WORK/sshd.stick" ]; then chmod g+w "$PROVISION_ROOT/etc/ssh/sshd_config.d/90-temper-login.conf" 2>/dev/null; fi
                       user=${3#user=}; user=${user%%,*}
                       if [ "$user" = temper ]; then
-                        [ -e "$WORK/sshd.nomatch" ] && { echo "authorizedkeysfile .ssh/authorized_keys"; exit 0; }
-                        # `sshd.say`: the file's lines are printed verbatim (a drop-in whose key path is some other string than temper's)
-                        [ -e "$WORK/sshd.say" ] && { cat "$WORK/sshd.say"; exit 0; }
-                        # `sshd.stock`: OpenSSH 9.6 prints the token %u unexpanded (r1, 03-provision-F4-sshd.txt)
-                        [ -e "$WORK/sshd.upperU" ] && { echo "authorizedkeysfile /etc/ssh/authorized_keys/%U"; exit 0; }
-                        [ -e "$WORK/sshd.pctpct" ] && { echo "authorizedkeysfile /etc/ssh/authorized_keys/%%u"; exit 0; }
-                        [ -e "$WORK/sshd.stock" ] && { echo "authorizedkeysfile /etc/ssh/authorized_keys/%u"; echo "authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2"; exit 0; }
-                        echo "authorizedkeysfile /etc/ssh/authorized_keys/temper"; exit 0
+                        # the key path the drop-in leaves in force: `sshd.say` prints the file's lines verbatim (some other string than temper's), `sshd.upperU` / `sshd.pctpct` /
+                        # `sshd.stock` are OpenSSH 9.6's unexpanded tokens (r1, 03-provision-F4-sshd.txt), `sshd.nomatch` the wrong path ONLY (md-P20)
+                        if [ -e "$WORK/sshd.say" ]; then cat "$WORK/sshd.say"
+                        elif [ -e "$WORK/sshd.upperU" ]; then echo "authorizedkeysfile /etc/ssh/authorized_keys/%U"
+                        elif [ -e "$WORK/sshd.pctpct" ]; then echo "authorizedkeysfile /etc/ssh/authorized_keys/%%u"
+                        elif [ -e "$WORK/sshd.stock" ]; then echo "authorizedkeysfile /etc/ssh/authorized_keys/%u"; echo "authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2"
+                        elif [ -e "$WORK/sshd.nomatch" ]; then echo "authorizedkeysfile .ssh/authorized_keys"
+                        else echo "authorizedkeysfile /etc/ssh/authorized_keys/temper"; fi
+                        # the effective values the drop-in must leave in force; `sshd.override` (lines `key value`) plants an earlier `Match all` that wins over them.
+                        for kv in "allowtcpforwarding remote" "allowstreamlocalforwarding no" "clientaliveinterval 15" "clientalivecountmax 3" "permittunnel no" "permituserrc no"; do
+                          k=${kv%% *}; v=${kv#* }
+                          if [ -e "$WORK/sshd.override" ]; then while read -r ok ov; do [ "$ok" = "$k" ] && v=$ov; done < "$WORK/sshd.override"; fi
+                          echo "$k $v"
+                        done
+                        exit 0
                       fi
                       if [ -e "$PROVISION_ROOT/etc/ssh/sshd_config.d/90-temper-login.conf" ] && [ -e "$WORK/sshd.leak" ] && [ "$user" = "$(cat "$WORK/sshd.leak")" ]; then
                         echo "permitrootlogin yes"

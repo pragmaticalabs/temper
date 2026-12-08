@@ -9,7 +9,7 @@ Every read of the host, every write and every commit read goes through root-io (
 no file operation is made here. The one exception is what git does AS uid temper for the mirror (C-B5-GAPS2: a temper-owned path is
 written only by uid temper, never by root).
 
-  temper-provision --src DIR --tip SHA --host NAME --q0 SIZE --digest SHA256 --login-key FILE [--through STAGE] [--move] [--admin NAME]... [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+  temper-provision --src DIR --tip SHA --host NAME --q0 SIZE --digest SHA256 --login-key FILE [--tunnel-key FILE] [--through STAGE] [--move] [--admin NAME]... [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
 
   --src        a git checkout of temper: the commit --tip is read from its git objects, never its working tree
   --tip        the 40-lowercase-hex commit to provision from (required, also for a dry run; root never resolves a ref). The ledger records it
@@ -22,6 +22,8 @@ written only by uid temper, never by root).
                empty on a --live run. S3 admits exactly the names in it, root and temper (C-V276-R1 2)
   --digest     the pinned fixture image digest, 64 hex: substituted for <D> in the rows
   --login-key  one OpenSSH public key line (a path inside the root): the temper session's login key
+  --tunnel-key one OpenSSH public key line (a path inside the root): the bigboy tunnel's key. It is added to the temper key file as a RESTRICTED line (forward of
+               the controller port only, no shell, no pty). Optional: a host provisioned without it is refused a later run with it (the key file differs)
   --root, --tools, --seam-anchor, --seam-uid   a fake root, its fake tools and root-io's test seam (tests only; refused with the real root "/")
 
 Exit: 0 done (or dry plan with no REFUSE), 2 usage, 3 refused (nothing written by this run), 4 a step failed.
@@ -53,7 +55,17 @@ SSHD_CONFIG, SSHD_DROPIN_DIR = "/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d"
 SSHD_DROPIN = SSHD_DROPIN_DIR + "/90-temper-login.conf"
 KEY_DIR = "/etc/ssh/authorized_keys"  # root-owned: a key file the unprivileged account could write would be a way to grant itself access
 KEY_FILE = KEY_DIR + "/" + TEMPER
-DROPIN_TEXT = "Match User %s\nAuthorizedKeysFile %s/%%u\n" % (TEMPER, KEY_DIR)
+# The drop-in PINS what the tunnel's refusals rest on (C-V275-R1): sshd_config, unlike the key line, binds the login key as well, and check_sshd reads every value back
+# from sshd itself, so a main config or an earlier Match block that says otherwise is refused. ClientAlive 15/3: sshd ends a dead tunnel session (and frees its remote
+# bind) after Interval x (CountMax + 1); the design's bound is 75 s (D:988-993). AllowTcpForwarding remote: only -R is allowed, so -L, -D and -W are refused for uid temper
+# (no ops code uses them). AllowStreamLocalForwarding no: `permitlisten` gates TCP only, a unix-socket forward would stay open. PermitTunnel no, PermitUserRC no: no tun device,
+# no ~/.ssh/rc. AcceptEnv is not set here: the main config's value stands (the forced command ignores the environment).
+EFFECTIVE = (("ClientAliveInterval", "15"), ("ClientAliveCountMax", "3"), ("AllowTcpForwarding", "remote"), ("AllowStreamLocalForwarding", "no"), ("PermitTunnel", "no"), ("PermitUserRC", "no"))
+DROPIN_TEXT = "Match User %s\nAuthorizedKeysFile %s/%%u\n%s" % (TEMPER, KEY_DIR, "".join(("%s %s\n" % (k, v)) for k, v in EFFECTIVE))
+# The tunnel key's line: a transport only. `restrict` drops pty, agent, X11 and rc; `port-forwarding` re-enables forwards, so `permitlisten` limits -R to the
+# controller port (-L, -D and -W are refused by the drop-in's AllowTcpForwarding remote); any command runs nologin, which `ssh -N` never asks for.
+CONTROLLER = "127.0.0.1:8443"
+TUNNEL_OPTIONS = 'restrict,port-forwarding,permitlisten="%s",command="/usr/sbin/nologin"' % CONTROLLER
 HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # the ledger id grammar (C-LEDGER-FORM)
 TERMS_PATH = INPUT_DIR + "/terms"
 ROWS_PATH = INPUT_DIR + "/host-gates.rows"
@@ -354,6 +366,18 @@ def load_sources(ctx):
     if V1_LOGIN in text.lower():
         raise Refuse("login key names the v1 identity")
     srcs["key"] = (text + "\n").encode()
+    if a.tunnel_key is not None:
+        tkey = read_bytes(ctx, a.tunnel_key)
+        if tkey is None:
+            raise Refuse("tunnel key file unreadable: %s" % a.tunnel_key)
+        ttext = tkey.decode("utf-8", "replace").strip("\n")
+        if "\n" in ttext or not KEY.match(ttext):
+            raise Refuse("tunnel key file is not exactly one bare OpenSSH public key line (no options: the provisioner writes them)")
+        if V1_LOGIN in ttext.lower():
+            raise Refuse("tunnel key names the v1 identity")
+        if ttext.split()[1] == text.split()[1]:
+            raise Refuse("the tunnel key is the login key: the tunnel key must be its own, restricted key")
+        srcs["key"] += ("%s %s\n" % (TUNNEL_OPTIONS, ttext)).encode()
     return srcs
 
 
@@ -550,6 +574,9 @@ def check_sshd(ctx, before):
     seen = TOKEN.sub(lambda m: TEMPER if m.group(1) == "u" else m.group(0), sshd_view(ctx, TEMPER).decode("utf-8", "replace")).split("\n")
     if "authorizedkeysfile " + KEY_DIR + "/" + TEMPER not in seen:
         raise Failed("sshd -T does not select %s for user %s: check %s" % (KEY_FILE, TEMPER, SSHD_DROPIN))
+    for key, value in EFFECTIVE:
+        if (key + " " + value).lower() not in seen:
+            raise Failed("sshd -T for user %s does not say '%s %s': an earlier Match block or the main config overrides %s" % (TEMPER, key, value, SSHD_DROPIN))
     for user, view in before.items():
         if sshd_view(ctx, user) != view:
             raise Failed("sshd -T for user %s differs with %s: a Match leaks out of the drop-in" % (user, SSHD_DROPIN))
@@ -835,6 +862,7 @@ def parse(argv):
     ap.add_argument("--q0", required=True)
     ap.add_argument("--digest", required=True)
     ap.add_argument("--login-key", required=True)
+    ap.add_argument("--tunnel-key", default=None)
     ap.add_argument("--through", default=None)
     ap.add_argument("--move", action="store_true")
     ap.add_argument("--admin", action="append", default=None)

@@ -31,6 +31,7 @@ class RootIoHostExecTest {
     @BeforeEach
     void fixture() throws IOException {
         fx = new RootIoFixture(tmp);
+        fx.file(RootIoHostExecPinsTest.NAMES_FILE, Files.readString(RootIoHostExecPinsTest.NAMES));  // the pg rows' user, db and port (C-STK-R1 1)
     }
 
     /// a fake `name` that leaves `<name>.ran` beside the tools when it is started
@@ -45,11 +46,39 @@ class RootIoHostExecTest {
     static Stream<Arguments> inTheTable() {
         return Stream.of(Arguments.of("getent", new String[]{"passwd", "temperd"}), Arguments.of("getent", new String[]{"shadow", "temperd"}),
                          Arguments.of("journalctl", new String[]{"-u", "temperd.service", "--no-pager", "-n", "50"}), Arguments.of("ss", new String[]{"-ltn"}),
-                         Arguments.of("test", new String[]{"-d", "/srv/temper"}), Arguments.of("systemctl", new String[]{"is-active", "temperd.service"}),
+                         Arguments.of("systemctl", new String[]{"show", "-p", "User,IPAddressDeny,IPAddressAllow,MemoryMax", "temperd.service"}),
                          Arguments.of("systemctl", new String[]{"restart", "temperd.service"}), Arguments.of("systemctl", new String[]{"daemon-reload"}),
                          Arguments.of("docker", new String[]{"inspect", "--format", "{{.State.Running}}", "temper2-pg"}),
                          Arguments.of("docker", new String[]{"ps", "-a", "--format", "{{.Names}}"}),
-                         Arguments.of("useradd", new String[]{"--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--password", "!", "temperd"}));
+                         // temperd's rows (gap5a, ported onto the table after #269): every tool and argv shape `temper-install temperd` runs
+                         Arguments.of("useradd", new String[]{"--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "temperd (installed)", "--password", "!", "temperd"}),
+                         Arguments.of("test", new String[]{"-x", "/srv/temper/controller/bin/terra"}),
+                         Arguments.of("systemctl", new String[]{"--quiet", "enable", "--now", "temperd.service"}),
+                         Arguments.of("systemctl", new String[]{"show", "-p", "ActiveState,UnitFileState", "temperd.service"}),
+                         Arguments.of("docker", new String[]{"volume", "ls", "--format", "{{.Name}}"}),
+                         Arguments.of("docker", new String[]{"volume", "inspect", "--format", "{{index .Labels \"org.pragmatica.temper\"}}", "temper2-pg"}),
+                         Arguments.of("docker", new String[]{"inspect", "--format", "{{index .Config.Labels \"org.pragmatica.temper\"}}", "temper2-pg"}),
+                         Arguments.of("docker", new String[]{"inspect", "--format", "{{range .Mounts}}{{.Name}}{{end}}", "temper2-pg"}),
+                         Arguments.of("docker", new String[]{"inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", "temper2-pg"}),
+                         Arguments.of("docker", new String[]{"volume", "create", "--label", "org.pragmatica.temper=v2", "temper2-pg"}),
+                         Arguments.of("docker", new String[]{"start", "temper2-pg"}),
+                         Arguments.of("docker", new String[]{"exec", "temper2-pg", "pg_isready", "-q", "-U", "temper", "-d", "temper"}),
+                         Arguments.of("docker", PG_RUN), Arguments.of("curl", new String[]{"-fsS", "--max-time", "5", "http://127.0.0.1:8443/__terra/health/ready"}),
+                         Arguments.of("temper-keys", new String[]{"check", "controller"}), Arguments.of("temper-terms", new String[]{"derive", "temperd", "xmx"}),
+                         Arguments.of("temper-terms", new String[]{"get", "P"}));
+    }
+
+    /// the one `docker run` the installer makes for temper2-pg: image by digest, loopback port, system.slice, the root-only password file read-only
+    static final String[] PG_RUN = {"run", "-d", "--name", "temper2-pg", "--restart", "unless-stopped", "-p", "127.0.0.1:55442:5432", "--cgroup-parent=system.slice",
+                                    "--memory=2147483648", "--memory-swap=2147483648", "--oom-score-adj=-900", "--label", "org.pragmatica.temper=v2", "-e", "POSTGRES_USER=temper",
+                                    "-e", "POSTGRES_DB=temper", "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/pw", "-v", "/etc/temper/temper2-pg.pw:/run/secrets/pw:ro", "-v",
+                                    "temper2-pg:/var/lib/postgresql/data", RootIoHostExecPinsTest.IMAGE};
+
+    private static String[] withArg(String[] argv, int at, String value) {
+        var copy = argv.clone();
+
+        copy[at] = value;
+        return copy;
     }
 
     @ParameterizedTest(name = "{0} {1}")
@@ -75,7 +104,24 @@ class RootIoHostExecTest {
                          Arguments.of("useradd", new String[]{"--system", "--shell", "/bin/bash", "--password", "!", "temperd"}),
                          Arguments.of("useradd", new String[]{"-o", "-u", "0", "temperd"}), Arguments.of("getent", new String[]{"passwd"}),
                          Arguments.of("getent", new String[]{"passwd", "a b"}), Arguments.of("getent", new String[]{"group", "root"}),
-                         Arguments.of("test", new String[]{"-w", "/x"}), Arguments.of("test", new String[]{"-e", "x"}), Arguments.of("ss", new String[]{"-K"}));
+                         Arguments.of("test", new String[]{"-w", "/x"}), Arguments.of("test", new String[]{"-e", "x"}), Arguments.of("ss", new String[]{"-K"}),
+                         // temperd's tools with an argv beside their shapes: a privileged or host-mounting run, a second mount, another image form, a foreign health URL
+                         Arguments.of("docker", withArg(PG_RUN, 1, "--privileged")), Arguments.of("docker", withArg(PG_RUN, 23, "/:/h")),
+                         Arguments.of("docker", withArg(PG_RUN, 21, "/etc/shadow:/run/secrets/pw:ro")), Arguments.of("docker", withArg(PG_RUN, 5, "always")),
+                         Arguments.of("docker", withArg(PG_RUN, 24, "postgres:16")), Arguments.of("docker", withArg(PG_RUN, 7, "0.0.0.0:55442:5432")),
+                         Arguments.of("docker", new String[]{"volume", "create", "temper2-pg"}), Arguments.of("docker", new String[]{"volume", "rm", "temper2-pg"}),
+                         Arguments.of("docker", new String[]{"exec", "temper2-pg", "sh", "-c", "x"}), Arguments.of("docker", new String[]{"stop", "temper2-pg"}),
+                         Arguments.of("curl", new String[]{"-fsS", "--max-time", "5", "http://169.254.169.254/latest"}),
+                         Arguments.of("curl", new String[]{"-fsS", "--max-time", "5", "-o", "/etc/x", "http://127.0.0.1:8443/x"}), Arguments.of("curl", new String[]{"http://x"}),
+                         Arguments.of("temper-keys", new String[]{"place", "--live", "0123456789abcdef0123456789abcdef01234567"}), Arguments.of("temper-keys", new String[]{"check", "agent"}),
+                         Arguments.of("temper-terms", new String[]{"derive", "temperd", "../x"}), Arguments.of("temper-terms", new String[]{"set", "P", "1"}),
+                         Arguments.of("systemctl", new String[]{"--quiet", "enable", "--now", "../x"}), Arguments.of("systemctl", new String[]{"show", "-p", "A;B", "x.service"}),
+                         Arguments.of("systemctl", new String[]{"--now", "enable", "temperd.service"}),
+                         Arguments.of("useradd", new String[]{"--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "x", "--password", "!", "temperd"}),
+                         // C-STK-R1 1: rows of main's open patterns that no caller sends are gone (the table holds exact templates only)
+                         Arguments.of("test", new String[]{"-d", "/srv/temper"}), Arguments.of("systemctl", new String[]{"is-active", "temperd.service"}),
+                         Arguments.of("useradd", new String[]{"--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--password", "!", "temperd"}),
+                         Arguments.of("ss", new String[]{"-ltnH"}), Arguments.of("getent", new String[]{"passwd", "root"}));
     }
 
     @ParameterizedTest(name = "{0} {1}")
@@ -103,7 +149,7 @@ class RootIoHostExecTest {
 
     static Stream<Arguments> toolsOffTheTable() {
         return Stream.of(Arguments.of("sh", new String[]{"-c", "x"}), Arguments.of("tee", new String[]{"/etc/x"}), Arguments.of("rm", new String[]{"-rf", "/x"}),
-                         Arguments.of("dpkg-query", new String[]{"-W", "x"}), Arguments.of("find", new String[]{"/"}), Arguments.of("curl", new String[]{"http://x"}));
+                         Arguments.of("dpkg-query", new String[]{"-W", "x"}), Arguments.of("find", new String[]{"/"}));
     }
 
     @Test
@@ -126,7 +172,7 @@ class RootIoHostExecTest {
     void getentsAbsentCodeIsStillAbsent() throws Exception {
         var path = marked("getent", "exit 2");
 
-        assertThat(fx.call().run("host-exec", "--", path.toString(), "passwd", "nobody").rc()).isEqualTo(ABSENT);
+        assertThat(fx.call().run("host-exec", "--", path.toString(), "passwd", "temperd").rc()).isEqualTo(ABSENT);
     }
 
     @Test
