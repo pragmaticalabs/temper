@@ -80,6 +80,14 @@ class ProvisionTermsTest {
         ProvisionTermsScenarios.aDropInThatDoesNotSelectTheRootOwnedKeyFileIsAFailureAndNoReloadHappens(ProvisionFixture.SCRIPT, work);
     }
 
+    @ParameterizedTest(name = "an earlier Match sets {0}")
+    @ValueSource(strings = {"allowtcpforwarding yes", "allowstreamlocalforwarding yes", "clientaliveinterval 0", "clientalivecountmax 30", "permittunnel yes", "permituserrc yes"})
+    void anEarlierMatchThatOverridesAnEffectiveValueIsAFailureAndIsRestored(String override) throws Exception {
+        var kv = override.split(" ");
+
+        ProvisionTermsScenarios.anEarlierMatchThatOverridesAnEffectiveValueIsAFailureAndIsRestored(ProvisionFixture.SCRIPT, work, kv[0], kv[1]);
+    }
+
     @Test
     void aTermsRestoreLeavesTheRowsSeedHostRewrittenAlone() throws Exception {
         ProvisionTermsScenarios.aTermsRestoreLeavesTheRowsSeedHostRewrittenAlone(ProvisionFixture.SCRIPT, work);

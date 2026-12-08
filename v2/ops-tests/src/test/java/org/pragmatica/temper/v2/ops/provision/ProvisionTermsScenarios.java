@@ -215,6 +215,14 @@ final class ProvisionTermsScenarios {
         aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "sshd -T selects no key");
     }
 
+    /// C-V275-R1 B1: an earlier `Match all` block that overrides ANY of the effective values the tunnel's refusals rest on is refused, the drop-in taken out again.
+    static void anEarlierMatchThatOverridesAnEffectiveValueIsAFailureAndIsRestored(Path script, Path work, String key, String value) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        Files.writeString(work.resolve("sshd.override"), key + " " + value + "\n");
+        aFailedSshdCheckLeavesEverySshdFileAsItWas(f, script, "an earlier Match sets " + key + " " + value);
+    }
+
     static void aDropInThatChangesRootsSettingsIsAFailureAndIsRestored(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 

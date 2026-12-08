@@ -184,7 +184,14 @@ final class ProvisionFixture {
                       user=${3#user=}; user=${user%%,*}
                       if [ "$user" = temper ]; then
                         [ -e "$WORK/sshd.nomatch" ] && { echo "authorizedkeysfile .ssh/authorized_keys"; exit 0; }
-                        echo "authorizedkeysfile /etc/ssh/authorized_keys/temper"; exit 0
+                        # the effective values the drop-in must leave in force; `sshd.override` (lines `key value`) plants an earlier `Match all` that wins over them
+                        echo "authorizedkeysfile /etc/ssh/authorized_keys/temper"
+                        for kv in "allowtcpforwarding remote" "allowstreamlocalforwarding no" "clientaliveinterval 15" "clientalivecountmax 3" "permittunnel no" "permituserrc no"; do
+                          k=${kv%% *}; v=${kv#* }
+                          if [ -e "$WORK/sshd.override" ]; then while read -r ok ov; do [ "$ok" = "$k" ] && v=$ov; done < "$WORK/sshd.override"; fi
+                          echo "$k $v"
+                        done
+                        exit 0
                       fi
                       if [ -e "$PROVISION_ROOT/etc/ssh/sshd_config.d/90-temper-login.conf" ] && [ -e "$WORK/sshd.leak" ] && [ "$user" = "$(cat "$WORK/sshd.leak")" ]; then
                         echo "permitrootlogin yes"
