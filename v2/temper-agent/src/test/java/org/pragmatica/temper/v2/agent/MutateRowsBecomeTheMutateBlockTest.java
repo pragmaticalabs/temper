@@ -58,7 +58,7 @@ class MutateRowsBecomeTheMutateBlockTest {
                                   .findings(ID, Option.some(mutate()))
                                   .fold(cause -> RecordFindings.absent(FindingsAbsent.unreadable(cause.message())), findings -> findings);
         var at = UtcInstant.fromWire("2026-12-07T08:00:00Z");
-        var window = Window.window(WindowKills.NONE, new WindowDeltas(0, List.of(), 0, 0, 0, 0, false, false));
+        var window = Window.window(WindowKills.NONE, new WindowDeltas(0, List.of(), 0, 0, 0, 0, 0, false, false));
 
         return RecordBuilder.recordBuilder(ID, "host", 1, "agent", at, Option.some(mutate()), false)
                             .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window), found, Option.none())
