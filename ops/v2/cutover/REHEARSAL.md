@@ -45,6 +45,20 @@ confirm each line below. A check that disagrees is a finding for the fake, not a
 - Linger advice: the REFUSE for an unanswering user manager tells the owner to enable linger; the scripts never do. Settle: `loginctl show-user aether -p Linger` on the host and the owner's wording of the advice.
 - F3 (this round): the timers' services are stopped and checked, see the first section; the timers re-fire them after a rollback.
 
+## Roll-forward after the switch (G-S1', O-1207-SWITCH: a bigboy build installs through #269's check and the system restarts)
+After the cutover there is no v1 queue to make the release file, so the recovery is roll-forward: build v2 on bigboy, install it, restart. The install keeps its provenance check; it is not bypassed.
+- Build, on bigboy, outside the queue, in a CLEAN checkout of the commit TIP (`git status --porcelain --untracked-files=no` empty; the build refuses a dirty tree):
+  `mvn -B -f v2/pom.xml clean verify` (the temperd pom runs v2/temperd/release-sha256.sh in the verify phase). It leaves `v2/temperd/target/release/temperd-terra.zip` and
+  `RELEASE-<TIP>.sha256` (`<sha256>  temperd-terra.zip`), the same files a queue build makes. Confirm `<TIP>` equals `git rev-parse HEAD` of that checkout.
+- Hand-over: the owner copies both files into a root-owned `/srv/temper/incoming/<TIP>/` (every component root-owned, not group/other-writable: root-io's trust walk) and
+  states the zip's sha256 from the build's own output, read on bigboy, not from the copied file.
+- Install on the controller host: `temper-install controller /srv/temper/incoming/<TIP>/temperd-terra.zip --sha256 <hex> --tip <TIP>` DRY, then `--live`. Confirm the DRY plan
+  shows controller-dir DO and controller-link DO; after --live `readlink /srv/temper/controller` is `controller-<TIP>` and `ls -lR /srv/temper/controller-<TIP>` is root-owned, a-w.
+  A rerun prints `skip controller-dir`. Refusals to try once: one byte changed under application/ of the installed directory; a RELEASE file naming another sha (both must REFUSE with the link unmoved).
+- Restart: `systemctl restart temperd.service` [guess: the unit name and that it follows the controller link; settle on the rehearsal host with `systemctl cat temperd.service`], then
+  `systemctl is-active temperd.service` is `active` and the controller answers its health check. [unverified: needs the real host]
+- Same for a failed install: rc 4 leaves the link where it was; the previous `controller-<OLD TIP>` still runs.
+
 ## Honest limits
 - aether is root-equivalent by the owner's choice, like root: a compromise of the owner's session on bigboy reaches v2 (C-BB-AETHER-HUMAN).
 - The final check proves that no v1 unit is active or enabled and that no process runs from v1's directories. It does NOT prove that no process
