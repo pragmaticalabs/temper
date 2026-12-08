@@ -209,8 +209,16 @@ class CliMutateEndToEndTest {
 
         var process = builder.start();
         var output = new String(process.getInputStream().readAllBytes());
+        var code = process.waitFor();
+        var log = out.resolve("mutate.log");
 
-        return new Ran(process.waitFor(), output, id, directory.resolve("ws"), out);
+        output = output + (Files.exists(log) ? "\n--- the driver's build log:\n" + tail(Files.readString(log)) : "");
+
+        return new Ran(code, output, id, directory.resolve("ws"), out);
+    }
+
+    private static String tail(String text) {
+        return text.length() > 6000 ? text.substring(text.length() - 6000) : text;
     }
 
     /// The launch tests' stand-ins, a `mvn` that only records and a driver that records what it was handed: what is under test there is `job.sh`'s hand-over, not a build.
@@ -313,6 +321,10 @@ class CliMutateEndToEndTest {
               </build>
             </project>
             """;
+
+    private static String tail(String text) {
+        return text.length() > 6000 ? text.substring(text.length() - 6000) : text;
+    }
 
     /// Two commits: the base, and the head that adds the definitions file at the fixed path.
     private Path repository() throws Exception {
