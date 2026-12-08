@@ -18,7 +18,9 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 public record Summary(List<String> failures,
                       String firstError,
                       List<ModuleCount> modules,
-                      List<FailureDetail> failureDetails) {
+                      List<FailureDetail> failureDetails,
+                      int rowsTruncated,
+                      int failuresInArchive) {
     public static final int MAX_FAILURES = 50;
     public static final int MAX_ERROR_BYTES = 4096;
     public static final int MAX_MODULES = 500;
@@ -30,12 +32,16 @@ public record Summary(List<String> failures,
     public Summary(List<String> failures,
                    String firstError,
                    List<ModuleCount> modules,
-                   List<FailureDetail> failureDetails) {
-        failures = List.copyOf(bounded(failures, firstError, modules, failureDetails).unwrap());
+                   List<FailureDetail> failureDetails,
+                   int rowsTruncated,
+                   int failuresInArchive) {
+        failures = List.copyOf(bounded(failures, firstError, modules, failureDetails, rowsTruncated, failuresInArchive).unwrap());
         this.failures = failures;
         this.firstError = firstError;
         this.modules = List.copyOf(modules);
         this.failureDetails = List.copyOf(failureDetails);
+        this.rowsTruncated = rowsTruncated;
+        this.failuresInArchive = failuresInArchive;
         Components.nonNull(this);
     }
 
@@ -50,13 +56,17 @@ public record Summary(List<String> failures,
         return new Summary(failures.stream().limit(MAX_FAILURES).toList(),
                            cutOnLine(firstError, MAX_ERROR_BYTES),
                            modules.stream().limit(MAX_MODULES).toList(),
-                           failureDetails.stream().limit(MAX_FAILURES).toList());
+                           failureDetails.stream().limit(MAX_FAILURES).toList(),
+                           0,
+                           0);
     }
 
     private static Result<List<String>> bounded(List<String> failures,
                                                 String firstError,
                                                 List<ModuleCount> modules,
-                                                List<FailureDetail> details) {
+                                                List<FailureDetail> details,
+                                                int rowsTruncated,
+                                                int failuresInArchive) {
         return Verify.ensure(firstError, Verify.Is::notNull, UNBOUNDED)
                      .filter(UNBOUNDED,
                              text -> utf8Length(text) <= MAX_ERROR_BYTES)
@@ -64,7 +74,9 @@ public record Summary(List<String> failures,
                      .filter(UNBOUNDED,
                              list -> list.size() <= MAX_FAILURES
                                      && modules.size() <= MAX_MODULES
-                                     && details.size() <= MAX_FAILURES);
+                                     && details.size() <= MAX_FAILURES
+                                     && rowsTruncated >= 0
+                                     && failuresInArchive >= 0);
     }
 
     public static Summary empty() {

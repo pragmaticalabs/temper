@@ -67,4 +67,33 @@ class SummaryFromReportsTest {
         assertThat(ReportCounter.tally(workspace, EVERY).unwrap().failures())
                 .containsExactly(TestId.testId("p.A$Nested", Option.some("bad(int)[2]")));
     }
+
+    @Test
+    void moreModuleRowsThanTheCapAreCutAndTheSummarySaysHowMany(@TempDir Path workspace) {
+        IntStream.range(0, 502).forEach(i -> report(workspace, String.format("m%03d", i), "surefire", "A", 1, ok("p.A", "a()")));
+        var summary = ReportCounter.tally(workspace, EVERY).unwrap().summary();
+
+        assertThat(summary.modules()).hasSize(500);
+        assertThat(summary.rowsTruncated()).as("rows_truncated").isEqualTo(2);
+    }
+
+    @Test
+    void failuresBeyondTheDetailsAreCountedForTheArchive(@TempDir Path workspace) {
+        var cases = IntStream.range(0, 53).mapToObj(i -> failure("p.A", String.format("t%02d()", i), "boom " + i)).toArray(String[]::new);
+
+        report(workspace, "m", "surefire", "A", 53, cases);
+        var summary = ReportCounter.tally(workspace, EVERY).unwrap().summary();
+
+        assertThat(summary.failureDetails()).hasSize(50);
+        assertThat(summary.failuresInArchive()).as("failures whose details are only in reports.xml").isEqualTo(3);
+    }
+
+    @Test
+    void anElementCountNotTheTestsAttributeIsTheRow(@TempDir Path workspace) {
+        report(workspace, "m-nested", "surefire", "N", 0, ok("p.N", "a()"), ok("p.N", "b()"), ok("p.N", "c()"));
+        report(workspace, "m-over", "surefire", "O", 5, ok("p.O", "a()"), ok("p.O", "b()"));
+        var rows = ReportCounter.tally(workspace, EVERY).unwrap().modules();
+
+        assertThat(rows).extracting(row -> row.module() + ":" + row.testcases()).containsExactly("m-nested:3", "m-over:2");
+    }
 }
