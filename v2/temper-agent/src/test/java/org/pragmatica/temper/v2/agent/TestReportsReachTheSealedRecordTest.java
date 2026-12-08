@@ -124,4 +124,30 @@ class TestReportsReachTheSealedRecordTest {
         assertThat(summary).as("the rest are said to be in the archive").containsEntry("failures_in_archive", 3);
         assertThat(reports).as("every failing test's class, method and message is in reports.xml").contains("p.ManyTest", "t52", "boom 52", "t50", "boom 50");
     }
+
+    /// C-V279-R2 item 2: a report larger than the archive's room (the tar is cut at `ArchiveTars.ARCHIVE_LIMIT`, 15 MiB) whose LAST testcase fails. The failure's class, method and message are in the record (read before the cut, never from the tar),
+    /// the summary says how many bytes of `reports.xml` the cut took (`reports_cut_bytes`), and a failing report that sorts after the large one is still in `reports.xml` (failing reports are written first, so the cut takes passing ones).
+    @Test
+    @SuppressWarnings("unchecked")
+    void aFailingTestIsNeverLostToTheArchivesCutAndTheSummaryNamesTheCut(@TempDir Path root, @TempDir Path state, @TempDir Path hostRoot) throws IOException {
+        var padding = "x".repeat(1 << 20);
+        var big = new String[17];
+
+        for (var i = 0; i < 16; i++) {
+            big[i] = "<testcase name=\"pad" + i + "\" classname=\"p.BigTest\"><system-out>" + padding + "</system-out></testcase>";
+        }
+        big[16] = failing("p.BigTest", "last", "the last testcase fails");
+        var ticket = sealedTicket(root, state, hostRoot, workspace -> {
+            ReportFixture.report(workspace, "m-a-big", "surefire", "BigTest", 17, big);
+            ReportFixture.report(workspace, "m-z-small", "surefire", "SmallTest", 1, failing("p.SmallTest", "late", "sorts after the big report"));
+        });
+        var summary = summaryOf(ticket.resolve(BookPaths.SEALED));
+        var details = (List<Map<String, Object>>) summary.get("failure_details");
+        var reports = new String(ArchiveSealTest.Tar.members(Files.readAllBytes(ticket.resolve(UploadPaths.ARCHIVE))).get("reports.xml"), java.nio.charset.StandardCharsets.UTF_8);
+
+        assertThat(details).as("the failures' class, method and message, read before the cut").extracting(detail -> detail.get("class_name") + "#" + detail.get("method") + ": " + detail.get("message"))
+                           .containsExactlyInAnyOrder("p.BigTest#last: the last testcase fails", "p.SmallTest#late: sorts after the big report");
+        assertThat(((Number) summary.getOrDefault("reports_cut_bytes", 0)).longValue()).as("the summary carries the cut").isPositive();
+        assertThat(reports).as("a failing report is kept whole whatever its path").contains("sorts after the big report");
+    }
 }
