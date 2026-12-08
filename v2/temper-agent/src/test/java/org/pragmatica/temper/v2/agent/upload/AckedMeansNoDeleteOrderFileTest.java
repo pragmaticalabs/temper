@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.OnDiskGcTickets;
+import org.pragmatica.temper.v2.agent.gc.GcTicket;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -22,7 +23,9 @@ class AckedMeansNoDeleteOrderFileTest {
     Path tickets;
 
     private Option<Instant> acknowledgedAt(String id) {
-        return OnDiskGcTickets.read(tickets).unwrap().stream().filter(ticket -> ticket.id().equals(id)).findFirst().orElseThrow().acknowledgedAt();
+        return OnDiskGcTickets.read(tickets).unwrap().stream().filter(ticket -> ticket.id().equals(id)).findFirst().orElseThrow() instanceof GcTicket.Acknowledged acknowledged
+               ? Option.some(acknowledged.at())
+               : Option.none();
     }
 
     /// The ticket id (wire form) of the directory that holds this one file of the cleanup.
