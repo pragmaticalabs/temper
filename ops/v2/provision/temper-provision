@@ -254,6 +254,8 @@ def s3_privilege(ctx):
     the fake root is handed as DRIFT_ROOT/DRIFT_BIN, the reader's own seam. Exit 0 passes; 82 (a finding) and 83 (unread: never green) refuse."""
     code = source_bytes(ctx, "gate/lib/drift-read")
     r = s3_run(ctx, code)
+    if r.returncode == 0 and getattr(ctx, "admins_untrusted", None):
+        raise Refuse("S3: the admins list cannot be trusted (%s): not judged green on the owner alone" % ctx.admins_untrusted[:200])
     if r.returncode != 0:
         said_by = (r.stdout + r.stderr).decode("utf-8", "replace").strip().replace("\n", " | ")[:300]
         raise Refuse("S3: another identity holds privilege over temper, or it cannot be read (drift-read s3 rc %d): %s" % (r.returncode, said_by))
@@ -278,8 +280,9 @@ def effective_admins(ctx):
     if not hasattr(ctx, "admin_set"):
         try:
             have = read_bytes(ctx, ADMINS_PATH)
-        except Refuse:  # root-io does not trust the path (a writable /etc/temper, a link): the list is not believed, S3 judges the owner alone and says why
-            have = None
+        except Refuse as e:  # root-io does not trust the path (a writable /etc/temper or list, a link): the list is not believed and S3 judges the owner alone,
+            have = None      # but S3 can never pass on that basis: s3_privilege refuses whatever the reader says (a refused read is never green)
+            ctx.admins_untrusted = str(e)
         names = [l.split("#", 1)[0].strip() for l in (have or b"").decode("utf-8", "replace").splitlines()]
         names = [n for n in names if n]
         ctx.admin_set = names or list(dict.fromkeys([owner_login()] + list(ctx.args.admin or [])))

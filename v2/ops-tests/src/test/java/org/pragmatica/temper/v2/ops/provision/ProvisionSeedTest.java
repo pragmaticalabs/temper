@@ -120,4 +120,9 @@ class ProvisionSeedTest {
     void theSameStageSetAgainIsSkipped() throws Exception {
         ProvisionSeedScenarios.theSameStageSetAgainIsSkipped(ProvisionFixture.SCRIPT, work);
     }
+
+    @Test
+    void anAdminsListThatIsItselfWritableIsNeverGreen() throws Exception {
+        ProvisionSeedScenarios.anAdminsListThatIsItselfWritableIsNeverGreen(ProvisionFixture.SCRIPT, work);
+    }
 }

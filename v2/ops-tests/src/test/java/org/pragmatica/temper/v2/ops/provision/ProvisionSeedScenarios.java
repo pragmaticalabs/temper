@@ -298,6 +298,22 @@ final class ProvisionSeedScenarios {
         assertThat(f.snapshot()).as("<<realS3 etc/temper 0777 writes nothing>>").isEqualTo(before);
     }
 
+    /// A refused read of the admins list is never green: the list itself group/other-writable under an otherwise clean /etc/temper is a refusal, nothing written.
+    static void anAdminsListThatIsItselfWritableIsNeverGreen(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitRealDriftRead();
+        f.plant("etc/temper/admins", "owner\n");
+        f.chmod("etc/temper/admins", "rw-rw-rw-");
+
+        var before = f.snapshot();
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<adminsWritable rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<adminsWritable verdict>>").contains("S3").contains("admins list cannot be trusted");
+        assertThat(f.snapshot()).as("<<adminsWritable writes nothing>>").isEqualTo(before);
+    }
+
     /// F2: the invoking owner is the only sudoer and there is no admins file: S3 judges {SUDO_USER}, green on a dry run (nothing written) and on a live one, which
     /// writes exactly that set (root-only) in its act phase.
     static void theInvokingOwnerIsTheAdmin(Path script, Path work) throws Exception {
