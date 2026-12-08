@@ -217,10 +217,6 @@ class CliMutateEndToEndTest {
         return new Ran(code, output, id, directory.resolve("ws"), out);
     }
 
-    private static String tail(String text) {
-        return text.length() > 6000 ? text.substring(text.length() - 6000) : text;
-    }
-
     /// The launch tests' stand-ins, a `mvn` that only records and a driver that records what it was handed: what is under test there is `job.sh`'s hand-over, not a build.
     private void install(Path bin, Path driver, String driverBody) {
         try {
