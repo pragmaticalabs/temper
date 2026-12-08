@@ -15,7 +15,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// git process runs in any fixture repo, so every fixture repo is configured quiet when it is created.
 class FixtureGitQuietTest {
     static final List<String[]> QUIET = List.of(new String[] {"gc.auto", "0"}, new String[] {"maintenance.auto", "false"}, new String[] {"gc.autoDetach", "false"});
-    static final Path ROOT_IO_DIR = Path.of("src/test/java/org/pragmatica/temper/v2/ops/rootio");
 
     @TempDir
     Path work;
@@ -26,15 +25,6 @@ class FixtureGitQuietTest {
 
         for (var q : QUIET) {
             assertThat(f.srcGit("config", "--get", q[0]).out().trim()).as("<<provision src " + q[0] + ">>").isEqualTo(q[1]);
-        }
-    }
-
-    @Test
-    void everyRootIoFixtureRepoIsInitialisedQuiet() throws IOException {
-        for (var name : List.of("RootIoShowTest.java", "RootIoTest.java")) {
-            var text = Files.readString(ROOT_IO_DIR.resolve(name));
-
-            assertThat(text).as("<<" + name + " configures gc.auto after init>>").contains("gc.auto").contains("maintenance.auto").contains("gc.autoDetach");
         }
     }
 

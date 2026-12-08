@@ -705,6 +705,17 @@ class RootIoTest {
     private Path repo;
     private String commit;
 
+    @Test
+    void everyFixtureRepoOfThisClassRunsNoBackgroundGit() throws Exception {
+        repo = Files.createDirectories(tmp.resolve("quiet-src"));
+        gitInitQuiet();
+        for (var q : List.of(List.of("gc.auto", "0"), List.of("maintenance.auto", "false"), List.of("gc.autoDetach", "false"))) {
+            assertThat(git("config", "--get", q.get(0))).as("<<RootIo fixture repo " + q.get(0) + ">>").isEqualTo(q.get(1));
+        }
+        // every repo of this class is made by gitInitQuiet: the one raw `init` call is the helper's own
+        assertThat(Files.readString(Path.of("src/test/java/org/pragmatica/temper/v2/ops/rootio/RootIoTest.java")).split("git\\(\"init\"", -1).length - 1).isEqualTo(1);
+    }
+
     /// #288: no background git (maintenance, gc --auto) may run in a fixture repo: it creates and deletes files under .git while a test walks the tree.
     private void gitInitQuiet() throws IOException, InterruptedException {
         git("init", "-q");

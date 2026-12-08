@@ -54,6 +54,13 @@ class RootIoShowTest {
         commit = git("rev-parse", "HEAD");
     }
 
+    @Test
+    void theFixtureRepoRunsNoBackgroundGit() throws Exception {
+        for (var q : List.of(List.of("gc.auto", "0"), List.of("maintenance.auto", "false"), List.of("gc.autoDetach", "false"))) {
+            assertThat(git("config", "--get", q.get(0))).as("<<RootIo fixture repo " + q.get(0) + ">>").isEqualTo(q.get(1));
+        }
+    }
+
     /// #288: no background git (maintenance, gc --auto) may run in a fixture repo: it creates and deletes files under .git while a test walks the tree.
     private void gitInitQuiet() throws IOException, InterruptedException {
         git("init", "-q");
