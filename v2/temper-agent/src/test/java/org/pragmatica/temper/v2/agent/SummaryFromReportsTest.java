@@ -52,6 +52,26 @@ class SummaryFromReportsTest {
     }
 
     @Test
+    void aFailureWithABlankMessageAttributeIsDetailedByTheFirstLineOfItsText(@TempDir Path workspace) {
+        report(workspace, "m", "surefire", "A", 1,
+               "<testcase name=\"bad()\" classname=\"p.A\"><failure message=\" \" type=\"t\">java.lang.AssertionError: first\n\tat p.A.bad(A.java:1)\n</failure></testcase>");
+        var details = ReportCounter.tally(workspace, EVERY).unwrap().summary().failureDetails();
+
+        assertThat(details).extracting(detail -> detail.message()).as("C-V279-R4 B1: blank message attribute -> first line of the failure text")
+                           .containsExactly("java.lang.AssertionError: first");
+    }
+
+    @Test
+    void aFailureWithNoMessageAttributeIsDetailedByTheFirstLineOfItsText(@TempDir Path workspace) {
+        report(workspace, "m", "surefire", "A", 1,
+               "<testcase name=\"bad()\" classname=\"p.A\"><error type=\"t\">java.lang.IllegalStateException: boom\n\tat p.A.bad(A.java:1)\n</error></testcase>");
+        var details = ReportCounter.tally(workspace, EVERY).unwrap().summary().failureDetails();
+
+        assertThat(details).extracting(detail -> detail.message()).as("C-V279-R4 B1: absent message attribute -> first line of the failure text")
+                           .containsExactly("java.lang.IllegalStateException: boom");
+    }
+
+    @Test
     void noFailuresIsAnEmptySummary(@TempDir Path workspace) {
         report(workspace, "m", "surefire", "A", 1, ok("p.A", "a()"));
         var summary = ReportCounter.tally(workspace, EVERY).unwrap().summary();
