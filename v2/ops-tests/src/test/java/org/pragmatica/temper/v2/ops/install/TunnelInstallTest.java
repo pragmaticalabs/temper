@@ -225,4 +225,81 @@ class TunnelInstallTest {
         assertThat(fx.tunnel(true, "cloudbb-9", TunnelFixture.HOSTKEY, "--address", "x;y").rc()).isEqualTo(2);
         assertThat(fx.snapshot()).isEqualTo(before);
     }
+    // ---- C-V275-R1 item 9: every refusal is asserted by its message and rc, not by a rc alone; the unit's identity and direction are pinned ----
+
+    private void refusedBy(String label, String message, TunnelFixture fx, String host, String hostKey, String... extra) throws Exception {
+        var r = fx.tunnel(true, host, hostKey, extra);
+
+        assertThat(r.rc()).as("<<%s>> %s", label, r.out()).isEqualTo(3);
+        assertThat(r.out()).as("%s names its cause", label).contains("REFUSE").contains(message);
+    }
+
+    @Test
+    void anUnreadableTunnelKeyIsRefusedByItsModeNamingThePath() throws Exception {
+        var fx = fx();
+
+        fx.chmod(TunnelFixture.KEYFILE, "---------");
+        refusedBy("tunnel-key 0000", "/" + TunnelFixture.KEYFILE + " is mode 0 uid", fx, "cloudbb-9", TunnelFixture.HOSTKEY);
+    }
+
+    @Test
+    void aMissingTunnelKeyIsRefusedNamingThePathAndTheKeyLane() throws Exception {
+        var fx = fx();
+
+        fx.remove(TunnelFixture.KEYFILE);
+        refusedBy("no tunnel-key", "/etc/temper/tunnel-key is absent: lane-keys' key placement comes first", fx, "cloudbb-9", TunnelFixture.HOSTKEY);
+    }
+
+    @Test
+    void aChangedHostKeyAndAChangedAddressAreRefusedNamingTheFileAndTheHost() throws Exception {
+        var fx = fx();
+
+        assertThat(fx.tunnel(true, "cloudbb-9", TunnelFixture.HOSTKEY, "--address", "2.31.0.9").rc()).isZero();
+        refusedBy("host key changed", "/etc/temper/known_hosts already holds a different entry for cloudbb-9: it is never overwritten here", fx, "cloudbb-9", TunnelFixture.HOSTKEY2,
+                  "--address", "2.31.0.9");
+        refusedBy("address changed", "/etc/temper/tunnel-ssh.conf already holds a different entry for cloudbb-9: it is never overwritten here", fx, "cloudbb-9", TunnelFixture.HOSTKEY,
+                  "--address", "2.31.0.99");
+    }
+
+    @Test
+    void aSharedFileWithTheWrongModeIsRefusedNamingTheModeAndTheOwner() throws Exception {
+        var fx = fx();
+
+        assertThat(fx.tunnel(true, "cloudbb-9", TunnelFixture.HOSTKEY).rc()).isZero();
+        fx.chmod(TunnelFixture.KNOWN, "rw-rw-rw-");
+        refusedBy("known_hosts 0666", "/etc/temper/known_hosts is owned by uid", fx, "cloudbb-9", TunnelFixture.HOSTKEY);
+        refusedBy("known_hosts 0666 mode", "with mode 666 (want the trusted uid, 0644)", fx, "cloudbb-10", TunnelFixture.HOSTKEY2);
+    }
+
+    @Test
+    void theUsageErrorsNameTheirArgument() throws Exception {
+        var fx = fx();
+        var key = fx.tunnel(true, "cloudbb-9", "not-a-key");
+        var host = fx.tunnel(true, "bad host", TunnelFixture.HOSTKEY);
+        var addr = fx.tunnel(true, "cloudbb-9", TunnelFixture.HOSTKEY, "--address", "x;y");
+
+        assertThat(key.out()).contains("hostkey is exactly one bare public key");
+        assertThat(host.out()).contains("host is an id token; --address a host name or address");
+        assertThat(addr.out()).contains("host is an id token; --address a host name or address");
+        assertThat(java.util.List.of(key.rc(), host.rc(), addr.rc())).containsOnly(2);
+    }
+
+    /// The unit's identity and direction: uid temper, no privilege gain, and exactly one forward, a REMOTE one with the same loopback endpoint on both sides.
+    @Test
+    void theUnitRunsAsTemperWithNoNewPrivilegesAndForwardsOnlyRemoteWithMatchingEndpoints() throws Exception {
+        var fx = fx();
+
+        assertThat(fx.tunnel(true, "cloudbb-9", TunnelFixture.HOSTKEY).rc()).isZero();
+
+        var lines = fx.file(TunnelFixture.UNIT).lines().toList();
+        var exec = lines.stream().filter(l -> l.startsWith("ExecStart=")).toList();
+
+        assertThat(lines).contains("User=temper", "NoNewPrivileges=yes");
+        assertThat(exec).hasSize(1);
+
+        var words = java.util.Arrays.asList(exec.get(0).split(" "));
+
+        assertThat(words).containsOnlyOnce("-R").doesNotContain("-L", "-D", "-W");
+        assertThat(words.get(words.indexOf("-R") + 1)).isEqualTo("127.0.0.1:8443:127.0.0.1:8443");
+    }
 }
