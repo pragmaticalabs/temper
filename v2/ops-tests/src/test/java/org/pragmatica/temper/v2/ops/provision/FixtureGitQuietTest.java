@@ -37,4 +37,27 @@ class FixtureGitQuietTest {
             assertThat(text).as("<<" + name + " configures gc.auto after init>>").contains("gc.auto").contains("maintenance.auto").contains("gc.autoDetach");
         }
     }
+
+    /// A fixture repo anywhere in the reactor: any test source that runs `git init` (a `"init"` argument) must name the quiet settings.
+    /// A new fixture helper without them goes red here.
+    @Test
+    void everyFixtureGitHelperInTheReactorNamesTheQuietSettings() throws IOException {
+        var reactor = Path.of("..").toAbsolutePath().normalize();
+        var offenders = new java.util.ArrayList<String>();
+
+        try (var modules = Files.list(reactor)) {
+            for (var module : (Iterable<Path>) modules.filter(m -> Files.isDirectory(m.resolve("src/test/java")))::iterator) {
+                try (var files = Files.walk(module.resolve("src/test/java"))) {
+                    for (var file : (Iterable<Path>) files.filter(p -> p.toString().endsWith(".java") && !p.getFileName().toString().equals("FixtureGitQuietTest.java"))::iterator) {
+                        var text = Files.readString(file);
+
+                        if (text.contains("\"init\"") && !(text.contains("maintenance.auto") && text.contains("gc.auto") && text.contains("gc.autoDetach"))) {
+                            offenders.add(reactor.relativize(file).toString());
+                        }
+                    }
+                }
+            }
+        }
+        assertThat(offenders).as("<<fixture git helpers without gc.auto/maintenance.auto/gc.autoDetach>>").isEmpty();
+    }
 }
