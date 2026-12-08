@@ -4,9 +4,12 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.List;
+import java.util.stream.Stream;
 
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Cause;
@@ -15,9 +18,12 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.adapter.HostAdapters;
 import org.pragmatica.temper.v2.agent.mutate.RowSink;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
+import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.MutateBlock.MutantRow;
 
 
@@ -45,6 +51,65 @@ public record DiskRowSink(Path rows) implements RowSink {
                      .flatMap(target -> MAPPER.writeAsString(RowFile.rowFile(row.id(),
                                                                              row.outcome().text())).flatMap(text -> durable(target,
                                                                                                                             text)));
+    }
+
+    /// The block of the rows sealed in `rows` (C-MUTATE-WIRE-2): every whole `<mid>.json` (a `.tmp` of a sealing that did not finish is not a row), in file-name order. No directory is no row: an empty block (the control-red end seals none). A row that cannot be read, or one
+    /// whose outcome is not a known text, fails the read: the seal records that as unreadable findings and never a block short of a mutant.
+    public static Result<MutateBlock> read(Path rows) {
+        return listed(rows).flatMap(files -> Result.allOf(files.stream().map(DiskRowSink::row).toList()))
+                     .flatMap(MutateBlock::mutateBlock);
+    }
+
+    /// The three-way listing (C-S2-HOSTREAD M2), by listing and classifying how it ended, never by probing the directory first (a probe answers `false` for a directory it cannot see). Design-out: the one failure turned into a value is
+    /// the JDK's `NoSuchFileException`, the host's own "no such file", which is no rows; every other failure (access denied, a file where the directory should be) stays a failure.
+    private static Result<List<Path>> listed(Path rows) {
+        return Result.lift(DiskRowSink::listFailure,
+                           () -> drained(Files.list(rows)))
+                     .fold(DiskRowSink::noRowsIsAnAnswer,
+                           files -> Result.success(files));
+    }
+
+    private static Result<List<Path>> noRowsIsAnAnswer(Cause cause) {
+        return cause == RowsCause.NO_ROWS
+               ? Result.success(List.<Path> of())
+               : cause.<List<Path>> result();
+    }
+
+    private static Cause listFailure(Throwable thrown) {
+        return thrown instanceof NoSuchFileException
+               ? RowsCause.NO_ROWS
+               : Causes.fromThrowable(thrown);
+    }
+
+    private static List<Path> drained(Stream<Path> found) {
+        try (found) {
+            return found.filter(file -> file.getFileName()
+                                            .toString()
+                                            .endsWith(".json"))
+                        .sorted()
+                        .toList();
+        }
+    }
+
+    /// The rows directory is not there: the control-red end seals no row.
+    private enum RowsCause implements Cause {
+        NO_ROWS("no rows directory");
+        private final String message;
+        RowsCause(String message) {
+            this.message = message;
+        }
+        @Override
+        public String message() {
+            return message;
+        }
+    }
+
+    private static Result<MutantRow> row(Path file) {
+        return HostAdapters.bytes(file, Causes::fromThrowable)
+                           .map(bytes -> new String(bytes, StandardCharsets.UTF_8))
+                           .flatMap(text -> MAPPER.readString(text, RowFile.class))
+                           .flatMap(parsed -> MutantOutcome.mutantOutcome(parsed.outcome()).map(outcome -> MutantRow.mutantRow(parsed.id(),
+                                                                                                                               outcome)));
     }
 
     private static Result<Unit> durable(Path target, String text) {

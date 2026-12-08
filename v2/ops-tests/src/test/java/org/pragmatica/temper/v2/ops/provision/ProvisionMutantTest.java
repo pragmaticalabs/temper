@@ -154,10 +154,8 @@ class ProvisionMutantTest {
                 edit("the record of a created uid is not written", "        record_created(ctx, TEMPER)\n", "        pass\n", ProvisionScenarios::secondRunSkips, "secondRunSkips r rc"),
                 edit("the sudo target moves back to sbin", "GATE_BROKER = LIB + \"/gate/temper-gate\"", "GATE_BROKER = \"/usr/local/sbin/temper-gate\"",
                      ProvisionScenarios::sudoTargetIsThePlanPath, "item5 sudoers line"),
-                edit("an open <A> conflict is not looked for", "(\"<A>\" in line or V1_LOGIN in line.lower())", "(V1_LOGIN in line.lower())",
+                edit("an open <A> conflict is not looked for", "not line.strip().startswith(\"#\") and \"<A>\" in line:", "not line.strip().startswith(\"#\") and False:",
                      (script, dir) -> ProvisionScenarios.openConflictRefused("rows: own row carries <A>", script, dir), "item3 rows: own row carries <A> rc"),
-                edit("an open aether conflict is not looked for", "(\"<A>\" in line or V1_LOGIN in line.lower())", "(\"<A>\" in line)",
-                     (script, dir) -> ProvisionScenarios.openConflictRefused("rows: breaks row names AETHER", script, dir), "item3 rows: breaks row names AETHER rc"),
                 edit("the dpkg-query format is read as -f=", "\"--show\", \"-f\", \"${db:Status-Abbrev}\\\\n\"", "\"--show\", \"-f=${db:Status-Abbrev}\\\\n\"",
                      ProvisionScenarios::secondRunSkips, "secondRunSkips acts nothing"),
                 // L2 F3: every foreign-state guard turned into a DO survives only if no input reaches it

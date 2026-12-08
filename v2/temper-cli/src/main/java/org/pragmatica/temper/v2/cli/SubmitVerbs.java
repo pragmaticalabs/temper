@@ -3,8 +3,10 @@ package org.pragmatica.temper.v2.cli;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
-import org.pragmatica.lang.Functions.Fn1;
+import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
@@ -13,23 +15,34 @@ import org.pragmatica.temper.v2.cli.wait.ReadFailure;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 
 
-/// `build` and `exec` (C-S5M-VERBS, TK2 D:1119-1121): bundle `<base>..HEAD` of `--src`, upload it, submit a spec that names the
+/// `build`, `exec` and `mutate` (C-S5M-VERBS, TK2 D:1119-1121): bundle `<base>..HEAD` of `--src`, upload it, submit a spec that names the
 /// `HEAD` sha and the uploaded blob, print the controller's line. Everything the CLI can refuse it refuses first (exit 30), so
 /// nothing is uploaded for a run the CLI already knows is wrong. The Maven arguments (`build`) or the argv (`exec`) follow `--`.
 /// MARKED GUESSES: `--base` defaults to `origin/main`; `--repo` is required; `--deadline` is minutes (as on `wait`) and travels
 /// as seconds; `--sha` (a commit already on GitHub, no bundle) is refused because the controller's `source` names a blob. The CLI sends
 /// no agent version: VR8's key takes the fleet's, which the controller stamps.
+/// `mutate` (C-MUTATE-WIRE) submits kind `mutate`: `--spec` is the definitions file, which must be `.temper/mutants.json` of `--src` (`MutantsFile`); its ids are the spec's `mutantIds`; the Maven arguments follow `--`.
 public sealed interface SubmitVerbs {
     long CAP = 64L<< 20;
     String DEFAULT_BASE = "origin/main";
     String SEPARATOR = "--";
     String SHA256 = "[0-9a-f]{64}";
 
-    /// What the flags asked for, before the bundle gives the sha: where the code is, the lane and pin, and the spec as a function
-    /// of the `HEAD` sha.
-    record Ask(String src, String base, String lane, Option<String> pin, Fn1<RawSpec, String> spec) {
-        public static Ask ask(String src, String base, String lane, Option<String> pin, Fn1<RawSpec, String> spec) {
-            return new Ask(src, base, lane, pin, spec);
+    /// What the flags asked for, before the bundle gives the sha: where the code is, the lane and pin, the definitions file of a mutate (`--spec`, none for the other kinds) and the spec as a function
+    /// of the `HEAD` sha and the ids of the definitions.
+    record Ask(String src,
+               String base,
+               String lane,
+               Option<String> pin,
+               Option<String> definitions,
+               Fn2<RawSpec, String, List<String>> spec) {
+        public static Ask ask(String src,
+                              String base,
+                              String lane,
+                              Option<String> pin,
+                              Option<String> definitions,
+                              Fn2<RawSpec, String, List<String>> spec) {
+            return new Ask(src, base, lane, pin, definitions, spec);
         }
     }
 
@@ -58,6 +71,10 @@ public sealed interface SubmitVerbs {
         return submit("exec", args, env);
     }
 
+    static Cli.Answer mutate(List<String> args, Env env) {
+        return submit("mutate", args, env);
+    }
+
     private static Cli.Answer submit(String kind, List<String> args, Env env) {
         var split = args.indexOf(SEPARATOR);
         var flagArgs = split < 0
@@ -68,22 +85,32 @@ public sealed interface SubmitVerbs {
                       : args.subList(split + 1, args.size());
 
         return Flags.parse(flagArgs,
-                           Set.of("--src",
-                                  "--base",
-                                  "--repo",
-                                  "--lane",
-                                  "--mem",
-                                  "--tests",
-                                  "--its",
-                                  "--net",
-                                  "--deadline",
-                                  "--host",
-                                  "--sha",
-                                  "--repeat"),
+                           valued(kind),
                            Set.of("--exclusive", "--fresh", "--no-gate"))
                     .flatMap(flags -> asked(kind, flags, command))
                     .flatMap(ask -> submitted(ask, env))
                     .fold(Cli::failed, SubmitVerbs::printed);
+    }
+
+    private static Set<String> valued(String kind) {
+        var common = Set.of("--src",
+                            "--base",
+                            "--repo",
+                            "--lane",
+                            "--mem",
+                            "--tests",
+                            "--its",
+                            "--net",
+                            "--deadline",
+                            "--host",
+                            "--sha",
+                            "--repeat");
+
+        return kind.equals("mutate")
+               ? Stream.concat(common.stream(),
+                               Stream.of("--spec"))
+                       .collect(Collectors.toSet())
+               : common;
     }
 
     /// `--no-gate` is a named flag so the refusal says why: the gate of a bundle build runs by default, and no spec field can carry a skip yet (C-S4H-WIRING item 1).
@@ -96,26 +123,49 @@ public sealed interface SubmitVerbs {
     private static Result<Ask> sourced(String kind, Flags flags, List<String> command) {
         return flags.values()
                     .containsKey("--sha")
-               ? Refusal.usage(kind
-                              + ": --sha names a commit with no bundle, and the controller's source names a blob; use --src").result()
-               : Result.all(required(flags, "--src"),
-                            required(flags, "--repo"),
-                            required(flags, "--lane"),
+               ? shaRefused(kind, flags)
+               : Result.all(required(kind, flags, "--src"),
+                            required(kind, flags, "--repo"),
+                            required(kind, flags, "--lane"),
                             commandOf(kind, command),
-                            options(flags)).map((src, repo, lane, argv, options) -> Ask.ask(src,
-                                                                                            flags.value("--base")
-                                                                                                 .or(DEFAULT_BASE),
-                                                                                            lane,
-                                                                                            flags.value("--host"),
-                                                                                            sha -> spec(kind,
-                                                                                                        repo,
-                                                                                                        sha,
-                                                                                                        argv,
-                                                                                                        flags,
-                                                                                                        options)));
+                            options(flags)).flatMap((src, repo, lane, argv, options) -> definitions(kind, flags).map(file -> Ask.ask(src,
+                                                                                                                                     flags.value("--base")
+                                                                                                                                          .or(DEFAULT_BASE),
+                                                                                                                                     lane,
+                                                                                                                                     flags.value("--host"),
+                                                                                                                                     file,
+                                                                                                                                     (sha, ids) -> spec(kind,
+                                                                                                                                                        repo,
+                                                                                                                                                        sha,
+                                                                                                                                                        argv,
+                                                                                                                                                        ids,
+                                                                                                                                                        flags,
+                                                                                                                                                        options))));
     }
 
-    private static RawSpec spec(String kind, String repo, String sha, List<String> argv, Flags flags, Options options) {
+    /// A commit named by `--sha` has no bundle; for a mutate, whose definitions travel in the bundle of `--src`, the two flags together are refused by name.
+    private static Result<Ask> shaRefused(String kind, Flags flags) {
+        return kind.equals("mutate") && flags.values()
+                                             .containsKey("--src")
+               ? Refusal.usage("mutate: --src and --sha together are refused: --sha names a commit with no bundle, and the definitions travel in the bundle of --src").result()
+               : Refusal.usage(kind
+                              + ": --sha names a commit with no bundle, and the controller's source names a blob; use --src").result();
+    }
+
+    /// The definitions file a mutate names with `--spec` (required), none for any other kind.
+    private static Result<Option<String>> definitions(String kind, Flags flags) {
+        return kind.equals("mutate")
+               ? required(kind, flags, "--spec").map(Option::some)
+               : Result.success(Option.none());
+    }
+
+    private static RawSpec spec(String kind,
+                                String repo,
+                                String sha,
+                                List<String> argv,
+                                List<String> mutantIds,
+                                Flags flags,
+                                Options options) {
         return RawSpec.rawSpec(repo,
                                sha,
                                kind,
@@ -125,22 +175,22 @@ public sealed interface SubmitVerbs {
                                options.mem(),
                                options.repeat(),
                                flags.has("--fresh"),
-                               List.of(),
+                               mutantIds,
                                flags.has("--exclusive"),
                                options.net(),
                                options.deadlineSeconds());
     }
 
-    private static Result<String> required(Flags flags, String name) {
+    private static Result<String> required(String kind, Flags flags, String name) {
         return flags.value(name)
-                    .toResult(Refusal.usage("build and exec need " + name + " <value>"));
+                    .toResult(Refusal.usage(kind + " needs " + name + " <value>"));
     }
 
     private static Result<List<String>> commandOf(String kind, List<String> command) {
         return command.isEmpty()
-               ? Refusal.usage(kind + (kind.equals("build")
-                                       ? " needs the Maven arguments after --"
-                                       : " needs an argv after --")).result()
+               ? Refusal.usage(kind + (kind.equals("exec")
+                                       ? " needs an argv after --"
+                                       : " needs the Maven arguments after --")).result()
                : Result.success(List.copyOf(command));
     }
 
@@ -173,16 +223,27 @@ public sealed interface SubmitVerbs {
     }
 
     private static Result<SubmitAnswer> submitted(Ask ask, Env env) {
-        return env.sources()
-                  .bundle(ask.src(),
-                          ask.base())
-                  .flatMap(SubmitVerbs::withinCap)
-                  .flatMap(bundle -> uploaded(bundle, env).flatMap(blob -> body(ask,
-                                                                                bundle.head(),
-                                                                                blob,
-                                                                                env)))
+        return ids(ask, env).flatMap(mutantIds -> env.sources()
+                                                     .bundle(ask.src(),
+                                                             ask.base())
+                                                     .flatMap(SubmitVerbs::withinCap)
+                                                     .flatMap(bundle -> uploaded(bundle, env).flatMap(blob -> body(ask,
+                                                                                                                   bundle.head(),
+                                                                                                                   mutantIds,
+                                                                                                                   blob,
+                                                                                                                   env))))
                   .flatMap(env.wire()::submit)
                   .flatMap(env.codec()::read);
+    }
+
+    /// The ids of the definitions a mutate names, read (and checked) before anything is bundled or uploaded; none for the other kinds.
+    private static Result<List<String>> ids(Ask ask, Env env) {
+        return ask.definitions()
+                  .fold(() -> Result.success(List.<String> of()),
+                        spec -> env.sources()
+                                   .definitions(ask.src(),
+                                                spec)
+                                   .flatMap(MutantsFile::ids));
     }
 
     private static Result<Sources.Bundle> withinCap(Sources.Bundle bundle) {
@@ -207,10 +268,10 @@ public sealed interface SubmitVerbs {
                                                                 "the controller answered an upload with something that is not a sha256"));
     }
 
-    private static Result<String> body(Ask ask, String head, String blob, Env env) {
+    private static Result<String> body(Ask ask, String head, List<String> mutantIds, String blob, Env env) {
         return env.codec()
                   .write(SubmitRequest.submitRequest(ask.lane(),
-                                                     ask.spec().apply(head),
+                                                     ask.spec().apply(head, mutantIds),
                                                      blob,
                                                      ask.pin()));
     }

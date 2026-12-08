@@ -27,4 +27,9 @@ public interface TicketStore {
     Result<Option<AcceptRecord>> accept(TicketId id);
     /// The budget of the ticket's `grant.json`, or `none` when the file is proven absent.
     Result<Option<GrantBudget>> grant(TicketId id);
+
+    /// Whether nothing in the ticket is left for the agent to do (`TicketFiles.settled`). A scan of the book skips it; the by-id reads still reach it.
+    default boolean settled(TicketId id) {
+        return false;
+    }
 }

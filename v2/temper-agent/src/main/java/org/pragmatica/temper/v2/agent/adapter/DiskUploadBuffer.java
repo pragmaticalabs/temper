@@ -11,7 +11,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
-import org.pragmatica.temper.v2.agent.seam.HostError;
+import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.upload.UploadBuffer;
 import org.pragmatica.temper.v2.agent.upload.UploadPaths;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -22,7 +22,8 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// is only what a file proven absent says (the three-way read of `HostFiles`; a file-existence probe answers `false` for a
 /// path it cannot see). No failure text carries a file's content.
 public sealed interface DiskUploadBuffer {
-    static UploadBuffer diskUploadBuffer(Path tickets) {
+    /// The buffer that finds the half-cleaned tickets in the agent's own listing of the tickets (`TicketFiles`, shared with the poll) and does not read a ticket proven settled (#258).
+    static UploadBuffer diskUploadBuffer(Path tickets, TicketFiles listing) {
         return new UploadBuffer() {
             @Override
             public Result<Unit> markUploaded(TicketId id) {
@@ -41,13 +42,14 @@ public sealed interface DiskUploadBuffer {
 
             @Override
             public Result<List<TicketId>> cleaning() {
-                return directories(tickets).flatMap(names -> Result.allOf(names.stream()
-                                                                               .map(TicketId::ticketId)
-                                                                               .toList()))
-                                  .flatMap(ids -> Result.allOf(ids.stream().map(id -> cleaningOf(tickets, id)).toList()))
-                                  .map(found -> found.stream()
-                                                     .flatMap(Option::stream)
-                                                     .toList());
+                return listing.tickets()
+                              .flatMap(ids -> Result.allOf(ids.stream()
+                                                              .filter(id -> !listing.settled(id))
+                                                              .map(id -> cleaningOf(tickets, id))
+                                                              .toList()))
+                              .map(found -> found.stream()
+                                                 .flatMap(Option::stream)
+                                                 .toList());
             }
 
             @Override
@@ -57,16 +59,6 @@ public sealed interface DiskUploadBuffer {
                              .mapToUnit();
             }
         };
-    }
-
-    /// The ticket directories' names; a tickets directory proven absent has none, one that cannot be listed is a failure.
-    private static Result<List<String>> directories(Path tickets) {
-        return HostDirectories.rootedDirectories(tickets)
-                              .subdirectories("/")
-                              .fold(cause -> cause instanceof HostError.Absent
-                                             ? Result.success(List.<String> of())
-                                             : cause.<List<String>> result(),
-                                    names -> Result.success(names));
     }
 
     private static Result<Option<TicketId>> cleaningOf(Path tickets, TicketId id) {
