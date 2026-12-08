@@ -101,4 +101,18 @@ class ProvisionTunnelTest {
         assertThat(r.rc()).as(r.out()).isEqualTo(3);
         assertThat(r.out()).contains("differs");
     }
+
+    /// C-V275-R1 item 8: the entry-points row for the tunnel's login quotes the options the provisioner writes, byte for byte.
+    @Test
+    void theEntryPointsRowQuotesTheOptionsTheProvisionerWrites() throws Exception {
+        var f = fx();
+
+        assertThat(f.provision(ProvisionFixture.SCRIPT, "--live", "--tunnel-key", "/tunnel.pub").rc()).isZero();
+
+        var written = Files.readString(f.root.resolve("etc/ssh/authorized_keys/temper")).lines().filter(l -> l.endsWith(TUNNEL_KEY)).findFirst().orElseThrow();
+        var options = written.substring(0, written.length() - TUNNEL_KEY.length() - 1);
+        var rows = Files.readString(Path.of("..", "..", "ops", "v2", "gate", "rows", "entry-points.rows").toAbsolutePath().normalize());
+
+        assertThat(rows).as("the tunnel-login row quotes the written options").contains("`authorized_keys` `" + options + "`");
+    }
 }

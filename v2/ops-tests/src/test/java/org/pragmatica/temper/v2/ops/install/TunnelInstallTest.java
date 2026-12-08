@@ -149,7 +149,8 @@ class TunnelInstallTest {
         assertThat(r.rc()).as("<<%s>> %s", label, r.out()).isEqualTo(3);
         assertThat(r.out()).as(label).contains("REFUSED").contains("nothing was written");
         assertThat(fx.snapshot()).as("%s leaves the host byte-identical", label).isEqualTo(before);
-        assertThat(fx.traceText().substring(traceBefore.length())).as("%s reloads nothing", label).doesNotContain("daemon-reload");
+        assertThat(fx.traceText().substring(traceBefore.length()).lines().filter(l -> !l.startsWith("systemctl show ") && !l.startsWith("temper-keys check ")).toList())
+                .as("%s: the refused run's trace delta holds only read lines (systemctl show, temper-keys check)", label).isEmpty();
     }
 
     @Test
