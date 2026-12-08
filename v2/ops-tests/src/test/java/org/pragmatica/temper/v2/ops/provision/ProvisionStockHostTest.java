@@ -202,6 +202,23 @@ Security details are available in apt-secure(8).
         assertThat(f.root.resolve("home/temper")).as("<<F5 temper home created by useradd>>").isDirectory();
     }
 
+    /// The tool-map check below skips the fake `sudo`: it is a tool of the S3 reader (its own DRIFT_BIN, PATH = the tool dir alone), never one the provisioner runs.
+    /// That skip is true only while no sudo call carries the provisioner's own fixed PATH: a provisioner that ran sudo would call it with FIXED_PATH.
+    @Test
+    void theFakeSudoIsCalledByTheReaderAloneNeverByTheProvisioner() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitRealDriftRead();
+        f.sudoer("owner", 1001);
+        f.sudoer("bob", 1002);
+        f.live(ProvisionFixture.SCRIPT);
+
+        var calls = Files.readAllLines(work.resolve("sudo-calls.log"));
+
+        assertThat(calls).as("<<sudo the reader asked sudo>>").isNotEmpty();
+        assertThat(calls).as("<<sudo only the reader called it: PATH is the tool dir alone>>").allMatch(l -> l.endsWith(" PATH=" + f.tools));
+    }
+
     /// m02 (C-V267-R1 3): every other test hands the script its own tools dir, so REAL_TOOLS (the map a real host runs) was never read. Each tool the fixture fakes (the
     /// set the script runs) must resolve through the production map to an absolute path under the fixed PATH.
     @Test
