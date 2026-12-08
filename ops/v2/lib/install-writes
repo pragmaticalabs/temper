@@ -1,7 +1,7 @@
 # THE paths v2's installers write (C-V276-R3 1): the one table drift-read's S3 temper-path class reads (the provisioner hands it the tip commit's copy as
 # DRIFT_INSTALL_WRITES). One row per target: `<path> <tree|top> <installer>[,<installer>]`. tree: the path and everything below it; top: the path itself.
 # The ancestors of every row are read too, by drift-read's one chain walk (the one D9 uses). `<T>` is uid temper (unknown before the account exists: the row's
-# directory above `<T>` is read instead). InstallWritesCoverageTest is red when an installer writes a path no row covers.
+# directory above `<T>` is read instead). InstallWritesCoverageTest (provisioner, seed-host) and TemperInstallWritesCoverageTest (temper-install) are red when an installer writes a path no row covers.
 /etc/temper tree provision,seed-host,temper-install
 /usr/local/lib/temper-v2 tree provision,temper-install
 /home/temper top provision
