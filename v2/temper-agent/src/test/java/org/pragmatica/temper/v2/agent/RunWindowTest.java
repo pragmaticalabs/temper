@@ -202,7 +202,7 @@ class RunWindowTest {
     }
 
     @Test
-    void theSealReadsOnlyTheRootChildrenTheQueueTheDockerUnitAndTheRunsOwnCgroups(@TempDir Path root) {
+    void theSealReadsOnlyTheRootChildrenTheQueueTheDockerUnitItsServiceCgroupAndTheRunsOwnCgroups(@TempDir Path root) {
         var run = Run.granted(root, true);
         var seen = new ArrayList<String>();
         var sealing = RunWindow.runWindow(run.tickets(), run.host().readerOver(recording(run.host(), seen)));
@@ -214,6 +214,7 @@ class RunWindowTest {
                                                    events(HostPath.CGROUP_MEMORY_EVENTS, "temper.slice"),
                                                    events(HostPath.CGROUP_MEMORY_EVENTS_LOCAL, "temper.slice"),
                                                    events(HostPath.CGROUP_MEMORY_EVENTS, WindowFixture.DOCKER_GROUP),
+                                                   events(HostPath.CGROUP_MEMORY_EVENTS, WindowFixture.parentOf(WindowFixture.DOCKER_GROUP)),
                                                    events(HostPath.CGROUP_MEMORY_EVENTS, JOB),
                                                    events(HostPath.CGROUP_MEMORY_EVENTS, ISO));
     }

@@ -110,6 +110,7 @@ public record SealSweep(TicketStore tickets,
 
     private Result<Unit> each(List<TicketId> ids, long epoch) {
         return ids.stream()
+                  .filter(id -> !tickets.settled(id))
                   .map(id -> isolated(id, epoch))
                   .reduce(success(unit()),
                           (left, right) -> left);

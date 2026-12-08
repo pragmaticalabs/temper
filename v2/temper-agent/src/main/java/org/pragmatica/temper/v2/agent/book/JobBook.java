@@ -122,7 +122,14 @@ public final class JobBook {
                     .toList();
     }
 
+    /// A settled ticket (sealed, or cleaned) is not in the book, and is not read to find that out (#258).
     private static Result<Option<BookEntry>> entry(TicketStore store, TicketId id) {
+        return store.settled(id)
+               ? success(none())
+               : unsettled(store, id);
+    }
+
+    private static Result<Option<BookEntry>> unsettled(TicketStore store, TicketId id) {
         return store.sealed(id)
                     .flatMap(sealed -> unlessSealed(store, id, sealed));
     }

@@ -219,6 +219,19 @@ class RootIoTest {
         assertThat(fx.call().run("read", "--list", "/etc/none").rc()).isEqualTo(ABSENT);
     }
 
+    /// C-R1-STOCK F3: the stock /var/spool/cron/crontabs is root:crontab 1730. The trust rule keeps its invariant, no component (the leaf included) that
+    /// anything but root can write, so the provisioner reads the crontab owners another way; the rule is NOT relaxed for a group-writable directory.
+    @Test
+    void list_theStockCrontabsMode1730_isRefused_theRuleIsNotRelaxed() throws Exception {
+        fx.file("/etc/crontabs/backup", "x");
+        Files.setAttribute(fx.root.resolve("etc/crontabs"), "unix:mode", 01730);
+
+        var out = fx.call().run("read", "--list", "/etc/crontabs");
+
+        assertThat(out.rc()).as("<<F3 root-io keeps refusing mode 1730>> %s", out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).contains("group/other-writable (mode 1730)");
+    }
+
     // ---- canonical root ----------------------------------------------------------------------------------------------------
 
     @Test

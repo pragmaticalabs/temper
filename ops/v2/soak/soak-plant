@@ -1,0 +1,145 @@
+#!/usr/bin/python3 -I
+"""soak-plant: the soak's backlog planter (soak-design 2.5). Standard library only. Writes under the agent's ticket directory
+(`~/.temper/tickets`), so run it as the agent's uid with the agent STOPPED.
+
+  soak-plant plant --template DIR --tickets DIR --out FILE --seed N [--now EPOCH]
+      DIR is one REAL sealed ticket directory (a P1 ticket caught after its seal and before its ack: record.json, record.durable,
+      archive.tar, accept.json, grant.json, unit.json). It is cloned under fresh ids into the three planted classes:
+        lost-old   30  sealed, never uploaded, 7-8 d old   (collected with the "result lost" alarm at start)
+        t-upload   30  sealed, never uploaded, 30 min old   (the T_upload alarm is due at P2 T+30 min)
+        unsealed   60  ended unit, never sealed, 0-8 d old
+      FILE gets one `id class age_s` row per planted ticket (the verdict's planted.tsv).
+  soak-plant age --tickets DIR --planted FILE [--unacked FILE] --old N --seed N [--now EPOCH] --out FILE
+      Sets accept.json and directory mtimes (the GC's age source) of every ticket directory the planter did not plant: exactly
+      --old of them 7-8 d old (past L_gc), the --unacked ids 0-8 d, the rest 0-7 d. FILE gets one `id age_s` row per directory.
+
+[guess] Clones are the template's bytes with its ticket id replaced textually (ids are fixed-length, so no length or archive hash
+moves). The design says "through the agent jar's own writer classes (as #259's fixture does)"; #259 is not on main, so the writer is
+a real sealed directory instead of a re-implementation of the record JSON. Settle: the agent's cold poll over the planted set reports
+no unreadable ticket (P-check)."""
+import os
+import random
+import shutil
+import sys
+
+DAY = 86400
+ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
+TEXT = (".json", ".txt", ".xml")
+UNSEALED_FILES = ("accept.json", "grant.json", "unit.json")
+REQUIRED = ("accept.json", "record.json", "record.durable", "archive.tar")
+
+
+def usage():
+    sys.stderr.write(__doc__.split("[guess]")[0])
+    return 2
+
+
+def options(argv, names):
+    out, i = {}, 0
+    while i < len(argv):
+        if argv[i] not in names or i + 1 >= len(argv):
+            raise SystemExit("soak-plant: unknown or unfinished option " + argv[i])
+        out[argv[i]] = argv[i + 1]
+        i += 2
+    return out
+
+
+def fresh_id(rng, taken):
+    while True:
+        i = "".join(rng.choice(ALPHABET) for _ in range(12))
+        if i not in taken:
+            taken.add(i)
+            return i
+
+
+def stamp(ticket, mtime):
+    accept = os.path.join(ticket, "accept.json")
+    if os.path.exists(accept):
+        os.utime(accept, (mtime, mtime))
+    os.utime(ticket, (mtime, mtime))
+
+
+def clone(template, tid, ticket, sealed):
+    os.mkdir(ticket)
+    names = sorted(os.listdir(template)) if sealed else [n for n in UNSEALED_FILES if os.path.exists(os.path.join(template, n))]
+    for n in names:
+        if n == "uploaded":
+            continue
+        src, dst = os.path.join(template, n), os.path.join(ticket, n)
+        if n.endswith(TEXT):
+            with open(src, "rb") as f, open(dst, "wb") as g:
+                g.write(f.read().replace(tid.encode(), ticket_id(ticket).encode()))
+        else:
+            shutil.copyfile(src, dst)
+
+
+def ticket_id(ticket):
+    return os.path.basename(ticket)
+
+
+def plant(argv):
+    o = options(argv, {"--template", "--tickets", "--out", "--seed", "--now"})
+    template = o["--template"].rstrip("/")
+    for n in REQUIRED:
+        if not os.path.exists(os.path.join(template, n)):
+            sys.stderr.write("soak-plant: the template %s is not a sealed ticket: %s is missing\n" % (template, n))
+            return 1
+    tid = os.path.basename(template)
+    rng = random.Random(int(o["--seed"]))
+    now = int(o.get("--now", "0")) or int(__import__("time").time())
+    taken = set(os.listdir(o["--tickets"]))
+    plan = ([("lost-old", True, rng.randint(7 * DAY, 8 * DAY)) for _ in range(30)]
+            + [("t-upload", True, 1800) for _ in range(30)]
+            + [("unsealed", False, rng.randint(0, 8 * DAY)) for _ in range(60)])
+    rows = []
+    for cls, sealed, age in plan:
+        new = fresh_id(rng, taken)
+        ticket = os.path.join(o["--tickets"], new)
+        clone(template, tid, ticket, sealed)
+        stamp(ticket, now - age)
+        rows.append("%s\t%s\t%d\n" % (new, cls, age))
+    with open(o["--out"], "w") as f:
+        f.writelines(rows)
+    return 0
+
+
+def age(argv):
+    o = options(argv, {"--tickets", "--planted", "--unacked", "--old", "--seed", "--now", "--out"})
+    rng = random.Random(int(o["--seed"]))
+    now = int(o.get("--now", "0")) or int(__import__("time").time())
+    with open(o["--planted"]) as f:
+        planted = {l.split("\t")[0] for l in f if l.strip()}
+    unacked = set()
+    if "--unacked" in o:
+        with open(o["--unacked"]) as f:
+            unacked = {l.strip() for l in f if l.strip()}
+    ids = sorted(n for n in os.listdir(o["--tickets"]) if n not in planted)
+    settled = [i for i in ids if i not in unacked]
+    old = set(rng.sample(settled, min(int(o["--old"]), len(settled))))
+    rows = []
+    for i in ids:
+        if i in unacked:
+            a = rng.randint(0, 8 * DAY)
+        elif i in old:
+            a = rng.randint(7 * DAY, 8 * DAY)
+        else:
+            a = rng.randint(0, 7 * DAY - 1)
+        stamp(os.path.join(o["--tickets"], i), now - a)
+        rows.append("%s\t%d\n" % (i, a))
+    with open(o["--out"], "w") as f:
+        f.writelines(rows)
+    return 0
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] not in ("plant", "age"):
+        return usage()
+    try:
+        return plant(argv[2:]) if argv[1] == "plant" else age(argv[2:])
+    except KeyError as e:
+        sys.stderr.write("soak-plant: missing option %s\n" % e)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# oomd-dropins on|off: the narrow root program the gate's two C7 acts run (C-V2-LAYOUT-B item 3, C-OOMD-PLAN). It writes three fixed files under
+# /etc/systemd and starts or stops `systemd-oomd`; no ledger, no gate input, no package install (the owner installs systemd-oomd), nothing else.
+#   on   : rows 1 and 2 (the distribution's oomd defaults: `kill` on every user manager, ManagedOOMSwap on the root slice), reload, and start
+#          systemd-oomd when it was stopped, writing row 3 first so `off` knows it was started here.
+#   off  : removes rows 1 and 2; stops systemd-oomd only when row 3 is there, then removes row 3 last (a failed stop leaves the marker, so a retry
+#          still stops it); one reload. An oomd that was running before `on` is never stopped.
+# The rows are one table (T_PATH / T_BODY below): every read, write and removal goes through ops/v2/lib/root-io (C-ROOT-IO), which refuses a link or a
+# foreign owner anywhere on a path and unlinks only paths on its own fixed list. A row that exists with other bytes is never overwritten or removed.
+# Exit: 0 done, 2 usage, 12 REFUSE (nothing was changed), 13 FAIL (something was or may have been changed: the message names it). A signal is the same.
+# Test seam: OOMD_ANCHOR + OOMD_SEAM_UID turn on root-io's own seam (root-io refuses it for uid 0); OOMD_ROOT is the fake root, OOMD_BIN the
+# directory of the fake systemctl. They are read only when the seam is on, so they cannot steer a real root run.
+set -u
+LC_ALL=C; export LC_ALL
+case "$#:${1-}" in
+  1:on|1:off) VERB=$1;;
+  *) echo "usage: oomd-dropins on|off" >&2; exit 2;; # guard:argv
+esac
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT_IO=${HERE%/*}/lib/root-io
+ANCHOR=${OOMD_ANCHOR:-}
+SEAM=() R=/ BIN=/usr/bin
+if [ -n "$ANCHOR" ]; then SEAM=(--seam-anchor "$ANCHOR" --seam-uid "${OOMD_SEAM_UID:-0}"); R=${OOMD_ROOT:-/}; BIN=${OOMD_BIN:-/usr/bin}; fi
+# the chain of this script and root-io itself is judged before anything else runs
+if TRUST_MSG=$("$ROOT_IO" ${SEAM[@]+"${SEAM[@]}"} --root "${ANCHOR:-/}" --trust "$HERE/${0##*/}" canon 2>&1); then :
+else echo "REFUSE: root-io or the chain of ${0##*/} is not trusted (root-owned, not writable by others, no link): $TRUST_MSG" >&2; exit 12; fi # guard:self
+RIO_BASE=(${SEAM[@]+"${SEAM[@]}"} --root "$R" --trust "$HERE/${0##*/}")
+ENV_CLEAN=(env); [ -n "$ANCHOR" ] || ENV_CLEAN=(env -i LC_ALL=C PATH=/usr/bin:/bin)
+
+# The table, and the only paths this program ever writes or removes. [guess G1: rows 1-2 are the design's description of bigboy's files
+# (design:108-109); the owner's read of those two files (V21) settles the bytes. Row 3 is a valid empty drop-in that says "started here".]
+T_PATH=(/etc/systemd/system/user@.service.d/10-oomd-user-service-defaults.conf
+        /etc/systemd/system/-.slice.d/10-oomd-root-slice-defaults.conf
+        /etc/systemd/system/systemd-oomd.service.d/90-oomd-dropins-started.conf)
+T_BODY=($'[Service]\nManagedOOMMemoryPressure=kill\nManagedOOMMemoryPressureLimit=50%\n'
+        $'[Slice]\nManagedOOMSwap=auto\n'
+        $'# oomd-dropins on: systemd-oomd was inactive before; off stops it\n')
+
+CHANGED=0 # 1 from the first change on: a failure after it is FAIL (13), before it REFUSE (12)
+WROTE=()
+refuse() { echo "REFUSE: $*" >&2; exit 12; }
+fail() { echo "FAIL: $*; may have changed: ${WROTE[*]:-nothing named}" >&2; exit 13; }
+bail() { if [ $CHANGED = 1 ]; then fail "$*"; else refuse "$*"; fi; } # guard:honest
+trap 'bail "stopped by a signal"' TERM INT HUP
+
+# rd <path>: OUT = the file's exact bytes (the printf x keeps trailing newlines); 0 read, 1 absent; anything else (a link, a foreign owner) bails
+rd() {
+  local rc
+  if OUT=$("$ROOT_IO" "${RIO_BASE[@]}" read "$1" 2>&1 && printf x); then OUT=${OUT%x}; return 0; else rc=$?; fi
+  [ "$rc" != 10 ] || { OUT=; return 1; }
+  bail "cannot read $1 (root-io rc $rc): $OUT"
+}
+# hr <tool> args...: OUT = a host command's answer by root-io host-read; 0 read, 1 its documented absent code (is-active: inactive), else bails
+hr() {
+  local rc t=$1
+  shift
+  if OUT=$("$ROOT_IO" "${RIO_BASE[@]}" host-read -- "$BIN/$t" "$@" 2>&1); then return 0; else rc=$?; fi
+  [ "$rc" != 10 ] || { OUT=; return 1; }
+  bail "cannot read $t $*: $OUT"
+}
+# dir_of <i>: the row's directory exists (made 0755 when absent; a link on the way is refused by the read)
+dir_of() {
+  local rc d=${T_PATH[$1]%/*} prev=$CHANGED
+  if OUT=$("$ROOT_IO" "${RIO_BASE[@]}" read --list "$d" 2>&1); then return 0; else rc=$?; fi
+  [ "$rc" = 10 ] || bail "cannot read directory $d (root-io rc $rc): $OUT"
+  CHANGED=1
+  if OUT=$("$ROOT_IO" "${RIO_BASE[@]}" mkdir --mode 0755 -p "$d" 2>&1); then WROTE+=("$d/"); return 0; else rc=$?; fi
+  [ "$rc" != 12 ] || CHANGED=$prev
+  bail "cannot make $d (root-io rc $rc): $OUT"
+}
+# put <i>: row i written (mode 0644, atomic by root-io); root-io's own REFUSE (12) means it changed nothing
+put() {
+  local rc p=${T_PATH[$1]} prev=$CHANGED
+  CHANGED=1
+  if OUT=$(printf '%s' "${T_BODY[$1]}" | "$ROOT_IO" "${RIO_BASE[@]}" write --mode 0644 "$p" 2>&1); then WROTE+=("$p"); return 0; else rc=$?; fi
+  [ "$rc" != 12 ] || CHANGED=$prev
+  bail "cannot write $p (root-io rc $rc): $OUT"
+}
+# del <i>: row i removed by root-io `remove` (its list holds exactly these three); absent is nothing to do
+del() {
+  local rc p=${T_PATH[$1]} prev=$CHANGED
+  CHANGED=1
+  if OUT=$("$ROOT_IO" "${RIO_BASE[@]}" remove "$p" 2>&1); then WROTE+=("removed $p"); return 0; else rc=$?; fi
+  [ "$rc" != 10 ] || { CHANGED=$prev; return 0; }
+  [ "$rc" != 12 ] || CHANGED=$prev
+  bail "cannot remove $p (root-io rc $rc): $OUT"
+}
+# act <systemctl args>: the one place systemctl changes the host
+act() {
+  local rc
+  CHANGED=1
+  WROTE+=("systemctl $*")
+  if "${ENV_CLEAN[@]}" "$BIN/systemctl" "$@"; then return 0; else rc=$?; fi
+  bail "systemctl $* failed (rc $rc)"
+}
+
+# S_PRESENT / S_OURS per row: read before any change, so a link or a foreign row refuses with nothing written
+S_PRESENT=() S_OURS=()
+load_state() {
+  local i
+  for i in 0 1 2; do
+    S_PRESENT[$i]=0 S_OURS[$i]=0
+    if rd "${T_PATH[$i]}"; then
+      S_PRESENT[$i]=1
+      [ "$OUT" != "${T_BODY[$i]}" ] || S_OURS[$i]=1
+    fi
+  done
+}
+only_ours() {
+  local i
+  for i in 0 1 2; do
+    [ "${S_PRESENT[$i]}" = 0 ] || [ "${S_OURS[$i]}" = 1 ] || refuse "${T_PATH[$i]} is not what oomd-dropins wrote: left as it is" # guard:own
+  done
+}
+
+verb_on() {
+  local i reload=0 active=0
+  hr systemctl list-unit-files systemd-oomd.service --no-legend
+  [[ $OUT == *systemd-oomd.service* ]] || refuse "systemd-oomd is not installed: the owner installs the package first" # guard:pkg
+  load_state
+  only_ours
+  if hr systemctl is-active systemd-oomd; then active=1; fi
+  if [ $active = 0 ] && [ "${S_OURS[2]}" = 0 ]; then dir_of 2; put 2; reload=1; fi # guard:marker
+  for i in 0 1; do
+    [ "${S_OURS[$i]}" = 0 ] || continue # guard:idem
+    dir_of $i
+    put $i
+    reload=1
+  done
+  [ $reload = 0 ] || act daemon-reload
+  [ $active = 1 ] || act start systemd-oomd
+}
+
+verb_off() {
+  local i removed=0
+  load_state
+  only_ours
+  for i in 0 1; do
+    [ "${S_PRESENT[$i]}" = 0 ] || { del $i; removed=1; }
+  done
+  if [ "${S_PRESENT[2]}" = 1 ]; then act stop systemd-oomd; del 2; removed=1; fi # guard:marker
+  [ $removed = 0 ] || act daemon-reload
+}
+
+"verb_$VERB"
+if [ $CHANGED = 1 ]; then echo "oomd-dropins $VERB: done (${WROTE[*]})"; else echo "oomd-dropins $VERB: nothing to change"; fi
