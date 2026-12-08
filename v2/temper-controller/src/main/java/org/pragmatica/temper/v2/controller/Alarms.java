@@ -89,7 +89,7 @@ public sealed interface Alarms {
 
     private static List<Alarm> offerRefused(List<Ticket> waiting) {
         return waiting.stream()
-                      .filter(ticket -> ticket.state() instanceof Waiting(var refusal) && refusal.isPresent())
+                      .filter(ticket -> ticket.state() instanceof Waiting(var refusal, _) && refusal.isPresent())
                       .map(Alarms::refusedAlarm)
                       .toList();
     }
@@ -98,7 +98,7 @@ public sealed interface Alarms {
     /// agent's reason, because the id alone does not say it is the agent's step that failed.
     private static Alarm refusedAlarm(Ticket ticket) {
         return Alarm.about(OFFER_REFUSED,
-                           ticket.state() instanceof Waiting(var refusal) && refusal.filter(RefusalReason.AGENT_FAILED.text()::equals)
+                           ticket.state() instanceof Waiting(var refusal, _) && refusal.filter(RefusalReason.AGENT_FAILED.text()::equals)
                                                                                     .isPresent()
                            ? ticket.id()
                                    .text() + ": " + RefusalReason.AGENT_FAILED.text()
