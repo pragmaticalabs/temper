@@ -1,0 +1,125 @@
+#!/usr/bin/python3 -I
+"""temper-keys-gen DIR [--ssh-keygen PATH]: the owner's keys, made once, on the owner's machine (INSTALL K1). Run as `temper-keys gen DIR`.
+
+Makes DIR (mode 0700; it must not exist: an old key set is never overwritten, because that would rotate it silently) and in it:
+
+  temperd.env    root:root 0600 on the host: TERRA_API_KEYS__{AGENT,TUNNEL,SUBMIT,ADMIN}__KEY and TERRA_DATABASE__JDBC_URL
+  temper2-pg.pw  root:root 0600: the database password
+  tunnel.env     root:root 0600: TEMPER_TUNNEL_KEY
+  tunnel-key     root:temper 0640: the tunnel's ssh private key (ed25519); tunnel-key.pub is its public half (not secret: the provisioner's input;
+                 the restrict/permitlisten line that confines it on a cloud host is added by temper-provision --tunnel-key (T2), never here)
+  agent.env      root:temper 0640: TEMPER_AGENT_KEY (one key shared by every agent, C-INSTALL-PLAN G11)
+  bigboy.tar     the five files above, for `temper-keys place` on the controller host
+  agent.tar      agent.env alone, for `temper-keys place` on a cloud host
+
+The values are never printed: the output names files and modes only. Every file here is mode 0600 (the modes of the host are `place`'s table).
+This script writes on the owner's own machine; it is not a root script and does not use the host's trusted writer.
+"""
+import io
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tarfile
+
+API_KEYS = ("agent", "tunnel", "submit", "admin")
+# the database's user, name and port have ONE source, beside this script (C-INSTALL-TUNNEL (2)): the temper2-pg step reads the same file
+NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "temper2-pg.names")
+NAMES_FORM = re.compile(r"user (?P<user>[a-z_][a-z0-9_]{0,62})\ndb (?P<db>[a-z_][a-z0-9_]{0,62})\nport (?P<port>[1-9][0-9]{0,4})\n")
+PRIVATE = re.compile(r"-----BEGIN OPENSSH PRIVATE KEY-----\n[A-Za-z0-9+/=\n]+-----END OPENSSH PRIVATE KEY-----\n")
+OWNER_ONLY = 0o600
+
+
+def refuse(message):
+    print("REFUSE: " + message, file=sys.stderr)
+    return 1
+
+
+def put(directory, name, data):
+    """A new file of the key dir, mode 0600 whatever the umask; an existing one is an error (O_EXCL)."""
+    fd = os.open(os.path.join(directory, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL, OWNER_ONLY)
+    try:
+        os.write(fd, data)
+        os.fchmod(fd, OWNER_ONLY)
+    finally:
+        os.close(fd)
+
+
+def make_tar(directory, name, members):
+    with tarfile.open(os.path.join(directory, name), "w") as tar:
+        for member in members:
+            with open(os.path.join(directory, member), "rb") as source:
+                data = source.read()
+            info = tarfile.TarInfo(member)
+            info.size, info.mode, info.mtime = len(data), OWNER_ONLY, 0
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            tar.addfile(info, io.BytesIO(data))
+    os.chmod(os.path.join(directory, name), OWNER_ONLY)
+
+
+def pg_names():
+    with open(NAMES, "r") as names:
+        found = NAMES_FORM.fullmatch(names.read())
+    if not found:
+        raise RuntimeError("%s is not `user X`, `db X`, `port N` lines" % NAMES)
+    return found.group("user"), found.group("db"), found.group("port")
+
+
+def build(directory, keygen):
+    user, db, port = pg_names()
+    keys = {name: secrets.token_hex(32) for name in API_KEYS}
+    password = secrets.token_hex(24)
+    if len(set(keys.values())) != len(keys) or password in keys.values():
+        raise RuntimeError("the random source repeated a value")
+    jdbc = "jdbc:postgresql://127.0.0.1:%s/%s?user=%s&password=%s" % (port, db, user, password)
+    lines = ["TERRA_API_KEYS__%s__KEY=%s\n" % (name.upper(), keys[name]) for name in API_KEYS] + ["TERRA_DATABASE__JDBC_URL=%s\n" % jdbc]
+    put(directory, "temperd.env", "".join(lines).encode())
+    put(directory, "temper2-pg.pw", (password + "\n").encode())
+    put(directory, "tunnel.env", ("TEMPER_TUNNEL_KEY=%s\n" % keys["tunnel"]).encode())
+    put(directory, "agent.env", ("TEMPER_AGENT_KEY=%s\n" % keys["agent"]).encode())
+    # ssh-keygen's output is captured: it names the key file, and a failure must not echo anything but its own message
+    made = subprocess.run([keygen, "-q", "-t", "ed25519", "-N", "", "-C", "temper-tunnel", "-f", os.path.join(directory, "tunnel-key")],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    if made.returncode != 0:
+        raise RuntimeError("ssh-keygen failed (rc %d): %s" % (made.returncode, made.stderr.strip()[:200]))
+    with open(os.path.join(directory, "tunnel-key"), "r") as private:
+        if not PRIVATE.fullmatch(private.read()):
+            raise RuntimeError("ssh-keygen did not make an OpenSSH private key")
+    os.chmod(os.path.join(directory, "tunnel-key"), OWNER_ONLY)
+    make_tar(directory, "bigboy.tar", ("temperd.env", "temper2-pg.pw", "tunnel.env", "tunnel-key", "agent.env"))
+    make_tar(directory, "agent.tar", ("agent.env",))
+
+
+def main(argv):
+    if len(argv) == 3 and argv[1] == "--ssh-keygen":
+        directory, keygen = argv[0], argv[2]
+    elif len(argv) == 1:
+        directory, keygen = argv[0], "/usr/bin/ssh-keygen"
+    else:
+        print("usage: temper-keys gen DIR", file=sys.stderr)
+        return 2
+    directory = os.path.abspath(directory)
+    if os.path.lexists(directory):
+        return refuse("%s exists: an old key set is never overwritten (that would rotate it silently); name a new directory" % directory)
+    if not os.path.isdir(os.path.dirname(directory)):
+        return refuse("the parent of %s does not exist" % directory)
+    os.umask(0o077)
+    os.mkdir(directory, 0o700)
+    os.chmod(directory, 0o700)
+    try:
+        build(directory, keygen)
+    except BaseException as e:  # half a key set must not look like a finished one
+        shutil.rmtree(directory, ignore_errors=True)
+        print("FAIL: %s: nothing was kept" % (e if isinstance(e, RuntimeError) else type(e).__name__), file=sys.stderr)
+        return 2
+    for name in ("temperd.env", "temper2-pg.pw", "tunnel.env", "tunnel-key", "agent.env", "bigboy.tar", "agent.tar"):
+        print("wrote %s 0600" % os.path.join(directory, name))
+    print("wrote %s (public: not secret; the provisioner's --tunnel-key input)" % os.path.join(directory, "tunnel-key.pub"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
