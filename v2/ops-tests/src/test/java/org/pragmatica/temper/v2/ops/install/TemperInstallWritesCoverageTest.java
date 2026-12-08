@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-V276-R3 1 enforcer, temper-install's arm: every path its live controller and terms subcommands write (what changes in the fake root, through root-io)
 /// is covered by ops/v2/lib/install-writes, the one table drift-read's S3 reads. A new temper-install target without a row is red here.
-class InstallWritesCoverageTest {
+class TemperInstallWritesCoverageTest {
     @TempDir
     Path tmp;
 
