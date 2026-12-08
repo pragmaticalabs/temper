@@ -183,9 +183,9 @@ final class ProvisionFixture {
                       if [ -e "$WORK/sshd.stick" ]; then chmod g+w "$PROVISION_ROOT/etc/ssh/sshd_config.d/90-temper-login.conf" 2>/dev/null; fi
                       user=${3#user=}; user=${user%%,*}
                       if [ "$user" = temper ]; then
-                        [ -e "$WORK/sshd.nomatch" ] && { echo "authorizedkeysfile .ssh/authorized_keys"; exit 0; }
-                        # the effective values the drop-in must leave in force; `sshd.override` (lines `key value`) plants an earlier `Match all` that wins over them
-                        echo "authorizedkeysfile /etc/ssh/authorized_keys/temper"
+                        # the effective values the drop-in must leave in force; `sshd.override` (lines `key value`) plants an earlier `Match all` that wins over them.
+                        # `sshd.nomatch` gets the wrong key path ONLY: every effective value stays right, so the key-path check is the one that refuses (md-P20)
+                        if [ -e "$WORK/sshd.nomatch" ]; then echo "authorizedkeysfile .ssh/authorized_keys"; else echo "authorizedkeysfile /etc/ssh/authorized_keys/temper"; fi
                         for kv in "allowtcpforwarding remote" "allowstreamlocalforwarding no" "clientaliveinterval 15" "clientalivecountmax 3" "permittunnel no" "permituserrc no"; do
                           k=${kv%% *}; v=${kv#* }
                           if [ -e "$WORK/sshd.override" ]; then while read -r ok ov; do [ "$ok" = "$k" ] && v=$ov; done < "$WORK/sshd.override"; fi
