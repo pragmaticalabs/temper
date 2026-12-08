@@ -163,9 +163,17 @@ class InstallSourceScanTest {
     }
 
     @Test
+    void anItemAssignmentOnAModuleLevelNameIsRed() throws Exception {
+        assertThat(violations(scan(planted("t = {}\nt['a'] = 1")))).as("<<module-level state is not mutated>>").anyMatch(l -> l.contains("item assignment on t"));
+    }
+
+    @Test
     void aReadOnlyFormTheScriptUsesStaysGreen() throws Exception {
-        var code = "zf = zipfile.ZipFile(io.BytesIO(d)); h = hashlib.sha256(d).hexdigest(); n = posixpath.normpath(os.path.dirname(p)); e = zlib.error; r = re.compile('x')\n"
-                   + "t = {}; t['a'] = 1; rio(ctx, 'read', '--exists', p); b = zf.read(x); s = d.decode('utf-8').split('\\n'); rio(ctx, 'host-exec', '--', '/usr/bin/getent', 'passwd', 'x')\n";
+        // inside a function, as the script uses them: an item assignment on a MODULE-level name is red by design (a planted `t = {}; t['a'] = 1` at module level)
+        var code = "def zz_control(ctx, d, x, p):\n"
+                   + "    zf = zipfile.ZipFile(io.BytesIO(d)); h = hashlib.sha256(d).hexdigest(); n = posixpath.normpath(os.path.dirname(p)); e = zlib.error; r = re.compile('x')\n"
+                   + "    t = {}; t['a'] = 1; rio(ctx, 'read', '--exists', p); b = zf.read(x); s = d.decode('utf-8').split('\\n'); rio(ctx, 'host-exec', '--', '/usr/bin/getent', 'passwd', 'x')\n"
+                   + "    return h, n, e, r, b, s\n";
 
         assertThat(violations(scan(planted(code)))).as("<<a control: the scan does not flag everything>>").isEmpty();
     }
