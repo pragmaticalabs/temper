@@ -111,7 +111,7 @@ class TicketScanPollCostMeasureTest {
     void aTicketTheAgentAcceptsInAPoll_isInThatPollsListing(@TempDir Path root, @TempDir Path templateState, @TempDir Path measuredState) throws Exception {
         var template = SettledTicketsFixture.template(root, templateState);
         var fresh = TicketId.fromWire(String.format("t%011d", 5000));
-        var offer = new PollReply.Answered(EntryFixtures.answer(Option.none(), List.of(EntryFixtures.offer(fresh, 3)), List.of(), List.of()));
+        var offer = new PollReply.Answered(EntryFixtures.answer(Option.some(4L), List.of(EntryFixtures.offer(fresh, 3)), List.of(), List.of()));
         var counted = CountedPoll.over(root, measuredState, tickets -> SettledTicketsFixture.settle(template, tickets, 1000, SMALL), List.of(offer));
         var accepting = counted.poll().counts();
 

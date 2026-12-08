@@ -119,7 +119,7 @@ final class CountedPoll {
         var wallMs = (System.nanoTime() - t0) / 1_000_000.0;
         var cpuMs = (threads.getCurrentThreadCpuTime() - cpu0) / 1_000_000.0;
 
-        assertThat(result.isSuccess()).as("the poll succeeded").isTrue();
+        assertThat(result.isSuccess()).as("the poll succeeded: " + result).isTrue();
         idle();
         return new Poll(Counts.of(tape, tape.since(mark)), wallMs, cpuMs);
     }
