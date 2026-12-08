@@ -25,7 +25,7 @@ class PollStoresEligibilityCoreTest {
 
         assertThat(held.host().report().flatMap(Report::reservedAt)).as("the reservation held h1 at 40").isEqualTo(Option.some(at(40)));
         assertThat(lifted.admission().offers()).as("the reservation is gone: small is offered").hasSize(1);
-        assertThat(lifted.host().report().flatMap(Report::reservedAt)).as("the lift is not a reserved poll: 40 stays").isEqualTo(Option.some(at(40)));
+        assertThat(lifted.host().report().flatMap(Report::reservedAt)).as("the poll that observes the lift (50) stores its own time, not the last reserved poll's (40): the alarm is never early").isEqualTo(Option.some(at(50)));
     }
 
     @Test

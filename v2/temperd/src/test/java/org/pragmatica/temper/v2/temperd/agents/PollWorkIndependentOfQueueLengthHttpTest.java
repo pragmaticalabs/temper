@@ -38,10 +38,10 @@ class PollWorkIndependentOfQueueLengthHttpTest extends AgentsTestBase {
         execute("CREATE EXTENSION IF NOT EXISTS pg_stat_statements SCHEMA public");
         insertHost(HOST_A, "ACTIVE", 1);
         insertHost(HOST_B, "ACTIVE", 1);
-        work(1);
-        var atOne = work(1);
-        var atTwoHundred = work(200);
-        var atAThousand = work(1000);
+        work(1, false);
+        var atOne = work(1, false);
+        var atTwoHundred = work(200, true);
+        var atAThousand = work(1000, false);
         var summary = "N=1: " + atOne + "; N=200: " + atTwoHundred + "; N=1000: " + atAThousand;
 
         System.out.println("POLLWORK " + summary);
@@ -52,9 +52,14 @@ class PollWorkIndependentOfQueueLengthHttpTest extends AgentsTestBase {
         assertThat(atOne.rows()).as("rows at N=1 no more than at N=200; " + summary).isLessThanOrEqualTo(atTwoHundred.rows());
     }
 
-    private Work work(int waiting) throws Exception {
+    /// `retentionDue`: the poll is the first of a clock hour (the guard row is set to the epoch), as a poll that crosses an hour boundary (hh:59:59 to
+    /// hh:00:00) between two measured polls would be; the count must not depend on it.
+    private Work work(int waiting, boolean retentionDue) throws Exception {
         sql("DELETE FROM tickets");
         insertWaiting(waiting);
+        if (retentionDue) {
+            sql("INSERT INTO retention_runs(id, hour_start, runs) VALUES (1, 'epoch', 1) ON CONFLICT (id) DO UPDATE SET hour_start = 'epoch'");
+        }
         sql("SELECT public.pg_stat_statements_reset()");
         var offered = answer(post(HOST_A, pollFree(1, 1, List.of()))).offers();
         var counted = new ArrayList<>(List.of(query(COUNTED).split(" ")));
