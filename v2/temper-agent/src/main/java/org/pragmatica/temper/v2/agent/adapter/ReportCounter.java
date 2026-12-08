@@ -20,6 +20,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.report.LaunchMarker;
 import org.pragmatica.temper.v2.agent.report.ReportScan;
+import org.pragmatica.temper.v2.agent.report.ReportUnreadable;
 import org.pragmatica.temper.v2.agent.report.Tally;
 import org.pragmatica.temper.v2.agent.seam.HostError.Malformed;
 import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
@@ -190,7 +191,9 @@ public sealed interface ReportCounter {
 
     private static Result<Boolean> applied(XMLStreamReader reader, ReportScan scan, Path report, int kind) {
         return kind == XMLStreamConstants.DTD
-               ? Malformed.malformed("report " + report, "a DOCTYPE is not allowed").result()
+               ? ReportUnreadable.reportUnreadable(report.toString(),
+                                                   Malformed.malformed("report " + report, "a DOCTYPE is not allowed"))
+                                 .result()
                : success(fed(reader, scan, kind)).map(_ -> true);
     }
 
@@ -211,9 +214,10 @@ public sealed interface ReportCounter {
     }
 
     static Cause failed(Path report, Throwable thrown) {
-        return thrown instanceof XMLStreamException
-               ? Malformed.malformed("report " + report, message(thrown))
-               : unreadable(report, thrown);
+        return ReportUnreadable.reportUnreadable(report.toString(),
+                                                 thrown instanceof XMLStreamException
+                                                 ? Malformed.malformed("report " + report, message(thrown))
+                                                 : unreadable(report, thrown));
     }
 
     private static Cause unreadable(Path path, Throwable thrown) {

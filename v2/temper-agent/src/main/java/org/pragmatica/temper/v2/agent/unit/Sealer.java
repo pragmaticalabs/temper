@@ -11,6 +11,7 @@ import org.pragmatica.temper.v2.agent.book.RecordCodec;
 import org.pragmatica.temper.v2.agent.book.RecordWriter;
 import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
+import org.pragmatica.temper.v2.agent.report.ReportUnreadable;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.Loaded;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.NotLoaded;
@@ -66,8 +67,6 @@ public record Sealer(CommandRunner runner,
                      FindingsSource findings,
                      ArchiveStore archives) {
     private static final String UNREADABLE = "unreadable";
-
-    private static final java.util.regex.Pattern REPORT_FILE = java.util.regex.Pattern.compile("[^\\s\"']*TEST-[^\\s\"']*\\.xml");
 
     public Sealer(CommandRunner runner,
                   UnitManager manager,
@@ -212,13 +211,15 @@ public record Sealer(CommandRunner runner,
                                                      List.of()));
     }
 
-    /// The report file a failed read names: the first path in its message that is named like a report (`ReportCounter`'s causes all name the file; a composite of several causes does too).
+    /// The report file a failed read names, by the type of the cause (`ReportUnreadable`, alone or inside a composite of several).
     private static Option<String> unreadableFile(Cause cause) {
-        var found = REPORT_FILE.matcher(cause.message());
-
-        return found.find()
-               ? some(found.group())
-               : Option.<String> none();
+        return cause.stream()
+                    .filter(ReportUnreadable.class::isInstance)
+                    .map(ReportUnreadable.class::cast)
+                    .map(ReportUnreadable::file)
+                    .findFirst()
+                    .map(Option::some)
+                    .orElseGet(Option::none);
     }
 
     /// The record is there and not durable: the same bytes are forced and the directory synced again, then marked, then released.
