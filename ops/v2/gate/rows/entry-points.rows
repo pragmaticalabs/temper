@@ -24,12 +24,12 @@ enforcer: the kernel's DAC; sudoers allows only the gate
 read: D1 (running) at every poll; D12
 
 id: temperd
-what: `temperd.service`, a system unit with `User=temper`, `NoNewPrivileges=yes`
+what: `temperd.service`, a system unit with `User=temperd` (its own static system user, C-INSTALL-PLAN G4), `NoNewPrivileges=yes`
 hosts: bigboy
 steps: no
 gate: no
-fence: `NoNewPrivileges=yes`: sudo's setuid bit does not apply, so no `sudo temper-gate` from it
-enforcer: the kernel (no_new_privs); systemd
+fence: uid `temperd`, not `temper`: a job (uid `temper`) cannot read its environ or its 0600 key (G4); `NoNewPrivileges=yes`: sudo's setuid bit does not apply, so no `sudo temper-gate` from it
+enforcer: the kernel (DAC on uid `temperd`; no_new_privs); systemd
 read: D12 (its pids sit in `temperd.service`); D9 (the unit file)
 
 id: temper-tunnel

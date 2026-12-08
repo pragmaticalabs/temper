@@ -29,8 +29,8 @@ subprocess and never imports it.
   ledger-append [--utc STAMP] LEDGER FIELD...  one line `<UTC> FIELD...` (single spaces, UTC from root-io's clock unless --utc) appended to the change
                                               ledger; the line and the ledger's last line must fit the ledger grammar or nothing is written (REFUSE)
   host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
-  host-exec -- /abs/cmd ARGS                  the same, for a tool of the fixed table HOST_EXEC and an argv of one of that tool's shapes (C-V269-R3: the ONE runner
-                                              of temper-install); a tool off the table or an argv off its shapes is REFUSED, nothing run
+  host-exec -- /abs/cmd ARGS                  the same, for a tool of the fixed table HOST_EXEC and an argv of one of that tool's exact templates (C-V269-R3: the
+                                              ONE runner of temper-install; C-STK-R1: each slot a literal or a member of a named set PINS); anything else is REFUSED, nothing run
 
 Exit: 0 ok/READ  2 usage  10 ABSENT  11 UNREADABLE  12 REFUSE (nothing was changed)  13 FAIL (something may have been changed: the
 message names it, "may have changed: ..."). A REFUSE or a signal after the first change is therefore FAIL, never REFUSE. stderr starts
@@ -74,18 +74,89 @@ FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 # non-zero exit is UNREADABLE). No call site names a code: `host-read` has no --absent option.
 ABSENT_CODES = {"getent": {None: {2}}, "dpkg-query": {None: {1}}, "systemctl": {"is-active": {3}}}
 
-# THE one table of what `host-exec` runs (C-V269-R3): tool basename -> the argv shapes it may have, each shape a tuple of full-match patterns, one per argument.
-# The runner is the enforcer, at run time: a tool or an argv off this table is REFUSED whoever asks and however the caller was written.
-HOST_NAME = r"[a-z_][a-z0-9_-]{0,31}"
-HOST_UNIT = r"[A-Za-z0-9@._-]+\.service"
+# THE one table of what `host-exec` runs (C-V269-R3, C-STK-R1 1): tool basename -> the argv templates it may have. Every template is EXACT: a slot is a
+# literal (compared by equality, never a pattern) or Pin(<set>), whose value must be a member of the named constant set <set>. The runner is the
+# enforcer, at run time: a tool or an argv off this table is REFUSED whoever asks and however the caller was written. Because no slot is open, the
+# table cannot name v1 (temper-pg, 55432: I1, I10), a unit, path, port or image the installer does not own.
+class Pin:
+    """a variable slot: its value is one member of the named constant set PINS[name] (or of the names-file sets, NAMES_PINS)"""
+
+    def __init__(self, name):
+        self.name = name
+
+
+class Figure:
+    """the ONE non-constant slot kind: PREFIX + a decimal integer, for the database's memory figure, which temper-terms derives from the host
+    (C-STK-R1 1 [guess]: no constant set can hold it; the installer reads it from the root-owned temper-terms, I7)"""
+
+    def __init__(self, prefix):
+        self.prefix = prefix
+
+
+# THE named constant sets (C-STK-R1 1). temper-install names each of these values as its own constant; RootIoHostExecPinsTest pins them equal (mirror).
+PINS = {
+    "user": ("temperd",),  # the static system user of temperd.service (G4)
+    "unit": ("temperd.service",),  # the unit temper-install owns; #275's tunnel units and sshd are on no row
+    "pg_name": ("temper2-pg",),  # THE one name of v2's container and volume (I1): never v1's temper-pg
+    "pg_label": ("org.pragmatica.temper=v2",),
+    "pg_image": ("postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a",),  # G8: by digest (postgres:16, Docker Hub 2026-12-08)
+    "health_url": ("http://127.0.0.1:8443/__terra/health/ready",),
+    "binary": ("/srv/temper/controller/bin/terra",),  # the installed binary `test -x` checks
+    "show_props": ("ActiveState,UnitFileState", "User,IPAddressDeny,IPAddressAllow,MemoryMax"),
+    "inspect_format": ("{{.State.Running}}", "{{.Config.Image}}", "{{range .Mounts}}{{.Name}}{{end}}", '{{index .Config.Labels "org.pragmatica.temper"}}',
+                       "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"),
+    "terms_figure": ("memory_max", "memory_min", "xmx"),
+}
+# user, database and port of temper2-pg: THE one source is the installed names file (C-INSTALL-TUNNEL (2)) that temper-install and temper-keys read;
+# root-io reads the same file (under --root, through the trust walk) and never holds a second copy. Its grammar is temper-keys' NAMES_FORM.
+PG_NAMES = "/usr/local/lib/temper-v2/install/temper2-pg.names"
+PG_NAMES_FORM = re.compile(rb"user ([a-z_][a-z0-9_]{0,62})\ndb ([a-z_][a-z0-9_]{0,62})\nport ([1-9][0-9]{0,4})\n")
+NAMES_PINS = ("pg_user", "pg_db", "pg_port", "pg_publish", "pg_user_env", "pg_db_env")
+
+
+def pin_values(names):
+    """every named set: PINS, and the names-file sets from the bytes of temper2-pg.names (empty sets when they are not of its one form)."""
+    vals = dict(PINS)
+    m = PG_NAMES_FORM.fullmatch(names or b"")
+    user, db, port = (g.decode() for g in m.groups()) if m else (None, None, None)
+    for k, v in (("pg_user", user), ("pg_db", db), ("pg_port", port), ("pg_publish", port and "127.0.0.1:%s:5432" % port),
+                 ("pg_user_env", user and "POSTGRES_USER=" + user), ("pg_db_env", db and "POSTGRES_DB=" + db)):
+        vals[k] = (v,) if v else ()
+    return vals
+
+
+def slot_allows(slot, arg, vals):
+    if isinstance(slot, Pin):
+        return arg in vals.get(slot.name, ())
+    if isinstance(slot, Figure):
+        digits = arg[len(slot.prefix):]
+        return arg.startswith(slot.prefix) and 0 < len(digits) <= 19 and digits.isdigit() and digits.isascii() and digits[0] != "0"
+    return arg == slot
+
+
+def argv_allowed(base, argv, vals):
+    """True when argv is one of the tool's templates, slot by slot (literal: equal; Pin: a member of its set; Figure: prefix + integer)."""
+    return any(len(t) == len(argv) and all(slot_allows(s, a, vals) for s, a in zip(t, argv)) for t in HOST_EXEC.get(base, ()))
+
+
+U, UNIT, PGN = Pin("user"), Pin("unit"), Pin("pg_name")
 HOST_EXEC = {
-    "getent": [("passwd", HOST_NAME), ("shadow", HOST_NAME)],
-    "journalctl": [("-u", HOST_UNIT, "--no-pager", "-n", r"[0-9]{1,4}")],
-    "ss": [("-ltn",), ("-ltnH",)],
-    "test": [(r"-[edfL]", r"/[A-Za-z0-9._/-]*")],
-    "systemctl": [("is-active", HOST_UNIT), ("is-enabled", HOST_UNIT), ("daemon-reload",), (r"enable|disable|start|stop|restart", HOST_UNIT)],
-    "docker": [("inspect", "--format", r"\{\{[A-Za-z. ]+\}\}", HOST_NAME), ("ps", "-a", "--format", r"\{\{\.Names\}\}")],
-    "useradd": [("--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--password", "!", HOST_NAME)],
+    "getent": [("passwd", U), ("shadow", U)],
+    "journalctl": [("-u", UNIT, "--no-pager", "-n", "50")],
+    "ss": [("-ltn",)],
+    "test": [("-x", Pin("binary"))],
+    "systemctl": [("daemon-reload",), ("--quiet", "enable", "--now", UNIT), ("restart", UNIT), ("show", "-p", Pin("show_props"), UNIT)],
+    "docker": [("ps", "-a", "--format", "{{.Names}}"), ("volume", "ls", "--format", "{{.Name}}"), ("inspect", "--format", Pin("inspect_format"), PGN),
+               ("volume", "inspect", "--format", '{{index .Labels "org.pragmatica.temper"}}', PGN), ("volume", "create", "--label", Pin("pg_label"), PGN),
+               ("start", PGN), ("exec", PGN, "pg_isready", "-q", "-U", Pin("pg_user"), "-d", Pin("pg_db")),
+               ("run", "-d", "--name", PGN, "--restart", "unless-stopped", "-p", Pin("pg_publish"), "--cgroup-parent=system.slice", Figure("--memory="),
+                Figure("--memory-swap="), "--oom-score-adj=-900", "--label", Pin("pg_label"), "-e", Pin("pg_user_env"), "-e", Pin("pg_db_env"),
+                "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/pw", "-v", "/etc/temper/temper2-pg.pw:/run/secrets/pw:ro", "-v", "temper2-pg:/var/lib/postgresql/data",
+                Pin("pg_image"))],
+    "useradd": [("--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "temperd (installed)", "--password", "!", U)],
+    "curl": [("-fsS", "--max-time", "5", Pin("health_url"))],
+    "temper-keys": [("check", "controller")],
+    "temper-terms": [("derive", "temperd", Pin("terms_figure")), ("get", "P")],
 }
 
 # The change-ledger line (C-LEDGER-FORM as amended by C-134N 3, C-B5-GAPS3): `<UTC> <act> <md5 rows> <md5 terms> <rev> <sha>`, single spaces. The
@@ -1338,6 +1409,23 @@ def cmd_host_read(c, args):
     raise Done(UNREADABLE, "UNREADABLE: %s exited %d%s" % (base, r.returncode, (": " + text) if text else ""))
 
 
+def names_bytes(c):
+    """the installed temper2-pg.names through the trust walk under --root, or None (absent, unreadable, a link, not a regular file): its rows then refuse."""
+    try:
+        comps = file_target(c, PG_NAMES)
+        parent = c.walker.open_dirs(comps[:-1])
+        try:
+            fd = c.walker.open_at(parent, comps[-1], PG_NAMES, os.O_NONBLOCK, False)
+            try:
+                return os.read(fd, 4096) if stat.S_ISREG(os.fstat(fd).st_mode) else None
+            finally:
+                os.close(fd)
+        finally:
+            os.close(parent)
+    except (Gone, Unread, Done, OSError):
+        return None
+
+
 def cmd_host_exec(c, args):
     if len(args) < 2 or args[0] != "--":
         usage("host-exec -- /abs/cmd ARGS")
@@ -1348,8 +1436,9 @@ def cmd_host_exec(c, args):
     shapes = HOST_EXEC.get(base)
     if shapes is None:
         refuse("host-exec: %s is not a tool of the table" % base)
-    if not any(len(shape) == len(cmd) - 1 and all(re.fullmatch(p, a) for p, a in zip(shape, cmd[1:])) for shape in shapes):
-        refuse("host-exec: %s with that argv is not a shape of the table" % base)
+    names = names_bytes(c) if any(isinstance(s, Pin) and s.name in NAMES_PINS for t in shapes for s in t) else b""
+    if not argv_allowed(base, cmd[1:], pin_values(names)):
+        refuse("host-exec: %s with that argv is not a template of the table%s" % (base, "" if names is not None else " (%s is unreadable: its rows admit nothing)" % PG_NAMES))
     return cmd_host_read(c, args)
 
 

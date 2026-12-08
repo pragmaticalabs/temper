@@ -62,7 +62,7 @@ Evidence: `EV/03-provision-dry.txt`, `EV/03-provision-live.txt`, `EV/03-ledger.t
 ## 4. Controller with its own temper-pg (OWNER-ROOT, then CTO)
 
 4.1 A NEW postgres container and volume for the controller DB, named `temper2-pg` [guess: the name, plan section 3 step 3]. On this fresh host there is no v1, so the name only has to differ from `temper-pg` for the rollback test in step 14. GAP-5: no script, unit or compose file creates it; the DB image, port, password handling and the temperd unit (`temperd.service`, its env: DB URL, agent keys, listen address) are not in the tree.
-4.2 Start temperd. GAP-4 and GAP-5 (no `temperd` main-class launcher or unit in `ops/v2`; `v2/temperd` has no `main`).
+4.2 Start temperd: `temper-install temperd --java-home <JDK 25>` DRY, then `--live` (the system user `temperd`, `temper2-pg` on 127.0.0.1:55442 from the pinned image, `temperd.service` with `User=temperd` and `Restart=on-failure`, enabled and started; see `ops/v2/cutover/REHEARSAL.md`). After an ALTER ROLE of the pg rotation runbook: `temper-install pg-record --live`.
 4.3 Check: `curl` of the read route the CLI uses, or `temper hosts` with the installed CLI (step 6) answers; the migrations apply once (a restart applies none). [guess: route names; settle: `v2/temperd/.../fleet`] Red: temperd exits, or answers 5xx with no `journalctl -u temperd` line (the C-V210-ACCEPT gate).
 Evidence: `EV/04-controller.txt` (`systemctl status temperd`, `journalctl -u temperd -n 50`, `docker ps`).
 4.4 The controller runs on the rehearsal host itself [guess: bigboy is still on v1; settle: the CTO wants the tunnel tested too, which needs a second fresh host and doubles the cost]. The tunnel is not rehearsed (C-BB-PLAN 5.2: it is tested at cutover step 6).
