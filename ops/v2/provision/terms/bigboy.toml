@@ -1,0 +1,79 @@
+schema = 1
+host = "bigboy"
+controller = true
+memtotal = 33430548480
+
+[m]
+value = 0.25
+provisional = true
+basis = "D585 guess"
+
+[terms.arc_cap]
+value = 4294967296
+provisional = true
+measured_in = "none"
+basis = "read 2026-12-08 by the temper lead: zfs_arc_max (exact read; provisional until a stage measures it)"
+
+[terms.L]
+value = 4294967296
+provisional = true
+measured_in = "none"
+basis = "user.slice pinned 2.73 GiB now with v1 still running, x(1+m), rounded up to whole GiB; m=0.25"
+
+[terms.t_L]
+value = 1073741824
+provisional = true
+measured_in = "none"
+basis = "temper's own login sessions only (the manager sits in temper.slice); lead guess"
+
+[terms.S]
+value = 6442450944
+provisional = true
+measured_in = "none"
+basis = "system.slice holds temperd (C) + temper2-pg (P) + the system docker and daemons (1.19 GiB pinned now), x(1+m); m=0.25"
+
+[terms.S_min]
+value = 2147483648
+provisional = true
+measured_in = "none"
+basis = "D724 guess"
+
+[terms.C]
+value = 2500000000
+provisional = true
+measured_in = "S3A"
+basis = "S3A temperd peak, +50%"
+
+[terms.P]
+value = 1073742823
+provisional = true
+measured_in = "S3A"
+basis = "S3A temper-pg peak, m=0.25"
+
+[terms.reserve]
+value = 4294967296
+provisional = true
+measured_in = "none"
+basis = "pinned uncharged now ~3.1 GiB (SUnreclaim 2.9 GiB on this ZFS host), x(1+m), rounded up; m=0.25"
+
+[terms.watermark]
+value = 129908736
+provisional = true
+measured_in = "none"
+basis = "read 2026-12-08 by the temper lead: zoneinfo high 31716 pages x4096"
+
+[terms.A]
+value = 1610625081
+provisional = true
+measured_in = "S2"
+basis = "AgentPinnedPeak over S2 tests, +50%"
+
+[terms.disk_floor]
+value = 53687091200
+provisional = true
+measured_in = "none"
+basis = "D732 guess; / has 371 GB free"
+
+[drift]
+min_free_kbytes = 67584
+watermark_scale_factor = 10
