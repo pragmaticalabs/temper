@@ -234,8 +234,16 @@ class CliMutateEndToEndTest {
         return Path.of(System.getProperty("java.home"), "bin", "java") + " -cp " + System.getProperty("java.class.path") + " " + RealMutateDriver.class.getName();
     }
 
+    /// The Maven that runs this test (its launcher passed `-Dmaven.home=` to its JVM, which is this JVM's parent): the fixture builds with it.
     private static String mavenBin() {
-        return Option.option(System.getProperty("maven.home")).fold(() -> "/usr/bin", home -> home + "/bin");
+        return Option.from(ProcessHandle.current().parent()
+                                        .flatMap(parent -> parent.info().arguments())
+                                        .stream()
+                                        .flatMap(java.util.Arrays::stream)
+                                        .filter(argument -> argument.startsWith("-Dmaven.home="))
+                                        .map(argument -> argument.substring("-Dmaven.home=".length()))
+                                        .findFirst())
+                     .fold(() -> System.getProperty("maven.home", "/usr/share/maven"), home -> home) + "/bin";
     }
 
     /// The Maven repository this build resolved from: the fixture builds offline against it.
