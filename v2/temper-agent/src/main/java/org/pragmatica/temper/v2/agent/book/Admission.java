@@ -19,7 +19,7 @@ import static org.pragmatica.lang.Result.success;
 /// AD3: the agent is the authority on admission to its own host. It reads `H`, the book and `MemTotal` at each decision and applies
 /// `AdmissionRule`; an offer for an id already in the book is answered from the book, not admitted again (G-h). `agentCgroup` is the agent unit's cgroup (D711) and `agentTerm` is `A`, a term and not a host reading.
 public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, String agentCgroup, long agentTerm) {
-    /// D_max: the longest run deadline the agent accepts, so a unit is stopped (`RuntimeMaxSec`) before the collection could reach its ticket (`GcPlan.TICKET_LIFE` exceeds it by more than `GcPlan.RUN_MARGIN`, `GcLimitsTest`).
+    /// D_max: the longest run deadline the agent accepts, so a unit is stopped (`RuntimeMaxSec`) before the collection could reach its ticket: `GcPlan.TICKET_LIFE` (L_gc, 7 days) exceeds `Ticket.OFFER_LIFETIME` (15 s, controller) + D_max + `GcPlan.RUN_MARGIN` (2 days), pinned by `TicketLifeCoversTheOfferAndTheRunTest` (e2e-tests; `GcLimitsTest` pins D_max + RUN_MARGIN alone).
     /// [guess: 24 hours, the longest legitimate v1 run; no v1 duration figure is recorded in cutover-metrics.md; settle: CTO from the v1 queue]
     public static final int DEADLINE_MAX_SECONDS = 24 * 60 * 60;
     private static final String MEM_TOTAL = "MemTotal";
