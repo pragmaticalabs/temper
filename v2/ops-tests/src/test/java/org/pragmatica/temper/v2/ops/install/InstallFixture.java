@@ -37,6 +37,7 @@ final class InstallFixture {
     static final String LIB = "usr/local/lib/temper-v2";
     static final String TERMS_SUBDIR = "v2/temper-terms/src/main/python";
     static final String TERMS_BODY = "#!/usr/bin/python3 -IS\n# temper-terms, fixture\n";
+    static final String CANARY = "CANARY-8f3a91c7-key-value";
     static final String IMAGE = "postgres:16@sha256:" + "ab".repeat(32);
     static final String JAVA_HOME = "/usr/lib/jvm/jdk-25";
     static final String PG_IP = "172.17.0.2";
@@ -52,11 +53,6 @@ final class InstallFixture {
     static final String LIMITS = "etc/systemd/system/temperd.service.d/10-limits.conf";
     static final String IPFILTER = "etc/systemd/system/temperd.service.d/20-ipfilter.conf";
     static final List<String> MUTATING = List.of("useradd", "docker volume create", "docker run", "docker start", "daemon-reload", "enable", "restart");
-
-    record Out(int rc, String out) {}
-
-    final Path work;
-    final Path root;
 
     record Out(int rc, String out) {}
 
