@@ -22,6 +22,10 @@ class PollWorkIndependentOfQueueLengthHttpTest extends AgentsTestBase {
                                         + " WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())"
                                         + " AND query ~* '\\m(tickets|hosts)\\M' AND query NOT LIKE '%pg_stat_statements%'";
 
+    private static final String TEXTS = "SELECT string_agg(calls || 'x ' || left(regexp_replace(query, '\\s+', ' ', 'g'), 90), ' || ' ORDER BY query) FROM public.pg_stat_statements"
+                                      + " WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())"
+                                      + " AND query ~* '\\m(tickets|hosts)\\M' AND query NOT LIKE '%pg_stat_statements%'";
+
     record Work(long statements, long rows) {
         @Override
         public String toString() {
@@ -54,6 +58,8 @@ class PollWorkIndependentOfQueueLengthHttpTest extends AgentsTestBase {
         sql("SELECT public.pg_stat_statements_reset()");
         var offered = answer(post(HOST_A, pollFree(1, 1, List.of()))).offers();
         var counted = new ArrayList<>(List.of(query(COUNTED).split(" ")));
+
+        System.out.println("POLLSTATEMENTS N=" + waiting + " " + query(TEXTS));
 
         assertThat(offered).as("the poll granted the oldest ticket at N=%s", waiting).hasSize(1);
         return new Work(Long.parseLong(counted.get(0)), Long.parseLong(counted.get(1)));
