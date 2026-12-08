@@ -50,8 +50,14 @@ final class PathInstallFixtures {
         return ShimFixtures.run(RETIRE, Map.of("HOME", home.toString()));
     }
 
+    /// N3 with the fixture's own `~/.local/bin` first on the PATH, so the post-link check finds the link it just made.
     static ShimFixtures.Ran installPath(Path home, String... args) throws Exception {
-        return ShimFixtures.run(INSTALL_PATH, Map.of("HOME", home.toString()), args);
+        return installPathWith(home, home.resolve(".local/bin") + ":" + System.getenv("PATH"), args);
+    }
+
+    /// N3 under an explicit caller PATH, the input the post-link check reads.
+    static ShimFixtures.Ran installPathWith(Path home, String path, String... args) throws Exception {
+        return ShimFixtures.run(INSTALL_PATH, Map.of("HOME", home.toString(), "PATH", path), args);
     }
 
     static Stream<Path> everything(Path home) throws Exception {

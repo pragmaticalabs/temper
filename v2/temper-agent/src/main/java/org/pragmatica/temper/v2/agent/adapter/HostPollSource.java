@@ -103,7 +103,8 @@ public record HostPollSource(HostFiles files,
 
     @Override
     public Result<PollBody> snapshot(long epoch) {
-        return terms.read()
+        return bytes.refresh()
+                    .flatMap(listed -> terms.read())
                     .flatMap(read -> Guards.read(files,
                                                  disk,
                                                  read.guard())

@@ -83,6 +83,17 @@ final class ShimFixtures {
         return jar;
     }
 
+    /// The real layout: `<dir>/bin/temper` (the shim) with `<dir>/lib/temper-cli.jar` beside it. Returns the shim.
+    static Path installShim(Path dir, Path jar) throws IOException {
+        var bin = Files.createDirectories(dir.resolve("bin"));
+        var lib = Files.createDirectories(dir.resolve("lib"));
+        var shim = Files.copy(SHIM_DIR.resolve("temper"), bin.resolve("temper"));
+
+        Files.setPosixFilePermissions(shim, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.copy(jar, lib.resolve("temper-cli.jar"));
+        return shim;
+    }
+
     static Path javaBinary() {
         return Path.of(System.getProperty("java.home"), "bin", "java");
     }

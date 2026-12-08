@@ -1,0 +1,37 @@
+#!/bin/sh
+# Fake systemctl for the oomd-dropins tests: the only calls the program may make (plus `show`, which only the effective-value test makes), one line per call in ../calls.log, state as files in ../fake.
+# root-io's host-read runs a tool with a fixed environment, so the fake finds its state from where it lives (dir/bin/systemctl).
+here=$(cd "$(dirname "$0")" && pwd)
+S=$here/../fake
+echo "$*" >> "$here/../calls.log"
+case "$*" in
+  "list-unit-files systemd-oomd.service --no-legend")
+    [ -e "$S/pkg" ] && echo "systemd-oomd.service enabled enabled"
+    exit 0;;
+  "is-active systemd-oomd")
+    if [ -e "$S/active" ]; then echo active; exit 0; fi
+    echo inactive; exit 3;;
+  "daemon-reload")
+    if [ -e "$S/hang-reload" ]; then : > "$S/reload-started"; while [ ! -e "$S/release" ]; do sleep 0.05; done; fi
+    [ -e "$S/fail-reload" ] && exit 1
+    exit 0;;
+  "start systemd-oomd") [ -e "$S/fail-start" ] && exit 1; : > "$S/active"; exit 0;;
+  "stop systemd-oomd") [ -e "$S/fail-stop" ] && exit 1; rm -f "$S/active"; exit 0;;
+  "show user@"*".service -p ManagedOOMMemoryPressure")
+    # The effective value, as systemd merges it: drop-ins of user@.service.d and user@<uid>.service.d sorted by file name (the instance after the template
+    # on a tie), the last VALID value wins; an invalid one is ignored ("Invalid syntax, ignoring"), so `no` changes nothing. Default: auto.
+    u=${2#user@}; u=${u%.service}; D=$here/../root/etc/systemd/system; v=auto
+    for f in $(for d in "user@.service.d:0" "user@$u.service.d:1"; do
+                 for p in "$D/${d%:*}"/*.conf; do [ -e "$p" ] && echo "${p##*/} ${d#*:} $p"; done
+               done | LC_ALL=C sort -k1,1 -k2,2 | cut -d' ' -f3); do
+      x=$(sed -n 's/^ManagedOOMMemoryPressure=//p' "$f" | tail -n 1)
+      case "$x" in auto|kill) v=$x;; esac
+    done
+    echo "ManagedOOMMemoryPressure=$v"; exit 0;;
+  "show -.slice -p DropInPaths")
+    # What the row changes (ManagedOOMSwap=auto is the default, so its value cannot show the row): the loaded drop-in files, space-separated.
+    D=$here/../root/etc/systemd/system/-.slice.d; l=
+    for p in "$D"/*.conf; do [ -e "$p" ] && l="$l${l:+ }${p#$here/../root}"; done
+    echo "DropInPaths=$l"; exit 0;;
+  *) echo "UNEXPECTED $*" >> "$here/../calls.log"; exit 99;;
+esac

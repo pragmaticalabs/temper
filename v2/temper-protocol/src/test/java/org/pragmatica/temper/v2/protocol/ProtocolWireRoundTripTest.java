@@ -145,7 +145,7 @@ class ProtocolWireRoundTripTest {
     }
 
     private static WindowDeltas windowDeltas() {
-        return WindowDeltas.windowDeltas(1, List.of(WindowDeltas.RootChild.rootChild("a.slice", 2, 3)), 4, 5, 6, 7, true, true);
+        return WindowDeltas.windowDeltas(1, List.of(WindowDeltas.RootChild.rootChild("a.slice", 2, 3)), 4, 5, 6, 7, 8, true, true);
     }
 
     private static WaitResult waitResult() {
