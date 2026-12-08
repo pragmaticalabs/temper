@@ -30,10 +30,10 @@ class AgentFailedRefusalWaitsAndAlarmsCoreTest {
     @Test
     void aTicketRefusedAgentFailed_isWaiting_neverSealed_andOfferedAgainInTheSameRound() {
         var refusal = Refused.refused(id("t00000000001"), "agent-failed");
-        var waiting = offer.refusedBy(host("h1"), 1, "agent-failed");
+        var waiting = offer.refusedBy(host("h1"), 1, "agent-failed", at(5));
         var round = answer(offer, List.of(refusal), 5);
 
-        assertThat(waiting.state()).as("the row after the refusal").isEqualTo(Waiting.waitingAfterRefusal("agent-failed"));
+        assertThat(waiting.state()).as("the row after the refusal").isEqualTo(Waiting.waitingAfterRefusal("agent-failed", at(5)));
         assertThat(round.changed()).hasSize(1);
         assertThat(round.changed().getFirst().state()).as("the row after the round: WAITING, then offered again by the admission").isInstanceOf(Offered.class);
         assertThat(round.admission().offers()).as("the offers of the round").hasSize(1);
@@ -41,7 +41,7 @@ class AgentFailedRefusalWaitsAndAlarmsCoreTest {
 
     @Test
     void theAlarmOfAnAgentFailedRefusal_carriesTheAgentsReason() {
-        var waiting = Ticket.ticket(Fixtures.submission("t00000000001", 0, 1, 0, 3600), 1, Waiting.waitingAfterRefusal("agent-failed"));
+        var waiting = Ticket.ticket(Fixtures.submission("t00000000001", 0, 1, 0, 3600), 1, Waiting.waitingAfterRefusal("agent-failed", at(5)));
         var alarms = Alarms.list(List.of(waiting), fleet, Option.none(), List.of(), clock(0, 10)).stream().map(Alarm::text).toList();
 
         assertThat(alarms).hasSize(1);
