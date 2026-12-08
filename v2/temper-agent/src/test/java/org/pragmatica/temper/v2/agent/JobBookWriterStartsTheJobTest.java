@@ -83,7 +83,7 @@ class JobBookWriterStartsTheJobTest {
                                                                                        DiskRecordWriter.diskRecordWriter(tickets),
                                                                                        stop,
                                                                                        (id, spec) -> Result.success(SealFixture.FINDINGS),
-                                                                                       DiskArchiveStore.diskArchiveStore(tickets)),
+                                                                                       DiskArchiveStore.diskArchiveStore(tickets, tickets.resolveSibling("no-ws"), tickets.resolveSibling("no-out"))),
                                                                          "cloudbb-9",
                                                                          "v2-test",
                                                                          Clock.systemUTC(),

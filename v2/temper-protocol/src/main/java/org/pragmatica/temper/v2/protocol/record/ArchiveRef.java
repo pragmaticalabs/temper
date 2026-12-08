@@ -14,6 +14,8 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// receives against it. `cuts` names what the seal cut from a member to keep the archive within its bound (C-V233-R1): the member and
 /// the bytes taken off it; absent when nothing was cut, so a record of an uncut archive is the bytes it was before the field.
 public record ArchiveRef(String sha256, long size, Option<List<Cut>> cuts) {
+    /// The archive's member of the run's test reports, the one a bound can cut.
+    public static final String REPORTS = "reports.xml";
     private static final int HEX_LENGTH = 64;
 
     /// One cut: the archive member it was made on and how many bytes of that member were left out. The record names no end: a log member
