@@ -99,7 +99,7 @@ public sealed interface Alarms {
     private static Alarm refusedAlarm(Ticket ticket) {
         return Alarm.about(OFFER_REFUSED,
                            ticket.state() instanceof Waiting(var refusal, _) && refusal.filter(RefusalReason.AGENT_FAILED.text()::equals)
-                                                                                    .isPresent()
+                                                                                       .isPresent()
                            ? ticket.id()
                                    .text() + ": " + RefusalReason.AGENT_FAILED.text()
                            : ticket.id()
