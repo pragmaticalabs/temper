@@ -12,7 +12,6 @@ import org.pragmatica.temper.v2.agent.CountingFileSystem.Access;
 import org.pragmatica.temper.v2.agent.CountingFileSystem.Kind;
 import org.pragmatica.temper.v2.agent.CountingFileSystem.Tape;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
-import org.pragmatica.temper.v2.agent.entry.PollReply;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -81,11 +80,6 @@ final class CountedPoll {
 
     /// The production wiring over a fresh host whose `tickets/` holds what `population` makes (written straight to the disk, not counted).
     static CountedPoll over(Path root, Path state, Population population) throws IOException {
-        return over(root, state, population, List.of());
-    }
-
-    /// As above, the first polls answered by `replies` (an offer, say) and every later one by the recorded quiet answer.
-    static CountedPoll over(Path root, Path state, Population population, List<PollReply> replies) throws IOException {
         var other = SealFixture.of(Files.createTempDirectory(root, "host2"), ENDED);
         var tickets = other.root().resolve("state").resolve("tickets");
         var tape = new Tape(tickets);
@@ -93,16 +87,9 @@ final class CountedPoll {
 
         Files.createDirectories(tickets);
         population.into(tickets);
-        var loop = wiring.loopSending(WiredFixture.quiet(Files.createTempDirectory(root, "quiet")), new ArrayList<>(), answers(replies));
+        var loop = wiring.loopSending(WiredFixture.quiet(Files.createTempDirectory(root, "quiet")), new ArrayList<>(), Collections.nCopies(MAX_POLLS, ProductionWiringFixture.running(List.of())));
 
         return new CountedPoll(tape, loop, tickets);
-    }
-
-    private static List<PollReply> answers(List<PollReply> first) {
-        var all = new ArrayList<>(first);
-
-        all.addAll(Collections.nCopies(MAX_POLLS, ProductionWiringFixture.running(List.of())));
-        return all;
     }
 
     Path tickets() {
@@ -119,7 +106,7 @@ final class CountedPoll {
         var wallMs = (System.nanoTime() - t0) / 1_000_000.0;
         var cpuMs = (threads.getCurrentThreadCpuTime() - cpu0) / 1_000_000.0;
 
-        assertThat(result.isSuccess()).as("the poll succeeded: " + result).isTrue();
+        assertThat(result.isSuccess()).as("the poll succeeded").isTrue();
         idle();
         return new Poll(Counts.of(tape, tape.since(mark)), wallMs, cpuMs);
     }

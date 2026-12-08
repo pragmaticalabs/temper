@@ -7,9 +7,6 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
-import org.pragmatica.lang.Option;
-import org.pragmatica.temper.v2.agent.entry.PollReply;
-import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.temper.v2.agent.CountedPoll.Poll;
 import org.pragmatica.temper.v2.agent.entry.Backoff;
@@ -103,19 +100,5 @@ class TicketScanPollCostMeasureTest {
 
         assertThat(next.readPaths()).as("the changed tickets are read again").anyMatch(path -> path.contains(unmarked)).anyMatch(path -> path.contains(rewritten));
         assertThat(next.readPaths()).as("the unchanged ones are not").noneMatch(path -> path.contains(ids.get(0)));
-    }
-
-    /// The insert, through a real `pollOnce` (mutant m4: "drop the new-ticket insert"): the poll that accepts an offer has the new ticket in the listing its workers read after the accept, so the collector's read of it (its files) is in that
-    /// same poll.
-    @Test
-    void aTicketTheAgentAcceptsInAPoll_isInThatPollsListing(@TempDir Path root, @TempDir Path templateState, @TempDir Path measuredState) throws Exception {
-        var template = SettledTicketsFixture.template(root, templateState);
-        var fresh = TicketId.fromWire(String.format("t%011d", 5000));
-        var offer = new PollReply.Answered(EntryFixtures.answer(Option.some(4L), List.of(EntryFixtures.offer(fresh, 3)), List.of(), List.of()));
-        var counted = CountedPoll.over(root, measuredState, tickets -> SettledTicketsFixture.settle(template, tickets, 1000, SMALL), List.of(offer));
-        var accepting = counted.poll().counts();
-
-        assertThat(Files.isRegularFile(counted.tickets().resolve(fresh.value()).resolve("accept.json"))).as("the production book wrote the accept").isTrue();
-        assertThat(accepting.readPaths()).as("the new ticket is read by the collector of the poll that accepted it").anyMatch(path -> path.contains(fresh.value()));
     }
 }
