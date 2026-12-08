@@ -205,7 +205,7 @@ final class ProvisionFixture {
                 exec "$@"
                 """);
         // S3's reader runs under it: the real interpreter, so the committed drift-read source is what executes
-        tool("python3", "exec %s \"$@\"\n".formatted(Stream.of("/usr/bin/python3", "/bin/python3", "/usr/local/bin/python3").filter(p -> Files.isExecutable(Path.of(p))).findFirst().orElse("/usr/bin/python3")));
+        tool("python3", "env | grep '^DRIFT_' | sed 's/=.*//' | sort > \"$WORK/s3-env.log\"\nexec %s \"$@\"\n".formatted(Stream.of("/usr/bin/python3", "/bin/python3", "/usr/local/bin/python3").filter(p -> Files.isExecutable(Path.of(p))).findFirst().orElse("/usr/bin/python3")));
         // the real drift-read's sudo read (`sudo -l -U NAME`): a rule file `sudo.NAME` in the work directory is the answer, none is "not allowed" (rc 1)
         tool("sudo", """
                 [ "$1" = -l ] && [ "$2" = -U ] || { echo "sudo: bad call $*" >&2; exit 2; }

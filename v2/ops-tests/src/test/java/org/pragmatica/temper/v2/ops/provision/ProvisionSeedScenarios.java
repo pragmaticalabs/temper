@@ -258,6 +258,8 @@ final class ProvisionSeedScenarios {
 
         assertThat(r.rc()).as("<<realS3 green rc>> %s", r.out()).isZero();
         assertThat(r.out()).as("<<realS3 green preflight>>").contains("preflight ok: S3 holds");
+        assertThat(Files.readAllLines(work.resolve("s3-env.log"))).as("<<realS3 the reader's seams are the fake root's alone: no DRIFT_ROOT_UID reaches it>>")
+                                                              .containsExactly("DRIFT_ADMINS", "DRIFT_BIN", "DRIFT_ROOT");
     }
 
     /// F3 red arm, F2: another sudoer (neither SUDO_USER nor listed): the real reader answers 82 on a dry AND a live run, naming that principal, and nothing is written.
