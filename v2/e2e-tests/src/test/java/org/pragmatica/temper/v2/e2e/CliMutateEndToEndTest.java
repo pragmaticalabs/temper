@@ -133,7 +133,7 @@ class CliMutateEndToEndTest {
     private LiveTemperd.Stored submitted(Path work) throws Exception {
         var spec = work.resolve(".temper/mutants.json");
         var answer = Main.run(List.of("mutate", "--src", work.toString(), "--spec", spec.toString(), "--base", "HEAD~1", "--repo", REPO, "--lane", LANE, "--mem", "8", "--deadline", "10", "--",
-                                      "-o", "test", "-Dmaven.repo.local=" + localRepository(), tailRepository()),
+                                      "-o", "test"),
                               Map.of("TEMPER_URL", temperd.url(), "TEMPER_KEY", LiveTemperd.KEY)::get);
 
         assertThat(answer.code()).as("the verb: " + answer.err()).isZero();
@@ -200,6 +200,7 @@ class CliMutateEndToEndTest {
 
         var builder = new ProcessBuilder(command).redirectErrorStream(true);
 
+        builder.environment().put("MAVEN_OPTS", mavenOptions());
         builder.environment().put("STUB_CALLS", directory.resolve("mvn.calls").toString());
         builder.environment().put("STUB_DRIVER", directory.resolve("driver.seen").toString());
         builder.environment().put("PATH", recorder.isPresent() ? bin + ":" + System.getenv("PATH") : mavenBin() + ":" + System.getenv("PATH"));
@@ -252,8 +253,10 @@ class CliMutateEndToEndTest {
         throw new IllegalStateException("no Maven repository on the test classpath");
     }
 
-    private static String tailRepository() {
-        return Option.option(System.getProperty("maven.repo.local.tail")).fold(() -> "-Dtemper.fixture.tail=none", tail -> "-Dmaven.repo.local.tail=" + tail);
+    /// The spec may not name a repository (RAW_REPO_LOCAL), so the fixture's Maven gets this build's through the environment.
+    private static String mavenOptions() {
+        return "-Dmaven.repo.local=" + localRepository()
+               + Option.option(System.getProperty("maven.repo.local.tail")).fold(() -> "", tail -> " -Dmaven.repo.local.tail=" + tail);
     }
 
     /// A one-module Maven fixture, committed as base then as head with the definitions: `Calc.add` is asserted by `CalcTest`, `Calc.isPositive` only at 5 and -5. m1 turns `a + b` into `a - b` (the test fails: killed); m2 turns `n > 0`
