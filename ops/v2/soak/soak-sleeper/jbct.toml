@@ -1,0 +1,4 @@
+# the soak-sleeper fixture carries the jbct gate config the v2 reactor uses [guess: the gate (license:check jbct:check compile) is
+# satisfied by a license header and this file; settle: the first gate run in P0]
+[lint.layers]
+domain = ["org.pragmatica.soak.**"]

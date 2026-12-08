@@ -157,7 +157,8 @@ public sealed interface AgentMain {
                                         .or(() -> ReportFindings.reportFindings(onHost(host,
                                                                                        dir.resolve("ws")),
                                                                                 onHost(host,
-                                                                                       dir.resolve("out")))),
+                                                                                       dir.resolve("out")),
+                                                                                System.err::println)),
                                    DiskArchiveStore.diskArchiveStore(onDisk));
         var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
         var uploads = worker("temper-agent-uploads");
@@ -185,9 +186,9 @@ public sealed interface AgentMain {
                                         HostClock.system(),
                                         sources,
                                         alarms);
-        var creation = DiskTicketCreation.diskTicketCreation(onDisk);
+        var creation = ticketFiles.noting(DiskTicketCreation.diskTicketCreation(onDisk));
         var bytes = DiskTicketBytes.diskTicketBytes(ticketFiles, files, host, ticketsDir.toString());
-        var buffer = DiskUploadBuffer.diskUploadBuffer(onDisk);
+        var buffer = DiskUploadBuffer.diskUploadBuffer(onDisk, ticketFiles);
         Consumer<Alarm> raised = alarm -> System.err.println(alarmLine(alarm));
         var writer = JobBookWriter.jobBookWriter(tickets,
                                                  creation,
@@ -234,6 +235,7 @@ public sealed interface AgentMain {
                                                                                  alarms),
                                                        bytes,
                                                        GcWorker.gcWorker(onHost(host, dir),
+                                                                         ticketFiles,
                                                                          worker("temper-agent-gc"),
                                                                          HostClock.system(),
                                                                          alarms),

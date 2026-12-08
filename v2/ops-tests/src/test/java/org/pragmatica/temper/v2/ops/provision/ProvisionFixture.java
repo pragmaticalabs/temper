@@ -42,7 +42,7 @@ final class ProvisionFixture {
                                                                        "usermod", "--add-subuids --add-subgids",
                                                                        "visudo", "--check --file",
                                                                        "loginctl", "enable-linger",
-                                                                       "apt-get", "-y",
+                                                                       "apt-get", "install",
                                                                        "systemctl", "daemon-reload",
                                                                        "dpkg-query", "--show"));
 
@@ -172,6 +172,18 @@ final class ProvisionFixture {
                 exec "$@"
                 """);
         tool("test", "exec /usr/bin/test \"$@\"\n");
+        // `find /var/spool/cron -mindepth 2 -maxdepth 2 -path /var/spool/cron/crontabs/* -type f -printf '%u\t%f\0'`: the owner is the file's name unless
+        // `find.owner.<name>` says another (a file whose owner is not the user it names). The directory itself is listed through the fake root.
+        tool("find", """
+                set -o pipefail
+                [ "$1" = /var/spool/cron ] || { echo "find: unexpected path $1" >&2; exit 2; }
+                [ "$*" = "/var/spool/cron -mindepth 2 -maxdepth 2 -path /var/spool/cron/crontabs/* -type f -printf %u\\t%f\\0" ] || { echo "find: unexpected arguments $*" >&2; exit 2; }
+                d="$PROVISION_ROOT/var/spool/cron"
+                /usr/bin/find "$d" -mindepth 2 -maxdepth 2 -path "$d/crontabs/*" -type f -printf '%f\\0' | while IFS= read -r -d '' n; do
+                  owner=$n; [ -e "$WORK/find.owner.$n" ] && owner=$(cat "$WORK/find.owner.$n")
+                  printf '%s\\t%s\\0' "$owner" "$n"
+                done
+                """);
         tool("mv", "exec /bin/mv \"$@\"\n");
         tool("mkdir", "exec /bin/mkdir \"$@\"\n");
         // -T answers per user: temper's AuthorizedKeysFile; any other user's `permitrootlogin` (the drop-in leaks into it when `sshd.leak` names that user)
@@ -183,6 +195,12 @@ final class ProvisionFixture {
                       if [ -e "$WORK/sshd.stick" ]; then chmod g+w "$PROVISION_ROOT/etc/ssh/sshd_config.d/90-temper-login.conf" 2>/dev/null; fi
                       user=${3#user=}; user=${user%%,*}
                       if [ "$user" = temper ]; then
+                        # `sshd.say`: the file's lines are printed verbatim (a drop-in whose key path is some other string than temper's)
+                        [ -e "$WORK/sshd.say" ] && { cat "$WORK/sshd.say"; exit 0; }
+                        # `sshd.stock`: OpenSSH 9.6 prints the token %u unexpanded (r1, 03-provision-F4-sshd.txt)
+                        [ -e "$WORK/sshd.upperU" ] && { echo "authorizedkeysfile /etc/ssh/authorized_keys/%U"; exit 0; }
+                        [ -e "$WORK/sshd.pctpct" ] && { echo "authorizedkeysfile /etc/ssh/authorized_keys/%%u"; exit 0; }
+                        [ -e "$WORK/sshd.stock" ] && { echo "authorizedkeysfile /etc/ssh/authorized_keys/%u"; echo "authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2"; exit 0; }
                         # the effective values the drop-in must leave in force; `sshd.override` (lines `key value`) plants an earlier `Match all` that wins over them.
                         # `sshd.nomatch` gets the wrong key path ONLY: every effective value stays right, so the key-path check is the one that refuses (md-P20)
                         if [ -e "$WORK/sshd.nomatch" ]; then echo "authorizedkeysfile .ssh/authorized_keys"; else echo "authorizedkeysfile /etc/ssh/authorized_keys/temper"; fi
@@ -300,7 +318,15 @@ final class ProvisionFixture {
     }
 
     private String helpCase(String tool) {
-        return "case $1 in --help) echo \"" + helpFlags.get(tool) + "\"; exit 0;; esac\n";
+        return "case $1 in --help) cat <<'HELP_EOF'\n" + helpFlags.get(tool) + "\nHELP_EOF\nexit 0;; esac\n";
+    }
+
+    /// `<tool> --help` prints exactly `text` (a stock host's real output, quoted in the test that uses it).
+    ProvisionFixture helpText(String tool, String text) throws IOException {
+        helpFlags.put(tool, text);
+        writeTools();  // the fakes are written once by fresh(): without this the text never reaches the tool
+
+        return this;
     }
 
     private void tool(String name, String body) throws IOException {

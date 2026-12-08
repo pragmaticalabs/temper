@@ -63,7 +63,7 @@ final class RunFindingsFixture {
     }
 
     Result<RecordFindings> findings() {
-        return ReportFindings.reportFindings(root.resolve("ws"), root.resolve("out")).findings(ID, Option.none());
+        return ReportFindings.reportFindings(root.resolve("ws"), root.resolve("out"), _ -> {}).findings(ID, Option.none());
     }
 
     static String suite(String name, String... cases) {

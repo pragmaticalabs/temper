@@ -111,6 +111,38 @@ final class LiveTemperd implements AutoCloseable {
         insert("INSERT INTO records(id, hash, raw) VALUES (?, ?, ?)", id, hash, raw);
     }
 
+    /// An `ACTIVE` host on epoch 1 with `hNominalGiB` of `H_nominal`, last polled now: the fleet the submit's admission measures a budget against.
+    void insertHost(String name, long hNominalGiB) throws Exception {
+        var bytes = hNominalGiB<< 30;
+
+        insert("INSERT INTO hosts(name, state, h_nominal, epoch, last_poll, report) VALUES (?, 'ACTIVE', ?, 1, now(), ?::jsonb)",
+               name,
+               bytes,
+               "{\"h\":" + bytes + ",\"free\":" + bytes + ",\"local_alarms\":[],\"revoked_held\":[]}");
+    }
+
+    /// What the controller stored for a ticket: its id, the spec it parsed, the budget it fixed and the sha256 of the source blob.
+    record Stored(String id, Spec spec, long budget, String source) {}
+
+    /// The one ticket of this schema, as the agent's offer would carry it.
+    Stored onlyTicket() throws Exception {
+        try (var connection = DriverManager.getConnection(jdbcUrl);
+             var statement = connection.createStatement();
+             var rows = statement.executeQuery("SELECT id, spec::text, budget, source FROM tickets")) {
+            if (!rows.next()) {
+                throw new IllegalStateException("the controller stored no ticket");
+            }
+
+            var stored = new Stored(rows.getString(1), ProtocolJson.mapper().readString(rows.getString(2), Spec.class).unwrap(), rows.getLong(3), rows.getString(4));
+
+            if (rows.next()) {
+                throw new IllegalStateException("the controller stored more than one ticket");
+            }
+
+            return stored;
+        }
+    }
+
     private static String sha256(byte[] content) throws Exception {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
     }
