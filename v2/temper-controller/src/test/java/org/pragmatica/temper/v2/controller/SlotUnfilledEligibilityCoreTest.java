@@ -90,7 +90,7 @@ class SlotUnfilledEligibilityCoreTest {
 
     @Test
     void aReservationLiftedForTheBoundPlusOneSecond_opensSlotUnfilled() {
-        assertThat(alarms(behindHead(true), liftFleet(20, 60), 91)).containsExactly("slot-unfilled(h1)");
+        assertThat(alarms(behindHead(true), liftFleet(20, 60), 91)).as("h3 too: free since 60, T eligible since 0").containsExactlyInAnyOrder("slot-unfilled(h1)", "slot-unfilled(h3)");
         assertThat(alarms(behindHead(true), liftFleet(20, 60), 90)).as("exactly the bound").isEmpty();
     }
 }
