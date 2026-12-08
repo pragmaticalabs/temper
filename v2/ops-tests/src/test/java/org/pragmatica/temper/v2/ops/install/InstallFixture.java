@@ -92,15 +92,12 @@ final class InstallFixture {
         writeSource();
         Files.createDirectories(root.resolve("etc/temper"));
         Files.createDirectories(root.resolve("etc/systemd/system"));
-        Files.createDirectories(root.resolve("srv/temper/controller/bin"));
         Files.createDirectories(state);
         Files.createDirectories(root.resolve(NAMES_FILE).getParent());
         Files.copy(NAMES, root.resolve(NAMES_FILE));
         Files.writeString(trace, "");
         Files.writeString(root.resolve("etc/passwd"), "root:x:0:0:root:/root:/bin/bash\ntemper:x:1001:1001:temper:/home/temper:/bin/bash\n");
         Files.writeString(root.resolve("etc/shadow"), "root:*:19000:0:99999:7:::\ntemper:!:19000:0:99999:7:::\n");
-        Files.writeString(root.resolve("srv/temper/controller/bin/terra"), "#!/bin/sh\n");
-        Files.setPosixFilePermissions(root.resolve("srv/temper/controller/bin/terra"), PosixFilePermissions.fromString("rwxr-xr-x"));
         Files.writeString(root.resolve(GEN_FILE), "complete controller " + GEN1 + "\n");
         secret(ENV_FILE, "TERRA_API_KEYS__ADMIN__KEY=" + CANARY + "\n", "rw-------");
         secret(PW_FILE, CANARY + "-pw\n", "rw-------");
@@ -187,6 +184,19 @@ final class InstallFixture {
         Files.move(rio, work.resolve("ops/v2/lib/root-io.real"));
         Files.writeString(rio, "#!/bin/bash\n" + body);
         Files.setPosixFilePermissions(rio, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
+    /// A host on which the controller is already installed (`temper-install temperd` needs `/srv/temper/controller/bin/terra`). The controller and terms tests start
+    /// from a host WITHOUT `srv/temper/controller`: their link step refuses a directory there.
+    static InstallFixture forTemperd(Path work) throws Exception {
+        var fx = new InstallFixture(work);
+        var terra = fx.root.resolve("srv/temper/controller/bin/terra");
+
+        Files.createDirectories(terra.getParent());
+        Files.writeString(terra, "#!/bin/sh\n");
+        Files.setPosixFilePermissions(terra, PosixFilePermissions.fromString("rwxr-xr-x"));
+        fx.tighten();
+        return fx;
     }
 
     private void secret(String rel, String content, String perms) throws IOException {
