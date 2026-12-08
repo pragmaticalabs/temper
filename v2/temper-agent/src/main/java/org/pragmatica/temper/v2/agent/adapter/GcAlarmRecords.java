@@ -10,9 +10,12 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
 
+import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.temper.v2.agent.gc.GcAlarm;
+import org.pragmatica.temper.v2.agent.seam.HostError.Absent;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 
 import static org.pragmatica.lang.Unit.unit;
 
@@ -32,16 +35,16 @@ final class GcAlarmRecords {
                : Result.allOf(alarms.stream().map(alarm -> written(root, alarm)).toList()).map(_ -> unit());
     }
 
-    /// The records on the disk, in their step order, whatever process wrote them.
+    /// The records on the disk, in their step order, whatever process wrote them. The directory is read, never probed: a directory
+    /// that is not there is the read's own `Absent` outcome, and it holds no records (nothing is owed).
     static Result<List<GcAlarm>> pending(Path root) {
         var directory = root.resolve(DIRECTORY);
 
-        return Files.isDirectory(directory)
-               ? Result.lift(thrown -> HostAdapters.failure(thrown,
-                                                            directory.toString()),
-                             () -> Files.list(directory))
-                       .map(GcAlarmRecords::alarmsOf)
-               : Result.success(List.of());
+        return Result.lift(thrown -> HostAdapters.failure(thrown,
+                                                          directory.toString()),
+                           () -> drained(Files.list(directory)))
+                     .fold(GcAlarmRecords::absentOwesNothing,
+                           names -> Result.success(alarmsOf(names)));
     }
 
     /// A record whose removal fails stays and is delivered once more by the next collection after a restart; the failure is not worth an alarm of its own.
@@ -82,18 +85,35 @@ final class GcAlarmRecords {
                      .map(_ -> unit());
     }
 
-    private static List<GcAlarm> alarmsOf(Stream<Path> entries) {
+    private static Result<List<GcAlarm>> absentOwesNothing(Cause cause) {
+        return cause instanceof Absent
+               ? Result.success(List.of())
+               : cause.result();
+    }
+
+    /// The names of the listing, read to the end and the stream closed.
+    private static List<String> drained(Stream<Path> entries) {
         try (entries) {
             return entries.map(entry -> entry.getFileName()
                                              .toString())
-                          .flatMap(name -> Arrays.stream(GcAlarm.Kind.values())
-                                                 .filter(kind -> name.startsWith(kind.step() + "."))
-                                                 .map(kind -> GcAlarm.gcAlarm(kind,
-                                                                              name.substring(kind.step().length() + 1))))
-                          .filter(alarm -> !alarm.ticket()
-                                                 .endsWith(".tmp"))
-                          .sorted(Comparator.comparing(GcAlarm::kind).thenComparing(GcAlarm::ticket))
                           .toList();
         }
+    }
+
+    /// The record's ticket is what follows the step's lead in its name; `HostText.after` takes the name apart (C-S2-PARSE), a staged `.tmp` is no record.
+    private static List<GcAlarm> alarmsOf(List<String> names) {
+        return names.stream()
+                    .flatMap(name -> Arrays.stream(GcAlarm.Kind.values())
+                                           .flatMap(kind -> recordOf(kind, name)))
+                    .filter(alarm -> !alarm.ticket()
+                                           .endsWith(".tmp"))
+                    .sorted(Comparator.comparing(GcAlarm::kind).thenComparing(GcAlarm::ticket))
+                    .toList();
+    }
+
+    private static Stream<GcAlarm> recordOf(GcAlarm.Kind kind, String name) {
+        return HostText.after(kind.step() + ".", name)
+                       .map(ticket -> GcAlarm.gcAlarm(kind, ticket))
+                       .stream();
     }
 }
