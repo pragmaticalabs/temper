@@ -14,7 +14,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// K, what the bound is: a poll reads at most `SCAN_CAP` rows twice (the head and the tickets that fit) and its own few rows, so its rows are at most
 /// `2 * SCAN_CAP + SLACK`, the slack being the host rows it reads and writes, the claim and the offer's write. MARKED GUESS: the counts are equal only
 /// from the queue length at which both candidate reads are full (`LIMIT SCAN_CAP`), so the equality is pinned at 200 and 1000, and 1 is pinned to the
-/// same statements and to no more rows (a first poll of a fresh server carries one more statement than the next ones: one is made and not counted); settled by a K that is not a LIMIT, which this design does not have.
+/// same statements and to no more rows (the first poll of a clock hour also runs retention's `UPDATE archives SET tar = ..., expired_at = ...` (`Retention.atPoll`, its own transaction after the poll's, not under the poll's locks); the poll before the measured ones takes that hour's run); settled by a K that is not a LIMIT, which this design does not have.
 class PollWorkIndependentOfQueueLengthHttpTest extends AgentsTestBase {
     private static final int SCAN_CAP = PollTransaction.SCAN_CAP;
     private static final int SLACK = 16;
