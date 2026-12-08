@@ -3,6 +3,8 @@ package org.pragmatica.temper.v2.agent.adapter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.function.Consumer;
 
 import org.pragmatica.lang.Option;
@@ -19,6 +21,7 @@ import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
@@ -65,9 +68,31 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
         return isMutate(spec)
                ? ReportCounter.tally(roots, marker).flatMap(tally -> DiskRowSink.read(out.resolve(id.value())
                                                                                          .resolve(ROWS)).map(block -> found(tally,
-                                                                                                                            ManifestResult.unspecified()).withMutate(block)))
+                                                                                                                            ManifestResult.unspecified()).withMutate(named(block,
+                                                                                                                                                                           spec))))
                : ReportCounter.tally(roots, marker).flatMap(tally -> manifest(id, spec, workspace, roots, marker).map(manifest -> found(tally,
                                                                                                                                         manifest)));
+    }
+
+    /// A row for an id the spec does not name is no verdict of this ticket (C-V278-R1 item 4): it is dropped, and the log says which id and why. The spec's ids are the ticket's mutants.
+    private MutateBlock named(MutateBlock block, Option<Spec> spec) {
+        var ids = spec.map(Spec::mutantIds).or(List.of());
+        var kept = block.rows()
+                        .entrySet()
+                        .stream()
+                        .filter(row -> ids.contains(row.getKey()))
+                        .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+
+        block.rows()
+             .keySet()
+             .stream()
+             .filter(id -> !ids.contains(id))
+             .sorted()
+             .forEach(id -> log.accept("mutate rows: dropped the row of " + id
+                                      + ", an id that is not in the spec (" + String.join(", ", ids)
+                                      + ")"));
+
+        return new MutateBlock(kept);
     }
 
     /// A mutate ticket's result is its driver's rows (C-MUTATE-WIRE-2, `<out>/<id>/rows`, MU1): its manifest is not planned, because the builds are the driver's and the unit runs no effective-POM step.
