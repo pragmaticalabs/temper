@@ -239,10 +239,11 @@ final class ProvisionFixture {
                 """);
         tool("getent", """
                 db=$1; name=$2
+                echo "getent $*" >> "$WORK/getent-calls.log"
                 case $db in passwd|shadow|group) ;; *) exit 1;; esac
-                [ "$db" = passwd ] && [ -e "$WORK/getent.garble" ] && [ "$name" = "$(cat "$WORK/getent.garble")" ] && { echo "$name:x"; exit 0; }
-                [ "$db" = passwd ] && [ -e "$WORK/getent.fail" ] && [ "$name" = "$(cat "$WORK/getent.fail")" ] && { echo "getent: backend unreachable" >&2; exit 3; }
-                line=$(grep "^$name:" "$PROVISION_ROOT/etc/$db" 2>/dev/null | head -1)
+                [ "$db" = passwd ] && [ -e "$WORK/getent.garble" ] && [ "$name" = "$(command -p cat "$WORK/getent.garble")" ] && { echo "$name:x"; exit 0; }
+                [ "$db" = passwd ] && [ -e "$WORK/getent.fail" ] && [ "$name" = "$(command -p cat "$WORK/getent.fail")" ] && { echo "getent: backend unreachable" >&2; exit 3; }
+                line=$(command -p grep "^$name:" "$PROVISION_ROOT/etc/$db" 2>/dev/null | command -p head -1)  # the reader runs tools with PATH = the tool dir alone
                 [ -n "$line" ] || exit 2
                 echo "$line"
                 """);

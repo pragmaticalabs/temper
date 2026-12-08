@@ -258,6 +258,8 @@ final class ProvisionSeedScenarios {
 
         assertThat(r.rc()).as("<<realS3 green rc>> %s", r.out()).isZero();
         assertThat(r.out()).as("<<realS3 green preflight>>").contains("preflight ok: S3 holds");
+        assertThat(Files.readString(work.resolve("getent-calls.log"))).as("<<realS3 green: the reader asked getent about a root-equivalent group, so its absence is an answer>>")
+                                                                      .contains("getent group docker");
         assertThat(Files.readAllLines(work.resolve("s3-env.log"))).as("<<realS3 the reader's seams are the fake root's alone: no DRIFT_ROOT_UID reaches it>>")
                                                               .containsExactly("DRIFT_ADMINS", "DRIFT_BIN", "DRIFT_ROOT");
     }
