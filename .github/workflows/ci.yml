@@ -90,6 +90,12 @@ jobs:
               "ops/bb/bb-temper 1da966a3bde4b28c28c50b614937390599515821") return 0 ;;
               "ops/mac/bb-submit 853f8ee52138be242d138245b5cd4bb9eadad218") return 0 ;;
               "temper-dist/src/test/java/org/pragmatica/temper/dist/BbSubmitIT.java 9e3cbe30aee48a66b446c653364f0acea3914ada") return 0 ;;
+              # O-1207-QUEUE2 (owner, C-QUEUE-CONVOY fix 2): one process-table snapshot per queue reap; the presnap.prev resource is an ADDED file
+              "ops/bb/bb-queue-lib.sh daf0afcb096d8ef050fd8ee7d45d2e8a151f69bd") return 0 ;;
+              "ops/bb/install-bb-fields.sh 8a1c3edd7883bd5405c68a6e9dc6734e23835c1b") return 0 ;;
+              "temper-dist/src/test/java/org/pragmatica/temper/dist/BbQueueLedgerIT.java e4d19ff4b066bae1f0a0bd8b2280e005e39ff9b4") return 0 ;;
+              "temper-dist/src/test/java/org/pragmatica/temper/dist/BbInstallIT.java 9de93659f4bfecd7d434051a55484dd8dd326d68") return 0 ;;
+              "temper-dist/src/test/resources/bb/bb-queue-lib.sh.presnap.prev 6ff0c6313d9e22c3cabb56009cfe0f5b6c6dd8aa") return 0 ;;
             esac
             return 1
           }
@@ -99,7 +105,7 @@ jobs:
             [ -n "$path" ] || continue
             if allowed "$path"; then continue; fi
             if [ "$status" = D ] && deletable "$path"; then continue; fi
-            if [ "$status" = M ] && exempt "$path"; then continue; fi
+            if { [ "$status" = M ] || [ "$status" = A ]; } && exempt "$path"; then continue; fi
             echo "v1-frozen: $status $path is outside the v2 set (v1 is frozen; a v1 change needs an owner ruling and an edit of this allow list)" >&2
             bad=1
           done <<< "$changes"

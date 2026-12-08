@@ -35,6 +35,11 @@ public record RecordFindings(Counts counts,
         Components.nonNull(this);
     }
 
+    /// The same findings whose summary says how many bytes of the archive's `reports.xml` the archive's bound cut.
+    public RecordFindings withReportsCut(long bytes) {
+        return new RecordFindings(counts, manifest, summary.withReportsCut(bytes), absence, mutate);
+    }
+
     /// Findings the reports gave.
     public static RecordFindings recordFindings(Counts counts, ManifestResult manifest, Summary summary) {
         return new RecordFindings(counts, manifest, summary, none(), none());
@@ -47,6 +52,11 @@ public record RecordFindings(Counts counts,
 
     /// No findings, and why: the three figures are the empty ones.
     public static RecordFindings absent(FindingsAbsent reason) {
-        return new RecordFindings(Counts.none(), ManifestResult.unspecified(), Summary.empty(), some(reason), none());
+        return absent(reason, Summary.empty());
+    }
+
+    /// No findings, and why, with a summary that still names what could not be read (the `unreadable` rows): the counts stay the empty ones.
+    public static RecordFindings absent(FindingsAbsent reason, Summary summary) {
+        return new RecordFindings(Counts.none(), ManifestResult.unspecified(), summary, some(reason), none());
     }
 }

@@ -21,6 +21,7 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.gc.GcAlarm;
 import org.pragmatica.temper.v2.agent.gc.GcPlan;
+import org.pragmatica.temper.v2.agent.gc.GcTarget;
 import org.pragmatica.temper.v2.agent.gc.GcTicket;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -97,23 +98,37 @@ public final class GcWorker {
     /// that fails is one more alarm, `gc`, so the alarms of this collection are never lost to it.
     private Result<List<TicketAlarm>> collected(List<GcTicket> tickets) {
         var now = clock.instant();
-        var due = newlyRaised(GcPlan.alarms(now, tickets));
 
-        return GcRun.run(root,
-                         GcPlan.plan(now, KEEP, tickets))
-                    .fold(cause -> success(Stream.concat(due.stream(),
-                                                         Stream.of(TicketAlarm.ticketAlarm(COLLECTION,
-                                                                                           Option.none(),
-                                                                                           cause)))
-                                                 .toList()),
-                          done -> success(due));
+        return GcAlarmRecords.pending(root)
+                             .flatMap(recovered -> owed(recovered,
+                                                        GcPlan.alarms(now, tickets)))
+                             .flatMap(owing -> deleted(owing,
+                                                       GcPlan.plan(now, KEEP, tickets)));
     }
 
-    private List<TicketAlarm> newlyRaised(List<GcAlarm> alarms) {
-        return alarms.stream()
-                     .filter(alarm -> alarmed.add(alarm.kind().step() + " " + alarm.ticket()))
-                     .map(GcWorker::alarmOf)
-                     .toList();
+    /// The alarms due that no record holds yet are made durable here, BEFORE anything is deleted: a failure to record one stops the collection (the `gc` alarm, the next poll tries again), so no deletion can outrun its alarm.
+    private Result<List<GcAlarm>> owed(List<GcAlarm> recovered, List<GcAlarm> due) {
+        var fresh = due.stream()
+                       .filter(alarm -> !recovered.contains(alarm) && !alarmed.contains(GcAlarmRecords.key(alarm)))
+                       .toList();
+
+        return GcAlarmRecords.persisted(root, fresh).map(_ -> Stream.concat(recovered.stream(),
+                                                                            fresh.stream())
+                                                                    .toList());
+    }
+
+    private Result<List<TicketAlarm>> deleted(List<GcAlarm> owing, List<GcTarget> targets) {
+        var raised = owing.stream()
+                          .filter(alarm -> alarmed.add(GcAlarmRecords.key(alarm)))
+                          .map(GcWorker::alarmOf)
+                          .toList();
+
+        return GcRun.run(root, targets).fold(cause -> success(Stream.concat(raised.stream(),
+                                                                            Stream.of(TicketAlarm.ticketAlarm(COLLECTION,
+                                                                                                              Option.none(),
+                                                                                                              cause)))
+                                                                    .toList()),
+                                             done -> success(raised));
     }
 
     private static TicketAlarm alarmOf(GcAlarm alarm) {
@@ -149,8 +164,17 @@ public final class GcWorker {
 
     private Unit delivered(List<TicketAlarm> alarms) {
         alarms.forEach(this.alarms);
+        alarms.forEach(this::recordRemoved);
 
         return unit();
+    }
+
+    private Unit recordRemoved(TicketAlarm alarm) {
+        return alarm.ticket()
+                    .map(ticket -> GcAlarmRecords.removed(root,
+                                                          alarm.step(),
+                                                          ticket.value()))
+                    .or(unit());
     }
 
     private Unit raised(Cause cause) {

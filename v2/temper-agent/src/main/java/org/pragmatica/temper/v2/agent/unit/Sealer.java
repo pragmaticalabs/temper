@@ -1,5 +1,8 @@
 package org.pragmatica.temper.v2.agent.unit;
 
+import java.util.List;
+import java.util.stream.Stream;
+
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -9,6 +12,7 @@ import org.pragmatica.temper.v2.agent.book.RecordCodec;
 import org.pragmatica.temper.v2.agent.book.RecordWriter;
 import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
+import org.pragmatica.temper.v2.agent.report.ReportUnreadable;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.Loaded;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.NotLoaded;
@@ -16,8 +20,12 @@ import org.pragmatica.temper.v2.agent.window.Window;
 import org.pragmatica.temper.v2.agent.window.SealWindow;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
+import org.pragmatica.temper.v2.protocol.record.ArchiveRef;
+import org.pragmatica.temper.v2.protocol.record.ArchiveRef.Cut;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
+import org.pragmatica.temper.v2.protocol.record.ModuleCount;
+import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.Exit.Lost;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
@@ -27,6 +35,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
 
@@ -60,6 +69,8 @@ public record Sealer(CommandRunner runner,
                      UnitStop stop,
                      FindingsSource findings,
                      ArchiveStore archives) {
+    private static final String UNREADABLE = "unreadable";
+
     public Sealer(CommandRunner runner,
                   UnitManager manager,
                   SealWindow window,
@@ -149,8 +160,19 @@ public record Sealer(CommandRunner runner,
     private Result<TicketRecord> assembled(SealJob job, SealFacts facts, Archive archive) {
         return job.builder()
                   .record(facts,
-                          findingsOf(job, facts),
+                          findingsOf(job, facts).withReportsCut(reportsCut(archive)),
                           Option.some(archive.ref()));
+    }
+
+    /// The bytes of `reports.xml` the archive's bound took (the record's `archive.cuts` names them by member): the summary says so too, so a reader of the summary alone knows its failure list may be short of what the run wrote.
+    private static long reportsCut(Archive archive) {
+        return archive.ref()
+                      .cuts()
+                      .map(cuts -> cuts.stream()
+                                       .filter(cut -> ArchiveRef.REPORTS.equals(cut.member()))
+                                       .mapToLong(Cut::bytes)
+                                       .sum())
+                      .or(0L);
     }
 
     /// C-SEAL-FINDINGS: the seal always reaches a record, so the findings are `read` or `absent` and never a failure. A lost or never-started
@@ -188,8 +210,39 @@ public record Sealer(CommandRunner runner,
                : RecordFindings.absent(FindingsAbsent.notExpected());
     }
 
+    /// A report file that could not be read or parsed is an `unreadable` row in the summary, named by its path (C-V279-R1 item 4): the counts stay empty, never a zero for the file, and the reason is the record's `findings_absent`.
     private static RecordFindings absentBecause(Cause cause) {
-        return RecordFindings.absent(FindingsAbsent.unreadable(cause.message()));
+        return RecordFindings.absent(FindingsAbsent.unreadable(cause.message()),
+                                     Summary.summary(List.of(),
+                                                     "",
+                                                     unreadableFile(cause).map(file -> ModuleCount.moduleCount(file,
+                                                                                                               UNREADABLE,
+                                                                                                               0,
+                                                                                                               0,
+                                                                                                               0))
+                                                                   .stream()
+                                                                   .toList(),
+                                                     List.of()));
+    }
+
+    /// The report file a failed read names, by the type of the cause (`ReportUnreadable`, alone or inside nested composites).
+    private static Option<String> unreadableFile(Cause cause) {
+        return leaves(cause).filter(ReportUnreadable.class::isInstance)
+                     .map(ReportUnreadable.class::cast)
+                     .map(ReportUnreadable::file)
+                     .findFirst()
+                     .map(Option::some)
+                     .orElseGet(Option::none);
+    }
+
+    /// The causes that are no composite: a composite's `stream()` gives its parts one level down, and `allOf` nests (a report, then its tree, then the trees), so a part that is not the cause itself is read again.
+    private static Stream<Cause> leaves(Cause cause) {
+        var parts = cause.stream().toList();
+
+        return parts.size() == 1 && parts.getFirst() == cause
+               ? Stream.of(cause)
+               : parts.stream()
+                      .flatMap(part -> leaves(part));
     }
 
     /// The record is there and not durable: the same bytes are forced and the directory synced again, then marked, then released.

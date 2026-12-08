@@ -124,7 +124,9 @@ def fixture(argv):
         return 1
     subprocess.run(["cp", "-R", src, dest], check=True)
     git = ["git", "-C", dest, "-c", "user.name=soak", "-c", "user.email=soak@localhost"]
-    for cmd in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "soak-sleeper"]):
+    # no background git (maintenance, gc --auto) in the fixture repo: it changes files under .git while a reader walks the tree (#288)
+    for cmd in (["init", "-q", "-b", "main"], ["config", "gc.auto", "0"], ["config", "maintenance.auto", "false"], ["config", "gc.autoDetach", "false"],
+                ["add", "-A"], ["commit", "-q", "-m", "soak-sleeper"]):
         subprocess.run(git + cmd, check=True)
     return 0
 

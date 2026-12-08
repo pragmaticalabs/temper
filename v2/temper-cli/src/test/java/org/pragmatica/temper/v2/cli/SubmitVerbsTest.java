@@ -186,7 +186,9 @@ class SubmitVerbsTest {
     }
 
     private static void git(Path in, String... args) throws Exception {
-        var command = new ArrayList<String>(List.of("git", "-C", in.toString()));
+        var command = new ArrayList<String>(List.of("git", "-C", in.toString(),
+                                                                // #288: no background git (maintenance, gc --auto) in a fixture repo
+                                                                "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "gc.autoDetach=false"));
 
         command.addAll(List.of(args));
 

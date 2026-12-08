@@ -4,4 +4,3 @@
 # NEVER-SENT: the controller cannot emit the components it names; the contract test (AnswerLeavesTheAgentExtrasEmptyHttpTest) is red the day it can.
 # NoUnwiredSeamsArchTest holds the exact set of seam methods and the tag rules; U1/U2 delete entries.
 HostExtras.unstated	NEVER-SENT	hCtlOverride,desiredAgent,alarms	PollTransaction.java:196-199	the window, drift guard and self-update, for an answer that states one (the controller builds acks and alarms as List.of() and the override and desired agent as Option.none())
-DiskArchiveStore.partOf	REQUIRED	-	-	ARCHIVE PRODUCER (lane-arch-a) writes log-tail.txt and reports.xml at seal: until it merges nothing writes them and every archive's log and reports members are empty, so the rehearsal refuses while this reader is unfed
