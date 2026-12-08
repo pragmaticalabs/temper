@@ -84,14 +84,15 @@ public sealed interface PollRound {
                                  admission);
     }
 
-    /// A poll of `host` in which a reservation holds it: the report keeps the time, so a later lift of that reservation counts from the last such poll (C-V277-R1).
+    /// A poll of `host` in which a reservation holds it: the report keeps the time; the first poll after that finds it lifted and keeps its own time instead,
+    /// so tickets behind the reservation are eligible from the poll that observes the lift (C-V277-R2).
     private static Host reserving(Host host, Admission admission, ReadClock clock) {
         return admission.reservation()
                         .filter(held -> held.host()
                                             .equals(host.name()))
                         .isPresent()
                ? host.reserved(clock.now())
-               : host;
+               : host.unreserved(clock.now());
     }
 
     private static Ticket reportApplied(Ticket row, PollBody poll, HostName host, long epoch, ReadClock clock) {

@@ -76,6 +76,17 @@ public record Host(HostName name,
                         report.map(last -> last.reservedAt(at)));
     }
 
+    /// This poll found no reservation holding the host: if the poll before was held, `at` is when the lift is observed.
+    public Host unreserved(UtcInstant at) {
+        return new Host(name,
+                        state,
+                        hNominal,
+                        epoch,
+                        lastPoll,
+                        tunnel,
+                        report.map(last -> last.unreserved(at)));
+    }
+
     /// `POST /api/v1/hosts/{h}/tunnel`.
     public Host withTunnel(TunnelEvent event) {
         return new Host(name, state, hNominal, epoch, lastPoll, Option.some(event), report);
