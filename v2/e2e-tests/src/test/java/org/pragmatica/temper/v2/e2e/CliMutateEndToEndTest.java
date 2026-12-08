@@ -215,7 +215,7 @@ class CliMutateEndToEndTest {
         var code = process.waitFor();
         var log = out.resolve("mutate.log");
 
-        output = "PATH=" + builder.environment().get("PATH") + "\n" + output + (Files.exists(log) ? "\n--- the driver's build log:\n" + tail(Files.readString(log)) : "");
+        output = "MAVEN_OPTS=" + builder.environment().get("MAVEN_OPTS") + "\n" + output + (Files.exists(log) ? "\n--- the driver's build log:\n" + tail(Files.readString(log)) : "");
 
         return new Ran(code, output, id, directory.resolve("ws"), out);
     }
@@ -237,26 +237,49 @@ class CliMutateEndToEndTest {
         return Path.of(System.getProperty("java.home"), "bin", "java") + " -cp " + System.getProperty("java.class.path") + " " + RealMutateDriver.class.getName();
     }
 
-    /// The Maven that runs this test: one of this JVM's ancestors is the Maven JVM, whose launcher passed `-Dmaven.home=`. The fixture builds with it.
-    private static String mavenBin() {
-        return Stream.iterate(ProcessHandle.current().parent(), Optional::isPresent, handle -> handle.flatMap(ProcessHandle::parent))
-                     .flatMap(handle -> handle.get().info().arguments().stream().flatMap(Arrays::stream))
-                     .filter(argument -> argument.startsWith("-Dmaven.home="))
-                     .map(argument -> argument.substring("-Dmaven.home=".length()))
-                     .findFirst()
-                     .orElseGet(() -> System.getProperty("maven.home", "/usr/share/maven")) + "/bin";
+    /// The Maven JVM that runs this test is one of this JVM's ancestors; its command line carries `-Dmaven.home=` and the repository options, and its working directory is where a relative repository path means.
+    private static List<ProcessHandle> ancestors() {
+        return Stream.iterate(ProcessHandle.current().parent(), Optional::isPresent, handle -> handle.flatMap(ProcessHandle::parent)).map(Optional::get).toList();
     }
 
-    /// The Maven repository this build resolved from: the fixture builds offline against it.
+    private static Optional<String> ancestorOption(String prefix) {
+        return ancestors().stream()
+                          .flatMap(handle -> handle.info().arguments().stream().flatMap(Arrays::stream))
+                          .filter(argument -> argument.startsWith(prefix))
+                          .map(argument -> argument.substring(prefix.length()))
+                          .findFirst();
+    }
+
+    private static String mavenBin() {
+        return ancestorOption("-Dmaven.home=").orElseGet(() -> System.getProperty("maven.home", "/usr/share/maven")) + "/bin";
+    }
+
+    /// The Maven repository this build resolved from (a relative `-Dmaven.repo.local` is the Maven JVM's working directory's): the fixture builds offline against it, and against the same tail.
     private static String localRepository() {
-        return Option.option(System.getProperty("localRepository")).fold(CliMutateEndToEndTest::derivedRepository, repository -> repository);
+        var option = ancestorOption("-Dmaven.repo.local=");
+
+        return option.map(path -> Path.of(path).isAbsolute() ? path : workingDirectoryOfMaven().resolve(path).toString()).orElseGet(CliMutateEndToEndTest::derivedRepository);
+    }
+
+    private static Path workingDirectoryOfMaven() {
+        return ancestors().stream()
+                          .filter(handle -> handle.info().arguments().stream().flatMap(Arrays::stream).anyMatch(argument -> argument.startsWith("-Dmaven.home=")))
+                          .map(handle -> Path.of("/proc/" + handle.pid() + "/cwd"))
+                          .map(link -> {
+                              try {
+                                  return Files.readSymbolicLink(link);
+                              } catch (java.io.IOException e) {
+                                  throw new java.io.UncheckedIOException(e);
+                              }
+                          })
+                          .findFirst()
+                          .orElseThrow();
     }
 
     private static String derivedRepository() {
-        var jar = System.getProperty("java.class.path").split(java.io.File.pathSeparator);
         var marker = "/org/junit/jupiter/";
 
-        for (var entry : jar) {
+        for (var entry : System.getProperty("java.class.path").split(java.io.File.pathSeparator)) {
             var at = entry.indexOf(marker);
             if (at > 0) {
                 return entry.substring(0, at);
@@ -268,8 +291,7 @@ class CliMutateEndToEndTest {
 
     /// The spec may not name a repository (RAW_REPO_LOCAL), so the fixture's Maven gets this build's through the environment.
     private static String mavenOptions() {
-        return "-Dmaven.repo.local=" + localRepository()
-               + Option.option(System.getProperty("maven.repo.local.tail")).fold(() -> "", tail -> " -Dmaven.repo.local.tail=" + tail);
+        return "-Dmaven.repo.local=" + localRepository() + ancestorOption("-Dmaven.repo.local.tail=").map(tail -> " -Dmaven.repo.local.tail=" + tail).orElse("");
     }
 
     /// A one-module Maven fixture, committed as base then as head with the definitions: `Calc.add` is asserted by `CalcTest`, `Calc.isPositive` only at 5 and -5. m1 turns `a + b` into `a - b` (the test fails: killed); m2 turns `n > 0`
