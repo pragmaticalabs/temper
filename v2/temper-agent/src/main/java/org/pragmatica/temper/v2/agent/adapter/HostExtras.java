@@ -116,7 +116,10 @@ public record HostExtras(Cancellation cancellation,
     }
 
     private Result<Unit> sendAll(List<Sealed> sealed) {
-        return Result.allOf(sealed.stream().map(entry -> sent(entry.id())).toList()).mapToUnit();
+        return Result.allOf(sealed.stream()
+                                  .filter(entry -> !files.settled(entry.id()))
+                                  .map(entry -> sent(entry.id()))
+                                  .toList()).mapToUnit();
     }
 
     private Result<Unit> sent(TicketId id) {

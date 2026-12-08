@@ -8,10 +8,12 @@ import java.util.List;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.book.TicketFiles;
 import org.pragmatica.temper.v2.agent.gc.GcTicket;
 import org.pragmatica.temper.v2.agent.seam.HostError;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.upload.AckHandler;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 import static org.pragmatica.lang.Option.none;
 import static org.pragmatica.lang.Option.some;
@@ -27,10 +29,23 @@ import static org.pragmatica.lang.Result.success;
 /// absent one means the ticket is gone, not that it is not yet there (`DiskTicketCreation.create` writes the directory at the accept; `JobStart` reads that accept, `JobStart.java:61`, before it begins the preparation
 /// that makes the workspace, `JobStart.java:74`).
 public sealed interface GcTickets {
-    static Result<List<GcTicket>> read(Path tickets) {
+    /// The reading over the agent's own listing of the tickets (`TicketFiles`), which the poll that handed the collection read once: a ticket proven settled is not read again (a ticket stored and not yet acknowledged
+    /// has no acknowledgement, a ticket cleaned is dated by its directory's time, which the listing carried), and the others are read from their files.
+    static Result<List<GcTicket>> read(Path tickets, TicketFiles known) {
         var files = HostAdapters.rootedFiles(tickets);
 
-        return names(tickets).flatMap(ids -> Result.allOf(ids.stream().map(id -> ticket(tickets, files, id)).toList()));
+        return known.tickets()
+                    .flatMap(ids -> Result.allOf(ids.stream()
+                                                    .map(id -> settled(known, id).or(() -> ticket(tickets,
+                                                                                                  files,
+                                                                                                  id.value())))
+                                                    .toList()));
+    }
+
+    private static Option<Result<GcTicket>> settled(TicketFiles known, TicketId id) {
+        return known.settled(id)
+               ? some(success(GcTicket.gcTicket(id.value(), known.acknowledgedAt(id))))
+               : none();
     }
 
     /// The ticket directories' names; a tickets directory proven absent has none, one that cannot be listed is a failure.

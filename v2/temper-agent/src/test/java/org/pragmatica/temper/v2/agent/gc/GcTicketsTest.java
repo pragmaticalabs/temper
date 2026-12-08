@@ -10,6 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.agent.OnDiskGcTickets;
 import org.pragmatica.temper.v2.agent.adapter.GcTickets;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.upload.UploadPaths;
@@ -39,47 +40,47 @@ class GcTicketsTest {
     }
 
     private Option<Instant> acknowledgedAt(String id) {
-        return GcTickets.read(tickets).unwrap().stream().filter(ticket -> ticket.id().equals(id)).findFirst().orElseThrow().acknowledgedAt();
+        return OnDiskGcTickets.read(tickets).unwrap().stream().filter(ticket -> ticket.id().equals(id)).findFirst().orElseThrow().acknowledgedAt();
     }
 
     @Test
     void aStoredRecordWhoseAckHasNotCleanedItIsNotAcknowledged() throws IOException {
-        ticket("t1", UploadPaths.ARCHIVE, UploadPaths.UPLOADED);
-        ticket("t6", UploadPaths.UPLOADED);
+        ticket("t00000000001", UploadPaths.ARCHIVE, UploadPaths.UPLOADED);
+        ticket("t00000000006", UploadPaths.UPLOADED);
 
-        assertThat(List.of("t1", "t6")).allSatisfy(id -> assertThat(acknowledgedAt(id)).isEqualTo(Option.<Instant> none()));
+        assertThat(List.of("t00000000001", "t00000000006")).allSatisfy(id -> assertThat(acknowledgedAt(id)).isEqualTo(Option.<Instant> none()));
     }
 
     @Test
     void aFinishedCleanupIsAcknowledgedAtItsDirectory() throws IOException {
-        ticket("t2");
+        ticket("t00000000002");
 
-        assertThat(acknowledgedAt("t2")).isEqualTo(Option.some(THEN.plusSeconds(60)));
+        assertThat(acknowledgedAt("t00000000002")).isEqualTo(Option.some(THEN.plusSeconds(60)));
     }
 
     @Test
     void aTicketWithABookFileAndNoMarkIsNotAcknowledged() throws IOException {
-        ticket("t3", BookPaths.ACCEPT);
-        ticket("t4", BookPaths.DURABLE, BookPaths.SEALED);
-        ticket("t5", UploadPaths.ARCHIVE);
+        ticket("t00000000003", BookPaths.ACCEPT);
+        ticket("t00000000004", BookPaths.DURABLE, BookPaths.SEALED);
+        ticket("t00000000005", UploadPaths.ARCHIVE);
 
-        assertThat(List.of("t3", "t4", "t5")).allSatisfy(id -> assertThat(acknowledgedAt(id)).isEqualTo(Option.<Instant> none()));
+        assertThat(List.of("t00000000003", "t00000000004", "t00000000005")).allSatisfy(id -> assertThat(acknowledgedAt(id)).isEqualTo(Option.<Instant> none()));
     }
 
     @Test
     void noTicketsDirectoryIsNoTickets() {
-        assertThat(GcTickets.read(tickets.resolve("absent")).unwrap()).isEmpty();
+        assertThat(OnDiskGcTickets.read(tickets.resolve("absent")).unwrap()).isEmpty();
     }
 
     @Test
     void aWorkspaceWithNoTicketDirectoryIsAnOrphanDatedByItself() throws IOException {
-        ticket("t7");
-        Files.setLastModifiedTime(Files.createDirectories(workspaces.resolve("t7")), FileTime.from(THEN));
-        Files.setLastModifiedTime(Files.createDirectories(workspaces.resolve("t8")), FileTime.from(THEN.plusSeconds(5)));
+        ticket("t00000000007");
+        Files.setLastModifiedTime(Files.createDirectories(workspaces.resolve("t00000000007")), FileTime.from(THEN));
+        Files.setLastModifiedTime(Files.createDirectories(workspaces.resolve("t00000000008")), FileTime.from(THEN.plusSeconds(5)));
 
-        var orphans = GcTickets.orphans(workspaces, GcTickets.read(tickets).unwrap()).unwrap();
+        var orphans = GcTickets.orphans(workspaces, OnDiskGcTickets.read(tickets).unwrap()).unwrap();
 
-        assertThat(orphans).extracting(GcTicket::id).containsExactly("t8");
+        assertThat(orphans).extracting(GcTicket::id).containsExactly("t00000000008");
         assertThat(orphans.getFirst().acknowledgedAt()).isEqualTo(Option.some(THEN.plusSeconds(5)));
     }
 }
