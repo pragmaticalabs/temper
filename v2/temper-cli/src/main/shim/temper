@@ -1,5 +1,15 @@
 #!/bin/sh
 # The CLI shim: `exec`s the JVM, so the JVM's parent is the caller and a signal or a kill reaches the JVM, not a shell left behind.
-# TEMPER_JAVA / TEMPER_JAR override the java binary and the jar (tests); the default jar sits next to bin/ under lib/.
-here=$(cd "$(dirname "$0")" && pwd)
-exec "${TEMPER_JAVA:-java}" -jar "${TEMPER_JAR:-$here/../lib/temper-cli.jar}" "$@"
+# TEMPER_JAVA overrides the java binary (tests). The jar is always ../lib/temper-cli.jar beside bin/: no env var can point the shim
+# at another jar.
+self=$0
+# a link to the shim (N3's ~/.local/bin/temper) resolves to the shim's own dir, where bin/ and lib/ sit
+while [ -L "$self" ]; do
+    target=$(readlink "$self")
+    case $target in
+        /*) self=$target ;;
+        *) self=$(dirname "$self")/$target ;;
+    esac
+done
+here=$(cd "$(dirname "$self")" && pwd)
+exec "${TEMPER_JAVA:-java}" -jar "$here/../lib/temper-cli.jar" "$@"

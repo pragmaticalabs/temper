@@ -8,6 +8,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.stream.Stream;
@@ -156,6 +157,28 @@ class RootIoArchiveTest {
         try (var list = Files.list(srvTemper)) {
             assertThat(list.map(p -> p.getFileName().toString()).toList()).as("<<no temporary name is left>>").containsExactly("controller-" + SHA40);
         }
+    }
+
+    private static int realMode(Path p) throws IOException {
+        return (Integer) Files.getAttribute(p, "unix:mode", LinkOption.NOFOLLOW_LINKS) & 07777;
+    }
+
+    // The mode is read as the integer the kernel holds: a PosixFilePermission string has no place for setuid, setgid or sticky, so it cannot see them (v262b m25).
+    @ParameterizedTest(name = "entry mode {0}")
+    @ValueSource(ints = {04755, 02755, 01755, 07755, 06777, 04644, 02644, 01644})
+    void noSetuidSetgidOrStickyBitIsInstalledWhateverTheEntryModeSays(int entryMode) throws Exception {
+        var executable = (entryMode & 0111) != 0;
+        var archive = zip(E.mode("f", "F", 0100000 | entryMode), E.mode("bare", "B", entryMode), E.mode("d/", null, 040000 | entryMode), E.file("d/inner", "I"));
+        var out = install(archive, sha(archive), DEST);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(OK);
+
+        var dest = fx.root.resolve("srv/temper/controller-" + SHA40);
+
+        assertThat(realMode(dest.resolve("f"))).as("<<a file entry typed regular: only the read/exec bits, no 07000 bit>>").isEqualTo(executable ? 0555 : 0444);
+        assertThat(realMode(dest.resolve("bare"))).as("<<a file entry with permission bits only>>").isEqualTo(executable ? 0555 : 0444);
+        assertThat(realMode(dest.resolve("d"))).as("<<a directory entry: 0555, no setgid or sticky>>").isEqualTo(0555);
+        assertThat(realMode(dest)).as("<<the top directory>>").isEqualTo(0555);
     }
 
     @Test
@@ -319,7 +342,85 @@ class RootIoArchiveTest {
         var out = install(archive, sha(archive), DEST);
 
         assertThat(out.rc()).as("<<a failing CRC refuses, it does not leave a half tree>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause: the stored entry fails its checksum>>").contains("fails its checksum");
         assertNothingInstalled();
+    }
+
+    // zip with entries a ("FIRST") and b (a text), method deflate / bz2 / lzma, one bit flipped in b's compressed stream so that the decompressor itself raises
+    // (made with python zipfile; the flipped bit was searched until the class below was raised). A sha-matching archive: only the reader can refuse it.
+    static final String CORRUPT_DEFLATE = "UEsDBBQAAAAIAGuRh13nLCVlBwAAAAUAAAABAAAAYXPzDAoOAQBQSwMEFAAAAAgAa5GHXa5T1iY7AAAApQAAAAEAAABiK8lIVSAszUzOVkgqyi/PU0jLr1DIKs0tKFbIL0stUigBSuckVlUqpOSnKxgYGhmbmJqZW1iCxemnDQBQSwECFAMUAAAACABrkYdd5ywlZQcAAAAFAAAAAQAAAAAAAAAAAAAAgAEAAAAAYVBLAQIUAxQAAAAIAGuRh12uU9YmOwAAAKUAAAABAAAAAAAAAAAAAACAASYAAABiUEsFBgAAAAACAAIAXgAAAIAAAAAAAA==";
+    static final String CORRUPT_BZ2 = "UEsDBC4AAAAMAGuRh13nLCVlKgAAAAUAAAABAAAAYUJaaDkxQVkmU1nYIFylAAAABgABIBwAIAAhg0GaAlxxdyRThQkNggXKUFBLAwQuAAAADABrkYddrlPWJm4AAAClAAAAAQAAAGJCWmg5MEFZJlNZhyL8ZgAAR5mAQAB/4D////AgAGor9UgDRoZANBoZCv1U2oAaAADRiGGZA3IGQ8SPGlYosLRZcXmAwacChwkcgeLGjlDxDoiFkBohmeDhDY9HiKIECwUiJE/F3JFOFCQhyL8ZgFBLAQIuAy4AAAAMAGuRh13nLCVlKgAAAAUAAAABAAAAAAAAAAAAAACAAQAAAABhUEsBAi4DLgAAAAwAa5GHXa5T1iZuAAAApQAAAAEAAAAAAAAAAAAAAIABSQAAAGJQSwUGAAAAAAIAAgBeAAAA1gAAAAAA";
+    static final String CORRUPT_LZMA = "UEsDBD8AAgAOAGuRh13nLCVlGAAAAAUAAAABAAAAYQkEBQBdAACAAAAjEkaK08E925n//GZQAFBLAwQ/AAIADgBrkYddrlPWJksAAAClAAAAAQAAAGIJBAUAXAAAgAAAOhoIznbH5enWBzTD0Q6/zlXhqr3g5I+YAd2N5QdUnmUlXyc6an6000kAtnLas3TlCvaa2Q2KHzEI5Mf//7pyAABQSwECPwM/AAIADgBrkYdd5ywlZRgAAAAFAAAAAQAAAAAAAAAAAAAAgAEAAAAAYVBLAQI/Az8AAgAOAGuRh12uU9YmSwAAAKUAAAABAAAAAAAAAAAAAACAATcAAABiUEsFBgAAAAACAAIAXgAAAKEAAAAAAA==";
+
+    static Stream<Object[]> corruptEntries() {
+        return Stream.of(new Object[] {"deflate", CORRUPT_DEFLATE, "zlib.error"}, new Object[] {"bz2", CORRUPT_BZ2, "OSError"},
+                         new Object[] {"lzma", CORRUPT_LZMA, "LZMAError"});
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("corruptEntries")
+    void aCorruptEntryOfAnyCompressionMethodIsRefusedNamingTheDecompressorsError(String method, String base64, String errorClass) throws Exception {
+        var archive = Base64.getDecoder().decode(base64);
+        var out = install(archive, sha(archive), DEST);
+
+        assertThat(out.rc()).as("<<every failure reading the archive is a refusal, not 'unexpected': " + method + ">> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause: an unreadable zip, by the " + method + " decompressor's own error>>").contains("not a readable zip").contains(errorClass);
+        assertNothingInstalled();
+    }
+
+    // the caps: install-archive bounds what it unpacks into /srv/temper (the real temperd-terra.zip is 132 entries, 48,793,735 bytes; see root-io ARCHIVE_MAX_*)
+    static final int MAX_ENTRIES = 1024;
+    static final long MAX_BYTES = 128L << 20;
+
+    static byte[] zipOf(int emptyFiles, long bigBytes) throws IOException {
+        var buffer = new ByteArrayOutputStream();
+
+        try (var z = new ZipOutputStream(buffer)) {
+            for (int i = 0; i < emptyFiles; i++) {
+                z.putNextEntry(new ZipEntry("e/" + i));
+                z.closeEntry();
+            }
+            if (bigBytes > 0) {
+                z.putNextEntry(new ZipEntry("big"));
+                var zeros = new byte[1 << 20];
+
+                for (long left = bigBytes; left > 0; left -= zeros.length) {
+                    z.write(zeros, 0, (int) Math.min(zeros.length, left));
+                }
+                z.closeEntry();
+            }
+        }
+        return buffer.toByteArray();
+    }
+
+    @Test
+    void anArchiveThatExpandsPastTheByteCapIsRefusedAndNothingIsWritten() throws Exception {
+        var archive = zipOf(0, MAX_BYTES + 1);
+        var out = install(archive, sha(archive), DEST);
+
+        assertThat(archive.length).as("<<the bomb is small on the wire>>").isLessThan(1 << 20);
+        assertThat(out.rc()).as("<<past the byte cap>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause: the total uncompressed size>>").contains("unpacks to " + (MAX_BYTES + 1) + " bytes").contains("more than the " + MAX_BYTES + " install-archive accepts");
+        assertNothingInstalled();
+    }
+
+    @Test
+    void anArchiveOneEntryPastTheCountCapIsRefusedAndNothingIsWritten() throws Exception {
+        var archive = zipOf(MAX_ENTRIES + 1, 0);
+        var out = install(archive, sha(archive), DEST);
+
+        assertThat(out.rc()).as("<<past the entry cap>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause: the entry count>>").contains("holds " + (MAX_ENTRIES + 1) + " entries").contains("more than the " + MAX_ENTRIES + " install-archive accepts");
+        assertNothingInstalled();
+    }
+
+    @Test
+    void anArchiveExactlyAtBothCapsIsInstalled() throws Exception {
+        var archive = zipOf(MAX_ENTRIES - 1, MAX_BYTES);
+        var out = install(archive, sha(archive), DEST);
+
+        assertThat(out.rc()).as("<<at the caps is inside them>> " + out.err()).isEqualTo(OK);
+        assertThat(Files.size(srvTemper.resolve("controller-" + SHA40 + "/big"))).isEqualTo(MAX_BYTES);
     }
 
     @Test

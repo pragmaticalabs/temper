@@ -386,10 +386,13 @@ case $cmd in
     printf '%s\n' "$hostkey" > "$BIND.tmp.$$"; mv "$BIND.tmp.$$" "$BIND" ;;
   build)
     [ $# -gt 0 ] || set -- -B clean install
+    # O-1207-QUEUE (2026-12-07): a v2 reactor build (-f v2/pom.xml) binds no fixed port (s58 grep), so it is not a port-group run
+    # unless the caller says otherwise; covers every caller of bb-temper, not only v2-run.sh.
+    if [ -z "${BB_PORT_GROUP:-}" ] && [[ " $* " == *" v2/pom.xml "* ]]; then export BB_PORT_GROUP=0; fi
     # BB_DEDUP / BB_QUEUE / BB_PG_ISOLATE / BB_REQUIRE_DOCKER reach bb-build (before 2026-11-06 only BB_OWNER did, so BB_DEDUP=0 was silently
     # dropped; BB_PG_ISOLATE=0 was dropped until #27; BB_REQUIRE_DOCKER likewise).
     fwd=
-    for v in BB_DEDUP BB_QUEUE BB_PG_ISOLATE BB_REQUIRE_DOCKER; do
+    for v in BB_DEDUP BB_QUEUE BB_PG_ISOLATE BB_REQUIRE_DOCKER BB_PORT_GROUP; do  # BB_PORT_GROUP forwarded per owner O-1207-QUEUE (2026-12-07)
       val=${!v:-}; [ -z "$val" ] && continue
       [[ $val =~ ^[01]$ ]] || die 2 "$v must be 0 or 1"
       fwd="$fwd $v=$val"
@@ -398,7 +401,7 @@ case $cmd in
     # BB_UNFORWARDED_WARNED tells bb-submit (which has a wider known set) that this check has run. Never a refusal.
     while IFS= read -r v; do
       case $v in
-        BB_OWNER|BB_HOST|BB_HOSTS_CMD|BB_TEMPER_HOSTS|BB_SUBMIT|BB_PATH|BB_PATH_TTL|BB_AGENT|BB_LANE|BB_PR|BB_DEDUP|BB_QUEUE|BB_PG_ISOLATE|BB_REQUIRE_DOCKER) ;;
+        BB_OWNER|BB_HOST|BB_HOSTS_CMD|BB_TEMPER_HOSTS|BB_SUBMIT|BB_PATH|BB_PATH_TTL|BB_AGENT|BB_LANE|BB_PR|BB_DEDUP|BB_QUEUE|BB_PG_ISOLATE|BB_REQUIRE_DOCKER|BB_PORT_GROUP) ;;
         BB_SSH_KEY|BB_SSH_PROXY|BB_KNOWN_HOSTS|BB_UNFORWARDED_WARNED) ;;
         BB_SESSION|BB_SESSION_*) ;;
         BB_*) echo "bb-temper: warning: $v is set but is not forwarded to bb-build (dropped)" >&2 ;;

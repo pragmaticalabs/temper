@@ -55,9 +55,10 @@ class NoUnwiredSeamsArchTest {
     private static final String REGISTER_BASELINE_FILE = "register-baseline.txt";
     /// REQUIRED by ruling (C-V219-F3): U1/U2 wire them, so no retag can move them out of the U5 precondition.
     private static final Set<String> REQUIRED_BY_RULING = Set.of("PendingUnitStop.stop", "JobBookWriter.accept", "JobBookWriter.start", "JobBookWriter.grant");
-    /// Registered though they build no pending failure: a production method with no production caller yet, REQUIRED so the U5 rehearsal refuses
-    /// while it is unwired (CTO 12-05; S-START wires `Drift.read`). The pin: the register holds exactly these besides the stand-ins.
-    private static final Set<String> UNWIRED_REQUIRED = Set.of("Drift.read");
+    /// Registered though they build no pending failure: a production method that waits for a writer that does not exist yet, REQUIRED so the
+    /// U5 rehearsal refuses while it is unwired (`RUNBOOK.md` step 0.2). `DiskArchiveStore.partOf` reads `log-tail.txt` and `reports.xml` at seal;
+    /// nothing writes them until ARCHIVE PRODUCER (lane-arch-a) merges. The pin: the register holds exactly these besides the stand-ins.
+    private static final Set<String> UNWIRED_REQUIRED = Set.of("DiskArchiveStore.partOf");
     private static final Set<String> TAGS = Set.of("REQUIRED", "NEVER-SENT");
     private static final Pattern CONTROLLER_CITE = Pattern.compile("\\w+\\.java:\\d+(-\\d+)?");
     private static final Pattern LAMBDA_OF = Pattern.compile("lambda\\$(.+)\\$\\d+");
@@ -290,9 +291,20 @@ class NoUnwiredSeamsArchTest {
     static void theUnwiredSeamsOutsideTheStandIns_existAndAreRequired(JavaClasses classes) throws IOException {
         var entries = productionRegister().stream().filter(entry -> UNWIRED_REQUIRED.contains(entry.seam())).toList();
 
-        assertThat(entries.stream().map(Entry::seam)).as("Drift.read is registered").containsExactlyInAnyOrderElementsOf(UNWIRED_REQUIRED);
-        assertThat(entries.stream().map(Entry::tag)).as("Drift.read is REQUIRED").containsOnly("REQUIRED");
-        assertThat(classes.get(AGENT + "drift.Drift").getMethods().stream().map(JavaMethod::getName)).as("the registered method exists").contains("read");
+        assertThat(entries.stream().map(Entry::seam)).as("the reader of the archive files is registered").containsExactlyInAnyOrderElementsOf(UNWIRED_REQUIRED);
+        assertThat(entries.stream().map(Entry::tag)).as("the reader is REQUIRED").containsOnly("REQUIRED");
+        assertThat(classes.get(AGENT + "adapter.DiskArchiveStore").getMethods().stream().map(JavaMethod::getName)).as("the registered method exists").contains("partOf");
+    }
+
+    /// `Drift.read` has a production caller (`HostDrift`, built by `AgentMain`, read at every poll), so it is no register row: the wiring rule
+    /// below is its enforcer (an unreached `Drift.read` is a public entry outside the baseline, so red).
+    @ArchTest
+    static void theDriftRead_isWiredAndNoRegisterRow(JavaClasses classes) throws IOException {
+        assertThat(productionRegister().stream().map(Entry::seam)).as("Drift.read is wired, not registered").doesNotContain("Drift.read");
+        assertThat(classes.get(AGENT + "drift.Drift").getMethods().stream().map(JavaMethod::getName)).as("the method exists").contains("read");
+        assertThat(AgentWiring.unwired(classes, AGENT + "adapter.AgentMain", "main", Set.of()).stream().map(NoUnwiredSeamsArchTest::entryName))
+                .as("AgentMain.main reaches Drift.read")
+                .noneMatch(entry -> entry.contains("drift.Drift#read"));
     }
 
     /// Instrument check: the tag rule is red on a wrong tag, so a green rule over the real register is a finding (C-V219-F3).

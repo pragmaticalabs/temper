@@ -63,6 +63,20 @@ public interface Tickets {
         }
     }
 
+    /// The question of [#log]: the log of which ticket.
+    record LogQuery(TicketId id) {
+        public static LogQuery logQuery(TicketId id) {
+            return new LogQuery(id);
+        }
+    }
+
+    /// The answer of [#log]: the `log` member of the ticket's archive, as text.
+    record LogServed(String log) {
+        public static LogServed logServed(String log) {
+            return new LogServed(log);
+        }
+    }
+
     /// The command of [#cancel]: which ticket, and the lane the request names (C-S3-CANCEL: the lane compare binds every non-admin cancel; the admin cancel is [Admin]).
     record CancelCommand(TicketId id, String lane) {
         public static CancelCommand cancelCommand(TicketId id, String lane) {
@@ -323,6 +337,7 @@ public interface Tickets {
     Promise<Option<TicketServed>> ticket(TicketQuery query);
     Promise<List<TicketServed>> list(ListQuery query);
     Promise<TicketServed> cancel(CancelCommand command);
+    Promise<LogServed> log(LogQuery query);
     Promise<SubmitAnswer> submit(SubmitCommand command);
 
     static Tickets tickets(@Sql SqlConnector connector) {
@@ -356,6 +371,11 @@ public interface Tickets {
                                                                                                                       fleet,
                                                                                                                       clock).async()))
                        .flatMap(tickets -> Refusals.listed(connector, query, tickets));
+        }
+
+        @Override
+        public Promise<LogServed> log(LogQuery query) {
+            return TicketLog.read(connector, query.id());
         }
 
         @Override
