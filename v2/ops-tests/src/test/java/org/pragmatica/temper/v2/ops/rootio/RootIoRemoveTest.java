@@ -366,7 +366,7 @@ class RootIoRemoveTest {
     // ---- seed-host's port row: the docker unit's dockerd drop-in, which unseed takes back; the dockerd wrapper is LIB code and is NOT removable (C-R1-TC-PORTS-3) --------------------------------------------
 
     static final String WRAPPER = "/usr/local/lib/temper-v2/dockerd-narrow";
-    static final String DOCKERD_DROPIN = "/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf";
+    static final String DOCKERD_DROPIN = "/etc/systemd/user/temper-docker.service.d/dockerd.conf";
 
     @ParameterizedTest
     @ValueSource(strings = {DOCKERD_DROPIN})
@@ -382,6 +382,24 @@ class RootIoRemoveTest {
         assertThat(out.rc()).as(out.err()).isEqualTo(OK);
         assertThat(gone).as("<<remove unlinks " + path + ">>").doesNotExist();
         assertThat(kept).as("<<the neighbour stays>>").hasContent("# other\n");
+    }
+
+    @Test
+    void aSymlinkedParentOfTheDockerdDropInIsRefusedAndTheFileBehindItIsKept() throws Exception {
+        var behind = fx.decoy.resolve("temper-docker.service.d");
+
+        Files.createDirectories(behind);
+        Files.writeString(behind.resolve("dockerd.conf"), "KEEP\n");
+
+        var dir = directories("/etc/systemd/user");
+
+        Files.createSymbolicLink(dir.resolve("temper-docker.service.d"), behind);
+
+        var out = fx.call().run("remove", DOCKERD_DROPIN);
+
+        assertThat(out.rc()).as("<<remove never walks a link>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("symlink at");
+        assertThat(behind.resolve("dockerd.conf")).hasContent("KEEP\n");
     }
 
     @Test
@@ -415,8 +433,8 @@ class RootIoRemoveTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"/usr/local/lib/temper-v2/other", "/usr/local/lib/temper-v2/dockerd-narrow.bak", "/usr/local/lib/dockerd-narrow", "/usr/local/bin/dockerd-narrow",
-                            "/etc/xdg/systemd/user/temper-docker.service.d/other.conf", "/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf.bak",
-                            "/etc/xdg/systemd/user/other.service.d/dockerd.conf", "/etc/systemd/user/temper-docker.service.d/dockerd.conf"})
+                            "/etc/systemd/user/temper-docker.service.d/other.conf", "/etc/systemd/user/temper-docker.service.d/dockerd.conf.bak",
+                            "/etc/systemd/user/other.service.d/dockerd.conf", "/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf"})
     void aSiblingOfTheDockerdDropInOrWrapperIsRefusedAndKept(String path) throws Exception {
         directories(path.substring(0, path.lastIndexOf('/')));
 
