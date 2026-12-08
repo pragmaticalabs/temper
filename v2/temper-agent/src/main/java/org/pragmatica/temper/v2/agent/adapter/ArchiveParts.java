@@ -330,9 +330,11 @@ public sealed interface ArchiveParts {
                    .replace("\"", "&quot;");
     }
 
-    /// The reports with a failure or an error come first, each group in the order it came: the archive's bound cuts `reports.xml` from its back (C-V279-R2 item 2), so what it takes is passing reports before failing ones.
+    /// The reports with a failure or an error come first, the smaller ones before the larger (a stable sort: equal sizes keep their path order), then the passing reports in path order: the archive's bound cuts `reports.xml` from its back (C-V279-R2 item 2), so what it takes is passing reports, then the largest failing one, and a failure in a small report is never behind a huge one.
     private static Stream<byte[]> failingFirst(List<byte[]> entries) {
-        return Stream.concat(entries.stream().filter(ArchiveParts::failing),
+        return Stream.concat(entries.stream()
+                                    .filter(ArchiveParts::failing)
+                                    .sorted(Comparator.comparingInt(entry -> entry.length)),
                              entries.stream().filter(entry -> !failing(entry)));
     }
 
