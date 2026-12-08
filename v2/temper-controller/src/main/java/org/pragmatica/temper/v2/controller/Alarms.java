@@ -24,7 +24,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// | `window-unreadable(<h>)` | the agent's latest poll lists it (an unreadable kill window); the host is also refused offers, see `HostSilence.offerable` |
 /// | `revoked-held(<id>)` | the answer to h's latest poll revoked an id that poll held (§5.1), h live |
 /// | `upload-refused(<id>)` | a `PUT records` of the ticket was refused (IB4: not the sealed hash, or no statement of it) and the ticket is not `INGESTED` |
-/// | `slot-unfilled(<h>)` | h is ACTIVE with a free slot, the rule that grants (`Admission.offers`, run now for h over its last report) would offer it a ticket, and more than 30 s have passed since `max(the host's latest slot release (`Report.releasedAt`), the submit time of the oldest ticket it would offer)`: a free slot and an eligible waiter the polls did not join, however often h polls (C-QUEUE-CONVOY, G-S4) |
+/// | `slot-unfilled(<h>)` | h is ACTIVE with a free slot, the rule that grants (`Admission.offers`, run now for h over its last report) would offer it a ticket, and more than 30 s have passed since `max(the host's latest slot release (`Report.releasedAt`), its latest poll held by a reservation (`Report.reservedAt`), the earliest `eligible_since` of the tickets it would offer)`: a free slot and an eligible waiter the polls did not join, however often h polls (C-QUEUE-CONVOY, G-S4) |
 /// | `side-by-side-overdue` | `now - cutover_started_at > 24 h` and a host of the terms list has not moved (no epoch, or `v1-present`) |
 ///
 /// `owner-gate-open` is local to the Mac and printed by the CLI, not here. MARKED GUESS: a local alarm carries its host as
@@ -45,7 +45,7 @@ public sealed interface Alarms {
     String SIDE_BY_SIDE_OVERDUE = "side-by-side-overdue";
     /// C-QUEUE-CONVOY (v2), lead call: a free slot and an eligible waiter that the polls have not joined for more than the bound. The slot's age is a stored
     /// time, `Report.releasedAt` (the controller's time of the poll that first showed `free` above the report before it); a ticket that returned to `WAITING`
-    /// keeps its submit time, so for a moment after such a return the alarm may read it as old (until the next poll of a host with a free slot offers it).
+    /// is eligible from its return (`Ticket.eligibleSince`), and tickets behind a reservation from its lift (`Report.reservedAt`), so neither flashes the alarm.
     String SLOT_UNFILLED = "slot-unfilled";
     Duration SLOT_UNFILLED_BOUND = Duration.ofSeconds(30);
     /// Q12's bound (M3).
@@ -141,7 +141,8 @@ public sealed interface Alarms {
                     .toList();
     }
 
-    /// `max(the host's latest slot release, the submit time of the oldest ticket the rule would offer it now)`; none when the rule offers it nothing.
+    /// `max(the host's latest slot release, the host's latest reserved poll, the earliest eligible_since of the tickets the rule would offer it now)`; none when
+    /// the rule offers it nothing. A ticket's eligibility starts at its enqueue, its requeue, or the lift of a reservation that held the host (C-V277-R1).
     private static Option<UtcInstant> freeSince(List<Ticket> queue, Fleet fleet, Host host, ReadClock clock) {
         var offered = Admission.offers(queue,
                                        fleet,
@@ -151,16 +152,16 @@ public sealed interface Alarms {
                                .stream()
                                .map(offer -> offer.id())
                                .toList();
-        var oldest = queue.stream()
-                          .filter(ticket -> offered.contains(ticket.id()))
-                          .map(ticket -> ticket.submission()
-                                               .submittedAt())
-                          .min(Comparator.comparing(UtcInstant::value));
+        var eligible = queue.stream()
+                            .filter(ticket -> offered.contains(ticket.id()))
+                            .map(Ticket::eligibleSince)
+                            .min(Comparator.comparing(UtcInstant::value));
 
-        return Option.from(oldest).map(waited -> host.report()
-                                                     .flatMap(Report::releasedAt)
-                                                     .map(released -> later(released, waited))
-                                                     .or(waited));
+        return Option.from(eligible).map(waited -> host.report()
+                                                       .map(report -> later(report.reservedAt().or(waited),
+                                                                            later(report.releasedAt().or(waited),
+                                                                                  waited)))
+                                                       .or(waited));
     }
 
     private static UtcInstant later(UtcInstant first, UtcInstant second) {

@@ -26,7 +26,7 @@ class OfferExpiresAtAnyPollCoreTest {
 
     @Test
     void anOfferOlderThanK_returnsToWaiting_atAnyRead() {
-        assertThat(offer.lapsed(clock(0, 16)).state()).isEqualTo(Waiting.waiting());
+        assertThat(offer.lapsed(clock(0, 16)).state()).isEqualTo(Waiting.waitingSince(at(16)));
     }
 
     @Test

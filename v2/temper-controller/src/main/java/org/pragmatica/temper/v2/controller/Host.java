@@ -65,6 +65,17 @@ public record Host(HostName name,
                                                   at)));
     }
 
+    /// This poll found a reservation that holds the host: the report keeps `at` as `reservedAt`.
+    public Host reserved(UtcInstant at) {
+        return new Host(name,
+                        state,
+                        hNominal,
+                        epoch,
+                        lastPoll,
+                        tunnel,
+                        report.map(last -> last.reservedAt(at)));
+    }
+
     /// `POST /api/v1/hosts/{h}/tunnel`.
     public Host withTunnel(TunnelEvent event) {
         return new Host(name, state, hNominal, epoch, lastPoll, Option.some(event), report);

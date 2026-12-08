@@ -12,13 +12,16 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// (`revoked-held`). Both alarm lists are open while the latest poll keeps them (§9: computed on read).
 /// `releasedAt` is the controller's time of the latest poll whose `free` was above the report before it (a slot was released), or of the host's first
 /// poll: the stored time from which a free slot is counted (`slot-unfilled`, C-QUEUE-CONVOY v2). It is absent in a report stored before it existed.
+/// `reservedAt` is the controller's time of the latest poll of the host in which a reservation held it (the head of the queue waits for the host's slot,
+/// so no ticket behind it is eligible there): a reservation that lifts makes the tickets behind it eligible from that time on (C-V277-R1).
 public record Report(long h,
                      long free,
                      List<String> localAlarms,
                      List<TicketId> revokedHeld,
-                     Option<UtcInstant> releasedAt) {
+                     Option<UtcInstant> releasedAt,
+                     Option<UtcInstant> reservedAt) {
     public static Report report(long h, long free, List<String> localAlarms, List<TicketId> revokedHeld) {
-        return new Report(h, free, List.copyOf(localAlarms), List.copyOf(revokedHeld), Option.none());
+        return new Report(h, free, List.copyOf(localAlarms), List.copyOf(revokedHeld), Option.none(), Option.none());
     }
 
     /// The report of a poll at `at` that follows `previous`: a `free` above the previous one (or no previous report) is a release at `at`.
@@ -28,7 +31,12 @@ public record Report(long h,
                                 List<TicketId> revokedHeld,
                                 Option<Report> previous,
                                 UtcInstant at) {
-        return new Report(h, free, List.copyOf(localAlarms), List.copyOf(revokedHeld), released(free, previous, at));
+        return new Report(h,
+                          free,
+                          List.copyOf(localAlarms),
+                          List.copyOf(revokedHeld),
+                          released(free, previous, at),
+                          previous.flatMap(Report::reservedAt));
     }
 
     private static Option<UtcInstant> released(long free, Option<Report> previous, UtcInstant at) {
@@ -36,6 +44,10 @@ public record Report(long h,
                                     ? Option.some(at)
                                     : last.releasedAt())
                        .or(Option.some(at));
+    }
+
+    public Report reservedAt(UtcInstant at) {
+        return new Report(h, free, localAlarms, revokedHeld, releasedAt, Option.some(at));
     }
 
     public boolean bookEmpty() {

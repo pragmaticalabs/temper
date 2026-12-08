@@ -35,7 +35,7 @@ class AlarmsListCoreTest {
 
     @Test
     void aRefusedOffer_opensOfferRefused_untilTheNextOffer() {
-        var refused = Ticket.ticket(Fixtures.submission("t00000000001", 0, 1, 0, 3600), 1, Waiting.waitingAfterRefusal("no-room"));
+        var refused = Ticket.ticket(Fixtures.submission("t00000000001", 0, 1, 0, 3600), 1, Waiting.waitingAfterRefusal("no-room", at(0)));
         var fleet = Fleet.fleet(List.of(active("h1", 10, 1, 0)));
 
         assertThat(list(List.of(refused), fleet, 10)).containsExactly("offer-refused(t00000000001)");

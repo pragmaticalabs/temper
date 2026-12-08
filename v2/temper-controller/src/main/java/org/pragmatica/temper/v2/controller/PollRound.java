@@ -77,14 +77,29 @@ public sealed interface PollRound {
                                          clock);
         var after = reported.stream().map(row -> offeredRow(row, admission)).toList();
 
-        return Answered.answered(host, issued, changedRows(read, after), statement, admission);
+        return Answered.answered(reserving(host, admission, clock),
+                                 issued,
+                                 changedRows(read, after),
+                                 statement,
+                                 admission);
+    }
+
+    /// A poll of `host` in which a reservation holds it: the report keeps the time, so a later lift of that reservation counts from the last such poll (C-V277-R1).
+    private static Host reserving(Host host, Admission admission, ReadClock clock) {
+        return admission.reservation()
+                        .filter(held -> held.host()
+                                            .equals(host.name()))
+                        .isPresent()
+               ? host.reserved(clock.now())
+               : host;
     }
 
     private static Ticket reportApplied(Ticket row, PollBody poll, HostName host, long epoch, ReadClock clock) {
         return unknownApplied(refusalApplied(casApplied(row.lapsed(clock), poll.accepted(), host, epoch),
                                              poll.refused(),
                                              host,
-                                             epoch),
+                                             epoch,
+                                             clock),
                               poll.unknown(),
                               host,
                               epoch,
@@ -102,14 +117,19 @@ public sealed interface PollRound {
                                (left, right) -> right);
     }
 
-    private static Ticket refusalApplied(Ticket row, List<Refused> refused, HostName host, long epoch) {
+    private static Ticket refusalApplied(Ticket row,
+                                         List<Refused> refused,
+                                         HostName host,
+                                         long epoch,
+                                         ReadClock clock) {
         return refused.stream()
                       .filter(entry -> entry.id()
                                             .equals(row.id()))
                       .reduce(row,
                               (current, entry) -> current.refusedBy(host,
                                                                     epoch,
-                                                                    entry.reason()),
+                                                                    entry.reason(),
+                                                                    clock.now()),
                               (left, right) -> right);
     }
 

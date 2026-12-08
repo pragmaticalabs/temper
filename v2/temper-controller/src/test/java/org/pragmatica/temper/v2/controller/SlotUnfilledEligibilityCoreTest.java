@@ -24,6 +24,11 @@ class SlotUnfilledEligibilityCoreTest {
                          Option.some(Report.report(h, free, List.of(), List.of(), Option.none(), at(releasedAfterT0))));
     }
 
+    /// h1 as its polls stored it: the reservation held it up to its poll at `reservedAfterT0`.
+    private static Host reservedUpTo(long reservedAfterT0) {
+        return active("h1", 30, 10, 0, 60).reserved(at(reservedAfterT0));
+    }
+
     private static List<String> alarms(List<Ticket> tickets, List<Host> hosts, long nowAfterT0) {
         return Alarms.list(tickets, Fleet.fleet(hosts), Option.none(), List.of(), clock(0, nowAfterT0))
                      .stream()
@@ -34,7 +39,7 @@ class SlotUnfilledEligibilityCoreTest {
 
     /// T submitted at 0, offered to h2 at 58, refused by h2 at `refusedAt` (back to `WAITING`). h1 is free since 0.
     private static List<Ticket> refusedAt(long refusedAt) {
-        return List.of(offered("t00000000001", "h2", 1, 1, 58).refusedBy(host("h2"), 1, "agent-failed"));
+        return List.of(offered("t00000000001", "h2", 1, 1, 58).refusedBy(host("h2"), 1, "agent-failed", at(refusedAt)));
     }
 
     private static List<Host> twoHosts() {
@@ -73,13 +78,19 @@ class SlotUnfilledEligibilityCoreTest {
         return List.of(head(offeredToH3), Ticket.waiting(submission("t00000000002", 0, 1, 0, 3600)));
     }
 
-    private static List<Host> liftFleet(long h3Free) {
-        return List.of(active("h1", 30, 10, 0, 60), active("h3", 30, h3Free, 60, 60));
+    private static List<Host> liftFleet(long h3Free, long reservedAfterT0) {
+        return List.of(reservedUpTo(reservedAfterT0), active("h3", 30, h3Free, 60, 60));
     }
 
     @Test
     void aReservationLiftedOneSecondAgo_opensNoSlotUnfilled() {
-        assertThat(alarms(behindHead(false), liftFleet(0), 59)).as("control: reserved, closed").isEmpty();
-        assertThat(alarms(behindHead(true), liftFleet(20), 61)).as("T eligible for h1 for 1 s only").isEmpty();
+        assertThat(alarms(behindHead(false), liftFleet(0, 59), 59)).as("control: reserved, closed").isEmpty();
+        assertThat(alarms(behindHead(true), liftFleet(20, 60), 61)).as("T eligible for h1 for 1 s only").isEmpty();
+    }
+
+    @Test
+    void aReservationLiftedForTheBoundPlusOneSecond_opensSlotUnfilled() {
+        assertThat(alarms(behindHead(true), liftFleet(20, 60), 91)).containsExactly("slot-unfilled(h1)");
+        assertThat(alarms(behindHead(true), liftFleet(20, 60), 90)).as("exactly the bound").isEmpty();
     }
 }
