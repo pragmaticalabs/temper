@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 final class ProvisionScenarios {
     /// The steps in the order the script runs them.
     static final List<String> STEPS = List.of("packages", "allow-lists", "user-temper", "linger", "user-tpc", "login-key", "mirror", "gate-files",
-                                              "sudoers", "etc-temper", "slices", "seed-host", "ledger");
+                                              "sudoers", "etc-temper", "seed-host", "ledger");
     /// `a` must run before `b`, with the reason. Every step is named in at least one pair, so moving any step past its partner is a violation.
     static final List<String[]> BEFORE = List.of(
             new String[] {"packages", "user-temper", "newuidmap and newgidmap exist before the first subuid user"},
@@ -32,10 +32,7 @@ final class ProvisionScenarios {
             new String[] {"gate-files", "sudoers", "the line never points at an absent broker"},
             new String[] {"gate-files", "ledger", "the ledger pins installed bytes, the gate's among them"},
             new String[] {"etc-temper", "ledger", "the ledger pins the installed inputs"},
-            new String[] {"user-temper", "slices", "user-<T>.slice names the uid"},
-            new String[] {"slices", "ledger", "the ledger is the LAST host write of the provisioner's own steps: a slices-only change gets its line (C-V247-R1 1a)"},
             new String[] {"seed-host", "ledger", "the ledger line is the LAST line and describes what seed-host left in the rows (C-V247-R1 addendum a)"},
-            new String[] {"slices", "seed-host", "seed-host's t_L lands on top of the infinity drop-in"},
             new String[] {"sudoers", "seed-host", "the gate is usable before seed-host acts"},
             new String[] {"login-key", "seed-host", "the host is reachable as temper before seed-host acts"});
     static final Pattern ACT = Pattern.compile("^act  (\\S+) done$", Pattern.MULTILINE);
@@ -45,7 +42,7 @@ final class ProvisionScenarios {
     static final List<String> FOREIGN = List.of("uid tpc not ours", "unlocked recorded temper", "unlocked recorded tpc", "cron.allow other content",
                                                 "at.allow other content", "symlinked authorized_keys", "foreign gate lib file", "foreign terms before uid temper",
                                                 "foreign ledger line 1", "ledger line 1 is gate", "ledger line 1 is restore", "ledger line 1 is an unknown word",
-                                                "foreign user slice drop-in", "rows differ after a run", "mirror is not a bare repository");
+                                                "rows differ after a run", "mirror is not a bare repository");
 
     private ProvisionScenarios() {}
 
@@ -111,10 +108,10 @@ final class ProvisionScenarios {
         assertThat(Files.readString(root.resolve("etc/temper/terms"))).as("<<result terms file is the commit's blob for the host>>").isEqualTo(ProvisionFixture.TERMS);
         assertThat(Files.exists(root.resolve("etc/temper/standing"))).as("<<result no standing file>>").isFalse();
         assertThat(Files.exists(root.resolve("etc/temper/hosts.map"))).as("<<result hosts.map is dropped (C-134N 2)>>").isFalse();
-        assertThat(Files.readString(root.resolve("etc/temper/admins"))).as("<<result admins is empty on a cloud host>>").isEmpty();
+        assertThat(Files.readString(root.resolve("etc/temper/admins"))).as("<<result admins holds the invoking owner and nobody else (C-V276-R1 2)>>").isEqualTo("owner\n");
         assertThat(java.nio.file.Files.getPosixFilePermissions(root.resolve("etc/temper/admins"))).as("<<result admins is root-only>>")
                                                                                                        .isEqualTo(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
-        assertThat(Files.readString(root.resolve("etc/systemd/system/user-" + temperUid + ".slice.d/90-temper.conf"))).contains("MemoryMax=infinity");
+        assertThat(Files.exists(root.resolve("etc/systemd/system/user-" + temperUid + ".slice.d/90-temper.conf"))).as("<<result the user slice cap is seed-host's alone (C-SH-PLAN 6)>>").isFalse();
         assertThat(Files.readString(root.resolve("etc/ssh/authorized_keys/temper"))).as("<<result login key at the root-owned path>>").isEqualTo(ProvisionFixture.KEY + "\n");
         assertThat(Files.exists(root.resolve("home/temper/.ssh"))).as("<<result nothing under ~temper/.ssh>>").isFalse();
         assertThat(Files.readString(root.resolve("etc/ssh/sshd_config.d/90-temper-login.conf"))).as("<<result sshd drop-in>>")
@@ -182,21 +179,6 @@ final class ProvisionScenarios {
 
         assertThat(f.snapshot()).as("<<dryWritesNothing root unchanged>>").isEqualTo(before);
         assertThat(f.traceText()).as("<<dryWritesNothing no tool called>>").isEmpty();
-    }
-
-    /// A host with `getent passwd aether` succeeding: refused before any write.
-    static void aetherRefused(Path script, Path work) throws Exception {
-        var f = fresh(work);
-
-        f.appendPasswd("aether:x:1001:1001:v1:/home/aether:/bin/bash");
-
-        var before = f.snapshot();
-        var r = f.live(script);
-
-        assertThat(r.rc()).as("<<aetherRefused r rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).contains("REFUSED").contains("v1 identity");
-        assertThat(f.snapshot()).as("<<aetherRefused root unchanged>>").isEqualTo(before);
-        assertThat(f.traceText()).as("<<aetherRefused no tool called>>").isEmpty();
     }
 
     /// A uid temper this provisioner did not make: refused, the root untouched.
@@ -381,7 +363,6 @@ final class ProvisionScenarios {
                 Files.writeString(mirror.resolve("HEAD"), "not a repository\n");
                 Files.delete(mirror.resolve("config"));
             }
-            case "foreign user slice drop-in" -> f.plant("etc/systemd/system/user-1001.slice.d/90-temper.conf", "[Slice]\nMemoryMax=1G\n");
             default -> throw new IllegalArgumentException(input);
         }
 
@@ -420,15 +401,17 @@ final class ProvisionScenarios {
         assertThat(f.traceText().lines().filter(l -> l.equals("seed-host apply")).count()).as("<<seed-host was called again>>").isEqualTo(2);
     }
 
-    /// The ledger holds a seed-host line written by hand, not by the fake: seed-host is SKIP and is not called again.
+    /// The ledger holds a seed-host line written by hand, not by the fake, whose terms md5 is the installed terms': seed-host is SKIP and is not called again.
     static void seedHostIsSkippedOnASeedHostLine(Path script, Path work) throws Exception {
         var f = fresh(work);
 
         assertThat(f.live(script).rc()).as("<<RUN-CRASH seed rule setup>>").isZero();
 
         var ledger = f.root.resolve("etc/temper/ledger");
+        var provision = Files.readString(ledger).lines().filter(l -> l.split(" ")[1].equals("provision")).findFirst().orElseThrow();
+        var fields = provision.split(" ");
 
-        Files.writeString(ledger, Files.readString(ledger).lines().filter(l -> l.split(" ")[1].equals("provision")).findFirst().orElseThrow() + "\n2026-02-02T00:00:00Z seed-host apply by-hand\n");
+        Files.writeString(ledger, provision + "\n2026-02-02T00:00:00Z seed-host " + fields[2] + " " + fields[3] + " by-hand " + fields[5] + "\n");
 
         var r = f.live(script);
 

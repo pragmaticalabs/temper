@@ -22,6 +22,7 @@ import org.pragmatica.temper.v2.ops.HermeticProcess;
 final class ProvisionFixture {
     static final Path SCRIPT = Path.of("..", "..", "ops", "v2", "provision", "temper-provision").toAbsolutePath().normalize();
     static final Path ROOT_IO = Path.of("..", "..", "ops", "v2", "lib", "root-io").toAbsolutePath().normalize();
+    static final Path INSTALL_WRITES = Path.of("..", "..", "ops", "v2", "lib", "install-writes").toAbsolutePath().normalize();
     static final String DIGEST = "ab".repeat(32);
     static final String Q0 = "8G";
     /// the login key file as the script names it: a path inside the root, read through root-io
@@ -59,6 +60,8 @@ final class ProvisionFixture {
         Files.createDirectories(tools);
         Files.writeString(root.resolve("etc/passwd"), "root:x:0:0:root:/root:/bin/bash\n");
         Files.writeString(root.resolve("etc/shadow"), "root:*:19000:0:99999:7:::\n");
+        Files.writeString(root.resolve("etc/group"), "root:x:0:\n");  // the real drift-read reads the group file
+        Files.writeString(root.resolve(".fake-root"), "");  // and refuses a DRIFT_ROOT without the marker
         Files.writeString(root.resolve("etc/ssh/sshd_config"), "# stock\nInclude /etc/ssh/sshd_config.d/*.conf\nPermitRootLogin no\n");
         Files.writeString(key, KEY + "\n");
         Files.writeString(trace, "");
@@ -85,6 +88,9 @@ final class ProvisionFixture {
         Files.createDirectories(src.resolve("ops/v2/lib"));
         Files.createDirectories(src.resolve("ops/v2/provision"));
         Files.copy(ROOT_IO, src.resolve("ops/v2/lib/root-io"));
+        if (Files.exists(INSTALL_WRITES)) {  // the real table: S3 reads it from the commit (C-V276-R3 1); without it the provisioner refuses
+            Files.copy(INSTALL_WRITES, src.resolve("ops/v2/lib/install-writes"));
+        }
         Files.writeString(src.resolve("ops/v2/provision/temper-provision"), "#!/usr/bin/python3 -IS\n# the provisioner, stand-in\n");
         Files.createDirectories(src.resolve("ops/v2/provision/terms"));
         Files.writeString(src.resolve("ops/v2/provision/terms/" + HOST + ".toml"), TERMS);
@@ -134,20 +140,51 @@ final class ProvisionFixture {
         // the ledger line; `seed.fail` fails after the partial write.
         Files.writeString(seed, """
                 #!/bin/bash
-                W="$(dirname "$PROVISION_ROOT")"
-                S="$PROVISION_ROOT/etc/systemd/system/temper.slice"
-                echo "seed-host $*" >> "$W/trace.log"
+                # argv (C-SH-PLAN 3, 5, 13, 15): apply --tip T --rev R --q0 Q [--through S] [--move] --root R --tools T --seam-anchor A --seam-uid U.
+                # The environment carries no PROVISION_ROOT: the root is read from --root only.
+                ARGV="$*"; ENV_ROOT="${PROVISION_ROOT-unset}"; VERB=$1; shift
+                R=""; TIP=""; REV=""
+                while [ $# -gt 0 ]; do
+                  case $1 in --root) R=$2; shift;; --tip) TIP=$2; shift;; --rev) REV=$2; shift;; esac
+                  shift
+                done
+                [ -n "$R" ] || { echo "seed-host: no --root" >&2; exit 2; }
+                W="$(dirname "$R")"
+                S="$R/etc/systemd/system/temper.slice"
+                echo "seed-host $VERB" >> "$W/trace.log"
+                echo "$ARGV" >> "$W/seed-argv.log"
+                echo "PROVISION_ROOT=$ENV_ROOT" >> "$W/seed-env.log"
                 if [ -e "$S" ]; then echo "seed-host sees temper.slice $(md5sum < "$S" | cut -d' ' -f1)" >> "$W/trace.log"; else echo "seed-host sees temper.slice absent" >> "$W/trace.log"; fi
                 [ -e "$W/seed.noop" ] && exit 0
                 if [ -e "$W/seed.faithful" ]; then
-                  sed -i 's/<A>/7777/g' "$PROVISION_ROOT/etc/temper/host-gates.rows"
-                  mkdir -p "$PROVISION_ROOT/etc/systemd/system"
+                  sed -i 's/<A>/7777/g' "$R/etc/temper/host-gates.rows"
+                  mkdir -p "$R/etc/systemd/system"
                   printf '[Unit]\\nDescription=temper party\\n\\n[Slice]\\nMemoryMax=seed\\nDelegate=yes\\n' > "$S"
                 fi
                 [ -e "$W/seed.fail" ] && { echo "seed-host: partial write" >&2; exit 1; }
-                echo "2026-01-01T00:00:00Z seed-host 00000000000000000000000000000000 00000000000000000000000000000000 r1 0000000000000000000000000000000000000000" >> "$PROVISION_ROOT/etc/temper/ledger"
+                # the line describes the installed bytes (lane-sh-c's I7): `<utc> seed-host <md5 rows> <md5 terms> <rev> <tip>`
+                echo "2026-01-01T00:00:00Z seed-host $(md5sum < "$R/etc/temper/host-gates.rows" | cut -d' ' -f1) $(md5sum < "$R/etc/temper/terms" | cut -d' ' -f1) $REV $TIP" >> "$R/etc/temper/ledger"
                 """);
         Files.setPosixFilePermissions(seed, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
+    /// A new commit whose drift-read is `source` (tip() moves). S3's reader is loaded from the commit, never the working tree.
+    void commitDriftRead(String source) throws IOException, InterruptedException {
+        Files.writeString(src.resolve("ops/v2/gate/lib/drift-read"), source);
+        git("add", ".");
+        git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "drift-read");
+    }
+
+    /// The commit carries the REAL gate/lib/drift-read (C-V276-R1 4): S3 then runs the production reader through the provisioner, python3 -IS - s3 on stdin.
+    void commitRealDriftRead() throws IOException, InterruptedException {
+        commitDriftRead(Files.readString(Path.of("..", "..", "ops", "v2", "gate", "lib", "drift-read").toAbsolutePath().normalize()));
+    }
+
+    /// `name` holds a sudo rule `(ALL : ALL) ALL` as the real `sudo -l -U name` prints it; the account is added to the passwd file (uid `uid`).
+    void sudoer(String name, int uid) throws IOException {
+        appendPasswd(name + ":x:" + uid + ":" + uid + "::/home/" + name + ":/bin/bash");
+        Files.writeString(work.resolve("sudo." + name), "Matching Defaults entries for " + name + " on fixture:\n    env_reset\n\nUser " + name
+                                                      + " may run the following commands on fixture:\n    (ALL : ALL) ALL\n");
     }
 
     /// The commit no longer holds provision/seed-host (a new commit; tip() moves).
@@ -174,6 +211,15 @@ final class ProvisionFixture {
                 [ "$1" = --reuid=temper ] && [ "$2" = --regid=temper ] && [ "$3" = --init-groups ] || { echo "setpriv: bad drop" >&2; exit 1; }
                 shift 3
                 exec "$@"
+                """);
+        // S3's reader runs under it: the real interpreter, so the committed drift-read source is what executes
+        tool("python3", "env | grep '^DRIFT_' | sed 's/=.*//' | sort > \"$WORK/s3-env.log\"\nexec %s \"$@\"\n".formatted(Stream.of("/usr/bin/python3", "/bin/python3", "/usr/local/bin/python3").filter(p -> Files.isExecutable(Path.of(p))).findFirst().orElse("/usr/bin/python3")));
+        // the real drift-read's sudo read (`sudo -l -U NAME`): a rule file `sudo.NAME` in the work directory is the answer, none is "not allowed" (rc 1)
+        tool("sudo", """
+                [ "$1" = -l ] && [ "$2" = -U ] || { echo "sudo: bad call $*" >&2; exit 2; }
+                echo "sudo $* PATH=$PATH" >> "$WORK/sudo-calls.log"
+                if [ -e "$WORK/sudo.$3" ]; then command -p cat "$WORK/sudo.$3"; exit 0; fi  # the reader runs tools with PATH = the tool dir alone
+                echo "User $3 is not allowed to run sudo on fixture." ; exit 1
                 """);
         tool("test", "exec /usr/bin/test \"$@\"\n");
         // `find /var/spool/cron -mindepth 2 -maxdepth 2 -path /var/spool/cron/crontabs/* -type f -printf '%u\t%f\0'`: the owner is the file's name unless
@@ -219,10 +265,11 @@ final class ProvisionFixture {
                 """);
         tool("getent", """
                 db=$1; name=$2
-                case $db in passwd|shadow) ;; *) exit 1;; esac
-                [ "$db" = passwd ] && [ -e "$WORK/getent.garble" ] && [ "$name" = "$(cat "$WORK/getent.garble")" ] && { echo "$name:x"; exit 0; }
-                [ "$db" = passwd ] && [ -e "$WORK/getent.fail" ] && [ "$name" = "$(cat "$WORK/getent.fail")" ] && { echo "getent: backend unreachable" >&2; exit 3; }
-                line=$(grep "^$name:" "$PROVISION_ROOT/etc/$db" 2>/dev/null | head -1)
+                echo "getent $*" >> "$WORK/getent-calls.log"
+                case $db in passwd|shadow|group) ;; *) exit 1;; esac
+                [ "$db" = passwd ] && [ -e "$WORK/getent.garble" ] && [ "$name" = "$(command -p cat "$WORK/getent.garble")" ] && { echo "$name:x"; exit 0; }
+                [ "$db" = passwd ] && [ -e "$WORK/getent.fail" ] && [ "$name" = "$(command -p cat "$WORK/getent.fail")" ] && { echo "getent: backend unreachable" >&2; exit 3; }
+                line=$(command -p grep "^$name:" "$PROVISION_ROOT/etc/$db" 2>/dev/null | command -p head -1)  # the reader runs tools with PATH = the tool dir alone
                 [ -n "$line" ] || exit 2
                 echo "$line"
                 """);
@@ -329,7 +376,7 @@ final class ProvisionFixture {
     private void tool(String name, String body) throws IOException {
         var p = tools.resolve(name);
 
-        Files.writeString(p, "#!/bin/bash\nWORK=\"$(cd \"$(dirname \"$0\")/..\" && pwd)\"; PROVISION_ROOT=\"$WORK/root\"; TRACE=\"$WORK/trace.log\"\n" + body);
+        Files.writeString(p, "#!/bin/bash\nWORK=\"$(cd \"$(command -p dirname \"$0\")/..\" && pwd)\"; PROVISION_ROOT=\"$WORK/root\"; TRACE=\"$WORK/trace.log\"\n" + body);
         Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 

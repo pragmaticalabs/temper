@@ -16,6 +16,8 @@ import org.pragmatica.temper.v2.ops.HermeticProcess;
 final class GateScripts {
     static final Path LIB = Path.of("..", "..", "ops", "v2", "gate", "lib").toAbsolutePath().normalize();
     static final Path DRIFT_READ = LIB.resolve("drift-read");
+    /// the installers' one write table (C-V276-R3 1): drift-read's s3 reads it from DRIFT_INSTALL_WRITES
+    static final Path INSTALL_WRITES = Path.of("..", "..", "ops", "v2", "lib", "install-writes").toAbsolutePath().normalize();
 
     record Out(int rc, String out, String err) {}
 
