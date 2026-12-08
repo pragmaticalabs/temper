@@ -451,6 +451,39 @@ class AgentInstallTest {
         }
     }
 
+    /// C-STK-R4: put()'s `[ ! -L "$dest" ]` guard. Each unit or limits path is a symlink to a victim that every OTHER no-op check accepts: a regular file,
+    /// the right bytes, mode 0644 set with chmod (never left to the umask). The link is never taken as the installed file: it is replaced by a regular
+    /// 0644 file, and the victim keeps its bytes and its mode.
+    @Test
+    void aSymlinkToAVictimThatPassesEveryOtherCheck_isNotTakenAsInstalled_andTheVictimIsUntouched(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var outside = Files.createDirectories(dir.resolve("outside"));
+        var victims = new LinkedHashMap<Path, String>();
+        var i = 0;
+
+        for (var e : written(host).entrySet()) {
+            var victim = outside.resolve("victim" + i++);
+
+            Files.writeString(victim, e.getValue());
+            Files.setPosixFilePermissions(victim, PosixFilePermissions.fromString("rw-r--r--"));
+            Files.createDirectories(e.getKey().getParent());
+            Files.createSymbolicLink(e.getKey(), victim);
+            victims.put(victim, e.getValue());
+        }
+
+        var out = host.live(host.bundle(TIP, "jar"), TIP);
+
+        assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
+        for (var e : written(host).entrySet()) {
+            assertThat(Files.isSymbolicLink(e.getKey())).as("%s: a symlink is never the installed file, however its target looks", e.getKey()).isFalse();
+            assertThat(mode(e.getKey())).isEqualTo("rw-r--r--");
+        }
+        for (var v : victims.entrySet()) {
+            assertThat(Files.readString(v.getKey())).as("%s: the victim's bytes", v.getKey()).isEqualTo(v.getValue());
+            assertThat(mode(v.getKey())).as("%s: the victim's mode", v.getKey()).isEqualTo("rw-r--r--");
+        }
+    }
+
     @Test
     void source_relinksByRename_neverByUnlinkThenLink() throws Exception {
         var code = String.join("\n", Files.readAllLines(SCRIPT));
