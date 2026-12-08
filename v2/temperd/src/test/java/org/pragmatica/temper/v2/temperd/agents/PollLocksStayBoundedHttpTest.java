@@ -60,9 +60,12 @@ class PollLocksStayBoundedHttpTest extends AgentsTestBase {
 
     /// C-V277-R1 item 3: the oldest-first order comes from the query's ORDER BY, not from where the rows happen to sit in the table. The 200 tickets are
     /// stored newest first (the heap order is the reverse of the walk order), so a read of "the first K rows" offers the 64 newest and not the oldest.
+    /// The partial index `tickets_waiting_order` is dropped for this test: with it the planner can return the rows in the walk's order whatever the query
+    /// says (the first run of this test under a query with no ORDER BY passed for that reason).
     @Test
     void poll_withTheQueueStoredNewestFirst_offersTheOldestTicket() throws Exception {
         insertHost(HOST_A, "ACTIVE", 1);
+        sql("DROP INDEX tickets_waiting_order");
         insertWaitingNewestFirst(WAITING);
 
         var answer = answer(post(HOST_A, pollFree(1, 1, List.of())));
