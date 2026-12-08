@@ -48,13 +48,15 @@ class SeedHostPortsTest {
 
     @Test
     void aStockHostWithASymlinkedXdgUserDirectoryIsSeededAtTheRealSystemdPath() throws Exception {
-        assertThat(fx.root.resolve("etc/xdg/systemd/user")).as("<<the fixture models the stock host>>").isSymbolicLink();
+        assertThat(Files.isSymbolicLink(fx.root.resolve("etc/xdg/systemd/user"))).as("<<the fixture models the stock host>>").isTrue();
 
         var out = fx.apply();
 
         assertThat(out.rc()).as(out.out()).isZero();
-        assertThat(fx.root.resolve(DROPIN)).isRegularFile().isNotSymbolicLink();
-        assertThat(fx.root.resolve("etc/systemd/user/temper-docker.service.d")).isDirectory().isNotSymbolicLink();
+        assertThat(fx.root.resolve(DROPIN)).isRegularFile();
+        assertThat(Files.isSymbolicLink(fx.root.resolve(DROPIN))).isFalse();
+        assertThat(fx.root.resolve("etc/systemd/user/temper-docker.service.d")).isDirectory();
+        assertThat(Files.isSymbolicLink(fx.root.resolve("etc/systemd/user/temper-docker.service.d"))).isFalse();
     }
 
     @Test
