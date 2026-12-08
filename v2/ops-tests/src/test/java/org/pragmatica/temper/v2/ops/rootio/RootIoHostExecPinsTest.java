@@ -85,7 +85,14 @@ class RootIoHostExecPinsTest {
                          Arguments.of("docker", withArg(PG_RUN, 24, "evil@sha256:" + "0".repeat(64))),
                          Arguments.of("docker", withArg(PG_RUN, 24, "postgres:16@sha256:" + "ab".repeat(32))),
                          Arguments.of("docker", new String[]{"start", "temper-pg"}), Arguments.of("docker", new String[]{"inspect", "--format", "{{.State.Running}}", "temper-pg"}),
-                         Arguments.of("getent", new String[]{"shadow", "root"}));
+                         Arguments.of("getent", new String[]{"shadow", "root"}),
+                         // C-STK-R2: the tunnel row's HostId slot refuses each of these
+                         tunnelShow("sshd.service"), tunnelShow("temper-tunnel@-x.service"), tunnelShow("temper-tunnel@../x.service"),
+                         tunnelShow("temper-tunnel@a/b.service"), tunnelShow("temper-tunnel@" + "a".repeat(64) + ".service"), tunnelShow("cloudbb-9"));
+    }
+
+    private static Arguments tunnelShow(String unit) {
+        return Arguments.of("systemctl", new String[]{"show", "-p", "NeedDaemonReload", unit});
     }
 
     @ParameterizedTest(name = "{0} {1}")
@@ -102,6 +109,20 @@ class RootIoHostExecPinsTest {
 
         assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
         assertThat(Files.exists(fx.tools.resolve(tool + ".ran"))).as("<<the refused tool was never started>>").isFalse();
+    }
+
+    /// C-STK-R2: the tunnel row runs for a host of the one grammar, 63 characters included
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("tunnelUnits")
+    void theTunnelShowRunsForAHostOfTheOneGrammar(String unit) throws Exception {
+        var path = fx.tool("systemctl", "echo NeedDaemonReload=no");
+        var out = fx.call().run("host-exec", "--", path.toString(), "show", "-p", "NeedDaemonReload", unit);
+
+        assertThat(out.rc()).as(out.err()).isZero();
+    }
+
+    static Stream<String> tunnelUnits() {
+        return Stream.of("temper-tunnel@cloudbb-9.service", "temper-tunnel@" + "a".repeat(63) + ".service");
     }
 
     @Test

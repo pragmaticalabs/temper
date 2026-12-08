@@ -44,7 +44,7 @@ FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "useradd": "/usr/sbin/useradd", "systemctl": "/usr/bin/systemctl", "docker": "/usr/bin/docker",
               "curl": "/usr/bin/curl", "temper-keys": LIB + "/install/temper-keys", "ss": "/usr/bin/ss", "journalctl": "/usr/bin/journalctl", "test": "/usr/bin/test",
               "temper-terms": LIB + "/terms/temper-terms"}  # root runs temper-terms from LIB only, never from a temper-owned path
-HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+HOST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")  # C-STK-R2: root-io's HostId grammar, pinned equal by table_walk mirror; fullmatch only
 
 
 class Refuse(Exception):

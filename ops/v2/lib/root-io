@@ -93,10 +93,20 @@ class Figure:
         self.prefix = prefix
 
 
+class HostId:
+    """the second non-constant slot kind (C-STK-R2), and the only one besides Figure: the fixed frame `temper-tunnel@` + a HOST_ID + `.service`, used in the
+    tunnel rows only (table_walk refuses it on any other row). HOST_ID is the one host grammar: temper-install's CLI parses HOST with the same pattern, which
+    table_walk's mirror pins equal; a leading alnum (never a flag), at most 63 characters, no "/" and no all-dots name."""
+    PREFIX, SUFFIX = "temper-tunnel@", ".service"
+
+
+HOST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")  # used with fullmatch only
+
+
 # THE named constant sets (C-STK-R1 1). temper-install names each of these values as its own constant; RootIoHostExecPinsTest pins them equal (mirror).
 PINS = {
     "user": ("temperd",),  # the static system user of temperd.service (G4)
-    "unit": ("temperd.service",),  # the unit temper-install owns; #275's tunnel units and sshd are on no row
+    "unit": ("temperd.service",),  # the unit temper-install owns; sshd is on no row, #275's tunnel instances only through HostId
     "pg_name": ("temper2-pg",),  # THE one name of v2's container and volume (I1): never v1's temper-pg
     "pg_label": ("org.pragmatica.temper=v2",),
     "pg_image": ("postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a",),  # G8: by digest (postgres:16, Docker Hub 2026-12-08)
@@ -128,6 +138,9 @@ def pin_values(names):
 def slot_allows(slot, arg, vals):
     if isinstance(slot, Pin):
         return arg in vals.get(slot.name, ())
+    if isinstance(slot, HostId):
+        host = arg[len(HostId.PREFIX):-len(HostId.SUFFIX)] if arg.startswith(HostId.PREFIX) and arg.endswith(HostId.SUFFIX) else ""
+        return HOST_ID.fullmatch(host) is not None
     if isinstance(slot, Figure):
         digits = arg[len(slot.prefix):]
         return arg.startswith(slot.prefix) and 0 < len(digits) <= 19 and digits.isdigit() and digits.isascii() and digits[0] != "0"
@@ -145,7 +158,8 @@ HOST_EXEC = {
     "journalctl": [("-u", UNIT, "--no-pager", "-n", "50")],
     "ss": [("-ltn",)],
     "test": [("-x", Pin("binary"))],
-    "systemctl": [("daemon-reload",), ("--quiet", "enable", "--now", UNIT), ("restart", UNIT), ("show", "-p", Pin("show_props"), UNIT)],
+    "systemctl": [("daemon-reload",), ("--quiet", "enable", "--now", UNIT), ("restart", UNIT), ("show", "-p", Pin("show_props"), UNIT),
+                  ("show", "-p", "NeedDaemonReload", HostId())],  # #275's tunnel row: does systemd hold an older copy of the template (C-STK-R2)
     "docker": [("ps", "-a", "--format", "{{.Names}}"), ("volume", "ls", "--format", "{{.Name}}"), ("inspect", "--format", Pin("inspect_format"), PGN),
                ("volume", "inspect", "--format", '{{index .Labels "org.pragmatica.temper"}}', PGN), ("volume", "create", "--label", Pin("pg_label"), PGN),
                ("start", PGN), ("exec", PGN, "pg_isready", "-q", "-U", Pin("pg_user"), "-d", Pin("pg_db")),
