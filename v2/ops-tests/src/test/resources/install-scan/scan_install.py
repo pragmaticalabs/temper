@@ -40,7 +40,7 @@ METHODS = {"decode", "encode", "splitlines", "split", "join", "startswith", "end
 # data attributes: the context, argparse's namespace, CompletedProcess, ZipInfo, SystemExit
 DATA_ATTRS = {"args", "root", "tools", "seam", "trusted_uid", "rio_opts", "acting", "changing", "zip", "sha256", "tip", "src", "subcommand", "live", "seam_anchor",
               "seam_uid", "returncode", "stdout", "stderr", "code", "filename",
-              "pg", "gen", "figs", "was_active", "pg_image", "java_home", "ready_timeout", "health_url"}  # temperd's plan-to-act data and its arguments
+              "pg", "gen", "figs", "was_active", "java_home", "ready_timeout"}  # temperd's plan-to-act data and its arguments
 SELF_ATTRS = {"args", "root", "tools", "seam", "trusted_uid", "rio_opts", "acting", "changing"}  # `self.X = ..` inside class Ctx only
 OWN_STORES = {("ctx", "acting"), ("args", "subcommand"), ("ctx", "pg"), ("ctx", "gen"), ("ctx", "figs"), ("ctx", "was_active")}  # main() and the temperd steps set these data attributes
 CLASSES = {"Ctx": (), "Refuse": ("Exception",), "Failed": ("Exception",)}

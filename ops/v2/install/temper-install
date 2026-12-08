@@ -473,6 +473,12 @@ SUBCOMMANDS["terms"] = (terms_args, terms_steps)
 TEMPERD = "temperd"  # the static system user of temperd.service (C-INSTALL-PLAN G4): never the user `temper`, whose jobs must not read temperd's key
 PG = "temper2-pg"  # THE one name of the container and of its volume (I1): v1's temper-pg is never named here
 PG_LABEL = "org.pragmatica.temper=v2"
+UNIT_NAME = "temperd.service"
+# root-io's table admits these values and no others (its PINS, C-STK-R1 1; RootIoHostExecPinsTest pins them equal): the image by digest (G8),
+# the controller's ready URL and its installed binary
+PG_IMAGE = "postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
+HEALTH_URL = "http://127.0.0.1:8443/__terra/health/ready"  # [guess] plain http: terra.toml sets a port and no TLS
+TERRA = "/srv/temper/controller/bin/terra"
 V1_PG_PORTS = (55432, 55433)  # v1's temper-pg and temper-pg-acc
 ENV_FILE = INPUT_DIR + "/temperd.env"  # root:root 0600, read by PID 1 as EnvironmentFile=; its content is never read here
 PG_PW = INPUT_DIR + "/temper2-pg.pw"  # root:root 0600; reaches the container as POSTGRES_PASSWORD_FILE
@@ -488,23 +494,15 @@ KEYS_GEN = INPUT_DIR + "/keys.gen"  # temper-keys' stamp: `<switching|complete> 
 PG_GEN = INPUT_DIR + "/temper2-pg.gen"  # [guess: place] the generation temper2-pg's role password was set at: `<16 hex>`, root:root 0644, never a password or a hash
 KEYS_GEN_FORM = re.compile(rb"(switching|complete) (controller|agent) ([0-9a-f]{16})\n")
 PG_GEN_FORM = re.compile(rb"[0-9a-f]{16}\n")
-IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
 JAVA_HOME = re.compile(r"^/[A-Za-z0-9._/-]*$")
 IPV4 = re.compile(r"^(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})$")
 DIGITS = re.compile(r"^[0-9]+$")
-HEALTH_URL = re.compile(r"^http://127\.0\.0\.1:[0-9]{1,5}/[A-Za-z0-9._/-]*$")
 VOLUME_LABEL = '{{index .Labels "org.pragmatica.temper"}}'
 CONTAINER_LABEL = '{{index .Config.Labels "org.pragmatica.temper"}}'
 RUNNING = "{{.State.Running}}"
 MOUNTS = "{{range .Mounts}}{{.Name}}{{end}}"
 ADDRESS = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
 IMAGE_OF = "{{.Config.Image}}"
-
-
-def image_arg(v):
-    if not IMAGE.match(v):
-        raise argparse.ArgumentTypeError("--pg-image must be pinned by digest: NAME[:TAG]@sha256:<64 hex> (G8)")
-    return v
 
 
 def java_home_arg(v):
@@ -517,12 +515,6 @@ def seconds_arg(v):
     if not DIGITS.match(v) or int(v) < 1 or int(v) > 3600:
         raise argparse.ArgumentTypeError("--ready-timeout is 1 to 3600 seconds")
     return int(v)
-
-
-def health_url_arg(v):
-    if not HEALTH_URL.match(v):
-        raise argparse.ArgumentTypeError("--health-url is an http URL on 127.0.0.1 (the table of root-io's host-exec runs curl against nothing else)")
-    return v
 
 
 def pg_names(ctx):
@@ -546,10 +538,8 @@ def pg_names(ctx):
 
 
 def add_temperd_args(ap):
-    ap.add_argument("--pg-image", required=True, type=image_arg)
     ap.add_argument("--java-home", required=True, type=java_home_arg)  # [guess] Terra's launcher needs JAVA_HOME (F1); the host's JDK 25 path
     ap.add_argument("--ready-timeout", type=seconds_arg, default=120)
-    ap.add_argument("--health-url", type=health_url_arg, default="http://127.0.0.1:8443/__terra/health/ready")  # [guess] plain http: terra.toml sets a port and no TLS
 
 
 def derive(ctx, *argv):
@@ -593,7 +583,7 @@ def unit_text(java_home):
             "ExecStartPre=+@KEYS_CHECK@\n"
             "# Invariant: never started without a byte MemoryMax. The figure comes only from temper-terms (10-limits.conf), never from this file.\n"
             "ExecStartPre=/bin/sh -c 'm=$$(systemctl show -p MemoryMax --value %n) && case \"$$m\" in \"\"|*[!0-9]*) exit 1;; esac'\n"
-            "ExecStart=/bin/sh /srv/temper/controller/bin/terra\n"
+            "ExecStart=/bin/sh " + TERRA + "\n"
             "Restart=on-failure\n"
             "RestartSec=5\n\n"
             "[Install]\nWantedBy=multi-user.target\n").replace("@JAVA_HOME@", java_home).replace("@KEYS_CHECK@", KEYS_CHECK).encode()
@@ -648,7 +638,7 @@ def plan_preflight(ctx):
     r = rio(ctx, "host-exec", "--", ctx.tool("temper-keys"), "check", "controller")
     if r.returncode != 0:
         raise Refuse("temper-keys check controller did not pass (root-io rc %d): the key set is not one generation, or not placed" % r.returncode)
-    host_read(ctx, "test", "-x", CONTROLLER + "/bin/terra")  # an unreadable answer (rc 1) is a REFUSE: the controller is not installed
+    host_read(ctx, "test", "-x", TERRA)  # an unreadable answer (rc 1) is a REFUSE: the controller is not installed
     ctx.figs = {"memory_max": derive(ctx, "derive", TEMPERD, "memory_max"), "memory_min": derive(ctx, "derive", TEMPERD, "memory_min"),
                 "xmx": derive(ctx, "derive", TEMPERD, "xmx"), "pg_memory": derive(ctx, "get", "P")}  # [guess] P is the database's memory
     return "SKIP", "key files 0600 root-owned, controller installed, figures read from temper-terms", ""
@@ -686,7 +676,7 @@ def plan_pg(ctx):
             raise Refuse("keys generation %s is not the one %s's role password was set at (%s): the database still accepts the old password; run the ALTER ROLE "
                          "step of the pg rotation runbook (temper-install --help), then the controller may start" % (ctx.gen, PG, rec or "not recorded"))
     if PG in containers:
-        for fmt, want, what in ((MOUNTS, PG, "mounts a volume other than " + PG), (IMAGE_OF, ctx.args.pg_image, "runs another image"),
+        for fmt, want, what in ((MOUNTS, PG, "mounts a volume other than " + PG), (IMAGE_OF, PG_IMAGE, "runs another image"),
                                 (CONTAINER_LABEL, "v2", "lacks the label " + PG_LABEL)):
             if docker_lines(ctx, "inspect", "--format", fmt, PG) != [want]:
                 raise Refuse("container %s %s" % (PG, what))
@@ -697,7 +687,7 @@ def plan_pg(ctx):
         raise Refuse("port %d is already bound" % ctx.pg["port"])
     if PG in containers:
         return "DO", "docker start %s" % PG, "docker stop %s (the volume is kept)" % PG
-    return "DO", "docker volume + container %s on 127.0.0.1:%d, image %s" % (PG, ctx.pg["port"], ctx.args.pg_image), "docker stop %s (the volume is kept)" % PG
+    return "DO", "docker volume + container %s on 127.0.0.1:%d, image %s" % (PG, ctx.pg["port"], PG_IMAGE), "docker stop %s (the volume is kept)" % PG
 
 
 def port_busy(ctx, busy):
@@ -746,7 +736,7 @@ def act_unit(ctx):
 
 
 def show(ctx, *props):
-    present, out = host_read(ctx, "systemctl", "show", "-p", ",".join(props), "temperd.service")
+    present, out = host_read(ctx, "systemctl", "show", "-p", ",".join(props), UNIT_NAME)
     return {l.split("=", 1)[0]: l.split("=", 1)[1] for l in out.decode("utf-8", "replace").splitlines() if "=" in l} if present else {}
 
 
@@ -761,17 +751,17 @@ def plan_start(ctx):
 def act_start(ctx):
     a = ctx.args
     run_host(ctx, "systemctl", "daemon-reload")
-    run_host(ctx, "systemctl", "--quiet", "enable", "--now", "temperd.service")
+    run_host(ctx, "systemctl", "--quiet", "enable", "--now", UNIT_NAME)
     if ctx.was_active:
-        run_host(ctx, "systemctl", "restart", "temperd.service")
+        run_host(ctx, "systemctl", "restart", UNIT_NAME)
     deadline = time.time() + a.ready_timeout
     ready = False
     for _ in range(a.ready_timeout):
-        ready = ready or (time.time() < deadline and rio(ctx, "host-exec", "--", ctx.tool("curl"), "-fsS", "--max-time", "5", a.health_url).returncode == 0)
+        ready = ready or (time.time() < deadline and rio(ctx, "host-exec", "--", ctx.tool("curl"), "-fsS", "--max-time", "5", HEALTH_URL).returncode == 0)
         if not ready and time.time() < deadline:
             time.sleep(1)
     if not ready:
-        raise Failed("temperd did not become ready within %d s: %s" % (a.ready_timeout, a.health_url))
+        raise Failed("temperd did not become ready within %d s: %s" % (a.ready_timeout, HEALTH_URL))
     address = pg_address(ctx)
     got = show(ctx, "User", "IPAddressDeny", "IPAddressAllow", "MemoryMax")
     if got.get("User") != TEMPERD:
@@ -782,7 +772,7 @@ def act_start(ctx):
         raise Failed("systemd reports IPAddressAllow=%r: not localhost and %s (I4)" % (got.get("IPAddressAllow", ""), address))
     if got.get("MemoryMax") != str(ctx.figs["memory_max"]):
         raise Failed("systemd reports MemoryMax=%r, not the derived figure (I5)" % got.get("MemoryMax"))
-    journal = run_host(ctx, "journalctl", "-u", "temperd.service", "--no-pager", "-n", "50").stdout.decode("utf-8", "replace").strip().splitlines()
+    journal = run_host(ctx, "journalctl", "-u", UNIT_NAME, "--no-pager", "-n", "50").stdout.decode("utf-8", "replace").strip().splitlines()
     if not journal:
         raise Failed("journalctl -u temperd.service shows nothing: the unit never logged a start")
     print("journal: " + journal[-1][:200])
