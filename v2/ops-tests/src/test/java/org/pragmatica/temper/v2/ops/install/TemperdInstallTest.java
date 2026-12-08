@@ -429,11 +429,13 @@ class TemperdInstallTest {
     }
 
     // C-INSTALL-TUNNEL (2): ONE source of the names. Either side changed alone must show: the argv follows the file, and a file that cannot be read refuses.
+    // C-STK-R1 2: root-io's pg rows take user, db and port from the SAME file (one member each), so the table follows it too; the file is in temper-keys'
+    // one form (no comment line: root-io and temper-keys read that form only).
     @Test
     void theDockerArgvFollowsTheNamesFile() throws Exception {
         var fx = fx();
 
-        fx.plant(InstallFixture.NAMES_FILE, "# test names\nuser app_u\ndb app_db\nport 55500\n");
+        fx.plant(InstallFixture.NAMES_FILE, "user app_u\ndb app_db\nport 55500\n");
 
         var r = fx.temperd(true);
 
