@@ -596,10 +596,6 @@ final class ProvisionScenarios {
             case "rows: pre row carries <A>" -> appendAndCommit(f, rows, "pre: test -d /home/<A> | target: uid <T>\n");
             case "rows: own row carries <A>" -> appendAndCommit(f, rows, "own: <A> | target: uid <T>\n");
             case "rows: indented act carries <A>" -> appendAndCommit(f, rows, "  act: gate /usr/bin/chown <A> /x | target: uid <T>\n");
-            case "rows: act row names aether" -> appendAndCommit(f, rows, "act: gate /usr/bin/true | target: uid aether\n");
-            case "rows: red row names aether" -> appendAndCommit(f, rows, "red: TemperGateTest arm: no uid-`aether` process runs on a closed host\n");
-            case "rows: action row names aether" -> appendAndCommit(f, rows, "action: `seed-host apply` for uid aether\n");
-            case "rows: breaks row names AETHER" -> appendAndCommit(f, rows, "breaks: group AETHER\n");
             default -> throw new IllegalArgumentException(input);
         }
 

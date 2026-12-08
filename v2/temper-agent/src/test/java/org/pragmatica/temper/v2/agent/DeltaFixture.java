@@ -14,6 +14,7 @@ final class DeltaFixture {
     private long ownOom;
     private long ownOomKill;
     private long depOomKill;
+    private long serviceOomKill;
     private boolean dockerRestarted;
     private boolean journalGlobalKill;
 
@@ -44,6 +45,7 @@ final class DeltaFixture {
 
     DeltaFixture dep(long kills) {
         depOomKill = kills;
+        serviceOomKill = kills;
         return this;
     }
 
@@ -58,6 +60,6 @@ final class DeltaFixture {
     }
 
     WindowDeltas deltas() {
-        return WindowDeltas.windowDeltas(vmstat, roots, queueOomLocal, ownOom, ownOomKill, depOomKill, dockerRestarted, journalGlobalKill);
+        return WindowDeltas.windowDeltas(vmstat, roots, queueOomLocal, ownOom, ownOomKill, depOomKill, serviceOomKill, dockerRestarted, journalGlobalKill);
     }
 }

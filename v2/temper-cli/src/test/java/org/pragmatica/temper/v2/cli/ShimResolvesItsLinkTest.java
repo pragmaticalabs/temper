@@ -10,7 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// N3 (D:1575-1577): `~/.local/bin/temper` is a link to the shim, and the shim finds `../lib/temper-cli.jar` next to the shim it
-/// links to, not next to the link. No TEMPER_JAR here: the default jar path is the thing measured.
+/// links to, not next to the link. The jar path is fixed, so it is the thing measured.
 class ShimResolvesItsLinkTest {
     @TempDir
     Path dir;

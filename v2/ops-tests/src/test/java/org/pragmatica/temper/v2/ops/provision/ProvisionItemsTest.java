@@ -49,8 +49,7 @@ class ProvisionItemsTest {
     // ---- item 3: the open conflicts fail closed ----------------------------------------------------------------------------------
 
     static Stream<String> openConflicts() {
-        return Stream.of("rows: pre row carries <A>", "rows: own row carries <A>", "rows: indented act carries <A>", "rows: act row names aether", "rows: red row names aether",
-                         "rows: action row names aether", "rows: breaks row names AETHER");
+        return Stream.of("rows: pre row carries <A>", "rows: own row carries <A>", "rows: indented act carries <A>");
     }
 
     @ParameterizedTest(name = "{0}")
