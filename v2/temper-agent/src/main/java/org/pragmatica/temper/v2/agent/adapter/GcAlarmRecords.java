@@ -103,8 +103,7 @@ final class GcAlarmRecords {
     /// The record's ticket is what follows the step's lead in its name; `HostText.after` takes the name apart (C-S2-PARSE), a staged `.tmp` is no record.
     private static List<GcAlarm> alarmsOf(List<String> names) {
         return names.stream()
-                    .flatMap(name -> Arrays.stream(GcAlarm.Kind.values())
-                                           .flatMap(kind -> recordOf(kind, name)))
+                    .flatMap(name -> Arrays.stream(GcAlarm.Kind.values()).flatMap(kind -> recordOf(kind, name)))
                     .filter(alarm -> !alarm.ticket()
                                            .endsWith(".tmp"))
                     .sorted(Comparator.comparing(GcAlarm::kind).thenComparing(GcAlarm::ticket))
@@ -112,7 +111,8 @@ final class GcAlarmRecords {
     }
 
     private static Stream<GcAlarm> recordOf(GcAlarm.Kind kind, String name) {
-        return HostText.after(kind.step() + ".", name)
+        return HostText.after(kind.step() + ".",
+                              name)
                        .map(ticket -> GcAlarm.gcAlarm(kind, ticket))
                        .stream();
     }
