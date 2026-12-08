@@ -30,7 +30,7 @@ public sealed interface ArchiveTars {
     long RECORD_RESERVE = 1L<< 20;
     long ARCHIVE_LIMIT = RecordBound.STORED_LIMIT - RECORD_RESERVE;
     String LOG = "log";
-    String REPORTS = "reports.xml";
+    String REPORTS = ArchiveRef.REPORTS;
     int BLOCK = 512;
     /// Two member headers and the two closing zero blocks: what a tar of two members costs besides their padded data.
     long FRAME = 4L * BLOCK;

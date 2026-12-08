@@ -15,13 +15,14 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 ///
 /// C-PARITY adds what a lane needs without ssh: `modules`, the per-module testcase, failed and skipped counts (at most 500 rows), and `failureDetails`, the class, method and message of each of
 /// the first 50 failures (`failures` names the same tests, in the same order). Nothing is cut silently: `rowsTruncated` is how many module rows the 500-row cap dropped (the `rows_truncated=N` marker), and `failuresInArchive` is
-/// how many failing tests have no detail here (the record names 50) and are readable only in the archive's `reports.xml`, which holds every report of the run. Absence is never null (the protocol's one rule): a record that lacks them does not read, and the only writers are the seal's `summary` factories, which give empty lists.
+/// how many failing tests have no detail here (the record names 50) and are readable only in the archive's `reports.xml`, which holds every report of the run unless the archive's bound cut it: `reportsCutBytes` is the bytes of `reports.xml` that cut took (0: none), so a reader knows a failure beyond the details may be among them. Absence is never null (the protocol's one rule): a record that lacks them does not read, and the only writers are the seal's `summary` factories, which give empty lists.
 public record Summary(List<String> failures,
                       String firstError,
                       List<ModuleCount> modules,
                       List<FailureDetail> failureDetails,
                       int rowsTruncated,
-                      int failuresInArchive) {
+                      int failuresInArchive,
+                      long reportsCutBytes) {
     public static final int MAX_FAILURES = 50;
     public static final int MAX_ERROR_BYTES = 4096;
     public static final int MAX_MODULES = 500;
@@ -35,14 +36,22 @@ public record Summary(List<String> failures,
                    List<ModuleCount> modules,
                    List<FailureDetail> failureDetails,
                    int rowsTruncated,
-                   int failuresInArchive) {
-        failures = List.copyOf(bounded(failures, firstError, modules, failureDetails, rowsTruncated, failuresInArchive).unwrap());
+                   int failuresInArchive,
+                   long reportsCutBytes) {
+        failures = List.copyOf(bounded(failures,
+                                       firstError,
+                                       modules,
+                                       failureDetails,
+                                       rowsTruncated,
+                                       failuresInArchive,
+                                       reportsCutBytes).unwrap());
         this.failures = failures;
         this.firstError = firstError;
         this.modules = List.copyOf(modules);
         this.failureDetails = List.copyOf(failureDetails);
         this.rowsTruncated = rowsTruncated;
         this.failuresInArchive = failuresInArchive;
+        this.reportsCutBytes = reportsCutBytes;
         Components.nonNull(this);
     }
 
@@ -60,7 +69,19 @@ public record Summary(List<String> failures,
                            failureDetails.stream().limit(MAX_FAILURES).toList(),
                            Math.max(0, modules.size() - MAX_MODULES),
                            Math.max(0,
-                                    failures.size() - Math.min(failureDetails.size(), MAX_FAILURES)));
+                                    failures.size() - Math.min(failureDetails.size(), MAX_FAILURES)),
+                           0);
+    }
+
+    /// The same summary saying that the archive's `reports.xml` lost `bytes` to the archive's bound (`ArchiveRef.cuts`, the member `reports.xml`): what is in `failureDetails` was read before the cut, and a failing test beyond the details may be among the bytes the cut took.
+    public Summary withReportsCut(long bytes) {
+        return new Summary(failures,
+                           firstError,
+                           modules,
+                           failureDetails,
+                           rowsTruncated,
+                           failuresInArchive,
+                           Math.max(0, bytes));
     }
 
     private static Result<List<String>> bounded(List<String> failures,
@@ -68,7 +89,8 @@ public record Summary(List<String> failures,
                                                 List<ModuleCount> modules,
                                                 List<FailureDetail> details,
                                                 int rowsTruncated,
-                                                int failuresInArchive) {
+                                                int failuresInArchive,
+                                                long reportsCutBytes) {
         return Verify.ensure(firstError, Verify.Is::notNull, UNBOUNDED)
                      .filter(UNBOUNDED,
                              text -> utf8Length(text) <= MAX_ERROR_BYTES)
@@ -78,7 +100,8 @@ public record Summary(List<String> failures,
                                      && modules.size() <= MAX_MODULES
                                      && details.size() <= MAX_FAILURES
                                      && rowsTruncated >= 0
-                                     && failuresInArchive >= 0);
+                                     && failuresInArchive >= 0
+                                     && reportsCutBytes >= 0);
     }
 
     public static Summary empty() {

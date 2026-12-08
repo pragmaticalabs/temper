@@ -25,6 +25,11 @@ public record RecordFindings(Counts counts, ManifestResult manifest, Summary sum
         Components.nonNull(this);
     }
 
+    /// The same findings whose summary says how many bytes of the archive's `reports.xml` the archive's bound cut.
+    public RecordFindings withReportsCut(long bytes) {
+        return new RecordFindings(counts, manifest, summary.withReportsCut(bytes), absence);
+    }
+
     /// Findings the reports gave.
     public static RecordFindings recordFindings(Counts counts, ManifestResult manifest, Summary summary) {
         return new RecordFindings(counts, manifest, summary, none());

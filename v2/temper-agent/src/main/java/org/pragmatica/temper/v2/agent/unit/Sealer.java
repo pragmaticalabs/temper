@@ -20,6 +20,8 @@ import org.pragmatica.temper.v2.agent.window.Window;
 import org.pragmatica.temper.v2.agent.window.SealWindow;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
+import org.pragmatica.temper.v2.protocol.record.ArchiveRef;
+import org.pragmatica.temper.v2.protocol.record.ArchiveRef.Cut;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
 import org.pragmatica.temper.v2.protocol.record.ModuleCount;
@@ -158,8 +160,19 @@ public record Sealer(CommandRunner runner,
     private Result<TicketRecord> assembled(SealJob job, SealFacts facts, Archive archive) {
         return job.builder()
                   .record(facts,
-                          findingsOf(job, facts),
+                          findingsOf(job, facts).withReportsCut(reportsCut(archive)),
                           Option.some(archive.ref()));
+    }
+
+    /// The bytes of `reports.xml` the archive's bound took (the record's `archive.cuts` names them by member): the summary says so too, so a reader of the summary alone knows its failure list may be short of what the run wrote.
+    private static long reportsCut(Archive archive) {
+        return archive.ref()
+                      .cuts()
+                      .map(cuts -> cuts.stream()
+                                       .filter(cut -> ArchiveRef.REPORTS.equals(cut.member()))
+                                       .mapToLong(Cut::bytes)
+                                       .sum())
+                      .or(0L);
     }
 
     /// C-SEAL-FINDINGS: the seal always reaches a record, so the findings are `read` or `absent` and never a failure. A lost or never-started

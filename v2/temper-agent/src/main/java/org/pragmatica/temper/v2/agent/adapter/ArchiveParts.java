@@ -330,11 +330,23 @@ public sealed interface ArchiveParts {
                    .replace("\"", "&quot;");
     }
 
+    /// The reports with a failure or an error come first, each group in the order it came: the archive's bound cuts `reports.xml` from its back (C-V279-R2 item 2), so what it takes is passing reports before failing ones.
+    private static Stream<byte[]> failingFirst(List<byte[]> entries) {
+        return Stream.concat(entries.stream().filter(ArchiveParts::failing),
+                             entries.stream().filter(entry -> !failing(entry)));
+    }
+
+    private static boolean failing(byte[] entry) {
+        var text = new String(entry, StandardCharsets.ISO_8859_1);
+
+        return text.contains("<failure") || text.contains("<error");
+    }
+
     private static Result<Unit> document(Path target, List<byte[]> entries) {
         var out = new ByteArrayOutputStream();
 
         out.writeBytes(("<" + ROOT + ">\n").getBytes(StandardCharsets.UTF_8));
-        entries.forEach(out::writeBytes);
+        failingFirst(entries).forEach(out::writeBytes);
         out.writeBytes(("</" + ROOT + ">\n").getBytes(StandardCharsets.UTF_8));
 
         return Result.lift(unusable(target),
