@@ -215,7 +215,7 @@ class CliMutateEndToEndTest {
         var code = process.waitFor();
         var log = out.resolve("mutate.log");
 
-        output = "MAVEN_OPTS=" + builder.environment().get("MAVEN_OPTS") + "\n" + output + (Files.exists(log) ? "\n--- the driver's build log:\n" + tail(Files.readString(log)) : "");
+        output = "MAVEN_OPTS=" + builder.environment().get("MAVEN_OPTS") + "\nPROBE " + probe() + "\n" + output + (Files.exists(log) ? "\n--- the driver's build log:\n" + tail(Files.readString(log)) : "");
 
         return new Ran(code, output, id, directory.resolve("ws"), out);
     }
@@ -348,6 +348,14 @@ class CliMutateEndToEndTest {
               </build>
             </project>
             """;
+
+    private static String probe() {
+        try (var walk = Files.walk(Path.of(localRepository()).resolve("org/apache/maven/plugins/maven-resources-plugin"))) {
+            return walk.map(Path::toString).toList().toString() + " ancestors=" + ancestors().stream().map(h -> h.pid() + ":" + h.info().arguments().map(a -> String.join(" ", a)).orElse("?")).toList();
+        } catch (Exception e) {
+            return e.toString() + " ancestors=" + ancestors().stream().map(h -> h.pid() + ":" + h.info().arguments().map(a -> String.join(" ", a)).orElse("?")).toList();
+        }
+    }
 
     private static String tail(String text) {
         return text.length() > 6000 ? text.substring(text.length() - 6000) : text;
