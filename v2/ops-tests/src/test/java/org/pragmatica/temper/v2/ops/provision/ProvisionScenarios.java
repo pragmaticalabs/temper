@@ -108,7 +108,7 @@ final class ProvisionScenarios {
         assertThat(Files.readString(root.resolve("etc/temper/terms"))).as("<<result terms file is the commit's blob for the host>>").isEqualTo(ProvisionFixture.TERMS);
         assertThat(Files.exists(root.resolve("etc/temper/standing"))).as("<<result no standing file>>").isFalse();
         assertThat(Files.exists(root.resolve("etc/temper/hosts.map"))).as("<<result hosts.map is dropped (C-134N 2)>>").isFalse();
-        assertThat(Files.readString(root.resolve("etc/temper/admins"))).as("<<result admins is empty on a cloud host>>").isEmpty();
+        assertThat(Files.readString(root.resolve("etc/temper/admins"))).as("<<result admins holds the invoking owner and nobody else (C-V276-R1 2)>>").isEqualTo("owner\n");
         assertThat(java.nio.file.Files.getPosixFilePermissions(root.resolve("etc/temper/admins"))).as("<<result admins is root-only>>")
                                                                                                        .isEqualTo(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
         assertThat(Files.exists(root.resolve("etc/systemd/system/user-" + temperUid + ".slice.d/90-temper.conf"))).as("<<result the user slice cap is seed-host's alone (C-SH-PLAN 6)>>").isFalse();

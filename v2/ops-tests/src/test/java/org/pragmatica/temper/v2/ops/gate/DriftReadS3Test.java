@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 
 /// C-SH-PLAN 17: `drift-read s3` is the AETHER class alone, the predicate the provisioner asks BEFORE it provisions a host (bigbang-plan section 2 S3: no other
@@ -106,6 +107,78 @@ class DriftReadS3Test {
 
     private String dropLines(String rel, String prefix) throws Exception {
         return String.join("\n", Files.readAllLines(box.root.resolve(rel)).stream().filter(l -> !l.startsWith(prefix)).toList()) + "\n";
+    }
+
+    // ---- C-V276-R1 1: write on the paths v2's installers own (C-SH-PLAN 17, third class) ------------------------------------------
+
+    private void assertRedNamingTemperPath(GateScripts.Out out, String path) {
+        assertThat(out.rc()).as("<<s3 temper path rc>> %s%s", out.out(), out.err()).isEqualTo(82);
+        assertThat(out.out()).as("<<s3 temper path verdict>>").startsWith("drift-read s3: red").contains("temper path " + path + " is writable");
+    }
+
+    @Test
+    void s3_etcTemperWritableByEveryone_isRed() throws Exception {
+        box.chmod("0777", "etc/temper");
+
+        assertRedNamingTemperPath(box.run("s3"), "/etc/temper");
+    }
+
+    @Test
+    void s3_homeTemperWritableByEveryone_isRed() throws Exception {
+        box.put("home/temper/.keep", "");
+        box.chmod("0777", "home/temper");
+
+        assertRedNamingTemperPath(box.run("s3"), "/home/temper");
+    }
+
+    @Test
+    void s3_aFileUnderTheInstalledTreeWritableByEveryone_isRed() throws Exception {
+        box.chmod("0666", "usr/local/lib/temper-v2/gate/temper-gate");
+
+        assertRedNamingTemperPath(box.run("s3"), "/usr/local/lib/temper-v2/gate/temper-gate");
+    }
+
+    @Test
+    void s3_aGroupWriteWithAForeignMember_isRedAndTheSameGroupWithoutOneIsGreen() throws Exception {
+        var gid = Files.getAttribute(box.root.resolve("etc/temper"), "unix:gid");
+
+        box.chmod("0775", "etc/temper");
+        box.mutate(() -> box.put("etc/group", Files.readString(box.root.resolve("etc/group")) + "builders:x:" + gid + ":\n"));
+
+        var control = box.run("s3");
+
+        assertThat(control.rc()).as("<<s3 group write, no member: green>> %s%s", control.out(), control.err()).isZero();
+
+        box.mutate(() -> box.put("etc/group", Files.readString(box.root.resolve("etc/group")).replace("builders:x:" + gid + ":\n", "builders:x:" + gid + ":aether\n")));
+
+        assertRedNamingTemperPath(box.run("s3"), "/etc/temper");
+    }
+
+    /// A POSIX ACL entry (user, perm rw) on /etc/temper: `uid` is written into the xattr as the kernel stores it (version 2, 8 byte entries, mask rwx).
+    private void aclUserOnEtcTemper(int uid) throws Exception {
+        var code = "import os,struct,sys\n"
+                   + "e=lambda t,p,i:struct.pack('<HHI',t,p,i)\n"
+                   + "a=struct.pack('<I',2)+e(1,7,0xffffffff)+e(2,6,int(sys.argv[2]))+e(4,5,0xffffffff)+e(0x10,7,0xffffffff)+e(0x20,5,0xffffffff)\n"
+                   + "os.setxattr(sys.argv[1],'system.posix_acl_access',a)\n";
+        var out = GateScripts.run(List.of("/usr/bin/python3", "-I", "-c", code, box.root.resolve("etc/temper").toString(), Integer.toString(uid)), java.util.Map.of());
+
+        assumeTrue(out.rc() == 0, "the test filesystem takes no POSIX ACL: " + out.err());
+    }
+
+    @Test
+    void s3_anAclEntryGivingAnotherUserWrite_isRed() throws Exception {
+        aclUserOnEtcTemper(2002);
+
+        assertRedNamingTemperPath(box.run("s3"), "/etc/temper");
+    }
+
+    @Test
+    void s3_anAclEntryGivingTemperWrite_isGreen() throws Exception {
+        aclUserOnEtcTemper(2001);
+
+        var out = box.run("s3");
+
+        assertThat(out.rc()).as("<<s3 acl temper: green>> %s%s", out.out(), out.err()).isZero();
     }
 
     @Test

@@ -59,6 +59,8 @@ final class ProvisionFixture {
         Files.createDirectories(tools);
         Files.writeString(root.resolve("etc/passwd"), "root:x:0:0:root:/root:/bin/bash\n");
         Files.writeString(root.resolve("etc/shadow"), "root:*:19000:0:99999:7:::\n");
+        Files.writeString(root.resolve("etc/group"), "root:x:0:\n");  // the real drift-read reads the group file
+        Files.writeString(root.resolve(".fake-root"), "");  // and refuses a DRIFT_ROOT without the marker
         Files.writeString(root.resolve("etc/ssh/sshd_config"), "# stock\nInclude /etc/ssh/sshd_config.d/*.conf\nPermitRootLogin no\n");
         Files.writeString(key, KEY + "\n");
         Files.writeString(trace, "");
@@ -165,6 +167,18 @@ final class ProvisionFixture {
         git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "drift-read");
     }
 
+    /// The commit carries the REAL gate/lib/drift-read (C-V276-R1 4): S3 then runs the production reader through the provisioner, python3 -IS - s3 on stdin.
+    void commitRealDriftRead() throws IOException, InterruptedException {
+        commitDriftRead(Files.readString(Path.of("..", "..", "ops", "v2", "gate", "lib", "drift-read").toAbsolutePath().normalize()));
+    }
+
+    /// `name` holds a sudo rule `(ALL : ALL) ALL` as the real `sudo -l -U name` prints it; the account is added to the passwd file (uid `uid`).
+    void sudoer(String name, int uid) throws IOException {
+        appendPasswd(name + ":x:" + uid + ":" + uid + "::/home/" + name + ":/bin/bash");
+        Files.writeString(work.resolve("sudo." + name), "Matching Defaults entries for " + name + " on fixture:\n    env_reset\n\nUser " + name
+                                                      + " may run the following commands on fixture:\n    (ALL : ALL) ALL\n");
+    }
+
     /// The commit no longer holds provision/seed-host (a new commit; tip() moves).
     void removeSeedHost() throws IOException, InterruptedException {
         git("rm", "-q", "ops/v2/provision/seed-host");
@@ -192,6 +206,12 @@ final class ProvisionFixture {
                 """);
         // S3's reader runs under it: the real interpreter, so the committed drift-read source is what executes
         tool("python3", "exec %s \"$@\"\n".formatted(Stream.of("/usr/bin/python3", "/bin/python3", "/usr/local/bin/python3").filter(p -> Files.isExecutable(Path.of(p))).findFirst().orElse("/usr/bin/python3")));
+        // the real drift-read's sudo read (`sudo -l -U NAME`): a rule file `sudo.NAME` in the work directory is the answer, none is "not allowed" (rc 1)
+        tool("sudo", """
+                [ "$1" = -l ] && [ "$2" = -U ] || { echo "sudo: bad call $*" >&2; exit 2; }
+                if [ -e "$WORK/sudo.$3" ]; then cat "$WORK/sudo.$3"; exit 0; fi
+                echo "User $3 is not allowed to run sudo on fixture." ; exit 1
+                """);
         tool("test", "exec /usr/bin/test \"$@\"\n");
         tool("mv", "exec /bin/mv \"$@\"\n");
         tool("mkdir", "exec /bin/mkdir \"$@\"\n");
@@ -218,7 +238,7 @@ final class ProvisionFixture {
                 """);
         tool("getent", """
                 db=$1; name=$2
-                case $db in passwd|shadow) ;; *) exit 1;; esac
+                case $db in passwd|shadow|group) ;; *) exit 1;; esac
                 [ "$db" = passwd ] && [ -e "$WORK/getent.garble" ] && [ "$name" = "$(cat "$WORK/getent.garble")" ] && { echo "$name:x"; exit 0; }
                 [ "$db" = passwd ] && [ -e "$WORK/getent.fail" ] && [ "$name" = "$(cat "$WORK/getent.fail")" ] && { echo "getent: backend unreachable" >&2; exit 3; }
                 line=$(grep "^$name:" "$PROVISION_ROOT/etc/$db" 2>/dev/null | head -1)

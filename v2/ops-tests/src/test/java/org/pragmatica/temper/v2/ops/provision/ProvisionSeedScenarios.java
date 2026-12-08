@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.ops.provision;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -180,6 +181,8 @@ final class ProvisionSeedScenarios {
         f.commitDriftRead(reader(0));
         f.appendPasswd("aether:x:1001:1001:v1:/home/aether:/bin/bash");
         f.plant("etc/group", "temper:x:1099:aether\n");
+        f.plant("etc/temper/admins", "owner\n");  // a list that names the owner is never seeded: the refused run then writes nothing at all
+        f.chmod("etc/temper/admins", "rw-------");
 
         var before = f.snapshot();
         var r = f.live(script);
@@ -239,5 +242,135 @@ final class ProvisionSeedScenarios {
         var r = f.dry(script);
 
         assertThat(r.rc()).as("<<s3Dry rc>> %s", r.out()).isEqualTo(3);
+    }
+
+    // ---- C-V276-R1 2, 4: the REAL drift-read through the provisioner (python3 -IS - s3, the production stdin and environment) --------------
+
+    private static String adminsOf(ProvisionFixture f) throws IOException {
+        return Files.readString(f.root.resolve("etc/temper/admins"));
+    }
+
+    /// F3 green arm: no sudoer, no foreign writer: the real reader answers 0 and the provisioner runs to the end.
+    static void theRealReaderPassesAHostWithNoOtherIdentity(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitRealDriftRead();
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<realS3 green rc>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<realS3 green preflight>>").contains("preflight ok: S3 holds");
+    }
+
+    /// F3 red arm: another sudoer (neither SUDO_USER nor listed): the real reader answers 82 and the provisioner refuses naming the principal.
+    static void theRealReaderRefusesASecondSudoerThatIsNotListed(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitRealDriftRead();
+        f.sudoer("owner", 1001);
+        f.sudoer("bob", 1002);
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<realS3 second sudoer rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<realS3 second sudoer names bob, not the owner>>").contains("S3").contains("rc 82").contains("principal bob")
+                                                                                   .doesNotContain("principal owner");
+        assertThat(Files.exists(f.root.resolve("etc/temper/terms"))).as("<<realS3 second sudoer nothing provisioned>>").isFalse();
+    }
+
+    /// F2: the invoking owner is the only sudoer: the provisioner writes SUDO_USER, and only it, into admins (root-only) and S3 admits it.
+    static void theInvokingOwnerIsTheAdmin(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitRealDriftRead();
+        f.sudoer("owner", 1001);
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<admins owner rc>> %s", r.out()).isZero();
+        assertThat(adminsOf(f)).as("<<admins owner is the list>>").isEqualTo("owner\n");
+        assertThat(Files.getPosixFilePermissions(f.root.resolve("etc/temper/admins"))).as("<<admins owner root-only>>").isEqualTo(PosixFilePermissions.fromString("rw-------"));
+        assertThat(Files.readString(f.root.resolve("etc/temper/ledger"))).as("<<admins owner the run is recorded in the ledger>>").contains(" provision ");
+    }
+
+    /// F2: further admins come only from the explicit flag.
+    static void aFurtherAdminComesOnlyFromTheFlag(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitRealDriftRead();
+        f.sudoer("owner", 1001);
+        f.sudoer("bob", 1002);
+
+        var r = f.provision(script, "--live", "--admin", "bob");
+
+        assertThat(r.rc()).as("<<admins flag rc>> %s", r.out()).isZero();
+        assertThat(adminsOf(f)).as("<<admins flag list>>").isEqualTo("owner\nbob\n");
+    }
+
+    /// F2: a dry run writes nothing, so it does not seed the list (S3 then sees none).
+    static void aDryRunDoesNotSeedTheAdmins(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitRealDriftRead();
+        f.sudoer("owner", 1001);
+
+        var r = f.dry(script);
+
+        assertThat(r.rc()).as("<<admins dry rc>> %s", r.out()).isEqualTo(3);
+        assertThat(Files.exists(f.root.resolve("etc/temper/admins"))).as("<<admins dry nothing written>>").isFalse();
+    }
+
+    /// F2: a list that already names the owner is the owner's: kept as it is, never rewritten.
+    static void anAdminsListThatNamesTheOwnerIsKept(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitRealDriftRead();
+        f.sudoer("owner", 1001);
+        f.sudoer("bob", 1002);
+        f.plant("etc/temper/admins", "# the owner's list\nowner\nbob\n");
+        f.chmod("etc/temper/admins", "rw-------");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<admins kept rc>> %s", r.out()).isZero();
+        assertThat(adminsOf(f)).as("<<admins kept bytes>>").isEqualTo("# the owner's list\nowner\nbob\n");
+    }
+
+    // ---- C-V276-R1 3: the stage set is part of the skip key -----------------------------------------------------------------------------------------
+
+    /// q2: a bare rerun after `--through S2` is another stage set: seed-host runs again.
+    static void aBareRerunAfterThroughRunsApplyAgain(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        assertThat(f.provision(script, "--live", "--through", "S2").rc()).as("<<RUN-CRASH stageThrough setup>>").isZero();
+
+        var r = f.live(script);
+
+        assertThat(r.out()).as("<<stageThrough bare after through plans DO>>").containsPattern("plan seed-host\\s+DO");
+        assertThat(seedCalls(f)).as("<<stageThrough apply ran again>>").isEqualTo(2);
+    }
+
+    /// q3: `--move` after a plain run is another stage set.
+    static void aMoveAfterAPlainRunRunsApplyAgain(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH stageMove setup>>").isZero();
+
+        var r = f.provision(script, "--live", "--move");
+
+        assertThat(r.out()).as("<<stageMove move after plain plans DO>>").containsPattern("plan seed-host\\s+DO");
+        assertThat(seedCalls(f)).as("<<stageMove apply ran again>>").isEqualTo(2);
+    }
+
+    /// The control: the same stage set again is a SKIP (apply is idempotent, so an unchanged rerun is free).
+    static void theSameStageSetAgainIsSkipped(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        assertThat(f.provision(script, "--live", "--through", "S2", "--move").rc()).as("<<RUN-CRASH stageSame setup>>").isZero();
+
+        var r = f.provision(script, "--live", "--through", "S2", "--move");
+
+        assertThat(r.out()).as("<<stageSame the same set plans SKIP>>").containsPattern("plan seed-host\\s+SKIP");
+        assertThat(seedCalls(f)).as("<<stageSame apply not run again>>").isEqualTo(1);
     }
 }

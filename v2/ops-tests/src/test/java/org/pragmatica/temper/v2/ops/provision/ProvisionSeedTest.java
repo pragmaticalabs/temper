@@ -75,4 +75,49 @@ class ProvisionSeedTest {
     void aDryRunIsRefusedByS3Too() throws Exception {
         ProvisionSeedScenarios.aDryRunIsRefusedByS3Too(ProvisionFixture.SCRIPT, work);
     }
+
+    @Test
+    void realReaderGreenArm() throws Exception {
+        ProvisionSeedScenarios.theRealReaderPassesAHostWithNoOtherIdentity(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void realReaderRedArmASecondSudoer() throws Exception {
+        ProvisionSeedScenarios.theRealReaderRefusesASecondSudoerThatIsNotListed(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void theInvokingOwnerIsSeededAsTheAdmin() throws Exception {
+        ProvisionSeedScenarios.theInvokingOwnerIsTheAdmin(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aFurtherAdminComesOnlyFromTheFlag() throws Exception {
+        ProvisionSeedScenarios.aFurtherAdminComesOnlyFromTheFlag(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aDryRunDoesNotSeedTheAdmins() throws Exception {
+        ProvisionSeedScenarios.aDryRunDoesNotSeedTheAdmins(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void anAdminsListThatNamesTheOwnerIsKept() throws Exception {
+        ProvisionSeedScenarios.anAdminsListThatNamesTheOwnerIsKept(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aBareRerunAfterThroughRunsApplyAgain() throws Exception {
+        ProvisionSeedScenarios.aBareRerunAfterThroughRunsApplyAgain(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aMoveAfterAPlainRunRunsApplyAgain() throws Exception {
+        ProvisionSeedScenarios.aMoveAfterAPlainRunRunsApplyAgain(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void theSameStageSetAgainIsSkipped() throws Exception {
+        ProvisionSeedScenarios.theSameStageSetAgainIsSkipped(ProvisionFixture.SCRIPT, work);
+    }
 }
