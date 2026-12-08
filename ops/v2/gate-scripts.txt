@@ -7,6 +7,5 @@ provision/oomd-dropins
 cutover/cutover-lib.sh
 cutover/v1-stop
 cutover/temper-rollback
-install/temper-keys
 install/temper-install
 install/temper-keys

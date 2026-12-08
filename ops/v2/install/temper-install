@@ -18,6 +18,7 @@ Subcommands (each lane owns the functions between its two marker lines and nothi
   pg-record    records keys.gen's generation as the one temper2-pg's role password was set at (lane gap5a; the last line of the rotation runbook below)
   controller   the temperd artifact (lane gap5b: INSTALL C2)
   terms        the root-owned temper-terms (lane gap5b: INSTALL C3)
+  tunnel       HOST HOSTKEY [--address A]: the template temper-tunnel@.service (installed DISABLED), the alias map and the pinned host key (lane tun: INSTALL T1)
 
 PG ROTATION RUNBOOK (C-V268-R1 F2, fail-closed). The postgres image applies the password only at initdb. After `temper-keys place --live` with a new tar the
 keys.gen generation differs from /etc/temper/temper2-pg.gen, and `temper-install temperd` REFUSES (exit 3) until this step has run, as root on the controller host.
@@ -43,7 +44,7 @@ FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "useradd": "/usr/sbin/useradd", "systemctl": "/usr/bin/systemctl", "docker": "/usr/bin/docker",
               "curl": "/usr/bin/curl", "temper-keys": LIB + "/install/temper-keys", "ss": "/usr/bin/ss", "journalctl": "/usr/bin/journalctl", "test": "/usr/bin/test",
               "temper-terms": LIB + "/terms/temper-terms"}  # root runs temper-terms from LIB only, never from a temper-owned path
-HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+HOST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")  # C-STK-R2: root-io's HostId grammar, pinned equal by table_walk mirror; fullmatch only
 
 
 class Refuse(Exception):
@@ -804,6 +805,140 @@ def temperd_steps(ctx):
 SUBCOMMANDS["temperd"] = (add_temperd_args, temperd_steps)
 SUBCOMMANDS["pg-record"] = (lambda ap: None, pg_record_steps)
 # ==== END subcommand: temperd ====
+
+
+# ==== BEGIN subcommand: tunnel (lane tun: INSTALL T1, C-INSTALL-TUNNEL) ====
+TUNNEL_UNIT = "/etc/systemd/system/temper-tunnel@.service"
+TUNNEL_CONF = INPUT_DIR + "/tunnel-ssh.conf"  # G9: alias -> address; this subcommand is its one writer
+TUNNEL_KNOWN = INPUT_DIR + "/known_hosts"  # the host key, read ON the host by the owner and passed in: never learned by ssh
+TUNNEL_ENV, TUNNEL_KEY = INPUT_DIR + "/tunnel.env", INPUT_DIR + "/tunnel-key"  # lane-keys' files: only their existence, mode and owner are read here
+HOSTKEY = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9]+) ([A-Za-z0-9+/=]+)( [^\n]*)?$")  # a trailing comment (`cat ssh_host_ed25519_key.pub`) is accepted and dropped
+TUNNEL_ADDRESS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]*$")
+TUNNEL_CONTROLLER = "127.0.0.1:8443"
+# G12: the `-` prefix, so a down controller (or a 404 for a host with no row) never stops the transport; `curl -fsS` turns an HTTP error into a stderr line, which
+# systemd journals, so a failed post stays visible. The key goes in through the environment (`$$` is systemd's escape): never an argv that `ps` shows.
+POST = ("-/bin/sh -c 'exec /usr/bin/curl -fsS --max-time 10 -H \"X-API-Key: $$TEMPER_TUNNEL_KEY\" --data %s http://" + TUNNEL_CONTROLLER + "/api/v1/hosts/%%i/tunnel'")
+UNIT_TEXT = ("[Unit]\nDescription=temper reverse tunnel to %i (the controller port " + TUNNEL_CONTROLLER + ")\nAfter=network-online.target\nWants=network-online.target\n\n"
+             "[Service]\nUser=temper\nNoNewPrivileges=yes\nEnvironmentFile=" + TUNNEL_ENV + "\n"
+             "ExecStartPre=+" + LIB + "/install/temper-keys check controller\n"
+             "ExecStartPre=" + POST % "starting" + "\n"
+             "ExecStart=/usr/bin/ssh -N -F " + TUNNEL_CONF + " -R " + TUNNEL_CONTROLLER + ":" + TUNNEL_CONTROLLER + " -o ExitOnForwardFailure=yes -o ServerAliveInterval=15"
+             " -o ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+             " -o UserKnownHostsFile=" + TUNNEL_KNOWN + " -o GlobalKnownHostsFile=/dev/null -i " + TUNNEL_KEY + " temper@%i\n"
+             "ExecStopPost=" + POST % "\"down($$SERVICE_RESULT)\"" + "\n"
+             "Restart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\n").replace("%%i", "%i")
+
+
+def tunnel_host_arg(v):
+    if not HOST_ID.fullmatch(v):
+        raise argparse.ArgumentTypeError("host is an id token; --address a host name or address")
+    return v
+
+
+def tunnel_address_arg(v):
+    if not TUNNEL_ADDRESS.fullmatch(v):
+        raise argparse.ArgumentTypeError("host is an id token; --address a host name or address")
+    return v
+
+
+def tunnel_hostkey_arg(v):
+    if not HOSTKEY.match(v):
+        raise argparse.ArgumentTypeError("hostkey is exactly one bare public key `<type> <base64>`: no host name, option, marker or second line")
+    return v
+
+
+def tunnel_args(ap):
+    ap.add_argument("host", type=tunnel_host_arg, help="the cloud host's alias (an id token): the unit instance temper-tunnel@HOST")
+    ap.add_argument("hostkey", type=tunnel_hostkey_arg, help="the host's public key, `<type> <base64>`, read ON the host (never learned on first connect)")
+    ap.add_argument("--address", type=tunnel_address_arg, default=None, help="the address the alias maps to (default: the alias itself)")
+
+
+def tunnel_block(host, address):
+    return "Host %s\n    HostName %s\n    HostKeyAlias %s\n" % (host, address, host)
+
+
+def append_state(ctx, path, entry, owns):
+    """a file several hosts append to: absent -> DO; this host's entry already there -> SKIP; a DIFFERENT entry for this host (`owns`) or a foreign
+    owner or mode -> REFUSE; else DO (append). Returns (state, detail, new bytes)."""
+    have = read_bytes(ctx, path)
+    if have is None:
+        return "DO", path, entry
+    mode, uid = mode_of(ctx, path)
+    text = have.decode("utf-8", "replace")
+    if uid != ctx.trusted_uid or mode != 0o644:
+        return "REFUSE", "%s is owned by uid %d with mode %o (want the trusted uid, 0644)" % (path, uid, mode), b""
+    if entry.decode() in text:
+        return "SKIP", path, b""
+    if owns(text):
+        return "REFUSE", "%s already holds a different entry for %s: it is never overwritten here" % (path, ctx.args.host), b""
+    return "DO", path, have + entry
+
+
+def tunnel_steps(ctx):
+    a = ctx.args
+    m = HOSTKEY.match(a.hostkey)  # tunnel_args' validators refused anything else
+    address = a.address or a.host
+    block = tunnel_block(a.host, address).encode()
+    known = ("%s %s %s\n" % (a.host, m.group(1), m.group(2))).encode()
+
+    def plan_secrets(ctx):
+        for path, want in ((TUNNEL_ENV, 0o600), (TUNNEL_KEY, 0o640)):
+            if not exists(ctx, path):
+                return "REFUSE", "%s is absent: lane-keys' key placement comes first" % path, ""
+            mode, uid = mode_of(ctx, path)
+            if mode != want or uid != ctx.trusted_uid:
+                return "REFUSE", "%s is mode %o uid %d (want %o, the trusted uid)" % (path, mode, uid, want), ""
+        return "SKIP", "tunnel.env 0600 and tunnel-key 0640, owned by root (existence, mode and owner only; content never read)", ""
+
+    def plan_keys(ctx):
+        """C-V268-R1 (b): the same check the unit runs before every start; a key set that fails it refuses the install, so the unit never lands pointing at it.
+        A tool that is absent or exits non-zero is root-io's UNREADABLE, a REFUSE before the first write."""
+        present, _ = host_read(ctx, "temper-keys", "check", "controller")
+        if not present:  # root-io's table names no ABSENT code for temper-keys today; an answer that is not READ never counts as a pass
+            raise Refuse("temper-keys check controller gave no answer: the key set is not known to be placed")
+        return "SKIP", "temper-keys check controller passes", ""
+
+    def plan_tunnel_unit(ctx):
+        st, d = file_state(ctx, TUNNEL_UNIT, UNIT_TEXT.encode(), 0o644)
+        return st, d, "rm " + TUNNEL_UNIT + "; systemctl daemon-reload"
+
+    def act_tunnel_unit(ctx):
+        put_file(ctx, TUNNEL_UNIT, UNIT_TEXT.encode(), 0o644)
+
+    def plan_file(path, entry, owns, undo):
+        def plan(ctx):
+            st, d, _ = append_state(ctx, path, entry, owns)
+            return st, d, undo
+        return plan
+
+    def act_file(path, entry):
+        def act(ctx):
+            st, _, data = append_state(ctx, path, entry, lambda t: False)
+            if st == "DO":
+                put_file(ctx, path, data, 0o644)
+        return act
+
+    def plan_reload(ctx):
+        if "unit" in ctx.changing:
+            return "DO", "the template changed in this run", ""
+        present, out = host_read(ctx, "systemctl", "show", "-p", "NeedDaemonReload", "temper-tunnel@%s.service" % a.host)
+        return ("DO", "systemd holds an older copy of the template", "") if present and b"NeedDaemonReload=yes" in out else ("SKIP", "", "")
+
+    def act_reload(ctx):
+        run_host(ctx, "systemctl", "daemon-reload")
+
+    conf_owns = lambda t: ("Host %s\n" % a.host) in t
+    known_owns = lambda t: len([l for l in t.splitlines() if l.strip() and l.split(" ")[0] == a.host]) > 0
+    return [("keys-check", plan_keys, lambda ctx: None),
+            ("secrets", plan_secrets, lambda ctx: None),
+            ("unit", plan_tunnel_unit, act_tunnel_unit),
+            ("ssh-conf", plan_file(TUNNEL_CONF, block, conf_owns, "remove the Host %s block from %s" % (a.host, TUNNEL_CONF)), act_file(TUNNEL_CONF, block)),
+            ("known-hosts", plan_file(TUNNEL_KNOWN, known, known_owns, "remove the %s line from %s" % (a.host, TUNNEL_KNOWN)), act_file(TUNNEL_KNOWN, known)),
+            ("reload", plan_reload, act_reload)]
+
+
+SUBCOMMANDS["tunnel"] = (tunnel_args, tunnel_steps)
+# ==== END subcommand: tunnel ====
 
 
 # ---- the runner ----------------------------------------------------------------------------------------------------------------
