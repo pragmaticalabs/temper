@@ -63,7 +63,14 @@ public sealed interface StateCodec {
         }
 
         static Detail ofWaiting(Waiting waiting) {
-            return detail(waiting.refusal(), none(), none(), none(), none(), none(), none(), none());
+            return detail(waiting.refusal(),
+                          none(),
+                          none(),
+                          none(),
+                          waiting.since().map(UtcInstant::text),
+                          none(),
+                          none(),
+                          none());
         }
 
         static Detail ofOffered(Offered offered) {
@@ -154,13 +161,22 @@ public sealed interface StateCodec {
 
     private static Result<TicketState> decoded(String state, Detail fields) {
         return switch (state) {
-            case WAITING -> success(fields.refusal().map(Waiting::waitingAfterRefusal).or(Waiting::waiting));
+            case WAITING -> waiting(fields);
             case OFFERED -> offered(fields);
             case RUNNING -> running(fields);
             case SEALED -> sealed(fields);
             case INGESTED -> ingested(fields);
             default -> UNKNOWN_STATE.apply(state).result();
         };
+    }
+
+    /// `at` of a waiting row is its `eligible_since` (a requeue); absent, the ticket's eligibility starts at its submit time.
+    private static Result<TicketState> waiting(Detail fields) {
+        Result<Option<UtcInstant>> since = fields.at()
+                                                 .map(text -> UtcInstant.utcInstant(text).map(Option::some))
+                                                 .or(() -> success(Option.none()));
+
+        return since.map(eligible -> Waiting.waiting(fields.refusal(), eligible));
     }
 
     private static Result<TicketState> offered(Detail fields) {

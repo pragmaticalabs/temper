@@ -62,9 +62,9 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     }
 
     /// `refused[]` from the offer's epoch: `OFFERED -> WAITING`, alarm `offer-refused` (AD10).
-    public Ticket refusedBy(HostName host, long epoch, String reason) {
+    public Ticket refusedBy(HostName host, long epoch, String reason, UtcInstant at) {
         return isOfferedTo(host, epoch)
-               ? withState(Waiting.waitingAfterRefusal(reason))
+               ? withState(Waiting.waitingAfterRefusal(reason, at))
                : this;
     }
 
@@ -131,6 +131,13 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
                && offeredEpoch == epoch;
     }
 
+    /// `eligible_since`: when this ticket last became eligible for a grant, its submit time or the time it returned to `WAITING` (a refused or lapsed offer).
+    public UtcInstant eligibleSince() {
+        return state instanceof Waiting(_, var since)
+               ? since.or(submission.submittedAt())
+               : submission.submittedAt();
+    }
+
     public boolean isWaiting() {
         return state instanceof Waiting;
     }
@@ -141,7 +148,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
 
     private Ticket offerLapsed(ReadClock clock) {
         return state instanceof Offered offered && clock.pastBy(offered.at(), OFFER_LIFETIME)
-               ? withState(Waiting.waiting())
+               ? withState(Waiting.waitingSince(clock.now()))
                : this;
     }
 

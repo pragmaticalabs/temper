@@ -1,10 +1,12 @@
 package org.pragmatica.temper.v2.controller;
 
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.List;
 import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
+import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
@@ -22,6 +24,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// | `window-unreadable(<h>)` | the agent's latest poll lists it (an unreadable kill window); the host is also refused offers, see `HostSilence.offerable` |
 /// | `revoked-held(<id>)` | the answer to h's latest poll revoked an id that poll held (§5.1), h live |
 /// | `upload-refused(<id>)` | a `PUT records` of the ticket was refused (IB4: not the sealed hash, or no statement of it) and the ticket is not `INGESTED` |
+/// | `slot-unfilled(<h>)` | h is ACTIVE with a free slot, the rule that grants (`Admission.offers`, run now for h over its last report) would offer it a ticket, and more than 30 s have passed since `max(the host's latest slot release (`Report.releasedAt`), its latest poll held by a reservation (`Report.reservedAt`), the earliest `eligible_since` of the tickets it would offer)`: a free slot and an eligible waiter the polls did not join, however often h polls (C-QUEUE-CONVOY, G-S4) |
 /// | `side-by-side-overdue` | `now - cutover_started_at > 24 h` and a host of the terms list has not moved (no epoch, or `v1-present`) |
 ///
 /// `owner-gate-open` is local to the Mac and printed by the CLI, not here. MARKED GUESS: a local alarm carries its host as
@@ -40,6 +43,11 @@ public sealed interface Alarms {
     /// RP-B (delta-log-laneclose 1.1): a later `sealed[]` named a hash other than the ticket's `sealed_hash`; the first one stays.
     String SEALED_HASH_CONFLICT = "sealed-hash-conflict";
     String SIDE_BY_SIDE_OVERDUE = "side-by-side-overdue";
+    /// C-QUEUE-CONVOY (v2), lead call: a free slot and an eligible waiter that the polls have not joined for more than the bound. The slot's age is a stored
+    /// time, `Report.releasedAt` (the controller's time of the poll that first showed `free` above the report before it); a ticket that returned to `WAITING`
+    /// is eligible from its return (`Ticket.eligibleSince`), and tickets behind a reservation from its lift (`Report.reservedAt`), so neither flashes the alarm.
+    String SLOT_UNFILLED = "slot-unfilled";
+    Duration SLOT_UNFILLED_BOUND = Duration.ofSeconds(30);
     /// Q12's bound (M3).
     Duration SIDE_BY_SIDE_BOUND = Duration.ofHours(24);
 
@@ -54,6 +62,7 @@ public sealed interface Alarms {
         return Stream.of(offerRefused(waiting),
                          budgetExceedsFleet(waiting, fleet),
                          hostStale(fleet, clock),
+                         slotUnfilled(tickets, fleet, clock),
                          local(fleet),
                          revokedHeld(fleet),
                          sideBySideOverdue(fleet, cutoverStartedAt, termsHosts, clock))
@@ -80,7 +89,7 @@ public sealed interface Alarms {
 
     private static List<Alarm> offerRefused(List<Ticket> waiting) {
         return waiting.stream()
-                      .filter(ticket -> ticket.state() instanceof Waiting(var refusal) && refusal.isPresent())
+                      .filter(ticket -> ticket.state() instanceof Waiting(var refusal, _) && refusal.isPresent())
                       .map(Alarms::refusedAlarm)
                       .toList();
     }
@@ -89,8 +98,8 @@ public sealed interface Alarms {
     /// agent's reason, because the id alone does not say it is the agent's step that failed.
     private static Alarm refusedAlarm(Ticket ticket) {
         return Alarm.about(OFFER_REFUSED,
-                           ticket.state() instanceof Waiting(var refusal) && refusal.filter(RefusalReason.AGENT_FAILED.text()::equals)
-                                                                                    .isPresent()
+                           ticket.state() instanceof Waiting(var refusal, _) && refusal.filter(RefusalReason.AGENT_FAILED.text()::equals)
+                                                                                       .isPresent()
                            ? ticket.id()
                                    .text() + ": " + RefusalReason.AGENT_FAILED.text()
                            : ticket.id()
@@ -112,6 +121,54 @@ public sealed interface Alarms {
                     .map(host -> Alarm.about(HOST_STALE,
                                              host.name().text()))
                     .toList();
+    }
+
+    /// The granting rule is asked, not copied: the alarm cannot drift from `Admission.offers` (the reservation, the pin and the budget are its own).
+    private static List<Alarm> slotUnfilled(List<Ticket> tickets, Fleet fleet, ReadClock clock) {
+        var queue = tickets.stream().filter(ticket -> ticket.isWaiting() || ticket.state() instanceof Offered).toList();
+
+        return fleet.hosts()
+                    .stream()
+                    .filter(host -> host.state() == HostState.ACTIVE)
+                    .filter(host -> host.report()
+                                        .filter(report -> report.free() > 0)
+                                        .isPresent())
+                    .filter(host -> freeSince(queue, fleet, host, clock).filter(since -> clock.pastBy(since,
+                                                                                                      SLOT_UNFILLED_BOUND))
+                                             .isPresent())
+                    .map(host -> Alarm.about(SLOT_UNFILLED,
+                                             host.name().text()))
+                    .toList();
+    }
+
+    /// `max(the host's latest slot release, the host's latest reserved poll, the earliest eligible_since of the tickets the rule would offer it now)`; none when
+    /// the rule offers it nothing. A ticket's eligibility starts at its enqueue, its requeue, or the lift of a reservation that held the host (C-V277-R1).
+    private static Option<UtcInstant> freeSince(List<Ticket> queue, Fleet fleet, Host host, ReadClock clock) {
+        var offered = Admission.offers(queue,
+                                       fleet,
+                                       host.name(),
+                                       clock)
+                               .offers()
+                               .stream()
+                               .map(offer -> offer.id())
+                               .toList();
+        var eligible = queue.stream()
+                            .filter(ticket -> offered.contains(ticket.id()))
+                            .map(Ticket::eligibleSince)
+                            .min(Comparator.comparing(UtcInstant::value));
+
+        return Option.from(eligible).map(waited -> host.report()
+                                                       .map(report -> later(report.reservedAt().or(waited),
+                                                                            later(report.releasedAt().or(waited),
+                                                                                  waited)))
+                                                       .or(waited));
+    }
+
+    private static UtcInstant later(UtcInstant first, UtcInstant second) {
+        return first.value()
+                    .isAfter(second.value())
+               ? first
+               : second;
     }
 
     private static List<Alarm> local(Fleet fleet) {
