@@ -261,7 +261,7 @@ final class ProvisionSeedScenarios {
         assertThat(Files.readString(work.resolve("getent-calls.log"))).as("<<realS3 green: the reader asked getent about a root-equivalent group, so its absence is an answer>>")
                                                                       .contains("getent group docker");
         assertThat(Files.readAllLines(work.resolve("s3-env.log"))).as("<<realS3 the reader's seams are the fake root's alone: no DRIFT_ROOT_UID reaches it>>")
-                                                              .containsExactly("DRIFT_ADMINS", "DRIFT_BIN", "DRIFT_ROOT");
+                                                              .containsExactly("DRIFT_ADMINS", "DRIFT_BIN", "DRIFT_INSTALL_WRITES", "DRIFT_ROOT");
     }
 
     /// F3 red arm, F2: another sudoer (neither SUDO_USER nor listed): the real reader answers 82 on a dry AND a live run, naming that principal, and nothing is written.

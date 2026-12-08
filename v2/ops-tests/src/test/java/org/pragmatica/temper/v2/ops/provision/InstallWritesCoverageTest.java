@@ -20,6 +20,8 @@ class InstallWritesCoverageTest {
     /// a seed-host write-table row: `Row("<id>", "<stage>", "<kind>", <path expression>`
     static final Pattern ROW = Pattern.compile("^\\s*Row\\(\"[^\"]+\", \"[^\"]+\", \"[^\"]+\", ([^,)]+)", Pattern.MULTILINE);
 
+    static final String FAKE_DPKG = "/var/lib/fake-dpkg";
+
     @TempDir
     Path work;
 
@@ -33,7 +35,8 @@ class InstallWritesCoverageTest {
 
         assertThat(r.rc()).as("<<RUN-CRASH coverage live rc>> %s", r.out()).isZero();
 
-        var written = InstallWrites.written(before, InstallWrites.snapshot(f.root));
+        // the fake apt-get's package record (the stand-in for apt's dpkg database): package installs are apt's writes, not a v2 path S3 judges
+        var written = InstallWrites.written(before, InstallWrites.snapshot(f.root)).stream().filter(p -> !p.equals(FAKE_DPKG)).toList();
 
         assertThat(written).as("<<the live run wrote something>>").isNotEmpty();
         assertThat(InstallWrites.uncovered(written)).as("<<provisioner writes outside install-writes>> of %s", written).isEmpty();
