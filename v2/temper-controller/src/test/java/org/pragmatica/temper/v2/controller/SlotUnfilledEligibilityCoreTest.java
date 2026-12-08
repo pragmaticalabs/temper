@@ -95,13 +95,13 @@ class SlotUnfilledEligibilityCoreTest {
     }
 
     /// C-V277-R2: the alarm may be late by up to one poll period, never early. h1's last reserved poll was at 40, the poll that observes the lift is at 50:
-    /// the tickets behind it are eligible from 50, so the alarm is closed at 80 (40 + bound + 40 s would be early) and open from 81.
+    /// the tickets behind it are eligible from 50, so the alarm is closed through 80 (opening at 71, 40 + bound, would be early) and open from 81; h3 (free since 60) is not yet due.
     @Test
     void aLiftObservedByAPollAt50_opensSlotUnfilledNoEarlierThanTheBoundAfterThatPoll() {
         var observed = reservedUpTo(40).unreserved(at(50));
 
-        assertThat(alarms(behindHead(true), List.of(observed, active("h3", 30, 0, 0, 60)), 75)).as("40 + 30 s passed, 50 + 30 s not").isEmpty();
-        assertThat(alarms(behindHead(true), List.of(observed, active("h3", 30, 0, 0, 60)), 80)).as("exactly the bound after 50").isEmpty();
-        assertThat(alarms(behindHead(true), List.of(observed, active("h3", 30, 0, 0, 60)), 81)).as("the bound after 50 passed").containsExactly("slot-unfilled(h1)");
+        assertThat(alarms(behindHead(true), List.of(observed, active("h3", 30, 20, 60, 60)), 75)).as("40 + 30 s passed, 50 + 30 s not").isEmpty();
+        assertThat(alarms(behindHead(true), List.of(observed, active("h3", 30, 20, 60, 60)), 80)).as("exactly the bound after 50").isEmpty();
+        assertThat(alarms(behindHead(true), List.of(observed, active("h3", 30, 20, 60, 60)), 81)).as("the bound after 50 passed").containsExactly("slot-unfilled(h1)");
     }
 }
