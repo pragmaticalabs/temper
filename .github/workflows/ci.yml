@@ -107,7 +107,7 @@ jobs:
           echo "v1-frozen: every changed path is in the v2 set"
 
   # temper v2 (S1+): its own reactor under v2/, the jbct gate included (CTO ruling C-V2-LAYOUT). It does not build v1 (C-CI-V1-FROZEN);
-  # the ops/v2 host-script tests are its module v2/ops-tests (the same step runs them: surefire and failsafe, bash and /usr/bin/python3 on the runner).
+  # the ops/v2 host-script tests (module v2/ops-tests, no dependency on another v2 module) run in the parallel job v2-ops (12-08 speed lever).
   v2:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -149,7 +149,7 @@ jobs:
       # The jar check inside the v2 build compares CI-built jars with this directory's own SHA256SUMS: self-consistent, it
       # proves the same source (above), not the hosts' bytes.
       - name: Build and test v2
-        run: mvn -B -ntp -f v2/pom.xml install -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
+        run: mvn -B -ntp -f v2/pom.xml install -pl '!ops-tests' -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
 
       # The v1 Docker canary is gone (C-CI-V1-FROZEN-G2-AMEND): the v2 Testcontainers tests (temperd, e2e-tests) must FAIL, never skip, when Docker is
       # missing. Fails on `disabledWithoutDocker`, `DockerClientFactory`, an assume*/abort statement naming docker, or an @EnabledIf*/@DisabledIf*
@@ -162,6 +162,10 @@ jobs:
       - name: v2 ran at least one testcase
         run: v2/check-testcases.sh
 
+      - name: Testcase counts (surefire, failsafe)
+        if: always()
+        run: for k in surefire failsafe; do echo "$k $(find v2 -path "*/target/$k-reports/TEST-*.xml" -exec grep -o '<testcase[ >]' {} + | wc -l)"; done
+
       - name: Test reports
         if: failure()
         uses: actions/upload-artifact@v7
@@ -172,11 +176,73 @@ jobs:
             v2/**/target/failsafe-reports*/
           if-no-files-found: ignore
 
+  # The ops/v2 host-script tests, split from the v2 job so the two run in parallel (12-08 speed lever; surefire and failsafe, bash and
+  # /usr/bin/python3 on the runner). ops-tests depends on no other v2 module, so building it alone tests the same code.
+  v2-ops:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: actions/cache@v6
+        with:
+          path: .m2-local
+          key: m2-v2-${{ runner.os }}-${{ hashFiles('v2/**/pom.xml') }}
+          restore-keys: m2-v2-${{ runner.os }}-
+
+      # Terra (pragmatica 96f7df9ae661) is in no public repository (CTO ruling C-CI-TERRA, 2026-12-04): CI builds it from the
+      # public source at the sha in v2/ci/terra-pin, the one file the host freeze reads too. The claim is "same source", not
+      # "same bytes" (the pinned pom has no outputTimestamp; reproducible re-freeze R1 is deferred).
+      - name: Terra build script self-test
+        run: v2/ci/test-terra-build.sh
+
+      - name: Cache the Terra repository
+        id: terra-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/terra-repo
+          key: terra-${{ runner.os }}-${{ hashFiles('v2/ci/terra-pin', 'v2/ci/terra-build.sh') }}
+
+      - name: Build Terra at the pin
+        if: steps.terra-cache.outputs.cache-hit != 'true'
+        run: v2/ci/terra-build.sh v2/ci/terra-pin "$RUNNER_TEMP/terra-repo"
+
+      # The enforcer. Runs on a cache hit too: the cached repo records the sha it was built from. Fails before the v2 build.
+      - name: Terra sources equal the pin
+        run: v2/ci/check-terra-pin.sh v2/ci/terra-pin "$RUNNER_TEMP/terra-repo"
+
+      # The jar check inside the v2 build compares CI-built jars with this directory's own SHA256SUMS: self-consistent, it
+      # proves the same source (above), not the hosts' bytes.
+      - name: Build and test v2 ops-tests
+        run: mvn -B -ntp -f v2/pom.xml install -pl ops-tests -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
+
+      - name: v2 ran at least one testcase
+        run: v2/check-testcases.sh
+
+      - name: Testcase counts (surefire, failsafe)
+        if: always()
+        run: for k in surefire failsafe; do echo "$k $(find v2 -path "*/target/$k-reports/TEST-*.xml" -exec grep -o '<testcase[ >]' {} + | wc -l)"; done
+
+      - name: Test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: v2-ops-test-reports
+          path: |
+            v2/**/target/surefire-reports*/
+            v2/**/target/failsafe-reports*/
+          if-no-files-found: ignore
+
   # The one required check (C-CI-V1-FROZEN 3). Always runs; green only when every job in `needs` succeeded. A job that was skipped
   # or cancelled is not green: no job above has an `if`, so a skip can only mean something upstream went wrong.
   ci-ok:
     if: always()
-    needs: [v1-frozen, v2]
+    needs: [v1-frozen, v2, v2-ops]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
