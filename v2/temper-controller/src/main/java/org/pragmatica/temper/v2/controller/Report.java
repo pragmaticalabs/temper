@@ -14,7 +14,8 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// poll: the stored time from which a free slot is counted (`slot-unfilled`, C-QUEUE-CONVOY v2). It is absent in a report stored before it existed.
 /// `reservedAt` is the controller's time of the latest poll of the host in which a reservation held it (the head of the queue waits for the host's slot,
 /// so no ticket behind it is eligible there) or, once it lifted, of the first poll that found it lifted: tickets behind a reservation are eligible from the
-/// poll that OBSERVES the lift, so a `slot-unfilled` alarm may open up to one poll period late, never early (C-V277-R2). `reserving` is set while the
+/// poll that OBSERVES the lift, so a `slot-unfilled` alarm may open up to one poll period late, never early (C-V277-R2). `reserving` (stored as `reservingStored`, absent in a report stored before it existed: the codec reads an absent `Option` as none, an absent
+/// primitive as an error) is set while the
 /// latest poll was held by a reservation; the next poll that is not clears it and takes its own time as `reservedAt`.
 public record Report(long h,
                      long free,
@@ -22,7 +23,7 @@ public record Report(long h,
                      List<TicketId> revokedHeld,
                      Option<UtcInstant> releasedAt,
                      Option<UtcInstant> reservedAt,
-                     boolean reserving) {
+                     Option<Boolean> reservingStored) {
     public static Report report(long h, long free, List<String> localAlarms, List<TicketId> revokedHeld) {
         return new Report(h,
                           free,
@@ -30,7 +31,7 @@ public record Report(long h,
                           List.copyOf(revokedHeld),
                           Option.none(),
                           Option.none(),
-                          false);
+                          Option.none());
     }
 
     /// The report of a poll at `at` that follows `previous`: a `free` above the previous one (or no previous report) is a release at `at`.
@@ -46,7 +47,7 @@ public record Report(long h,
                           List.copyOf(revokedHeld),
                           released(free, previous, at),
                           previous.flatMap(Report::reservedAt),
-                          previous.map(Report::reserving).or(false));
+                          previous.flatMap(Report::reservingStored));
     }
 
     private static Option<UtcInstant> released(long free, Option<Report> previous, UtcInstant at) {
@@ -57,14 +58,19 @@ public record Report(long h,
     }
 
     public Report reservedAt(UtcInstant at) {
-        return new Report(h, free, localAlarms, revokedHeld, releasedAt, Option.some(at), true);
+        return new Report(h, free, localAlarms, revokedHeld, releasedAt, Option.some(at), Option.some(true));
     }
 
     /// The poll at `at` found no reservation holding the host: if the poll before was held, this poll observes the lift.
     public Report unreserved(UtcInstant at) {
-        return reserving
-               ? new Report(h, free, localAlarms, revokedHeld, releasedAt, Option.some(at), false)
+        return reserving()
+               ? new Report(h, free, localAlarms, revokedHeld, releasedAt, Option.some(at), Option.none())
                : this;
+    }
+
+    /// Whether the latest poll was held by a reservation. A report stored before the flag existed has none, which reads as false.
+    public boolean reserving() {
+        return reservingStored.or(false);
     }
 
     public boolean bookEmpty() {
