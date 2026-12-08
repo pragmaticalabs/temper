@@ -90,6 +90,7 @@ class RootIoGroupTest {
         var out = fx.call().seamGid(someGid()).stdin("KEY=1\n").run("write", "--mode", "640", "--group", group, PATH);
 
         assertThat(out.rc()).as("<<the group list check refuses '" + group + "'>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of groups write --group sets");
         assertNothingWritten();
     }
 
@@ -99,6 +100,7 @@ class RootIoGroupTest {
         var out = fx.call().seamGid(someGid()).stdin("NEW\n").run("write", "--mode", "640", "--group", "root", PATH);
 
         assertThat(out.rc()).as("<<the list check refuses root>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of groups write --group sets");
         assertThat(file).hasContent("OLD\n");
     }
 
@@ -107,6 +109,7 @@ class RootIoGroupTest {
         var out = fx.call().seamGid(someGid()).stdin("x").run("write", "--mode", "640", "--group", "root", "/nowhere/at/all");
 
         assertThat(out.rc()).as("<<the list check comes before the walk: REFUSE, not FAIL>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("is not on the list of groups write --group sets");
     }
 
     @Test
@@ -154,6 +157,7 @@ class RootIoGroupTest {
         var out = fx.call().stdin("KEY=1\n").run("write", "--mode", "640", "--group", "temper", PATH);
 
         assertThat(out.rc()).as("<<no such group on the host: nothing is written>> " + out.err()).isEqualTo(REFUSE);
+        assertThat(out.err()).as("<<the cause, not another enforcer's refusal>>").contains("this host has no group temper");
         assertNothingWritten();
     }
 }

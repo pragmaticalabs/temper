@@ -63,12 +63,13 @@ if [ -n "${BB_DEDUP:-}" ]; then [[ $BB_DEDUP =~ ^[01]$ ]] || die "BB_DEDUP must 
 if [ -n "${BB_QUEUE:-}" ]; then [[ $BB_QUEUE =~ ^[01]$ ]] || die "BB_QUEUE must be 0 or 1"; env_words="$env_words BB_QUEUE=$BB_QUEUE"; fi
 if [ -n "${BB_PG_ISOLATE:-}" ]; then [[ $BB_PG_ISOLATE =~ ^[01]$ ]] || die "BB_PG_ISOLATE must be 0 or 1"; env_words="$env_words BB_PG_ISOLATE=$BB_PG_ISOLATE"; fi
 if [ -n "${BB_REQUIRE_DOCKER:-}" ]; then [[ $BB_REQUIRE_DOCKER =~ ^[01]$ ]] || die "BB_REQUIRE_DOCKER must be 0 or 1"; env_words="$env_words BB_REQUIRE_DOCKER=$BB_REQUIRE_DOCKER"; fi
+if [ -n "${BB_PORT_GROUP:-}" ]; then [[ $BB_PORT_GROUP =~ ^[01]$ ]] || die "BB_PORT_GROUP must be 0 or 1"; env_words="$env_words BB_PORT_GROUP=$BB_PORT_GROUP"; fi  # O-1207-QUEUE (2026-12-07)
 # Any other BB_* in the environment that is neither forwarded nor read here is dropped: say so. Never a refusal. Skipped when
 # bb-temper (which sets BB_UNFORWARDED_WARNED) has already checked; its own variables are known here so a call through it is quiet.
 if [ -z "${BB_UNFORWARDED_WARNED:-}" ]; then
   while IFS= read -r v; do
     case $v in
-      BB_OWNER|BB_PR|BB_LANE|BB_AGENT|BB_DEDUP|BB_QUEUE|BB_PG_ISOLATE|BB_REQUIRE_DOCKER|BB_SSH_KEY|BB_SSH_PROXY|BB_KNOWN_HOSTS|BB_TEMPER_HOSTS) ;;
+      BB_OWNER|BB_PR|BB_LANE|BB_AGENT|BB_DEDUP|BB_QUEUE|BB_PG_ISOLATE|BB_REQUIRE_DOCKER|BB_PORT_GROUP|BB_SSH_KEY|BB_SSH_PROXY|BB_KNOWN_HOSTS|BB_TEMPER_HOSTS) ;;
       BB_HOST|BB_HOSTS_CMD|BB_SUBMIT|BB_UNFORWARDED_WARNED|BB_SESSION|BB_SESSION_*) ;;
       BB_*) echo "bb-submit: warning: $v is set but is not forwarded to bb-build (dropped)" >&2 ;;
     esac

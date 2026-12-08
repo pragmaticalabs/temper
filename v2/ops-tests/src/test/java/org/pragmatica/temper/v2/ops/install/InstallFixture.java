@@ -1,0 +1,359 @@
+package org.pragmatica.temper.v2.ops.install;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+
+import org.pragmatica.temper.v2.ops.HermeticProcess;
+
+
+/// A fake controller host for `temper-install temperd`: `root/` is `/`, `tools/` holds fake docker, systemctl, getent, useradd, curl, ss, journalctl,
+/// test and temper-terms (each logs its argv to `trace.log` OUTSIDE the root, so a refusal can be shown to leave the host byte-identical), `state/`
+/// is the fake docker's world. The key files are seeded with CANARY so a leak of a value is visible.
+final class InstallFixture {
+    static final Path SCRIPT = Path.of("..", "..", "ops", "v2", "install", "temper-install").toAbsolutePath().normalize();
+    static final Path ROOT_IO = Path.of("..", "..", "ops", "v2", "lib", "root-io").toAbsolutePath().normalize();
+    static final String CANARY = "CANARY-8f3a91c7-key-value";
+    static final String IMAGE = "postgres:16@sha256:" + "ab".repeat(32);
+    static final String JAVA_HOME = "/usr/lib/jvm/jdk-25";
+    static final String PG_IP = "172.17.0.2";
+    static final Path NAMES = Path.of("..", "..", "ops", "v2", "install", "temper2-pg.names").toAbsolutePath().normalize();
+    static final String NAMES_FILE = "usr/local/lib/temper-v2/install/temper2-pg.names";
+    static final String GEN_FILE = "etc/temper/keys.gen";
+    static final String PG_GEN_FILE = "etc/temper/temper2-pg.gen";
+    static final String GEN1 = "0123456789abcdef";
+    static final String GEN2 = "fedcba9876543210";
+    static final String ENV_FILE = "etc/temper/temperd.env";
+    static final String PW_FILE = "etc/temper/temper2-pg.pw";
+    static final String UNIT = "etc/systemd/system/temperd.service";
+    static final String LIMITS = "etc/systemd/system/temperd.service.d/10-limits.conf";
+    static final String IPFILTER = "etc/systemd/system/temperd.service.d/20-ipfilter.conf";
+    static final List<String> MUTATING = List.of("useradd", "docker volume create", "docker run", "docker start", "daemon-reload", "enable", "restart");
+
+    record Out(int rc, String out) {}
+
+    final Path work;
+    final Path root;
+    final Path tools;
+    final Path state;
+    final Path trace;
+
+    InstallFixture(Path work) throws IOException {
+        this.work = work;
+        this.root = work.resolve("root");
+        this.tools = work.resolve("tools");
+        this.state = work.resolve("state");
+        this.trace = work.resolve("trace.log");
+        Files.createDirectories(root.resolve("etc/temper"));
+        Files.createDirectories(root.resolve("etc/systemd/system"));
+        Files.createDirectories(root.resolve("srv/temper/controller/bin"));
+        Files.createDirectories(tools);
+        Files.createDirectories(state);
+        Files.createDirectories(root.resolve(NAMES_FILE).getParent());
+        Files.copy(NAMES, root.resolve(NAMES_FILE));
+        Files.writeString(trace, "");
+        Files.writeString(root.resolve("etc/passwd"), "root:x:0:0:root:/root:/bin/bash\ntemper:x:1001:1001:temper:/home/temper:/bin/bash\n");
+        Files.writeString(root.resolve("etc/shadow"), "root:*:19000:0:99999:7:::\ntemper:!:19000:0:99999:7:::\n");
+        Files.writeString(root.resolve("srv/temper/controller/bin/terra"), "#!/bin/sh\n");
+        Files.setPosixFilePermissions(root.resolve("srv/temper/controller/bin/terra"), PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.writeString(root.resolve(GEN_FILE), "complete controller " + GEN1 + "\n");
+        secret(ENV_FILE, "TERRA_API_KEYS__ADMIN__KEY=" + CANARY + "\n", "rw-------");
+        secret(PW_FILE, CANARY + "-pw\n", "rw-------");
+        writeTools();
+        tighten();
+    }
+
+    private void secret(String rel, String content, String perms) throws IOException {
+        var p = root.resolve(rel);
+
+        Files.writeString(p, content);
+        Files.setPosixFilePermissions(p, PosixFilePermissions.fromString(perms));
+    }
+
+    void setMode(String rel, String perms) throws IOException {
+        Files.setPosixFilePermissions(root.resolve(rel), PosixFilePermissions.fromString(perms));
+    }
+
+    void remove(String rel) throws IOException {
+        Files.delete(root.resolve(rel));
+    }
+
+    void flag(String name) throws IOException {
+        Files.writeString(work.resolve(name), "1");
+    }
+
+    void addVolume(String name, String label) throws IOException {
+        Files.writeString(state.resolve("vol." + name), label);
+    }
+
+    void addContainer(String name, String image, String mount, String label, boolean running) throws IOException {
+        Files.writeString(state.resolve("ct." + name + ".image"), image);
+        Files.writeString(state.resolve("ct." + name + ".mount"), mount);
+        Files.writeString(state.resolve("ct." + name + ".label"), label);
+        Files.writeString(state.resolve("ct." + name + ".running"), String.valueOf(running));
+        Files.writeString(state.resolve("ct." + name + ".ip"), running ? PG_IP : "");
+    }
+
+    void listen(int port) throws IOException {
+        Files.writeString(state.resolve("listening"), "LISTEN 0 4096 127.0.0.1:" + port + " 0.0.0.0:*\n", java.nio.file.StandardOpenOption.CREATE,
+                          java.nio.file.StandardOpenOption.APPEND);
+    }
+
+    void plant(String rel, String content) throws IOException {
+        Files.writeString(root.resolve(rel), content);
+        tighten();
+    }
+
+    String file(String rel) throws IOException {
+        return Files.readString(root.resolve(rel));
+    }
+
+    String traceText() throws IOException {
+        return Files.readString(trace);
+    }
+
+    private void tool(String name, String body) throws IOException {
+        var p = tools.resolve(name);
+
+        Files.writeString(p, "#!/bin/bash\nWORK=\"$(cd \"$(dirname \"$0\")/..\" && pwd)\"; ROOT=\"$WORK/root\"; S=\"$WORK/state\"; TRACE=\"$WORK/trace.log\"\n" + body);
+        Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
+    private void writeTools() throws IOException {
+        tool("getent", """
+                f="$ROOT/etc/$1"; grep "^$2:" "$f" || exit 2
+                """);
+        tool("useradd", """
+                echo "useradd $*" >> "$TRACE"
+                for last; do :; done
+                echo "$last:x:998:998:installed:/nonexistent:/usr/sbin/nologin" >> "$ROOT/etc/passwd"
+                echo "$last:!:19000:0:99999:7:::" >> "$ROOT/etc/shadow"
+                """);
+        tool("test", """
+                [ -x "$ROOT$2" ]
+                """);
+        tool("ss", """
+                echo "ss $*" >> "$TRACE"; echo "State Recv-Q Send-Q Local Peer"; [ -e "$S/listening" ] && cat "$S/listening"; exit 0
+                """);
+        tool("curl", """
+                echo "curl $*" >> "$TRACE"; [ -e "$WORK/curl.down" ] && exit 22; echo UP; exit 0
+                """);
+        tool("journalctl", """
+                echo "journalctl $*" >> "$TRACE"; if [ -e "$WORK/journal" ]; then cat "$WORK/journal"; else echo "temperd started"; fi
+                """);
+        tool("temper-keys", """
+                echo "temper-keys $*" >> "$TRACE"
+                [ -e "$WORK/keys.fail" ] && { echo "mixed generation" >&2; exit 1; }
+                exit 0
+                """);
+        tool("temper-terms", """
+                echo "temper-terms $0 $*" >> "$TRACE"
+                [ -e "$WORK/terms.fail" ] && { echo "refused: terms-absent" >&2; exit 83; }
+                case "$*" in
+                  "derive temperd memory_max") echo 8589934592;;
+                  "derive temperd memory_min") echo 4294967296;;
+                  "derive temperd xmx") echo 6442450944;;
+                  "get P") echo 2147483648;;
+                  *) echo "usage" >&2; exit 83;;
+                esac
+                """);
+        tool("systemctl", """
+                echo "systemctl $*" >> "$TRACE"
+                U="$ROOT/etc/systemd/system/temperd.service"
+                case "$1" in
+                  daemon-reload) exit 0;;
+                  is-active) [ -e "$S/active" ] && { echo active; exit 0; }; echo inactive; exit 3;;
+                  enable) touch "$S/enabled" "$S/active"; exit 0;;
+                  restart) touch "$S/active"; exit 0;;
+                  show)
+                    shift
+                    while [ $# -gt 0 ]; do
+                      case "$1" in
+                        -p) shift
+                          case "$1" in
+                            ActiveState) [ -e "$S/active" ] && echo ActiveState=active || echo ActiveState=inactive;;
+                            UnitFileState) if [ -e "$S/enabled" ]; then echo UnitFileState=enabled; elif [ -e "$U" ]; then echo UnitFileState=disabled; else echo UnitFileState=; fi;;
+                            User) echo "User=$(grep -h '^User=' "$U" | cut -d= -f2)";;
+                            IPAddressDeny) if [ -e "$WORK/show.deny.off" ] || ! grep -q '^IPAddressDeny=any' "$U" 2>/dev/null; then echo IPAddressDeny=; else echo "IPAddressDeny=0.0.0.0/0 ::/0"; fi;;
+                            IPAddressAllow) echo "IPAddressAllow=$(grep -h '^IPAddressAllow=' "$U" "$U.d"/*.conf 2>/dev/null | cut -d= -f2 | sed 's|^localhost$|127.0.0.0/8 ::1/128|' | tr '\\n' ' ')";;
+                            MemoryMax) echo "MemoryMax=$(grep -h '^MemoryMax=' "$U.d"/*.conf 2>/dev/null | cut -d= -f2)";;
+                          esac;;
+                      esac
+                      shift
+                    done; exit 0;;
+                esac
+                exit 0
+                """);
+        tool("docker", """
+                echo "docker $*" >> "$TRACE"
+                case "$1 $2" in
+                  "volume ls") for f in "$S"/vol.*; do [ -e "$f" ] && echo "${f##*/vol.}"; done; exit 0;;
+                  "volume inspect") [ -e "$S/vol.$5" ] || exit 1; cat "$S/vol.$5"; echo; exit 0;;
+                  "volume create") printf '%s' "${4#*=}" > "$S/vol.$5"; echo "$5"; exit 0;;
+                  "ps -a") for f in "$S"/ct.*.image; do [ -e "$f" ] && { n="${f##*/ct.}"; echo "${n%.image}"; }; done; exit 0;;
+                  "exec "*) exit 0;;
+                esac
+                case "$1" in
+                  inspect) n=$4; case "$3" in
+                    *Running*) cat "$S/ct.$n.running";; *IPAddress*) cat "$S/ct.$n.ip";; *Mounts*) cat "$S/ct.$n.mount";;
+                    *Config.Image*) cat "$S/ct.$n.image";; *Labels*) cat "$S/ct.$n.label";; esac; echo; exit 0;;
+                  start) echo true > "$S/ct.$2.running"; echo "172.17.0.2" > "$S/ct.$2.ip"; echo "$2"; exit 0;;
+                  run) name=; mount=; label=; for a in "$@"; do last=$a; done
+                    prev=; for a in "$@"; do
+                      case "$prev" in --name) name=$a;; --label) label=${a#*=};; -v) case "$a" in *:/var/lib/postgresql/data) mount=${a%%:*};; esac;; esac
+                      prev=$a; done
+                    echo "$last" > "$S/ct.$name.image"; echo "$mount" > "$S/ct.$name.mount"; echo "$label" > "$S/ct.$name.label"
+                    echo true > "$S/ct.$name.running"; echo "172.17.0.2" > "$S/ct.$name.ip"; echo "$name"; exit 0;;
+                esac
+                exit 1
+                """);
+    }
+
+    /// Every directory 0755 and no file group- or other-writable: root-io's walk refuses anything else (the JVM's umask is not ours to know).
+    void tighten() throws IOException {
+        try (Stream<Path> s = Files.walk(work)) {
+            for (var p : (Iterable<Path>) s::iterator) {
+                if (Files.isSymbolicLink(p)) {
+                    continue;
+                }
+
+                var perms = Files.getPosixFilePermissions(p);
+
+                perms.remove(PosixFilePermission.GROUP_WRITE);
+                perms.remove(PosixFilePermission.OTHERS_WRITE);
+
+                if (Files.isDirectory(p)) {
+                    perms.addAll(PosixFilePermissions.fromString("rwxr-xr-x"));
+                }
+
+                Files.setPosixFilePermissions(p, perms);
+            }
+        }
+    }
+
+    /// The script under test, placed beside a `lib/root-io` as the installed tree has them (`<work>/ops/v2/install/temper-install`).
+    Path install(Path script) throws IOException {
+        var dir = work.resolve("ops/v2/install");
+
+        Files.createDirectories(dir);
+        Files.createDirectories(work.resolve("ops/v2/lib"));
+
+        var installed = dir.resolve("temper-install");
+
+        Files.copy(script, installed, StandardCopyOption.REPLACE_EXISTING);
+        Files.copy(ROOT_IO, work.resolve("ops/v2/lib/root-io"), StandardCopyOption.REPLACE_EXISTING);
+        Files.setPosixFilePermissions(installed, PosixFilePermissions.fromString("rwxr-xr-x"));
+        Files.setPosixFilePermissions(work.resolve("ops/v2/lib/root-io"), PosixFilePermissions.fromString("rwxr-xr-x"));
+        tighten();
+
+        return installed;
+    }
+
+    Out temperd(boolean live, String... extra) throws IOException, InterruptedException {
+        return temperd(SCRIPT, live, extra);
+    }
+
+    Out temperd(Path script, boolean live, String... extra) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of(install(script).toString(), "temperd", "--pg-image", IMAGE, "--java-home", JAVA_HOME));
+
+        command.addAll(List.of(extra));
+
+        if (live) {
+            command.add("--live");
+        }
+
+        command.addAll(List.of("--root", root.toString(), "--tools", tools.toString(), "--seam-anchor", work.toString(), "--seam-uid", uid()));
+
+        return run(command);
+    }
+
+    void stopContainer(String name) throws IOException {
+        Files.writeString(state.resolve("ct." + name + ".running"), "false");
+        Files.writeString(state.resolve("ct." + name + ".ip"), "");
+    }
+
+    Out pgRecord(boolean live) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "pg-record"));
+
+        if (live) {
+            command.add("--live");
+        }
+
+        command.addAll(List.of("--root", root.toString(), "--tools", tools.toString(), "--seam-anchor", work.toString(), "--seam-uid", uid()));
+
+        return run(command);
+    }
+
+    Out raw(String... args) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of(install(SCRIPT).toString()));
+
+        command.addAll(List.of(args));
+
+        return run(command);
+    }
+
+    static String uid() throws IOException, InterruptedException {
+        return run(List.of("id", "-u")).out().trim();
+    }
+
+    /// path -> mode and sha-256 of every file under root/ and state/ (the trace is outside both), to show a run changed nothing.
+    Map<String, String> snapshot() throws IOException {
+        tighten();
+
+        var result = new TreeMap<String, String>();
+
+        for (var top : List.of(root, state)) {
+            try (Stream<Path> s = Files.walk(top)) {
+                for (var p : (Iterable<Path>) s::iterator) {
+                    if (Files.isRegularFile(p)) {
+                        result.put(work.relativize(p).toString(), PosixFilePermissions.toString(Files.getPosixFilePermissions(p)) + " " + sha(Files.readAllBytes(p)));
+                    }
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private static String sha(byte[] bytes) throws IOException {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IOException(e);
+        }
+    }
+
+    static Out run(List<String> command) throws IOException, InterruptedException {
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
+        var out = Files.createTempFile("install-out", ".txt");
+
+        builder.redirectErrorStream(true);
+        builder.redirectOutput(out.toFile());
+
+        var process = builder.start();
+
+        if (!process.waitFor(120, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+
+            throw new AssertionError("timed out: " + command);
+        }
+
+        var text = Files.readString(out, StandardCharsets.UTF_8);
+
+        Files.delete(out);
+
+        return new Out(process.exitValue(), text);
+    }
+}

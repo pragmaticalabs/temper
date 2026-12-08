@@ -909,17 +909,33 @@ ARCHIVE_NAME = re.compile(r"controller-[0-9a-f]{40}")
 SHA256_ARG = re.compile(r"[0-9a-f]{64}")
 
 
+# What install-archive unpacks at most, so a small zip cannot fill /srv (root writes are at stake). Derived from the real temperd-terra.zip (six v2 builds, 12-03..12-07, all
+# identical): 132 entries, 48,793,735 bytes uncompressed (46.5 MiB). Caps = 7.8x the entries and 2.75x the bytes. [guess] the headroom; each is one constant.
+ARCHIVE_MAX_ENTRIES = 1024
+ARCHIVE_MAX_BYTES = 128 << 20
+
+
 def archive_plan(data):
     """The entries of the zip `data` as [(info, parts, is_dir)], every one checked: REFUSED, the archive whole, for an entry that is not a regular file or a
-    directory with a plain relative name, for a name that is used twice or as a file and a directory, and for an archive that is not a readable zip."""
+    directory with a plain relative name, for a name that is used twice or as a file and a directory, for more entries or more uncompressed bytes than the caps
+    (checked from the declared sizes BEFORE any entry is decompressed: testzip below is the decompression a bomb would use), and for an archive that cannot be read:
+    every error class zipfile, zlib, bz2 and lzma raise while parsing or testing an entry (the enumeration is in the PR body, round 2)."""
     import io
+    import lzma
     import zipfile
     import zlib  # lazily: only this verb needs them
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
+        infos = zf.infolist()
+        if len(infos) > ARCHIVE_MAX_ENTRIES:
+            refuse("the archive holds %d entries, more than the %d install-archive accepts" % (len(infos), ARCHIVE_MAX_ENTRIES))
+        total = sum(info.file_size for info in infos)
+        if total > ARCHIVE_MAX_BYTES:
+            refuse("the archive unpacks to %d bytes, more than the %d install-archive accepts" % (total, ARCHIVE_MAX_BYTES))
         bad = zf.testzip()
-    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, ValueError, zlib.error) as e:
-        raise Done(REFUSE, "REFUSE: the archive is not a readable zip: %s" % e)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, ValueError, OSError, zlib.error, lzma.LZMAError) as e:
+        kind = type(e).__qualname__ if type(e).__module__ == "builtins" else "%s.%s" % (type(e).__module__, type(e).__qualname__)
+        raise Done(REFUSE, "REFUSE: the archive is not a readable zip: %s: %s" % (kind, e))
     if bad is not None:
         refuse("the archive entry %r fails its checksum" % bad)
     files, dirs, explicit, plan = set(), set(), set(), []
