@@ -142,16 +142,41 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     }
 
     private Result<DockerMark> dockerMark(DockerUnit unit) {
-        return Result.all(unit.controlGroup().flatMap(this::unitKills),
+        return Result.all(unit.controlGroup().flatMap(this::unitAndServiceKills),
                           unit.restarts(),
                           unit.activeEnter())
-                     .map(DockerMark::dockerMark);
+                     .map((kills, restarts, activeEnter) -> DockerMark.dockerMark(kills.unit(),
+                                                                                  kills.service(),
+                                                                                  restarts,
+                                                                                  activeEnter));
+    }
+
+    private record Kills(long unit, long service) {}
+
+    private Result<Kills> unitAndServiceKills(String controlGroup) {
+        return Result.all(unitKills(controlGroup), serviceKills(controlGroup)).map(Kills::new);
     }
 
     private Result<Long> unitKills(String controlGroup) {
         return controlGroup.isBlank()
                ? success(0L)
                : events(controlGroup, HostPath.CGROUP_MEMORY_EVENTS).map(EventCounts::oomKill);
+    }
+
+    /// C-R1-OOM-ATTRIB. Counted: the `oom_kill` of the cgroup that holds the docker unit, the parent of the unit's `ControlGroup`
+    /// as `systemctl --user show` reports it (`app.slice` of the docker user service), never a literal path or uid. With rootless
+    /// docker on the cgroupfs driver the job containers sit in `app.slice/<container id>`, beside the unit and not inside it (r1,
+    /// `oom_memcg=/temper.slice task_memcg=.../app.slice/<id>`), so the unit's own cgroup misses them; the parent counts the unit,
+    /// every container and any other unit in it. Not counted: a cgroup outside that parent (the user manager's other slices), and
+    /// the job's own unit (`temper.slice/temper-job-<id>.service`), which is read as `own` and is not under the user manager.
+    /// A unit whose `ControlGroup` has no usable holder (no parent, or directly under `temper.slice`) fails the close, never reads its own cgroup. Lapses when #256 (the systemd cgroup driver) puts the
+    /// containers under a unit this window already reads.
+    private Result<Long> serviceKills(String controlGroup) {
+        return controlGroup.isBlank()
+               ? success(0L)
+               : HostText.holdingGroup(controlGroup)
+                         .flatMap(holder -> events(holder, HostPath.CGROUP_MEMORY_EVENTS))
+                         .map(EventCounts::oomKill);
     }
 
     /// The journal is a tie-break that may only add `host-oom` (D837-838), but a read of it that fails is not "no line": uid

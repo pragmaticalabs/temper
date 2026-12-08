@@ -54,7 +54,7 @@ class WindowReaderTest {
                   .containsEntry("temper.slice",
                                  EventCounts.eventCounts(1, 1));
         assertThat(baseline.queueOomLocal()).isEqualTo(2);
-        assertThat(baseline.docker()).isEqualTo(DockerMark.dockerMark(5, 3, "Thu 2026-12-03 09:00:00 UTC"));
+        assertThat(baseline.docker()).isEqualTo(DockerMark.dockerMark(5, 5, 3, "Thu 2026-12-03 09:00:00 UTC"));
     }
 
     @Test
@@ -102,6 +102,7 @@ class WindowReaderTest {
                                    tuple("user.slice", 3L, 2L));
         assertThat(deltas.queueOomLocal()).isEqualTo(3);
         assertThat(deltas.depOomKill()).isEqualTo(4);
+        assertThat(deltas.serviceOomKill()).isEqualTo(4);
         assertThat(deltas.ownOom()).isEqualTo(1);
         assertThat(deltas.ownOomKill()).isEqualTo(2);
         assertThat(deltas.dockerRestarted()).isFalse();
@@ -236,7 +237,7 @@ class WindowReaderTest {
         var fixture = host(root).docker(3, "Thu 2026-12-03 09:00:00 UTC", "", 0);
         var baseline = fixture.reader().baseline().unwrap();
 
-        assertThat(baseline.docker()).isEqualTo(DockerMark.dockerMark(0, 3, "Thu 2026-12-03 09:00:00 UTC"));
+        assertThat(baseline.docker()).isEqualTo(DockerMark.dockerMark(0, 0, 3, "Thu 2026-12-03 09:00:00 UTC"));
     }
 
     @Test

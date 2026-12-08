@@ -47,7 +47,7 @@ import static org.pragmatica.lang.Unit.unit;
 final class ProductionWiringFixture {
     static final long B = 1L << 30;
     /// The window baseline production writes into every `grant.json` (`RunWindow.grantText`, the one writer: a baseline that cannot be read fails the grant).
-    static final WindowSample BASELINE = WindowSample.windowSample(UtcInstant.fromWire("2026-12-03T09:00:00Z"), 0, Map.of(), 0, DockerMark.dockerMark(0, 0, "Thu 2026-12-03 09:00:00 UTC"));
+    static final WindowSample BASELINE = WindowSample.windowSample(UtcInstant.fromWire("2026-12-03T09:00:00Z"), 0, Map.of(), 0, DockerMark.dockerMark(0, 0, 0, "Thu 2026-12-03 09:00:00 UTC"));
 
     /// Every unit the production wiring stopped, and what the stop is scripted to answer.
     static final class Stop implements UnitStop {
