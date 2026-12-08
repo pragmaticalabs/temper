@@ -96,31 +96,30 @@ class CliMutateEndToEndTest {
         assertThatTheUnitLaunchesTheDriver(work, temperd.onlyTicket());
     }
 
-    /// C-MUTATE-WIRE-2, the verdict half: the rows the driver sealed in `<out>/rows` are the record's `mutate` block, so the kills of the run reach the controller. The driver is a recorder that
-    /// seals two rows the way `DiskRowSink` does (`{id, outcome}`), one killed and one that survived.
+    /// C-MUTATE-WIRE-2, the verdict half, with the REAL driver (C-V278-R1 item 1): `job.sh` execs `MutateProcess` (`temper-agent mutate`), which reads the definitions from the prepared workspace, builds the control and each mutant
+    /// with real Maven on a fixture module, and seals one row per mutant. m1 breaks what `CalcTest` asserts (killed), m2 breaks what no test asserts (survives). The record's mutate block holds those verdicts.
     @Test
-    void theDriversRows_areTheKillsInTheRecordsMutateBlock() throws Exception {
-        var work = repository();
+    void theRealDriver_killsM1_survivesM2_andTheirVerdictsAreTheRecordsMutateBlock() throws Exception {
+        var work = fixture(false);
         var stored = submitted(work);
-        var ran = runUnit(work, stored, "rows=\"$(dirname \"$2\")/rows\"\nmkdir -p \"$rows\"\n"
-                                        + "printf '{\"id\":\"m1\",\"outcome\":\"RED\"}' > \"$rows/m1.json\"\n"
-                                        + "printf '{\"id\":\"m2\",\"outcome\":\"SURVIVED\"}' > \"$rows/m2.json\"\nexit 0\n");
+        var ran = runUnit(work, stored, Option.none());
 
         assertThat(ran.code()).as("job.sh: " + ran.output()).isZero();
 
         var record = sealed(ran, stored, Exit.Exited.exited(ran.code()));
 
         assertThat(record.mutate().isPresent()).as("the record's mutate block of a mutate ticket").isTrue();
-        assertThat(record.mutate().unwrap().rows()).as("the kills from the driver's rows")
+        assertThat(record.mutate().unwrap().rows()).as("the kills from the real driver's rows")
                                                    .containsExactlyInAnyOrderEntriesOf(Map.of("m1", MutantOutcome.RED, "m2", MutantOutcome.SURVIVED));
     }
 
-    /// The control-red end (G6): the driver exits 16 before any mutant is built, so there is no row; the record holds the exit 16 and a block with zero kills, and its verdict is `FAILED(control-red)`.
+    /// The control arm (G6): the fixture's own tests are red before any mutant is applied, so the real driver exits 16 without building one; the record holds the exit 16 and a block with zero kills, and its verdict is
+    /// `FAILED(control-red)`.
     @Test
-    void aControlRedDriver_exit16_isARecordWithAMutateBlockOfZeroKills() throws Exception {
-        var work = repository();
+    void aRedControl_makesTheRealDriverExit16_andARecordWithAMutateBlockOfZeroKills() throws Exception {
+        var work = fixture(true);
         var stored = submitted(work);
-        var ran = runUnit(work, stored, "exit 16\n");
+        var ran = runUnit(work, stored, Option.none());
 
         assertThat(ran.code()).as("job.sh: " + ran.output()).isEqualTo(16);
 
@@ -134,7 +133,7 @@ class CliMutateEndToEndTest {
     private LiveTemperd.Stored submitted(Path work) throws Exception {
         var spec = work.resolve(".temper/mutants.json");
         var answer = Main.run(List.of("mutate", "--src", work.toString(), "--spec", spec.toString(), "--base", "HEAD~1", "--repo", REPO, "--lane", LANE, "--mem", "8", "--deadline", "10", "--",
-                                      "verify", "-pl", "v2"),
+                                      "-o", "test", "-Dmaven.repo.local=" + localRepository(), tailRepository()),
                               Map.of("TEMPER_URL", temperd.url(), "TEMPER_KEY", LiveTemperd.KEY)::get);
 
         assertThat(answer.code()).as("the verb: " + answer.err()).isZero();
@@ -156,7 +155,7 @@ class CliMutateEndToEndTest {
     }
 
     private void assertThatTheUnitLaunchesTheDriver(Path work, LiveTemperd.Stored stored) throws Exception {
-        var ran = runUnit(work, stored, "echo \"ARGS=$*\" > \"$STUB_DRIVER\"\ncp \"$2\" \"$STUB_DRIVER.job\"\n");
+        var ran = runUnit(work, stored, Option.some("echo \"ARGS=$*\" > \"$STUB_DRIVER\"\ncp \"$2\" \"$STUB_DRIVER.job\"\n"));
         var id = ran.id();
         var workspace = ran.workspaces().resolve(id.value());
         var out = ran.out();
@@ -178,7 +177,7 @@ class CliMutateEndToEndTest {
     private record Ran(int code, String output, TicketId id, Path workspaces, Path out) {}
 
     /// The unit as the agent starts it: `UnitArgv`'s vector for the stored spec, run by the real `job.sh`, whose driver (`TEMPER_MUTATE_CMD`) is a recorder running `driverBody`.
-    private Ran runUnit(Path work, LiveTemperd.Stored stored, String driverBody) throws Exception {
+    private Ran runUnit(Path work, LiveTemperd.Stored stored, Option<String> recorder) throws Exception {
         var id = TicketId.fromWire(stored.id());
         var mirror = directory.resolve("mirrors").resolve(REPO + ".git");
         var workspace = directory.resolve("ws").resolve(id.value());
@@ -190,10 +189,7 @@ class CliMutateEndToEndTest {
         Files.createDirectories(mirror.getParent());
         git(directory, "clone", "-q", "--mirror", work.toString(), mirror.toString());
         git(mirror, "worktree", "add", "--detach", workspace.toString(), stored.spec().sha());
-        Files.writeString(bin.resolve("mvn"), "#!/usr/bin/env bash\necho \"ARGS=$*\" >> \"$STUB_CALLS\"\nexit 0\n");
-        bin.resolve("mvn").toFile().setExecutable(true);
-        Files.writeString(driver, "#!/usr/bin/env bash\n" + driverBody);
-        driver.toFile().setExecutable(true);
+        recorder.onPresent(body -> install(bin, driver, body));
         Files.writeString(directory.resolve("proc-cgroup"), "0::/user.slice/temper-job-" + id.value() + ".service\n");
 
         var layout = UnitArgv.Layout.layout(directory.resolve("ws").toString(), directory.resolve("mirrors").toString(), directory.resolve("out").toString());
@@ -204,10 +200,10 @@ class CliMutateEndToEndTest {
 
         var builder = new ProcessBuilder(command).redirectErrorStream(true);
 
-        builder.environment().put("PATH", bin + ":" + System.getenv("PATH"));
         builder.environment().put("STUB_CALLS", directory.resolve("mvn.calls").toString());
         builder.environment().put("STUB_DRIVER", directory.resolve("driver.seen").toString());
-        builder.environment().put("TEMPER_MUTATE_CMD", driver + " mutate");
+        builder.environment().put("PATH", recorder.isPresent() ? bin + ":" + System.getenv("PATH") : mavenBin() + ":" + System.getenv("PATH"));
+        builder.environment().put("TEMPER_MUTATE_CMD", recorder.isPresent() ? driver + " mutate" : realDriver());
         builder.environment().put("TEMPER_PROC_CGROUP", directory.resolve("proc-cgroup").toString());
 
         var process = builder.start();
@@ -215,6 +211,105 @@ class CliMutateEndToEndTest {
 
         return new Ran(process.waitFor(), output, id, directory.resolve("ws"), out);
     }
+
+    /// The launch tests' stand-ins, a `mvn` that only records and a driver that records what it was handed: what is under test there is `job.sh`'s hand-over, not a build.
+    private void install(Path bin, Path driver, String driverBody) {
+        try {
+            Files.writeString(bin.resolve("mvn"), "#!/usr/bin/env bash\necho \"ARGS=$*\" >> \"$STUB_CALLS\"\nexit 0\n");
+            bin.resolve("mvn").toFile().setExecutable(true);
+            Files.writeString(driver, "#!/usr/bin/env bash\n" + driverBody);
+            driver.toFile().setExecutable(true);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /// The production driver as `job.sh` execs it, over the model kernel (`RealMutateDriver`): this JVM's own classpath carries the agent classes.
+    private static String realDriver() {
+        return Path.of(System.getProperty("java.home"), "bin", "java") + " -cp " + System.getProperty("java.class.path") + " " + RealMutateDriver.class.getName();
+    }
+
+    private static String mavenBin() {
+        return Option.option(System.getProperty("maven.home")).fold(() -> "/usr/bin", home -> home + "/bin");
+    }
+
+    /// The Maven repository this build resolved from: the fixture builds offline against it.
+    private static String localRepository() {
+        return Option.option(System.getProperty("localRepository")).fold(CliMutateEndToEndTest::derivedRepository, repository -> repository);
+    }
+
+    private static String derivedRepository() {
+        var jar = System.getProperty("java.class.path").split(java.io.File.pathSeparator);
+        var marker = "/org/junit/jupiter/";
+
+        for (var entry : jar) {
+            var at = entry.indexOf(marker);
+            if (at > 0) {
+                return entry.substring(0, at);
+            }
+        }
+
+        throw new IllegalStateException("no Maven repository on the test classpath");
+    }
+
+    private static String tailRepository() {
+        return Option.option(System.getProperty("maven.repo.local.tail")).fold(() -> "-Dtemper.fixture.tail=none", tail -> "-Dmaven.repo.local.tail=" + tail);
+    }
+
+    /// A one-module Maven fixture, committed as base then as head with the definitions: `Calc.add` is asserted by `CalcTest`, `Calc.isPositive` only at 5 and -5. m1 turns `a + b` into `a - b` (the test fails: killed); m2 turns `n > 0`
+    /// into `n >= 0` (no test sees 0: it survives). `brokenBase` adds a test that fails before any mutant, the control arm's red.
+    private Path fixture(boolean brokenBase) throws Exception {
+        var work = Files.createDirectories(directory.resolve("work"));
+
+        git(work, "init", "-q", "-b", "main");
+        Files.createDirectories(work.resolve("src/main/java"));
+        Files.createDirectories(work.resolve("src/test/java"));
+        Files.writeString(work.resolve("pom.xml"), POM);
+        Files.writeString(work.resolve("src/main/java/Calc.java"),
+                          "public final class Calc {\n    static int add(int a, int b) {\n        return a + b;\n    }\n\n    static boolean isPositive(int n) {\n        return n > 0;\n    }\n}\n");
+        Files.writeString(work.resolve("src/test/java/CalcTest.java"),
+                          "import org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\n\nclass CalcTest {\n    @Test\n    void adds() {\n        assertEquals(5, Calc.add(2, 3));\n    }\n\n"
+                          + "    @Test\n    void signs() {\n        assertTrue(Calc.isPositive(5));\n        assertFalse(Calc.isPositive(-5));\n    }\n"
+                          + (brokenBase ? "\n    @Test\n    void brokenBeforeAnyMutant() {\n        fail(\"control\");\n    }\n" : "") + "}\n");
+        git(work, "add", "-A");
+        commit(work, "base");
+        Files.createDirectories(work.resolve(".temper"));
+        Files.writeString(work.resolve(".temper/mutants.json"),
+                          "{\"mutants\":[{\"id\":\"m1\",\"file\":\"src/main/java/Calc.java\",\"old_text\":\"a + b\",\"new_text\":\"a - b\",\"expect\":[\"CalcTest\"]},"
+                          + "{\"id\":\"m2\",\"file\":\"src/main/java/Calc.java\",\"old_text\":\"n > 0\",\"new_text\":\"n >= 0\",\"expect\":[\"CalcTest\"]}]}\n");
+        git(work, "add", "-A");
+        commit(work, "definitions");
+
+        return work;
+    }
+
+    private static final String POM = """
+            <project xmlns="http://maven.apache.org/POM/4.0.0">
+              <modelVersion>4.0.0</modelVersion>
+              <groupId>fixture</groupId>
+              <artifactId>calc</artifactId>
+              <version>1</version>
+              <properties>
+                <maven.compiler.release>25</maven.compiler.release>
+                <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+              </properties>
+              <dependencies>
+                <dependency>
+                  <groupId>org.junit.jupiter</groupId>
+                  <artifactId>junit-jupiter</artifactId>
+                  <version>5.13.4</version>
+                  <scope>test</scope>
+                </dependency>
+              </dependencies>
+              <build>
+                <plugins>
+                  <plugin><artifactId>maven-resources-plugin</artifactId><version>3.3.1</version></plugin>
+                  <plugin><artifactId>maven-compiler-plugin</artifactId><version>3.15.0</version></plugin>
+                  <plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version></plugin>
+                </plugins>
+              </build>
+            </project>
+            """;
 
     /// Two commits: the base, and the head that adds the definitions file at the fixed path.
     private Path repository() throws Exception {
