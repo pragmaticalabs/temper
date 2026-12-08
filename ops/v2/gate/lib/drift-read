@@ -1487,10 +1487,11 @@ def read_aether(ctx):
     admins = frozenset(view.canon(n) for n in listed)
     allowed = {"root", subject.user, view.canon(ctx["taken_as"])} | admins | set(listed)  # raw listed names too: an alias is a name, not its uid
     exempt = admins if account is not None else admins | {AETHER}  # aether is read (as a subject of its own) only where it exists and is no admin
-    try:
-        read_temper_paths(o, view, allowed)
-    except Unread as e:
-        o.unread.append("aether: %s" % e)
+    if ctx.get("s3"):  # the compare mode has D9 for what the uid writes; the host's admission asks the third class as well
+        try:
+            read_temper_paths(o, view, allowed)
+        except Unread as e:
+            o.unread.append("aether: %s" % e)
     reach_aliases(edges, view)
     steps = [lambda: reach_groups(edges, view, subject, gids, exempt), lambda: reach_sudo(o, edges, view, subject, gids, exempt),
              lambda: reach_polkit(edges, view)]
@@ -1654,7 +1655,7 @@ def s3():
         subject = Subject("temper", "temper")
     except Unread:
         subject = Subject("temper", "temper", (-1, -1))
-    o = read_aether({"subject": subject, "take": False, "taken_as": "tpc"})
+    o = read_aether({"subject": subject, "take": False, "taken_as": "tpc", "s3": True})
     lines = ["red: " + x for x in o.rules] + ["unread: " + x for x in o.unread]
     sys.stdout.write("\n".join(["drift-read s3: " + ("red" if o.rules else ("unread" if o.unread else "green"))] + lines) + "\n")
     return 82 if o.rules else (83 if o.unread else 0)

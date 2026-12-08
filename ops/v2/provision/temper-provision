@@ -276,7 +276,10 @@ def effective_admins(ctx):
     """C-V276-R1 2 (amended): the ONE admin set, computed once: the names of /etc/temper/admins when it holds any, else SUDO_USER plus the --admin names (the invoking
     owner IS the admin; further admins only by the flag). S3 judges exactly this set and the act phase writes exactly it, so a dry and a live run answer alike."""
     if not hasattr(ctx, "admin_set"):
-        have = read_bytes(ctx, ADMINS_PATH)
+        try:
+            have = read_bytes(ctx, ADMINS_PATH)
+        except Refuse:  # root-io does not trust the path (a writable /etc/temper, a link): the list is not believed, S3 judges the owner alone and says why
+            have = None
         names = [l.split("#", 1)[0].strip() for l in (have or b"").decode("utf-8", "replace").splitlines()]
         names = [n for n in names if n]
         ctx.admin_set = names or list(dict.fromkeys([owner_login()] + list(ctx.args.admin or [])))
@@ -741,9 +744,9 @@ def stage_set(ctx):
     return "through=%s move=%d" % (ctx.args.through or "-", 1 if ctx.args.move else 0)
 
 
-def stage_record(ctx, line):
-    """the file's content after a seed-host apply: this run's stage set and the md5 of the seed-host ledger line that apply left."""
-    return ("%s line=%s\n" % (stage_set(ctx), md5(" ".join(line).encode()))).encode()
+def stage_record(ctx):
+    """the file's content after a seed-host apply: this run's stage set."""
+    return (stage_set(ctx) + "\n").encode()
 
 
 def plan_seed(ctx, s):
@@ -752,7 +755,7 @@ def plan_seed(ctx, s):
     makes the installed terms the tip's), so a new Q reaches temper.slice. [guess] An `unseed` line after it voids the skip: unseed removed what seed-host wrote."""
     last = act_lines(ctx, "seed-host", "unseed")[-1:]
     if last and last[0][1] == "seed-host" and len(last[0]) > 3 and last[0][3] == md5(s["terms"]):
-        if read_bytes(ctx, STAGE_PATH) == stage_record(ctx, last[0]):  # C-V276-R1 3: the same terms AND the same stage set, run by the apply that left this line
+        if read_bytes(ctx, STAGE_PATH) == stage_record(ctx):  # C-V276-R1 3: the same terms AND the same stage set as the last apply
             return "SKIP", "the last seed-host line's terms md5 is the terms installed, run with this stage set", ""
         return "DO", SEED_HOST + " apply", "seed-host's own inverse (S2)"
     return "DO", SEED_HOST + " apply", "seed-host's own inverse (S2)"
@@ -778,7 +781,7 @@ def act_seed(ctx, s):
         raise Failed("seed-host apply: rc %d: %s" % (r.returncode, (r.stderr or r.stdout).strip()[:200]))
     if not seed_done(ctx):
         raise Failed("seed-host apply exited 0 and left no ledger line: not done")
-    put_file(ctx, STAGE_PATH, stage_record(ctx, act_lines(ctx, "seed-host")[-1]), 0o644)
+    put_file(ctx, STAGE_PATH, stage_record(ctx), 0o644)
 
 
 STEPS = [

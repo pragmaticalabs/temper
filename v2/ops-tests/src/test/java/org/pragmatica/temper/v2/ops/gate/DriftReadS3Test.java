@@ -125,7 +125,7 @@ class DriftReadS3Test {
 
     @Test
     void s3_homeTemperWritableByEveryone_isRed() throws Exception {
-        box.put("home/temper/.keep", "");
+        box.mutate(() -> box.put("home/temper/.keep", ""));
         box.chmod("0777", "home/temper");
 
         assertRedNamingTemperPath(box.run("s3"), "/home/temper");
@@ -142,14 +142,15 @@ class DriftReadS3Test {
     void s3_aGroupWriteWithAForeignMember_isRedAndTheSameGroupWithoutOneIsGreen() throws Exception {
         var gid = Files.getAttribute(box.root.resolve("etc/temper"), "unix:gid");
 
-        box.chmod("0775", "etc/temper");
         box.mutate(() -> box.put("etc/group", Files.readString(box.root.resolve("etc/group")) + "builders:x:" + gid + ":\n"));
+        box.chmod("0775", "etc/temper");
 
         var control = box.run("s3");
 
         assertThat(control.rc()).as("<<s3 group write, no member: green>> %s%s", control.out(), control.err()).isZero();
 
         box.mutate(() -> box.put("etc/group", Files.readString(box.root.resolve("etc/group")).replace("builders:x:" + gid + ":\n", "builders:x:" + gid + ":aether\n")));
+        box.chmod("0775", "etc/temper");  // a mutate locks the box again: the mode is set after it
 
         assertRedNamingTemperPath(box.run("s3"), "/etc/temper");
     }
