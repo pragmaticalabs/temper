@@ -48,9 +48,13 @@ class MutateRowsBecomeTheMutateBlockTest {
     }
 
     private static TicketRecord sealed(Path out, Path workspaces, Exit exit) throws IOException {
+        return sealed(out, workspaces, exit, _ -> {});
+    }
+
+    private static TicketRecord sealed(Path out, Path workspaces, Exit exit, java.util.function.Consumer<String> log) throws IOException {
         Files.createDirectories(workspaces.resolve(ID.value()));
 
-        var found = ReportFindings.reportFindings(workspaces, out)
+        var found = ReportFindings.reportFindings(workspaces, out, log)
                                   .findings(ID, Option.some(mutate()))
                                   .fold(cause -> RecordFindings.absent(FindingsAbsent.unreadable(cause.message())), findings -> findings);
         var at = UtcInstant.fromWire("2026-12-07T08:00:00Z");
@@ -97,5 +101,21 @@ class MutateRowsBecomeTheMutateBlockTest {
 
         assertThat(record.findingsAbsent().isPresent()).as("a corrupt row is unreadable findings").isTrue();
         assertThat(record.mutate().isPresent()).as("no block from a corrupt row").isFalse();
+    }
+
+    /// C-V278-R1 item 4: a row for an id the spec does not name is never a verdict row of the record: it is dropped, and the read says so (the log names the id and why).
+    @Test
+    void aRowForAnIdTheSpecDoesNotName_isDropped_andTheLogNamesIt(@TempDir Path out, @TempDir Path workspaces) throws IOException {
+        var rows = Files.createDirectories(run(out).resolve("rows"));
+        var logged = new java.util.ArrayList<String>();
+
+        Files.writeString(rows.resolve("m1.json"), "{\"id\":\"m1\",\"outcome\":\"RED\"}");
+        Files.writeString(rows.resolve("m2.json"), "{\"id\":\"m2\",\"outcome\":\"SURVIVED\"}");
+        Files.writeString(rows.resolve("m9.json"), "{\"id\":\"m9\",\"outcome\":\"RED\"}");
+
+        var record = sealed(out, workspaces, Exit.Exited.exited(0), logged::add);
+
+        assertThat(record.mutate().unwrap().rows()).as("no m9 row: the spec names m1 and m2").containsOnlyKeys("m1", "m2");
+        assertThat(logged).as("the log names the dropped id").anyMatch(line -> line.contains("m9") && line.contains("not in the spec"));
     }
 }

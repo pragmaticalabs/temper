@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent.adapter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Consumer;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -30,13 +31,18 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// last run overwrites none; the counts are the sum over the runs [guess: summed, not the last run's testcases; settle: CTO]. A marker that cannot be read fails the read (the seal records `unreadable`), never a count of every
 /// file in sight. A spec that reaches no test phase expects no class: its manifest is the unspecified one. A manifest the rules cannot judge (`ManifestOutcome.Unsupported`) fails the read with its reason (`manifest: <reason>`), which the seal records as `unreadable: manifest: ...`
 /// (C-SEAL-FINDINGS): the record is never a pass on a manifest nobody computed. A report that cannot be read fails the read too, never a zero.
-public record ReportFindings(Path workspaces, Path out) implements FindingsSource {
+public record ReportFindings(Path workspaces, Path out, Consumer<String> log) implements FindingsSource {
     static final String MARKER = "marker";
     static final String RUNS = "runs";
     static final String ROWS = "rows";
 
     public static ReportFindings reportFindings(Path workspaces, Path out) {
-        return new ReportFindings(workspaces, out);
+        return new ReportFindings(workspaces, out, System.err::println);
+    }
+
+    /// `log` takes the line the read says a row was dropped with (the agent's journal in production).
+    public static ReportFindings reportFindings(Path workspaces, Path out, Consumer<String> log) {
+        return new ReportFindings(workspaces, out, log);
     }
 
     @Override
