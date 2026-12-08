@@ -97,7 +97,13 @@ class ProvisionMutantTest {
 
     static Stream<Object[]> edits() {
         var rows = new ArrayList<Object[]>(List.of(
-                edit("the v1 login check removed", "    if passwd(ctx, V1_LOGIN) is not None:", "    if False:", ProvisionScenarios::aetherRefused, "aetherRefused r rc"),
+                // C-SH-PLAN 17: the S3 predicate always false (the provisioner's side; drift-read's side is DriftReadS3Test)
+                edit("the S3 predicate is always false", "    if r.returncode != 0:\n        said_by", "    if False:\n        said_by",
+                     ProvisionSeedScenarios::anotherIdentityWithPrivilegeIsRefusedBeforeAnyWrite, "s3Refused rc"),
+                edit("S3 reads 83 (unread) as green", "    if r.returncode != 0:\n        said_by", "    if r.returncode not in (0, 83):\n        said_by",
+                     ProvisionSeedScenarios::anUnreadReaderIsRefused, "s3Unread rc"),
+                edit("S3 runs the working-tree drift-read", "    code = source_bytes(ctx, \"gate/lib/drift-read\")", "    code = open(os.path.join(ctx.args.src, \"ops/v2/gate/lib/drift-read\"), \"rb\").read()",
+                     ProvisionSeedScenarios::theReaderIsLoadedFromTheTipCommit, "s3Commit rc"),
                 edit("the foreign uid check removed", "        if passwd(ctx, name) is not None and not is_ours(ctx, name):", "        if False:",
                      ProvisionScenarios::foreignTemperRefused, "foreignTemperRefused r rc"),
                 edit("the seed-host presence check removed", "    if listing.get(\"provision/seed-host\", 0) & 0o111 == 0:", "    if False:",
@@ -127,20 +133,26 @@ class ProvisionMutantTest {
                 edit("the subuid range moves", "SUBID_START, SUBID_COUNT = 100000, 65536", "SUBID_START, SUBID_COUNT = 200000, 65536", ProvisionScenarios::packagesAndSubidRange,
                      "subuid and subgid range flags"),
                 // L2 F6: the seed-host skip rule, with a check that does not go through the fake
-                edit("seed-host is skipped on line 1 alone", "    return any(l.split()[1:2] == [\"seed-host\"] for l in lines)", "    return len(lines) > 0",
-                     ProvisionScenarios::seedHostRunsWhenTheLedgerHasOnlyLineOne, "seed-host runs on line 1 alone"),
-                edit("seed-host is never skipped", "    if seed_done(ctx):\n        return \"SKIP\"", "    if False:\n        return \"SKIP\"",
-                     ProvisionScenarios::seedHostIsSkippedOnASeedHostLine, "seed-host is skipped on a seed-host line"),
-                edit("any ledger line with an act field is seed-host done", "    return any(l.split()[1:2] == [\"seed-host\"] for l in lines)", "    return any(len(l.split()) > 1 for l in lines)",
-                     ProvisionScenarios::otherAppenderIsNotSeedHostDone, "item10 another appender's line is not seed-host done"),
+                // C-SH-PLAN 4: the skip test. `if last:` skips on ANY seed-host line (the terms md5 is not compared); `if True:` would skip a fresh host too and die in setup
+                edit("the skip test does not compare the terms md5", "    if last and last[0][1] == \"seed-host\" and len(last[0]) > 3 and last[0][3] == md5(s[\"terms\"]):", "    if last and last[0][1] == \"seed-host\":",
+                     ProvisionSeedScenarios::seedHostRunsAgainWhenTheLastLinesTermsDiffer, "seedTerms other terms md5 runs apply"),
+                edit("the skip test reads the first seed-host line, not the last", "    last = act_lines(ctx, \"seed-host\", \"unseed\")[-1:]", "    last = act_lines(ctx, \"seed-host\", \"unseed\")[:1]",
+                     ProvisionSeedScenarios::onlyTheLastSeedHostLineCounts, "seedLast the last line decides"),
+                edit("an unseed line is not an act of the skip test", "    last = act_lines(ctx, \"seed-host\", \"unseed\")[-1:]", "    last = act_lines(ctx, \"seed-host\")[-1:]",
+                     ProvisionSeedScenarios::anUnseedAfterTheLastSeedHostLineRunsApplyAgain, "seedUnseed apply runs after an unseed"),
+                edit("seed-host's argv drops --rev", "    argv = [ctx.p(SEED_HOST), \"apply\", \"--tip\", a.tip, \"--rev\", rows_revision(s), \"--q0\", a.q0]", "    argv = [ctx.p(SEED_HOST), \"apply\", \"--tip\", a.tip, \"--q0\", a.q0]",
+                     ProvisionSeedScenarios::seedHostGetsTheFixedArgv, "seedArgv exact argv"),
+                edit("seed-host is given PROVISION_ROOT in its environment", "env={\"PATH\": FIXED_PATH, \"LC_ALL\": \"C\"}, capture_output=True, text=True, check=False)\n    if r.returncode != 0:\n        raise Failed(\"seed-host",
+                     "env={\"PATH\": FIXED_PATH, \"LC_ALL\": \"C\", \"PROVISION_ROOT\": ctx.root}, capture_output=True, text=True, check=False)\n    if r.returncode != 0:\n        raise Failed(\"seed-host",
+                     ProvisionSeedScenarios::seedHostGetsTheFixedArgv, "seedArgv the environment carries no PROVISION_ROOT"),
                 edit("a seed-host that leaves no line is done", "    if not seed_done(ctx):\n        raise Failed(", "    if False:\n        raise Failed(",
                      ProvisionScenarios::noopSeedHostIsNotDone, "item2 seed-host noop rc"),
                 edit("the rows seed-host rewrote are foreign", "    return re.fullmatch(rb\"\\S+\".join(parts), have, re.S) is not None", "    return have == want",
                      ProvisionTermsScenarios::aRunWhoseSeedHostRewroteTheRowsStillSucceeds, "R seed rewrote the rows rc"),
                 // B5 r1 S3: temper.slice has one writer
-                edit("the provisioner writes temper.slice again", "    return [(\"/etc/systemd/system/user-%s.slice.d/90-temper.conf\" % ctx.uid_t, drop)]",
-                     "    return [(\"/etc/systemd/system/user-%s.slice.d/90-temper.conf\" % ctx.uid_t, drop),\n            (\"/etc/systemd/system/temper.slice\", b\"[Slice]\\nMemoryMax=1\\n\")]",
-                     ProvisionScenarios::sliceIsSeedHostsAlone, "S3 the provisioner wrote temper.slice before seed-host"),
+                edit("the provisioner writes the user slice cap again (C-SH-PLAN 6: seed-host is the one writer)", "def act_seed(ctx, s):\n",
+                     "def act_seed(ctx, s):\n    put_file(ctx, \"/etc/systemd/system/user-%s.slice.d/90-temper.conf\" % ctx.uid_t, b\"[Slice]\\nMemoryMax=infinity\\n\", 0o644)\n",
+                     ProvisionSeedScenarios::theProvisionerNeverWritesTheUserSlice, "userSlice the provisioner never writes user-<T>.slice.d"),
                 // B5 r1 items 1, 3, 4, 5, F8
                 edit("a subid range overlap is not looked for", "        if lo < start + SUBID_COUNT and start < hi:", "        if False:",
                      (script, dir) -> ProvisionScenarios.rangeNeverOverlaps("both", script, dir), "item1 temper's range in etc/subuid overlaps another user's"),
@@ -161,7 +173,6 @@ class ProvisionMutantTest {
                 // L2 F3: every foreign-state guard turned into a DO survives only if no input reaches it
                 foreign("a file that differs is installed over", "    return \"REFUSE\", \"%s exists and differs (bytes or mode %o)\" % (path, got)",
                      "    return \"DO\", path", "cron.allow other content"),
-                foreign("a drop-in for a uid that does not exist yet is ours", "        if stray:  # no uid temper yet", "        if False:  # no uid temper yet", "foreign user slice drop-in"),
                 foreign("a symlink is followed (root-io's REFUSE is a failure)", "    refuse = r.returncode in (11, 12) and not ctx.acting", "    refuse = r.returncode == 11 and not ctx.acting",
                         "symlinked authorized_keys"),
                 foreign("the uid tpc check removed", "    for name in (TEMPER, TPC):", "    for name in (TEMPER,):", "uid tpc not ours"),
@@ -185,7 +196,7 @@ class ProvisionMutantTest {
                 edit("md-P09 a restore rewrites the SKIP files too", "        if st == \"SKIP\":\n            continue\n        put_file(ctx, p, d, m)", "        put_file(ctx, p, d, m)",
                      ProvisionTermsScenarios::aTermsRestoreLeavesTheRowsSeedHostRewrittenAlone, "R restore rows left as seed-host wrote them"),
                 edit("md-P10 a change appends no ledger line", "    if ctx.changing:\n        return \"DO\"", "    if False:\n        return \"DO\"",
-                     ProvisionTermsScenarios::aSlicesOnlyChangeAppendsOneLine, "R slices only change appends one line"),
+                     ProvisionTermsScenarios::aOneStepChangeAppendsOneLine, "R one step change appends one line"),
                 edit("md-P11 a full SKIP rerun appends a line", "    return \"SKIP\", \"no host byte changes: no ledger line\", \"\"", "    return \"DO\", \"append\", \"\"",
                      ProvisionTermsScenarios::aRerunWhoseEveryStepIsSkippedAppendsNoLedgerLine, "R skip rerun ledger step"),
                 edit("md-P12 the tip counts as a host byte", "    if ours[-1][1:3] != list(installed_digests(ctx)):", "    if ours[-1][1:] != ledger_fields(ctx, s)[1:]:",
@@ -208,8 +219,6 @@ class ProvisionMutantTest {
                 foreign("md-P21 a mirror that is not a bare repository is skipped", "(\"REFUSE\", \"%s exists and is not a bare repository: left as it is\" % m)",
                         "(\"SKIP\", m)", "mirror is not a bare repository"),
                 // C-V247-R1 round 2: only the lines changed this round (O-1206-VERIFY 3)
-                edit("md-P22 the ledger step runs before the slices", "    (\"slices\", plan_slices, act_slices),\n    (\"seed-host\", plan_seed, act_seed),\n    (\"ledger\", plan_ledger, act_ledger),", "    (\"seed-host\", plan_seed, act_seed),\n    (\"ledger\", plan_ledger, act_ledger),\n    (\"slices\", plan_slices, act_slices),",
-                     ProvisionTermsScenarios::aSlicesOnlyChangeAppendsOneLine, "R slices only change appends one line"),
                 edit("md-P31 the ledger step runs before seed-host", "    (\"seed-host\", plan_seed, act_seed),\n    (\"ledger\", plan_ledger, act_ledger),", "    (\"ledger\", plan_ledger, act_ledger),\n    (\"seed-host\", plan_seed, act_seed),",
                      ProvisionTermsScenarios::aSeedHostThatRewritesTheRowsInTheSameRunIsFollowedByALineCarryingTheRewrittenMd5, "R same run the last line is the provisioner's"),
                 edit("md-P32 SUDO_USER absent is accepted", "    if not HOST_ID.fullmatch(owner) or owner in (\"root\", TEMPER):", "    if False:",
