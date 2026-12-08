@@ -14,7 +14,8 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// largest code-point boundary that fits (marked guess: the design names no rule for it).
 ///
 /// C-PARITY adds what a lane needs without ssh: `modules`, the per-module testcase, failed and skipped counts (at most 500 rows), and `failureDetails`, the class, method and message of each of
-/// the first 50 failures (`failures` names the same tests, in the same order). Absence is never null (the protocol's one rule): a record that lacks them does not read, and the only writers are the seal's `summary` factories, which give empty lists.
+/// the first 50 failures (`failures` names the same tests, in the same order). Nothing is cut silently: `rowsTruncated` is how many module rows the 500-row cap dropped (the `rows_truncated=N` marker), and `failuresInArchive` is
+/// how many failing tests have no detail here (the record names 50) and are readable only in the archive's `reports.xml`, which holds every report of the run. Absence is never null (the protocol's one rule): a record that lacks them does not read, and the only writers are the seal's `summary` factories, which give empty lists.
 public record Summary(List<String> failures,
                       String firstError,
                       List<ModuleCount> modules,
@@ -57,8 +58,9 @@ public record Summary(List<String> failures,
                            cutOnLine(firstError, MAX_ERROR_BYTES),
                            modules.stream().limit(MAX_MODULES).toList(),
                            failureDetails.stream().limit(MAX_FAILURES).toList(),
-                           0,
-                           0);
+                           Math.max(0, modules.size() - MAX_MODULES),
+                           Math.max(0,
+                                    failures.size() - Math.min(failureDetails.size(), MAX_FAILURES)));
     }
 
     private static Result<List<String>> bounded(List<String> failures,

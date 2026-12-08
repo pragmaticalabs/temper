@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.agent.unit;
 
+import java.util.List;
+
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -10,6 +12,8 @@ import org.pragmatica.temper.v2.agent.book.RecordWriter;
 import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
+import org.pragmatica.temper.v2.agent.seam.HostError.Malformed;
+import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.Loaded;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.NotLoaded;
 import org.pragmatica.temper.v2.agent.window.Window;
@@ -18,6 +22,8 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Sealed;
 import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.FindingsAbsent;
+import org.pragmatica.temper.v2.protocol.record.ModuleCount;
+import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.Exit.Lost;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.TicketRecord;
@@ -27,6 +33,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.pragmatica.lang.Option.none;
+import static org.pragmatica.lang.Option.some;
 import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
 
@@ -60,6 +67,8 @@ public record Sealer(CommandRunner runner,
                      UnitStop stop,
                      FindingsSource findings,
                      ArchiveStore archives) {
+    private static final String UNREADABLE = "unreadable";
+
     public Sealer(CommandRunner runner,
                   UnitManager manager,
                   SealWindow window,
@@ -188,8 +197,28 @@ public record Sealer(CommandRunner runner,
                : RecordFindings.absent(FindingsAbsent.notExpected());
     }
 
+    /// A report file that could not be read or parsed is an `unreadable` row in the summary, named by its path (C-V279-R1 item 4): the counts stay empty, never a zero for the file, and the reason is the record's `findings_absent`.
     private static RecordFindings absentBecause(Cause cause) {
-        return RecordFindings.absent(FindingsAbsent.unreadable(cause.message()));
+        return RecordFindings.absent(FindingsAbsent.unreadable(cause.message()),
+                                     Summary.summary(List.of(),
+                                                     "",
+                                                     unreadableFile(cause).map(file -> ModuleCount.moduleCount(file,
+                                                                                                               UNREADABLE,
+                                                                                                               0,
+                                                                                                               0,
+                                                                                                               0))
+                                                                   .stream()
+                                                                   .toList(),
+                                                     List.of()));
+    }
+
+    /// The report file a failed read names: `ReportCounter`'s two causes for a report (`Malformed`: "report <path>", `Unreadable`: the path), and only for a file named like a report.
+    private static Option<String> unreadableFile(Cause cause) {
+        return (switch (cause) {
+            case Malformed malformed -> some(malformed.what().replaceFirst("^report ", ""));
+            case Unreadable unreadable -> some(unreadable.path());
+            default -> Option.<String> none();
+        }).filter(file -> file.contains("TEST-") && file.endsWith(".xml"));
     }
 
     /// The record is there and not durable: the same bytes are forced and the directory synced again, then marked, then released.

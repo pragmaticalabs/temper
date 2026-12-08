@@ -98,8 +98,13 @@ final class LiveTemperd implements AutoCloseable {
 
     /// The same ticket, its record carrying the given summary (C-PARITY: the per-module counts and the failure details a lane reads through `temper show`).
     void insertTicket(String id, String lane, Summary summary) throws Exception {
+        insertTicket(id, lane, record(id, summary));
+    }
+
+    /// The same ticket, ingested with a record built elsewhere (the one the agent's seal path produced from a real run's reports).
+    void insertTicket(String id, String lane, TicketRecord record) throws Exception {
         var submittedAt = Instant.now().minusSeconds(3600);
-        var raw = ProtocolJson.mapper().writeAsString(record(id, summary)).unwrap().getBytes(StandardCharsets.UTF_8);
+        var raw = ProtocolJson.mapper().writeAsString(record).unwrap().getBytes(StandardCharsets.UTF_8);
         var hash = sha256(raw);
         var state = StateCodec.encode(TicketState.Ingested.ingested(hash, UtcInstant.fromWire(submittedAt.toString()))).unwrap();
 

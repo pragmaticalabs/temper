@@ -32,6 +32,11 @@ public record RecordFindings(Counts counts, ManifestResult manifest, Summary sum
 
     /// No findings, and why: the three figures are the empty ones.
     public static RecordFindings absent(FindingsAbsent reason) {
-        return new RecordFindings(Counts.none(), ManifestResult.unspecified(), Summary.empty(), some(reason));
+        return absent(reason, Summary.empty());
+    }
+
+    /// No findings, and why, with a summary that still names what could not be read (the `unreadable` rows): the counts stay the empty ones.
+    public static RecordFindings absent(FindingsAbsent reason, Summary summary) {
+        return new RecordFindings(Counts.none(), ManifestResult.unspecified(), summary, some(reason));
     }
 }
