@@ -1,6 +1,8 @@
 package org.pragmatica.temper.v2.agent;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -71,5 +73,32 @@ class TicketScanPollCostMeasureTest {
         var median = steady.get(steady.size() / 2);
 
         assertThat(median).as("steady quiet poll over %d settled tickets, ms (limit: 10%% of the %d ms interval)", TICKETS, Backoff.PERIOD_MILLIS).isLessThanOrEqualTo(Backoff.PERIOD_MILLIS / 10.0);
+    }
+
+    private static final int SMALL = 40;
+
+    /// The invalidation, through a real `pollOnce` (C-V274-R1 item 3, mutant m2: "never invalidate on a directory change"): over settled tickets the warm poll reads nothing; then one ticket's directory changes
+    /// (its `uploaded` mark is deleted, and another ticket's `record.json` is replaced by tmp+rename, the one way a record is rewritten) and the next poll reads exactly those two again.
+    @Test
+    void aSettledTicketWhoseDirectoryChanged_isReadAgainByTheNextRealPoll(@TempDir Path root, @TempDir Path templateState, @TempDir Path measuredState) throws Exception {
+        var template = SettledTicketsFixture.template(root, templateState);
+        var ids = new ArrayList<String>();
+        var counted = CountedPoll.over(root, measuredState, tickets -> ids.addAll(SettledTicketsFixture.settle(template, tickets, 1000, SMALL)));
+
+        for (var warm = 0; warm < 3; warm++) {
+            counted.poll();
+        }
+        assertThat(counted.poll().counts().fileReads()).as("a warm poll over settled tickets reads no ticket file").isEqualTo(0);
+        var unmarked = ids.get(3);
+        var rewritten = ids.get(7);
+        var record = counted.tickets().resolve(rewritten).resolve("record.json");
+        var staged = Files.writeString(counted.tickets().resolve(rewritten).resolve("record.json.tmp"), Files.readString(record) + " ");
+
+        Files.delete(counted.tickets().resolve(unmarked).resolve("uploaded"));
+        Files.move(staged, record, StandardCopyOption.ATOMIC_MOVE);
+        var next = counted.poll().counts();
+
+        assertThat(next.readPaths()).as("the changed tickets are read again").anyMatch(path -> path.contains(unmarked)).anyMatch(path -> path.contains(rewritten));
+        assertThat(next.readPaths()).as("the unchanged ones are not").noneMatch(path -> path.contains(ids.get(0)));
     }
 }

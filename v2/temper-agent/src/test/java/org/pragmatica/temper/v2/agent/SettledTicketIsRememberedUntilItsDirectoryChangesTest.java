@@ -171,6 +171,18 @@ class SettledTicketIsRememberedUntilItsDirectoryChangesTest {
         assertThat(book.files().settled(id("t00000000009"))).isFalse();
     }
 
+    /// Mutant m4 ("drop the new-ticket insert"): a poll's offer is accepted through the production creation the agent wires (`AgentMain`: `DiskTickets.noting(DiskTicketCreation)`), and the listing of that same poll holds the new ticket at once.
+    /// A real offer cannot be driven through `CountedPoll`: the production book's accept runs `temper-terms`, which the fixtures' runner does not stand in for [guess]; what would settle it: a terms stand-in in the poll fixtures.
+    @Test
+    void aTicketCreatedByTheProductionCreation_isInThePollsListingAtOnce(@TempDir Path tickets) throws Exception {
+        stored(tickets, "t00000000008");
+        var book = over(tickets);
+
+        book.files().refresh().unwrap();
+        book.files().noting(org.pragmatica.temper.v2.agent.adapter.DiskTicketCreation.diskTicketCreation(tickets)).create(id("t00000000009"), BookPaths.ACCEPT, "{}").unwrap();
+        assertThat(book.files().tickets().unwrap()).extracting(TicketId::value).containsExactly("t00000000008", "t00000000009");
+    }
+
     @Test
     void withoutARefresh_everyListingIsRead(@TempDir Path tickets) throws Exception {
         var book = over(tickets);
