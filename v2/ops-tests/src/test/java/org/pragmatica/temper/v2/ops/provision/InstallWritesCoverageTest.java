@@ -72,9 +72,20 @@ class InstallWritesCoverageTest {
         return out.toString().replace("<home>", "/home/temper");
     }
 
+    /// `NAME = expr` or a tuple assignment `A, NAME, C = a, expr, c` (seed-host's round 2 binds LEDGER that way); tuple values carry no commas of their own
     private static String constant(String text, String name) {
-        var m = Pattern.compile("^" + name + " = (.+)$", Pattern.MULTILINE).matcher(text);
+        var m = Pattern.compile("^([A-Z_][A-Z0-9_, ]*) = (.+)$", Pattern.MULTILINE).matcher(text);
 
-        return m.find() ? seedHostPath(text, m.group(1).split("  #", 2)[0].trim()) : "<unresolved " + name + ">";
+        while (m.find()) {
+            var names = m.group(1).split(",");
+            var exprs = m.group(2).split("  #", 2)[0].trim().split(",");
+
+            for (int i = 0; i < names.length && names.length == exprs.length; i++) {
+                if (names[i].trim().equals(name)) {
+                    return seedHostPath(text, exprs[i].trim());
+                }
+            }
+        }
+        return "<unresolved " + name + ">";
     }
 }
