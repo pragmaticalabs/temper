@@ -97,8 +97,8 @@ class ProvisionSeedTest {
     }
 
     @Test
-    void aDryRunDoesNotSeedTheAdmins() throws Exception {
-        ProvisionSeedScenarios.aDryRunDoesNotSeedTheAdmins(ProvisionFixture.SCRIPT, work);
+    void aWorldWritableEtcTemperIsRefusedAndNothingIsWritten() throws Exception {
+        ProvisionSeedScenarios.aWorldWritableEtcTemperIsRefusedByTheRealReader(ProvisionFixture.SCRIPT, work);
     }
 
     @Test

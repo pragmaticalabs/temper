@@ -181,8 +181,6 @@ final class ProvisionSeedScenarios {
         f.commitDriftRead(reader(0));
         f.appendPasswd("aether:x:1001:1001:v1:/home/aether:/bin/bash");
         f.plant("etc/group", "temper:x:1099:aether\n");
-        f.plant("etc/temper/admins", "owner\n");  // a list that names the owner is never seeded: the refused run then writes nothing at all
-        f.chmod("etc/temper/admins", "rw-------");
 
         var before = f.snapshot();
         var r = f.live(script);
@@ -262,7 +260,7 @@ final class ProvisionSeedScenarios {
         assertThat(r.out()).as("<<realS3 green preflight>>").contains("preflight ok: S3 holds");
     }
 
-    /// F3 red arm: another sudoer (neither SUDO_USER nor listed): the real reader answers 82 and the provisioner refuses naming the principal.
+    /// F3 red arm, F2: another sudoer (neither SUDO_USER nor listed): the real reader answers 82 on a dry AND a live run, naming that principal, and nothing is written.
     static void theRealReaderRefusesASecondSudoerThatIsNotListed(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
@@ -270,20 +268,47 @@ final class ProvisionSeedScenarios {
         f.sudoer("owner", 1001);
         f.sudoer("bob", 1002);
 
-        var r = f.live(script);
+        var before = f.snapshot();
 
-        assertThat(r.rc()).as("<<realS3 second sudoer rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<realS3 second sudoer names bob, not the owner>>").contains("S3").contains("rc 82").contains("principal bob")
-                                                                                   .doesNotContain("principal owner");
-        assertThat(Files.exists(f.root.resolve("etc/temper/terms"))).as("<<realS3 second sudoer nothing provisioned>>").isFalse();
+        for (var live : new boolean[] {false, true}) {
+            var r = live ? f.live(script) : f.dry(script);
+
+            assertThat(r.rc()).as("<<realS3 second sudoer rc live=%s>> %s", live, r.out()).isEqualTo(3);
+            assertThat(r.out()).as("<<realS3 second sudoer names bob, not the owner, live=%s>>", live).contains("S3").contains("rc 82").contains("principal bob")
+                               .doesNotContain("principal owner");
+            assertThat(f.snapshot()).as("<<realS3 second sudoer writes nothing live=%s>>", live).isEqualTo(before);
+        }
     }
 
-    /// F2: the invoking owner is the only sudoer: the provisioner writes SUDO_USER, and only it, into admins (root-only) and S3 admits it.
+    /// F1 through the provisioner: a world-writable /etc/temper is 82 and nothing is written.
+    static void aWorldWritableEtcTemperIsRefusedByTheRealReader(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitRealDriftRead();
+        f.plant("etc/temper/.keep", "");
+        f.chmod("etc/temper", "rwxrwxrwx");
+
+        var before = f.snapshot();
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<realS3 etc/temper 0777 rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<realS3 etc/temper 0777 verdict>>").contains("rc 82").contains("temper path /etc/temper is writable");
+        assertThat(f.snapshot()).as("<<realS3 etc/temper 0777 writes nothing>>").isEqualTo(before);
+    }
+
+    /// F2: the invoking owner is the only sudoer and there is no admins file: S3 judges {SUDO_USER}, green on a dry run (nothing written) and on a live one, which
+    /// writes exactly that set (root-only) in its act phase.
     static void theInvokingOwnerIsTheAdmin(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
         f.commitRealDriftRead();
         f.sudoer("owner", 1001);
+
+        var before = f.snapshot();
+        var dry = f.dry(script);
+
+        assertThat(dry.rc()).as("<<admins owner dry rc>> %s", dry.out()).isZero();
+        assertThat(f.snapshot()).as("<<admins owner dry writes nothing>>").isEqualTo(before);
 
         var r = f.live(script);
 
@@ -305,19 +330,6 @@ final class ProvisionSeedScenarios {
 
         assertThat(r.rc()).as("<<admins flag rc>> %s", r.out()).isZero();
         assertThat(adminsOf(f)).as("<<admins flag list>>").isEqualTo("owner\nbob\n");
-    }
-
-    /// F2: a dry run writes nothing, so it does not seed the list (S3 then sees none).
-    static void aDryRunDoesNotSeedTheAdmins(Path script, Path work) throws Exception {
-        var f = ProvisionScenarios.fresh(work);
-
-        f.commitRealDriftRead();
-        f.sudoer("owner", 1001);
-
-        var r = f.dry(script);
-
-        assertThat(r.rc()).as("<<admins dry rc>> %s", r.out()).isEqualTo(3);
-        assertThat(Files.exists(f.root.resolve("etc/temper/admins"))).as("<<admins dry nothing written>>").isFalse();
     }
 
     /// F2: a list that already names the owner is the owner's: kept as it is, never rewritten.

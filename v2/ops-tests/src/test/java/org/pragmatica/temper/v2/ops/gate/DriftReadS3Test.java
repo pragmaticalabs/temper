@@ -181,6 +181,25 @@ class DriftReadS3Test {
         assertThat(out.rc()).as("<<s3 acl temper: green>> %s%s", out.out(), out.err()).isZero();
     }
 
+    /// The foreign-owner class: nobody can chown inside a fake root, so the root's own uid is named another one (DRIFT_ROOT_UID, the reader's seam beside
+    /// DRIFT_ROOT): every path the runner owns is then owned by an identity that is neither root nor temper.
+    @Test
+    void s3_aTemperPathOwnedByAnotherIdentity_isRedAndOwnedByRootIsGreen() throws Exception {
+        var uid = Files.getAttribute(box.root.resolve("etc/temper"), "unix:uid");
+        var env = new java.util.HashMap<>(box.env());
+
+        env.put("DRIFT_ROOT_UID", Integer.toString((Integer) uid + 1));
+
+        var red = GateScripts.run(List.of(GateScripts.DRIFT_READ.toString(), "s3"), env);
+
+        assertThat(red.rc()).as("<<s3 foreign owner rc>> %s%s", red.out(), red.err()).isEqualTo(82);
+        assertThat(red.out()).as("<<s3 foreign owner verdict>>").contains("temper path /etc/temper is writable by uid:" + uid);
+
+        var green = box.run("s3");
+
+        assertThat(green.rc()).as("<<s3 owner is root: green>> %s%s", green.out(), green.err()).isZero();
+    }
+
     @Test
     void s3_readsNoOtherClass() throws Exception {
         var out = box.run("s3");
