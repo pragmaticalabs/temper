@@ -7,7 +7,7 @@ only with `--live`. Live, the whole plan is read BEFORE the first write: any REF
 reads its own result first.
 
 Every read of the host and every file write goes through root-io (C-ROOT-IO), found at ../lib/root-io beside this file: no file operation is
-made here. Host tools (docker, systemctl, useradd) are run as subprocesses with a fixed environment, as the provisioner runs useradd.
+made here, and no host process is started here: root-io's `host-exec` runs a tool of its fixed table with an argv of that tool's shapes, and refuses the rest (C-V269-R3).
 
   temper-install SUBCOMMAND [options] [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
 
@@ -57,13 +57,6 @@ class Ctx:
     def tool(self, name):
         return os.path.join(self.tools, name) if self.tools else REAL_TOOLS[name]
 
-    def run(self, name, *argv, ok=(0,)):
-        r = subprocess.run([self.tool(name)] + list(argv), env={"PATH": FIXED_PATH, "LC_ALL": "C"}, stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, check=False)
-        if r.returncode not in ok:
-            raise Failed("%s %s: rc %d: %s" % (name, " ".join(argv[:3]), r.returncode, (r.stderr or r.stdout).strip()[:200]))
-        return r
-
 
 def real_root(root):
     """`/` in any spelling ('//', '/./', '/../'): no component names a directory."""
@@ -109,8 +102,8 @@ def mode_of(ctx, path):
 
 
 def host_read(ctx, name, *argv):
-    """a host command's answer through root-io: (True, stdout) or (False, b"") when the tool's table says ABSENT; UNREADABLE is a REFUSE."""
-    r = rio(ctx, "host-read", "--", ctx.tool(name), *argv)
+    """a host command's answer through root-io host-exec: (True, stdout) or (False, b"") when the tool's table says ABSENT; UNREADABLE is a REFUSE."""
+    r = rio(ctx, "host-exec", "--", ctx.tool(name), *argv)
     return (False, b"") if r.returncode == 10 else (True, check(ctx, r, "host-read " + name).stdout)
 
 
