@@ -63,6 +63,19 @@ the rehearsal head and quote the `ExecStartPre` line of each.
   refused or unreadable (the 0600 files are root's), which is why the controller and tunnel units use `ExecStartPre=+`.
 - Password rotation on r2 (real docker and postgres; C-V268-R1 F2 (ii), needs the gap5a launcher merged: the row REFUSES, is NOT RUN, while it is not): with generation one placed, temper2-pg initialised and temperd connected, `place --live` a NEW tar; start temperd: it REFUSES (the launcher names the generation mismatch; `psql` with the new password fails and with the old one still connects). Run the runbook's ALTER step (RUNBOOK 5.3); start temperd: it connects. Evidence: the refusal text, then `PGPASSWORD=<new> psql -h 127.0.0.1 -p 55442 ... -c 'select 1'` rc 0 and the same with the OLD password rc != 0 (`password authentication failed`), then temperd's ready probe. Never print either password: compare by the exit codes.
 
+## temperd and temper2-pg (C-STK-R1 3; `temper-install temperd` and `pg-record`, PR #280): rows for the rehearsal host, NOT run in CI
+The operator CLI is the production caller; this row is what runs it on a real host. It needs temper-keys placed (one generation) and the controller installed.
+- Install: `temper-install temperd --java-home <JDK 25>` DRY (plan: preflight, user, pg, unit, start), then `--live`. Evidence: `getent passwd temperd` (a system uid,
+  nologin, locked), `docker inspect -f '{{.Config.Image}} {{json .HostConfig.PortBindings}}' temper2-pg` is root-io's pinned digest on `127.0.0.1:55442` (never 55432),
+  `systemctl show -p User,Restart,RestartSec,MemoryMax temperd` reads `User=temperd`, `Restart=on-failure`, `RestartSec=5s` and the derived figure, and the health URL answers.
+  A rerun prints SKIP for every step.
+- Restart on failure: `kill -9` the unit's main pid (`systemctl show -p MainPID --value temperd`); within 10 s `systemctl is-active temperd` is `active` with a new pid.
+  `systemctl stop temperd` then stays stopped (on-failure, not always). Restart it before the next row.
+- Refusals: `temper-install temperd --pg-image <any> ...` is a usage error (rc 2); root-io `host-exec -- /usr/bin/systemctl stop sshd.service` and
+  `host-exec -- /usr/bin/docker start temper-pg` are REFUSED (rc 12) with nothing run.
+- pg-record: after the ALTER ROLE step of the pg rotation runbook (`temper-install --help`), `temper-install pg-record` DRY then `--live`: `/etc/temper/temper2-pg.gen` holds
+  keys.gen's generation; a second `--live` prints SKIP; `temper-install temperd --live` then passes its generation check.
+
 ## Roll-forward after the switch (G-S1', O-1207-SWITCH: a bigboy build installs through #269's check and the system restarts)
 After the cutover there is no v1 queue to make the release file, so the recovery is roll-forward: build v2 on bigboy, install it, restart. The install keeps its provenance check; it is not bypassed.
 - Build, on bigboy, outside the queue, in a CLEAN checkout of the commit TIP (`git status --porcelain --untracked-files=no` empty; the build refuses a dirty tree):

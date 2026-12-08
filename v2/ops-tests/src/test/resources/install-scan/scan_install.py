@@ -20,14 +20,15 @@ NODES = {
     "Load", "Store", "And", "Or", "Add", "Sub", "Mod", "BitAnd", "BitOr", "Not", "USub", "Eq", "NotEq", "Lt", "Gt", "In", "NotIn", "Is", "IsNot",
 }
 # modules the file may import, each once, un-aliased. A module name may only be the root of an attribute chain listed in DOTTED.
-MODULES = {"argparse", "hashlib", "io", "os", "posixpath", "re", "subprocess", "sys", "zipfile", "zlib"}
+MODULES = {"argparse", "hashlib", "io", "os", "posixpath", "re", "subprocess", "sys", "time", "zipfile", "zlib"}
 DOTTED = {
     "os.path.join": "pure string function", "os.path.normpath": "pure string function", "os.path.abspath": "pure string function (the script's own location)",
     "os.path.dirname": "pure string function", "os.path.basename": "pure string function", "os.umask": "the process's own umask", "os.geteuid": "who runs",
     "posixpath.normpath": "pure", "posixpath.dirname": "pure", "posixpath.basename": "pure", "hashlib.sha256": "pure hash",
     "zipfile.ZipFile": "reader of an in-memory archive: one io.BytesIO(...) argument, no mode (checked)", "zipfile.BadZipFile": "exception class",
     "zlib.error": "exception class", "io.BytesIO": "in-memory buffer", "re.compile": "pure regex constructor", "argparse.ArgumentParser": "argument parsing",
-    "argparse.ArgumentTypeError": "exception class", "sys.argv": "arguments", "sys.stderr": "a stream the file prints to", "sys.exit": "leave",
+    "argparse.ArgumentTypeError": "exception class", "sys.argv": "arguments", "sys.stderr": "a stream the file prints to", "sys.exit": "leave", "sys.stdout": "a stream the file prints to (--help)",
+    "time.time": "the clock, read", "time.sleep": "wait (the ready poll of temperd): no effect on the host",
     "subprocess.run": "ONLY in rio, to start root-io",
 }
 # builtins loaded as a CALLEE only (never as a value: `sorted(key=len)` would pass them on); exception classes may be loaded anywhere
@@ -35,16 +36,17 @@ CALLABLE_BUILTINS = {"int", "len", "range", "set", "sorted", "list", "str", "all
 EXCEPTIONS = {"Exception", "OSError", "ValueError", "SystemExit", "UnicodeDecodeError", "NotImplementedError", "RuntimeError", "EOFError"}
 # methods on a value, loaded as a CALLEE only: pure readers of str, bytes, dict, list, match objects, ZipInfo, argparse, and Ctx.tool
 METHODS = {"decode", "encode", "splitlines", "split", "join", "startswith", "endswith", "rstrip", "strip", "isdigit", "group", "match", "get", "items", "keys", "append",
-           "is_dir", "infolist", "read", "hexdigest", "add_argument", "parse_args", "tool"}
+           "is_dir", "infolist", "read", "hexdigest", "add_argument", "parse_args", "tool", "replace", "fullmatch", "groups"}
 # data attributes: the context, argparse's namespace, CompletedProcess, ZipInfo, SystemExit
 DATA_ATTRS = {"args", "root", "tools", "seam", "trusted_uid", "rio_opts", "acting", "changing", "zip", "sha256", "tip", "src", "subcommand", "live", "seam_anchor",
-              "seam_uid", "returncode", "stdout", "stderr", "code", "filename"}
+              "seam_uid", "returncode", "stdout", "stderr", "code", "filename",
+              "pg", "gen", "figs", "was_active", "java_home", "ready_timeout"}  # temperd's plan-to-act data and its arguments
 SELF_ATTRS = {"args", "root", "tools", "seam", "trusted_uid", "rio_opts", "acting", "changing"}  # `self.X = ..` inside class Ctx only
-OWN_STORES = {("ctx", "acting"), ("args", "subcommand")}  # the two attributes main() sets on the context and the parsed arguments
+OWN_STORES = {("ctx", "acting"), ("args", "subcommand"), ("ctx", "pg"), ("ctx", "gen"), ("ctx", "figs"), ("ctx", "was_active")}  # main() and the temperd steps set these data attributes
 CLASSES = {"Ctx": (), "Refuse": ("Exception",), "Failed": ("Exception",)}
 RIO_SUBCOMMANDS = {"read", "write", "mkdir", "install-from-commit", "show-from-commit", "install-archive", "symlink", "host-exec"}  # never host-read: it takes any argv
 RIO_KEYWORDS = {"env", "input", "capture_output", "check"}
-SPECIAL_NAMES = {"__name__", "__file__"}
+SPECIAL_NAMES = {"__name__", "__file__", "__doc__"}
 WRITING_TOOLS = {"tee", "cp", "mv", "dd", "install", "chmod", "chown", "ln", "rm"}  # REAL_TOOLS holds none of these
 
 

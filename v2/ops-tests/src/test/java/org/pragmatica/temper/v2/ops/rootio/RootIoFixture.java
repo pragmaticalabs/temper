@@ -67,7 +67,12 @@ final class RootIoFixture {
     Path file(String path, String content) throws IOException {
         var target = root.resolve(path.substring(1));
 
-        for (var d = target.getParent(); !d.equals(root); d = d.getParent()) {
+        // top-down: each missing parent is made 0755 itself (a bottom-up createDirectories left the upper ones at the host's umask, which root-io's walk refuses)
+        var rel = root.relativize(target.getParent());
+        var d = root;
+
+        for (var part : rel) {
+            d = d.resolve(part);
             if (!Files.exists(d)) {
                 dir(d, "rwxr-xr-x");
             }

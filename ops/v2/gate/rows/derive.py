@@ -9,7 +9,7 @@ Nothing here is a hand edit: the output files are exactly this script's output, 
 
   host-gates.rows  : every block whose `id:` is dropped (DROPPED, DROPPED_ROWS) removed (block + its blank-line separator), then PATH applied
   entry-points.rows: the three `first-act:` lines and the three `map:` lines (each run with the blank line after it) removed, the header
-                     comment restated, and ` from <stage>` removed from every `hosts:` part (E4)
+                     comment restated, ` from <stage>` removed from every `hosts:` part (E4), and the temperd row's three lines (C-STK-R1 3)
 
 stdlib only; a drop or substitution that finds nothing (or twice) is an error, so the table cannot go stale unnoticed.
 """
@@ -86,6 +86,14 @@ ENTRY_HEAD = """# entry-points.rows: uid `temper`'s entry points per host
 ENTRY_KEYS_LINE = ('# Entry point blocks (blank-line separated). Keys: id, what, hosts ("<host> from <stage>" separated by "; "), steps',
                    '# Entry point blocks (blank-line separated). Keys: id, what, hosts ("<host>" separated by "; "), steps')
 FROM_STAGE = re.compile(r" from S[0-9A-Z]+(?=;|$)")
+# C-STK-R1 3 (C-INSTALL-PLAN G4): temperd runs as its own static system user `temperd`, not `temper`; the frozen row says `User=temper`.
+# (exact frozen line, replacement); each occurs exactly once inside the `id: temperd` block.
+TEMPERD_LINES = [("what: `temperd.service`, a system unit with `User=temper`, `NoNewPrivileges=yes`",
+                  "what: `temperd.service`, a system unit with `User=temperd` (its own static system user, C-INSTALL-PLAN G4), `NoNewPrivileges=yes`"),
+                 ("fence: `NoNewPrivileges=yes`: sudo's setuid bit does not apply, so no `sudo temper-gate` from it",
+                  "fence: uid `temperd`, not `temper`: a job (uid `temper`) cannot read its environ or its 0600 key (G4); `NoNewPrivileges=yes`: sudo's setuid bit does not apply, so no `sudo temper-gate` from it"),
+                 ("enforcer: the kernel (no_new_privs); systemd",
+                  "enforcer: the kernel (DAC on uid `temperd`; no_new_privs); systemd")]
 
 
 def entry_points(text):
@@ -125,7 +133,17 @@ def entry_points(text):
             stripped += line.count(" from S")
     if stripped != 13:
         sys.exit("derive: %d from-stage parts, want 13" % stripped)
-    return "\n".join(lines)
+    blocks = "\n".join(lines).split("\n\n")
+    at = [n for n, b in enumerate(blocks) if b.startswith("id: temperd\n")]
+    if len(at) != 1:
+        sys.exit("derive: %d temperd blocks, want 1" % len(at))
+    block = blocks[at[0]].split("\n")
+    for old, new in TEMPERD_LINES:
+        if block.count(old) != 1:
+            sys.exit("derive: temperd line %r occurs %d times in its block, want 1" % (old, block.count(old)))
+        block[block.index(old)] = new
+    blocks[at[0]] = "\n".join(block)
+    return "\n\n".join(blocks)
 
 
 def main(argv):
