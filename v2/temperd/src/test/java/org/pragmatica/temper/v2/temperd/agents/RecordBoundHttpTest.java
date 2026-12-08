@@ -87,7 +87,7 @@ class RecordBoundHttpTest extends IngestTestBase {
         var reports = new byte[size];
 
         Arrays.fill(reports, (byte) 'x');
-        return ArchiveTars.archive(LOG.getBytes(StandardCharsets.UTF_8), reports).unwrap().tar();
+        return ArchiveTars.archive(LOG.getBytes(StandardCharsets.UTF_8), LOG.getBytes(StandardCharsets.UTF_8).length, reports).unwrap().tar();
     }
 
     /// `record` followed by spaces (JSON allows them after the document; the hash covers them), so that the record and the archive are
