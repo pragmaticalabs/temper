@@ -1,0 +1,33 @@
+# THE paths v2's installers write (C-V276-R3 1): the one table drift-read's S3 temper-path class reads (the provisioner hands it the tip commit's copy as
+# DRIFT_INSTALL_WRITES). One row per target: `<path> <tree|top> <installer>[,<installer>]`. tree: the path and everything below it; top: the path itself.
+# The ancestors of every row are read too, by drift-read's one chain walk (the one D9 uses). `<T>` is uid temper (unknown before the account exists: the row's
+# directory above `<T>` is read instead). InstallWritesCoverageTest is red when an installer writes a path no row covers.
+/etc/temper tree provision,seed-host,temper-install
+/usr/local/lib/temper-v2 tree provision,temper-install
+/home/temper top provision
+/home/temper/.temper/mirror tree provision
+/home/temper/.local/share/docker top seed-host
+/home/temper/.temper/out top seed-host
+/etc/passwd top provision
+/etc/group top provision
+/etc/shadow top provision
+/etc/gshadow top provision
+/etc/subuid top provision
+/etc/subgid top provision
+/var/lib/systemd/linger/temper top provision
+/etc/cron.allow top provision
+/etc/at.allow top provision
+/etc/ssh/sshd_config.d/90-temper-login.conf top provision
+/etc/ssh/authorized_keys/temper top provision
+/etc/sudoers.d/temper-gate top provision
+/run/temper-provision tree provision
+/srv/temper tree temper-install,seed-host
+/etc/systemd/system/temper.slice top seed-host
+/etc/systemd/system/user@<T>.service.d/90-temper.conf top seed-host
+/etc/systemd/system/user.slice.d/90-temper.conf top seed-host
+/etc/systemd/system/system.slice.d/90-temper.conf top seed-host
+/etc/systemd/system/user-<T>.slice.d/90-temper.conf top seed-host
+/etc/systemd/user/temper-docker.service top seed-host
+/etc/systemd/user/default.target.wants/temper-docker.service top seed-host
+/etc/sysctl.d/90-temper-ports.conf top seed-host
+/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf top seed-host

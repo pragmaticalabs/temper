@@ -6,7 +6,8 @@
 # Exit: 0 done (or dry ok), 2 usage, 3 REFUSE (nothing written: every check and the limits' derive come before the first write under $HOME).
 #
 # Order (live): unpack to ~/.temper/agent-<TIP>/ (new, files a-w, never replaced: other bytes under the same TIP REFUSE), the unit file and the two
-# limits files (each a temp file renamed into place, written only when its bytes differ), then the relink ~/.temper/agent (a temp link renamed over
+# limits files (put(): each a fresh mktemp file renamed into place with mv -T, never a write into the old path, so a symlink there is replaced and
+# never followed; skipped only when the path is already a regular file, mode 644, same bytes; C-STK-R1 (4)), then the relink ~/.temper/agent (a temp link renamed over
 # the old one: mv -T, one rename(2), so the path is never missing), `systemctl --user daemon-reload` when a unit file changed, `enable --now`, and a
 # `restart` when an installed agent's jar or limits changed (a restart adopts the job units from its book, unit comment). A rerun changes nothing.
 #
@@ -87,8 +88,9 @@ derive() {
 }
 max=$(derive memory_max) || exit $?
 xmx=$(derive xmx) || exit $?
-limits_conf=$(printf '[Service]\nMemoryMax=%s\n' "$max")
-limits_env=$(printf 'TEMPER_AGENT_XMX=%s\n' "$xmx")
+printf '[Service]\nMemoryMax=%s\n' "$max" > "$work/10-limits.conf" || refuse "cannot stage the limits"
+printf 'TEMPER_AGENT_XMX=%s\n' "$xmx" > "$work/agent-limits.env" || refuse "cannot stage the limits"
+[ -f "$UNIT_SRC" ] || refuse "unit file $UNIT_SRC is missing"
 
 D=$T/agent-$tip
 if [ -d "$D" ]; then
@@ -104,15 +106,17 @@ ENVF=$T/agent-limits.env
 installed_before=0; { [ -L "$A" ] || [ -e "$UNIT_DST" ]; } && installed_before=1
 reload=0 restart=0
 
-put() { # put DEST CONTENT: rename a temp file over DEST when its bytes differ; sets `changed`
-  local dest=$1 content=$2 tmp
+put() { # put DEST SRC: DEST becomes a mode-644 copy of SRC; sets `changed`. A no-op only when DEST is a regular file (not a symlink), mode 644,
+  # same bytes. Otherwise a fresh temp file (mktemp: O_EXCL, so a planted name is never followed) is filled and renamed over DEST (mv -T: one
+  # rename(2)), so DEST is never written in place: a symlink at DEST is replaced, its target untouched; a reader sees the old file or the new one.
+  local dest=$1 src=$2 tmp
   changed=0
-  if [ -f "$dest" ] && [ "$(cat "$dest"; echo x)" = "$content"$'\n'x ]; then return 0; fi
+  if [ ! -L "$dest" ] && [ -f "$dest" ] && [ "$(stat -c %a "$dest" 2>/dev/null)" = 644 ] && cmp -s "$src" "$dest"; then return 0; fi
   changed=1
   if [ -z "$live" ]; then say "write $dest"; return 0; fi
   mkdir -p "$(dirname "$dest")" || refuse "cannot create $(dirname "$dest")"
-  tmp=$dest.new.$$; tmps+=("$tmp")
-  printf '%s\n' "$content" > "$tmp" && mv -T "$tmp" "$dest" || refuse "cannot write $dest"
+  tmp=$(mktemp "$dest.new.XXXXXX") || refuse "cannot create a temp file beside $dest"; tmps+=("$tmp")
+  cat "$src" > "$tmp" && chmod 644 "$tmp" && mv -T "$tmp" "$dest" || refuse "cannot write $dest"
   say "write $dest"
 }
 
@@ -129,19 +133,9 @@ if [ ! -d "$D" ]; then
   fi
 fi
 
-if [ -f "$UNIT_DST" ] && cmp -s "$UNIT_SRC" "$UNIT_DST"; then :; else
-  [ -f "$UNIT_SRC" ] || refuse "unit file $UNIT_SRC is missing"
-  reload=1
-  if [ -z "$live" ]; then say "write $UNIT_DST"
-  else
-    mkdir -p "$UD" || refuse "cannot create $UD"
-    tmp=$UNIT_DST.new.$$; tmps+=("$tmp")
-    cp "$UNIT_SRC" "$tmp" && mv -T "$tmp" "$UNIT_DST" || refuse "cannot write $UNIT_DST"
-    say "write $UNIT_DST"
-  fi
-fi
-put "$DROP" "$limits_conf"; [ $changed = 1 ] && { reload=1; restart=1; }
-put "$ENVF" "$limits_env"; [ $changed = 1 ] && restart=1
+put "$UNIT_DST" "$UNIT_SRC"; [ $changed = 1 ] && reload=1
+put "$DROP" "$work/10-limits.conf"; [ $changed = 1 ] && { reload=1; restart=1; }
+put "$ENVF" "$work/agent-limits.env"; [ $changed = 1 ] && restart=1
 
 cur=$(readlink "$A" 2>/dev/null || true)
 if [ "$cur" != "agent-$tip" ]; then

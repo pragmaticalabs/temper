@@ -1,7 +1,10 @@
 package org.pragmatica.temper.v2.ops.install;
 
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -349,6 +352,103 @@ class AgentInstallTest {
         assertThat(code).as("I2: agent.env is only ever tested or statted").filteredOn(l -> l.contains("agent.env") || l.contains("AGENT_ENV"))
                         .allMatch(l -> l.contains("stat ") || l.contains("[ -e") || l.contains("AGENT_ENV=") || l.contains("refuse "));
         assertThat(Files.readAllLines(UNIT)).as("the unit reads the owner's file (root:temper 0640), not a temper-owned one").contains("EnvironmentFile=/etc/temper/agent.env");
+    }
+
+    /// The three files agent-install writes under the home, each with the bytes it must hold after a live run of a `TIP` bundle with the stub figures.
+    private static Map<Path, String> written(AgentInstallFixture host) throws Exception {
+        var map = new LinkedHashMap<Path, String>();
+
+        map.put(host.home().resolve(UNIT_DIR + "/temper-agent.service"), Files.readString(UNIT));
+        map.put(host.home().resolve(UNIT_DIR + "/temper-agent.service.d/10-limits.conf"), "[Service]\nMemoryMax=" + STUB_MAX + "\n");
+        map.put(host.home().resolve(".temper/agent-limits.env"), "TEMPER_AGENT_XMX=" + STUB_XMX + "\n");
+        return map;
+    }
+
+    private static String mode(Path p) throws Exception {
+        return PosixFilePermissions.toString(Files.getPosixFilePermissions(p, LinkOption.NOFOLLOW_LINKS));
+    }
+
+    /// C-STK-R1 (4): the unit and both limits files are written by renaming a fresh temp file over the old one (mv -T, one rename(2)), never by a write
+    /// into the old file: a hard link to the old file keeps the old bytes and the path names a new inode. A reader never sees a half-written file.
+    @Test
+    void live_writesTheUnitAndBothLimitsFilesByRename_neverInPlace(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var outside = Files.createDirectories(dir.resolve("outside"));
+        var inodes = new LinkedHashMap<Path, Object>();
+
+        for (var dest : written(host).keySet()) {
+            Files.createDirectories(dest.getParent());
+            Files.writeString(dest, "stale\n");
+            Files.createLink(outside.resolve(dest.getFileName() + ".twin"), dest);
+            inodes.put(dest, Files.getAttribute(dest, "unix:ino"));
+        }
+
+        var out = host.live(host.bundle(TIP, "jar"), TIP);
+
+        assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
+        for (var e : written(host).entrySet()) {
+            var dest = e.getKey();
+
+            assertThat(Files.readString(dest)).as("%s holds the new bytes", dest).isEqualTo(e.getValue());
+            assertThat(Files.readString(outside.resolve(dest.getFileName() + ".twin"))).as("%s is replaced by rename (tmp + mv -T): a hard link to the old file keeps the old bytes", dest).isEqualTo("stale\n");
+            assertThat(Files.getAttribute(dest, "unix:ino")).as("%s names a new inode after the write (rename, not an in-place write)", dest).isNotEqualTo(inodes.get(dest));
+        }
+    }
+
+    /// C-STK-R1 (4), wrong-mode arm, on the REAL file mode (no fake stat answers for these paths): an existing unit or limits file that already holds the
+    /// right bytes but has another mode is replaced by a 0644 file, never left as is.
+    @Test
+    void anExistingUnitOrLimitsFileWithTheWrongMode_isReplacedByA0644File(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var modes = List.of("rwxr-xr-x", "rw-rw-rw-", "rw-------");
+        var i = 0;
+
+        for (var e : written(host).entrySet()) {
+            Files.createDirectories(e.getKey().getParent());
+            Files.writeString(e.getKey(), e.getValue());
+            Files.setPosixFilePermissions(e.getKey(), PosixFilePermissions.fromString(modes.get(i++)));
+        }
+
+        var out = host.live(host.bundle(TIP, "jar"), TIP);
+
+        assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
+        for (var e : written(host).entrySet()) {
+            assertThat(mode(e.getKey())).as("%s with the wrong mode is replaced, not left as is", e.getKey()).isEqualTo("rw-r--r--");
+            assertThat(Files.readString(e.getKey())).isEqualTo(e.getValue());
+        }
+        assertThat(host.systemctlCalls()).as("a replaced unit or drop-in is reloaded").contains("--user daemon-reload");
+    }
+
+    /// C-STK-R1 (4), symlink arm, on REAL symlinks on disk: an existing unit or limits path that is a symlink is replaced by a regular 0644 file and is
+    /// never followed: the link target keeps its bytes, whether it held the right bytes already (not taken as installed) or other bytes (not written through).
+    @Test
+    void anExistingUnitOrLimitsFileThatIsASymlink_isReplaced_neverFollowed(@TempDir Path dir) throws Exception {
+        var host = new AgentInstallFixture(dir);
+        var outside = Files.createDirectories(dir.resolve("outside"));
+        var victims = new LinkedHashMap<Path, String>();
+        var i = 0;
+
+        for (var e : written(host).entrySet()) {
+            var victim = outside.resolve("victim" + i);
+            var bytes = i++ == 2 ? "victim\n" : e.getValue();
+
+            Files.writeString(victim, bytes);
+            Files.createDirectories(e.getKey().getParent());
+            Files.createSymbolicLink(e.getKey(), victim);
+            victims.put(victim, bytes);
+        }
+
+        var out = host.live(host.bundle(TIP, "jar"), TIP);
+
+        assertThat(out.rc()).as("out=%s err=%s", out.out(), out.err()).isZero();
+        for (var e : written(host).entrySet()) {
+            assertThat(Files.isSymbolicLink(e.getKey())).as("%s: the symlink is replaced by a regular file", e.getKey()).isFalse();
+            assertThat(mode(e.getKey())).isEqualTo("rw-r--r--");
+            assertThat(Files.readString(e.getKey())).isEqualTo(e.getValue());
+        }
+        for (var v : victims.entrySet()) {
+            assertThat(Files.readString(v.getKey())).as("%s: the link target is never written through", v.getKey()).isEqualTo(v.getValue());
+        }
     }
 
     @Test

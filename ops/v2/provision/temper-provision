@@ -9,13 +9,17 @@ Every read of the host, every write and every commit read goes through root-io (
 no file operation is made here. The one exception is what git does AS uid temper for the mirror (C-B5-GAPS2: a temper-owned path is
 written only by uid temper, never by root).
 
-  temper-provision --src DIR --tip SHA --host NAME --q0 SIZE --digest SHA256 --login-key FILE [--tunnel-key FILE] [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+  temper-provision --src DIR --tip SHA --host NAME --q0 SIZE --digest SHA256 --login-key FILE [--tunnel-key FILE] [--through STAGE] [--move] [--admin NAME]... [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
 
   --src        a git checkout of temper: the commit --tip is read from its git objects, never its working tree
   --tip        the 40-lowercase-hex commit to provision from (required, also for a dry run; root never resolves a ref). The ledger records it
   --host       the host's name (an id token): its terms file is ops/v2/provision/terms/NAME.toml at --tip, installed as /etc/temper/terms
   --q0         the owner's temper.slice MemoryMax: bytes or K/M/G/T suffix, validated here. An argument, never computed from the host
-               (C-S0-CODE (3)). temper.slice itself is written by seed-host only, never by this script
+               (C-S0-CODE (3)). temper.slice and the user-<T>.slice cap are written by seed-host only, never by this script (C-SH-PLAN 6)
+  --through    the last seed-host stage to apply (passed through as given; absent: seed-host's bare apply, the cutover set)
+  --move       passed through to seed-host: the apply is a move, so a provisional term is refused (C-SH-PLAN 15)
+  --admin      a further admin account (repeatable; never inferred): with SUDO_USER, written to /etc/temper/admins (root:root 0600) before S3 when that file is absent or
+               empty on a --live run. S3 admits exactly the names in it, root and temper (C-V276-R1 2)
   --digest     the pinned fixture image digest, 64 hex: substituted for <D> in the rows
   --login-key  one OpenSSH public key line (a path inside the root): the temper session's login key
   --tunnel-key one OpenSSH public key line (a path inside the root): the bigboy tunnel's key. It is added to the temper key file as a RESTRICTED line (forward of
@@ -23,7 +27,9 @@ written only by uid temper, never by root).
   --root, --tools, --seam-anchor, --seam-uid   a fake root, its fake tools and root-io's test seam (tests only; refused with the real root "/")
 
 Exit: 0 done (or dry plan with no REFUSE), 2 usage, 3 refused (nothing written by this run), 4 a step failed.
-The provisioner never creates, reads or names uid `aether`: a host where `getent passwd aether` succeeds is refused before any write.
+S3 (bigbang-plan section 2): before any write, ONE predicate on every host: drift-read's `s3` mode (the reader of the AETHER class, loaded from the source of --tip)
+finds no other identity holding privilege over temper (a group of the root-equivalent table incl. group temper, a sudo runas reaching temper or root, ...). An aether
+account that holds none passes; a host with an identity that does is refused (3). The provisioner never creates aether.
 """
 import argparse
 import hashlib
@@ -63,12 +69,14 @@ TUNNEL_OPTIONS = 'restrict,port-forwarding,permitlisten="%s",command="/usr/sbin/
 HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # the ledger id grammar (C-LEDGER-FORM)
 TERMS_PATH = INPUT_DIR + "/terms"
 ROWS_PATH = INPUT_DIR + "/host-gates.rows"
+ADMINS_PATH = INPUT_DIR + "/admins"  # root:root 0600; the accounts S3 admits besides root and temper (C-V276-R1 2): the invoking owner, seeded below
+STAGE_PATH = INPUT_DIR + "/seed-stage"  # root:root 0644; the stage set the last seed-host apply ran with (the ledger grammar has no field for it)
 SUBID_START, SUBID_COUNT = 100000, 65536  # the first block of this size that no existing /etc/subuid or /etc/subgid range touches
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "apt-get": "/usr/bin/apt-get", "dpkg-query": "/usr/bin/dpkg-query",
               "useradd": "/usr/sbin/useradd", "usermod": "/usr/sbin/usermod", "loginctl": "/usr/bin/loginctl",
               "visudo": "/usr/sbin/visudo", "systemctl": "/usr/bin/systemctl", "sshd": "/usr/sbin/sshd", "setpriv": "/usr/bin/setpriv",
-              "git": "/usr/bin/git", "mv": "/usr/bin/mv", "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test", "find": "/usr/bin/find"}
+              "git": "/usr/bin/git", "mv": "/usr/bin/mv", "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test", "find": "/usr/bin/find", "python3": "/usr/bin/python3"}
 # the real flags each tool must advertise (`<tool> --help`), checked before any write. apt-get is checked for its `install` command: apt 2.8 lists no options in --help, so `-y` is not there to be found
 FLAGS = {"useradd": ("--create-home", "--shell", "--comment", "--password", "--system", "--no-create-home"),
          "usermod": ("--add-subuids", "--add-subgids"), "visudo": ("--check", "--file"),
@@ -250,11 +258,65 @@ def is_ours(ctx, name):
     return e is not None and recorded(ctx, name) == e[2] and locked(ctx, name)
 
 
+# ---- S3: the one predicate ---------------------------------------------------------------------------------------------------
+
+def s3_privilege(ctx):
+    """Refuse iff drift-read's S3 classes find another identity holding privilege over temper (C-SH-PLAN 17; it replaces `aether exists -> refuse`).
+    The SAME reader, not a copy: drift-read's `s3` mode runs its AETHER class (read_aether), loaded from the source of the commit being provisioned (the
+    file the installed tree will carry) through root-io's commit read and run as `python3 -IS -` (stdin: no bytecode cache, no path to plant). In tests
+    the fake root is handed as DRIFT_ROOT/DRIFT_BIN, the reader's own seam. Exit 0 passes; 82 (a finding) and 83 (unread: never green) refuse."""
+    code = source_bytes(ctx, "gate/lib/drift-read")
+    r = s3_run(ctx, code, source_bytes(ctx, "lib/install-writes"))  # C-V276-R3 1: the installers' one write table, from the same commit as the reader
+    if r.returncode == 0 and getattr(ctx, "admins_untrusted", None):
+        raise Refuse("S3: the admins list cannot be trusted (%s): not judged green on the owner alone" % ctx.admins_untrusted[:200])
+    if r.returncode != 0:
+        said_by = (r.stdout + r.stderr).decode("utf-8", "replace").strip().replace("\n", " | ")[:300]
+        raise Refuse("S3: another identity holds privilege over temper, or it cannot be read (drift-read s3 rc %d): %s" % (r.returncode, said_by))
+
+
+def s3_run(ctx, code, writes):
+    env = {"PATH": FIXED_PATH, "LC_ALL": "C", "DRIFT_ADMINS": ",".join(effective_admins(ctx)),  # C-V276-R1 2 (amended): S3 judges the admin set the act will write
+           "DRIFT_INSTALL_WRITES": writes.decode("utf-8", "replace")}
+    if ctx.tools:
+        env.update({"DRIFT_ROOT": ctx.root, "DRIFT_BIN": ctx.tools})
+    try:
+        return subprocess.run([ctx.tool("python3"), "-IS", "-", "s3"], input=code, env=env, capture_output=True, check=False)
+    except OSError as e:
+        raise Refuse("S3: drift-read cannot run: %s" % e)
+
+
+ADMIN_NAME = re.compile(r"[a-z_][a-z0-9_.-]*\$?\Z")
+
+
+def effective_admins(ctx):
+    """C-V276-R1 2 (amended): the ONE admin set, computed once: the names of /etc/temper/admins when it holds any, else SUDO_USER plus the --admin names (the invoking
+    owner IS the admin; further admins only by the flag). S3 judges exactly this set and the act phase writes exactly it, so a dry and a live run answer alike."""
+    if not hasattr(ctx, "admin_set"):
+        try:
+            have = read_bytes(ctx, ADMINS_PATH)
+        except Refuse as e:  # root-io does not trust the path (a writable /etc/temper or list, a link): the list is not believed and S3 judges the owner alone,
+            have = None      # but S3 can never pass on that basis: s3_privilege refuses whatever the reader says (a refused read is never green)
+            ctx.admins_untrusted = str(e)
+        names = [l.split("#", 1)[0].strip() for l in (have or b"").decode("utf-8", "replace").splitlines()]
+        names = [n for n in names if n]
+        ctx.admin_set = names or list(dict.fromkeys([owner_login()] + list(ctx.args.admin or [])))
+    return ctx.admin_set
+
+
+def admins_wanted(ctx):
+    """the admins list's bytes: the file as it is when it names anyone, else the effective set."""
+    have = read_bytes(ctx, ADMINS_PATH)
+    if have is not None and have.strip():
+        return have
+    return "".join(n + "\n" for n in effective_admins(ctx)).encode()
+
+
 # ---- preflight: reads only ---------------------------------------------------------------------------------------------
 
 SIZE = re.compile(r"^[1-9][0-9]*[KMGT]?$")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 TIP = re.compile(r"^[0-9a-f]{40}$")
+STAGE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # [guess] seed-host names its stages; no leading dash, so a stage is never read as an option
 KEY = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9]+|sk-[a-z0-9@.-]+) [A-Za-z0-9+/=]+( [^\n]*)?$")
 
 
@@ -328,9 +390,7 @@ def preflight(ctx):
     if real_root(ctx.root) and a.live and os.geteuid() != 0:
         raise Refuse("--live needs root")
     owner_login()  # a Refuse before any read of the host and any write (addendum (b))
-    # S4 first: a rebuilt host carries no v1 identity
-    if passwd(ctx, V1_LOGIN) is not None:
-        raise Refuse("getent passwd %s succeeds: a rebuilt host carries no v1 identity" % V1_LOGIN)
+    s3_privilege(ctx)  # S3 first, on every host (C-SH-PLAN 17): no other identity holds privilege over temper
     for name, flags in sorted(FLAGS.items()):
         try:
             r = ctx.run(name, "--help", ok=range(0, 256))
@@ -634,15 +694,18 @@ def rows_same(have, want):
 
 def etc_targets(ctx, s):
     """(path, bytes or None before uid temper exists, mode): the rows with <T>/<D> substituted, the host's terms blob, the root-only empty admins list."""
-    return [(ROWS_PATH, substitute(ctx, s["rows"]), 0o644), (TERMS_PATH, s["terms"], 0o644), (INPUT_DIR + "/admins", b"", 0o600)]
+    return [(ROWS_PATH, substitute(ctx, s["rows"]), 0o644), (TERMS_PATH, s["terms"], 0o644), (ADMINS_PATH, admins_wanted(ctx), 0o600)]
 
 
 def etc_states(ctx, s):
     """[(path, bytes, mode, state, detail)] per /etc/temper input. Only the terms file is restored when its bytes differ: the rows are seed-host's to rewrite
-    (<A>) and the admins list is the owner's."""
+    (<A>) and the admins list is the owner's: seeded once (before S3) and never rewritten once it holds a name."""
     out = []
     for p, d, m in etc_targets(ctx, s):
-        if ctx.uid_t is None:  # uid temper does not exist yet: only an absent file is not foreign
+        if p == ADMINS_PATH:  # root's file: absent or empty is DO (the seed); a list is the owner's if it names the invoking owner, else foreign
+            listed = {l.split("#", 1)[0].strip() for l in d.decode("utf-8", "replace").splitlines()}
+            st = file_state(ctx, p, d, m, restore=True) if owner_login() in listed else ("REFUSE", "%s lists others but not the invoking owner %s" % (p, owner_login()))
+        elif ctx.uid_t is None:  # uid temper does not exist yet: only an absent file is not foreign
             st = ("DO", p) if read_bytes(ctx, p) is None else ("REFUSE", "%s exists but uid temper does not" % p)
         else:
             st = file_state(ctx, p, d, m, rows_same if p.endswith("/host-gates.rows") else None, restore=p == TERMS_PATH)
@@ -654,7 +717,7 @@ def plan_etc(ctx, s):
     st, d = all_states([(x[3], x[4]) for x in etc_states(ctx, s)])
     if st != "DO":
         return st, d or "/etc/temper inputs", ""
-    return "DO", "write %s: rows (<T>,<D> substituted), terms (the commit's blob for %s), admins (empty, root-only)" % (INPUT_DIR, ctx.args.host), "rm -r " + INPUT_DIR
+    return "DO", "write %s: rows (<T>,<D> substituted), terms (the commit's blob for %s), admins (SUDO_USER and --admin names, root-only)" % (INPUT_DIR, ctx.args.host), "rm -r " + INPUT_DIR
 
 
 def act_etc(ctx, s):
@@ -690,7 +753,7 @@ def ledger_lines(ctx):
 
 def plan_ledger(ctx, s):
     """C-V247-R1 1 and addendum (a): the line describes the bytes INSTALLED, read back after seed-host (which may rewrite `<A>` in the rows) and the gate reads the
-    LAST line. Appended iff this run changes a host byte (every step before this one, seed-host and slices included) or no provision line, or the last
+    LAST line. Appended iff this run changes a host byte (every step before this one, seed-host included) or no provision line, or the last
     one, does not describe the bytes read back (a run stopped before its append). It is the LAST host write of the run."""
     inv = "truncate the ledger (line 1 is the host's first act)"
     raw = read_bytes(ctx, INPUT_DIR + "/ledger")
@@ -719,54 +782,60 @@ def act_ledger(ctx, s):
     check(ctx, rio(ctx, "ledger-append", INPUT_DIR + "/ledger", *ledger_fields(ctx, s)), "ledger-append")
 
 
-def slice_targets(ctx):
-    # temper.slice has ONE writer, seed-host (bigbang-plan section 2 S5: Q/S, MemoryMax, Delegate=yes); this step writes the drop-in only
-    drop = "[Slice]\nMemoryMax=infinity\n".encode()
-    return [("/etc/systemd/system/user-%s.slice.d/90-temper.conf" % ctx.uid_t, drop)]
-
-
-def plan_slices(ctx, s):
-    if ctx.uid_t is None:
-        d = "/etc/systemd/system"
-        stray = sorted(n for n in listdir(ctx, d) if n.startswith("user-") and exists(ctx, d + "/" + n + "/90-temper.conf"))
-        if stray:  # no uid temper yet, so a drop-in of that name belongs to no uid of ours
-            return "REFUSE", "%s/%s/90-temper.conf exists but uid temper does not" % (d, stray[0]), ""
-        return "DO", "user-<T>.slice drop-in MemoryMax=infinity", "rm the drop-in; systemctl daemon-reload"
-    st, d = all_states([file_state(ctx, p, data, 0o644) for p, data in slice_targets(ctx)])
-    if st != "DO":
-        return st, d or "slices", ""
-    return "DO", "user-%s.slice drop-in MemoryMax=infinity" % ctx.uid_t, "rm the drop-in; systemctl daemon-reload"
-
-
-def act_slices(ctx, s):
-    for p, d in slice_targets(ctx):
-        put_file(ctx, p, d, 0o644)
-    ctx.run("systemctl", "daemon-reload")
+def act_lines(ctx, *acts):
+    """the ledger lines (split) whose act field (the second) is one of `acts`."""
+    return [l.split() for l in (ledger_lines(ctx) or []) if l.split()[1:2] in [[a] for a in acts]]
 
 
 def seed_done(ctx):
     """seed-host's own result is a ledger line it appended; no other appender's line counts (guess: its second field is `seed-host`). The ledger
     step runs after seed-host, so on a fresh host seed-host's line is line 1."""
-    lines = ledger_lines(ctx) or []
-    return any(l.split()[1:2] == ["seed-host"] for l in lines)
+    return bool(act_lines(ctx, "seed-host"))
+
+
+def stage_set(ctx):
+    """the stage set of this run (C-V276-R1 3): the --through value and whether --move is present."""
+    return "through=%s move=%d" % (ctx.args.through or "-", 1 if ctx.args.move else 0)
+
+
+def stage_record(ctx):
+    """the file's content after a seed-host apply: this run's stage set."""
+    return (stage_set(ctx) + "\n").encode()
 
 
 def plan_seed(ctx, s):
-    if seed_done(ctx):
-        return "SKIP", "ledger holds a seed-host line: seed-host applied", ""
+    """C-SH-PLAN 4: apply runs on every provisioner run; seed-host's idempotence (I8) makes an unchanged rerun free. The one skip: the LAST seed-host line's
+    terms md5 (`<utc> seed-host <md5 rows> <md5 terms> <rev> <tip>`, field 4) is the md5 of the terms this run installs (the etc-temper step, just before,
+    makes the installed terms the tip's), so a new Q reaches temper.slice. [guess] An `unseed` line after it voids the skip: unseed removed what seed-host wrote."""
+    last = act_lines(ctx, "seed-host", "unseed")[-1:]
+    if last and last[0][1] == "seed-host" and len(last[0]) > 3 and last[0][3] == md5(s["terms"]):
+        if read_bytes(ctx, STAGE_PATH) == stage_record(ctx):  # C-V276-R1 3: the same terms AND the same stage set as the last apply
+            return "SKIP", "the last seed-host line's terms md5 is the terms installed, run with this stage set", ""
+        return "DO", SEED_HOST + " apply", "seed-host's own inverse (S2)"
     return "DO", SEED_HOST + " apply", "seed-host's own inverse (S2)"
+
+
+def seed_argv(ctx, s):
+    """C-SH-PLAN 3, 5, 13, 15: apply --tip --rev --q0 [--through] [--move], and the seam as argv (seed-host reads no environment variable)."""
+    a = ctx.args
+    argv = [ctx.p(SEED_HOST), "apply", "--tip", a.tip, "--rev", rows_revision(s), "--q0", a.q0]
+    if a.through is not None:
+        argv += ["--through", a.through]
+    if a.move:
+        argv.append("--move")
+    if ctx.tools:
+        argv += ["--root", ctx.root, "--tools", ctx.tools, "--seam-anchor", a.seam_anchor, "--seam-uid", a.seam_uid]
+    return argv
 
 
 def act_seed(ctx, s):
     check(ctx, rio(ctx, "canon", trust=ctx.p(SEED_HOST)), "trust of " + SEED_HOST)  # the installed seed-host's chain is proven before it runs
-    env = {"PATH": FIXED_PATH, "LC_ALL": "C"}
-    if ctx.tools:
-        env["PROVISION_ROOT"] = ctx.root
-    r = subprocess.run([ctx.p(SEED_HOST), "apply"], env=env, capture_output=True, text=True, check=False)
+    r = subprocess.run(seed_argv(ctx, s), env={"PATH": FIXED_PATH, "LC_ALL": "C"}, capture_output=True, text=True, check=False)
     if r.returncode != 0:
         raise Failed("seed-host apply: rc %d: %s" % (r.returncode, (r.stderr or r.stdout).strip()[:200]))
     if not seed_done(ctx):
         raise Failed("seed-host apply exited 0 and left no ledger line: not done")
+    put_file(ctx, STAGE_PATH, stage_record(ctx), 0o644)
 
 
 STEPS = [
@@ -780,7 +849,6 @@ STEPS = [
     ("gate-files", plan_gate, act_gate),
     ("sudoers", plan_sudoers, act_sudoers),
     ("etc-temper", plan_etc, act_etc),
-    ("slices", plan_slices, act_slices),
     ("seed-host", plan_seed, act_seed),
     ("ledger", plan_ledger, act_ledger),
 ]
@@ -795,6 +863,9 @@ def parse(argv):
     ap.add_argument("--digest", required=True)
     ap.add_argument("--login-key", required=True)
     ap.add_argument("--tunnel-key", default=None)
+    ap.add_argument("--through", default=None)
+    ap.add_argument("--move", action="store_true")
+    ap.add_argument("--admin", action="append", default=None)
     ap.add_argument("--live", action="store_true")
     ap.add_argument("--root", default="/")
     ap.add_argument("--tools", default=None)
@@ -806,6 +877,12 @@ def parse(argv):
         return None if e.code else 0
     if not HOST_ID.fullmatch(args.host):
         print("usage: --host is an id token ([A-Za-z0-9][A-Za-z0-9._-]*)", file=sys.stderr)
+        return None
+    if any(not ADMIN_NAME.match(n) or n in ("root", TEMPER) for n in args.admin or []):
+        print("usage: --admin is an account name (not root or %s)" % TEMPER, file=sys.stderr)
+        return None
+    if args.through is not None and not STAGE.fullmatch(args.through):
+        print("usage: --through is a stage name ([A-Za-z0-9][A-Za-z0-9._-]*)", file=sys.stderr)
         return None
     if not TIP.match(args.tip) or (args.seam_anchor is None) != (args.seam_uid is None) or (args.seam_uid is not None and not args.seam_uid.isdigit()):
         print("usage: --tip is 40 lowercase hex; --seam-anchor and --seam-uid (a number) go together", file=sys.stderr)
@@ -823,7 +900,7 @@ def main(argv):
     ctx = Ctx(args)
     try:
         srcs = preflight(ctx)
-        print("preflight ok: no %s, uid temper absent or ours, tools advertise their flags, seed-host in the commit, tip %s" % (V1_LOGIN, args.tip))
+        print("preflight ok: S3 holds (no other identity has privilege over temper), uid temper absent or ours, tools advertise their flags, seed-host in the commit, tip %s" % args.tip)
         plans, refused = [], False
         for name, plan, act in STEPS:
             try:
