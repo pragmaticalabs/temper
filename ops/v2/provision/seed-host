@@ -21,7 +21,10 @@ with equal inputs makes no write call and appends nothing. The ledger line (`see
 row changed or the last seed-host line does not describe the installed rows and terms (a run stopped before its append). `unseed` removes the files and links of
 the table, never a directory, and appends one `unseed` line.
 
-Exit: 0 done, 2 usage, 3 refused (nothing written by this run; after the writes, only the port-range check of I15 refuses, with no ledger line appended), 4 a step failed (something may have changed): the provisioner's codes.
+Terms and the live MemTotal are read ONLY through temper-terms (`check`, `get`): this script holds no terms parser and no /proc reader of its own.
+
+Exit: 0 done, 2 usage, 3 refused (nothing written by this run, with no exception), 4 a step failed (something may have changed): the provisioner's codes; 5 refused AFTER the
+writes (the port check of I15: the rows that landed are listed, no ledger line was appended); 6 `unseed` removed the files but live state persists (named in the output).
 """
 import argparse
 import hashlib
@@ -29,29 +32,28 @@ import os
 import re
 import subprocess
 import sys
-import tomllib
-from decimal import Decimal
 
 ROOT_IO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "root-io"))
 TEMPER = "temper"
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "dpkg-query": "/usr/bin/dpkg-query", "systemctl": "/usr/bin/systemctl", "setpriv": "/usr/bin/setpriv",
               "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test", "readlink": "/usr/bin/readlink", "sysctl": "/usr/sbin/sysctl",
-              "nsenter": "/usr/bin/nsenter", "cat": "/usr/bin/cat"}
+              "nsenter": "/usr/bin/nsenter", "cat": "/usr/bin/cat", "temper-terms": "/usr/local/lib/temper-v2/temper-terms"}
 PACKAGES = ("uidmap", "slirp4netns", "passt")
 APPARMOR_PROFILES = "/sys/kernel/security/apparmor/profiles"
 INPUT_DIR = "/etc/temper"
 ROWS_PATH, TERMS_PATH, LEDGER = INPUT_DIR + "/host-gates.rows", INPUT_DIR + "/terms", INPUT_DIR + "/ledger"
 PROVISIONED = INPUT_DIR + "/provisioned"
+MEMINFO_SEAM = "/proc/meminfo"  # only the NAME of the live-memory file a fake root gives temper-terms as its --meminfo-file: this script never opens it
 Q_MIN = 8 << 30
-SIZE = re.compile(r"^[1-9][0-9]*[KMGT]?$")
-HEX = frozenset("0123456789abcdef")
+SIZE = re.compile(r"[1-9][0-9]*[KMGT]?")  # used with fullmatch: `$` would let a trailing newline through
+TIP_RE, REV_RE = re.compile(r"[0-9a-f]{40}"), re.compile(r"[0-9a-f]{32}")
 # the ledger grammar is defined once (ops/v2/gate/lib/ledger_form.py, and root-io's append check): this script reads a ledger line by its six fields only, and root-io
 # refuses a malformed line at the append
 
 
 def is_hex(text, length):
-    return len(text) == length and set(text) <= HEX
+    return (TIP_RE if length == 40 else REV_RE).fullmatch(text) is not None
 
 
 STAGES = ("S2", "S3")
@@ -146,6 +148,7 @@ class Ctx:
         self.trusted_uid = int(args.seam_uid) if self.seam else 0
         self.rio_opts = ["--root", args.root] + (["--seam-anchor", args.seam_anchor, "--seam-uid", args.seam_uid] if self.seam else [])
         self.uid_t = self.home = None
+        self.landed = []  # the ids of the rows written so far
         self.acting = False  # set when the first write is about to be made: a refused read is a REFUSE before it, a FAIL after it
 
     def p(self, path):
@@ -223,18 +226,26 @@ def as_temper(ctx, name, *argv, ok=(0,)):
 
 # ---- the one chokepoint: nothing is written that is not a row of the table ----------------------------------------------------------
 
+def make_parent(ctx, path):
+    """a MISSING parent directory is created at 0755; an existing one is left as it is (root-io's mkdir -p would set its mode)"""
+    parent = os.path.dirname(path)
+    if listdir(ctx, parent) is None:
+        check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", parent), "mkdir " + parent)
+
+
 def land(ctx, row, v=None, rio_fields=None):
     """Lays down one row. The ONLY caller of root-io write, mkdir, symlink and ledger-append and of the as-temper mkdir; a row that is not in ROWS is a Failed."""
     if not any(row is r for r in ROWS):
         raise Failed("refusing to write %s: not a row of the write table" % row.path)
     path = ctx.path(row)
+    ctx.landed.append(row.id)
     if row.kind == "file":
-        check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", os.path.dirname(path)), "mkdir " + os.path.dirname(path))
+        make_parent(ctx, path)
         check(ctx, rio(ctx, "write", "--mode", "%04o" % row.mode, path, data=content(row, v).encode()), "write " + path)
     elif row.kind == "dir":
         check(ctx, rio(ctx, "mkdir", "-p", "--mode", "%04o" % row.mode, path), "mkdir " + path)
     elif row.kind == "link":
-        check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", os.path.dirname(path)), "mkdir " + os.path.dirname(path))
+        make_parent(ctx, path)
         check(ctx, rio(ctx, "symlink", row.arg, path), "symlink " + path)
     elif row.kind == "tdir":
         as_temper(ctx, "mkdir", "-p", "-m", "%04o" % row.mode, ctx.p(path))
@@ -296,55 +307,42 @@ def preflight_rootless(ctx, e):
             raise Refuse("uid temper holds the docker group: root-equivalent")
 
 
-def term_int(terms, name):
-    """the integer value of a term: `type(v) is int` (never isinstance: a bool is an int in Python)"""
-    t = terms.get(name)
-    if not isinstance(t, dict) or type(t.get("value")) is not int or t["value"] <= 0 or type(t.get("provisional")) is not bool:
-        raise Refuse("term %s is absent or not a positive integer with a bool provisional" % name)
-    return t["value"], t["provisional"]
-
-
 def parse_q0(text):
-    if not SIZE.match(text or ""):
+    if not SIZE.fullmatch(text or ""):
         raise Refuse("--q0 is bytes or K/M/G/T suffixed, given by the owner and never computed from the host")
     unit = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
     return int(text[:-1]) * unit[text[-1]] if text[-1] in unit else int(text)
 
 
+def terms_number(ctx, *words):
+    """one number from temper-terms, the one reader of the terms file: a refusal of its own (rc 82 or 83) is a REFUSE here, with its reason"""
+    seam = ["--terms-file", ctx.p(TERMS_PATH)] if ctx.seam else []
+    present, out = host_read(ctx, "temper-terms", *words, *seam)
+    text = out.decode("ascii", "replace")
+    if not present or not re.fullmatch(r"[0-9]+\n", text):
+        raise Refuse("temper-terms %s did not print one integer" % " ".join(words))
+    return int(text)
+
+
 def check_terms(ctx):
-    """P6, I3-I6: the host's terms parse, hold the numbers this script needs, and make q0 and the caps lawful. Returns the numbers and m in ppm."""
-    raw = read_bytes(ctx, TERMS_PATH)
-    if raw is None:
-        raise Refuse("%s is absent" % TERMS_PATH)
-    try:
-        doc = tomllib.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
-        raise Refuse("%s does not parse: %s" % (TERMS_PATH, e))
-    if type(doc.get("schema")) is not int or doc["schema"] != 1 or type(doc.get("memtotal")) is not int or doc["memtotal"] <= 0:
-        raise Refuse("%s: schema is not 1 or memtotal is not a positive integer" % TERMS_PATH)
-    m = doc.get("m")
-    if not isinstance(m, dict) or type(m.get("value")) not in (int, float) or type(m.get("provisional")) is not bool or not m["value"] >= 0 or m["value"] == float("inf"):
-        raise Refuse("%s: m is absent or not a finite non-negative number with a bool provisional" % TERMS_PATH)
-    scaled = Decimal(repr(m["value"])) * 1_000_000
-    if scaled != int(scaled):
-        raise Refuse("%s: m %r is not a whole number of parts per million" % (TERMS_PATH, m["value"]))
-    terms = doc.get("terms", {})
-    v, provisional = {}, m["provisional"]
-    for name in NEEDED:
-        v[name], p = term_int(terms, name)
-        provisional = provisional or p
+    """P6, I3-I6: temper-terms `check` (schema, every term, m, and the live MemTotal not below the file's: memtotal-drop) passes, the numbers this script needs come from
+    temper-terms `get`, and they make q0 and the caps lawful. Returns the numbers and m in ppm."""
+    seam = ["--terms-file", ctx.p(TERMS_PATH), "--meminfo-file", ctx.p(MEMINFO_SEAM)] if ctx.seam else []
+    host_read(ctx, "temper-terms", "check", *seam)
+    v = {name: terms_number(ctx, "get", name) for name in NEEDED}
+    memtotal, m_ppm = terms_number(ctx, "get", "memtotal"), terms_number(ctx, "get", "m_ppm")
     q = parse_q0(ctx.args.q0)
     if q < Q_MIN:
         raise Refuse("q0 %d is below Q_min %d" % (q, Q_MIN))
-    ceiling = doc["memtotal"] - sum(v[n] for n in ("arc_cap", "L", "S", "reserve", "watermark"))
+    ceiling = memtotal - sum(v[n] for n in ("arc_cap", "L", "S", "reserve", "watermark"))
     if q > ceiling:
         raise Refuse("q0 %d is above the closed sum %d (memtotal - arc_cap - L - S - reserve - watermark)" % (q, ceiling))
     if v["S"] < v["S_min"]:
         raise Refuse("S %d is below S_min %d" % (v["S"], v["S_min"]))
-    if ctx.args.move and provisional:
+    if ctx.args.move and terms_number(ctx, "get", "provisional_count") > 0:
         raise Refuse("a provisional term is refused at a move")
     v["Q"] = q
-    return v, int(scaled)
+    return v, m_ppm
 
 
 def pinned(ctx, slice_path):
@@ -520,10 +518,14 @@ def check_ports(ctx):
         raise Refuse("the host range %d-%d overlaps %s %d-%d (restart temper-docker if its range is the old one)" % (host[0], host[1], where, child[0], child[1]))
 
 
-def described(ctx, lines):
+def described(lines, digests):
     """True when the last seed-host line of the ledger describes the installed rows and terms (a run that stopped before its append does not)"""
     ours = [l.split() for l in (lines or []) if len(l.split()) == 6 and l.split()[1] == "seed-host"]
-    return bool(ours) and ours[-1][2:4] == list(installed_digests(ctx))
+    return bool(ours) and ours[-1][2:4] == list(digests)
+
+
+def user_manager_active(ctx):
+    return host_read(ctx, "systemctl", "is-active", "user@%s.service" % ctx.uid_t)[0]
 
 
 def apply(ctx):
@@ -532,7 +534,7 @@ def apply(ctx):
     v, m_ppm = check_terms(ctx)
     check_wrapper(ctx)
     lines = ledger_lines(ctx)
-    installed_digests(ctx)
+    digests = installed_digests(ctx)  # read once, before the first write: the ledger line below is these
     plan = []
     for row in selected(ctx.args.through):
         if row is LEDGER_ROW:
@@ -543,12 +545,14 @@ def apply(ctx):
         plan.append((row, st))
         print("plan %-4s %-4s %s" % (row.id, st, ctx.path(row)))
     changed = [r for r, st in plan if st == "DO"]
-    finished = described(ctx, lines)
+    finished = described(lines, digests)
+    # the three live-state actions (sysctl, the user@T restart, the docker restart) are decided from the live state against the wanted one, never from which rows this run wrote
     restart = effective_slice(ctx) != "temper.slice"
     docker_stale = live_child(ctx) not in (None, DOCKER_RANGE)
+    host_stale = parse_range(host_read(ctx, "sysctl", "-n", RANGE_KEY)[1].decode("utf-8", "replace"), "the host " + RANGE_KEY) != HOST_RANGE
     if (restart or docker_stale) and not ctx.args.move and in_use(ctx):
         raise Refuse("user@%s or temper-docker must restart (the slice or docker's port range) and a job or the agent is running: stop them, or pass --move" % ctx.uid_t)
-    if not changed and finished and not restart and not docker_stale:
+    if not changed and finished and not restart and not docker_stale and not host_stale:
         check_ports(ctx)
         print("DONE nothing changed: no ledger line")
         return 0
@@ -556,9 +560,11 @@ def apply(ctx):
     for row in changed:
         land(ctx, row, v)
         print("act  %-4s done" % row.id)
-    if any(r.id == "wp1" for r in changed):
+    if host_stale:
         ctx.run("sysctl", "-p", ctx.p(PORTS_CONF))
     ctx.run("systemctl", "daemon-reload")
+    if user_manager_active(ctx):  # the user manager keeps the unit definitions it loaded until it reloads or restarts
+        ctx.run("systemctl", "--user", "-M", TEMPER + "@", "daemon-reload")
     if restart:
         ctx.run("systemctl", "restart", "user@%s.service" % ctx.uid_t)
         print("act  restart user@%s.service" % ctx.uid_t)
@@ -570,8 +576,7 @@ def apply(ctx):
     if not changed and finished:
         print("DONE restarted only: no ledger line")
         return 0
-    rows_md5, terms_md5 = installed_digests(ctx)
-    land(ctx, LEDGER_ROW, rio_fields=["seed-host", rows_md5, terms_md5, ctx.args.rev, ctx.args.tip])
+    land(ctx, LEDGER_ROW, rio_fields=["seed-host", digests[0], digests[1], ctx.args.rev, ctx.args.tip])
     print("DONE tip %s" % ctx.args.tip)
     return 0
 
@@ -608,8 +613,7 @@ def unseed(ctx):
         print("plan %-4s %-4s %s" % (row.id, st, ctx.path(row)))
     todo = [r for r, st in plan if st == "DO"]
     if not todo:
-        print("DONE nothing to remove: no ledger line")
-        return 0
+        return unseeded(ctx, "nothing to remove: no ledger line")
     lines = ledger_lines(ctx)
     if lines is None:
         raise Refuse("there is no ledger to append the unseed line to")
@@ -621,8 +625,22 @@ def unseed(ctx):
         print("rm   %-4s done" % row.id)
     ctx.run("systemctl", "daemon-reload")
     land(ctx, LEDGER_ROW, rio_fields=["unseed", rows_md5, terms_md5, lines[-1].split()[4], lines[-1].split()[5]])
-    print("DONE unseeded")
-    return 0
+    return unseeded(ctx, "unseeded")
+
+
+def unseeded(ctx, what):
+    """DONE (rc 0) only when no live state of seed-host persists; else rc 6 names what does (files are not the whole of a seed: the kernel range and the user manager's slice
+    outlive them until a reboot or a restart, which unseed does not make)"""
+    persists = []
+    if parse_range(host_read(ctx, "sysctl", "-n", RANGE_KEY)[1].decode("utf-8", "replace"), "the host " + RANGE_KEY) == HOST_RANGE:
+        persists.append("the kernel's %s stays %d %d until a reboot" % (RANGE_KEY, HOST_RANGE[0], HOST_RANGE[1]))
+    if effective_slice(ctx) == "temper.slice":
+        persists.append("user@%s.service stays in temper.slice with its OOMScoreAdjust until it restarts" % ctx.uid_t)
+    if not persists:
+        print("DONE " + what)
+        return 0
+    print("UNSEEDED (%s) but live state persists: %s" % (what, "; ".join(persists)))
+    return 6
 
 
 # ---- main ------------------------------------------------------------------------------------------------------------------------------
@@ -684,7 +702,10 @@ def main(argv):
             raise Refuse("seed-host needs root")
         return (apply if args.verb == "apply" else unseed)(ctx)
     except Refuse as e:
-        print("REFUSED: %s; %s" % (e, "rows were written and NO ledger line was appended: fix it and rerun" if ctx.acting else "nothing was written"))
+        if ctx.acting:
+            print("REFUSED AFTER THE WRITES: %s; rows written by this run: %s; NO ledger line was appended: fix it and rerun" % (e, " ".join(ctx.landed) or "none"))
+            return 5
+        print("REFUSED: %s; nothing was written" % e)
         return 3
     except (Failed, OSError) as e:
         print("FAILED: %s" % e)

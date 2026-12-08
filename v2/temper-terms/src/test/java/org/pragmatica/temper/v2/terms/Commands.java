@@ -11,7 +11,7 @@ import java.util.stream.Stream;
 /// hex characters, not an integer, so it is NOT in `all()`; `line` and `readsFile` know it.
 final class Commands {
     static final List<String> GET_TERMS = List.of("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve",
-                                                  "watermark", "min_free_kbytes", "watermark_scale_factor", "disk_floor");
+                                                  "watermark", "min_free_kbytes", "watermark_scale_factor", "disk_floor", "provisional_count");
     static final List<String> DERIVE = List.of("q", "bmax", "h_nominal", "headroom_base", "agent memory_max", "agent xmx",
                                                "temperd memory_max", "temperd memory_min", "temperd xmx");
     static final List<String> LIVE = List.of("total", "free", "kreclaimable");
@@ -21,7 +21,7 @@ final class Commands {
 
     private Commands() {}
 
-    /// Every integer command line of the set, as words: 15 gets, 9 derives, 3 lives, check, schema.
+    /// Every integer command line of the set, as words: 16 gets, 9 derives, 3 lives, check, schema.
     static List<String> all() {
         var all = new ArrayList<String>();
         GET_TERMS.forEach(t -> all.add("get " + t));

@@ -418,6 +418,13 @@ final class SeedHostFixture {
         return Files.readAllLines(trace).stream().filter(l -> !l.isBlank()).toList();
     }
 
+    /// a reboot: the kernel's range is the default again and user@T is back in its default slice (what unseed leaves in place until then)
+    void reboot() throws IOException {
+        Files.writeString(work.resolve("host.range"), "32768 60999\n");
+        Files.writeString(work.resolve("slice.effective"), "user.slice\n");
+        Files.deleteIfExists(work.resolve("child.range"));
+    }
+
     /// the whole trace of fake-tool calls, one text
     String trace() throws IOException {
         return Files.readString(trace);

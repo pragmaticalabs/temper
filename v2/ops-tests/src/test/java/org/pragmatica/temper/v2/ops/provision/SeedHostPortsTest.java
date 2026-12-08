@@ -70,7 +70,7 @@ class SeedHostPortsTest {
 
         var out = fx.apply();
 
-        assertThat(out.rc()).as(out.out()).isEqualTo(3);
+        assertThat(out.rc()).as(out.out()).isEqualTo(5);
         assertThat(out.out()).contains("overlaps").contains("NO ledger line");
         assertThat(fx.ledgerLines()).isEmpty();
     }
@@ -79,12 +79,13 @@ class SeedHostPortsTest {
     void aWideHostRangeIsRefusedOnARerunToo() throws Exception {
         assertThat(fx.apply().rc()).isZero();
         Files.writeString(work.resolve("host.range"), "32768 60999\n");
+        fx.flag("sysctl.stuck");
 
         var before = fx.snapshot();
         var rioLines = fx.rioLines();
         var out = fx.apply();
 
-        assertThat(out.rc()).as(out.out()).isEqualTo(3);
+        assertThat(out.rc()).as(out.out()).isEqualTo(5);
         assertThat(fx.snapshot()).isEqualTo(before);
         assertThat(fx.writeCalls(rioLines)).isEmpty();
     }
@@ -147,7 +148,7 @@ class SeedHostPortsTest {
 
         var out = fx.apply();
 
-        assertThat(out.rc()).as(out.out()).isEqualTo(3);
+        assertThat(out.rc()).as(out.out()).isEqualTo(5);
         assertThat(out.out()).contains("overlaps");
     }
 
@@ -191,6 +192,7 @@ class SeedHostPortsTest {
     @Test
     void unseedTakesBackTheTwoRowsAndLeavesTheWrapper() throws Exception {
         assertThat(fx.apply().rc()).isZero();
+        fx.reboot();
         assertThat(fx.unseed().rc()).isZero();
 
         for (var p : new String[] {CONF, DROPIN}) {

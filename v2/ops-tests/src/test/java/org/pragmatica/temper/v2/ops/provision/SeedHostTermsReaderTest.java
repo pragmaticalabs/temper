@@ -82,6 +82,11 @@ class SeedHostTermsReaderTest {
         var text = Files.readString(SeedHostFixture.SCRIPT);
 
         assertThat(text).as("seed-host parses terms with tomllib").doesNotContain("tomllib");
-        assertThat(text).as("seed-host reads /proc/meminfo").doesNotContain("/proc/meminfo");
+        assertThat(text).as("seed-host opens the live memory file itself").doesNotContainPattern("(open|read_bytes)\\([^)\\n]*meminfo");
+
+        var out = fx.apply();
+
+        assertThat(out.rc()).as(out.out()).isZero();
+        assertThat(fx.rioLog()).as("seed-host read the live memory file through root-io").doesNotContain("meminfo");
     }
 }

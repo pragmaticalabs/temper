@@ -23,7 +23,7 @@ class OneIntegerContractTest {
 
     @Test
     void commandSet_isTheR3SetPlusDiskFloor() {
-        assertThat(Commands.all()).hasSize(15 + 9 + 3 + 1 + 1).doesNotHaveDuplicates();
+        assertThat(Commands.all()).hasSize(16 + 9 + 3 + 1 + 1).doesNotHaveDuplicates();
         assertThat(Commands.deriveCommands()).hasSize(9);
     }
 

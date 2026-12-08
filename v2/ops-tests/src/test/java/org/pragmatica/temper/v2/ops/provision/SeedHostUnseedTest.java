@@ -44,6 +44,7 @@ class SeedHostUnseedTest {
 
     private void seeded() throws Exception {
         assertThat(fx.apply().rc()).isZero();
+        fx.reboot();
     }
 
     @Test

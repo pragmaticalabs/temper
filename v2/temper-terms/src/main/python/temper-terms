@@ -6,7 +6,8 @@ Contract (A-G4 r4 section 0, claims 1 and 4): exit 0 means stdout is exactly one
 other outcome is a refusal: exit 82 or 83, a reason on stderr, nothing on stdout, never a partial or default value. The single
 place that writes a number is emit(); it rejects anything that is not a non-negative int64.
 
-  get <term>   memtotal L t_L S S_min C P A m_ppm arc_cap reserve watermark disk_floor min_free_kbytes watermark_scale_factor
+  get <term>   memtotal L t_L S S_min C P A m_ppm arc_cap reserve watermark disk_floor min_free_kbytes watermark_scale_factor provisional_count
+               (provisional_count: how many of m and the terms are provisional; seed-host refuses a move while it is above 0)
   sha256       prints the sha-256 of the terms file (its bytes as they are on disk, not parsed): the ONLY agent-side terms hasher
   derive q | bmax | h_nominal | headroom_base | agent memory_max|xmx | temperd memory_max|memory_min|xmx
   live total | free | kreclaimable
@@ -43,7 +44,7 @@ TOP_KEYS = ("schema", "host", "controller", "memtotal", "m", "terms", "drift")
 M_KEYS = ("value", "provisional", "basis")
 # `get` terms of the command set (r3 section 1 as extended by C-WP9-TERMS: disk_floor is a `get` term, and `sha256` a verb).
 GET_TERMS = ("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve", "watermark", "disk_floor",
-             "min_free_kbytes", "watermark_scale_factor")
+             "min_free_kbytes", "watermark_scale_factor", "provisional_count")
 DERIVE_SIMPLE = ("q", "bmax", "h_nominal", "headroom_base")
 DERIVE_GROUPS = {"agent": ("memory_max", "xmx"), "temperd": ("memory_max", "memory_min", "xmx")}
 LIVE_FIELDS = {"total": "MemTotal", "free": "MemFree", "kreclaimable": "KReclaimable"}
@@ -267,6 +268,7 @@ def load_terms(path):
     return {"memtotal": document["memtotal"],
             "m_ppm": ppm,
             "values": {name: term["value"] for name, term in document["terms"].items()},
+            "provisional_count": sum(1 for term in document["terms"].values() if term["provisional"]) + (1 if document["m"]["provisional"] else 0),
             "drift": dict(document["drift"])}
 
 
@@ -328,6 +330,8 @@ def get_value(terms, name):
         return terms["memtotal"]
     if name == "m_ppm":
         return terms["m_ppm"]
+    if name == "provisional_count":
+        return terms["provisional_count"]
     if name in DRIFT_KEYS:
         return terms["drift"][name]
     return term_value(terms, name)

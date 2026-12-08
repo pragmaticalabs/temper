@@ -36,6 +36,7 @@ class FormulaValuesTest {
                                                                        Map.entry("get min_free_kbytes", "67584"),
                                                                        Map.entry("get watermark_scale_factor", "10"),
                                                                        Map.entry("get disk_floor", "53687091200"),
+                                                                       Map.entry("get provisional_count", "8"),
                                                                        Map.entry("derive q", "46472888320"),
                                                                        Map.entry("derive bmax", "50331648000"),
                                                                        Map.entry("derive h_nominal", "44862263239"),
