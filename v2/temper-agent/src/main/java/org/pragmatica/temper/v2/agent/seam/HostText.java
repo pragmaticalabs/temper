@@ -326,13 +326,36 @@ public sealed interface HostText {
     }
 
     /// The cgroup that holds the one `systemctl` names as a unit's `ControlGroup` (`/a/b/c` -> `/a/b`): text of a command, taken
-    /// apart here with the other host text. A cgroup with no parent (`/c`, or no slash) is its own holder.
-    static String holdingGroup(String controlGroup) {
-        var slash = controlGroup.lastIndexOf('/');
+    /// apart here with the other host text. Trailing slashes are not part of the name (`/a/b/` is `/a/b`). Never the unit's own
+    /// group: a value with no parent (empty, `/`, `/c`, `c`) is refused, and so is a unit directly under `temper.slice`, whose
+    /// holder would be the queue's slice with every job unit in it, the job's own among them.
+    static Result<String> holdingGroup(String controlGroup) {
+        var name = withoutTrailingSlashes(controlGroup);
+        var slash = name.lastIndexOf('/');
 
-        return slash > 0
-               ? controlGroup.substring(0, slash)
-               : controlGroup;
+        return slash <= 0
+               ? noHolder(controlGroup, "it has no parent cgroup")
+               : directlyUnderQueue(name.substring(0, slash))
+                 ? noHolder(controlGroup, "its parent is the queue's own temper.slice")
+                 : Result.success(name.substring(0, slash));
+    }
+
+    private static boolean directlyUnderQueue(String parent) {
+        return parent.endsWith("/temper.slice");
+    }
+
+    private static String withoutTrailingSlashes(String text) {
+        var end = text.length();
+
+        while (end > 0 && text.charAt(end - 1) == '/') {
+            end--;
+        }
+
+        return text.substring(0, end);
+    }
+
+    private static Result<String> noHolder(String controlGroup, String reason) {
+        return HostError.Unreadable.unreadable("ControlGroup '" + controlGroup + "'", reason).result();
     }
 
     private static Result<Long> nonNegative(String what, long value) {

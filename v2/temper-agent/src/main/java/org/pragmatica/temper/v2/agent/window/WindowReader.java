@@ -169,12 +169,14 @@ public record WindowReader(HostFiles files, HostDirectory directories, CommandRu
     /// `oom_memcg=/temper.slice task_memcg=.../app.slice/<id>`), so the unit's own cgroup misses them; the parent counts the unit,
     /// every container and any other unit in it. Not counted: a cgroup outside that parent (the user manager's other slices), and
     /// the job's own unit (`temper.slice/temper-job-<id>.service`), which is read as `own` and is not under the user manager.
-    /// A unit whose `ControlGroup` has no parent is read as its own cgroup. Lapses when #256 (the systemd cgroup driver) puts the
+    /// A unit whose `ControlGroup` has no usable holder (no parent, or directly under `temper.slice`) fails the close, never reads its own cgroup. Lapses when #256 (the systemd cgroup driver) puts the
     /// containers under a unit this window already reads.
     private Result<Long> serviceKills(String controlGroup) {
         return controlGroup.isBlank()
                ? success(0L)
-               : events(HostText.holdingGroup(controlGroup), HostPath.CGROUP_MEMORY_EVENTS).map(EventCounts::oomKill);
+               : HostText.holdingGroup(controlGroup)
+                         .flatMap(holder -> events(holder, HostPath.CGROUP_MEMORY_EVENTS))
+                         .map(EventCounts::oomKill);
     }
 
     /// The journal is a tie-break that may only add `host-oom` (D837-838), but a read of it that fails is not "no line": uid

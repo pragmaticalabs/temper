@@ -11,32 +11,41 @@ import static org.assertj.core.api.Assertions.assertThat;
 class HostTextHoldingGroupTest {
     @Test
     void theHolderIsTheCgroupAboveTheUnitsOwn() {
-        assertThat(HostText.holdingGroup("/temper.slice/user@1001.service/app.slice/temper-docker.service"))
+        assertThat(HostText.holdingGroup("/temper.slice/user@1001.service/app.slice/temper-docker.service").unwrap())
             .isEqualTo("/temper.slice/user@1001.service/app.slice");
     }
 
     @Test
     void aTrailingSlashDoesNotMakeTheUnitItsOwnHolder() {
-        assertThat(HostText.holdingGroup("/a/b/")).isEqualTo("/a");
+        assertThat(HostText.holdingGroup("/a/b/").unwrap()).isEqualTo("/a");
+        assertThat(HostText.holdingGroup("/a/b//").unwrap()).isEqualTo("/a");
     }
 
     @Test
-    void theRootHasNoHolderOfItsOwn() {
-        assertThat(HostText.holdingGroup("/")).isNotEqualTo("/");
+    void theRootHasNoHolderAndIsRefused() {
+        assertRefused("/");
     }
 
     @Test
-    void anEmptyValueIsNotItsOwnHolder() {
-        assertThat(HostText.holdingGroup("")).isNotEqualTo("");
+    void anEmptyValueIsRefused() {
+        assertRefused("");
     }
 
     @Test
-    void aGroupWithoutAParentIsNotItsOwnHolder() {
-        assertThat(HostText.holdingGroup("/docker.service")).isNotEqualTo("/docker.service");
+    void aGroupWithoutAParentIsRefusedNeverItsOwnHolder() {
+        assertRefused("/docker.service");
+        assertRefused("docker.service");
     }
 
     @Test
-    void aUnitDirectlyUnderTemperSliceIsNotHeldByTemperSlice() {
-        assertThat(HostText.holdingGroup("/temper.slice/x.service")).isNotEqualTo("/temper.slice");
+    void aUnitDirectlyUnderTemperSliceIsRefusedBecauseTheSliceHoldsTheJobUnits() {
+        assertRefused("/temper.slice/x.service");
+        assertRefused("/user.slice/temper.slice/x.service");
+    }
+
+    private static void assertRefused(String controlGroup) {
+        var holder = HostText.holdingGroup(controlGroup);
+
+        assertThat(holder.isFailure()).as("holder of '" + controlGroup + "'").isTrue();
     }
 }
