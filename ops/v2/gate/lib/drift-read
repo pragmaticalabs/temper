@@ -69,6 +69,9 @@ FIND_BOUND = 900
 AETHER = "aether"
 # The groups whose members act as root (B4 R): the table of the reach closure and of `take`. OPEN: the gate's own group is named
 # nowhere in ops/v2 or in the design (the gate socket is group temper's), so none is listed.
+# What an installer of v2 owns (C-SH-PLAN 17, third S3 class): every path in these trees is read for who can write it. "tree": the path and all below it; "top": the path itself.
+TEMPER_PATHS = (("/etc/temper", "tree"), ("/home/temper", "top"), ("/usr/local/lib/temper-v2", "tree"), ("/etc/sudoers.d/temper-gate", "top"),
+                ("/etc/ssh/authorized_keys/temper", "top"))
 ROOT_EQUIVALENT_GROUPS = ("docker", "disk", "lxd", "sudo", "adm", "temper", "libvirt", "incus-admin")
 # The gate's own group: temper holds it by design, so it is the one table group that temper's PRIMARY group may be (any other table
 # group as temper's primary group is a finding: D1 names it instead of masking it as `<primary>`).
@@ -79,6 +82,7 @@ UNIT_PROPS = (("Id", "User", "ActiveState", "UnitFileState", "FragmentPath", "Dr
 CLASSES = ("MOUNTS", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D11", "D12", "AETHER")
 TWO_WAY = frozenset(("MOUNTS", "D5", "D7"))
 ENV = {}
+ADMINS_GIVEN = None
 ROOT = ""
 BIN = DEFAULT_BIN
 
@@ -134,6 +138,13 @@ def host_read(path, kind="file"):
             return Got(READ, os.readlink(real), None, "")
         if kind in ("stat", "lstat"):
             return Got(READ, None, os.stat(real) if kind == "stat" else os.lstat(real), "")
+        if kind == "acl":  # the access ACL of a path as the kernel stores it; no ACL (or a host that has none) is an empty answer
+            try:
+                return Got(READ, os.getxattr(real, "system.posix_acl_access", follow_symlinks=False) if hasattr(os, "getxattr") else b"", None, "")
+            except OSError as e:
+                if e.errno in (errno.ENODATA, errno.ENOTSUP):
+                    return Got(READ, b"", None, "")
+                raise
         if kind == "exec":
             st = os.stat(real)
             if stat.S_ISREG(st.st_mode) and os.access(real, os.X_OK):
@@ -1355,6 +1366,11 @@ def read_admins(o):
     """The account names of ADMINS (one per line; blank lines and `#` comments skipped), the owner's admin accounts that the reach
     closure allows (C-BB-AETHER-HUMAN). An absent list is an empty one (a cloud host); a list that is not a regular file of root's that
     nobody else writes, in directories of root's that nobody else writes, is red and is not believed (the names it holds may be anyone's); a line that is not an account name is Unread."""
+    if ADMINS_GIVEN is not None:  # `s3` called with the effective set (the provisioner's DRIFT_ADMINS): judged as given, nothing read
+        for name in ADMINS_GIVEN:
+            if not ACCOUNT_NAME.match(name):
+                raise Unread("DRIFT_ADMINS names %r, which is not an account name" % name[:40])
+        return frozenset(ADMINS_GIVEN)
     got = host_read(ADMINS, "nofollow")
     if got.state == ABSENT:
         return frozenset()
@@ -1376,6 +1392,67 @@ def read_admins(o):
         if name:
             names.add(name)
     return frozenset(names)
+
+
+def temper_path_list():
+    """[path]: every existing path of TEMPER_PATHS (a tree walked without following links); an unreadable one is Unread."""
+    out = []
+    for top, kind in TEMPER_PATHS:
+        stack = [top]
+        while stack:
+            path = stack.pop()
+            got = host_read(path, "lstat")
+            if got.state == ABSENT:
+                continue
+            if got.state != READ:
+                raise Unread("cannot read %s: %s" % (path, got.why))
+            out.append((path, got.st))
+            if kind == "tree" and stat.S_ISDIR(got.st.st_mode):
+                stack.extend(os.path.join(path, n) for n in need(path, "list").data)
+    return sorted(out, key=lambda x: x[0])
+
+
+def acl_entries(data, path):
+    """[(tag, perm, id)] of a posix_acl_access xattr (version 2: a 4 byte header, then 8 byte entries); anything else is Unread."""
+    if not data:
+        return []
+    if len(data) < 4 or (len(data) - 4) % 8 or int.from_bytes(data[:4], "little") != 2:
+        raise Unread("the ACL of %s is not a version 2 posix ACL" % path)
+    return [(int.from_bytes(data[i:i + 2], "little"), int.from_bytes(data[i + 2:i + 4], "little"), int.from_bytes(data[i + 4:i + 8], "little"))
+            for i in range(4, len(data), 8)]
+
+
+def read_temper_paths(o, view, allowed):
+    """C-SH-PLAN 17, third class: another identity that can WRITE a path v2's installers own can become temper or root. Red lines for the owner, a group
+    holder (mode group-write, or the ACL's group entries under its mask), any user (other-write) and every ACL user or group entry with write that is
+    outside `allowed`. Under DRIFT_ROOT the running uid (or DRIFT_ROOT_UID) stands for root (a fake root is owned by whoever built it)."""
+    euid = int(os.environ.get("DRIFT_ROOT_UID", os.geteuid())) if ROOT else 0  # the fake root's own uid (tests may name another: nobody can chown there)
+    for path, st in temper_path_list():
+        writers = []
+        uid = 0 if st.st_uid == euid else st.st_uid
+        writers.append(("owner", view.canonical(uid)))
+        if stat.S_ISLNK(st.st_mode):  # a link's own mode says nothing; its owner can replace it
+            pass
+        else:
+            acl = acl_entries(need(path, "acl").data, path)
+            mask = next((perm for tag, perm, _ in acl if tag == 0x10), 7)
+            if acl:
+                owner_group = next((perm for tag, perm, _ in acl if tag == 4), 0)
+                group_write = bool(owner_group & mask & 2)
+            else:
+                group_write = bool(st.st_mode & 0o020)
+            if group_write:
+                writers += [("group %d" % st.st_gid, w) for w in view.holders(st.st_gid)]
+            for tag, perm, ident in acl:
+                if tag == 2 and perm & mask & 2:
+                    writers.append(("ACL user %d" % ident, view.canonical(ident)))
+                if tag == 8 and perm & mask & 2:
+                    writers += [("ACL group %d" % ident, w) for w in view.holders(ident)]
+            if st.st_mode & 0o002 or any(tag == 0x20 and perm & 2 for tag, perm, _ in acl):
+                writers.append(("other-write", ANYONE))
+        for why, who in writers:
+            if who not in allowed:
+                o.rules.append("aether: temper path %s is writable by %s (%s, mode %o)" % (path, who, why, st.st_mode & 0o7777))
 
 
 def read_aether(ctx):
@@ -1410,6 +1487,10 @@ def read_aether(ctx):
     admins = frozenset(view.canon(n) for n in listed)
     allowed = {"root", subject.user, view.canon(ctx["taken_as"])} | admins | set(listed)  # raw listed names too: an alias is a name, not its uid
     exempt = admins if account is not None else admins | {AETHER}  # aether is read (as a subject of its own) only where it exists and is no admin
+    try:
+        read_temper_paths(o, view, allowed)
+    except Unread as e:
+        o.unread.append("aether: %s" % e)
     reach_aliases(edges, view)
     steps = [lambda: reach_groups(edges, view, subject, gids, exempt), lambda: reach_sudo(o, edges, view, subject, gids, exempt),
              lambda: reach_polkit(edges, view)]
@@ -1566,6 +1647,9 @@ def s3():
     """`s3`: the one class a host must pass BEFORE v2 is provisioned on it (bigbang-plan section 2 S3, C-SH-PLAN 17): the reach closure of read_aether, alone.
     No baseline and no other class is read. uid temper need not exist yet (the provisioner asks first): its uid and gid are then the ones no account holds.
     Exit 0 no other identity reaches root, temper or a root-equivalent group; 82 one does (each finding is printed); 83 a source was unread."""
+    global ADMINS_GIVEN
+    if "DRIFT_ADMINS" in os.environ:
+        ADMINS_GIVEN = [n for n in os.environ["DRIFT_ADMINS"].split(",") if n]
     try:
         subject = Subject("temper", "temper")
     except Unread:
