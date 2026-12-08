@@ -58,6 +58,18 @@ class PollLocksStayBoundedHttpTest extends AgentsTestBase {
         assertThat(offeredIds(answer)).as("past the scan cap of the head: the oldest ticket that fits the free slot").containsExactly(idOf(151));
     }
 
+    /// C-V277-R1 item 3: the oldest-first order comes from the query's ORDER BY, not from where the rows happen to sit in the table. The 200 tickets are
+    /// stored newest first (the heap order is the reverse of the walk order), so a read of "the first K rows" offers the 64 newest and not the oldest.
+    @Test
+    void poll_withTheQueueStoredNewestFirst_offersTheOldestTicket() throws Exception {
+        insertHost(HOST_A, "ACTIVE", 1);
+        insertWaitingNewestFirst(WAITING);
+
+        var answer = answer(post(HOST_A, pollFree(1, 1, List.of())));
+
+        assertThat(offeredIds(answer)).as("heap order differs from the walk order: the oldest ticket still comes first").containsExactly(idOf(1));
+    }
+
     /// Two hosts with a free slot poll at once for ONE waiting ticket, over and over: exactly one of them is offered it, every round (the
     /// grant is one atomic claim of the row, so no grant depends on one poll winning a race it can lose twice).
     @Test
@@ -101,5 +113,13 @@ class PollLocksStayBoundedHttpTest extends AgentsTestBase {
             + " SELECT 'w' || lpad(g::text, 11, '0'), '" + Wire.MAPPER.writeAsString(spec()).unwrap() + "'::jsonb, 5,"
             + " now() - ((" + count + " - g + 1) * interval '1 second'), now() + interval '1 hour', 1, 'source-sha256', 0, 'WAITING', '{}'::jsonb"
             + " FROM generate_series(1, " + count + ") g");
+    }
+
+    /// The tickets of [#insertWaiting], inserted in the reverse order (ticket `count`, the newest, sits first in the table).
+    void insertWaitingNewestFirst(int count) throws Exception {
+        sql("INSERT INTO tickets(id, spec, priority, submitted_at, deadline, budget, source, last_seq, state, state_detail)"
+            + " SELECT 'w' || lpad(g::text, 11, '0'), '" + Wire.MAPPER.writeAsString(spec()).unwrap() + "'::jsonb, 5,"
+            + " now() - ((" + count + " - g + 1) * interval '1 second'), now() + interval '1 hour', 1, 'source-sha256', 0, 'WAITING', '{}'::jsonb"
+            + " FROM generate_series(" + count + ", 1, -1) g");
     }
 }

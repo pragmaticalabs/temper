@@ -59,7 +59,8 @@ abstract class AgentsTestBase {
     private static final String KEY_B = "test-agent-b-key-0123456789abcdef0123";
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine")
+        .withCommand("postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=all");
 
     @TempDir
     Path directory;

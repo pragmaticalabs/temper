@@ -22,7 +22,7 @@ import org.pragmatica.temper.v2.protocol.poll.PollBody.Accepted;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-QUEUE-CONVOY (v2), G-S4, the ruled invariant: a slot that frees is filled within 2 agent poll periods + 1 s, and the fill at 200 waiting
-/// tickets is within 1 s of the fill at 1. The enforcer is O(1) work under any lock per acquisition and the oldest eligible ticket granted first.
+/// tickets is within 1 s of the fill at 1 (compared at the max and at the p90). The enforcer is O(1) work under any lock per acquisition and the oldest eligible ticket granted first.
 /// The input is the one that breaks a poll that locks the whole queue: `CONTENDERS` other hosts poll at the same period throughout (each poll
 /// of a convoyed controller waits for the others), while one scripted agent, in the production poll order (poll, read the answer, write the
 /// accept, poll with `accepted[]`, read `running[]`), frees its one slot at a random phase of its period and is timed until its unit is
@@ -54,7 +54,8 @@ class SlotFillIndependentOfQueueLengthHttpTest extends AgentsTestBase {
             System.out.println("SLOTFILL " + summary);
             assertThat(max(atOne)).as("N=1, bound 2 periods + 1 s; " + summary).isLessThanOrEqualTo(2 * PERIOD_MILLIS + ALLOWANCE_MILLIS);
             assertThat(max(atTwoHundred)).as("N=200, bound 2 periods + 1 s; " + summary).isLessThanOrEqualTo(2 * PERIOD_MILLIS + ALLOWANCE_MILLIS);
-            assertThat(median(atTwoHundred) - median(atOne)).as("N=200 within 1 s of N=1 (median); " + summary).isLessThanOrEqualTo(ALLOWANCE_MILLIS);
+            assertThat(max(atTwoHundred) - max(atOne)).as("N=200 within 1 s of N=1 (max); " + summary).isLessThanOrEqualTo(ALLOWANCE_MILLIS);
+            assertThat(p90(atTwoHundred) - p90(atOne)).as("N=200 within 1 s of N=1 (p90); " + summary).isLessThanOrEqualTo(ALLOWANCE_MILLIS);
         } finally {
             running.set(false);
             pool.shutdown();
@@ -102,8 +103,10 @@ class SlotFillIndependentOfQueueLengthHttpTest extends AgentsTestBase {
         return Collections.max(values);
     }
 
-    private static long median(List<Long> values) {
-        return values.stream().sorted().toList().get(values.size() / 2);
+    /// The statistic the comparison keeps is the tail, not the median: a lock that holds the queue (the old width) moved the median by 771 ms, inside the
+    /// allowance, and the tail by 1.3 s (C-V277-R1).
+    private static long p90(List<Long> values) {
+        return values.stream().sorted().toList().get((int) Math.ceil(values.size() * 0.9) - 1);
     }
 
     /// A host that polls with no free slot at every period: it takes no offer, it only contends for the controller's locks.
