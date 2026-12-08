@@ -92,7 +92,11 @@ class InstallSourceScanTest {
                          "pathlib.Path('/a').write_text('x')", "Path('/a').write_bytes(b'x')", "p.mkdir()", "p.touch()", "p.unlink()", "p.rename(q)", "p.symlink_to(q)", "p.chmod(0)",
                          "f.write(b'x')", "f.writelines([])", "tempfile.mkstemp()", "__import__('os').remove('/a')", "importlib.import_module('os')", "exec('x')", "eval('x')",
                          "getattr(os, 'remove')('/a')", "setattr(x, 'y', 1)", "import ctypes", "import os as o", "from os import remove", "from shutil import copy", "import subprocess, hashlib",
-                         "import pathlib", "import tarfile", "import sys", "sys.stdout.write('x')", "os.getcwd()", "os.environ", "re.sub('a', 'b', c)");
+                         "import pathlib", "import tarfile", "import sys", "sys.stdout.write('x')", "os.getcwd()", "os.environ", "re.sub('a', 'b', c)",
+                         // C-V269-R2: the forms the token scan did not see (v269c probe2), and the callee classes behind them
+                         "open ('/etc/x', 'w')", "zf.extract ('x', '/srv')", "f.write (b'x')", "os . remove('/a')", "__builtins__['open']('/a', 'w')",
+                         "ctx.run('tee', '/a')", "ctx.run(name, '/a')", "ctx.run('cp', 'a', 'b')", "ctx.run(*argv)", "subprocess.check_call(['cp', 'a', 'b'])",
+                         "z.extractall('/srv')", "(lambda g: g)(os.remove)('/a')", "w = os.remove; w('/a')", "shutil . copy('a', 'b')");
     }
 
     @ParameterizedTest
