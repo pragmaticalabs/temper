@@ -238,7 +238,8 @@ def main(d, brk):
              "R6void": [(T + 100, "cg:temper.slice", "temper.slice")],
              "R2void": [(T + 100, "proc:agent", "4242")],
              "R4voidproc": [(T + 2000, "proc:agent", "4242")],
-             "VOIDkill": [(T + 3610 + 10 * k, "proc:agent", "4242") for k in range(3)]}
+             "VOIDkill": [(T + 3610 + 10 * k, "proc:agent", "4242") for k in range(3)],
+             "VOIDpastkill": [(T + 3600 + 60 + 10, "proc:agent", "4242")]}
     if brk in voids:
         write(d, "void.tsv", voids[brk])
 

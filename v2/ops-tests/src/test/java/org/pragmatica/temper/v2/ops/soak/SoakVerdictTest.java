@@ -101,6 +101,16 @@ class SoakVerdictTest {
         assertThat(r.rc()).isZero();
     }
 
+    /// The excuse is bounded: a void agent sample at agent_kill + backoff_ceiling_s + 10 s is no longer the kill gap, so R4 fails naming VOID.
+    @Test
+    void aVoidAgentSampleBeyondTheKillGapCeilingIsNotExcused() throws Exception {
+        var r = verdict("VOIDpastkill");
+
+        assertThat(line(r.out(), "R4")).as(r.out()).startsWith("R4 FAIL ").contains("VOID");
+        assertThat(r.out()).contains("VERDICT FAIL");
+        assertThat(r.rc()).isEqualTo(1);
+    }
+
     /// F4: R1b is HARD but no tool writes `aged_restart`; the operator does (design 6 step 7). Without it R1b fails and says whose job it is.
     @Test
     void aMissingAgedRestartEventFailsR1bAndNamesTheOperator() throws Exception {
