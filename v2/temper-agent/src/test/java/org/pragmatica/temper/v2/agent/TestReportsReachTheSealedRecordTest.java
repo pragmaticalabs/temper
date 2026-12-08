@@ -91,16 +91,16 @@ class TestReportsReachTheSealedRecordTest {
         assertThat(modules.getFirst()).containsEntry("plugin", "unreadable").containsEntry("testcases", 0);
     }
 
-    /// 53 failing tests: the record names the first 50 with their class, method and message, says that 3 more are in the archive's reports.xml, and reports.xml holds every one of the 53.
+    /// 53 failing tests: the record names the first 50 with their class, method and message, the total 53 and that 3 more are not shown, and reports.xml (no cut here) holds every one of the 53.
     @Test
-    void failuresBeyondTheRecordsDetailsAreSaidToBeInTheArchiveAndAreThere(@TempDir Path root, @TempDir Path state, @TempDir Path hostRoot) throws IOException {
+    void failuresBeyondTheRecordsDetailsAreCountedAsNotShownAndAreInAnUncutArchive(@TempDir Path root, @TempDir Path state, @TempDir Path hostRoot) throws IOException {
         var cases = java.util.stream.IntStream.range(0, 53).mapToObj(i -> failing("p.ManyTest", String.format("t%02d", i), "boom " + i)).toArray(String[]::new);
         var ticket = sealedTicket(root, state, hostRoot, workspace -> ReportFixture.report(workspace, "m-a", "surefire", "ManyTest", 53, cases));
         var summary = summaryOf(ticket.resolve(BookPaths.SEALED));
         var reports = new String(ArchiveSealTest.Tar.members(Files.readAllBytes(ticket.resolve(UploadPaths.ARCHIVE))).get("reports.xml"), java.nio.charset.StandardCharsets.UTF_8);
 
         assertThat((List<?>) summary.get("failure_details")).as("details in the record").hasSize(50);
-        assertThat(summary).as("the rest are said to be in the archive").containsEntry("failures_in_archive", 3);
+        assertThat(summary).as("the total and the not-shown marker").containsEntry("failures_total", 53).containsEntry("failures_not_shown", 3);
         assertThat(reports).as("every failing test's class, method and message is in reports.xml").contains("p.ManyTest", "t52", "boom 52", "t50", "boom 50");
     }
 

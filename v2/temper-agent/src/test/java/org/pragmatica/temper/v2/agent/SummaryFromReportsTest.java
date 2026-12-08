@@ -78,14 +78,15 @@ class SummaryFromReportsTest {
     }
 
     @Test
-    void failuresBeyondTheDetailsAreCountedForTheArchive(@TempDir Path workspace) {
+    void failuresBeyondTheDetailsAreCountedAsNotShownAndTheTotalIsExact(@TempDir Path workspace) {
         var cases = IntStream.range(0, 53).mapToObj(i -> failure("p.A", String.format("t%02d()", i), "boom " + i)).toArray(String[]::new);
 
         report(workspace, "m", "surefire", "A", 53, cases);
         var summary = ReportCounter.tally(workspace, EVERY).unwrap().summary();
 
         assertThat(summary.failureDetails()).hasSize(50);
-        assertThat(summary.failuresInArchive()).as("failures whose details are only in reports.xml").isEqualTo(3);
+        assertThat(summary.failuresTotal()).as("failures_total").isEqualTo(53);
+        assertThat(summary.failuresNotShown()).as("failures_not_shown: failing tests with no detail in the record").isEqualTo(3);
     }
 
     @Test
