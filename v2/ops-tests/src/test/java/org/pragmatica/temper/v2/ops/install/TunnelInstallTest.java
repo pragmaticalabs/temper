@@ -76,6 +76,16 @@ class TunnelInstallTest {
         assertThat(fx.tunnel(false, "cloudbb-9", TunnelFixture.HOSTKEY).out()).as("the dry run refuses too").contains("REFUSE");
     }
 
+    /// C-V275-R1 N6: the check that exits 0 with only stderr output is UNREADABLE (root-io), which the installer turns into a REFUSE before the first write.
+    @Test
+    void aKeysCheckThatExitsZeroWithOnlyStderrIsRefusedAsUnreadable() throws Exception {
+        var fx = fx();
+
+        fx.flag("keys.stderronly");
+        refusedBy("keys check stderr only", "UNREADABLE", fx, "cloudbb-9", TunnelFixture.HOSTKEY);
+        refused("keys check stderr only leaves the host untouched", fx, "cloudbb-9", TunnelFixture.HOSTKEY);
+    }
+
     // G12: a down controller (or a 404 for a host with no row) must not stop the transport; the failure stays visible in the journal.
     @Test
     void thePostsCannotStopTheTransportAndTheirFailuresAreJournaled() throws Exception {

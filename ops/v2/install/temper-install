@@ -601,7 +601,9 @@ def tunnel_steps(ctx):
     def plan_keys(ctx):
         """C-V268-R1 (b): the same check the unit runs before every start; a key set that fails it refuses the install, so the unit never lands pointing at it.
         A tool that is absent or exits non-zero is root-io's UNREADABLE, a REFUSE before the first write."""
-        host_read(ctx, "temper-keys", "check", "controller")
+        present, _ = host_read(ctx, "temper-keys", "check", "controller")
+        if not present:  # root-io's table names no ABSENT code for temper-keys today; an answer that is not READ never counts as a pass
+            raise Refuse("temper-keys check controller gave no answer: the key set is not known to be placed")
         return "SKIP", "temper-keys check controller passes", ""
 
     def plan_unit(ctx):

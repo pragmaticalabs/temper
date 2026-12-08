@@ -74,6 +74,8 @@ final class TunnelFixture {
                 WORK="$(cd "$(dirname "$0")/.." && pwd)"
                 echo "temper-keys $*" >> "$WORK/trace.log"
                 [ -e "$WORK/keys.fail" ] && { echo "temper-keys: controller key set is incomplete" >&2; exit 1; }
+                [ -e "$WORK/keys.stderronly" ] && { echo "temper-keys: warning only" >&2; exit 0; }
+                echo "controller key set ok"
                 exit 0
                 """);
         Files.setPosixFilePermissions(keys, PosixFilePermissions.fromString("rwxr-xr-x"));
