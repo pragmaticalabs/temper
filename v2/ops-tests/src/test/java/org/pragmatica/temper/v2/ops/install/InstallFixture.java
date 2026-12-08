@@ -376,11 +376,11 @@ final class InstallFixture {
         return installed;
     }
 
-    Out temperd(boolean live, String... extra) throws IOException, InterruptedException {
+    Out temperd(boolean live, String... extra) throws Exception {
         return temperd(SCRIPT, live, extra);
     }
 
-    Out temperd(Path script, boolean live, String... extra) throws IOException, InterruptedException {
+    Out temperd(Path script, boolean live, String... extra) throws Exception {
         var command = new ArrayList<String>(List.of(install(script).toString(), "temperd", "--pg-image", IMAGE, "--java-home", JAVA_HOME));
 
         command.addAll(List.of(extra));
@@ -399,7 +399,7 @@ final class InstallFixture {
         Files.writeString(state.resolve("ct." + name + ".ip"), "");
     }
 
-    Out pgRecord(boolean live) throws IOException, InterruptedException {
+    Out pgRecord(boolean live) throws Exception {
         var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "pg-record"));
 
         if (live) {
@@ -411,7 +411,7 @@ final class InstallFixture {
         return exec(command);
     }
 
-    Out raw(String... args) throws IOException, InterruptedException {
+    Out raw(String... args) throws Exception {
         var command = new ArrayList<String>(List.of(install(SCRIPT).toString()));
 
         command.addAll(List.of(args));
