@@ -113,10 +113,10 @@ class ProvisionSourceTest {
 
         assertThat(f.filesHolding(f.srcGit("show", "HEAD:" + GATE).out())).as("<<S2 the broker is the commit's>>").isNotEmpty();
         try (var installed = Files.walk(f.root.resolve("usr/local/lib/temper-v2"))) {
-            var have = installed.filter(Files::isRegularFile).map(p -> f.root.resolve("usr/local/lib/temper-v2").relativize(p).toString()).sorted().toList();
+            var have = installed.filter(Files::isRegularFile).map(p -> f.root.resolve("usr/local/lib/temper-v2").relativize(p).toString()).filter(p -> !p.startsWith("terms/")).sorted().toList();
             var want = f.srcGit("ls-tree", "-r", "--name-only", "HEAD:ops/v2").out().lines().sorted().toList();
 
-            assertThat(have).as("<<S2 exactly the commit's ops/v2 tree, no file beyond it (C-V2-LAYOUT)>>").isEqualTo(want);
+            assertThat(have).as("<<S2 exactly the commit's ops/v2 tree, no file beyond it but LIB/terms, the temper-terms tree (C-V2-LAYOUT)>>").isEqualTo(want);
         }
     }
 }

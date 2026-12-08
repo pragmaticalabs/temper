@@ -23,6 +23,7 @@ final class ProvisionFixture {
     static final Path SCRIPT = Path.of("..", "..", "ops", "v2", "provision", "temper-provision").toAbsolutePath().normalize();
     static final Path ROOT_IO = Path.of("..", "..", "ops", "v2", "lib", "root-io").toAbsolutePath().normalize();
     static final Path INSTALL_WRITES = Path.of("..", "..", "ops", "v2", "lib", "install-writes").toAbsolutePath().normalize();
+    static final String TERMS_PROGRAM = "v2/temper-terms/src/main/python/temper-terms";
     static final String DIGEST = "ab".repeat(32);
     static final String Q0 = "8G";
     /// the login key file as the script names it: a path inside the root, read through root-io
@@ -96,9 +97,11 @@ final class ProvisionFixture {
         Files.writeString(src.resolve("ops/v2/provision/terms/" + HOST + ".toml"), TERMS);
         Files.writeString(src.resolve("ops/v2/provision/mirrors.txt"), "pragmaticalabs/pragmatica\npragmaticalabs/temper\n");
         writeSeedHost();
+        Files.createDirectories(src.resolve("v2/temper-terms/src/main/python"));  // the tree `temper-install terms` installs under LIB/terms; the provisioner installs it before seed-host
+        Files.writeString(src.resolve(TERMS_PROGRAM), "#!/usr/bin/python3 -I\n# temper-terms, stand-in\n");
 
         for (var exe : List.of(gate.resolve("temper-gate"), gate.resolve("lib/drift-read"), gate.resolve("lib/controller-hosts"), src.resolve("ops/v2/lib/root-io"),
-                               src.resolve("ops/v2/provision/temper-provision"))) {
+                               src.resolve("ops/v2/provision/temper-provision"), src.resolve(TERMS_PROGRAM))) {
             Files.setPosixFilePermissions(exe, PosixFilePermissions.fromString("rwxr-xr-x"));
         }
 
@@ -155,6 +158,8 @@ final class ProvisionFixture {
                 echo "$ARGV" >> "$W/seed-argv.log"
                 echo "PROVISION_ROOT=$ENV_ROOT" >> "$W/seed-env.log"
                 if [ -e "$S" ]; then echo "seed-host sees temper.slice $(md5sum < "$S" | cut -d' ' -f1)" >> "$W/trace.log"; else echo "seed-host sees temper.slice absent" >> "$W/trace.log"; fi
+                T="$R/usr/local/lib/temper-v2/terms/temper-terms"
+                if [ -x "$T" ]; then echo "seed-host sees temper-terms $(md5sum < "$T" | cut -d' ' -f1)" >> "$W/trace.log"; else echo "seed-host sees temper-terms absent" >> "$W/trace.log"; fi
                 [ -e "$W/seed.noop" ] && exit 0
                 if [ -e "$W/seed.faithful" ]; then
                   sed -i 's/<A>/7777/g' "$R/etc/temper/host-gates.rows"
@@ -191,6 +196,12 @@ final class ProvisionFixture {
     void removeSeedHost() throws IOException, InterruptedException {
         git("rm", "-q", "ops/v2/provision/seed-host");
         git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "no seed-host");
+    }
+
+    /// The commit no longer holds the temper-terms tree (a new commit; tip() moves).
+    void removeTermsTree() throws IOException, InterruptedException {
+        git("rm", "-q", TERMS_PROGRAM);
+        git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "no terms tree");
     }
 
     void writeTools() throws IOException {

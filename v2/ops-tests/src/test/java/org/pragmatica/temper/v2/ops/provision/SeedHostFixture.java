@@ -46,7 +46,7 @@ final class SeedHostFixture {
     static final String UID_T = "1001";
     static final String HOME = "/home/temper";
     /// the wrapper the installer puts in LIB: seed-host only checks it
-    static final String WRAPPER = "usr/local/lib/temper-v2/dockerd-narrow";
+    static final String WRAPPER = "usr/local/lib/temper-v2/lib/dockerd-narrow";
 
     record Out(int rc, String out) {}
 

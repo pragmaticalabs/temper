@@ -45,6 +45,8 @@ TEMPER_GECOS, TPC_GECOS = "temper (provisioned)", "temper drift scratch (provisi
 PACKAGES = ("uidmap", "slirp4netns", "passt")
 LIB = "/usr/local/lib/temper-v2"  # C-V2-LAYOUT: the whole committed ops/v2 tree lands here, modes from git
 SEED_HOST = LIB + "/provision/seed-host"
+TERMS_SUBDIR = "v2/temper-terms/src/main/python"  # the same tree `temper-install terms` installs
+TERMS_DEST = LIB + "/terms"
 GATE_BROKER = LIB + "/gate/temper-gate"  # the one sudo target (bigbang-plan section 2 S1)
 SUDOERS_DIR, SUDOERS = "/etc/sudoers.d", "/etc/sudoers.d/temper-gate"
 CHECK_DIR = "/run/temper-provision"  # root-owned 0700: the sudoers check copy (C-B5-GAPS2 Q5)
@@ -343,6 +345,7 @@ def load_sources(ctx):
     listing = source_list(ctx)
     srcs = {"gate": source_bytes(ctx, "gate/temper-gate"), "rows": source_bytes(ctx, "gate/rows/host-gates.rows"), "files": listing}
     srcs["terms"] = terms_bytes(ctx, listing)
+    srcs["tfiles"] = terms_tree(ctx)
     if listing.get("provision/seed-host", 0) & 0o111 == 0:
         raise Refuse("the commit holds no executable ops/v2/provision/seed-host: S2's seed-host ships in it (never a stub)")
     if "lib/root-io" not in listing:
@@ -663,6 +666,38 @@ def act_gate(ctx, s):
     check(ctx, rio(ctx, "install-from-commit", "--src", ctx.args.src, "--commit", ctx.args.tip, "--subdir", "ops/v2", "--dest", LIB), "install-from-commit")
 
 
+def terms_tree(ctx):
+    """{path: (mode, bytes)} of the commit's temper-terms program tree (the one `temper-install terms` installs), read from git objects; REFUSE for a commit without it."""
+    a = ctx.args
+    r = rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, "--list")
+    out = b"" if r.returncode == 10 else check(ctx, r, "commit " + a.tip).stdout
+    listing = {l.split(" ", 1)[1]: int(l.split(" ", 1)[0], 8) for l in out.decode("utf-8", "replace").splitlines()}
+    if not listing:
+        raise Refuse("the commit holds no files under %s: seed-host runs temper-terms from %s" % (TERMS_SUBDIR, TERMS_DEST))
+    return {path: (mode, check(ctx, rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, path), "commit file " + path).stdout)
+            for path, mode in listing.items()}
+
+
+def plan_terms_tree(ctx, s):
+    """C-V2-LAYOUT: seed-host (the next step) runs LIB/terms/temper-terms, which `temper-install terms` installs only once LIB exists. The same predicate as its plan_terms:
+    every file of the commit's tree installed with its bytes and mode (the git mode), owned by the trusted uid, and nothing else in LIB/terms -> SKIP, so a later
+    `temper-install terms --live` at this tip reads SKIP; absent -> DO; anything else is foreign -> REFUSE."""
+    files = s["tfiles"]
+    if not exists(ctx, TERMS_DEST):
+        return "DO", "install %s from the commit into %s (root-owned)" % (TERMS_SUBDIR, TERMS_DEST), "rm -r " + TERMS_DEST
+    if set(listdir(ctx, TERMS_DEST)) != {p.split("/")[0] for p in files}:
+        return "REFUSE", "%s holds names the commit's temper-terms tree does not" % TERMS_DEST, ""
+    for path, (mode, data) in sorted(files.items()):
+        have = read_bytes(ctx, TERMS_DEST + "/" + path)
+        if have is None or have != data or mode_of(ctx, TERMS_DEST + "/" + path) != (mode & 0o777, ctx.trusted_uid):
+            return "REFUSE", "%s/%s exists and differs (bytes, mode or owner) or is absent" % (TERMS_DEST, path), ""
+    return "SKIP", "%s holds the commit's temper-terms" % TERMS_DEST, ""
+
+
+def act_terms_tree(ctx, s):
+    check(ctx, rio(ctx, "install-from-commit", "--src", ctx.args.src, "--commit", ctx.args.tip, "--subdir", TERMS_SUBDIR, "--dest", TERMS_DEST), "install-from-commit terms")
+
+
 def plan_sudoers(ctx, s):
     st, d = file_state(ctx, SUDOERS, SUDOERS_LINE.encode(), 0o440)
     return st, d, "rm " + SUDOERS
@@ -847,6 +882,7 @@ STEPS = [
     ("login-key", plan_login_key, act_login_key),
     ("mirror", plan_mirror, act_mirror),
     ("gate-files", plan_gate, act_gate),
+    ("terms-tree", plan_terms_tree, act_terms_tree),
     ("sudoers", plan_sudoers, act_sudoers),
     ("etc-temper", plan_etc, act_etc),
     ("seed-host", plan_seed, act_seed),
