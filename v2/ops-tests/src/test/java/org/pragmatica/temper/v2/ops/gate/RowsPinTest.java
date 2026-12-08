@@ -30,13 +30,21 @@ class RowsPinTest {
     static final String FROZEN_HOST_STEPS_MD5 = "51a0d2046621c6c7f50942260848afc6";
 
     static final String HOST_GATES_ROWS_MD5 = "f177101a30d71415c5e8d97e6253bcb6";
-    static final String ENTRY_POINTS_ROWS_MD5 = "45727d8057e257fa98be7b313e0be3fd";
+    static final String ENTRY_POINTS_ROWS_MD5 = "964f98a465b7f7c76b7f40352af6c842";  // C-STK-R1 3: the temperd row says User=temperd
 
     static final String PROSE_CLAUSE = ", and `unseed` leaves them";
     /// C-V2-LAYOUT-A: the three surviving script paths move under the one v2 prefix (derive.py PATH); the frozen copies keep the old one.
     static final String SUPERSEDED_DIR = "/usr/local/lib/temper-gate/";
     static final String V2_GATE_LIB = "/usr/local/lib/temper-v2/gate/lib/";
     /// C-V2-LAYOUT-B (CTO, C7): the two C7 acts run the narrow root program `provision/oomd-dropins` with the verb pinned, not `seed-host c7-on|c7-off`.
+    /// C-STK-R1 3 (C-INSTALL-PLAN G4): the temperd row's three lines, frozen -> live, inside the `id: temperd` block only (derive.py TEMPERD_LINES)
+    static final java.util.Map<String, String> TEMPERD_LINES = java.util.Map.of(
+            "what: `temperd.service`, a system unit with `User=temper`, `NoNewPrivileges=yes`",
+            "what: `temperd.service`, a system unit with `User=temperd` (its own static system user, C-INSTALL-PLAN G4), `NoNewPrivileges=yes`",
+            "fence: `NoNewPrivileges=yes`: sudo's setuid bit does not apply, so no `sudo temper-gate` from it",
+            "fence: uid `temperd`, not `temper`: a job (uid `temper`) cannot read its environ or its 0600 key (G4); `NoNewPrivileges=yes`: sudo's setuid bit does not apply, so no `sudo temper-gate` from it",
+            "enforcer: the kernel (no_new_privs); systemd",
+            "enforcer: the kernel (DAC on uid `temperd`; no_new_privs); systemd");
     static final String C7_ON = "act: gate /usr/local/sbin/seed-host c7-on | target: the drop-ins and `systemd-oomd` (fixed by `seed-host`)";
     static final String C7_ON_V2 = "act: gate /usr/local/lib/temper-v2/provision/oomd-dropins on | target: the drop-ins and `systemd-oomd` (fixed by `oomd-dropins`)";
     static final String C7_OFF = "act: gate /usr/local/sbin/seed-host c7-off | target: the same";
@@ -109,7 +117,19 @@ class RowsPinTest {
                                     .map(l -> l.startsWith("hosts: ")
                                               ? l.replaceAll(" from S[0-9A-Z]+", "")
                                               : l)
-                                    .toList();
+                                    .collect(Collectors.toCollection(java.util.ArrayList::new));
+        var temperd = entryLines.indexOf("id: temperd");
+        var replaced = 0;
+
+        for (var n = temperd + 1; n < entryLines.size() && !entryLines.get(n).startsWith("id: "); n++) {
+            var live = TEMPERD_LINES.get(entryLines.get(n));
+
+            if (live != null) {
+                entryLines.set(n, live);
+                replaced++;
+            }
+        }
+        assertThat(replaced).as("the temperd row's three frozen lines").isEqualTo(3);
         assertThat(frozenGates).as("the prose clause names `unseed` inside the seed-host row, which is dropped whole").contains(PROSE_CLAUSE);
         assertThat(GateData.read("host-gates.rows")).isEqualTo(gates.replace(C7_ON, C7_ON_V2).replace(C7_OFF, C7_OFF_V2).replace(SUPERSEDED_DIR, V2_GATE_LIB));
         assertThat(frozenEntry.lines().filter(l -> l.startsWith("first-act: ")).count()).isEqualTo(3);
