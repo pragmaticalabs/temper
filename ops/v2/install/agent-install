@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# agent-install: INSTALL A2 (C-INSTALL-PLAN GAP-4). Runs as uid temper (never root) and makes one agent bundle the running user unit.
+#   agent-install --bundle FILE --sha256 HEX [--live TIP]
+# FILE is agent-<TIP>.tar (TIP: 40 lowercase hex; build: v2/temper-agent/pom.xml, A1), HEX its digest from RELEASE-<TIP>.sha256. DRY by default: it
+# checks everything, derives the limits, prints `would:` lines and writes nothing under $HOME. `--live TIP` acts; TIP must equal the bundle's.
+# Exit: 0 done (or dry ok), 2 usage, 3 REFUSE (nothing written: every check and the limits' derive come before the first write under $HOME).
+#
+# Order (live): unpack to ~/.temper/agent-<TIP>/ (new, files a-w, never replaced: other bytes under the same TIP REFUSE), the unit file and the two
+# limits files (put(): each a fresh mktemp file renamed into place with mv -T, never a write into the old path, so a symlink there is replaced and
+# never followed; skipped only when the path is already a regular file, mode 644, same bytes; C-STK-R1 (4)), then the relink ~/.temper/agent (a temp link renamed over
+# the old one: mv -T, one rename(2), so the path is never missing), `systemctl --user daemon-reload` when a unit file changed, `enable --now`, and a
+# `restart` when an installed agent's jar or limits changed (a restart adopts the job units from its book, unit comment). A rerun changes nothing.
+#
+# Refusals worth knowing (each pinned by AgentInstallTest): root; a bundle not named agent-<40 hex>.tar; a sha256 that differs; a member other than
+# agent.jar, job.sh, temper-terms (a flat tar of regular files); /etc/temper/agent.env absent or not root:temper 0640 (K2's file: only stat'ed and
+# tested here, NEVER opened, so its key cannot reach this script's output, I2/I3); `temper-terms derive agent memory_max|xmx` failing or not a
+# decimal count (the limits come ONLY from it, I5: this file names no figure); `LIB/install/temper-keys check agent` failing or absent (the key set is
+# not one generation, C-V268-R1 (b); the unit's ExecStartPre makes the same call); ~/.temper/agent being a real directory.
+# The derive runs the bundle's temper-terms as `python3 -I FILE` (what its shebang says), so a noexec /tmp does not matter.
+set -u
+umask 022
+ETC=${TEMPER_ETC:-/etc/temper}
+AGENT_ENV=$ETC/agent.env
+LIB=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+UNIT_SRC=$LIB/agent/temper-agent.service
+UNIT_NAME=temper-agent.service
+bundle= sha= live= work= stage=
+fail() { echo "agent-install: $1" >&2; exit "${2:-3}"; }
+refuse() { fail "REFUSE: $1" 3; }
+usage() { fail "usage: agent-install --bundle FILE --sha256 HEX [--live TIP] ($1)" 2; }
+cleanup() { [ -n "$work" ] && rm -rf "$work"; [ -n "$stage" ] && rm -rf "$stage"; rm -f "${tmps[@]:-}" 2>/dev/null; return 0; }
+tmps=()
+trap cleanup EXIT
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --bundle) [ $# -ge 2 ] || usage "--bundle needs a value"; bundle=$2; shift 2;;
+    --sha256) [ $# -ge 2 ] || usage "--sha256 needs a value"; sha=$2; shift 2;;
+    --live) [ $# -ge 2 ] || usage "--live needs a value"; live=$2; shift 2;;
+    *) usage "unknown argument $1";;
+  esac
+done
+[ -n "$bundle" ] && [ -n "$sha" ] || usage "--bundle and --sha256 are required"
+
+sum256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
+say() { if [ -n "$live" ]; then echo "did: $1"; else echo "would: $1"; fi; }
+
+# ---- checks: nothing below writes under $HOME until "writes" ----
+[ "$(id -u)" != 0 ] || refuse "running as root: run as uid temper (a root run would make root-owned temper paths)"
+case "${HOME:-}" in /*) [ -d "$HOME" ] || refuse "HOME $HOME is not a directory";; *) refuse "HOME is not an absolute path";; esac
+name=$(basename "$bundle")
+[[ "$name" =~ ^agent-([0-9a-f]{40})\.tar$ ]] || refuse "bundle name $name is not agent-<40 lowercase hex>.tar"
+tip=${BASH_REMATCH[1]}
+if [ -n "$live" ]; then [ "$live" = "$tip" ] || refuse "--live tip $live is not the bundle's tip $tip"; fi
+[[ "$sha" =~ ^[0-9a-f]{64}$ ]] || refuse "--sha256 is not 64 lowercase hex"
+[ -f "$bundle" ] || refuse "bundle $bundle is not a file"
+if [ -n "$live" ]; then [ -d "${XDG_RUNTIME_DIR:-}" ] || refuse "XDG_RUNTIME_DIR is not set to a directory: systemctl --user cannot reach the user manager"; fi
+# K2's file: existence, owner, group and mode only; its content is never opened.
+[ -e "$AGENT_ENV" ] || refuse "agent.env absent at $AGENT_ENV (K2 places it)"
+st=$(stat -c '%U:%G %a' "$AGENT_ENV" 2>/dev/null) || refuse "agent.env cannot be statted"
+[ "$st" = "root:temper 640" ] || refuse "agent.env is '$st', not 'root:temper 640'"
+
+# The key set must be one generation (C-V268-R1 (b)): temper-keys check agent, the same call the unit's ExecStartPre makes. It prints at most a reason; no key is read.
+KEYS=$LIB/install/temper-keys
+[ -x "$KEYS" ] || refuse "temper-keys missing at $KEYS (it arrives with #268): cannot check the key set"
+reason=$("$KEYS" check agent 2>&1); kc=$?
+[ "$kc" = 0 ] || refuse "temper-keys check agent failed (rc $kc): $(printf '%s' "$reason" | head -n 1)"
+
+T=$HOME/.temper
+A=$T/agent
+[ ! -e "$A" ] || [ -L "$A" ] || refuse "$A is a real directory, not the link this installer owns"
+
+work=$(mktemp -d) || refuse "no temporary directory"
+cp "$bundle" "$work/bundle.tar" || refuse "bundle cannot be copied"
+[ "$(sum256 "$work/bundle.tar")" = "$sha" ] || refuse "sha256 of $name differs from --sha256 (nothing unpacked)"
+members=$(tar -tf "$work/bundle.tar" | sort | tr '\n' ' ')
+[ "$members" = "agent.jar job.sh temper-terms " ] || refuse "unexpected bundle member list: $members"
+kinds=$(tar -tvf "$work/bundle.tar" | cut -c1 | sort -u | tr -d '\n')
+[ "$kinds" = "-" ] || refuse "unexpected bundle member: not every member is a regular file"
+mkdir "$work/x" && tar -xf "$work/bundle.tar" -C "$work/x" || refuse "bundle cannot be unpacked"
+
+# The limits: the ONLY source is the bundle's own temper-terms (I5).
+derive() {
+  local v rc
+  v=$(python3 -I "$work/x/temper-terms" derive agent "$1" 2>"$work/derive.err"); rc=$?
+  [ $rc -eq 0 ] || refuse "temper-terms derive agent $1 failed (rc $rc): $(head -n 1 "$work/derive.err")"
+  [[ "$v" =~ ^[1-9][0-9]*$ ]] || refuse "temper-terms derive agent $1 printed '$v', not a decimal count"
+  printf '%s' "$v"
+}
+max=$(derive memory_max) || exit $?
+xmx=$(derive xmx) || exit $?
+printf '[Service]\nMemoryMax=%s\n' "$max" > "$work/10-limits.conf" || refuse "cannot stage the limits"
+printf 'TEMPER_AGENT_XMX=%s\n' "$xmx" > "$work/agent-limits.env" || refuse "cannot stage the limits"
+[ -f "$UNIT_SRC" ] || refuse "unit file $UNIT_SRC is missing"
+
+D=$T/agent-$tip
+if [ -d "$D" ]; then
+  [ "$(ls -A "$D" | sort | tr '\n' ' ')" = "agent.jar job.sh temper-terms " ] || refuse "$D holds other members than this bundle: bytes differ under the same tip"
+  for f in agent.jar job.sh temper-terms; do cmp -s "$D/$f" "$work/x/$f" || refuse "$D/$f differs from the bundle: bytes differ under the same tip (no upgrade in place)"; done
+fi
+
+# ---- writes ----
+UD=$HOME/.config/systemd/user
+UNIT_DST=$UD/$UNIT_NAME
+DROP=$UD/$UNIT_NAME.d/10-limits.conf
+ENVF=$T/agent-limits.env
+installed_before=0; { [ -L "$A" ] || [ -e "$UNIT_DST" ]; } && installed_before=1
+reload=0 restart=0
+
+put() { # put DEST SRC: DEST becomes a mode-644 copy of SRC; sets `changed`. A no-op only when DEST is a regular file (not a symlink), mode 644,
+  # same bytes. Otherwise a fresh temp file (mktemp: O_EXCL, so a planted name is never followed) is filled and renamed over DEST (mv -T: one
+  # rename(2)), so DEST is never written in place: a symlink at DEST is replaced, its target untouched; a reader sees the old file or the new one.
+  local dest=$1 src=$2 tmp
+  changed=0
+  if [ ! -L "$dest" ] && [ -f "$dest" ] && [ "$(stat -c %a "$dest" 2>/dev/null)" = 644 ] && cmp -s "$src" "$dest"; then return 0; fi
+  changed=1
+  if [ -z "$live" ]; then say "write $dest"; return 0; fi
+  mkdir -p "$(dirname "$dest")" || refuse "cannot create $(dirname "$dest")"
+  tmp=$(mktemp "$dest.new.XXXXXX") || refuse "cannot create a temp file beside $dest"; tmps+=("$tmp")
+  cat "$src" > "$tmp" && chmod 644 "$tmp" && mv -T "$tmp" "$dest" || refuse "cannot write $dest"
+  say "write $dest"
+}
+
+if [ ! -d "$D" ]; then
+  if [ -z "$live" ]; then say "unpack bundle to $D"
+  else
+    mkdir -p "$T" || refuse "cannot create $T"
+    stage=$T/.stage-$tip.$$
+    mkdir "$stage" && cp "$work/x/agent.jar" "$work/x/job.sh" "$work/x/temper-terms" "$stage/" || refuse "cannot stage $D"
+    chmod 444 "$stage/agent.jar"; chmod 555 "$stage/job.sh" "$stage/temper-terms"
+    mv -T "$stage" "$D" || refuse "cannot move the staged directory to $D"
+    stage=
+    say "unpack bundle to $D"
+  fi
+fi
+
+put "$UNIT_DST" "$UNIT_SRC"; [ $changed = 1 ] && reload=1
+put "$DROP" "$work/10-limits.conf"; [ $changed = 1 ] && { reload=1; restart=1; }
+put "$ENVF" "$work/agent-limits.env"; [ $changed = 1 ] && restart=1
+
+cur=$(readlink "$A" 2>/dev/null || true)
+if [ "$cur" != "agent-$tip" ]; then
+  restart=1
+  if [ -z "$live" ]; then say "relink $A -> agent-$tip"
+  else
+    tmp=$T/.agent.new.$$; tmps+=("$tmp")
+    ln -s "agent-$tip" "$tmp" && mv -T "$tmp" "$A" || refuse "cannot relink $A"
+    say "relink $A -> agent-$tip"
+  fi
+fi
+
+if [ -z "$live" ]; then
+  say "systemctl --user daemon-reload (if a unit file changed), enable --now $UNIT_NAME, restart (if an installed agent changed)"
+  exit 0
+fi
+[ $reload = 0 ] || { systemctl --user daemon-reload || fail "systemctl --user daemon-reload failed" 1; say "daemon-reload"; }
+systemctl --user enable --now "$UNIT_NAME" || fail "systemctl --user enable --now $UNIT_NAME failed" 1
+say "enable --now $UNIT_NAME"
+if [ $restart = 1 ] && [ $installed_before = 1 ]; then
+  systemctl --user restart "$UNIT_NAME" || fail "systemctl --user restart $UNIT_NAME failed" 1
+  say "restart $UNIT_NAME"
+fi
+exit 0
