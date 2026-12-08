@@ -3,8 +3,6 @@ package org.pragmatica.temper.v2.agent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import org.pragmatica.temper.v2.agent.adapter.DiskUploadBuffer;
-
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -18,18 +16,18 @@ class DiskUploadBufferTest {
     @Test
     void aTicketWithoutTheMarkIsNotUploaded(@TempDir Path dir) throws Exception {
         Files.createDirectories(dir.resolve("t00000000001"));
-        assertThat(DiskUploadBuffer.diskUploadBuffer(dir).uploaded(ID).unwrap()).isFalse();
+        assertThat(OnDiskBuffer.over(dir).uploaded(ID).unwrap()).isFalse();
     }
 
     @Test
     void aTicketThatIsNotThereIsNotUploaded(@TempDir Path dir) {
-        assertThat(DiskUploadBuffer.diskUploadBuffer(dir).uploaded(ID).unwrap()).isFalse();
+        assertThat(OnDiskBuffer.over(dir).uploaded(ID).unwrap()).isFalse();
     }
 
     @Test
     void theMarkMakesTheTicketUploadedAndMarkingTwiceIsFine(@TempDir Path dir) throws Exception {
         Files.createDirectories(dir.resolve("t00000000001"));
-        var buffer = DiskUploadBuffer.diskUploadBuffer(dir);
+        var buffer = OnDiskBuffer.over(dir);
 
         buffer.markUploaded(ID).unwrap();
         buffer.markUploaded(ID).unwrap();
@@ -39,7 +37,7 @@ class DiskUploadBufferTest {
 
     @Test
     void markingATicketThatIsNotThereFailsAndCreatesNothing(@TempDir Path dir) {
-        var marked = DiskUploadBuffer.diskUploadBuffer(dir).markUploaded(ID);
+        var marked = OnDiskBuffer.over(dir).markUploaded(ID);
 
         assertThat(marked.isFailure()).isTrue();
         assertThat(dir.resolve("t00000000001")).doesNotExist();
@@ -48,7 +46,7 @@ class DiskUploadBufferTest {
     @Test
     void aMarkThatCannotBeReadIsAFailureNotFalse(@TempDir Path dir) throws Exception {
         Files.createDirectories(dir.resolve("t00000000001").resolve("uploaded"));
-        assertThat(DiskUploadBuffer.diskUploadBuffer(dir).uploaded(ID).isFailure()).isTrue();
+        assertThat(OnDiskBuffer.over(dir).uploaded(ID).isFailure()).isTrue();
     }
 
     @Test
@@ -58,7 +56,7 @@ class DiskUploadBufferTest {
                           "a");
         Files.writeString(dir.resolve("t00000000001").resolve("b.txt"),
                           "b");
-        var buffer = DiskUploadBuffer.diskUploadBuffer(dir);
+        var buffer = OnDiskBuffer.over(dir);
 
         buffer.remove(ID, "a.txt").unwrap();
         buffer.remove(ID, "a.txt").unwrap();
@@ -68,7 +66,7 @@ class DiskUploadBufferTest {
 
     @Test
     void removalOfAFileOfATicketThatIsNotThereIsASuccess(@TempDir Path dir) {
-        assertThat(DiskUploadBuffer.diskUploadBuffer(dir).remove(ID, "record.json").isSuccess()).isTrue();
+        assertThat(OnDiskBuffer.over(dir).remove(ID, "record.json").isSuccess()).isTrue();
     }
 
     @Test
@@ -85,11 +83,11 @@ class DiskUploadBufferTest {
         Files.write(waiting.resolve("archive.tar"), new byte[1]);
         Files.write(fresh.resolve("record.json"), new byte[1]);
 
-        assertThat(DiskUploadBuffer.diskUploadBuffer(dir).cleaning().unwrap()).containsExactly(ID);
+        assertThat(OnDiskBuffer.over(dir).cleaning().unwrap()).containsExactly(ID);
     }
 
     @Test
     void cleaningOfATicketsDirectoryThatIsNotThereIsEmpty(@TempDir Path dir) {
-        assertThat(DiskUploadBuffer.diskUploadBuffer(dir.resolve("absent")).cleaning().unwrap()).isEmpty();
+        assertThat(OnDiskBuffer.over(dir.resolve("absent")).cleaning().unwrap()).isEmpty();
     }
 }

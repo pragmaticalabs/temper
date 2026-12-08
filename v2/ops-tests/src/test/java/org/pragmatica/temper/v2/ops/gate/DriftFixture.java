@@ -444,8 +444,9 @@ final class DriftFixture implements AutoCloseable {
     }
 
     // ---- running ---------------------------------------------------------------------------------------------
-    Map<String, String> env() {
-        return Map.of("DRIFT_ROOT", root.toString(), "DRIFT_BIN", binFirst + bin);
+    Map<String, String> env() throws IOException {
+        return Map.of("DRIFT_ROOT", root.toString(), "DRIFT_BIN", binFirst + bin, "DRIFT_INSTALL_WRITES",
+                      Files.exists(GateScripts.INSTALL_WRITES) ? Files.readString(GateScripts.INSTALL_WRITES) : "");  // no table: S3 answers unread
     }
 
     /// A tool directory searched before the box's own (`DRIFT_BIN=<dir>:<bin>`).

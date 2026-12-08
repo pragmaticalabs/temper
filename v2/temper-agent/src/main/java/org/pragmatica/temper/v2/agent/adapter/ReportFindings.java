@@ -3,6 +3,9 @@ package org.pragmatica.temper.v2.agent.adapter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.function.Consumer;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
@@ -11,13 +14,16 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.manifest.ManifestOutcome;
 import org.pragmatica.temper.v2.agent.manifest.ManifestPlanner;
 import org.pragmatica.temper.v2.agent.manifest.ManifestResults;
+import org.pragmatica.temper.v2.agent.mutate.adapter.DiskRowSink;
 import org.pragmatica.temper.v2.agent.report.LaunchMarker;
 import org.pragmatica.temper.v2.agent.report.Tally;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
+import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.spec.JobKind;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 
 
@@ -28,12 +34,14 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// last run overwrites none; the counts are the sum over the runs [guess: summed, not the last run's testcases; settle: CTO]. A marker that cannot be read fails the read (the seal records `unreadable`), never a count of every
 /// file in sight. A spec that reaches no test phase expects no class: its manifest is the unspecified one. A manifest the rules cannot judge (`ManifestOutcome.Unsupported`) fails the read with its reason (`manifest: <reason>`), which the seal records as `unreadable: manifest: ...`
 /// (C-SEAL-FINDINGS): the record is never a pass on a manifest nobody computed. A report that cannot be read fails the read too, never a zero.
-public record ReportFindings(Path workspaces, Path out) implements FindingsSource {
+public record ReportFindings(Path workspaces, Path out, Consumer<String> log) implements FindingsSource {
     static final String MARKER = "marker";
     static final String RUNS = "runs";
+    static final String ROWS = "rows";
 
-    public static ReportFindings reportFindings(Path workspaces, Path out) {
-        return new ReportFindings(workspaces, out);
+    /// `log` takes the line the read says a row was dropped with (the agent's journal in production).
+    public static ReportFindings reportFindings(Path workspaces, Path out, Consumer<String> log) {
+        return new ReportFindings(workspaces, out, log);
     }
 
     @Override
@@ -53,12 +61,44 @@ public record ReportFindings(Path workspaces, Path out) implements FindingsSourc
                                         Path workspace,
                                         List<Path> roots,
                                         LaunchMarker marker) {
-        return ReportCounter.tally(roots, marker).flatMap(tally -> manifest(id, spec, workspace, roots, marker).map(manifest -> found(tally,
-                                                                                                                                      manifest)));
+        return isMutate(spec)
+               ? ReportCounter.tally(roots, marker).flatMap(tally -> DiskRowSink.read(out.resolve(id.value())
+                                                                                         .resolve(ROWS)).map(block -> found(tally,
+                                                                                                                            ManifestResult.unspecified()).withMutate(named(block,
+                                                                                                                                                                           spec))))
+               : ReportCounter.tally(roots, marker).flatMap(tally -> manifest(id, spec, workspace, roots, marker).map(manifest -> found(tally,
+                                                                                                                                        manifest)));
+    }
+
+    /// A row for an id the spec does not name is no verdict of this ticket (C-V278-R1 item 4): it is dropped, and the log says which id and why. The spec's ids are the ticket's mutants.
+    private MutateBlock named(MutateBlock block, Option<Spec> spec) {
+        var ids = spec.map(Spec::mutantIds).or(List.of());
+        var kept = block.rows()
+                        .entrySet()
+                        .stream()
+                        .filter(row -> ids.contains(row.getKey()))
+                        .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+
+        block.rows()
+             .keySet()
+             .stream()
+             .filter(id -> !ids.contains(id))
+             .sorted()
+             .forEach(id -> log.accept("mutate rows: dropped the row of " + id
+                                      + ", an id that is not in the spec (" + String.join(", ", ids)
+                                      + ")"));
+
+        return new MutateBlock(kept);
+    }
+
+    /// A mutate ticket's result is its driver's rows (C-MUTATE-WIRE-2, `<out>/<id>/rows`, MU1): its manifest is not planned, because the builds are the driver's and the unit runs no effective-POM step.
+    private static boolean isMutate(Option<Spec> spec) {
+        return spec.map(known -> known.kind() == JobKind.MUTATE)
+                   .or(false);
     }
 
     /// The unit wrote the epoch as text before anything else of the run; none, or not a moment, is a failure.
-    private static Result<LaunchMarker> marker(Path run) {
+    static Result<LaunchMarker> marker(Path run) {
         return FileOps.readBytes(run.resolve(MARKER))
                       .mapError(origin -> Causes.cause("reports: no run marker " + MARKER,
                                                        Option.some(origin)))

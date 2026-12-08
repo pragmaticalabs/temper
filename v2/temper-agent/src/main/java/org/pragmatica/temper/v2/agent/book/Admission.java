@@ -19,6 +19,9 @@ import static org.pragmatica.lang.Result.success;
 /// AD3: the agent is the authority on admission to its own host. It reads `H`, the book and `MemTotal` at each decision and applies
 /// `AdmissionRule`; an offer for an id already in the book is answered from the book, not admitted again (G-h). `agentCgroup` is the agent unit's cgroup (D711) and `agentTerm` is `A`, a term and not a host reading.
 public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, String agentCgroup, long agentTerm) {
+    /// D_max: the longest run deadline the agent accepts, so a unit is stopped (`RuntimeMaxSec`) before the collection could reach its ticket: `GcPlan.TICKET_LIFE` (L_gc, 7 days) exceeds `Ticket.OFFER_LIFETIME` (15 s, controller) + D_max + `GcPlan.RUN_MARGIN` (2 days), pinned by `TicketLifeCoversTheOfferAndTheRunTest` (e2e-tests; `GcLimitsTest` pins D_max + RUN_MARGIN alone).
+    /// [guess: 24 hours, the longest legitimate v1 run; no v1 duration figure is recorded in cutover-metrics.md; settle: CTO from the v1 queue]
+    public static final int DEADLINE_MAX_SECONDS = 24 * 60 * 60;
     private static final String MEM_TOTAL = "MemTotal";
 
     private static final Cause NEGATIVE_TERM = Causes.cause("The agent term A is a byte count and cannot be negative");
@@ -51,7 +54,7 @@ public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, S
     /// AD3: accepts or refuses one offer. A refusal is a `Decision`; a failure means an input could not be read, and the caller
     /// accepts nothing (C-S2-HOSTREAD). An offer the agent cannot run at all is refused before any input is read: one whose Spec
     /// asks for `--net isolated` (builds run with `--net host` until AD7 lands: fail closed, WP11) and one whose Spec has no run
-    /// deadline (C-S11-DEADLINE: every unit starts bounded).
+    /// deadline (C-S11-DEADLINE: every unit starts bounded) or one above [#DEADLINE_MAX_SECONDS] (C-V2-GC-LIMITS (c): a unit that can still run is never collected).
     public Result<Decision> decide(Offer offer, Option<Long> hCtlOverride) {
         return unrunnable(offer).map(reason -> success(Decision.refused(offer, reason)))
                          .or(() -> read(offer, hCtlOverride));
@@ -71,11 +74,12 @@ public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, S
     }
 
     private static Option<Refusal> withoutDeadline(Offer offer) {
-        return offer.spec()
-                    .runDeadlineSeconds()
-                    .isEmpty()
+        var deadline = offer.spec().runDeadlineSeconds();
+
+        return deadline.isEmpty()
                ? Option.some(Refusal.NO_RUN_DEADLINE)
-               : Option.none();
+               : deadline.filter(seconds -> seconds > DEADLINE_MAX_SECONDS)
+                         .map(_ -> Refusal.RUN_DEADLINE_OVER_MAX);
     }
 
     /// G-h: an id already in the book is not admitted again (`Decision.reoffered`); any other offer meets the rules.

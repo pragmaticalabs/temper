@@ -19,7 +19,7 @@ class SpecImmutableCoreTest {
         var running = offered.accepted(host("h1"), 1, 1);
         var transitions = List.of(offered,
                                   offered.lapsed(clock(0, 100)),
-                                  offered.refusedBy(host("h1"), 1, "no-room"),
+                                  offered.refusedBy(host("h1"), 1, "no-room", at(5)),
                                   running,
                                   running.unknownTo(host("h1"), 1, at(5)),
                                   running.retiredFrom(host("h1"), at(5)),

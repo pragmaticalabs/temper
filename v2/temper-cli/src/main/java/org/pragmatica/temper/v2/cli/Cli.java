@@ -10,12 +10,12 @@ import org.pragmatica.temper.v2.protocol.wait.ExitCodes;
 
 
 /// The CLI's one entry (D:1343-1347): the arguments and what the verbs run on in, the exit code and the two texts out;
-/// `adapter.Main` builds the environment, prints the texts and exits. Every verb of S5 is dispatched here. `build` and `exec` bundle, upload and submit
+/// `adapter.Main` builds the environment, prints the texts and exits. Every verb of S5 is dispatched here. `build`, `mutate` and `exec` bundle, upload and submit
 /// (`SubmitVerbs`); `log` reads the log route (`LogVerb`); the rest read or act on the controller route their file names.
 public sealed interface Cli {
     String VERSION = "0.1.0-SNAPSHOT";
     int USAGE = ExitCodes.USAGE;
-    String SYNOPSIS = "usage: temper <build|exec|wait|show|log|cancel|queue|hosts|alarms|lane> [args] | --version";
+    String SYNOPSIS = "usage: temper <build|mutate|exec|wait|show|log|cancel|queue|hosts|alarms|lane> [args] | --version";
 
     /// What a run answers: the exit code (§10.2), the text for stdout and the text for stderr.
     record Answer(int code, String out, String err) {
@@ -56,6 +56,7 @@ public sealed interface Cli {
             case "lane" -> using(env, wired -> PlainVerbs.lane(rest, wired));
             case "cancel" -> using(env, wired -> PlainVerbs.cancel(rest, wired));
             case "build" -> using(env, wired -> SubmitVerbs.build(rest, wired));
+            case "mutate" -> using(env, wired -> SubmitVerbs.mutate(rest, wired));
             case "exec" -> using(env, wired -> SubmitVerbs.exec(rest, wired));
             case "log" -> using(env, wired -> LogVerb.run(rest, wired));
             default -> usage("unknown verb: " + verb + " (" + SYNOPSIS + ")");

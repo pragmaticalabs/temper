@@ -17,7 +17,7 @@ import static org.pragmatica.lang.Option.some;
 /// | # | Evidence | Value |
 /// |---|----------|-------|
 /// | 1 | `NRestarts` or `ActiveEnterTimestamp` of `temper-docker.service` changed | `docker-restart` |
-/// | 2 | `V > sum k(X)`; or a root child with `dk > do`; or the journal line | `host-oom` |
+/// | 2 | `V > sum k(X)`; or a root child with `dk > do`; or a kill beside `temper-docker.service` in its cgroup; or the journal line | `host-oom` |
 /// | 3 | `exit = oom` and `dk(own) = 0` | `oomd` |
 /// | 4 | `dk(dep) > 0` | `standing-oom` |
 /// | 5 | `do_local(temper.slice) > 0` | `queue-oom` |
@@ -43,10 +43,16 @@ public sealed interface WindowTable {
         return row(deltas.dockerRestarted(), WindowKills.DOCKER_RESTART);
     }
 
-    /// The journal line is a tie-break: it adds this row (D837-838), nothing in the table removes it.
+    /// The journal line is a tie-break: it adds this row (D837-838), nothing in the table removes it. A kill in the docker user
+    /// service's cgroup that is not dockerd's own (a job container, or another unit beside it) is a kill that is not the run's own,
+    /// so it reads here too (C-R1-OOM-ATTRIB; lapses with #256). A kill of dockerd itself stays row 4.
     private static Option<WindowKills> globalKill(WindowDeltas deltas) {
-        return row(outrunsRootChildren(deltas) || killedWithoutLimitEvent(deltas) || deltas.journalGlobalKill(),
+        return row(outrunsRootChildren(deltas) || killedWithoutLimitEvent(deltas) || killedBesideDocker(deltas) || deltas.journalGlobalKill(),
                    WindowKills.HOST_OOM);
+    }
+
+    private static boolean killedBesideDocker(WindowDeltas deltas) {
+        return deltas.serviceOomKill() > deltas.depOomKill();
     }
 
     private static boolean outrunsRootChildren(WindowDeltas deltas) {

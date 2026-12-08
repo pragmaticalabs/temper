@@ -312,6 +312,14 @@ public sealed interface HostText {
                    .kind();
     }
 
+    /// What follows the lead in a name the host listed (`<step>.<ticket>` -> `<ticket>`), `none` when the name does not begin with the lead
+    /// or nothing follows it: a name read from a listing is host text, taken apart here with the other host text (C-S2-PARSE).
+    public static Option<String> after(String lead, String name) {
+        return name.startsWith(lead) && name.length() > lead.length()
+               ? some(name.substring(lead.length()))
+               : Option.none();
+    }
+
     /// A decimal number that is not negative: one token of text that is not a host file, and the only parse of a figure of
     /// any host file (`figure` goes through it). Every figure of the agent is a byte count or an event count, which no kernel
     /// prints below zero; a negative one is unreadable, never a smaller bound (a negative `memory.current` raises `H`).
@@ -323,6 +331,39 @@ public sealed interface HostText {
     /// figure of a host file, so the byte-count rule of `number` does not apply to it.
     static Result<Long> signed(String what, String text) {
         return Number.parseLong(text.trim()).mapError(cause -> HostError.Malformed.malformed(what, cause.message()));
+    }
+
+    /// The cgroup that holds the one `systemctl` names as a unit's `ControlGroup` (`/a/b/c` -> `/a/b`): text of a command, taken
+    /// apart here with the other host text. Trailing slashes are not part of the name (`/a/b/` is `/a/b`). Never the unit's own
+    /// group: a value with no parent (empty, `/`, `/c`, `c`) is refused, and so is a unit directly under `temper.slice`, whose
+    /// holder would be the queue's slice with every job unit in it, the job's own among them.
+    static Result<String> holdingGroup(String controlGroup) {
+        var name = withoutTrailingSlashes(controlGroup);
+        var slash = name.lastIndexOf('/');
+
+        return slash <= 0
+               ? noHolder(controlGroup, "it has no parent cgroup")
+               : directlyUnderQueue(name.substring(0, slash))
+                 ? noHolder(controlGroup, "its parent is the queue's own temper.slice")
+                 : Result.success(name.substring(0, slash));
+    }
+
+    private static boolean directlyUnderQueue(String parent) {
+        return parent.endsWith("/temper.slice");
+    }
+
+    private static String withoutTrailingSlashes(String text) {
+        var end = text.length();
+
+        while (end > 0 && text.charAt(end - 1) == '/') {
+            end--;
+        }
+
+        return text.substring(0, end);
+    }
+
+    private static Result<String> noHolder(String controlGroup, String reason) {
+        return HostError.Unreadable.unreadable("ControlGroup '" + controlGroup + "'", reason).result();
     }
 
     private static Result<Long> nonNegative(String what, long value) {

@@ -1,0 +1,260 @@
+#!/usr/bin/python3 -I
+"""soak-gen: the soak's ticket generator (soak-design 2). Standard library only. Runs on the soak host as the operator account and
+submits ONLY through the installed v2 CLI (`temper` on PATH): no test seam, no direct ticket writes, no fault hooks.
+
+  soak-gen trace --t0 EPOCH < rows          archive rows (owner created started ended state rc group, tab-separated, epoch seconds; `-`
+                                            or empty for a missing time) of the day starting at EPOCH -> the trace TSV `offset duration class lane` on stdout. Owner names
+                                            never reach the output: a lane is the owner's order of first appearance.
+  soak-gen plan --trace FILE [--k 12] [--f 5] [--dmax-s 21600] [--h-mb 8192]
+                                            trace rows + the special rows (2.4) -> the plan, tab-separated, sorted by time:
+                                            row at_s kind class outcome ms deadline_s mem_mb cancel_after_s kill_after_s lane
+  soak-gen fixture DIR                      builds the soak-sleeper repo (one commit) from the files next to this script
+  soak-gen run --plan FILE --src DIR --repo NAME --raw DIR [--speed 1] [--cgprocs CMD] [--event NAME=CMD]
+                                            submits every ticket at its time (at_s / speed) through `temper build`, cancels and waits
+                                            as the plan says, writes raw/submits.tsv, cancels.tsv, waits.tsv, events.tsv
+  soak-gen results --raw DIR                `temper show` for every submitted id -> raw/results.tsv (and fills waits.tsv ended)
+
+Mapping (2.3): offset -> submit at offset/k; soak.ms = max(0, d/k - F); rc 0 pass, rc 1 fail, rc 19 (v1 bound kill) pass with 2x its
+deadline and a ticket deadline d/k + 30 s, rc 143 or cancelled pass then `temper cancel` d/k after submit, abandoned pass then the
+unit's mvn killed at d/k/2. [guess] cancel and kill are timed from the submit, not from the unit's start; the CLI takes the deadline
+in whole minutes, so a bound row's deadline is rounded up (its sleep stays above it). {id} in --cgprocs / --event commands is the
+ticket id; a command is split on whitespace and run without a shell."""
+import math
+import os
+import subprocess
+import sys
+import threading
+import time
+
+K, F, DMAX_S, H_MB, LANES = 12, 5.0, 21600, 8192, 27
+
+def opts(argv, names, flags=()):
+    out, i = {}, 0
+    while i < len(argv):
+        a = argv[i]
+        if a in flags:
+            out[a], i = True, i + 1
+        elif a in names and i + 1 < len(argv):
+            out.setdefault(a, []).append(argv[i + 1]) if a in ("--event",) else out.__setitem__(a, argv[i + 1])
+            i += 2
+        else:
+            raise SystemExit("soak-gen: unknown or unfinished option " + a)
+    return out
+
+
+def classify(state, rc):
+    if state == "cancelled" or rc == "143":
+        return "cancel"
+    if state == "abandoned":
+        return "abandoned"
+    return {"19": "bound", "1": "fail"}.get(rc, "pass") if rc in ("0", "1", "19") or rc == "" else "fail"
+
+
+def trace(argv):
+    o = opts(argv, {"--t0"})
+    t0 = int(o["--t0"])
+    rows = []
+    for line in sys.stdin:
+        owner, created, started, ended, state, rc = line.rstrip("\n").split("\t")[:6]
+        if not created.isdigit() or not t0 <= int(created) < t0 + 86400:
+            continue
+        created = int(created)
+        dur = int(ended) - int(started) if started.isdigit() and ended.isdigit() else (int(ended) - created if ended.isdigit() else 0)
+        rows.append((created - t0, max(dur, 0), classify(state, rc), owner))
+    rows.sort(key=lambda r: r[0])
+    lanes = {}
+    print("# soak trace: the real day starting at %d (2026-12-01 00:00Z), one row per ticket. Columns: offset_s duration_s class lane." % t0)
+    print("# classes: pass fail bound (v1 bound kill, rc 19) cancel (state cancelled or rc 143) abandoned. lane = owner order of first appearance, mod %d;" % LANES)
+    print("# no v1 owner name is kept. Input: the archive extract of cloudbb-9 and cloudbb-11 (owner created started ended state rc group, from")
+    print("# done/ and done-archive-20261207/ read 2026-12-07, read-only, ControlMaster=no), day 2026-12-01 00:00Z. Generator command:")
+    print("#   cat soak-a-data/cloudbb-9.tsv soak-a-data/cloudbb-11.tsv | soak-gen trace --t0 %d" % t0)
+    for off, dur, cls, owner in rows:
+        lane = lanes.setdefault(owner, len(lanes)) % LANES
+        print("%d\t%d\t%s\t%d" % (off, dur, cls, lane))
+    return 0
+
+
+def num(x):
+    return "%g" % x
+
+
+def plan(argv):
+    o = opts(argv, {"--trace", "--k", "--f", "--dmax-s", "--h-mb"})
+    k, f = float(o.get("--k", K)), float(o.get("--f", F))
+    dmax, h_mb = int(o.get("--dmax-s", DMAX_S)), int(o.get("--h-mb", H_MB))
+    out, n = [], 0
+    with open(o["--trace"]) as fh:
+        for line in fh:
+            c = line.rstrip("\n").split("\t")
+            if line.startswith("#") or len(c) != 4:
+                continue
+            at, d, cls, lane = float(c[0]) / k, float(c[1]) / k, c[2], "soak-lane-%02d" % int(c[3])
+            ms, outcome, deadline, cancel, kill = round(max(0.0, d - f) * 1000), "pass", "", "", ""
+            if cls == "fail":
+                outcome = "fail"
+            elif cls == "bound":
+                deadline = d + 30
+                ms = round(2 * deadline * 1000)
+            elif cls == "cancel":
+                ms += 60000
+                cancel = "%.1f" % d
+            elif cls == "abandoned":
+                kill = "%.1f" % (d / 2)
+            n += 1
+            out.append((at, n, ["%.1f" % at, "ticket", cls, outcome, str(ms), num(deadline) if deadline != "" else "", "", cancel, kill, lane]))
+    special = [("ticket", "child", "child", 0, "", "", 60 * m) for m in (20, 40, 60, 80, 100, 110)]
+    special += [("ticket", "dmax", "pass", 0, str(dmax + 60), "", 30 * 60)] * 5
+    special += [("ticket", "oom", "oom", 0, "", "", 50 * 60)] * 3
+    special += [("ticket", "hold", "pass", 20000, "", str(h_mb // 3 + 1), 70 * 60)] * 4
+    special += [("event", "agent_kill", "", "", "", "", 60 * 60), ("event", "outage", "", "", "", "", 75 * 60)]
+    for kind, cls, outcome, ms, deadline, mem, at in special:
+        n += 1
+        out.append((at, n, [str(at), kind, cls, outcome, str(ms) if kind == "ticket" else "", deadline, mem, "", "", "", "soak-lane-00" if kind == "ticket" else ""]))
+    for i, (_, _, cols) in enumerate(sorted(out, key=lambda r: (r[0], r[1])), 1):
+        print("\t".join([str(i)] + cols))
+    return 0
+
+
+def fixture(argv):
+    if len(argv) != 1:
+        raise SystemExit("usage: soak-gen fixture DIR")
+    dest, src = argv[0], os.path.join(os.path.dirname(os.path.realpath(__file__)), "soak-sleeper")
+    if os.path.exists(dest) and os.listdir(dest):
+        sys.stderr.write("soak-gen: %s exists and is not empty\n" % dest)
+        return 1
+    subprocess.run(["cp", "-R", src, dest], check=True)
+    git = ["git", "-C", dest, "-c", "user.name=soak", "-c", "user.email=soak@localhost"]
+    # no background git (maintenance, gc --auto) in the fixture repo: it changes files under .git while a reader walks the tree (#288)
+    for cmd in (["init", "-q", "-b", "main"], ["config", "gc.auto", "0"], ["config", "maintenance.auto", "false"], ["config", "gc.autoDetach", "false"],
+                ["add", "-A"], ["commit", "-q", "-m", "soak-sleeper"]):
+        subprocess.run(git + cmd, check=True)
+    return 0
+
+
+def temper(args, timeout=600):
+    p = subprocess.run(["temper"] + args, capture_output=True, text=True, timeout=timeout)
+    return p.returncode, p.stdout.strip(), p.stderr.strip()
+
+
+def argv_of(template, tid):
+    return [w.replace("{id}", tid) for w in template.split()]
+
+
+def run(argv):
+    o = opts(argv, {"--plan", "--src", "--repo", "--raw", "--speed", "--cgprocs", "--event"})
+    speed = float(o.get("--speed", 1))
+    raw = o["--raw"]
+    os.makedirs(raw, exist_ok=True)
+    events = dict(e.split("=", 1) for e in o.get("--event", []))
+    lock = threading.Lock()
+    files = {n: open(os.path.join(raw, n), "a") for n in ("submits.tsv", "cancels.tsv", "waits.tsv", "events.tsv")}
+
+    def log(name, *cols):
+        with lock:
+            files[name].write("\t".join(str(c) for c in cols) + "\n")
+            files[name].flush()
+
+    rows = [l.rstrip("\n").split("\t") for l in open(o["--plan"]) if l.strip() and not l.startswith("#")]
+    tickets = sum(1 for r in rows if r[2] == "ticket")
+    stride = max(tickets // 50, 1)
+    start = time.time()
+
+    def sleep_until(at_s):
+        delay = start + at_s / speed - time.time()
+        if delay > 0:
+            time.sleep(delay)
+
+    def ticket(row, wait):
+        _, at, _, cls, outcome, ms, deadline, mem, cancel, kill, lane = row
+        sleep_until(float(at))
+        cmd = ["build", "--src", o["--src"], "--repo", o["--repo"], "--lane", lane]
+        if deadline:
+            cmd += ["--deadline", str(math.ceil(float(deadline) / 60))]
+        if mem:
+            cmd += ["--mem", mem]
+        rc, out, err = temper(cmd + ["--", "-Dsoak.ms=" + ms, "-Dsoak.outcome=" + outcome])
+        tid = out.split()[-1] if rc == 0 and out.startswith(("ticket ", "dedup-of ")) else "-"
+        log("submits.tsv", row[0], tid, cls, "%.3f" % time.time(), rc, (out if rc == 0 else (err or out)).splitlines()[0] if (out or err) else "")
+        if tid == "-":
+            return
+        if cancel:
+            time.sleep(float(cancel) / speed)
+            temper(["cancel", tid, "--lane", lane])
+            when = time.time()
+            time.sleep(2 * 5.0 / speed)
+            procs = "-1"
+            if "--cgprocs" in o:
+                p = subprocess.run(argv_of(o["--cgprocs"], tid), capture_output=True, text=True)
+                procs = p.stdout.strip() or "-1"
+            log("cancels.tsv", tid, "%.3f" % when, procs)
+        if kill and "mvn_kill" in events:
+            time.sleep(float(kill) / speed)
+            log("events.tsv", "%.3f" % time.time(), "mvn_kill", tid)
+            subprocess.run(argv_of(events["mvn_kill"], tid))
+        if wait:
+            temper(["wait", tid], timeout=3600)
+            log("waits.tsv", tid, "", "%.3f" % time.time())
+
+    def event(row):
+        sleep_until(float(row[1]))
+        name = row[3]
+        log("events.tsv", "%.3f" % time.time(), name, "")
+        if name in events:
+            subprocess.run(argv_of(events[name], ""))
+        else:
+            log("events.tsv", "%.3f" % time.time(), name + "_skipped", "no --event %s=CMD" % name)
+
+    threads, seen = [], 0
+    for r in rows:
+        if r[2] == "ticket":
+            t = threading.Thread(target=ticket, args=(r, seen % stride == 0 and seen // stride < 50))
+            seen += 1
+        else:
+            t = threading.Thread(target=event, args=(r,))
+        t.start()
+        threads.append(t)
+    for t in threads:
+        t.join()
+    for fh in files.values():
+        fh.close()
+    return 0
+
+
+def results(argv):
+    import json
+    raw = opts(argv, {"--raw"})["--raw"]
+    out, ended = [], {}
+    for line in open(os.path.join(raw, "submits.tsv")):
+        c = line.rstrip("\n").split("\t")
+        if c[1] == "-":
+            continue
+        rc, body, err = temper(["show", c[1]], 120)
+        try:
+            j = json.loads(body)
+        except ValueError:
+            j = {}
+        # [guess] the controller's `show` body keys; settle: P0 (one ticket of each class through `temper show`)
+        g = lambda *keys: next((str(j[k]) for k in keys if k in j and j[k] is not None), "")
+        out.append([c[1], c[2], g("state"), g("rc"), g("cause", "exit"), g("accepted", "acceptedAt"), g("started", "startedAt"),
+                    g("ended", "endedAt"), "1" if j.get("uploaded", j.get("recordUploaded", False)) else "0"])
+        ended[c[1]] = out[-1][7]
+    with open(os.path.join(raw, "results.tsv"), "w") as f:
+        f.writelines("\t".join(r) + "\n" for r in out)
+    wp = os.path.join(raw, "waits.tsv")
+    if os.path.exists(wp):
+        rows = [l.rstrip("\n").split("\t") for l in open(wp)]
+        with open(wp, "w") as f:
+            f.writelines("\t".join([r[0], ended.get(r[0], ""), r[2]]) + "\n" for r in rows)
+    return 0
+
+
+def main(argv):
+    cmds = {"trace": trace, "plan": plan, "fixture": fixture, "run": run, "results": results}
+    if len(argv) < 2 or argv[1] not in cmds:
+        sys.stderr.write(__doc__)
+        return 2
+    return cmds[argv[1]](argv[2:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
