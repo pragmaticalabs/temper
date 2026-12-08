@@ -28,10 +28,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// `AgentSeams.production().findings()`): per module and plugin the testcase, failed and skipped counts, and each failure's class, method
 /// and message. Two modules: `m-a` passes (one skipped), `m-b` fails once. The record's JSON is read as a tree, so the pin names the wire.
 class TestReportsReachTheSealedRecordTest {
-    private static Spec mutate() {
-        return Spec.spec("pragmaticalabs/temper", StartPathFixture.HEAD, JobKind.MUTATE, List.of("compile"), List.of(), List.of(), Option.none(), 1, false, List.of("m1"), false, NetMode.HOST, Option.some(3600)).unwrap();
-    }
-
     private static String failing(String classname, String name, String message) {
         return "<testcase name=\"" + name + "\" classname=\"" + classname + "\"><failure message=\"" + message + "\" type=\"org.opentest4j.AssertionFailedError\">"
                + "org.opentest4j.AssertionFailedError: " + message + "\n\tat " + classname + "." + name + "(B.java:1)</failure></testcase>";
@@ -44,25 +40,8 @@ class TestReportsReachTheSealedRecordTest {
         return (Map<String, Object>) record.get("summary");
     }
 
-    /// Seals a ticket whose run left `reports` in its workspace, through the production wiring, and gives the ticket's directory.
     private static Path sealedTicket(Path root, Path state, Path hostRoot, Consumer<Path> reports) throws IOException {
-        var host = SealFixture.of(root, UnitShowFixture.ended("success", "exited", 0));
-        var wiring = new ProductionWiringFixture(state, host.runner(), host.root(), AgentSeams.production().findings());
-        var sent = new ArrayList<PollBody>();
-
-        wiring.started(StartPathFixture.ID, host.windows().baseline().unwrap());
-        Files.writeString(wiring.ticket(StartPathFixture.ID).resolve(BookPaths.ACCEPT),
-                          BookStores.acceptText(AcceptRecord.acceptRecord(StartPathFixture.ID, 7, ProductionWiringFixture.B).withSpec(mutate())).unwrap());
-        var out = wiring.state().resolve("out").resolve(StartPathFixture.ID.value());
-
-        ReportFixture.text(out.resolve("runs").resolve("1").resolve("exit"), "0\n");
-        ReportFixture.text(out.resolve("marker"), Instant.now().minus(Duration.ofMinutes(1)).getEpochSecond() + "000000000\n");
-        reports.accept(wiring.state().resolve("ws").resolve(StartPathFixture.ID.value()));
-        var loop = wiring.loopSending(WiredFixture.quiet(hostRoot), sent, ProductionWiringFixture.running(List.of(StartPathFixture.ID)), ProductionWiringFixture.running(List.of(StartPathFixture.ID)));
-
-        loop.pollOnce().unwrap();
-
-        return wiring.ticket(StartPathFixture.ID);
+        return SealedRealRun.ticket(root, state, hostRoot, reports);
     }
 
     private static Map<String, Object> sealedSummary(Path root, Path state, Path hostRoot, Consumer<Path> reports) throws IOException {

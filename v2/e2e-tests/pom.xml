@@ -62,11 +62,18 @@
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
-        <!-- The record of the show test is the one the agent's seal path produces from a real run's reports (`ReportFindings`, `RecordBuilder`), not a hand-built one. -->
+        <!-- The record of the show test is the one the agent's PRODUCTION seal (`AgentMain`'s `Sealer`) writes from a real run's reports, not a hand-built one: `SealedRealRun` is in the agent's test jar. -->
         <dependency>
             <groupId>org.pragmatica.temper.v2</groupId>
             <artifactId>temper-agent</artifactId>
             <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.pragmatica.temper.v2</groupId>
+            <artifactId>temper-agent</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
             <scope>test</scope>
         </dependency>
         <dependency>
