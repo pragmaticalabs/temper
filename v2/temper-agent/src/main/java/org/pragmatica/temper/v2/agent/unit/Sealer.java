@@ -229,7 +229,7 @@ public record Sealer(CommandRunner runner,
         return parts.size() == 1 && parts.getFirst() == cause
                ? Stream.of(cause)
                : parts.stream()
-                      .flatMap(Sealer::leaves);
+                      .flatMap(part -> leaves(part));
     }
 
     /// The record is there and not durable: the same bytes are forced and the directory synced again, then marked, then released.
