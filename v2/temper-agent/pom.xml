@@ -50,6 +50,18 @@
         <!-- The unit's ExecStart runs %h/.temper/agent/agent.jar: the build's runnable jar carries that name. -->
         <finalName>agent</finalName>
         <plugins>
+            <!-- The test jar carries `SealedRealRun`: the end-to-end test of `temper show` (module e2e-tests) reads the record the PRODUCTION seal made from a real run's reports (C-V279-R2 item 1). -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>test-jar</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>

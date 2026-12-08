@@ -39,7 +39,7 @@ class RootIoShowTest {
     void fixture() throws Exception {
         fx = new RootIoFixture(tmp);
         repo = Files.createDirectories(tmp.resolve("src"));
-        git("init", "-q");
+        gitInitQuiet();
         Files.writeString(repo.resolve("a.txt"), "one\n");
         Files.createDirectories(repo.resolve("ops/v2"));
         Files.write(repo.resolve("ops/v2/bin"), new byte[] {0, 1, (byte) 255, 'x'});
@@ -52,6 +52,21 @@ class RootIoShowTest {
         git("add", "-A");
         git("commit", "-q", "-m", message);
         commit = git("rev-parse", "HEAD");
+    }
+
+    @Test
+    void theFixtureRepoRunsNoBackgroundGit() throws Exception {
+        for (var q : List.of(List.of("gc.auto", "0"), List.of("maintenance.auto", "false"), List.of("gc.autoDetach", "false"))) {
+            assertThat(git("config", "--get", q.get(0))).as("<<RootIo fixture repo " + q.get(0) + ">>").isEqualTo(q.get(1));
+        }
+    }
+
+    /// #288: no background git (maintenance, gc --auto) may run in a fixture repo: it creates and deletes files under .git while a test walks the tree.
+    private void gitInitQuiet() throws IOException, InterruptedException {
+        git("init", "-q");
+        git("config", "gc.auto", "0");
+        git("config", "maintenance.auto", "false");
+        git("config", "gc.autoDetach", "false");
     }
 
     private String git(String... args) throws IOException, InterruptedException {

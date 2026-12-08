@@ -30,16 +30,17 @@ public sealed interface ArchiveTars {
     long RECORD_RESERVE = 1L<< 20;
     long ARCHIVE_LIMIT = RecordBound.STORED_LIMIT - RECORD_RESERVE;
     String LOG = "log";
-    String REPORTS = "reports.xml";
+    String REPORTS = ArchiveRef.REPORTS;
     int BLOCK = 512;
     /// Two member headers and the two closing zero blocks: what a tar of two members costs besides their padded data.
     long FRAME = 4L * BLOCK;
 
-    static Result<Archive> archive(byte[] logTail, byte[] reports) {
+    /// The log tail is the last bytes of a log of `logLength` bytes in all (the part on the disk is read from its end, never whole), so the cut the record names is exact.
+    static Result<Archive> archive(byte[] logTail, long logLength, byte[] reports) {
         var log = lastOf(logTail, LOG_LIMIT);
         var kept = firstOf(reports, reportsRoom(log.length));
 
-        return archive(tar(log, kept), cuts(logTail.length - log.length, reports.length - kept.length));
+        return archive(tar(log, kept), cuts(logLength - log.length, reports.length - kept.length));
     }
 
     private static Result<Archive> archive(byte[] tar, List<Cut> cuts) {

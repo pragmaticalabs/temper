@@ -22,6 +22,8 @@ import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.MutantOutcome;
 import org.pragmatica.temper.v2.protocol.record.MutateBlock;
+import org.pragmatica.temper.v2.protocol.record.FailureDetail;
+import org.pragmatica.temper.v2.protocol.record.ModuleCount;
 import org.pragmatica.temper.v2.protocol.record.Summary;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.record.ArchiveRef;
@@ -93,7 +95,10 @@ class ProtocolWireRoundTripTest {
         samples.put(Exit.Stopped.class, List.of(Exit.Stopped.stopped("SIGKILL").unwrap()));
         samples.put(Exit.Refused.class, List.of(Exit.Refused.refused(RefusalReason.RAW_SELECTOR)));
         samples.put(Exit.Lost.class, List.of(Exit.Lost.lost(LostReason.HOST_OOM)));
-        samples.put(Summary.class, List.of(Summary.empty(), Summary.summary(List.of("A#b", "C#d"), "boom\nat X")));
+        samples.put(Summary.class, List.of(Summary.empty(), Summary.summary(List.of("A#b", "C#d"), "boom\nat X"),
+                                             Summary.summary(List.of("p.BTest#breaks"), "expected 4 but was 5", List.of(ModuleCount.moduleCount("m-b", "surefire", 2, 1, 0)), List.of(FailureDetail.failureDetail("p.BTest", "breaks", "expected 4 but was 5")))));
+        samples.put(ModuleCount.class, List.of(ModuleCount.moduleCount(".", "failsafe", 3, 1, 1)));
+        samples.put(FailureDetail.class, List.of(FailureDetail.failureDetail("p.BTest", "", "no method name")));
         samples.put(Counts.class, List.of(Counts.counts(Counts.PluginCount.pluginCount(5, 2), Counts.PluginCount.pluginCount(3, 0))));
         samples.put(Counts.PluginCount.class, List.of(Counts.PluginCount.pluginCount(5, 2)));
         samples.put(ManifestResult.class, List.of(ManifestResult.unspecified(), ManifestResult.manifestResult(Set.of("A", "B"), Set.of("A"))));

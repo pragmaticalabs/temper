@@ -33,6 +33,9 @@ class ReleaseShaTest {
         Files.copy(SCRIPT, repo.resolve("release-sha256.sh"));
         Files.setPosixFilePermissions(repo.resolve("release-sha256.sh"), PosixFilePermissions.fromString("rwxr-xr-x"));
         git("init", "-q", "-b", "main");
+        git("config", "gc.auto", "0");
+        git("config", "maintenance.auto", "false");
+        git("config", "gc.autoDetach", "false");
         git("add", "v2/temperd/release-sha256.sh");
         git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "fixture");
         tip = git("rev-parse", "HEAD").out().trim();
