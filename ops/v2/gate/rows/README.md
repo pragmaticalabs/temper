@@ -6,7 +6,7 @@ They are derived, never hand-edited: `python3 -I derive.py frozen-r13j .` writes
 
 C-V2-LAYOUT-B: the `seed-host` row is dropped too (a root provisioning act, home `/usr/local/lib/temper-v2/provision/seed-host`, run by the provisioner, never by uid temper through the gate: its `apply` writes the ledger, C-BB2-LEDGER-PATH 1); the lint refuses a row with that id, not the word, and the one prose clause that named `unseed` went with the row, so `derive.py` carries no prose edit any more.
 
-`required-host.tsv` (C-REQUIRED-HOST) registers the REQUIRED host items that are not agent seam methods (first row: `oomd-dropins`, owner B5); `RowsRequiredHostTest` pins its format. No rehearsal check reads it yet (the U5 rehearsal is not in code; `pending-seams.tsv` is ratcheted by `v2/arch-tests` for methods only).
+`required-host.tsv` (C-REQUIRED-HOST) registers the REQUIRED host items that are not agent seam methods (its first row, `oomd-dropins`, left in the PR that shipped `ops/v2/provision/oomd-dropins`); `RowsRequiredHostTest` pins its format. No rehearsal check reads it yet (the U5 rehearsal is not in code; `pending-seams.tsv` is ratcheted by `v2/arch-tests` for methods only).
 
 C-134N 6 / C-V2-LAYOUT-B: the `controller-deploy` row is dropped too (a root owner act; no production code issues it as uid temper), and the two C7 acts run `/usr/local/lib/temper-v2/provision/oomd-dropins on|off` (the drop-ins and `systemd-oomd` only; B5 installs it, until then the gate refuses 83: an absent program under the prefix is never exec'd). `alloc` (the two OOM-test acts, C-V2-LAYOUT-C) is `ops/v2/gate/lib/alloc`: allocate and touch `{bytes}`, nothing else; its cap-kill half is a host check in the rehearsal's C-rows.
 
