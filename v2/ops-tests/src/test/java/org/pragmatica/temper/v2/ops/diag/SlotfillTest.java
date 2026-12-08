@@ -61,6 +61,6 @@ class SlotfillTest {
         var out = run(ago(400) + "\t" + ago(400) + "\t" + ago(380),
                       ago(390) + "\t" + ago(375) + "\t" + ago(370));
 
-        assertThat(out).isEqualTo("window 30m fills=1 p50=5 p90=5");
+        assertThat(out).isEqualTo("window 30m fills=1 p50=5.0 p90=5.0");
     }
 }
