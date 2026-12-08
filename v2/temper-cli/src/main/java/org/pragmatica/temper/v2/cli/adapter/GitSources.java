@@ -1,6 +1,8 @@
 package org.pragmatica.temper.v2.cli.adapter;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -10,6 +12,7 @@ import org.pragmatica.lang.Functions.ThrowingFn0;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.cli.MutantsFile;
 import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.Sources;
 
@@ -25,8 +28,41 @@ import org.pragmatica.temper.v2.cli.Sources;
 /// before the bundle, the agent after the checkout.
 /// Standard error is read after standard output: git writes only a line to it, so it never fills while output is pending.
 public sealed interface GitSources {
-    Sources GIT = (directory, base) -> clean(directory).flatMap(_ -> head(directory))
-                                            .flatMap(head -> bundled(directory, base, head));
+    Sources GIT = new Working();
+
+    /// The working directory as a source: the bundle of its `<base>..HEAD`, and the one definitions file of a mutate (C-MUTATE-WIRE), which must be `.temper/mutants.json` of the directory.
+    record Working() implements Sources {
+        @Override
+        public Result<Sources.Bundle> bundle(String directory, String base) {
+            return clean(directory).flatMap(_ -> head(directory))
+                        .flatMap(head -> bundled(directory, base, head));
+        }
+
+        @Override
+        public Result<String> definitions(String directory, String spec) {
+            return fixed(directory, spec).flatMap(GitSources::readText);
+        }
+    }
+
+    private static Result<Path> fixed(String directory, String spec) {
+        var expected = Path.of(directory).resolve(MutantsFile.FIXED).toAbsolutePath().normalize();
+
+        return Path.of(spec)
+                   .toAbsolutePath()
+                   .normalize()
+                   .equals(expected)
+               ? Result.success(expected)
+               : Refusal.usage("mutate: --spec must be the file " + MutantsFile.FIXED
+                              + " of --src (" + expected
+                              + "): the definitions travel in the source at the submitted sha, not " + spec).result();
+    }
+
+    private static Result<String> readText(Path file) {
+        return Result.lift(failure -> Refusal.usage("mutate: cannot read " + MutantsFile.FIXED
+                                                   + " (" + file
+                                                   + "): " + failure.getMessage()),
+                           () -> Files.readString(file));
+    }
 
     /// What a finished git left: its exit status, its standard output as bytes and its standard error as text.
     record Ran(int exit, byte[] output, String errors) {

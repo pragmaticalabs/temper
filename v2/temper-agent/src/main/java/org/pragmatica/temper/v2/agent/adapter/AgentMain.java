@@ -157,7 +157,8 @@ public sealed interface AgentMain {
                                         .or(() -> ReportFindings.reportFindings(onHost(host,
                                                                                        dir.resolve("ws")),
                                                                                 onHost(host,
-                                                                                       dir.resolve("out")))),
+                                                                                       dir.resolve("out")),
+                                                                                System.err::println)),
                                    DiskArchiveStore.diskArchiveStore(onDisk));
         var client = HttpClient.newBuilder().connectTimeout(HttpRecordTransport.TIMEOUT).build();
         var uploads = worker("temper-agent-uploads");
