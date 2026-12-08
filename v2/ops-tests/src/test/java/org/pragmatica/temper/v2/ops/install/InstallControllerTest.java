@@ -381,6 +381,7 @@ class InstallControllerTest {
         var aside = Files.createDirectory(tmp.resolve("aside"));
 
         writable(dest);
+        writable(dest.resolve("application"));  // a directory moved to another parent has its `..` rewritten
         Files.move(dest.resolve("application"), aside.resolve("application"));
         Files.createSymbolicLink(dest.resolve("application"), aside.resolve("application"));
 
