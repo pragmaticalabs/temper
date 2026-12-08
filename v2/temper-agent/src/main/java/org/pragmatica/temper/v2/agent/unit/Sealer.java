@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent.unit;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
@@ -211,15 +212,24 @@ public record Sealer(CommandRunner runner,
                                                      List.of()));
     }
 
-    /// The report file a failed read names, by the type of the cause (`ReportUnreadable`, alone or inside a composite of several).
+    /// The report file a failed read names, by the type of the cause (`ReportUnreadable`, alone or inside nested composites).
     private static Option<String> unreadableFile(Cause cause) {
-        return cause.stream()
-                    .filter(ReportUnreadable.class::isInstance)
-                    .map(ReportUnreadable.class::cast)
-                    .map(ReportUnreadable::file)
-                    .findFirst()
-                    .map(Option::some)
-                    .orElseGet(Option::none);
+        return leaves(cause).filter(ReportUnreadable.class::isInstance)
+                     .map(ReportUnreadable.class::cast)
+                     .map(ReportUnreadable::file)
+                     .findFirst()
+                     .map(Option::some)
+                     .orElseGet(Option::none);
+    }
+
+    /// The causes that are no composite: a composite's `stream()` gives its parts one level down, and `allOf` nests (a report, then its tree, then the trees), so a part that is not the cause itself is read again.
+    private static Stream<Cause> leaves(Cause cause) {
+        var parts = cause.stream().toList();
+
+        return parts.size() == 1 && parts.getFirst() == cause
+               ? Stream.of(cause)
+               : parts.stream()
+                      .flatMap(Sealer::leaves);
     }
 
     /// The record is there and not durable: the same bytes are forced and the directory synced again, then marked, then released.
