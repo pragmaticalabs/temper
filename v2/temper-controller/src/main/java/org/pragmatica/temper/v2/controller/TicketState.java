@@ -12,14 +12,23 @@ public sealed interface TicketState {
     String text();
 
     /// `WAITING`; `refusal` is the reason of the last `refused[]` that returned the offer, open as `offer-refused` (§9) until
-    /// the next offer.
-    record Waiting(Option<String> refusal) implements TicketState {
+    /// the next offer. `since` is `eligible_since` of a ticket that RETURNED to `WAITING` (a refused or lapsed offer): the time from which it is
+    /// eligible again; absent for a ticket that has not left the queue, whose eligibility starts at its submit time (C-V277-R1).
+    record Waiting(Option<String> refusal, Option<UtcInstant> since) implements TicketState {
         public static Waiting waiting() {
-            return new Waiting(Option.none());
+            return new Waiting(Option.none(), Option.none());
         }
 
-        public static Waiting waitingAfterRefusal(String reason) {
-            return new Waiting(Option.some(reason));
+        public static Waiting waiting(Option<String> refusal, Option<UtcInstant> since) {
+            return new Waiting(refusal, since);
+        }
+
+        public static Waiting waitingSince(UtcInstant at) {
+            return new Waiting(Option.none(), Option.some(at));
+        }
+
+        public static Waiting waitingAfterRefusal(String reason, UtcInstant at) {
+            return new Waiting(Option.some(reason), Option.some(at));
         }
 
         @Override

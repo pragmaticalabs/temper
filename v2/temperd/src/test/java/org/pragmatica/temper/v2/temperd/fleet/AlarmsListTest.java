@@ -1,8 +1,10 @@
 package org.pragmatica.temper.v2.temperd.fleet;
 
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.pragmatica.temper.v2.controller.TicketState.Waiting;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -25,7 +27,7 @@ class AlarmsListTest extends FleetTestBase {
         controllerStartedAgo(3600);
         insertHost(HOST_A, 300, 1000);
         insertHost(HOST_B, "ACTIVE", 5, 1000, List.of("reserve-low"), List.of("held00000001"), null);
-        insertTicket("refused00000", 10, 10, Waiting.waitingAfterRefusal("no-room"));
+        insertTicket("refused00000", 10, 10, Waiting.waitingAfterRefusal("no-room", UtcInstant.utcInstant(Instant.now()).unwrap()));
         insertTicket("huge00000000", 5000, 20, Waiting.waiting());
 
         assertThat(alarmIds()).containsExactlyInAnyOrder("host-stale(host-a)",

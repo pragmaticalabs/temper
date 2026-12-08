@@ -28,6 +28,11 @@ confirm each line below. A check that disagrees is a finding for the fake, not a
 - root-io `host-read` runs the tool by absolute path (/usr/bin/systemctl, docker, ps, id) with a fixed environment; a missing tool is UNREADABLE.
 - After rollback the record is `v1-record.rolled-back.<time>` plus a one-line tombstone in `v1-record` (root-io has no rename or delete): a second
   rollback finds no record, a second v1-stop is allowed. [guess]
+- G-S4, slot-unfilled (C-QUEUE-CONVOY): with one free slot on the rehearsal host and 200 WAITING tickets queued behind it, a ticket starts within 10 s of
+  the slot freeing (measure p50/p90/max from the three poll instants: slot released, offer in the answer, `running[]` in the answer), and `temper alarms`
+  shows no `slot-unfilled(<host>)`. Then stop the polls of that host for 35 s with the slot free and a waiting ticket (waiting more than 30 s):
+  `slot-unfilled(<host>)` opens by 40 s and closes within one period of the poll resuming. A check that disagrees is a finding for the test, not a pass.
+  [unverified until run on the rehearsal host; the alarm's reference for "free for 30 s" is the age of the host's last poll, a guess recorded at `Alarms.SLOT_UNFILLED`]
 
 ## Trust (item 5, root-io)
 - Install the cutover scripts, lists and ../lib/root-io under /usr/local/lib/temper-v2/ (C-V2-LAYOUT), root-owned and not group/other-writable
