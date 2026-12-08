@@ -24,7 +24,13 @@ public record Report(long h,
                      Option<UtcInstant> reservedAt,
                      boolean reserving) {
     public static Report report(long h, long free, List<String> localAlarms, List<TicketId> revokedHeld) {
-        return new Report(h, free, List.copyOf(localAlarms), List.copyOf(revokedHeld), Option.none(), Option.none(), false);
+        return new Report(h,
+                          free,
+                          List.copyOf(localAlarms),
+                          List.copyOf(revokedHeld),
+                          Option.none(),
+                          Option.none(),
+                          false);
     }
 
     /// The report of a poll at `at` that follows `previous`: a `free` above the previous one (or no previous report) is a release at `at`.
@@ -40,8 +46,7 @@ public record Report(long h,
                           List.copyOf(revokedHeld),
                           released(free, previous, at),
                           previous.flatMap(Report::reservedAt),
-                          previous.map(Report::reserving)
-                                  .or(false));
+                          previous.map(Report::reserving).or(false));
     }
 
     private static Option<UtcInstant> released(long free, Option<Report> previous, UtcInstant at) {
