@@ -20,7 +20,7 @@ class TemperdInstallTest {
     Path work;
 
     private InstallFixture fx() throws Exception {
-        return new InstallFixture(work);
+        return InstallFixture.forTemperd(work);
     }
 
     private static void assertNothingMutated(String trace) {
@@ -311,7 +311,7 @@ class TemperdInstallTest {
 
         Files.writeString(mutant, mutated);
 
-        var fx = new InstallFixture(Files.createDirectories(work.resolve("host")));
+        var fx = InstallFixture.forTemperd(Files.createDirectories(work.resolve("host")));
 
         assertThat(fx.temperd(mutant, true).rc()).isZero();
         assertThat(fx.file(InstallFixture.UNIT).lines().filter(l -> l.startsWith("ExecStartPre=")).toList())
@@ -395,7 +395,7 @@ class TemperdInstallTest {
 
         Files.writeString(mutant, mutated);
 
-        var fx = new InstallFixture(Files.createDirectories(work.resolve("host")));
+        var fx = InstallFixture.forTemperd(Files.createDirectories(work.resolve("host")));
 
         assertThat(fx.temperd(mutant, true).rc()).isZero();
         assertThatThrownBy(() -> Rotation.assertRefused(fx, mutant)).isInstanceOf(AssertionError.class);
@@ -405,7 +405,7 @@ class TemperdInstallTest {
     @Test
     void thePortsOfV1sDatabasesAreRefused() throws Exception {
         for (var port : List.of("55432", "55433")) {
-            var fx = new InstallFixture(Files.createTempDirectory(work, "p"));
+            var fx = InstallFixture.forTemperd(Files.createTempDirectory(work, "p"));
 
             fx.plant(InstallFixture.NAMES_FILE, "user temper\ndb temper\nport " + port + "\n");
 
@@ -521,7 +521,7 @@ class TemperdInstallTest {
 
         Files.writeString(mutant, mutated);
 
-        var fx = new InstallFixture(Files.createDirectories(work.resolve("host")));
+        var fx = InstallFixture.forTemperd(Files.createDirectories(work.resolve("host")));
 
         assertThat(fx.temperd(mutant, true).rc()).as("the post-check refuses it too").isEqualTo(4);
         assertThatThrownBy(() -> G4.assertHolds(fx)).isInstanceOf(AssertionError.class);
