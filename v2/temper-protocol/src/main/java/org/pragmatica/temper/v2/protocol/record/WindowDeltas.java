@@ -8,7 +8,8 @@ import org.pragmatica.temper.v2.protocol.check.Components;
 /// The counter deltas a window value was computed from (AD5a, "the inputs"), carried beside it in the record: `vmstatOomKill`
 /// is `V`, `rootChildren` the hierarchical `memory.events` of each root child X, `queueOomLocal` the `oom` of
 /// `memory.events.local` of `temper.slice`, `ownOom` and `ownOomKill` those of the run's own subtree, `depOomKill` the
-/// standing dependencies' `oom_kill`, `dockerRestarted` the `NRestarts` or `ActiveEnterTimestamp` change of
+/// standing dependencies' `oom_kill`, `serviceOomKill` the `oom_kill` of the cgroup that holds `temper-docker.service` (the
+/// unit, the job containers beside it and every other unit in it), `dockerRestarted` the `NRestarts` or `ActiveEnterTimestamp` change of
 /// `temper-docker.service`, `journalGlobalKill` the journal's `Out of memory: Killed process` line. Information for the
 /// reader; the verdict reads only the window value.
 public record WindowDeltas(long vmstatOomKill,
@@ -17,6 +18,7 @@ public record WindowDeltas(long vmstatOomKill,
                            long ownOom,
                            long ownOomKill,
                            long depOomKill,
+                           long serviceOomKill,
                            boolean dockerRestarted,
                            boolean journalGlobalKill) {
     public WindowDeltas(long vmstatOomKill,
@@ -25,6 +27,7 @@ public record WindowDeltas(long vmstatOomKill,
                         long ownOom,
                         long ownOomKill,
                         long depOomKill,
+                        long serviceOomKill,
                         boolean dockerRestarted,
                         boolean journalGlobalKill) {
         rootChildren = List.copyOf(rootChildren);
@@ -34,6 +37,7 @@ public record WindowDeltas(long vmstatOomKill,
         this.ownOom = ownOom;
         this.ownOomKill = ownOomKill;
         this.depOomKill = depOomKill;
+        this.serviceOomKill = serviceOomKill;
         this.dockerRestarted = dockerRestarted;
         this.journalGlobalKill = journalGlobalKill;
         Components.nonNull(this);
@@ -45,6 +49,7 @@ public record WindowDeltas(long vmstatOomKill,
                                             long ownOom,
                                             long ownOomKill,
                                             long depOomKill,
+                                            long serviceOomKill,
                                             boolean dockerRestarted,
                                             boolean journalGlobalKill) {
         return new WindowDeltas(vmstatOomKill,
@@ -53,13 +58,14 @@ public record WindowDeltas(long vmstatOomKill,
                                 ownOom,
                                 ownOomKill,
                                 depOomKill,
+                                serviceOomKill,
                                 dockerRestarted,
                                 journalGlobalKill);
     }
 
     /// The window with every counter at zero.
     public static WindowDeltas quiet() {
-        return windowDeltas(0, List.of(), 0, 0, 0, 0, false, false);
+        return windowDeltas(0, List.of(), 0, 0, 0, 0, 0, false, false);
     }
 
     /// One root child X (a top-level slice or `init.scope`): `Δk` and `Δo` of its hierarchical `memory.events`.

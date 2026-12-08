@@ -17,8 +17,7 @@ import static org.pragmatica.lang.Option.some;
 /// The record's typed builder. It holds the job book's fields (who ran it, where, under which epoch and agent, when it was
 /// submitted, whether a cancel was requested) and takes the unit's own facts (`SealFacts`) in `record`: the exit, its `rc`, the unit's
 /// start and end, the window, and the run's findings (`RecordFindings`: the test counts, the manifest result and the summary, VR1-VR3)
-/// in `record`; none of those has a default here, so a record is never built on a made-up zero. The mutate block (VR6, §8) is not
-/// this package's and stays none; the archive's pointer is the one the seal gives (the archive is built before the record, so the
+/// in `record`; none of those has a default here, so a record is never built on a made-up zero. The mutate block (VR6, §8) is the findings' (C-MUTATE-WIRE-2: `ReportFindings` reads the rows the driver sealed); the archive's pointer is the one the seal gives (the archive is built before the record, so the
 /// pointer is in the bytes the record's hash covers). MARKED GUESS: `diskFreeEnd` stays none, because the workspace path it is read
 /// from is the job book's.
 public record RecordBuilder(TicketId id,
@@ -76,7 +75,7 @@ public record RecordBuilder(TicketId id,
                                          findings.counts(),
                                          findings.manifest(),
                                          findings.summary(),
-                                         none(),
+                                         findings.mutate(),
                                          archive,
                                          findings.absence());
     }

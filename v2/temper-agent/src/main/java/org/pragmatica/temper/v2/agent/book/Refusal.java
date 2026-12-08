@@ -7,6 +7,7 @@ import org.pragmatica.temper.v2.protocol.spec.RefusalReason;
 /// `RefusalReason` table (C-S2-WP3-GAPS G-c): the agent holds no spelling of its own.
 public enum Refusal {
     NO_RUN_DEADLINE(RefusalReason.NO_RUN_DEADLINE),
+    RUN_DEADLINE_OVER_MAX(RefusalReason.RUN_DEADLINE_OVER_MAX),
     EXCLUSIVE_NOT_ALONE(RefusalReason.EXCLUSIVE_NEEDS_EMPTY_BOOK),
     NON_POSITIVE_BUDGET(RefusalReason.NON_POSITIVE_BUDGET),
     OVER_SCORE_BOUND(RefusalReason.BUDGET_OVER_SCORE_BOUND),

@@ -34,6 +34,8 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout) {
     /// The job's temp dir, the unit's `TMPDIR`. `WriteRoots.JOB_TEMP` is this value: one constant, two readers (the unit's argv and the
     /// disk guard's roots). It is defined here because the unit layer sits below the adapters, which are the only importers of it.
     public static final String JOB_TEMP = "/tmp";
+    /// The memory the mutate driver itself needs inside the unit (`D` of the cgroup tree, MU1): the driver's JVM and its stdin-held builds' launch. MARKED GUESS: 512 MiB; a measurement on a host settles it.
+    public static final long MUTATE_DRIVER_NEED = 512L<< 20;
     private static final long GIB = 1L<< 30;
     private static final String PROGRAM = "systemd-run";
 
@@ -110,7 +112,7 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout) {
                                .flatMap(UnitArgv::property),
                          environment(id, spec).map(UnitArgv::setenv),
                          Stream.of(jobScript),
-                         runPhase(id, spec, bundle))
+                         runPhase(id, spec, bundle, budget))
                      .flatMap(parts -> parts)
                      .toList();
     }
@@ -119,7 +121,7 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout) {
     /// vector knows the layout: the ticket's workspace, out directory, head and mirror; the forced Maven repository (`MavenArgs`); `--bundle` only for a bundle source, which is
     /// what turns the gate on (a sha source has none: `gate=none`); the repeat count; the effective-POM step (`--pom-arg`, one token each: the planner's step, whose program `mvn` is the unit's own, run by `job.sh` in the unit so the
     /// agent never runs the build tool; none when the spec reaches no test phase); and, after `--`, the Maven arguments of the spec. No `--no-gate`: nothing in a spec carries it yet.
-    private Stream<String> runPhase(TicketId id, Spec spec, Option<String> bundle) {
+    private Stream<String> runPhase(TicketId id, Spec spec, Option<String> bundle, long budget) {
         return layout.stream()
                      .flatMap(where -> Stream.of(Stream.of("--phase", "run"),
                                                  Stream.of("--ws",
@@ -139,9 +141,19 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout) {
                                                  pomStep(id,
                                                          spec,
                                                          where.workspaces() + "/" + id.text()),
+                                                 mutateStep(spec.kind(),
+                                                            budget),
                                                  Stream.of("--"),
                                                  spec.mavenArguments().stream())
                                              .flatMap(part -> part));
+    }
+
+    /// A `mutate` job's flags (C-MUTATE-WIRE): the unit's budget `b` and the driver's need `D`, which `job.sh` writes into the job file and hands over to `temper-agent mutate`; no other kind carries them, so
+    /// `job.sh` runs `mvn` itself for every other kind. The wire kind is the only switch: nothing else in a spec says a ticket is a mutate.
+    private static Stream<String> mutateStep(JobKind kind, long budget) {
+        return kind == JobKind.MUTATE
+               ? Stream.of("--mutate-budget", Long.toString(budget), "--mutate-need", Long.toString(MUTATE_DRIVER_NEED))
+               : Stream.empty();
     }
 
     /// The effective-POM step as `--pom-arg <token>` pairs, `${ws}` replaced by the ticket's workspace; the program, `mvn`, is the unit's own call (`job.sh`).

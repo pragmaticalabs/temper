@@ -30,6 +30,10 @@ final class WindowFixture {
 
     static final String DOCKER_GROUP = "/user.slice/user-1001.slice/user@1001.service/app.slice/temper-docker.service";
 
+    /// The cgroup layout rehearsed on r1 (rootless docker, driver cgroupfs): the user manager sits inside `temper.slice`, and the
+    /// containers sit in `app.slice` beside the docker unit, not inside it.
+    static final String R1_DOCKER_GROUP = "/temper.slice/user@1001.service/app.slice/temper-docker.service";
+
     private final Path root;
     private final FakeHost host;
     private final List<List<String>> calls = new ArrayList<>();
@@ -128,7 +132,33 @@ final class WindowFixture {
 
         return controlGroup.isEmpty()
                ? this
-               : own(controlGroup.substring(1), 0, oomKill);
+               : own(controlGroup.substring(1), 0, oomKill).serviceEvents(controlGroup, 0, oomKill);
+    }
+
+    /// The `memory.events` of the cgroup that holds the docker unit (its `app.slice`): hierarchical, so it counts the unit, the
+    /// containers beside it and any other unit in it.
+    WindowFixture serviceEvents(String dockerGroup, long oom, long oomKill) {
+        return own(parentOf(dockerGroup).substring(1), oom, oomKill);
+    }
+
+    /// A cgroup that sits beside the docker unit in its `app.slice` (a container's `<64-hex id>`, or another user unit).
+    WindowFixture beside(String dockerGroup, String name, long oom, long oomKill) {
+        return own(parentOf(dockerGroup).substring(1) + "/" + name, oom, oomKill);
+    }
+
+    /// A cgroup beside the docker unit that is gone at the end: a killed container's directory goes with it.
+    WindowFixture goneBeside(String dockerGroup, String name) {
+        try (var walk = Files.walk(onDisk(HostPath.cgroupRoot() + parentOf(dockerGroup) + "/" + name))) {
+            walk.sorted(Comparator.reverseOrder()).forEach(WindowFixture::delete);
+
+            return this;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static String parentOf(String group) {
+        return group.substring(0, group.lastIndexOf('/'));
     }
 
     /// The unit's `ControlGroup` climbs out of the cgroup root, and an events file sits where that climb would land.

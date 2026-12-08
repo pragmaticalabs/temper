@@ -7,7 +7,7 @@ only with `--live`. Live, the whole plan is read BEFORE the first write: any REF
 reads its own result first.
 
 Every read of the host and every file write goes through root-io (C-ROOT-IO), found at ../lib/root-io beside this file: no file operation is
-made here. Host tools (docker, systemctl, useradd) are run as subprocesses with a fixed environment, as the provisioner runs useradd.
+made here, and no host process is started here: root-io's `host-exec` runs a tool of its fixed table with an argv of that tool's shapes, and refuses the rest (C-V269-R3).
 
   temper-install SUBCOMMAND [options] [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
 
@@ -33,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 ROOT_IO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "root-io"))
 LIB = "/usr/local/lib/temper-v2"  # C-V2-LAYOUT
@@ -64,13 +65,6 @@ class Ctx:
 
     def tool(self, name):
         return os.path.join(self.tools, name) if self.tools else REAL_TOOLS[name]
-
-    def run(self, name, *argv, ok=(0,)):
-        r = subprocess.run([self.tool(name)] + list(argv), env={"PATH": FIXED_PATH, "LC_ALL": "C"}, stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, check=False)
-        if r.returncode not in ok:
-            raise Failed("%s %s: rc %d: %s" % (name, " ".join(argv[:3]), r.returncode, (r.stderr or r.stdout).strip()[:200]))
-        return r
 
 
 def real_root(root):
@@ -117,8 +111,8 @@ def mode_of(ctx, path):
 
 
 def host_read(ctx, name, *argv):
-    """a host command's answer through root-io: (True, stdout) or (False, b"") when the tool's table says ABSENT; UNREADABLE is a REFUSE."""
-    r = rio(ctx, "host-read", "--", ctx.tool(name), *argv)
+    """a host command's answer through root-io host-exec: (True, stdout) or (False, b"") when the tool's table says ABSENT; UNREADABLE is a REFUSE."""
+    r = rio(ctx, "host-exec", "--", ctx.tool(name), *argv)
     return (False, b"") if r.returncode == 10 else (True, check(ctx, r, "host-read " + name).stdout)
 
 
@@ -191,6 +185,287 @@ SUBCOMMANDS = {}  # name -> (add_args(parser), steps(args)): steps are (name, pl
 
 
 # ==== BEGIN subcommand: controller, terms (lane gap5b: INSTALL C2, C3) ====
+import hashlib
+import io
+import posixpath
+import zipfile
+import zlib
+
+SHA_ARG = re.compile(r"^[0-9a-f]{64}$")
+TIP_ARG = re.compile(r"^[0-9a-f]{40}$")
+
+
+def list_names(ctx, path):
+    r = rio(ctx, "read", "--list", path)
+    return [] if r.returncode == 10 else check(ctx, r, "read --list " + path).stdout.decode("utf-8", "replace").split("\n")[:-1]
+
+
+def sha_arg(value):
+    if not SHA_ARG.match(value):
+        raise argparse.ArgumentTypeError("64 lowercase hex")
+    return value
+
+
+def tip_arg(value):
+    if not TIP_ARG.match(value):
+        raise argparse.ArgumentTypeError("40 lowercase hex")
+    return value
+
+
+def zip_arg(value):
+    if not value.startswith("/") or posixpath.normpath(value) != value:
+        raise argparse.ArgumentTypeError("a plain absolute path")
+    return value
+
+
+# ---- C2: controller (temper-install controller ZIP --sha256 HEX --tip TIP): the release archive, unpacked by root-io into /srv/temper/controller-<TIP>
+# (root-owned, a-w); every lib jar is checked against the archive's SHA256SUMS before and after; the link /srv/temper/controller moves LAST.
+
+
+SRV = "/srv/temper"
+CONTROLLER_LINK = SRV + "/controller"
+SUMS_LINE = re.compile(r"^([0-9a-f]{64})  lib/([^/\\\x00-\x1f][^/\\\x00-\x1f]*)$")
+
+
+def sha256_hex(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def parse_sums(data):
+    """{jar name: sha256} of an archive's SHA256SUMS (`<hex>  lib/<name>`); REFUSE for a line off that form, a name twice, or no line."""
+    try:
+        lines = data.decode("ascii").splitlines()
+    except UnicodeDecodeError:
+        raise Refuse("SHA256SUMS is not ASCII")
+    sums = {}
+    for line in lines:
+        m = SUMS_LINE.match(line)
+        if m is None:
+            raise Refuse("SHA256SUMS line %r is not '<sha256>  lib/<name>'" % line[:80])
+        if m.group(2) in sums:
+            raise Refuse("SHA256SUMS lists lib/%s twice" % m.group(2))
+        sums[m.group(2)] = m.group(1)
+    if not sums:
+        raise Refuse("SHA256SUMS lists no jar")
+    return sums
+
+
+def check_lib(sums_bytes, jars, where):
+    """every jar of lib/ is listed with its hash, and every listed jar is there (both directions): REFUSE otherwise. jars = {name: bytes}."""
+    sums = parse_sums(sums_bytes)
+    for name in sorted(set(jars) - set(sums)):
+        raise Refuse("%s: lib/%s is not in SHA256SUMS" % (where, name))
+    for name in sorted(set(sums) - set(jars)):
+        raise Refuse("%s: SHA256SUMS lists lib/%s, which is absent" % (where, name))
+    for name, want in sorted(sums.items()):
+        if sha256_hex(jars[name]) != want:
+            raise Refuse("%s: lib/%s differs from SHA256SUMS" % (where, name))
+
+
+def parents_of(path):
+    """every directory above `path`: a/b/c -> a, a/b"""
+    parts = path.split("/")
+    return ["/".join(parts[:j]) for j in range(1, len(parts))]
+
+
+def archive_files(data):
+    """({path: bytes} of every file the archive holds, {path} of every directory it holds or implies); REFUSE for an archive that is not a readable zip."""
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+        files = {i.filename: zf.read(i) for i in zf.infolist() if not i.is_dir()}
+        dirs = {i.filename.rstrip("/") for i in zf.infolist() if i.is_dir()}
+        dirs |= {d for f in files for d in parents_of(f)}
+        return files, dirs
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, ValueError, zlib.error) as e:
+        raise Refuse("the archive is not a readable zip: %s" % e)
+
+
+def controller_dest(ctx):
+    return SRV + "/controller-" + ctx.args.tip
+
+
+def controller_source(ctx):
+    """(archive bytes, its SHA256SUMS bytes), after every check that needs no write: the sha256 against argv and the release file, the lib jars against the sums."""
+    a = ctx.args
+    zip_bytes = read_bytes(ctx, a.zip)
+    if zip_bytes is None:
+        raise Refuse("%s does not exist" % a.zip)
+    got = sha256_hex(zip_bytes)
+    if got != a.sha256:
+        raise Refuse("the sha256 of %s is %s, not --sha256 %s" % (a.zip, got, a.sha256))
+    release = os.path.dirname(a.zip) + "/RELEASE-%s.sha256" % a.tip
+    text = read_bytes(ctx, release)
+    if text is None:
+        raise Refuse("%s is missing: the build's release file sits beside the archive" % release)
+    stated = [l.split("  ", 1)[0] for l in text.decode("utf-8", "replace").splitlines() if l.endswith("  " + os.path.basename(a.zip))]
+    if stated != [a.sha256]:
+        raise Refuse("%s does not state sha256 %s for %s" % (release, a.sha256, os.path.basename(a.zip)))
+    files, dirs = archive_files(zip_bytes)
+    sums = files.get("SHA256SUMS")
+    if sums is None:
+        raise Refuse("the archive has no SHA256SUMS")
+    check_lib(sums, {n[4:]: b for n, b in files.items() if n.startswith("lib/")}, "the archive")
+    return zip_bytes, sums, files, dirs
+
+
+def check_tree(ctx, root, files, dirs, allow_missing=False):
+    """the tree at `root` holds exactly `files` ({path: bytes}) in `dirs` ({path}), byte for byte, and nothing else; with allow_missing a file or directory
+    may be absent (an interrupted install). REFUSE naming the first path off."""
+    def walk(rel):
+        here = root + ("/" + rel if rel else "")
+        names = list_names(ctx, here)
+        for name in names:
+            path = rel + "/" + name if rel else name
+            if path in files:
+                data = read_bytes(ctx, root + "/" + path)
+                if data is None:
+                    raise Refuse("%s/%s vanished while it was read" % (root, path))
+                if data != files[path]:
+                    raise Refuse("%s/%s differs from the archive's" % (root, path))
+            elif path in dirs:
+                walk(path)
+            else:
+                raise Refuse("%s/%s is not in the archive" % (root, path))
+        if not allow_missing:
+            for want in sorted(files.keys() | dirs):
+                if posixpath.dirname(want) == rel and posixpath.basename(want) not in names:
+                    raise Refuse("%s/%s is missing" % (root, want))
+    walk("")
+
+
+def verify_installed(ctx, dest, s):
+    """the installed tree is this release's: its SHA256SUMS is the archive's, every jar on disk matches it, and EVERY file the archive holds is there byte for
+    byte (application/, bin/, lib/, everything) with no file or directory the archive does not hold. REFUSE (Failed once acting)."""
+    sums, files, dirs = s[1], s[2], s[3]
+    have = read_bytes(ctx, dest + "/SHA256SUMS")
+    if have != sums:
+        raise Refuse("%s/SHA256SUMS is missing or differs from the archive's" % dest)
+    jars = {}
+    for name in list_names(ctx, dest + "/lib"):
+        data = read_bytes(ctx, dest + "/lib/" + name)
+        if data is None:
+            raise Refuse("%s/lib/%s vanished while it was read" % (dest, name))
+        jars[name] = data
+    check_lib(sums, jars, dest)
+    check_tree(ctx, dest, files, dirs)
+
+
+def plan_controller_dir(ctx, s):
+    dest = controller_dest(ctx)
+    if not exists(ctx, dest):
+        return "DO", "unpack the archive into %s (root-owned, a-w)" % dest, "rm -r " + dest
+    verify_installed(ctx, dest, s)
+    return "SKIP", "%s holds this release" % dest, ""
+
+
+def act_controller_dir(ctx, s):
+    dest = controller_dest(ctx)
+    if not exists(ctx, SRV):
+        check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", SRV), "mkdir " + SRV)
+    check(ctx, rio(ctx, "install-archive", "--sha256", ctx.args.sha256, dest, data=s[0]), "install-archive " + dest)
+    try:
+        verify_installed(ctx, dest, s)
+    except Refuse as e:
+        raise Failed("%s: the installed tree is not the release (%s); the link was NOT moved" % (dest, e))
+
+
+def plan_controller_link(ctx, s):
+    if "controller" in list_names(ctx, SRV):
+        r = rio(ctx, "read", "--mode", CONTROLLER_LINK)  # root-io answers a link leaf with REFUSE "symlink at ..."; only a non-link answers rc 0
+        if r.returncode == 0:
+            raise Refuse("%s exists and is not a link" % CONTROLLER_LINK)
+        if not (r.returncode == 12 and b"symlink" in (r.stderr or b"")):
+            check(ctx, r, "read --mode " + CONTROLLER_LINK)
+    return "DO", "link %s -> controller-%s (last, atomically replacing a link)" % (CONTROLLER_LINK, ctx.args.tip), "link %s back to the previous controller-<TIP>" % CONTROLLER_LINK
+
+
+def act_controller_link(ctx, s):
+    check(ctx, rio(ctx, "symlink", "controller-" + ctx.args.tip, CONTROLLER_LINK), "symlink " + CONTROLLER_LINK)
+
+
+
+
+
+
+
+# ---- C3: terms (temper-install terms --src SRC --tip TIP): LIB/terms/temper-terms from v2/temper-terms/src/main/python at TIP, by root-io from git
+# objects; root never runs the temper-owned copy.
+TERMS_SUBDIR = "v2/temper-terms/src/main/python"
+TERMS_DEST = LIB + "/terms"
+
+
+def terms_source(ctx):
+    """{path: (mode, bytes)} of the commit's temper-terms tree, from git objects; REFUSE for a commit without it."""
+    a = ctx.args
+    r = rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, "--list")
+    out = b"" if r.returncode == 10 else check(ctx, r, "commit " + a.tip).stdout
+    listing = {l.split(" ", 1)[1]: int(l.split(" ", 1)[0], 8) for l in out.decode("utf-8", "replace").splitlines()}
+    if not listing:
+        raise Refuse("the commit holds no files under %s" % TERMS_SUBDIR)
+    files = {}
+    for path, mode in listing.items():
+        files[path] = (mode, check(ctx, rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, path), "commit file " + path).stdout)
+    return files
+
+
+def terms_matches(ctx, files):
+    """every file of the commit is installed with its bytes and mode, owned by the trusted uid, and nothing else is in LIB/terms."""
+    if set(list_names(ctx, TERMS_DEST)) != {p.split("/")[0] for p in files}:
+        return False
+    for path, (mode, data) in files.items():
+        if read_bytes(ctx, TERMS_DEST + "/" + path) != data or mode_of(ctx, TERMS_DEST + "/" + path) != (mode & 0o777, ctx.trusted_uid):
+            return False
+    return True
+
+
+def plan_terms(ctx, files):
+    if not exists(ctx, LIB):
+        raise Refuse("%s is absent: the provisioner installs it first" % LIB)
+    if not exists(ctx, TERMS_DEST):
+        return "DO", "install %s from the commit into %s (root-owned)" % (TERMS_SUBDIR, TERMS_DEST), "rm -r " + TERMS_DEST
+    if not terms_matches(ctx, files):
+        # an install that was killed part way leaves a strict part of the commit's tree (an empty directory, some of its files): root-io completes it.
+        # Anything else (a differing byte, a name the commit does not hold) is foreign: no upgrade path.
+        paths = {p: d for p, (m, d) in files.items()}
+        try:
+            check_tree(ctx, TERMS_DEST, paths, {d for p in paths for d in parents_of(p)}, allow_missing=True)
+        except Refuse as e:
+            raise Refuse("%s exists and differs from the commit (%s); no upgrade path. Recovery: as root `rm -r %s`, then run this again" % (TERMS_DEST, e, TERMS_DEST))
+        return "DO", "complete the interrupted install of %s from the commit (root-owned)" % TERMS_DEST, "rm -r " + TERMS_DEST
+    return "SKIP", "%s holds the commit's temper-terms" % TERMS_DEST, ""
+
+
+def act_terms(ctx, files):
+    a = ctx.args
+    check(ctx, rio(ctx, "install-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, "--dest", TERMS_DEST), "install-from-commit")
+    if not terms_matches(ctx, files):
+        raise Failed("%s was installed but does not read back as the commit's tree" % TERMS_DEST)
+
+
+def controller_args(ap):
+    ap.add_argument("zip", type=zip_arg)
+    ap.add_argument("--sha256", required=True, type=sha_arg)
+    ap.add_argument("--tip", required=True, type=tip_arg)
+
+
+def controller_steps(ctx):
+    s = controller_source(ctx)  # every read-only check runs here, before the plan: a REFUSE writes nothing
+    return [("controller-dir", lambda c: plan_controller_dir(c, s), lambda c: act_controller_dir(c, s)),
+            ("controller-link", lambda c: plan_controller_link(c, s), lambda c: act_controller_link(c, s))]
+
+
+def terms_args(ap):
+    ap.add_argument("--src", required=True)
+    ap.add_argument("--tip", required=True, type=tip_arg)
+
+
+def terms_steps(ctx):
+    files = terms_source(ctx)
+    return [("terms", lambda c: plan_terms(c, files), lambda c: act_terms(c, files))]
+
+
+SUBCOMMANDS["controller"] = (controller_args, controller_steps)
+SUBCOMMANDS["terms"] = (terms_args, terms_steps)
 # ==== END subcommand: controller, terms ====
 
 
@@ -217,6 +492,7 @@ IMAGE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
 JAVA_HOME = re.compile(r"^/[A-Za-z0-9._/-]*$")
 IPV4 = re.compile(r"^(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]{1,2})$")
 DIGITS = re.compile(r"^[0-9]+$")
+HEALTH_URL = re.compile(r"^http://127\.0\.0\.1:[0-9]{1,5}/[A-Za-z0-9._/-]*$")
 VOLUME_LABEL = '{{index .Labels "org.pragmatica.temper"}}'
 CONTAINER_LABEL = '{{index .Config.Labels "org.pragmatica.temper"}}'
 RUNNING = "{{.State.Running}}"
@@ -237,6 +513,18 @@ def java_home_arg(v):
     return v
 
 
+def seconds_arg(v):
+    if not DIGITS.match(v) or int(v) < 1 or int(v) > 3600:
+        raise argparse.ArgumentTypeError("--ready-timeout is 1 to 3600 seconds")
+    return int(v)
+
+
+def health_url_arg(v):
+    if not HEALTH_URL.match(v):
+        raise argparse.ArgumentTypeError("--health-url is an http URL on 127.0.0.1 (the table of root-io's host-exec runs curl against nothing else)")
+    return v
+
+
 def pg_names(ctx):
     """user, db and port of temper2-pg from PG_NAMES, read through root-io; any other key, a missing key or a bad value is a REFUSE."""
     raw = read_bytes(ctx, PG_NAMES)
@@ -252,7 +540,7 @@ def pg_names(ctx):
         got[f[0]] = f[1]
     if set(got) != {"user", "db", "port"}:
         raise Refuse("%s must name user, db and port" % PG_NAMES)
-    if not SQL_NAME.match(got["user"]) or not SQL_NAME.match(got["db"]) or not got["port"].isdigit() or not 1024 <= int(got["port"]) <= 65535:
+    if not SQL_NAME.match(got["user"]) or not SQL_NAME.match(got["db"]) or not got["port"].isdigit() or int(got["port"]) < 1024 or int(got["port"]) > 65535:
         raise Refuse("%s: user and db are lower-case SQL identifiers, port is 1024-65535" % PG_NAMES)
     return {"user": got["user"], "db": got["db"], "port": int(got["port"])}
 
@@ -260,8 +548,8 @@ def pg_names(ctx):
 def add_temperd_args(ap):
     ap.add_argument("--pg-image", required=True, type=image_arg)
     ap.add_argument("--java-home", required=True, type=java_home_arg)  # [guess] Terra's launcher needs JAVA_HOME (F1); the host's JDK 25 path
-    ap.add_argument("--ready-timeout", type=int, default=120)
-    ap.add_argument("--health-url", default="http://127.0.0.1:8443/__terra/health/ready")  # [guess] plain http: terra.toml sets a port and no TLS
+    ap.add_argument("--ready-timeout", type=seconds_arg, default=120)
+    ap.add_argument("--health-url", type=health_url_arg, default="http://127.0.0.1:8443/__terra/health/ready")  # [guess] plain http: terra.toml sets a port and no TLS
 
 
 def derive(ctx, *argv):
@@ -357,9 +645,9 @@ def plan_preflight(ctx):
         mode, uid = mode_of(ctx, path)
         if mode != 0o600 or uid != ctx.trusted_uid:
             raise Refuse("%s is mode %o uid %d; it must be 0600 and owned by root (I3)" % (path, mode, uid))
-    r = ctx.run("temper-keys", "check", "controller", ok=range(0, 256))
+    r = rio(ctx, "host-exec", "--", ctx.tool("temper-keys"), "check", "controller")
     if r.returncode != 0:
-        raise Refuse("temper-keys check controller exited %d: the key set is not one generation, or not placed" % r.returncode)
+        raise Refuse("temper-keys check controller did not pass (root-io rc %d): the key set is not one generation, or not placed" % r.returncode)
     host_read(ctx, "test", "-x", CONTROLLER + "/bin/terra")  # an unreadable answer (rc 1) is a REFUSE: the controller is not installed
     ctx.figs = {"memory_max": derive(ctx, "derive", TEMPERD, "memory_max"), "memory_min": derive(ctx, "derive", TEMPERD, "memory_min"),
                 "xmx": derive(ctx, "derive", TEMPERD, "xmx"), "pg_memory": derive(ctx, "get", "P")}  # [guess] P is the database's memory
@@ -377,8 +665,13 @@ def plan_user(ctx):
     return "SKIP", "uid temperd recorded by this installer", ""
 
 
+def run_host(ctx, name, *argv):
+    """a host command that changes the host, by root-io host-exec: the table pins the tool and this argv's shape. rc 11 and 12 are a FAIL here (a write was made)."""
+    return check(ctx, rio(ctx, "host-exec", "--", ctx.tool(name), *argv), name + " " + " ".join(argv[:3]))
+
+
 def act_user(ctx):
-    ctx.run("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "temperd (installed)", "--password", "!", TEMPERD)
+    run_host(ctx, "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "temperd (installed)", "--password", "!", TEMPERD)
     record_created(ctx, TEMPERD)
 
 
@@ -409,24 +702,23 @@ def plan_pg(ctx):
 
 def port_busy(ctx, busy):
     present, out = host_read(ctx, "ss", "-ltn")
-    return present and any(busy in (" ".join(l.split()) + " ") for l in out.decode("utf-8", "replace").splitlines()[1:])
+    return present and len([l for l in out.decode("utf-8", "replace").splitlines()[1:] if busy in (" ".join(l.split()) + " ")]) > 0
 
 
 def act_pg(ctx):
-    import time
     a = ctx.args
     if PG not in docker_lines(ctx, "volume", "ls", "--format", "{{.Name}}"):
         put_file(ctx, PG_GEN, (ctx.gen + "\n").encode(), 0o644)  # a fresh pgdata is initdb'd with the password of this generation; recorded BEFORE it exists
-        ctx.run("docker", "volume", "create", "--label", PG_LABEL, PG)
+        run_host(ctx, "docker", "volume", "create", "--label", PG_LABEL, PG)
     if PG in docker_lines(ctx, "ps", "-a", "--format", "{{.Names}}"):
-        ctx.run("docker", "start", PG)
+        run_host(ctx, "docker", "start", PG)
     else:
         mem = str(ctx.figs["pg_memory"])
-        ctx.run("docker", "run", "-d", "--name", PG, "--restart", "unless-stopped", "-p", "127.0.0.1:%d:5432" % ctx.pg["port"],
+        run_host(ctx, "docker", "run", "-d", "--name", PG, "--restart", "unless-stopped", "-p", "127.0.0.1:%d:5432" % ctx.pg["port"],
                 "--cgroup-parent=system.slice", "--memory=" + mem, "--memory-swap=" + mem, "--oom-score-adj=-900", "--label", PG_LABEL,
                 "-e", "POSTGRES_USER=" + ctx.pg["user"], "-e", "POSTGRES_DB=" + ctx.pg["db"], "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/pw", "-v", PG_PW + ":/run/secrets/pw:ro", "-v", PG + ":/var/lib/postgresql/data", a.pg_image)
     for _ in range(30):
-        if ctx.run("docker", "exec", PG, "pg_isready", "-q", "-U", ctx.pg["user"], "-d", ctx.pg["db"], ok=range(0, 256)).returncode == 0:
+        if rio(ctx, "host-exec", "--", ctx.tool("docker"), "exec", PG, "pg_isready", "-q", "-U", ctx.pg["user"], "-d", ctx.pg["db"]).returncode == 0:
             return
         time.sleep(2)
     raise Failed("%s did not become ready within 60 s" % PG)
@@ -454,9 +746,8 @@ def act_unit(ctx):
 
 
 def show(ctx, *props):
-    argv = ["show"] + [x for p in props for x in ("-p", p)] + ["temperd.service"]
-    present, out = host_read(ctx, "systemctl", *argv)
-    return dict(l.split("=", 1) for l in out.decode("utf-8", "replace").splitlines() if "=" in l) if present else {}
+    present, out = host_read(ctx, "systemctl", "show", "-p", ",".join(props), "temperd.service")
+    return {l.split("=", 1)[0]: l.split("=", 1)[1] for l in out.decode("utf-8", "replace").splitlines() if "=" in l} if present else {}
 
 
 def plan_start(ctx):
@@ -468,17 +759,19 @@ def plan_start(ctx):
 
 
 def act_start(ctx):
-    import time
     a = ctx.args
-    ctx.run("systemctl", "daemon-reload")
-    ctx.run("systemctl", "enable", "--now", "temperd.service")
+    run_host(ctx, "systemctl", "daemon-reload")
+    run_host(ctx, "systemctl", "--quiet", "enable", "--now", "temperd.service")
     if ctx.was_active:
-        ctx.run("systemctl", "restart", "temperd.service")
+        run_host(ctx, "systemctl", "restart", "temperd.service")
     deadline = time.time() + a.ready_timeout
-    while ctx.run("curl", "-fsS", "--max-time", "5", a.health_url, ok=range(0, 256)).returncode != 0:
-        if time.time() >= deadline:
-            raise Failed("temperd did not become ready within %d s: %s" % (a.ready_timeout, a.health_url))
-        time.sleep(1)
+    ready = False
+    for _ in range(a.ready_timeout):
+        ready = ready or (time.time() < deadline and rio(ctx, "host-exec", "--", ctx.tool("curl"), "-fsS", "--max-time", "5", a.health_url).returncode == 0)
+        if not ready and time.time() < deadline:
+            time.sleep(1)
+    if not ready:
+        raise Failed("temperd did not become ready within %d s: %s" % (a.ready_timeout, a.health_url))
     address = pg_address(ctx)
     got = show(ctx, "User", "IPAddressDeny", "IPAddressAllow", "MemoryMax")
     if got.get("User") != TEMPERD:
@@ -489,7 +782,7 @@ def act_start(ctx):
         raise Failed("systemd reports IPAddressAllow=%r: not localhost and %s (I4)" % (got.get("IPAddressAllow", ""), address))
     if got.get("MemoryMax") != str(ctx.figs["memory_max"]):
         raise Failed("systemd reports MemoryMax=%r, not the derived figure (I5)" % got.get("MemoryMax"))
-    journal = ctx.run("journalctl", "-u", "temperd.service", "-n", "50", "--no-pager").stdout.strip().splitlines()
+    journal = run_host(ctx, "journalctl", "-u", "temperd.service", "--no-pager", "-n", "50").stdout.decode("utf-8", "replace").strip().splitlines()
     if not journal:
         raise Failed("journalctl -u temperd.service shows nothing: the unit never logged a start")
     print("journal: " + journal[-1][:200])
@@ -568,6 +861,8 @@ def main(argv):
         steps = SUBCOMMANDS[args.subcommand][1](ctx)
         plans, refused = [], False
         for name, plan, act in steps:
+            if refused and plans[0][0] == "preflight":
+                continue  # a refused preflight ends the planning: the later plans need what it reads
             try:
                 st, detail, inverse = plan(ctx)
             except Refuse as e:
@@ -579,8 +874,6 @@ def main(argv):
             if inverse and st != "SKIP":
                 print("     undo: " + inverse)
             refused = refused or st == "REFUSE"
-            if refused and name == "preflight":
-                break  # a refused preflight ends the planning: the later plans need what it reads
         if refused:
             print("REFUSED: a step is in a foreign state; nothing was written")
             return 3

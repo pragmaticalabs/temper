@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -17,45 +18,61 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.book.TicketFiles;
+import org.pragmatica.temper.v2.agent.gc.GcAlarm;
 import org.pragmatica.temper.v2.agent.gc.GcPlan;
 import org.pragmatica.temper.v2.agent.gc.GcTicket;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
+import org.pragmatica.temper.v2.protocol.record.TicketId;
 
+import static org.pragmatica.lang.Result.success;
 import static org.pragmatica.lang.Unit.unit;
 
 
-/// The collection by ticket lifetime (WP6, C-S4H-GC-POM item 1), run on a background worker and never on the poll thread: deleting a workspace with its Maven repository is thousands of files, and T = 60 s derives
-/// STALE. Each poll `collect`s what the worker finished and `hand`s a new collection unless one is in flight: the tickets are read from the live layout (`GcTickets`, an orphan workspace dated by itself), planned (`GcPlan`, a workspace [#KEEP]
-/// after the acknowledgement, the ticket directory seven days after it) and removed (`GcRun`: for each ticket its out directory `out/<id>` first, its workspace `ws/<id>` second and its `tickets/<id>` last, so a crash between them leaves an orphan workspace, which the next collection reads as such (and its out directory goes with it); a symlinked workspace is unlinked, never followed). FER (degrade forward): a collection that fails is the local alarm
-/// `gc` and nothing else: a refused name deletes nothing (`GcRun` checks every name first) and the next poll collects again, so the guarantee is a disk that is only ever left larger, never a ticket's record
-/// lost (the targets are the ticket's out directory, its workspace and its directory, after the controller stored its record). The worker is ONE thread of its own, one per kind of work.
+/// The collection by ticket lifetime (WP6, C-S4H-GC-POM item 1, #258 C-V2-GC-LIMITS), run on a background worker and never on the poll thread: deleting a workspace with its Maven repository is thousands of files, and T = 60 s derives
+/// STALE. Each poll `collect`s what the worker finished and `hand`s a new collection unless one is in flight: the tickets are read from the live layout (`GcTickets`: acknowledged, unsettled, and the workspaces and out directories no ticket owns, each dated by itself), planned (`GcPlan`) and removed (`GcRun`: for each ticket its out directory `out/<id>` first, its workspace `ws/<id>` second and its `tickets/<id>` last, so a crash between them leaves an orphan workspace, which the next collection reads as such (and its out directory goes with it); a symlinked workspace is unlinked, never followed).
+/// A ticket goes [GcPlan#TICKET_LIFE] after it was born whatever it holds, so no state keeps a directory for ever; the one thing that is lost with it is a sealed record the controller never stored, the only copy of a result, and that is
+/// alarmed twice, `upload-overdue` after [GcPlan#T_UPLOAD] and `result-lost` at the collection, each once per process (the alarm sink keeps it on the poll's `localAlarms`). FER (degrade forward): a collection that fails is the local alarm
+/// `gc`: a refused name deletes nothing (`GcRun` checks every name first) and the next poll collects again. The worker is ONE thread of its own, one per kind of work.
 public final class GcWorker {
     /// How long a workspace is kept after the acknowledgement. [guess: six hours, the figure the collector's tests have always used; settle: CTO]
     public static final Duration KEEP = Duration.ofHours(6);
     private static final String COLLECTION = "gc";
 
     private final Path root;
+    private final TicketFiles tickets;
     private final ExecutorService worker;
     private final Clock clock;
     private final Consumer<TicketAlarm> alarms;
-    private final Map<String, Future<Result<Unit>>> flying = new ConcurrentHashMap<>();
+    private final Map<String, Future<Result<List<TicketAlarm>>>> flying = new ConcurrentHashMap<>();
+    private final Set<String> alarmed = ConcurrentHashMap.newKeySet();
 
-    private GcWorker(Path root, ExecutorService worker, Clock clock, Consumer<TicketAlarm> alarms) {
+    private GcWorker(Path root,
+                     TicketFiles tickets,
+                     ExecutorService worker,
+                     Clock clock,
+                     Consumer<TicketAlarm> alarms) {
         this.root = root;
+        this.tickets = tickets;
         this.worker = worker;
         this.clock = clock;
         this.alarms = alarms;
     }
 
-    public static GcWorker gcWorker(Path root, ExecutorService worker, Clock clock, Consumer<TicketAlarm> alarms) {
-        return new GcWorker(root, worker, clock, alarms);
+    /// The collector over the agent's own reading of `tickets/` (`DiskTickets`): it reads the listing of the poll that handed it the work, and a ticket proven settled is not read again (#258).
+    public static GcWorker gcWorker(Path root,
+                                    TicketFiles tickets,
+                                    ExecutorService worker,
+                                    Clock clock,
+                                    Consumer<TicketAlarm> alarms) {
+        return new GcWorker(root, tickets, worker, clock, alarms);
     }
 
     /// Starts a collection on the worker unless one is in flight, and returns without waiting for it.
     public Result<Unit> hand() {
         return Result.lift(Causes::fromThrowable,
-                           (ThrowingFn0<Future<Result<Unit>>>)() -> flying.computeIfAbsent(COLLECTION,
-                                                                                           key -> worker.submit(this::collection)))
+                           (ThrowingFn0<Future<Result<List<TicketAlarm>>>>)() -> flying.computeIfAbsent(COLLECTION,
+                                                                                                        key -> worker.submit(this::collection)))
                      .map(_ -> unit());
     }
 
@@ -67,31 +84,73 @@ public final class GcWorker {
                      .or(unit());
     }
 
-    private Result<Unit> collection() {
-        return GcTickets.read(root.resolve("tickets"))
-                        .flatMap(this::withOrphans)
-                        .flatMap(tickets -> GcRun.run(root,
-                                                      GcPlan.plan(clock.instant(),
-                                                                  KEEP,
-                                                                  tickets)));
+    private Result<List<TicketAlarm>> collection() {
+        return read().flatMap(this::withOrphans)
+                   .flatMap(this::collected);
+    }
+
+    private Result<List<GcTicket>> read() {
+        return GcTickets.read(root.resolve("tickets"), tickets);
+    }
+
+    /// The alarms first (computed from what is on the disk before anything goes), each raised once per process: `upload-overdue` and `result-lost` are facts about a ticket that stay true on every later collection. A deletion
+    /// that fails is one more alarm, `gc`, so the alarms of this collection are never lost to it.
+    private Result<List<TicketAlarm>> collected(List<GcTicket> tickets) {
+        var now = clock.instant();
+        var due = newlyRaised(GcPlan.alarms(now, tickets));
+
+        return GcRun.run(root,
+                         GcPlan.plan(now, KEEP, tickets))
+                    .fold(cause -> success(Stream.concat(due.stream(),
+                                                         Stream.of(TicketAlarm.ticketAlarm(COLLECTION,
+                                                                                           Option.none(),
+                                                                                           cause)))
+                                                 .toList()),
+                          done -> success(due));
+    }
+
+    private List<TicketAlarm> newlyRaised(List<GcAlarm> alarms) {
+        return alarms.stream()
+                     .filter(alarm -> alarmed.add(alarm.kind().step() + " " + alarm.ticket()))
+                     .map(GcWorker::alarmOf)
+                     .toList();
+    }
+
+    private static TicketAlarm alarmOf(GcAlarm alarm) {
+        return TicketAlarm.ticketAlarm(alarm.kind().step(),
+                                       TicketId.ticketId(alarm.ticket()).fold(cause -> Option.<TicketId> none(),
+                                                                              Option::some),
+                                       alarm.kind().cause());
     }
 
     private Result<List<GcTicket>> withOrphans(List<GcTicket> tickets) {
         return GcTickets.orphans(root.resolve("ws"),
                                  tickets)
-                        .map(orphans -> Stream.concat(tickets.stream(),
-                                                      orphans.stream())
+                        .flatMap(workspaces -> withOutputs(Stream.concat(tickets.stream(),
+                                                                         workspaces.stream()).toList()));
+    }
+
+    private Result<List<GcTicket>> withOutputs(List<GcTicket> known) {
+        return GcTickets.orphans(root.resolve("out"),
+                                 known)
+                        .map(outputs -> Stream.concat(known.stream(),
+                                                      outputs.stream())
                                               .toList());
     }
 
-    private Unit settled(Future<Result<Unit>> outcome) {
+    private Unit settled(Future<Result<List<TicketAlarm>>> outcome) {
         flying.remove(COLLECTION);
 
         return Result.lift(Causes::fromThrowable,
-                           (ThrowingFn0<Result<Unit>>) outcome::get)
+                           (ThrowingFn0<Result<List<TicketAlarm>>>) outcome::get)
                      .flatMap(result -> result)
-                     .fold(this::raised,
-                           done -> unit());
+                     .fold(this::raised, this::delivered);
+    }
+
+    private Unit delivered(List<TicketAlarm> alarms) {
+        alarms.forEach(this.alarms);
+
+        return unit();
     }
 
     private Unit raised(Cause cause) {

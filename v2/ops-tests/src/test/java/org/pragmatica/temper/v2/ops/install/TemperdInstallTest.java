@@ -77,12 +77,12 @@ class TemperdInstallTest {
     @Test
     void dryRunWritesNothing() throws Exception {
         var fx = fx();
-        var before = fx.snapshot();
+        var before = fx.hostSnapshot();
         var r = fx.temperd(false);
 
         assertThat(r.rc()).as(r.out()).isZero();
         assertThat(r.out()).contains("DRY").contains("DO");
-        assertThat(fx.snapshot()).isEqualTo(before);
+        assertThat(fx.hostSnapshot()).isEqualTo(before);
         assertNothingMutated(fx.traceText());
     }
 
@@ -92,13 +92,13 @@ class TemperdInstallTest {
 
         assertThat(fx.temperd(true).rc()).isZero();
 
-        var before = fx.snapshot();
+        var before = fx.hostSnapshot();
         var mark = fx.traceText().length();
         var r = fx.temperd(true);
 
         assertThat(r.rc()).as(r.out()).isZero();
         assertThat(r.out()).doesNotContain(" DO ");
-        assertThat(fx.snapshot()).isEqualTo(before);
+        assertThat(fx.hostSnapshot()).isEqualTo(before);
         assertNothingMutated(fx.traceText().substring(mark));
     }
 
@@ -111,7 +111,7 @@ class TemperdInstallTest {
         fx.addContainer("temper-pg", "postgres:16", "temper-pg", "", true);
 
         var v1 = List.of("state/vol.temper-pg", "state/ct.temper-pg.image", "state/ct.temper-pg.running");
-        var before = fx.snapshot();
+        var before = fx.hostSnapshot();
 
         assertThat(fx.temperd(false).rc()).isZero();
         assertThat(fx.temperd(true).rc()).isZero();
@@ -121,7 +121,7 @@ class TemperdInstallTest {
         assertThat(lines).isNotEmpty().noneMatch(l -> l.contains("temper-pg"));
 
         for (var f : v1) {
-            assertThat(fx.snapshot().get(work.relativize(work.resolve(f)).toString())).isEqualTo(before.get(f));
+            assertThat(fx.hostSnapshot().get(work.relativize(work.resolve(f)).toString())).isEqualTo(before.get(f));
         }
     }
 
@@ -131,12 +131,12 @@ class TemperdInstallTest {
 
         fx.addVolume("temper2-pg", "");
 
-        var before = fx.snapshot();
+        var before = fx.hostSnapshot();
         var r = fx.temperd(true);
 
         assertThat(r.rc()).as(r.out()).isEqualTo(3);
         assertThat(r.out()).contains("REFUSE").contains("temper2-pg");
-        assertThat(fx.snapshot()).isEqualTo(before);
+        assertThat(fx.hostSnapshot()).isEqualTo(before);
         assertNothingMutated(fx.traceText());
     }
 
@@ -147,11 +147,11 @@ class TemperdInstallTest {
         fx.addVolume("temper2-pg", "v2");
         fx.addContainer("temper2-pg", InstallFixture.IMAGE, "temper-pg", "v2", true);
 
-        var before = fx.snapshot();
+        var before = fx.hostSnapshot();
         var r = fx.temperd(true);
 
         assertThat(r.rc()).as(r.out()).isEqualTo(3);
-        assertThat(fx.snapshot()).isEqualTo(before);
+        assertThat(fx.hostSnapshot()).isEqualTo(before);
         assertNothingMutated(fx.traceText());
     }
 
@@ -183,12 +183,12 @@ class TemperdInstallTest {
 
         fx.setMode(InstallFixture.ENV_FILE, "rw-r--r--");
 
-        var before = fx.snapshot();
+        var before = fx.hostSnapshot();
         var r = fx.temperd(true);
 
         assertThat(r.rc()).as(r.out()).isEqualTo(3);
         assertThat(r.out()).contains("temperd.env");
-        assertThat(fx.snapshot()).isEqualTo(before);
+        assertThat(fx.hostSnapshot()).isEqualTo(before);
         assertNothingMutated(fx.traceText());
     }
 
@@ -261,11 +261,11 @@ class TemperdInstallTest {
 
         fx.flag("terms.fail");
 
-        var before = fx.snapshot();
+        var before = fx.hostSnapshot();
         var r = fx.temperd(true);
 
         assertThat(r.rc()).as(r.out()).isEqualTo(3);
-        assertThat(fx.snapshot()).isEqualTo(before);
+        assertThat(fx.hostSnapshot()).isEqualTo(before);
         assertNothingMutated(fx.traceText());
     }
 
@@ -291,12 +291,12 @@ class TemperdInstallTest {
 
         fx.flag("keys.fail");
 
-        var before = fx.snapshot();
+        var before = fx.hostSnapshot();
         var r = fx.temperd(true);
 
         assertThat(r.rc()).as(r.out()).isEqualTo(3);
         assertThat(r.out()).contains("temper-keys check controller");
-        assertThat(fx.snapshot()).isEqualTo(before);
+        assertThat(fx.hostSnapshot()).isEqualTo(before);
         assertNothingMutated(fx.traceText());
     }
 
@@ -355,12 +355,12 @@ class TemperdInstallTest {
 
         fx.plant(InstallFixture.GEN_FILE, "switching controller " + InstallFixture.GEN2 + "\n");
 
-        var before = fx.snapshot();
+        var before = fx.hostSnapshot();
         var r = fx.temperd(true);
 
         assertThat(r.rc()).as(r.out()).isEqualTo(3);
         assertThat(r.out()).contains("keys.gen");
-        assertThat(fx.snapshot()).isEqualTo(before);
+        assertThat(fx.hostSnapshot()).isEqualTo(before);
         assertNothingMutated(fx.traceText());
     }
 
@@ -372,10 +372,10 @@ class TemperdInstallTest {
         fx.plant(InstallFixture.GEN_FILE, "complete controller " + InstallFixture.GEN2 + "\n");
         assertThat(fx.temperd(true).rc()).isEqualTo(3);
 
-        var before = fx.snapshot();
+        var before = fx.hostSnapshot();
 
         assertThat(fx.pgRecord(false).rc()).isZero();
-        assertThat(fx.snapshot()).as("dry run writes nothing").isEqualTo(before);
+        assertThat(fx.hostSnapshot()).as("dry run writes nothing").isEqualTo(before);
         assertThat(fx.pgRecord(true).rc()).isZero();
         assertThat(fx.file(InstallFixture.PG_GEN_FILE)).isEqualTo(InstallFixture.GEN2 + "\n");
 
@@ -433,7 +433,7 @@ class TemperdInstallTest {
     @Test
     void aNamesFileThatIsMissingOrUnreadableRefusesBeforeAnyWrite() throws Exception {
         var fx = fx();
-        var before = fx.snapshot();
+        var before = fx.hostSnapshot();
 
         for (var bad : List.of("user temper\ndb temper\n", "user temper\ndb temper\nport 55442\nextra 1\n", "user Temper\ndb temper\nport 55442\n",
                                "user temper\ndb temper\nport 80\n", "user temper\nuser temper\ndb temper\nport 55442\n")) {
@@ -448,7 +448,7 @@ class TemperdInstallTest {
         fx.remove(InstallFixture.NAMES_FILE);
         assertThat(fx.temperd(true).rc()).isEqualTo(3);
         assertNothingMutated(fx.traceText());
-        assertThat(fx.snapshot().keySet()).containsAll(before.keySet().stream().filter(k -> !k.endsWith("temper2-pg.names")).toList());
+        assertThat(fx.hostSnapshot().keySet()).containsAll(before.keySet().stream().filter(k -> !k.endsWith("temper2-pg.names")).toList());
     }
 
     @Test
@@ -469,12 +469,12 @@ class TemperdInstallTest {
 
         fx.listen(55442);
 
-        var before = fx.snapshot();
+        var before = fx.hostSnapshot();
         var r = fx.temperd(true);
 
         assertThat(r.rc()).as(r.out()).isEqualTo(3);
         assertThat(r.out()).contains("55442");
-        assertThat(fx.snapshot()).isEqualTo(before);
+        assertThat(fx.hostSnapshot()).isEqualTo(before);
         assertNothingMutated(fx.traceText());
     }
 
@@ -536,13 +536,13 @@ class TemperdInstallTest {
         static void assertRefused(InstallFixture fx, Path script) throws Exception {
             fx.plant(InstallFixture.GEN_FILE, "complete controller " + InstallFixture.GEN2 + "\n");
 
-            var before = fx.snapshot();
+            var before = fx.hostSnapshot();
             var mark = fx.traceText().length();
             var r = fx.temperd(script, true);
 
             assertThat(r.rc()).as(r.out()).isEqualTo(3);
             assertThat(r.out()).contains("ALTER ROLE");
-            assertThat(fx.snapshot()).isEqualTo(before);
+            assertThat(fx.hostSnapshot()).isEqualTo(before);
             assertNothingMutated(fx.traceText().substring(mark));
         }
     }
