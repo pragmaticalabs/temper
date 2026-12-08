@@ -193,6 +193,10 @@ class CliMutateEndToEndTest {
         git(directory, "clone", "-q", "--mirror", work.toString(), mirror.toString());
         git(mirror, "worktree", "add", "--detach", workspace.toString(), stored.spec().sha());
         recorder.onPresent(body -> install(bin, driver, body));
+        if (recorder.isEmpty()) {
+            // The unit's Maven runs with `-Dmaven.repo.local=<ws>/.m2-local` and a seed tail the host does not have (MavenArgs, forced by the unit): the fixture reads this build's own repository through the workspace's one.
+            Files.createSymbolicLink(workspace.resolve(".m2-local"), Path.of(localRepository()));
+        }
         Files.writeString(directory.resolve("proc-cgroup"), "0::/user.slice/temper-job-" + id.value() + ".service\n");
 
         var layout = UnitArgv.Layout.layout(directory.resolve("ws").toString(), directory.resolve("mirrors").toString(), directory.resolve("out").toString());
@@ -203,7 +207,6 @@ class CliMutateEndToEndTest {
 
         var builder = new ProcessBuilder(command).redirectErrorStream(true);
 
-        builder.environment().put("MAVEN_OPTS", mavenOptions());
         builder.environment().put("STUB_CALLS", directory.resolve("mvn.calls").toString());
         builder.environment().put("STUB_DRIVER", directory.resolve("driver.seen").toString());
         builder.environment().put("PATH", recorder.isPresent() ? bin + ":" + System.getenv("PATH") : mavenBin() + ":" + System.getenv("PATH"));
@@ -215,7 +218,7 @@ class CliMutateEndToEndTest {
         var code = process.waitFor();
         var log = out.resolve("mutate.log");
 
-        output = "MAVEN_OPTS=" + builder.environment().get("MAVEN_OPTS") + "\nPROBE " + probe() + "\n" + output + (Files.exists(log) ? "\n--- the driver's build log:\n" + tail(Files.readString(log)) : "");
+        output = output + (Files.exists(log) ? "\n--- the driver's build log:\n" + tail(Files.readString(log)) : "");
 
         return new Ran(code, output, id, directory.resolve("ws"), out);
     }
@@ -254,7 +257,7 @@ class CliMutateEndToEndTest {
         return ancestorOption("-Dmaven.home=").orElseGet(() -> System.getProperty("maven.home", "/usr/share/maven")) + "/bin";
     }
 
-    /// The Maven repository this build resolved from (a relative `-Dmaven.repo.local` is the Maven JVM's working directory's): the fixture builds offline against it, and against the same tail.
+    /// The Maven repository this build resolved from (a relative `-Dmaven.repo.local` is the Maven JVM's working directory's): the fixture builds offline against it.
     private static String localRepository() {
         var option = ancestorOption("-Dmaven.repo.local=");
 
@@ -287,11 +290,6 @@ class CliMutateEndToEndTest {
         }
 
         throw new IllegalStateException("no Maven repository on the test classpath");
-    }
-
-    /// The spec may not name a repository (RAW_REPO_LOCAL), so the fixture's Maven gets this build's through the environment.
-    private static String mavenOptions() {
-        return "-Dmaven.repo.local=" + localRepository() + ancestorOption("-Dmaven.repo.local.tail=").map(tail -> " -Dmaven.repo.local.tail=" + tail).orElse("");
     }
 
     /// A one-module Maven fixture, committed as base then as head with the definitions: `Calc.add` is asserted by `CalcTest`, `Calc.isPositive` only at 5 and -5. m1 turns `a + b` into `a - b` (the test fails: killed); m2 turns `n > 0`
@@ -348,14 +346,6 @@ class CliMutateEndToEndTest {
               </build>
             </project>
             """;
-
-    private static String probe() {
-        try (var walk = Files.walk(Path.of(localRepository()).resolve("org/apache/maven/plugins/maven-resources-plugin"))) {
-            return walk.map(Path::toString).toList().toString() + " ancestors=" + ancestors().stream().map(h -> h.pid() + ":" + h.info().arguments().map(a -> String.join(" ", a)).orElse("?")).toList();
-        } catch (Exception e) {
-            return e.toString() + " ancestors=" + ancestors().stream().map(h -> h.pid() + ":" + h.info().arguments().map(a -> String.join(" ", a)).orElse("?")).toList();
-        }
-    }
 
     private static String tail(String text) {
         return text.length() > 6000 ? text.substring(text.length() - 6000) : text;
