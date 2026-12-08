@@ -1436,8 +1436,9 @@ def cmd_host_exec(c, args):
     shapes = HOST_EXEC.get(base)
     if shapes is None:
         refuse("host-exec: %s is not a tool of the table" % base)
-    if not argv_allowed(base, cmd[1:], pin_values(names_bytes(c) if any(isinstance(s, Pin) and s.name in NAMES_PINS for t in shapes for s in t) else None)):
-        refuse("host-exec: %s with that argv is not a template of the table" % base)
+    names = names_bytes(c) if any(isinstance(s, Pin) and s.name in NAMES_PINS for t in shapes for s in t) else b""
+    if not argv_allowed(base, cmd[1:], pin_values(names)):
+        refuse("host-exec: %s with that argv is not a template of the table%s" % (base, "" if names is not None else " (%s is unreadable: its rows admit nothing)" % PG_NAMES))
     return cmd_host_read(c, args)
 
 

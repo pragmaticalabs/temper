@@ -696,7 +696,6 @@ def port_busy(ctx, busy):
 
 
 def act_pg(ctx):
-    a = ctx.args
     if PG not in docker_lines(ctx, "volume", "ls", "--format", "{{.Name}}"):
         put_file(ctx, PG_GEN, (ctx.gen + "\n").encode(), 0o644)  # a fresh pgdata is initdb'd with the password of this generation; recorded BEFORE it exists
         run_host(ctx, "docker", "volume", "create", "--label", PG_LABEL, PG)
@@ -706,7 +705,7 @@ def act_pg(ctx):
         mem = str(ctx.figs["pg_memory"])
         run_host(ctx, "docker", "run", "-d", "--name", PG, "--restart", "unless-stopped", "-p", "127.0.0.1:%d:5432" % ctx.pg["port"],
                 "--cgroup-parent=system.slice", "--memory=" + mem, "--memory-swap=" + mem, "--oom-score-adj=-900", "--label", PG_LABEL,
-                "-e", "POSTGRES_USER=" + ctx.pg["user"], "-e", "POSTGRES_DB=" + ctx.pg["db"], "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/pw", "-v", PG_PW + ":/run/secrets/pw:ro", "-v", PG + ":/var/lib/postgresql/data", a.pg_image)
+                "-e", "POSTGRES_USER=" + ctx.pg["user"], "-e", "POSTGRES_DB=" + ctx.pg["db"], "-e", "POSTGRES_PASSWORD_FILE=/run/secrets/pw", "-v", PG_PW + ":/run/secrets/pw:ro", "-v", PG + ":/var/lib/postgresql/data", PG_IMAGE)
     for _ in range(30):
         if rio(ctx, "host-exec", "--", ctx.tool("docker"), "exec", PG, "pg_isready", "-q", "-U", ctx.pg["user"], "-d", ctx.pg["db"]).returncode == 0:
             return
