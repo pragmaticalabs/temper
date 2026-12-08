@@ -14,9 +14,8 @@ import org.pragmatica.temper.v2.cli.wait.TicketReading;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// Every verb of S5 is dispatched: each of `show`, `queue`, `hosts`, `alarms`, `lane` and `cancel` reaches its one controller
-/// route through the wire and prints the body as served; `build`, `exec` and `log` refuse with 30 and say why (MARKED GUESS, see
-/// `Cli`); a verb that needs a controller and has none refuses with the configuration's own code.
+/// Every verb of S5 is dispatched: each of `show`, `queue`, `hosts`, `alarms`, `lane`, `log` and `cancel` reaches its one controller
+/// route through the wire and prints the body as served; a verb that needs a controller and has none refuses with the configuration's own code.
 class CliVerbsTest {
     private final List<String> calls = new ArrayList<>();
 
@@ -91,12 +90,18 @@ class CliVerbsTest {
     }
 
     @Test
-    void buildAndExecWithoutASource_areUsageNamingIt_andLogRefusesSayingWhy() {
+    void buildAndExecWithoutASource_areUsageNamingIt() {
         assertThat(run("build").code()).isEqualTo(30);
         assertThat(run("build").err()).contains("--src");
         assertThat(run("exec").err()).contains("--src");
-        assertThat(run("log").err()).contains("no log route");
         assertThat(calls).isEmpty();
+    }
+
+    @Test
+    void log_namesTheTicket_readsItsRouteAndPrintsTheBody() {
+        assertThat(run("log", "t-1").out()).isEqualTo("log t-1");
+        assertThat(run("log").code()).isEqualTo(30);
+        assertThat(calls).containsExactly("log t-1");
     }
 
     @Test
@@ -140,6 +145,11 @@ class CliVerbsTest {
         @Override
         public Result<String> alarmsServed() {
             return said("alarms");
+        }
+
+        @Override
+        public Result<String> log(String ticketId) {
+            return said("log " + ticketId);
         }
 
         @Override

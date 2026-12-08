@@ -7,6 +7,8 @@ import org.pragmatica.aether.http.adapter.ErrorMapper;
 import org.pragmatica.aether.http.adapter.SliceRouter;
 import org.pragmatica.aether.http.adapter.SliceRouterFactory;
 import org.pragmatica.aether.http.handler.security.SecurityPolicy;
+import org.pragmatica.http.ContentCategory;
+import org.pragmatica.http.ContentType;
 import org.pragmatica.http.HttpStatus;
 import org.pragmatica.http.routing.PathParameter;
 import org.pragmatica.http.routing.QueryParameter;
@@ -31,6 +33,8 @@ import org.pragmatica.temper.v2.protocol.spec.SpecError.Refused;
 import org.pragmatica.temper.v2.temperd.fault.FaultLog;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.CancelCommand;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.ListQuery;
+import org.pragmatica.temper.v2.temperd.tickets.Tickets.LogQuery;
+import org.pragmatica.temper.v2.temperd.tickets.Tickets.LogServed;
 import org.pragmatica.temper.v2.temperd.tickets.Refusals.SubmitRefused;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitAnswer;
 import org.pragmatica.temper.v2.temperd.tickets.Tickets.SubmitCommand;
@@ -50,6 +54,8 @@ import org.pragmatica.temper.v2.temperd.tickets.TicketsError.NoSuchTicket;
 /// The core's refusals keep their own types and get their status here: a cancel of a sealed ticket, or naming another lane than the ticket's, is `409`.
 public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
     static final String SUBMIT_ROLE = "submit";
+    /// The log is sent as text, the way the archive's `log` member holds it.
+    static final ContentType TEXT = ContentType.contentType("text/plain", ContentCategory.TEXT);
 
     @Override
     public Class<Tickets> sliceType() {
@@ -77,6 +83,7 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
                                                        ticketRoute(slice),
                                                        listRoute(slice),
                                                        cancelRoute(slice),
+                                                       logRoute(slice),
                                                        refusedRoute()),
                                errors(),
                                ProtocolJson.mapper(),
@@ -89,6 +96,7 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
             case TicketAlreadySealed _, LaneMismatch _ -> HttpStatus.CONFLICT.with(cause);
             case BudgetExceedsFleet _, BudgetExceedsHost _, PinnedHostUnknown _, Refused _, SubmitRefused _ -> HttpStatus.UNPROCESSABLE_ENTITY.with(cause);
             case Malformed _ -> HttpStatus.BAD_REQUEST.with(cause);
+            case TicketLogError error -> error.status().with(cause);
             default -> ErrorMapper.defaultMapper().map(cause);
         };
     }
@@ -130,6 +138,17 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
                     .asJson();
     }
 
+    /// `GET /api/v1/tickets/{id}/log` (delta-log-laneclose 1.3): the `log` member of the ticket's archive, or the answer of the table
+    /// that names why there is none; the answers other than the log are [TicketLogError]s, which carry their own status.
+    private static Route<String> logRoute(Tickets slice) {
+        return Route.<String> get("/api/v1/tickets/")
+                    .withPath(PathParameter.aString(),
+                              PathParameter.spacer("log"))
+                    .to((raw, _) -> logging(slice, raw))
+                    .withSecurity(SecurityPolicy.roleRequired(SUBMIT_ROLE))
+                    .as(TEXT);
+    }
+
     /// The router reads `POST /api/v1/tickets/<id>` as the submit route (it matches the base `/api/v1/tickets/` whatever follows);
     /// this route of the same base and the arity of one answers it `405`, so a request to rewrite a ticket is refused, not served.
     private static Route<TicketServed> refusedRoute() {
@@ -160,6 +179,13 @@ public record TicketsRoutes() implements SliceRouterFactory<Tickets> {
     private static Promise<TicketServed> found(Tickets slice, TicketId id) {
         return slice.ticket(TicketQuery.ticketQuery(id))
                     .flatMap(row -> row.async(NoSuchTicket.noSuchTicket(id)));
+    }
+
+    private static Promise<String> logging(Tickets slice, String raw) {
+        return TicketId.ticketId(raw)
+                       .async()
+                       .flatMap(id -> slice.log(LogQuery.logQuery(id)))
+                       .map(LogServed::log);
     }
 
     private static Promise<List<TicketServed>> listing(Tickets slice,

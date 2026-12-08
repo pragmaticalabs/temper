@@ -57,6 +57,79 @@ class RetireV1Test {
         assertThat(PathInstallFixtures.retired(home).resolve("lib/temper-cli.jar")).hasBinaryContent(PathInstallFixtures.V1_JAR);
     }
 
+    private static Path movesFile(Path home) {
+        var moves = PathInstallFixtures.retired(home).resolve("MOVES");
+
+        assertThat(Files.exists(moves)).as("retire-v1 must record its moves in MOVES (%s)", moves).isTrue();
+        return moves;
+    }
+
+    private static String moves(Path home) throws Exception {
+        return Files.readString(movesFile(home));
+    }
+
+    private static String expectedMoves(Path home) {
+        var retired = PathInstallFixtures.retired(home);
+
+        return PathInstallFixtures.v1Shim(home) + "\t" + retired.resolve("bin/temper") + "\n"
+               + home.resolve(".local/lib/temper") + "\t" + retired.resolve("lib") + "\n";
+    }
+
+    @Test
+    void retire_recordsBothMoves_asAbsoluteOriginalAndRetiredPaths() throws Exception {
+        var home = home();
+
+        PathInstallFixtures.fakeV1(home);
+        PathInstallFixtures.retire(home);
+
+        assertThat(moves(home)).isEqualTo(expectedMoves(home));
+    }
+
+    @Test
+    void retire_twice_leavesTheRecordByteIdentical() throws Exception {
+        var home = home();
+
+        PathInstallFixtures.fakeV1(home);
+        PathInstallFixtures.retire(home);
+        var first = Files.readAllBytes(movesFile(home));
+        PathInstallFixtures.retire(home);
+
+        assertThat(Files.readAllBytes(movesFile(home))).isEqualTo(first);
+    }
+
+    @Test
+    void partialEarlierRun_onlyTheShimMoved_endsWithBothMovesListed() throws Exception {
+        var home = home();
+        var retired = PathInstallFixtures.retired(home);
+
+        PathInstallFixtures.fakeV1(home);
+        Files.createDirectories(retired.resolve("bin"));
+        Files.move(PathInstallFixtures.v1Shim(home), retired.resolve("bin/temper"));
+        var ran = PathInstallFixtures.retire(home);
+
+        assertThat(ran.code()).isZero();
+        assertThat(moves(home)).isEqualTo(expectedMoves(home));
+    }
+
+    @Test
+    void everyListedRetiredPathExists_andEveryListedOriginalIsAbsent() throws Exception {
+        var home = home();
+
+        PathInstallFixtures.fakeV1(home);
+        PathInstallFixtures.retire(home);
+        var lines = moves(home).lines().toList();
+
+        assertThat(lines).hasSize(2);
+        for (var line : lines) {
+            var parts = line.split("\t");
+
+            assertThat(parts).hasSize(2);
+            assertThat(Path.of(parts[0])).isAbsolute();
+            assertThat(Files.exists(Path.of(parts[0]), LinkOption.NOFOLLOW_LINKS)).isFalse();
+            assertThat(Files.exists(Path.of(parts[1]), LinkOption.NOFOLLOW_LINKS)).isTrue();
+        }
+    }
+
     @Test
     void noV1_isAnOk_andCreatesNothing() throws Exception {
         var home = home();
