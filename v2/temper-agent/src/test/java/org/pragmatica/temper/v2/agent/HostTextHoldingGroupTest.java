@@ -16,12 +16,27 @@ class HostTextHoldingGroupTest {
     }
 
     @Test
-    void aCgroupDirectlyUnderTheRootIsItsOwnHolder() {
-        assertThat(HostText.holdingGroup("/docker.service")).isEqualTo("/docker.service");
+    void aTrailingSlashDoesNotMakeTheUnitItsOwnHolder() {
+        assertThat(HostText.holdingGroup("/a/b/")).isEqualTo("/a");
     }
 
     @Test
-    void aGroupWithoutASlashIsItsOwnHolder() {
-        assertThat(HostText.holdingGroup("docker.service")).isEqualTo("docker.service");
+    void theRootHasNoHolderOfItsOwn() {
+        assertThat(HostText.holdingGroup("/")).isNotEqualTo("/");
+    }
+
+    @Test
+    void anEmptyValueIsNotItsOwnHolder() {
+        assertThat(HostText.holdingGroup("")).isNotEqualTo("");
+    }
+
+    @Test
+    void aGroupWithoutAParentIsNotItsOwnHolder() {
+        assertThat(HostText.holdingGroup("/docker.service")).isNotEqualTo("/docker.service");
+    }
+
+    @Test
+    void aUnitDirectlyUnderTemperSliceIsNotHeldByTemperSlice() {
+        assertThat(HostText.holdingGroup("/temper.slice/x.service")).isNotEqualTo("/temper.slice");
     }
 }

@@ -152,6 +152,21 @@ class ContainerKillReadsLostTest {
         assertThat(closedAfter(fixture, baseline, FAILED)).isEqualTo(WindowKills.STANDING_OOM);
     }
 
+    /// C-V273-R1 item 1: the job's own unit AND a neighbour container are both killed in one window. Through the production
+    /// `WindowReader` and `WindowTable` (`close`), the own kill must not mask the neighbour's: the verdict is `LOST(host-oom)`.
+    @Test
+    void ownUnitAndANeighbourBothKilledInOneWindowReadHostOomAndLost(@TempDir Path root) {
+        var fixture = host(root);
+        var baseline = fixture.reader().baseline().unwrap();
+
+        fixture.vmstat(11).root("temper.slice", 2, 2).own(OWN.getFirst(), 1, 1)
+               .beside(GROUP, CONTAINER, 0, 1).serviceEvents(GROUP, 0, 1);
+        var window = fixture.reader().close(baseline, OWN, Exit.Oom.oom()).unwrap();
+
+        assertThat(window.kills()).isEqualTo(WindowKills.HOST_OOM);
+        assertThat(verdict(window, Exit.Oom.oom())).isEqualTo("LOST(host-oom)");
+    }
+
     @Test
     void aWindowWithNoKillStaysNone(@TempDir Path root) {
         assertThat(closed(host(root), FAILED)).isEqualTo(WindowKills.NONE);
