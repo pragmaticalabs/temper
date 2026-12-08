@@ -448,7 +448,8 @@ class BbQueueLedgerIT {
             started.add(BbFixtures.process("bash", "-c", "sleep 600; :", "bb-build __run " + live).start());
             started.add(BbFixtures.process("bash", "-c", "sleep 600; :", "bb-build __run " + runLive).start());
             started.add(BbFixtures.process(List.of("bash", "-c", "sleep 600; :", "qc1-fake-reactor"), Map.of()).directory(reactorCo.toFile()).start());
-            assertThat(within(10_000, () -> alive(live) && alive(runLive))).as("the two live waiters are visible to pgrep").isTrue();
+            assertThat(within(10_000, () -> alive(live) && alive(runLive) && reactorVisible("[q]c1-fake-reactor")))
+                      .as("the two live waiters and the fake reactor are visible to pgrep (settle on every process the reap reads)").isTrue();
             Files.deleteIfExists(calls);
             var run = lib("r=$(reap); echo \"reap=$r\"",
                           Map.of("PATH", wrappers + ":" + System.getenv("PATH"), "BB_TEST_REACTOR_PATTERN", "[q]c1-fake-reactor"));
@@ -467,6 +468,85 @@ class BbQueueLedgerIT {
                       .as("ps/pgrep calls of ONE reap over 53 tickets").hasSize(1);
         } finally {
             started.forEach(BbFixtures::destroyTree);
+        }
+    }
+
+    /// O-1207-QUEUE2 (C-V272-R1 item 1): the invariant "a failed `ps` never makes a waiter look dead". The `ps` on PATH fails (rc 1, no
+    /// output) for the snapshot read (`-ww`); a live waiter holds a waiting ticket and a running one; a dead waiter holds another. The reap
+    /// falls back to the live pgrep path: the live tickets stay, the dead one is still abandoned.
+    /// Mutation: snap_take sets PSNAP_ON even when ps fails -> the empty snapshot makes the live waiters look dead and this is red.
+    @Test
+    void reap_withAFailingPs_keepsALiveWaiter_andStillAbandonsADeadOne() throws Exception {
+        var wrappers = Files.createDirectories(dir.resolve("wrappers-failing-ps"));
+        var live = "w-live-" + BbFixtures.RUN;
+        var runLive = "r-live-" + BbFixtures.RUN;
+        var dead = "w-dead-" + BbFixtures.RUN;
+        var started = new ArrayList<Process>();
+
+        BbFixtures.executable(wrappers.resolve("ps"),
+                              "#!/bin/sh\ncase \" $* \" in *\" -u \"*\" -ww \"*) exit 1;; esac\nexec \"" + realTool("ps") + "\" \"$@\"\n");
+        ticket("waiting", live, dir);
+        ticket("running", runLive, dir);
+        ticket("waiting", dead, dir);
+
+        try {
+            started.add(BbFixtures.process("bash", "-c", "sleep 600; :", "bb-build __run " + live).start());
+            started.add(BbFixtures.process("bash", "-c", "sleep 600; :", "bb-build __run " + runLive).start());
+            assertThat(within(10_000, () -> alive(live) && alive(runLive))).as("both live waiters are visible to pgrep").isTrue();
+            var run = lib("r=$(reap); echo \"reap=$r\"", Map.of("PATH", wrappers + ":" + System.getenv("PATH")));
+
+            assertThat(run.rc()).as(run.stdout() + run.stderr()).isZero();
+            assertThat(in("waiting", live)).as("ps failed: a live waiter's ticket is kept, not reaped").isTrue();
+            assertThat(in("running", runLive)).as("ps failed: a running ticket with a live waiter is kept").isTrue();
+            assertThat(in("done", dead)).as("ps failed: the pgrep path still abandons a dead waiter").isTrue();
+        } finally {
+            started.forEach(BbFixtures::destroyTree);
+        }
+    }
+
+    /// O-1207-QUEUE2 (C-V272-R1 item 2): ids that prefix each other (the production ids are timestamp-pid, so `1` and `12` are real). The
+    /// verdict per ticket from the snapshot equals the per-ticket pgrep's: only the waiter of exactly that id keeps it. Two pairs, one in
+    /// each direction: (short dead, long live) and (short live, long dead). Each verdict is compared with `alive` (the pgrep).
+    /// Mutation: waiter_alive's glob widened to a prefix match -> the dead short id matches the live long one's line and is kept; red.
+    @Test
+    void reap_idsThatPrefixEachOther_getTheVerdictPgrepGives() throws Exception {
+        var shortDead = "w-pfx-" + BbFixtures.RUN;
+        var longLive = shortDead + "2";
+        var shortLive = "w-qfx-" + BbFixtures.RUN;
+        var longDead = shortLive + "2";
+        var started = new ArrayList<Process>();
+
+        for (var id : List.of(shortDead, longLive, shortLive, longDead)) {
+            ticket("waiting", id, dir);
+        }
+
+        try {
+            started.add(BbFixtures.process("bash", "-c", "sleep 600; :", "bb-build __run " + longLive).start());
+            started.add(BbFixtures.process("bash", "-c", "sleep 600; :", "bb-build __run " + shortLive).start());
+            assertThat(within(10_000, () -> alive(longLive) && alive(shortLive))).as("both live waiters are visible to pgrep").isTrue();
+            var pgrepVerdict = new java.util.LinkedHashMap<String, Boolean>();
+
+            for (var id : List.of(shortDead, longLive, shortLive, longDead)) {
+                pgrepVerdict.put(id, alive(id));
+            }
+
+            var run = lib("r=$(reap); echo \"reap=$r\"", Map.of());
+
+            assertThat(run.rc()).as(run.stdout() + run.stderr()).isZero();
+            pgrepVerdict.forEach((id, live) -> assertThat(in("waiting", id))
+                      .as(id + ": kept exactly when pgrep finds its waiter (pgrep: " + live + ")").isEqualTo(live));
+            assertThat(pgrepVerdict.values()).as("the fixture has both verdicts").containsExactly(false, true, true, false);
+        } finally {
+            started.forEach(BbFixtures::destroyTree);
+        }
+    }
+
+    private static boolean reactorVisible(String pattern) {
+        try {
+            return !BbFixtures.run(List.of("pgrep", "-u", System.getProperty("user.name"), "-f", pattern), Map.of(), null, null)
+                              .stdout().isBlank();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
         }
     }
 
