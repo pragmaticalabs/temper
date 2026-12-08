@@ -200,6 +200,58 @@ class DriftReadS3Test {
         assertThat(green.rc()).as("<<s3 owner is root: green>> %s%s", green.out(), green.err()).isZero();
     }
 
+    // ---- C-V276-R1 5: the other reach classes, in s3 mode (each is red under the mutant that drops its read) -----------------------------------
+
+    @Test
+    void s3_aSudoRunasReachingTemper_isRedNamingTheRule() throws Exception {
+        box.answer("sudoU.aether", "User aether may run the following commands on h:\n    (temper) ALL\n");
+
+        var out = box.run("s3");
+
+        assertThat(out.rc()).as("<<s3 sudo runas temper rc>> %s%s", out.out(), out.err()).isEqualTo(82);
+        assertThat(out.out()).as("<<s3 sudo runas temper verdict>>").startsWith("drift-read s3: red").contains("sudo runas (temper)");
+    }
+
+    @Test
+    void s3_aPolkitRuleGrantingAnotherUser_isRedNamingTheRule() throws Exception {
+        box.mutate(() -> box.put("etc/polkit-1/rules.d/50-x.rules",
+                                 "polkit.addRule(function(action, subject) {\n    if (subject.user == \"aether\") { return polkit.Result.YES; }\n});\n"));
+
+        var out = box.run("s3");
+
+        assertThat(out.rc()).as("<<s3 polkit rc>> %s%s", out.out(), out.err()).isEqualTo(82);
+        assertThat(out.out()).as("<<s3 polkit verdict>>").startsWith("drift-read s3: red").contains("polkit rule /etc/polkit-1/rules.d/50-x.rules");
+    }
+
+    @Test
+    void s3_aReachClassThatCannotBeRead_isUnreadRc83_neverGreen() throws Exception {
+        box.mutate(() -> box.put("etc/polkit-1/rules.d/50-x.rules", "polkit.addRule(function(action, subject) { return polkit.Result.NO; });\n"));
+        box.chmod("000", "etc/polkit-1/rules.d");
+
+        try {
+            var out = box.run("s3");
+
+            assertThat(out.rc()).as("<<s3 unread step rc>> %s%s", out.out(), out.err()).isEqualTo(83);
+            assertThat(out.out()).as("<<s3 unread step verdict>>").startsWith("drift-read s3: unread");
+        } finally {
+            box.chmod("755", "etc/polkit-1/rules.d");
+        }
+    }
+
+    @Test
+    void s3_aUnitWhoseExecPathAetherCanWrite_isRedNamingTheUnit() throws Exception {
+        box.mutate(() -> box.put("opt/x/run", "x"));
+        box.answer("units", box.log("units") + "o.service loaded active running x\n");
+        box.answer("show", box.log("show") + "Id=o.service\nUser=root\nActiveState=active\nUnitFileState=enabled\nFragmentPath=/etc/systemd/system/o.service\n"
+                           + "ExecStart={ path=/opt/x/run ; argv[]=/opt/x/run ; ignore_errors=no ; }\n\n");
+        box.chmod("777", "opt/x");
+
+        var out = box.run("s3");
+
+        assertThat(out.rc()).as("<<s3 unit rc>> %s%s", out.out(), out.err()).isEqualTo(82);
+        assertThat(out.out()).as("<<s3 unit verdict>>").startsWith("drift-read s3: red").contains("unit o.service");
+    }
+
     @Test
     void s3_readsNoOtherClass() throws Exception {
         var out = box.run("s3");
