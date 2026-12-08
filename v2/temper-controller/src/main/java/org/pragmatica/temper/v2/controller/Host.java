@@ -57,7 +57,34 @@ public record Host(HostName name,
                         epoch,
                         Option.some(at),
                         tunnel,
-                        Option.some(Report.report(poll.h(), poll.free(), poll.localAlarms(), statement.revokedHeld())));
+                        Option.some(Report.report(poll.h(),
+                                                  poll.free(),
+                                                  poll.localAlarms(),
+                                                  statement.revokedHeld(),
+                                                  report,
+                                                  at)));
+    }
+
+    /// This poll found a reservation that holds the host: the report keeps `at` as `reservedAt`.
+    public Host reserved(UtcInstant at) {
+        return new Host(name,
+                        state,
+                        hNominal,
+                        epoch,
+                        lastPoll,
+                        tunnel,
+                        report.map(last -> last.reservedAt(at)));
+    }
+
+    /// This poll found no reservation holding the host: if the poll before was held, `at` is when the lift is observed.
+    public Host unreserved(UtcInstant at) {
+        return new Host(name,
+                        state,
+                        hNominal,
+                        epoch,
+                        lastPoll,
+                        tunnel,
+                        report.map(last -> last.unreserved(at)));
     }
 
     /// `POST /api/v1/hosts/{h}/tunnel`.

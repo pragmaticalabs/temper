@@ -30,7 +30,7 @@ class RepeatKeepsEveryRunsFailuresTest {
         var where = List.of("--ws", workspace.toString(), "--out", out.toString());
         var prepared = fx.phase("prepare", fx.sha, Map.of(), where.toArray(String[]::new));
         var done = fx.phase("run", fx.sha, Map.of("STUB_REPORT_FAIL_RUN", "1"), List.of("--ws", workspace.toString(), "--out", out.toString(), "--runs", "2", "--", "test").toArray(String[]::new));
-        var findings = ReportFindings.reportFindings(root.resolve("w"), root.resolve("o")).findings(ID, Option.none()).unwrap();
+        var findings = ReportFindings.reportFindings(root.resolve("w"), root.resolve("o"), _ -> {}).findings(ID, Option.none()).unwrap();
 
         assertThat(prepared.exit()).as(prepared.output()).isZero();
         assertThat(done.exit()).as(done.output()).isZero();

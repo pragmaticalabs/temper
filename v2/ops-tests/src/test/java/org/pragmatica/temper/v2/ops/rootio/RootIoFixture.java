@@ -103,6 +103,7 @@ final class RootIoFixture {
         final List<String> seam = new ArrayList<>(List.of("--seam-anchor", base.toString(), "--seam-uid", Integer.toString(uid)));
         final Map<String, String> env = new HashMap<>();
         String stdin = "";
+        byte[] stdinBytes = null;
         int softLimitSeconds = 0;
         final List<String> prefix = new ArrayList<>();
 
@@ -176,6 +177,18 @@ final class RootIoFixture {
             return this;
         }
 
+        /// Binary stdin (an archive): written as given, no charset.
+        Call stdinBytes(byte[] value) {
+            stdinBytes = value;
+            return this;
+        }
+
+        /// The gid the test seam lets the group `temper` stand for (`--seam-gid`): a test cannot create the host's group.
+        Call seamGid(int gid) {
+            seam.addAll(List.of("--seam-gid", Integer.toString(gid)));
+            return this;
+        }
+
         Out run(String... sub) throws IOException, InterruptedException {
             var command = new ArrayList<String>();
 
@@ -202,7 +215,7 @@ final class RootIoFixture {
             var stderrFile = Files.createTempFile("rootio-err", ".txt");
             var stdinFile = Files.createTempFile("rootio-in", ".bin");
 
-            Files.writeString(stdinFile, stdin);
+            Files.write(stdinFile, stdinBytes != null ? stdinBytes : stdin.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             builder.environment().putAll(env);
             builder.redirectInput(stdinFile.toFile());
             builder.redirectOutput(stdoutFile.toFile());

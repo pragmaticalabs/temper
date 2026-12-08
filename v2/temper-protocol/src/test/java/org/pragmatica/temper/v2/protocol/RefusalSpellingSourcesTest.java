@@ -84,7 +84,11 @@ class RefusalSpellingSourcesTest {
                                                    new Row("preflight-undecided",
                                                            "PREFLIGHT_UNDECIDED",
                                                            "a mutate unit refused before its control (definitions absent or outside the workspace)",
-                                                           "design-v2-r2 MU2 :566-567; C-S6-DEFS"));
+                                                           "design-v2-r2 MU2 :566-567; C-S6-DEFS"),
+                                                   new Row("run-deadline-over-max",
+                                                           "RUN_DEADLINE_OVER_MAX",
+                                                           "an offer whose run deadline is above the agent's cap (D_max)",
+                                                           "#258 C-V2-GC-LIMITS (c); spelling is a marked guess"));
 
     @Test
     void everyRowIsASpellingOfItsConstant() {

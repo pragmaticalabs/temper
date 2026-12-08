@@ -7,16 +7,30 @@ subprocess and never imports it.
   canon                                       print the canonical root
   read [--exists|--list|--mode] PATH          the file's bytes | present? | sorted names | `MODE UID` of the file or directory (fstat of the walked fd)
   write [--mode OCT] [--append] PATH          stdin to PATH, atomically (rename), or appended
+  write --mode OCT --group NAME PATH          the same, and the file's group is set (before the rename). NAME is on the fixed list GROUPS (`temper`); any other
+                                              name is REFUSED with nothing written. --mode is required and --append is not allowed with it (both USAGE)
   mkdir [--mode OCT] [-p] PATH                a directory, its mode exact whatever the umask
   install-from-commit --src DIR --commit SHA --dest PATH [--subdir P]
                                               the tree of one commit, from git objects, never the working tree
   show-from-commit --src DIR --commit SHA [--subdir P] (--list | PATH)
                                               one file of the tree of one commit, or `MODE PATH` per file: read-only, never the working tree
-  remove PATH                                 one regular file of the fixed list REMOVABLE (the sshd drop-in), unlinked (ABSENT when it is not there; a path off
-                                              the list, a link, a directory or a foreign owner is REFUSED)
+  remove PATH                                 one regular file of the fixed list REMOVABLE (the sshd drop-in, oomd-dropins' three rows, seed-host's unit, drop-in and sysctl files), or the one symlink of
+                                              the links of REMOVABLE_LINKS (W4, W9), unlinked (ABSENT when it is not there; a path off the list, a link where a
+                                              file is listed, a file where a link is listed, a directory or a foreign owner is REFUSED)
+  symlink TARGET LINK                         a symlink at LINK, created or replaced atomically (a temp name beside it, then rename over); LINK is on the fixed
+                                              list SYMLINKS and TARGET is the one that list allows for it; anything else is REFUSED with nothing changed. The
+                                              directory of LINK must exist and passes the trust walk; an existing LINK that is not a symlink is REFUSED
+  install-archive --sha256 HEX DEST          the zip on stdin, unpacked into the NEW directory DEST, which is /srv/temper/controller-<40 hex> and nothing else. REFUSED
+                                              unless the zip's sha256 is HEX (64 lowercase hex digits) before anything is unpacked, unless DEST does not exist
+                                              (a link counts as existing), and unless every entry is a regular file or a directory with a plain relative name
+                                              (an absolute name, `..`, `.`, an empty component, a backslash, a symlink, a device, a FIFO or a socket is REFUSED, the
+                                              archive whole). Built under a temporary name beside DEST and renamed into place, so DEST is whole or absent; files
+                                              and directories end a-w (an executable stays executable, no setuid), owned by the user root-io runs as
   ledger-append [--utc STAMP] LEDGER FIELD...  one line `<UTC> FIELD...` (single spaces, UTC from root-io's clock unless --utc) appended to the change
                                               ledger; the line and the ledger's last line must fit the ledger grammar or nothing is written (REFUSE)
   host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
+  host-exec -- /abs/cmd ARGS                  the same, for a tool of the fixed table HOST_EXEC and an argv of one of that tool's shapes (C-V269-R3: the ONE runner
+                                              of temper-install); a tool off the table or an argv off its shapes is REFUSED, nothing run
 
 Exit: 0 ok/READ  2 usage  10 ABSENT  11 UNREADABLE  12 REFUSE (nothing was changed)  13 FAIL (something may have been changed: the
 message names it, "may have changed: ..."). A REFUSE or a signal after the first change is therefore FAIL, never REFUSE. stderr starts
@@ -31,7 +45,7 @@ component owned by uid 0 and not group/other-writable, no check-then-open. root-
 path, never found by PATH or env), to the source of install-from-commit and to every --trust path, then to the operation. The environment
 is never read: this file is run with -I, children get a fixed environment.
 
-TEST SEAM (--seam-anchor DIR --seam-uid N [--seam-swap NAME=TARGET] [--seam-term-after K]), for tests that cannot be uid 0: walks start
+TEST SEAM (--seam-anchor DIR --seam-uid N [--seam-swap NAME=TARGET] [--seam-term-after K] [--seam-gid G]), for tests that cannot be uid 0: walks start
 at DIR instead of `/`, N counts as the trusted owner, the swap hook replaces the first component NAME (or the first directory NAME that
 install's prune or wipe is about to open) by a symlink to TARGET just before it is opened, and the term hook sends root-io SIGTERM right
 after its K-th host change is noted and before it is made. Refused with the real root `/`, and when the effective uid is 0. It
@@ -60,6 +74,20 @@ FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 # non-zero exit is UNREADABLE). No call site names a code: `host-read` has no --absent option.
 ABSENT_CODES = {"getent": {None: {2}}, "dpkg-query": {None: {1}}, "systemctl": {"is-active": {3}}}
 
+# THE one table of what `host-exec` runs (C-V269-R3): tool basename -> the argv shapes it may have, each shape a tuple of full-match patterns, one per argument.
+# The runner is the enforcer, at run time: a tool or an argv off this table is REFUSED whoever asks and however the caller was written.
+HOST_NAME = r"[a-z_][a-z0-9_-]{0,31}"
+HOST_UNIT = r"[A-Za-z0-9@._-]+\.service"
+HOST_EXEC = {
+    "getent": [("passwd", HOST_NAME), ("shadow", HOST_NAME)],
+    "journalctl": [("-u", HOST_UNIT, "--no-pager", "-n", r"[0-9]{1,4}")],
+    "ss": [("-ltn",), ("-ltnH",)],
+    "test": [(r"-[edfL]", r"/[A-Za-z0-9._/-]*")],
+    "systemctl": [("is-active", HOST_UNIT), ("is-enabled", HOST_UNIT), ("daemon-reload",), (r"enable|disable|start|stop|restart", HOST_UNIT)],
+    "docker": [("inspect", "--format", r"\{\{[A-Za-z. ]+\}\}", HOST_NAME), ("ps", "-a", "--format", r"\{\{\.Names\}\}")],
+    "useradd": [("--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--password", "!", HOST_NAME)],
+}
+
 # The change-ledger line (C-LEDGER-FORM as amended by C-134N 3, C-B5-GAPS3): `<UTC> <act> <md5 rows> <md5 terms> <rev> <sha>`, single spaces. The
 # grammar is a constant HERE and is never imported from ops/v2/gate/lib/ledger_form.py (root-io runs -I; a sibling import would be a second,
 # unwalked trust path). RootIoLedgerTest pins this constant against that reader on one corpus of lines: identical accept/refuse.
@@ -79,9 +107,51 @@ CHANGES = []
 # the test seam's [K, notes so far]: SIGTERM to root-io after the K-th note; [0, 0] is off
 TERM_AFTER = [0, 0]
 SHOWN_CHANGES = 8
-# `remove` unlinks exactly these paths, as components (C-V247-G2 6): the sshd drop-in the provisioner takes back out when sshd rejects it. A new
-# entry needs a CTO ruling. No sudoers path, ever: the gate's sudoers file is not removable through root-io.
-REMOVABLE = (("etc", "ssh", "sshd_config.d", "90-temper-login.conf"),)
+# `remove` unlinks exactly these paths, as components (C-V247-G2 6; C-SH-PLAN 7c; C-OOMD-PLAN G2): the sshd drop-in the provisioner takes back out when sshd rejects it, and the
+# three files `provision/oomd-dropins off` takes out (the user@ and -.slice rows and the started marker), and the files seed-host's unseed takes back (W1 temper.slice, W2 the user manager's drop-in, W3 the docker unit, W13/W14 the user and system slice drop-ins, the sysctl ports drop-in: CTO C-R1-TC-PORTS-2; the docker unit's dockerd drop-in: seed-host's port row. The dockerd wrapper is LIB code and is not on this list: C-R1-TC-PORTS-3). The one
+# non-literal component is W2's directory, `user@<uid>.service.d`: the uid is the host's, so it is matched as a positive decimal without a leading zero (never root's
+# `user@0`). A new entry needs a CTO ruling. No sudoers path, ever: the gate's sudoers file is not removable through root-io.
+UID_DROPIN = re.compile(r"user@[1-9][0-9]*\.service\.d")
+UID_SLICE_DROPIN = re.compile(r"user-[1-9][0-9]*\.slice\.d")  # w18: the same rule for the per-uid slice's directory
+REMOVABLE = (("etc", "ssh", "sshd_config.d", "90-temper-login.conf"),
+             ("etc", "systemd", "system", "temper.slice"),
+             ("etc", "systemd", "system", UID_DROPIN, "90-temper.conf"),
+             ("etc", "systemd", "system", UID_SLICE_DROPIN, "90-temper.conf"),
+             ("etc", "systemd", "user", "temper-docker.service"),
+             ("etc", "systemd", "system", "user.slice.d", "90-temper.conf"),
+             ("etc", "systemd", "system", "system.slice.d", "90-temper.conf"),
+             ("etc", "sysctl.d", "90-temper-ports.conf"),
+             ("etc", "xdg", "systemd", "user", "temper-docker.service.d", "dockerd.conf"),
+             ("etc", "systemd", "system", "user@.service.d", "10-oomd-user-service-defaults.conf"),
+             ("etc", "systemd", "system", "-.slice.d", "10-oomd-root-slice-defaults.conf"),
+             ("etc", "systemd", "system", "systemd-oomd.service.d", "90-oomd-dropins-started.conf"))
+WANTS_TARGET = "../temper-docker.service"
+
+
+def plain_name(target):
+    """A relative name: no `/`, no NUL, and not `.` or `..` (and not empty)."""
+    return target not in ("", ".", "..") and "/" not in target and "\0" not in target
+
+
+CONTROLLER_TARGET = re.compile(r"controller-[0-9a-f]{40}")
+
+
+# `symlink` makes exactly these links, as components (C-SH-PLAN 7b, lead interface 1): link -> the rule of the target it may hold. W4 enables the docker unit for
+# uid temper's manager only (the unit's own ConditionUser) and points at the one unit beside its directory; W9 is the seed's tail path and points at a sibling name;
+# INSTALL's controller link points at one `controller-<40 hex>` sibling, the directory `install-archive` makes.
+SYMLINKS = {("etc", "systemd", "user", "default.target.wants", "temper-docker.service"): lambda target: target == WANTS_TARGET,
+            ("srv", "temper", "m2-seed"): plain_name,
+            ("srv", "temper", "controller"): lambda target: CONTROLLER_TARGET.fullmatch(target) is not None}
+
+
+# `remove` also unlinks a symlink leaf, but only these (lead interface 2): W4 and W9. The controller link and every other link stay refused.
+REMOVABLE_LINKS = (("etc", "systemd", "user", "default.target.wants", "temper-docker.service"),
+                   ("srv", "temper", "m2-seed"))
+
+
+def listed(table, comps):
+    """True when `comps` is one of the paths of `table` (a regex component matches the whole name)."""
+    return any(len(entry) == len(comps) and all(want == got if isinstance(want, str) else want.fullmatch(got) for want, got in zip(entry, comps)) for entry in table)
 
 
 def changing(what):
@@ -259,9 +329,9 @@ def parse_mode(text):
 
 def parse_global(argv):
     c = Ctx()
-    c.root, c.trust, c.anchor, c.uid, c.swap, c.term = "/", [], None, None, None, 0
+    c.root, c.trust, c.anchor, c.uid, c.swap, c.term, c.gid = "/", [], None, None, None, 0, None
     i = 0
-    wants = {"--root", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap", "--seam-term-after"}
+    wants = {"--root", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap", "--seam-term-after", "--seam-gid"}
     while i < len(argv) and argv[i].startswith("--") and argv[i] in wants:
         if i + 1 >= len(argv):
             usage("%s wants a value" % argv[i])
@@ -282,6 +352,10 @@ def parse_global(argv):
             if not re.fullmatch("[1-9][0-9]*", val):
                 usage("--seam-term-after wants a positive integer")
             c.term = int(val)
+        elif key == "--seam-gid":
+            if not re.fullmatch("[0-9]+", val):
+                usage("--seam-gid wants a non-negative integer")
+            c.gid = int(val)
         else:
             if "=" not in val:
                 usage("--seam-swap wants NAME=TARGET")
@@ -289,12 +363,12 @@ def parse_global(argv):
             c.swap = [name, target, False]
     if (c.anchor is None) != (c.uid is None):
         usage("--seam-anchor and --seam-uid go together")
-    if (c.swap or c.term) and c.anchor is None:
-        usage("--seam-swap and --seam-term-after need the seam")
+    if (c.swap or c.term or c.gid is not None) and c.anchor is None:
+        usage("--seam-swap, --seam-term-after and --seam-gid need the seam")
     TERM_AFTER[0] = c.term
     c.rest = argv[i:]
     if not c.rest:
-        usage("no subcommand (canon read write mkdir install-from-commit show-from-commit host-read ledger-append)")
+        usage("no subcommand (canon read write mkdir install-from-commit show-from-commit host-read host-exec ledger-append remove symlink install-archive)")
     return c
 
 
@@ -369,7 +443,7 @@ def ensure_dirs(c, comps, final_mode, parents):
     return fd
 
 
-def write_in(parent, name, label, data, mode, append, explicit_mode):
+def write_in(parent, name, label, data, mode, append, explicit_mode, gid=None):
     """Write `data` to `name` (host path `label`) under the directory fd: atomically by rename, or appended (O_NOFOLLOW; a link at the leaf
     is refused, so is anything that is not a regular file: a FIFO is never opened for writing). The change is noted before it is made; the
     temp file is no change: it is removed again on every exit, so a stop before the rename leaves the old file."""
@@ -413,6 +487,8 @@ def write_in(parent, name, label, data, mode, append, explicit_mode):
         view = memoryview(data)
         while view:
             view = view[os.write(fd, view):]
+        if gid is not None:
+            os.fchown(fd, -1, gid)
         os.fchmod(fd, mode)
         os.fsync(fd)
         os.close(fd)
@@ -532,12 +608,32 @@ def cmd_read(c, args):
     return OK
 
 
+# `write --group` takes exactly these names (lead interface 3): the group of the key files the installer places for the agent (INSTALL K2). [guess: `temper`]
+GROUPS = ("temper",)
+
+
+def group_gid(c, name):
+    """The gid of the listed group `name` (the seam's --seam-gid when given); a name off the list, or a group the host does not have, is REFUSED."""
+    if name not in GROUPS:
+        refuse("group %r is not on the list of groups write --group sets" % name)
+    if c.gid is not None:
+        return c.gid
+    import grp  # lazily: only this verb needs it
+    try:
+        return grp.getgrnam(name).gr_gid
+    except KeyError:
+        refuse("this host has no group %s" % name)
+
+
 def cmd_write(c, args):
-    mode, append, rest, explicit = 0o644, False, [], False
+    mode, append, rest, explicit, group = 0o644, False, [], False, None
     i = 0
     while i < len(args):
         if args[i] == "--mode" and i + 1 < len(args):
             mode, explicit = parse_mode(args[i + 1]), True
+            i += 2
+        elif args[i] == "--group" and i + 1 < len(args) and group is None:
+            group = args[i + 1]
             i += 2
         elif args[i] == "--append":
             append = True
@@ -547,12 +643,15 @@ def cmd_write(c, args):
             i += 1
     if len(rest) != 1:
         usage("write [--mode OCT] [--append] PATH   (data on stdin)")
+    if group is not None and not (explicit and not append):
+        usage("write --group needs --mode and does not combine with --append")
     comps = file_target(c, rest[0])
+    gid = None if group is None else group_gid(c, group)  # before any walk or read of stdin
     if not comps:
         raise Done(FAIL, "FAIL: cannot write the root")
     parent = open_parent(c, comps)
     try:
-        write_in(parent, comps[-1], rest[0], sys.stdin.buffer.read(), mode, append, explicit)
+        write_in(parent, comps[-1], rest[0], sys.stdin.buffer.read(), mode, append, explicit, gid)
     finally:
         os.close(parent)
     return OK
@@ -563,17 +662,27 @@ def cmd_remove(c, args):
         usage("remove PATH")
     comps = file_target(c, args[0])
     shown = args[0]
-    if tuple(components(shown, "path")) not in REMOVABLE:  # before any walk or open; the normalized path, as write's mapping sees it
+    logical = tuple(components(shown, "path"))  # the normalized path, as write's mapping sees it
+    link = logical in REMOVABLE_LINKS
+    if not link and not listed(REMOVABLE, logical):  # before any walk or open
         refuse("%s is not on the list of paths remove unlinks" % shown)
     try:
         parent = c.walker.open_dirs(comps[:-1])
         try:
-            fd = c.walker.open_at(parent, comps[-1], shown, os.O_NONBLOCK, False)
-            try:
-                if not stat.S_ISREG(os.fstat(fd).st_mode):
-                    raise Done(REFUSE, "REFUSE: %s is not a regular file" % shown)
-            finally:
-                os.close(fd)
+            if link:
+                try:
+                    st = os.stat(comps[-1], dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    raise Gone(shown)
+                if not stat.S_ISLNK(st.st_mode):
+                    raise Done(REFUSE, "REFUSE: %s is not a symlink" % shown)
+            else:
+                fd = c.walker.open_at(parent, comps[-1], shown, os.O_NONBLOCK, False)
+                try:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise Done(REFUSE, "REFUSE: %s is not a regular file" % shown)
+                finally:
+                    os.close(fd)
             changing("removed %s" % shown)
             os.unlink(comps[-1], dir_fd=parent)
             os.fsync(parent)
@@ -585,6 +694,45 @@ def cmd_remove(c, args):
         raise Done(UNREADABLE, "UNREADABLE: %s" % e)
     except OSError as e:
         raise Done(FAIL, "FAIL: cannot remove %s: %s" % (shown, e.strerror))
+    return OK
+
+
+def cmd_symlink(c, args):
+    if len(args) != 2:
+        usage("symlink TARGET LINK")
+    wanted, shown = args
+    comps = file_target(c, shown)
+    rule = SYMLINKS.get(tuple(components(shown, "link")))  # the normalized path, as write's mapping sees it; before any walk or open
+    if rule is None:
+        refuse("%s is not on the list of links symlink makes" % shown)
+    if not rule(wanted):
+        refuse("%r is not the target the list allows for %s" % (wanted, shown))
+    parent = open_parent(c, comps)
+    tmp = ".root-io.%d.lnk" % os.getpid()
+    try:
+        try:
+            if not stat.S_ISLNK(os.stat(comps[-1], dir_fd=parent, follow_symlinks=False).st_mode):
+                refuse("%s exists and is not a symlink: root-io never replaces it" % shown)
+        except FileNotFoundError:
+            pass
+        try:
+            os.symlink(wanted, tmp, dir_fd=parent)
+        except FileExistsError:
+            refuse("%s/%s already exists (left by an earlier killed run?); root-io never writes through or over it" % (shown.rsplit("/", 1)[0], tmp))
+        try:
+            changing("replaced link %s" % shown)
+            os.rename(tmp, comps[-1], src_dir_fd=parent, dst_dir_fd=parent)
+            os.fsync(parent)
+        except BaseException:
+            try:
+                os.unlink(tmp, dir_fd=parent)
+            except OSError:
+                pass
+            raise
+    except OSError as e:
+        raise Done(FAIL, "FAIL: cannot link %s: %s" % (shown, e.strerror))
+    finally:
+        os.close(parent)
     return OK
 
 
@@ -771,6 +919,210 @@ def cmd_install(c, args):
     finally:
         os.close(root_fd)
     sys.stdout.write("installed %d files from %s\n" % (len(entries), opts["--commit"]))
+    return OK
+
+
+# `install-archive` makes exactly one kind of directory (lead interface 4; INSTALL C2): /srv/temper/controller-<40 hex>, from a zip whose sha256 the caller states.
+ARCHIVE_PARENT = ("srv", "temper")
+ARCHIVE_NAME = re.compile(r"controller-[0-9a-f]{40}")
+SHA256_ARG = re.compile(r"[0-9a-f]{64}")
+
+
+# What install-archive unpacks at most, so a small zip cannot fill /srv (root writes are at stake). Derived from the real temperd-terra.zip (six v2 builds, 12-03..12-07, all
+# identical): 132 entries, 48,793,735 bytes uncompressed (46.5 MiB). Caps = 7.8x the entries and 2.75x the bytes. [guess] the headroom; each is one constant.
+ARCHIVE_MAX_ENTRIES = 1024
+ARCHIVE_MAX_BYTES = 128 << 20
+
+
+def archive_plan(data):
+    """The entries of the zip `data` as [(info, parts, is_dir)], every one checked: REFUSED, the archive whole, for an entry that is not a regular file or a
+    directory with a plain relative name, for a name that is used twice or as a file and a directory, for more entries or more uncompressed bytes than the caps
+    (checked from the declared sizes BEFORE any entry is decompressed: testzip below is the decompression a bomb would use), and for an archive that cannot be read:
+    every error class zipfile, zlib, bz2 and lzma raise while parsing or testing an entry (the enumeration is in the PR body, round 2)."""
+    import io
+    import lzma
+    import zipfile
+    import zlib  # lazily: only this verb needs them
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+        infos = zf.infolist()
+        if len(infos) > ARCHIVE_MAX_ENTRIES:
+            refuse("the archive holds %d entries, more than the %d install-archive accepts" % (len(infos), ARCHIVE_MAX_ENTRIES))
+        total = sum(info.file_size for info in infos)
+        if total > ARCHIVE_MAX_BYTES:
+            refuse("the archive unpacks to %d bytes, more than the %d install-archive accepts" % (total, ARCHIVE_MAX_BYTES))
+        bad = zf.testzip()
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, ValueError, OSError, zlib.error, lzma.LZMAError) as e:
+        kind = type(e).__qualname__ if type(e).__module__ == "builtins" else "%s.%s" % (type(e).__module__, type(e).__qualname__)
+        raise Done(REFUSE, "REFUSE: the archive is not a readable zip: %s: %s" % (kind, e))
+    if bad is not None:
+        refuse("the archive entry %r fails its checksum" % bad)
+    files, dirs, explicit, plan = set(), set(), set(), []
+    for info in zf.infolist():
+        name = info.filename
+        is_dir = name.endswith("/")
+        parts = (name[:-1] if is_dir else name).split("/")
+        if name.startswith("/") or "\\" in name or LINE_BREAK.search(name) or any(p in ("", ".", "..") for p in parts):
+            refuse("the archive entry %r is not a plain relative name" % name)
+        if info.flag_bits & 0x1:
+            refuse("the archive entry %r is encrypted" % name)
+        kind = stat.S_IFMT(info.external_attr >> 16) if info.create_system == 3 else 0
+        if kind and kind != (stat.S_IFDIR if is_dir else stat.S_IFREG):
+            refuse("the archive entry %r is not a regular file or a directory (mode type %o)" % (name, kind))
+        path = "/".join(parts)
+        if path in files or path in explicit or (is_dir and path in files) or (not is_dir and path in dirs):
+            refuse("the archive names %r twice or as a file and a directory" % path)
+        for j in range(1, len(parts)):
+            above = "/".join(parts[:j])
+            if above in files:
+                refuse("the archive entry %r lies below the file %r" % (name, above))
+            dirs.add(above)
+        (explicit if is_dir else files).add(path)
+        if is_dir:
+            dirs.add(path)
+        plan.append((info, parts, is_dir))
+    if not plan:
+        refuse("the archive holds no entry")
+    return zf, plan
+
+
+def wipe_writable(walker, fd):
+    """`wipe_dir` for a tree whose directories may already be a-w: each directory is made writable (by us, its owner) before it is emptied."""
+    os.fchmod(fd, 0o700)
+    for name in os.listdir(fd):
+        if stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+            sub = open_dir_at(walker, fd, name)
+            try:
+                wipe_writable(walker, sub)
+            finally:
+                os.close(sub)
+            os.rmdir(name, dir_fd=fd)
+        else:
+            os.unlink(name, dir_fd=fd)
+
+
+def open_rel(c, root_fd, base, parts, create):
+    """The directory `parts` below `root_fd` (host path `base`), made when `create`; every step O_NOFOLLOW and checked."""
+    fd = os.dup(root_fd)
+    try:
+        for j, d in enumerate(parts):
+            label = base + "/" + "/".join(parts[:j + 1])
+            try:
+                nxt = c.walker.open_at(fd, d, label, 0, True)
+            except Gone:
+                if not create:
+                    raise
+                os.mkdir(d, 0o700, dir_fd=fd)
+                nxt = c.walker.open_at(fd, d, label, 0, True)
+                os.fchmod(nxt, 0o755)
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def unpack_archive(c, zf, plan, root_fd, base):
+    """The entries below the directory `root_fd` (nothing exists there yet); then every directory a-w, deepest first."""
+    dir_paths = set()
+    for info, parts, is_dir in plan:
+        dir_parts = parts if is_dir else parts[:-1]
+        for j in range(1, len(dir_parts) + 1):
+            dir_paths.add(tuple(dir_parts[:j]))
+        dfd = open_rel(c, root_fd, base, dir_parts, True)
+        try:
+            if is_dir:
+                continue
+            attr = info.external_attr >> 16 if info.create_system == 3 else 0
+            fd = os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dfd)
+            try:
+                with zf.open(info) as src:
+                    while True:
+                        chunk = src.read(1 << 20)
+                        if not chunk:
+                            break
+                        view = memoryview(chunk)
+                        while view:
+                            view = view[os.write(fd, view):]
+                os.fchmod(fd, 0o555 if attr & 0o111 else 0o444)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dfd)
+    for parts in sorted(dir_paths, key=len, reverse=True):
+        dfd = open_rel(c, root_fd, base, list(parts), False)
+        try:
+            os.fchmod(dfd, 0o555)
+        finally:
+            os.close(dfd)
+
+
+def cmd_install_archive(c, args):
+    sha, rest, i = None, [], 0
+    while i < len(args):
+        if args[i] == "--sha256" and i + 1 < len(args) and sha is None:
+            sha = args[i + 1]
+            i += 2
+        else:
+            rest.append(args[i])
+            i += 1
+    if sha is None or len(rest) != 1:
+        usage("install-archive --sha256 HEX DEST   (the zip on stdin)")
+    if not SHA256_ARG.fullmatch(sha):
+        usage("--sha256 must be 64 lowercase hex digits")
+    comps = file_target(c, rest[0])
+    logical = components(rest[0], "path")
+    if not (len(logical) == 3 and tuple(logical[:2]) == ARCHIVE_PARENT and ARCHIVE_NAME.fullmatch(logical[2])):  # before any walk or read of stdin
+        refuse("%s is not /srv/temper/controller-<40 hex>, the one directory install-archive makes" % rest[0])
+    import hashlib  # lazily: only this verb needs it
+    data = sys.stdin.buffer.read()
+    got = hashlib.sha256(data).hexdigest()
+    if got != sha:
+        refuse("the sha256 of the archive is %s, not %s" % (got, sha))
+    zf, plan = archive_plan(data)
+    parent = open_parent(c, comps)
+    tmp = ".root-io.%d.dir" % os.getpid()
+    base = rest[0].rsplit("/", 1)[0] + "/" + tmp
+    made = None
+    try:
+        try:
+            os.stat(comps[-1], dir_fd=parent, follow_symlinks=False)
+            refuse("%s exists: install-archive never replaces or writes into it" % rest[0])
+        except FileNotFoundError:
+            pass
+        what = changing("new directory %s" % base)
+        try:
+            os.mkdir(tmp, 0o700, dir_fd=parent)
+        except FileExistsError:
+            unchanged(what)
+            refuse("%s already exists (left by an earlier killed run?); root-io never writes through or over it" % base)
+        made = tmp
+        root_fd = c.walker.open_at(parent, tmp, base, 0, True)
+        try:
+            os.fchmod(root_fd, 0o755)
+            unpack_archive(c, zf, plan, root_fd, base)
+            changing("installed %s" % rest[0])
+            os.rename(tmp, comps[-1], src_dir_fd=parent, dst_dir_fd=parent)
+            made = None
+            os.fchmod(root_fd, 0o555)
+            os.fsync(parent)
+        except BaseException:
+            if made is not None:
+                try:
+                    wipe_writable(c.walker, root_fd)
+                    os.rmdir(tmp, dir_fd=parent)
+                except OSError:
+                    pass
+            raise
+        finally:
+            os.close(root_fd)
+    except OSError as e:
+        raise Done(FAIL, "FAIL: cannot install %s: %s" % (rest[0], e.strerror))
+    finally:
+        os.close(parent)
+    sys.stdout.write("installed %d entries into %s\n" % (len(plan), rest[0]))
     return OK
 
 
@@ -986,8 +1338,23 @@ def cmd_host_read(c, args):
     raise Done(UNREADABLE, "UNREADABLE: %s exited %d%s" % (base, r.returncode, (": " + text) if text else ""))
 
 
+def cmd_host_exec(c, args):
+    if len(args) < 2 or args[0] != "--":
+        usage("host-exec -- /abs/cmd ARGS")
+    cmd = args[1:]
+    if not cmd[0].startswith("/"):
+        usage("host-exec wants the command by absolute path, not %r" % cmd[0])
+    base = cmd[0].rsplit("/", 1)[-1]
+    shapes = HOST_EXEC.get(base)
+    if shapes is None:
+        refuse("host-exec: %s is not a tool of the table" % base)
+    if not any(len(shape) == len(cmd) - 1 and all(re.fullmatch(p, a) for p, a in zip(shape, cmd[1:])) for shape in shapes):
+        refuse("host-exec: %s with that argv is not a shape of the table" % base)
+    return cmd_host_read(c, args)
+
+
 COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install, "show-from-commit": cmd_show,
-            "host-read": cmd_host_read, "ledger-append": cmd_ledger_append, "remove": cmd_remove}
+            "host-read": cmd_host_read, "host-exec": cmd_host_exec, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive}
 
 
 def one_line(message):

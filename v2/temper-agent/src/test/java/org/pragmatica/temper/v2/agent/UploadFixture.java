@@ -10,7 +10,6 @@ import java.util.List;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
-import org.pragmatica.temper.v2.agent.adapter.DiskUploadBuffer;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.upload.RecordTransport;
@@ -37,7 +36,7 @@ final class UploadFixture {
     private UploadFixture(Path dir) {
         this.dir = dir;
         this.files = new DiskTickets(dir);
-        this.buffer = DiskUploadBuffer.diskUploadBuffer(dir);
+        this.buffer = OnDiskBuffer.over(dir);
     }
 
     static UploadFixture under(Path dir) {

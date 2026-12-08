@@ -81,11 +81,31 @@ jobs:
             return 1
           }
 
+          # Per-change exemptions: a v1 file admitted at ONE exact content (its git blob at HEAD), each citing the owner ruling that
+          # allowed it. Any later edit changes the blob and is refused again, so it needs its own ruling and its own line here.
+          exempt() {
+            blob=$(git rev-parse --verify --quiet "HEAD:$1") || return 1
+            case "$1 $blob" in
+              # O-1207-QUEUE (owner 2026-12-07, "accept the queue change"): BB_PORT_GROUP forwarding, PR #266
+              "ops/bb/bb-temper 1da966a3bde4b28c28c50b614937390599515821") return 0 ;;
+              "ops/mac/bb-submit 853f8ee52138be242d138245b5cd4bb9eadad218") return 0 ;;
+              "temper-dist/src/test/java/org/pragmatica/temper/dist/BbSubmitIT.java 9e3cbe30aee48a66b446c653364f0acea3914ada") return 0 ;;
+              # O-1207-QUEUE2 (owner, C-QUEUE-CONVOY fix 2): one process-table snapshot per queue reap; the presnap.prev resource is an ADDED file
+              "ops/bb/bb-queue-lib.sh daf0afcb096d8ef050fd8ee7d45d2e8a151f69bd") return 0 ;;
+              "ops/bb/install-bb-fields.sh 8a1c3edd7883bd5405c68a6e9dc6734e23835c1b") return 0 ;;
+              "temper-dist/src/test/java/org/pragmatica/temper/dist/BbQueueLedgerIT.java e4d19ff4b066bae1f0a0bd8b2280e005e39ff9b4") return 0 ;;
+              "temper-dist/src/test/java/org/pragmatica/temper/dist/BbInstallIT.java 9de93659f4bfecd7d434051a55484dd8dd326d68") return 0 ;;
+              "temper-dist/src/test/resources/bb/bb-queue-lib.sh.presnap.prev 6ff0c6313d9e22c3cabb56009cfe0f5b6c6dd8aa") return 0 ;;
+            esac
+            return 1
+          }
+
           bad=0
           while IFS=$'\t' read -r status path; do
             [ -n "$path" ] || continue
             if allowed "$path"; then continue; fi
             if [ "$status" = D ] && deletable "$path"; then continue; fi
+            if { [ "$status" = M ] || [ "$status" = A ]; } && exempt "$path"; then continue; fi
             echo "v1-frozen: $status $path is outside the v2 set (v1 is frozen; a v1 change needs an owner ruling and an edit of this allow list)" >&2
             bad=1
           done <<< "$changes"
@@ -93,10 +113,10 @@ jobs:
           echo "v1-frozen: every changed path is in the v2 set"
 
   # temper v2 (S1+): its own reactor under v2/, the jbct gate included (CTO ruling C-V2-LAYOUT). It does not build v1 (C-CI-V1-FROZEN);
-  # the ops/v2 host-script tests are its module v2/ops-tests (the same step runs them: surefire and failsafe, bash and /usr/bin/python3 on the runner).
+  # the ops/v2 host-script tests (module v2/ops-tests, no dependency on another v2 module) run in the parallel job v2-ops (12-08 speed lever).
   v2:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
 
@@ -135,7 +155,7 @@ jobs:
       # The jar check inside the v2 build compares CI-built jars with this directory's own SHA256SUMS: self-consistent, it
       # proves the same source (above), not the hosts' bytes.
       - name: Build and test v2
-        run: mvn -B -ntp -f v2/pom.xml install -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
+        run: mvn -B -ntp -f v2/pom.xml install -pl '!ops-tests' -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
 
       # The v1 Docker canary is gone (C-CI-V1-FROZEN-G2-AMEND): the v2 Testcontainers tests (temperd, e2e-tests) must FAIL, never skip, when Docker is
       # missing. Fails on `disabledWithoutDocker`, `DockerClientFactory`, an assume*/abort statement naming docker, or an @EnabledIf*/@DisabledIf*
@@ -148,6 +168,10 @@ jobs:
       - name: v2 ran at least one testcase
         run: v2/check-testcases.sh
 
+      - name: Testcase counts (surefire, failsafe)
+        if: always()
+        run: for k in surefire failsafe; do echo "$k $(find v2 -path "*/target/$k-reports/TEST-*.xml" -exec grep -o '<testcase[ >]' {} + | wc -l)"; done
+
       - name: Test reports
         if: failure()
         uses: actions/upload-artifact@v7
@@ -158,11 +182,120 @@ jobs:
             v2/**/target/failsafe-reports*/
           if-no-files-found: ignore
 
+  # The ops/v2 host-script tests, split from the v2 job and sharded across runners (12-08 speed levers; surefire and failsafe, bash
+  # and /usr/bin/python3 on the runner). ops-tests depends on no other v2 module, so building it alone tests the same code. Shards
+  # run on separate runners, never as parallel forks: the host-script tests share fixed paths and tmp. v2/ci/ops-shard.sh places
+  # every class in exactly one shard (deterministic); v2-ops-sum proves it from the reports.
+  v2-ops:
+    name: v2-ops (${{ matrix.shard }}/5)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: actions/cache@v6
+        with:
+          path: .m2-local
+          key: m2-v2-${{ runner.os }}-${{ hashFiles('v2/**/pom.xml') }}
+          restore-keys: m2-v2-${{ runner.os }}-
+
+      # Terra (pragmatica 96f7df9ae661) is in no public repository (CTO ruling C-CI-TERRA, 2026-12-04): CI builds it from the
+      # public source at the sha in v2/ci/terra-pin, the one file the host freeze reads too. The claim is "same source", not
+      # "same bytes" (the pinned pom has no outputTimestamp; reproducible re-freeze R1 is deferred).
+      - name: Terra build script self-test
+        run: v2/ci/test-terra-build.sh
+
+      - name: Cache the Terra repository
+        id: terra-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/terra-repo
+          key: terra-${{ runner.os }}-${{ hashFiles('v2/ci/terra-pin', 'v2/ci/terra-build.sh') }}
+
+      - name: Build Terra at the pin
+        if: steps.terra-cache.outputs.cache-hit != 'true'
+        run: v2/ci/terra-build.sh v2/ci/terra-pin "$RUNNER_TEMP/terra-repo"
+
+      # The enforcer. Runs on a cache hit too: the cached repo records the sha it was built from. Fails before the v2 build.
+      - name: Terra sources equal the pin
+        run: v2/ci/check-terra-pin.sh v2/ci/terra-pin "$RUNNER_TEMP/terra-repo"
+
+      - name: Shard classes
+        id: shard
+        run: v2/ci/ops-shard.sh ${{ matrix.shard }} 5 | tee -a "$GITHUB_OUTPUT"
+
+      - name: Build and test v2 ops-tests (shard ${{ matrix.shard }})
+        run: >-
+          mvn -B -ntp -f v2/pom.xml install -pl ops-tests -Dmaven.repo.local.tail="$RUNNER_TEMP/terra-repo"
+          -Dtest="${{ steps.shard.outputs.test }}" -Dit.test="${{ steps.shard.outputs.it }}"
+          -Dsurefire.failIfNoSpecifiedTests=false -Dfailsafe.failIfNoSpecifiedTests=false
+
+      # One line per report: "<plugin> <class> <testcases>". The shard fails on zero testcases; v2-ops-sum reads every shard's list.
+      - name: Shard testcase list
+        if: always()
+        run: |
+          for k in surefire failsafe; do
+            find v2/ops-tests/target/$k-reports -name 'TEST-*.xml' 2>/dev/null | while read -r f; do
+              c=${f##*/TEST-}; c=${c%.xml}; echo "$k ${c##*.} $(grep -o '<testcase[ >]' "$f" | wc -l)"
+            done
+          done | LC_ALL=C sort > ops-shard-${{ matrix.shard }}.txt
+          awk '{n[$1]+=$3} END {print "surefire", n["surefire"]+0, "failsafe", n["failsafe"]+0}' ops-shard-${{ matrix.shard }}.txt
+          test "$(awk '{t+=$3} END {print t+0}' ops-shard-${{ matrix.shard }}.txt)" -gt 0
+
+      - name: Upload the shard testcase list
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ops-shard-${{ matrix.shard }}
+          path: ops-shard-${{ matrix.shard }}.txt
+
+      - name: Test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: v2-ops-test-reports-${{ matrix.shard }}
+          path: |
+            v2/**/target/surefire-reports*/
+            v2/**/target/failsafe-reports*/
+          if-no-files-found: ignore
+
+  # The shard sum: every ops-tests class in the source ran in exactly one shard, and the totals are printed beside the unsplit
+  # job's (2400 surefire + 39 failsafe at the split, run 48008652103).
+  v2-ops-sum:
+    needs: [v2-ops]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: ops-shard-*
+          merge-multiple: true
+
+      - name: Every class ran in exactly one shard
+        run: |
+          cat ops-shard-*.txt | awk '{print $2}' | LC_ALL=C sort > ran.txt
+          find v2/ops-tests/src/test/java \( -name '*Test.java' -o -name '*IT.java' \) -type f | sed 's|.*/||; s|\.java$||' | LC_ALL=C sort > want.txt
+          cat ops-shard-*.txt | awk '{n[$1]+=$3} END {print "shard sum: surefire", n["surefire"]+0, "failsafe", n["failsafe"]+0}'
+          dup=$(uniq -d ran.txt); miss=$(comm -13 ran.txt want.txt); extra=$(comm -23 <(uniq ran.txt) want.txt)
+          echo "classes: want $(wc -l < want.txt), ran $(wc -l < ran.txt)"
+          [ -z "$dup$miss$extra" ] || { echo "duplicated: $dup"; echo "missing: $miss"; echo "unexpected: $extra"; exit 1; }
+
   # The one required check (C-CI-V1-FROZEN 3). Always runs; green only when every job in `needs` succeeded. A job that was skipped
   # or cancelled is not green: no job above has an `if`, so a skip can only mean something upstream went wrong.
   ci-ok:
     if: always()
-    needs: [v1-frozen, v2]
+    needs: [v1-frozen, v2, v2-ops, v2-ops-sum]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

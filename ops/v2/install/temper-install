@@ -1,0 +1,545 @@
+#!/usr/bin/python3 -IS
+"""temper-install: the controller-host installer (INSTALL WP, bigbang-plan section 3 step 3). Standard library only; run as root on the controller host.
+
+One file, one subcommand per install piece; each piece is a STEPS list in the provisioner's plan/act form (temper-provision). DRY by default: it
+reads the host, prints each step as SKIP (done), DO (would act) or REFUSE (a foreign state) and the step's inverse, and writes nothing. It acts
+only with `--live`. Live, the whole plan is read BEFORE the first write: any REFUSE ends the run with the host untouched. Resumable: every step
+reads its own result first.
+
+Every read of the host and every file write goes through root-io (C-ROOT-IO), found at ../lib/root-io beside this file: no file operation is
+made here, and no host process is started here: root-io's `host-exec` runs a tool of its fixed table with an argv of that tool's shapes, and refuses the rest (C-V269-R3).
+
+  temper-install SUBCOMMAND [options] [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+
+  --root, --tools, --seam-anchor, --seam-uid   a fake root, its fake tools and root-io's test seam (tests only; refused with the real root "/")
+
+Subcommands (each lane owns the functions between its two marker lines and nothing else, so a merge is mechanical):
+  temperd      the system user temperd, the temper2-pg container, temperd.service and its start (lane gap5a: INSTALL C4, C5, C6)
+  controller   the temperd artifact (lane gap5b: INSTALL C2)
+  terms        the root-owned temper-terms (lane gap5b: INSTALL C3)
+
+Exit: 0 done (or dry plan with no REFUSE), 2 usage, 3 refused (nothing written by this run), 4 a step failed.
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+ROOT_IO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "root-io"))
+LIB = "/usr/local/lib/temper-v2"  # C-V2-LAYOUT
+INPUT_DIR = "/etc/temper"
+RECORD = INPUT_DIR + "/provisioned"  # "<name> <uid>" per uid a temper installer created: the only proof a uid is ours
+FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+REAL_TOOLS = {"getent": "/usr/bin/getent", "useradd": "/usr/sbin/useradd", "systemctl": "/usr/bin/systemctl", "docker": "/usr/bin/docker",
+              "curl": "/usr/bin/curl", "ss": "/usr/bin/ss", "journalctl": "/usr/bin/journalctl", "test": "/usr/bin/test",
+              "temper-terms": LIB + "/terms/temper-terms"}  # root runs temper-terms from LIB only, never from a temper-owned path
+HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+class Refuse(Exception):
+    pass
+
+
+class Failed(Exception):
+    pass
+
+
+class Ctx:
+    def __init__(self, args):
+        self.args, self.root, self.tools = args, args.root, args.tools
+        self.seam = args.seam_anchor is not None
+        self.trusted_uid = int(args.seam_uid) if self.seam else 0
+        self.rio_opts = ["--root", args.root] + (["--seam-anchor", args.seam_anchor, "--seam-uid", args.seam_uid] if self.seam else [])
+        self.acting = False  # set when the first write is about to be made: a refused read is a REFUSE before it, a FAIL after
+        self.changing = []  # the steps planned DO so far
+
+    def tool(self, name):
+        return os.path.join(self.tools, name) if self.tools else REAL_TOOLS[name]
+
+
+def real_root(root):
+    """`/` in any spelling ('//', '/./', '/../'): no component names a directory."""
+    return not [c for c in root.split("/") if c not in ("", ".", "..")]
+
+
+# ---- root-io: the one way this script reads the trusted host or writes it ---------------------------------------------------------
+
+def rio(ctx, *argv, data=None):
+    return subprocess.run([ROOT_IO] + ctx.rio_opts + list(argv), env={"PATH": FIXED_PATH, "LC_ALL": "C"}, input=data, capture_output=True, check=False)
+
+
+def said(r):
+    return (r.stderr or b"").decode("utf-8", "replace").strip()[:300]
+
+
+def check(ctx, r, what):
+    """rc 0 passes; 11 UNREADABLE and 12 REFUSE are a REFUSE before the first write (nothing was changed), a FAIL after it; the rest is a FAIL."""
+    if r.returncode == 0:
+        return r
+    refuse = r.returncode in (11, 12) and not ctx.acting
+    raise (Refuse if refuse else Failed)("%s: root-io rc %d: %s" % (what, r.returncode, said(r)))
+
+
+def read_bytes(ctx, path):
+    """the file's bytes, None when it is absent; a link, a foreign owner or an unreadable path is a REFUSE (root-io's walk)."""
+    r = rio(ctx, "read", path)
+    return None if r.returncode == 10 else check(ctx, r, "read " + path).stdout
+
+
+def exists(ctx, path):
+    r = rio(ctx, "read", "--exists", path)
+    if r.returncode == 10:
+        return False
+    check(ctx, r, "read --exists " + path)
+    return True
+
+
+def mode_of(ctx, path):
+    """(mode, uid) of the file, from the fd root-io walked. The file's content is never read."""
+    mode, uid = check(ctx, rio(ctx, "read", "--mode", path), "read --mode " + path).stdout.split()
+    return int(mode, 8), int(uid)
+
+
+def host_read(ctx, name, *argv):
+    """a host command's answer through root-io host-exec: (True, stdout) or (False, b"") when the tool's table says ABSENT; UNREADABLE is a REFUSE."""
+    r = rio(ctx, "host-exec", "--", ctx.tool(name), *argv)
+    return (False, b"") if r.returncode == 10 else (True, check(ctx, r, "host-read " + name).stdout)
+
+
+def put_file(ctx, path, data, mode):
+    check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", os.path.dirname(path)), "mkdir " + os.path.dirname(path))
+    check(ctx, rio(ctx, "write", "--mode", "%04o" % mode, path, data=data), "write " + path)
+
+
+def file_state(ctx, path, data, mode):
+    """absent -> DO; same bytes and mode, owned by the trusted uid -> SKIP; anything else is foreign -> REFUSE."""
+    have = read_bytes(ctx, path)
+    if have is None:
+        return "DO", path
+    got, uid = mode_of(ctx, path)
+    if uid != ctx.trusted_uid:
+        return "REFUSE", "%s is owned by uid %d" % (path, uid)
+    if have == data and got == mode:
+        return "SKIP", path
+    return "REFUSE", "%s exists and differs (bytes or mode %o)" % (path, got)
+
+
+def all_states(sts):
+    """the state of several files: any REFUSE refuses, all SKIP skips, else DO. (state, detail)"""
+    for st, d in sts:
+        if st == "REFUSE":
+            return st, d
+    return ("SKIP", "") if all(st == "SKIP" for st, _ in sts) else ("DO", "")
+
+
+def passwd(ctx, name):
+    present, out = host_read(ctx, "getent", "passwd", name)
+    if not present:
+        return None
+    f = out.decode("utf-8", "replace").strip().split(":")
+    if len(f) < 7:
+        raise Refuse("getent passwd %s answered a line that is not a passwd entry" % name)
+    return f
+
+
+def locked(ctx, name):
+    present, out = host_read(ctx, "getent", "shadow", name)
+    f = out.decode("utf-8", "replace").strip().split(":")
+    return present and len(f) > 1 and f[1][:1] in ("!", "*")
+
+
+def recorded(ctx, name):
+    """the uid an installer recorded when it created `name`, or None. GECOS proves nothing: any user can chfn it."""
+    for line in (read_bytes(ctx, RECORD) or b"").decode("utf-8", "replace").splitlines():
+        f = line.split()
+        if len(f) == 2 and f[0] == name:
+            return f[1]
+    return None
+
+
+def record_created(ctx, name):
+    e = passwd(ctx, name)
+    if e is None:
+        raise Failed("uid %s is missing after useradd" % name)
+    put_file(ctx, RECORD, (read_bytes(ctx, RECORD) or b"") + ("%s %s\n" % (name, e[2])).encode(), 0o644)
+
+
+def is_ours(ctx, name):
+    e = passwd(ctx, name)
+    return e is not None and recorded(ctx, name) == e[2] and locked(ctx, name)
+
+
+# ---- the subcommands: one lane owns the lines between its markers --------------------------------------------------------------
+
+SUBCOMMANDS = {}  # name -> (add_args(parser), steps(args)): steps are (name, plan(ctx) -> (state, detail, inverse), act(ctx)) triples
+
+
+# ==== BEGIN subcommand: controller, terms (lane gap5b: INSTALL C2, C3) ====
+import hashlib
+import io
+import posixpath
+import zipfile
+import zlib
+
+SHA_ARG = re.compile(r"^[0-9a-f]{64}$")
+TIP_ARG = re.compile(r"^[0-9a-f]{40}$")
+
+
+def list_names(ctx, path):
+    r = rio(ctx, "read", "--list", path)
+    return [] if r.returncode == 10 else check(ctx, r, "read --list " + path).stdout.decode("utf-8", "replace").split("\n")[:-1]
+
+
+def sha_arg(value):
+    if not SHA_ARG.match(value):
+        raise argparse.ArgumentTypeError("64 lowercase hex")
+    return value
+
+
+def tip_arg(value):
+    if not TIP_ARG.match(value):
+        raise argparse.ArgumentTypeError("40 lowercase hex")
+    return value
+
+
+def zip_arg(value):
+    if not value.startswith("/") or posixpath.normpath(value) != value:
+        raise argparse.ArgumentTypeError("a plain absolute path")
+    return value
+
+
+# ---- C2: controller (temper-install controller ZIP --sha256 HEX --tip TIP): the release archive, unpacked by root-io into /srv/temper/controller-<TIP>
+# (root-owned, a-w); every lib jar is checked against the archive's SHA256SUMS before and after; the link /srv/temper/controller moves LAST.
+
+
+SRV = "/srv/temper"
+CONTROLLER_LINK = SRV + "/controller"
+SUMS_LINE = re.compile(r"^([0-9a-f]{64})  lib/([^/\\\x00-\x1f][^/\\\x00-\x1f]*)$")
+
+
+def sha256_hex(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def parse_sums(data):
+    """{jar name: sha256} of an archive's SHA256SUMS (`<hex>  lib/<name>`); REFUSE for a line off that form, a name twice, or no line."""
+    try:
+        lines = data.decode("ascii").splitlines()
+    except UnicodeDecodeError:
+        raise Refuse("SHA256SUMS is not ASCII")
+    sums = {}
+    for line in lines:
+        m = SUMS_LINE.match(line)
+        if m is None:
+            raise Refuse("SHA256SUMS line %r is not '<sha256>  lib/<name>'" % line[:80])
+        if m.group(2) in sums:
+            raise Refuse("SHA256SUMS lists lib/%s twice" % m.group(2))
+        sums[m.group(2)] = m.group(1)
+    if not sums:
+        raise Refuse("SHA256SUMS lists no jar")
+    return sums
+
+
+def check_lib(sums_bytes, jars, where):
+    """every jar of lib/ is listed with its hash, and every listed jar is there (both directions): REFUSE otherwise. jars = {name: bytes}."""
+    sums = parse_sums(sums_bytes)
+    for name in sorted(set(jars) - set(sums)):
+        raise Refuse("%s: lib/%s is not in SHA256SUMS" % (where, name))
+    for name in sorted(set(sums) - set(jars)):
+        raise Refuse("%s: SHA256SUMS lists lib/%s, which is absent" % (where, name))
+    for name, want in sorted(sums.items()):
+        if sha256_hex(jars[name]) != want:
+            raise Refuse("%s: lib/%s differs from SHA256SUMS" % (where, name))
+
+
+def parents_of(path):
+    """every directory above `path`: a/b/c -> a, a/b"""
+    parts = path.split("/")
+    return ["/".join(parts[:j]) for j in range(1, len(parts))]
+
+
+def archive_files(data):
+    """({path: bytes} of every file the archive holds, {path} of every directory it holds or implies); REFUSE for an archive that is not a readable zip."""
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+        files = {i.filename: zf.read(i) for i in zf.infolist() if not i.is_dir()}
+        dirs = {i.filename.rstrip("/") for i in zf.infolist() if i.is_dir()}
+        dirs |= {d for f in files for d in parents_of(f)}
+        return files, dirs
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, ValueError, zlib.error) as e:
+        raise Refuse("the archive is not a readable zip: %s" % e)
+
+
+def controller_dest(ctx):
+    return SRV + "/controller-" + ctx.args.tip
+
+
+def controller_source(ctx):
+    """(archive bytes, its SHA256SUMS bytes), after every check that needs no write: the sha256 against argv and the release file, the lib jars against the sums."""
+    a = ctx.args
+    zip_bytes = read_bytes(ctx, a.zip)
+    if zip_bytes is None:
+        raise Refuse("%s does not exist" % a.zip)
+    got = sha256_hex(zip_bytes)
+    if got != a.sha256:
+        raise Refuse("the sha256 of %s is %s, not --sha256 %s" % (a.zip, got, a.sha256))
+    release = os.path.dirname(a.zip) + "/RELEASE-%s.sha256" % a.tip
+    text = read_bytes(ctx, release)
+    if text is None:
+        raise Refuse("%s is missing: the build's release file sits beside the archive" % release)
+    stated = [l.split("  ", 1)[0] for l in text.decode("utf-8", "replace").splitlines() if l.endswith("  " + os.path.basename(a.zip))]
+    if stated != [a.sha256]:
+        raise Refuse("%s does not state sha256 %s for %s" % (release, a.sha256, os.path.basename(a.zip)))
+    files, dirs = archive_files(zip_bytes)
+    sums = files.get("SHA256SUMS")
+    if sums is None:
+        raise Refuse("the archive has no SHA256SUMS")
+    check_lib(sums, {n[4:]: b for n, b in files.items() if n.startswith("lib/")}, "the archive")
+    return zip_bytes, sums, files, dirs
+
+
+def check_tree(ctx, root, files, dirs, allow_missing=False):
+    """the tree at `root` holds exactly `files` ({path: bytes}) in `dirs` ({path}), byte for byte, and nothing else; with allow_missing a file or directory
+    may be absent (an interrupted install). REFUSE naming the first path off."""
+    def walk(rel):
+        here = root + ("/" + rel if rel else "")
+        names = list_names(ctx, here)
+        for name in names:
+            path = rel + "/" + name if rel else name
+            if path in files:
+                data = read_bytes(ctx, root + "/" + path)
+                if data is None:
+                    raise Refuse("%s/%s vanished while it was read" % (root, path))
+                if data != files[path]:
+                    raise Refuse("%s/%s differs from the archive's" % (root, path))
+            elif path in dirs:
+                walk(path)
+            else:
+                raise Refuse("%s/%s is not in the archive" % (root, path))
+        if not allow_missing:
+            for want in sorted(files.keys() | dirs):
+                if posixpath.dirname(want) == rel and posixpath.basename(want) not in names:
+                    raise Refuse("%s/%s is missing" % (root, want))
+    walk("")
+
+
+def verify_installed(ctx, dest, s):
+    """the installed tree is this release's: its SHA256SUMS is the archive's, every jar on disk matches it, and EVERY file the archive holds is there byte for
+    byte (application/, bin/, lib/, everything) with no file or directory the archive does not hold. REFUSE (Failed once acting)."""
+    sums, files, dirs = s[1], s[2], s[3]
+    have = read_bytes(ctx, dest + "/SHA256SUMS")
+    if have != sums:
+        raise Refuse("%s/SHA256SUMS is missing or differs from the archive's" % dest)
+    jars = {}
+    for name in list_names(ctx, dest + "/lib"):
+        data = read_bytes(ctx, dest + "/lib/" + name)
+        if data is None:
+            raise Refuse("%s/lib/%s vanished while it was read" % (dest, name))
+        jars[name] = data
+    check_lib(sums, jars, dest)
+    check_tree(ctx, dest, files, dirs)
+
+
+def plan_controller_dir(ctx, s):
+    dest = controller_dest(ctx)
+    if not exists(ctx, dest):
+        return "DO", "unpack the archive into %s (root-owned, a-w)" % dest, "rm -r " + dest
+    verify_installed(ctx, dest, s)
+    return "SKIP", "%s holds this release" % dest, ""
+
+
+def act_controller_dir(ctx, s):
+    dest = controller_dest(ctx)
+    if not exists(ctx, SRV):
+        check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", SRV), "mkdir " + SRV)
+    check(ctx, rio(ctx, "install-archive", "--sha256", ctx.args.sha256, dest, data=s[0]), "install-archive " + dest)
+    try:
+        verify_installed(ctx, dest, s)
+    except Refuse as e:
+        raise Failed("%s: the installed tree is not the release (%s); the link was NOT moved" % (dest, e))
+
+
+def plan_controller_link(ctx, s):
+    if "controller" in list_names(ctx, SRV):
+        r = rio(ctx, "read", "--mode", CONTROLLER_LINK)  # root-io answers a link leaf with REFUSE "symlink at ..."; only a non-link answers rc 0
+        if r.returncode == 0:
+            raise Refuse("%s exists and is not a link" % CONTROLLER_LINK)
+        if not (r.returncode == 12 and b"symlink" in (r.stderr or b"")):
+            check(ctx, r, "read --mode " + CONTROLLER_LINK)
+    return "DO", "link %s -> controller-%s (last, atomically replacing a link)" % (CONTROLLER_LINK, ctx.args.tip), "link %s back to the previous controller-<TIP>" % CONTROLLER_LINK
+
+
+def act_controller_link(ctx, s):
+    check(ctx, rio(ctx, "symlink", "controller-" + ctx.args.tip, CONTROLLER_LINK), "symlink " + CONTROLLER_LINK)
+
+
+
+
+
+
+
+# ---- C3: terms (temper-install terms --src SRC --tip TIP): LIB/terms/temper-terms from v2/temper-terms/src/main/python at TIP, by root-io from git
+# objects; root never runs the temper-owned copy.
+TERMS_SUBDIR = "v2/temper-terms/src/main/python"
+TERMS_DEST = LIB + "/terms"
+
+
+def terms_source(ctx):
+    """{path: (mode, bytes)} of the commit's temper-terms tree, from git objects; REFUSE for a commit without it."""
+    a = ctx.args
+    r = rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, "--list")
+    out = b"" if r.returncode == 10 else check(ctx, r, "commit " + a.tip).stdout
+    listing = {l.split(" ", 1)[1]: int(l.split(" ", 1)[0], 8) for l in out.decode("utf-8", "replace").splitlines()}
+    if not listing:
+        raise Refuse("the commit holds no files under %s" % TERMS_SUBDIR)
+    files = {}
+    for path, mode in listing.items():
+        files[path] = (mode, check(ctx, rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, path), "commit file " + path).stdout)
+    return files
+
+
+def terms_matches(ctx, files):
+    """every file of the commit is installed with its bytes and mode, owned by the trusted uid, and nothing else is in LIB/terms."""
+    if set(list_names(ctx, TERMS_DEST)) != {p.split("/")[0] for p in files}:
+        return False
+    for path, (mode, data) in files.items():
+        if read_bytes(ctx, TERMS_DEST + "/" + path) != data or mode_of(ctx, TERMS_DEST + "/" + path) != (mode & 0o777, ctx.trusted_uid):
+            return False
+    return True
+
+
+def plan_terms(ctx, files):
+    if not exists(ctx, LIB):
+        raise Refuse("%s is absent: the provisioner installs it first" % LIB)
+    if not exists(ctx, TERMS_DEST):
+        return "DO", "install %s from the commit into %s (root-owned)" % (TERMS_SUBDIR, TERMS_DEST), "rm -r " + TERMS_DEST
+    if not terms_matches(ctx, files):
+        # an install that was killed part way leaves a strict part of the commit's tree (an empty directory, some of its files): root-io completes it.
+        # Anything else (a differing byte, a name the commit does not hold) is foreign: no upgrade path.
+        paths = {p: d for p, (m, d) in files.items()}
+        try:
+            check_tree(ctx, TERMS_DEST, paths, {d for p in paths for d in parents_of(p)}, allow_missing=True)
+        except Refuse as e:
+            raise Refuse("%s exists and differs from the commit (%s); no upgrade path. Recovery: as root `rm -r %s`, then run this again" % (TERMS_DEST, e, TERMS_DEST))
+        return "DO", "complete the interrupted install of %s from the commit (root-owned)" % TERMS_DEST, "rm -r " + TERMS_DEST
+    return "SKIP", "%s holds the commit's temper-terms" % TERMS_DEST, ""
+
+
+def act_terms(ctx, files):
+    a = ctx.args
+    check(ctx, rio(ctx, "install-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, "--dest", TERMS_DEST), "install-from-commit")
+    if not terms_matches(ctx, files):
+        raise Failed("%s was installed but does not read back as the commit's tree" % TERMS_DEST)
+
+
+def controller_args(ap):
+    ap.add_argument("zip", type=zip_arg)
+    ap.add_argument("--sha256", required=True, type=sha_arg)
+    ap.add_argument("--tip", required=True, type=tip_arg)
+
+
+def controller_steps(ctx):
+    s = controller_source(ctx)  # every read-only check runs here, before the plan: a REFUSE writes nothing
+    return [("controller-dir", lambda c: plan_controller_dir(c, s), lambda c: act_controller_dir(c, s)),
+            ("controller-link", lambda c: plan_controller_link(c, s), lambda c: act_controller_link(c, s))]
+
+
+def terms_args(ap):
+    ap.add_argument("--src", required=True)
+    ap.add_argument("--tip", required=True, type=tip_arg)
+
+
+def terms_steps(ctx):
+    files = terms_source(ctx)
+    return [("terms", lambda c: plan_terms(c, files), lambda c: act_terms(c, files))]
+
+
+SUBCOMMANDS["controller"] = (controller_args, controller_steps)
+SUBCOMMANDS["terms"] = (terms_args, terms_steps)
+# ==== END subcommand: controller, terms ====
+
+
+# ==== BEGIN subcommand: temperd (lane gap5a: INSTALL C4, C5, C6) ====
+# ==== END subcommand: temperd ====
+
+
+# ---- the runner ----------------------------------------------------------------------------------------------------------------
+
+def parse(argv):
+    names = sorted(SUBCOMMANDS)
+    if not argv or argv[0] in ("-h", "--help") or argv[0] not in SUBCOMMANDS:
+        print("usage: temper-install {%s} [options] [--live]" % "|".join(names), file=sys.stderr)
+        return 0 if argv and argv[0] in ("-h", "--help") else None
+    ap = argparse.ArgumentParser(prog="temper-install " + argv[0], add_help=True)
+    ap.add_argument("--live", action="store_true")
+    ap.add_argument("--root", default="/")
+    ap.add_argument("--tools", default=None)
+    ap.add_argument("--seam-anchor", default=None)
+    ap.add_argument("--seam-uid", default=None)
+    SUBCOMMANDS[argv[0]][0](ap)
+    try:
+        args = ap.parse_args(argv[1:])
+    except SystemExit as e:
+        return None if e.code else 0
+    args.subcommand = argv[0]
+    if (args.seam_anchor is None) != (args.seam_uid is None) or (args.seam_uid is not None and not args.seam_uid.isdigit()):
+        print("usage: --seam-anchor and --seam-uid (a number) go together", file=sys.stderr)
+        return None
+    return args
+
+
+def main(argv):
+    args = parse(argv)
+    if args is None:
+        return 2
+    if args == 0:
+        return 0
+    os.umask(0o022)
+    ctx = Ctx(args)
+    try:
+        if real_root(ctx.root) and (ctx.tools or ctx.seam):
+            raise Refuse("--tools and --seam-anchor are for a fake root only")
+        if not real_root(ctx.root) and not ctx.tools:
+            raise Refuse("--root needs --tools: a fake root never reaches the real tools")
+        if real_root(ctx.root) and args.live and os.geteuid() != 0:
+            raise Refuse("--live needs root")
+        steps = SUBCOMMANDS[args.subcommand][1](ctx)
+        plans, refused = [], False
+        for name, plan, act in steps:
+            try:
+                st, detail, inverse = plan(ctx)
+            except Refuse as e:
+                st, detail, inverse = "REFUSE", str(e), ""
+            plans.append((name, st, act))
+            if st == "DO":
+                ctx.changing.append(name)
+            print("plan %-12s %-6s %s" % (name, st, detail))
+            if inverse and st != "SKIP":
+                print("     undo: " + inverse)
+            refused = refused or st == "REFUSE"
+        if refused:
+            print("REFUSED: a step is in a foreign state; nothing was written")
+            return 3
+        if not args.live:
+            print("DRY: nothing written. Re-run with --live to act.")
+            return 0
+        ctx.acting = True
+        for name, st, act in plans:
+            if st == "SKIP":
+                print("skip %s" % name)
+                continue
+            act(ctx)
+            print("act  %s done" % name)
+        print("DONE %s" % args.subcommand)
+        return 0
+    except Refuse as e:
+        print("REFUSED: %s; nothing was written" % e)
+        return 3
+    except (Failed, OSError) as e:
+        print("FAILED: %s" % e)
+        return 4
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
