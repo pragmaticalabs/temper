@@ -150,7 +150,9 @@ final class JobFixture {
     }
 
     static String git(Path dir, String... args) throws IOException {
-        var command = new ArrayList<String>(List.of("git", "-C", dir.toString()));
+        var command = new ArrayList<String>(List.of("git", "-C", dir.toString(),
+                                                                // #288: no background git (maintenance, gc --auto) in a fixture repo
+                                                                "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "gc.autoDetach=false"));
         command.addAll(List.of(args));
         var builder = new ProcessBuilder(command).redirectErrorStream(true);
         builder.environment().keySet().removeIf(key -> key.startsWith("GIT_"));

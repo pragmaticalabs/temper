@@ -126,6 +126,10 @@ class SoakGenTest {
         try (var files = Files.walk(repo)) {
             assertThat(files.map(p -> p.getFileName().toString())).contains("SoakSleepTest.java");
         }
+        for (var q : List.of(List.of("gc.auto", "0"), List.of("maintenance.auto", "false"), List.of("gc.autoDetach", "false"))) {
+            assertThat(SoakFixture.launch(List.of("git", "-C", repo.toString(), "config", "--get", q.get(0)), Map.of(), null).out().trim())
+                .as("<<soak fixture " + q.get(0) + ">>").isEqualTo(q.get(1));
+        }
         var log = SoakFixture.launch(List.of("git", "-C", repo.toString(), "log", "--oneline"), Map.of(), null);
 
         assertThat(log.out().lines().filter(l -> !l.isBlank())).hasSize(1);

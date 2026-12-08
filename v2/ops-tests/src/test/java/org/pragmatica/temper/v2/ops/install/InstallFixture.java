@@ -244,6 +244,9 @@ final class InstallFixture {
         Files.writeString(terms.resolve("temper-terms"), TERMS_BODY);
         Files.setPosixFilePermissions(terms.resolve("temper-terms"), PosixFilePermissions.fromString("rwxr-xr-x"));
         git("init", "-q", "-b", "main");
+        git("config", "gc.auto", "0");
+        git("config", "maintenance.auto", "false");
+        git("config", "gc.autoDetach", "false");
         git("add", ".");
         git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "fixture");
     }
