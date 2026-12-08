@@ -12,8 +12,6 @@ import org.pragmatica.temper.v2.agent.book.RecordWriter;
 import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
-import org.pragmatica.temper.v2.agent.seam.HostError.Malformed;
-import org.pragmatica.temper.v2.agent.seam.HostError.Unreadable;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.Loaded;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.NotLoaded;
 import org.pragmatica.temper.v2.agent.window.Window;
@@ -68,6 +66,8 @@ public record Sealer(CommandRunner runner,
                      FindingsSource findings,
                      ArchiveStore archives) {
     private static final String UNREADABLE = "unreadable";
+
+    private static final java.util.regex.Pattern REPORT_FILE = java.util.regex.Pattern.compile("[^\\s\"']*TEST-[^\\s\"']*\\.xml");
 
     public Sealer(CommandRunner runner,
                   UnitManager manager,
@@ -212,13 +212,13 @@ public record Sealer(CommandRunner runner,
                                                      List.of()));
     }
 
-    /// The report file a failed read names: `ReportCounter`'s two causes for a report (`Malformed`: "report <path>", `Unreadable`: the path), and only for a file named like a report.
+    /// The report file a failed read names: the first path in its message that is named like a report (`ReportCounter`'s causes all name the file; a composite of several causes does too).
     private static Option<String> unreadableFile(Cause cause) {
-        return (switch (cause) {
-            case Malformed malformed -> some(malformed.what().replaceFirst("^report ", ""));
-            case Unreadable unreadable -> some(unreadable.path());
-            default -> Option.<String> none();
-        }).filter(file -> file.contains("TEST-") && file.endsWith(".xml"));
+        var found = REPORT_FILE.matcher(cause.message());
+
+        return found.find()
+               ? some(found.group())
+               : Option.<String> none();
     }
 
     /// The record is there and not durable: the same bytes are forced and the directory synced again, then marked, then released.

@@ -70,7 +70,7 @@ class ShowCarriesTestReportsEndToEndTest {
         var at = UtcInstant.fromWire("2026-12-03T10:00:00Z");
         var id = TicketId.fromWire(ID);
 
-        Files.createDirectories(out.resolve(ID));
+        Files.createDirectories(out.resolve(ID).resolve("runs"));
         Files.writeString(out.resolve(ID).resolve("marker"), Instant.now().minusSeconds(60).getEpochSecond() + "000000000\n");
         report(workspaces.resolve(ID), "m-a", "surefire", "ATest", ok("p.ATest", "one"), ok("p.ATest", "two"), "<testcase name=\"three\" classname=\"p.ATest\"><skipped/></testcase>");
         report(workspaces.resolve(ID), "m-b", "surefire", "BTest", ok("p.BTest", "fine"), failing("p.BTest", "breaks", "expected 4 but was 5"));
