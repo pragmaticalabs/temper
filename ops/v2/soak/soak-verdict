@@ -1,0 +1,484 @@
+#!/usr/bin/python3 -I
+"""soak-verdict --raw DIR: the soak's enforcer (soak-design 4). Reads DIR (the raw/ set) and prints one line per row,
+`R<n> PASS|FAIL <value> <threshold>`, then `VERDICT PASS|FAIL`; exit 0 only when every HARD row passes. A SOFT row that fails
+prints FAIL but never moves the verdict (an issue, not a red). An `abort.txt` in DIR ends the soak: `VERDICT ABORTED <text>`, exit 3.
+A raw file a row needs that is missing or unreadable FAILS that row (a verdict never passes on data it did not read).
+Standard library only. The raw/ formats are the ones soak-sample, soak-gen and soak-plant write (header-less TSV; see the test
+resource soak_raw.py for the column list of every file).
+
+Thresholds are the design's. Those the design marks soft or [guess] are the named constants below, each with its [guess] note; the
+CTO rules them later."""
+import bisect
+import math
+import os
+import statistics
+import sys
+
+# --- thresholds (soak-design 4) ---
+QUIET_WALL_FRACTION = 0.10        # R1, R1b: median wall <= 10% of the poll period (C-V2-TICKET-SCAN-2 iii)
+BACKLOG_TICKETS = 6000            # "at 6k"
+R2_WINDOW_S = 900                 # [guess] first/last 15 min of P2
+R2_SPREAD = 0.10                  # [guess] +-10%; settle: P0's poll-to-poll spread
+R2_VS_P0 = 2.0                    # [guess] <= 2x P0's syscr per poll
+R3_P95_FRACTION = 0.10            # R3 (HARD, C-SOAK-1 ruling 2): poll p95 wall <= 10% of the period (C-V2-TICKET-SCAN-2 iii)
+R3_MAX_FRACTION = 0.50            # R3: max wall < 50% of the period
+R4_GROWTH_FRACTION = 0.10         # [guess] 10% of A (SOFT)
+R4_GROWTH_WINDOW_S = 1800
+R7_AGENT_CPU = 0.10               # [guess] 10% of one core (SOFT)
+R7_HOST_SY = 0.20                 # [guess] 20% sys (SOFT)
+R8_P50_S = 10.0                   # [guess] (SOFT)
+R8_P95_S = 30.0                   # [guess] (SOFT); C-SOAK-1: the limit is P0's unloaded p95 x 1.5 when that is larger (param p0_unloaded_p95_s)
+R14_GONE_BY_S = 900               # [guess] 15 min; settle: GcWorker cadence x 2 (SOFT)
+R15_AT_S = 1800                   # the T_upload alarm is due at P2 T+30 min
+R20_DISK_PCT = 70.0               # [guess] (SOFT)
+TERMINAL = {"finished", "cancelled", "abandoned", "failed", "refused"}
+
+
+class Missing(Exception):
+    pass
+
+
+class Raw:
+    def __init__(self, d):
+        self.d = d
+        self.cache = {}
+        self.params = {k: v for k, v in (r[:2] for r in self.rows("params.tsv"))}
+
+    def rows(self, name):
+        if name not in self.cache:
+            path = os.path.join(self.d, name)
+            try:
+                with open(path) as f:
+                    self.cache[name] = [l.rstrip("\n").split("\t") for l in f if l.strip()]
+            except OSError as e:
+                raise Missing("missing raw file " + name) from e
+        return self.cache[name]
+
+    def p(self, key):
+        return float(self.params[key])
+
+    def polls(self):
+        seen, out = set(), []
+        for r in self.rows("polls.tsv"):
+            if r[1] not in seen:
+                seen.add(r[1])
+                out.append((float(r[0]), int(r[1]), float(r[2])))
+        return out
+
+    def walls(self):
+        """[(last_poll_i, wall_i, last_poll_{i+1})]: wall_i = gap - period."""
+        ps, period = self.polls(), self.p("period_s")
+        return [(a[2], b[2] - a[2] - period, b[2]) for a, b in zip(ps, ps[1:])]
+
+    def ticket_times(self):
+        out = []
+        for r in self.rows("results.tsv"):
+            for v in r[5:8]:
+                if v != "":
+                    out.append(float(v))
+        return sorted(out)
+
+    def excluded_windows(self):
+        """Intervals whose polls the wall-time rows skip: the deliberate outage plus its backoff ceiling, and every strace window
+        (`strace-windows.txt`, written by the owner-root chain; absent = none). strace slows every poll it traces, and the outage is
+        the agent's designed back-off (R19 owns it). [guess] outage window = outage_start .. outage_end + backoff_ceiling_s."""
+        out = []
+        starts, ends = self.event("outage_start"), self.event("outage_end")
+        if starts and ends:
+            out.append((starts[0], ends[0] + self.p("backoff_ceiling_s")))
+        try:
+            with open(os.path.join(self.d, "strace-windows.txt")) as f:
+                begun = {}
+                for line in f:
+                    c = line.split()
+                    if len(c) >= 3 and c[1] == "end":
+                        out.append((begun.pop(c[0], float(c[2]) - 60), float(c[2])))
+                    elif len(c) >= 2 and c[1].replace(".", "", 1).isdigit():
+                        begun[c[0]] = float(c[1])
+                out += [(a, a + 60) for a in begun.values()]
+        except OSError:
+            pass
+        return out
+
+    def event(self, name):
+        return [float(r[0]) for r in self.rows("events.tsv") if r[1] == name]
+
+
+def quiet(times, a, b):
+    i = bisect.bisect_left(times, a)
+    return not (i < len(times) and times[i] < b)
+
+
+def overlaps(windows, a, b):
+    return any(a <= hi and b >= lo for lo, hi in windows)
+
+
+def pct(xs, q):
+    xs = sorted(xs)
+    return xs[max(math.ceil(q * len(xs)) - 1, 0)]
+
+
+def r1(raw):
+    times, tk = raw.ticket_times(), [(float(r[0]), int(r[1])) for r in raw.rows("tickets-60s.tsv")]
+    tk_t = [t for t, _ in tk]
+    s, e = raw.p("p2_start"), raw.p("p2_end")
+    walls, skipped, win = [], 0, raw.excluded_windows()
+    for lp, wall, nxt in raw.walls():
+        if overlaps(win, lp, nxt):
+            skipped += s <= lp < e
+            continue
+        if s <= lp < e and quiet(times, lp, nxt):
+            i = bisect.bisect_right(tk_t, lp) - 1
+            if i >= 0 and tk[i][1] >= BACKLOG_TICKETS:
+                walls.append(wall)
+    limit = QUIET_WALL_FRACTION * raw.p("period_s")
+    if not walls:
+        return False, "no quiet polls at 6k", "<=%.3fs" % limit
+    m = statistics.median(walls)
+    return m <= limit, "median=%.3fs n=%d excluded=%d" % (m, len(walls), skipped), "<=%.3fs" % limit
+
+
+def r1b(raw):
+    starts = raw.event("aged_restart")
+    if not starts:
+        return False, "no aged_restart event (operator-made, see SOAK-RUNBOOK.md)", "<=500ms"
+    win = raw.excluded_windows()
+    after = [w for lp, w, nxt in raw.walls() if lp > starts[0] and not overlaps(win, lp, nxt)][1:5]
+    limit = QUIET_WALL_FRACTION * raw.p("period_s")
+    if len(after) < 4:
+        return False, "only %d polls 2-5" % len(after), "<=%.3fs" % limit
+    m = statistics.median(after)
+    return m <= limit, "median=%.3fs" % m, "<=%.3fs" % limit
+
+
+def agent_rows(raw):
+    return [r for r in raw.rows("proc-10s.tsv") if r[1] == "agent"]
+
+
+def syscr_rate(raw, a, b):
+    times, ps, win = raw.ticket_times(), raw.polls(), raw.excluded_windows()
+    sample_t = [p[0] for p in ps]
+
+    def seq_at(t):
+        i = bisect.bisect_right(sample_t, t) - 1
+        return ps[i][1] if i >= 0 else 0
+
+    rows = agent_rows(raw)
+    cr = ds = 0.0
+    for prev, cur in zip(rows, rows[1:]):
+        t0, t1 = float(prev[0]), float(cur[0])
+        if a < t1 <= b and quiet(times, t0, t1) and not overlaps(win, t0, t1):
+            cr += float(cur[9]) - float(prev[9])
+            ds += seq_at(t1) - seq_at(t0)
+    return cr / ds if ds > 0 else None
+
+
+def r2(raw):
+    s, e = raw.p("p2_start"), raw.p("p2_end")
+    first, last = syscr_rate(raw, s, s + R2_WINDOW_S), syscr_rate(raw, e - R2_WINDOW_S, e)
+    if first is None or last is None:
+        return False, "no quiet polls in a window", "within +-10%"
+    p0 = raw.p("p0_syscr_per_poll")
+    ok = abs(last - first) <= R2_SPREAD * first and max(first, last) <= R2_VS_P0 * p0
+    return ok, "first=%.1f last=%.1f p0=%.1f" % (first, last, p0), "within +-%.0f%% and <=%.0fx P0" % (R2_SPREAD * 100, R2_VS_P0)
+
+
+def r3(raw):
+    """All P2 polls except those overlapping an excluded window (the deliberate outage, the strace windows); the count is printed."""
+    s, e, period = raw.p("p2_start"), raw.p("p2_end"), raw.p("period_s")
+    win = raw.excluded_windows()
+    inp2 = [(w, overlaps(win, lp, nxt)) for lp, w, nxt in raw.walls() if s <= lp < e]
+    walls, skipped = [w for w, x in inp2 if not x], sum(1 for _, x in inp2 if x)
+    p95lim, maxlim = R3_P95_FRACTION * period, R3_MAX_FRACTION * period
+    if not walls:
+        return False, "no polls", "p95<=%.3fs max<%.3fs" % (p95lim, maxlim)
+    p95, mx = pct(walls, 0.95), max(walls)
+    return p95 <= p95lim and mx < maxlim, "p95=%.3fs max=%.3fs n=%d excluded=%d" % (p95, mx, len(walls), skipped), "p95<=%.3fs max<%.3fs" % (p95lim, maxlim)
+
+
+def r4(raw):
+    cg = [r for r in raw.rows("cg-10s.tsv") if r[1] == "temper-agent.service"]
+    a = raw.p("a_bytes")
+    mx = max((int(r[5]) for r in cg), default=-1)
+    oom = max((int(r[7]) for r in cg), default=-1)
+    rss = max((float(r[3]) * 1024 for r in agent_rows(raw)), default=-1)
+    ok = bool(cg) and mx == 0 and oom == 0 and 0 <= rss <= a
+    return ok, "max_events=%d oom_kill=%d peak_rss=%.0f" % (mx, oom, rss), "0, 0, <=A=%.0f" % a
+
+
+def r4g(raw):
+    s, e, a = raw.p("p2_start"), raw.p("p2_end"), raw.p("a_bytes")
+    rows = [(float(r[0]), float(r[3]) * 1024) for r in agent_rows(raw)]
+    head = [v for t, v in rows if s <= t < s + R4_GROWTH_WINDOW_S]
+    tail = [v for t, v in rows if e - R4_GROWTH_WINDOW_S < t <= e]
+    if not head or not tail:
+        return False, "no rss rows", "<=%.0f%% of A" % (R4_GROWTH_FRACTION * 100)
+    g = statistics.mean(tail) - statistics.mean(head)
+    return g <= R4_GROWTH_FRACTION * a, "growth=%.0f" % g, "<=%.0f" % (R4_GROWTH_FRACTION * a)
+
+
+def r5(raw):
+    cg = [r for r in raw.rows("cg-10s.tsv") if r[1] == "temperd.service"]
+    c = raw.p("c_bytes")
+    oom = max((int(r[7]) for r in cg), default=-1)
+    cur = max((int(r[2]) for r in cg), default=-1)
+    return bool(cg) and oom == 0 and 0 <= cur <= c, "oom_kill=%d max_current=%d" % (oom, cur), "0, <=C=%.0f" % c
+
+
+def r6(raw):
+    cg = [int(r[7]) for r in raw.rows("cg-10s.tsv") if r[1] == "temper.slice"]
+    want = int(raw.p("oom_jobs"))
+    if not cg:
+        return False, "no temper.slice rows", "==%d" % want
+    d = max(cg) - min(cg)
+    return d == want, "oom_kill_delta=%d" % d, "==%d (the deliberate oom jobs) [guess: one kill per job]" % want
+
+
+def r7(raw):
+    s, e, clk = raw.p("p2_start"), raw.p("p2_end"), raw.p("clk_tck")
+    rows = [r for r in agent_rows(raw) if s <= float(r[0]) <= e]
+    host = [r for r in raw.rows("host-10s.tsv") if s <= float(r[0]) <= e]
+    if len(rows) < 2 or not host:
+        return False, "no rows", "agent<=%.0f%% sys<=%.0f%%" % (R7_AGENT_CPU * 100, R7_HOST_SY * 100)
+    cpu = ((float(rows[-1][7]) + float(rows[-1][8])) - (float(rows[0][7]) + float(rows[0][8]))) / clk / (float(rows[-1][0]) - float(rows[0][0]))
+    sy = statistics.mean(float(h[2]) / max(sum(float(x) for x in h[1:5]), 1.0) for h in host)
+    return cpu <= R7_AGENT_CPU and sy <= R7_HOST_SY, "agent=%.3f core sys=%.3f" % (cpu, sy), "agent<=%.2f sys<=%.2f" % (R7_AGENT_CPU, R7_HOST_SY)
+
+
+def r8(raw):
+    held = {r[0] for r in raw.rows("hold.tsv")}
+    lat = [float(r[6]) - float(r[5]) for r in raw.rows("results.tsv") if r[0] not in held and r[5] != "" and r[6] != ""]
+    if not lat:
+        return False, "no latencies", "p50<=%.0fs p95<=%.0fs" % (R8_P50_S, R8_P95_S)
+    p50, p95 = pct(lat, 0.5), pct(lat, 0.95)
+    lim95 = max(R8_P95_S, 1.5 * float(raw.params.get("p0_unloaded_p95_s", 0)))
+    return p50 <= R8_P50_S and p95 <= lim95, "p50=%.1fs p95=%.1fs n=%d" % (p50, p95, len(lat)), "p50<=%.0fs p95<=%.0fs" % (R8_P50_S, lim95)
+
+
+def expected_ok(cls, state, rc, cause):
+    """rc/state per ticket class [guess: v2 state names and the bound-kill rc; settle: P0 run of one ticket per class]."""
+    if cls in ("pass", "child", "hold"):
+        return rc == "0"
+    if cls == "fail":
+        return rc == "1"
+    if cls == "oom":
+        return cause == "oom" and rc not in ("", "0")
+    if cls == "cancel":
+        return state == "cancelled"
+    if cls == "bound":
+        return rc not in ("", "0")
+    return True
+
+
+def lost_count(raw, window=None):
+    """Submitted tickets with no terminal, uploaded, class-matching result; with `window` (a, b), only tickets whose
+    submit-to-end span overlaps it."""
+    res = {r[0]: r for r in raw.rows("results.tsv")}
+    lost = []
+    for s in raw.rows("submits.tsv"):
+        if s[1] == "-" or s[2] == "dmax":
+            continue
+        r = res.get(s[1])
+        if window is not None and r is not None and r[7] != "" and not (float(s[3]) <= window[1] and float(r[7]) >= window[0]):
+            continue
+        if r is None or r[2] not in TERMINAL or r[8] != "1" or not expected_ok(s[2], r[2], r[3], r[4]):
+            lost.append(s[1])
+    return lost
+
+
+def r9(raw):
+    lost = lost_count(raw)
+    n = sum(1 for s in raw.rows("submits.tsv") if s[1] != "-")
+    return not lost, "lost=%d of %d" % (len(lost), n), "0"
+
+
+def r10(raw):
+    cancels = raw.rows("cancels.tsv")
+    res = {r[0]: r for r in raw.rows("results.tsv")}
+    period = raw.p("period_s")
+    bad = [c[0] for c in cancels if c[0] not in res or res[c[0]][2] != "cancelled" or int(c[2]) != 0 or float(res[c[0]][7]) - float(c[1]) > 2 * period]
+    want = int(raw.p("cancel_expected"))
+    return len(cancels) == want and not bad, "cancels=%d bad=%d" % (len(cancels), len(bad)), "%d, unit stopped, cgroup empty, cancelled within 2 polls" % want
+
+
+def r11(raw):
+    rows = raw.rows("reap.tsv")
+    mvn = [r for r in rows if r[1] == "abandoned_mvn"]
+    running = [r for r in rows if r[1] == "running_at_kill"]
+    bad = [r[0] for r in rows if r[2] not in TERMINAL or r[4] != "1" or r[5] != "1"] + [r[0] for r in mvn if r[3] not in ("signal", "orphaned")]
+    ok = bool(mvn) and bool(running) and not bad and bool(raw.event("agent_kill"))
+    return ok, "mvn=%d running_at_kill=%d bad=%d" % (len(mvn), len(running), len(bad)), "all sealed, cause signal|orphaned, 0 lost"
+
+
+def r12(raw):
+    rows = raw.rows("hold.tsv")
+    h, period = raw.p("h_bytes"), raw.p("period_s")
+    if len(rows) != int(raw.p("hold_expected")) or any(r[3] == "" for r in rows):
+        return False, "hold rows=%d" % len(rows), "4 held then started"
+    held = sum(1 for r in rows if float(r[3]) - float(r[2]) > period)
+    events = sorted([(float(r[3]), 1, float(r[1])) for r in rows] + [(float(r[4]), 0, -float(r[1])) for r in rows])
+    cur = peak = 0.0
+    for _, _, delta in events:
+        cur += delta
+        peak = max(peak, cur)
+    return held >= 1 and peak <= h, "held=%d peak=%.0f" % (held, peak), "held>=1, peak<=H=%.0f" % h
+
+
+def r13(raw):
+    rows = raw.rows("child-checks.tsv")
+    bad = [r[0] for r in rows if int(r[1]) != 0 or r[2] != "1"]
+    want = int(raw.p("child_expected"))
+    return len(rows) >= want and not bad, "children=%d bad=%d" % (len(rows), len(bad)), ">=%d, 0 procs left, port free" % want
+
+
+def gone_rows(raw):
+    return [(float(r[0]), r[1], r[2], r[3]) for r in raw.rows("gone-10s.tsv")]
+
+
+def r14(raw):
+    rows = gone_rows(raw)
+    watched = [r for r in rows if r[2] in ("young", "running")]
+    bad = {r[1] for r in watched if r[3] == "0"}
+    return bool(watched) and not bad, "young_or_running_collected=%d of %d" % (len(bad), len({r[1] for r in watched})), "0"
+
+
+def r14b(raw):
+    s = raw.p("p2_start")
+    first = {}
+    ids = set()
+    for t, i, c, present in sorted(gone_rows(raw)):
+        if c != "past-limit":
+            continue
+        ids.add(i)
+        if present == "0" and i not in first:
+            first[i] = t
+    late = [i for i in ids if i not in first or first[i] > s + R14_GONE_BY_S]
+    return bool(ids) and not late, "not_gone_by_15min=%d of %d" % (len(late), len(ids)), "0 [guess: 15 min]"
+
+
+def r15(raw):
+    s, tol = raw.p("p2_start"), raw.p("alarm_tol_s")
+    planted = {r[0]: r[1] for r in raw.rows("planted.tsv")}
+    tup = {i for i, c in planted.items() if c == "t-upload"}
+    lost = {i for i, c in planted.items() if c == "lost-old"}
+    alarms = raw.rows("alarms-60s.tsv")
+    un = {r[2]: float(r[0]) for r in alarms if r[1] == "unuploaded"}
+    rl = {r[2]: float(r[0]) for r in alarms if r[1] == "result-lost"}
+    due = s + R15_AT_S
+    ok = (set(un) == tup and all(abs(t - due) <= tol for t in un.values()) and set(rl) == lost)
+    return ok, "unuploaded=%d/%d result_lost=%d/%d stray_lost=%d" % (len(set(un) & tup), len(tup), len(set(rl) & lost), len(lost), len(set(rl) - lost)), "unuploaded at T+30min +-%.0fs, result-lost only for the L_gc 30" % tol
+
+
+def r16(raw):
+    rows = [r for r in raw.rows("submits.tsv") if r[2] == "dmax"]
+    bad = [r for r in rows if r[4] == "0" or r[1] != "-" or not r[5].strip()]
+    want = int(raw.p("dmax_expected"))
+    return len(rows) == want and not bad, "refused=%d of %d" % (len(rows) - len(bad), len(rows)), "%d of %d refused with a reason" % (want, want)
+
+
+def r17(raw):
+    want = set(raw.params["expected_alarm_kinds"].split(","))
+    got = {r[1] for r in raw.rows("alarms-60s.tsv")}
+    return got == want, "kinds=%s" % ",".join(sorted(got)), "equals %s" % ",".join(sorted(want))
+
+
+def r18(raw):
+    rows = raw.rows("waits.tsv")
+    limit = 2 * raw.p("period_s") + raw.p("cli_wait_interval_s")
+    lags = [float(r[2]) - float(r[1]) for r in rows]
+    return bool(lags) and max(lags) <= limit, "max=%.1fs n=%d" % (max(lags, default=-1), len(lags)), "<=%.0fs" % limit
+
+
+def r19(raw):
+    ends = raw.event("outage_end")
+    if not ends:
+        return False, "no outage_end event", "resume<=ceiling"
+    after = [lp for _, _, lp in raw.polls() if lp > ends[0]]
+    ceiling = raw.p("backoff_ceiling_s")
+    starts = raw.event("outage_start")
+    lost = lost_count(raw, (starts[0] if starts else ends[0], ends[0] + raw.p("backoff_ceiling_s")))
+    resume = (after[0] - ends[0]) if after else float("inf")
+    return not lost and resume <= ceiling, "lost=%d resume=%.1fs" % (len(lost), resume), "0 lost across the outage, resume<=%.0fs" % ceiling
+
+
+def r20(raw):
+    rows = raw.rows("disk-60s.tsv")
+    tk = raw.rows("tickets-60s.tsv")
+    last = float(rows[-1][1])
+    per = (float(rows[-1][2]) - float(rows[0][2])) / max(int(tk[-1][1]) - int(tk[0][1]), 1)
+    return last < R20_DISK_PCT, "used=%.1f%% bytes_per_ticket=%.0f" % (last, per), "<%.0f%% [guess]" % R20_DISK_PCT
+
+
+# F1: a sample from a dead or unreadable subject is VOID (soak-sample writes it to void.tsv, never a value row). A hard row that reads
+# the subject refuses when a VOID falls in the window it reads. The deliberate agent kill leaves the sampler on a dead pid until it is
+# re-pointed: agent samples within [agent_kill, agent_kill + backoff_ceiling_s] are excused and counted. [guess] that window; settle: rehearsal.
+VOID_SUBJECTS = {"R2": ("proc:agent",), "R4": ("proc:agent", "cg:temper-agent.service"), "R5": ("cg:temperd.service",), "R6": ("cg:temper.slice",)}
+
+
+def void_windows(raw, row):
+    s, e = raw.p("p2_start"), raw.p("p2_end")
+    return [(s, s + R2_WINDOW_S), (e - R2_WINDOW_S, e)] if row == "R2" else [(s, e)]
+
+
+def void_check(raw, row):
+    """(refusing, excused): counts of VOID samples in `row`'s windows for the subjects the row reads."""
+    try:
+        voids = [(float(r[0]), r[1]) for r in raw.rows("void.tsv")]
+    except Missing:
+        return 0, 0
+    kills, ceiling = raw.event("agent_kill"), raw.p("backoff_ceiling_s")
+    wins, bad, excused = void_windows(raw, row), 0, 0
+    for t, subject in voids:
+        if subject in VOID_SUBJECTS[row] and any(a <= t <= b for a, b in wins):
+            if subject == "proc:agent" and any(k <= t <= k + ceiling for k in kills):
+                excused += 1
+            else:
+                bad += 1
+    return bad, excused
+
+
+ROWS = [("R1", r1, True), ("R1b", r1b, True), ("R2", r2, True), ("R3", r3, True), ("R4", r4, True), ("R4g", r4g, False), ("R5", r5, True),
+        ("R6", r6, True), ("R7", r7, False), ("R8", r8, False), ("R9", r9, True), ("R10", r10, True), ("R11", r11, True), ("R12", r12, True),
+        ("R13", r13, True), ("R14", r14, True), ("R14b", r14b, False), ("R15", r15, True), ("R16", r16, True), ("R17", r17, False),
+        ("R18", r18, False), ("R19", r19, True), ("R20", r20, False)]
+
+
+def main(argv):
+    if len(argv) != 3 or argv[1] != "--raw":
+        sys.stderr.write("usage: soak-verdict --raw DIR\n")
+        return 2
+    d = argv[2]
+    abort = os.path.join(d, "abort.txt")
+    if os.path.exists(abort):
+        print("VERDICT ABORTED " + open(abort).read().strip())
+        return 3
+    try:
+        raw = Raw(d)
+    except Missing as e:
+        print("VERDICT FAIL " + str(e))
+        return 1
+    hard_ok = True
+    for name, fn, hard in ROWS:
+        try:
+            ok, value, threshold = fn(raw)
+        except Missing as e:
+            ok, value, threshold = False, str(e), "-"
+        except (ValueError, KeyError, IndexError, ZeroDivisionError) as e:
+            ok, value, threshold = False, "unreadable raw data: %r" % (e,), "-"
+        if hard and name in VOID_SUBJECTS:
+            try:
+                bad, excused = void_check(raw, name)
+            except (Missing, ValueError, KeyError, IndexError):
+                bad, excused = 1, 0
+            if bad:
+                ok, value = False, "VOID: %d sample(s) of a dead or unreadable subject in the window; %s" % (bad, value)
+            elif excused:
+                value += " void_excused=%d" % excused
+        print("%s %s %s %s%s" % (name, "PASS" if ok else "FAIL", value, threshold, "" if hard else " (soft)"))
+        hard_ok = hard_ok and (ok or not hard)
+    print("VERDICT " + ("PASS" if hard_ok else "FAIL"))
+    return 0 if hard_ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

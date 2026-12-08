@@ -14,7 +14,7 @@ subprocess and never imports it.
                                               the tree of one commit, from git objects, never the working tree
   show-from-commit --src DIR --commit SHA [--subdir P] (--list | PATH)
                                               one file of the tree of one commit, or `MODE PATH` per file: read-only, never the working tree
-  remove PATH                                 one regular file of the fixed list REMOVABLE (the sshd drop-in, seed-host's unit, drop-in and sysctl files), or the one symlink of
+  remove PATH                                 one regular file of the fixed list REMOVABLE (the sshd drop-in, oomd-dropins' three rows, seed-host's unit, drop-in and sysctl files), or the one symlink of
                                               the links of REMOVABLE_LINKS (W4, W9), unlinked (ABSENT when it is not there; a path off the list, a link where a
                                               file is listed, a file where a link is listed, a directory or a foreign owner is REFUSED)
   symlink TARGET LINK                         a symlink at LINK, created or replaced atomically (a temp name beside it, then rename over); LINK is on the fixed
@@ -29,6 +29,8 @@ subprocess and never imports it.
   ledger-append [--utc STAMP] LEDGER FIELD...  one line `<UTC> FIELD...` (single spaces, UTC from root-io's clock unless --utc) appended to the change
                                               ledger; the line and the ledger's last line must fit the ledger grammar or nothing is written (REFUSE)
   host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
+  host-exec -- /abs/cmd ARGS                  the same, for a tool of the fixed table HOST_EXEC and an argv of one of that tool's shapes (C-V269-R3: the ONE runner
+                                              of temper-install); a tool off the table or an argv off its shapes is REFUSED, nothing run
 
 Exit: 0 ok/READ  2 usage  10 ABSENT  11 UNREADABLE  12 REFUSE (nothing was changed)  13 FAIL (something may have been changed: the
 message names it, "may have changed: ..."). A REFUSE or a signal after the first change is therefore FAIL, never REFUSE. stderr starts
@@ -72,6 +74,20 @@ FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 # non-zero exit is UNREADABLE). No call site names a code: `host-read` has no --absent option.
 ABSENT_CODES = {"getent": {None: {2}}, "dpkg-query": {None: {1}}, "systemctl": {"is-active": {3}}}
 
+# THE one table of what `host-exec` runs (C-V269-R3): tool basename -> the argv shapes it may have, each shape a tuple of full-match patterns, one per argument.
+# The runner is the enforcer, at run time: a tool or an argv off this table is REFUSED whoever asks and however the caller was written.
+HOST_NAME = r"[a-z_][a-z0-9_-]{0,31}"
+HOST_UNIT = r"[A-Za-z0-9@._-]+\.service"
+HOST_EXEC = {
+    "getent": [("passwd", HOST_NAME), ("shadow", HOST_NAME)],
+    "journalctl": [("-u", HOST_UNIT, "--no-pager", "-n", r"[0-9]{1,4}")],
+    "ss": [("-ltn",), ("-ltnH",)],
+    "test": [(r"-[edfL]", r"/[A-Za-z0-9._/-]*")],
+    "systemctl": [("is-active", HOST_UNIT), ("is-enabled", HOST_UNIT), ("daemon-reload",), (r"enable|disable|start|stop|restart", HOST_UNIT)],
+    "docker": [("inspect", "--format", r"\{\{[A-Za-z. ]+\}\}", HOST_NAME), ("ps", "-a", "--format", r"\{\{\.Names\}\}")],
+    "useradd": [("--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--password", "!", HOST_NAME)],
+}
+
 # The change-ledger line (C-LEDGER-FORM as amended by C-134N 3, C-B5-GAPS3): `<UTC> <act> <md5 rows> <md5 terms> <rev> <sha>`, single spaces. The
 # grammar is a constant HERE and is never imported from ops/v2/gate/lib/ledger_form.py (root-io runs -I; a sibling import would be a second,
 # unwalked trust path). RootIoLedgerTest pins this constant against that reader on one corpus of lines: identical accept/refuse.
@@ -91,8 +107,8 @@ CHANGES = []
 # the test seam's [K, notes so far]: SIGTERM to root-io after the K-th note; [0, 0] is off
 TERM_AFTER = [0, 0]
 SHOWN_CHANGES = 8
-# `remove` unlinks exactly these paths, as components (C-V247-G2 6; C-SH-PLAN 7c): the sshd drop-in the provisioner takes back out when sshd rejects it, and the
-# files seed-host's unseed takes back (W1 temper.slice, W2 the user manager's drop-in, W3 the docker unit, W13/W14 the user and system slice drop-ins, the sysctl ports drop-in: CTO C-R1-TC-PORTS-2; the docker unit's dockerd drop-in: seed-host's port row. The dockerd wrapper is LIB code and is not on this list: C-R1-TC-PORTS-3). The one
+# `remove` unlinks exactly these paths, as components (C-V247-G2 6; C-SH-PLAN 7c; C-OOMD-PLAN G2): the sshd drop-in the provisioner takes back out when sshd rejects it, and the
+# three files `provision/oomd-dropins off` takes out (the user@ and -.slice rows and the started marker), and the files seed-host's unseed takes back (W1 temper.slice, W2 the user manager's drop-in, W3 the docker unit, W13/W14 the user and system slice drop-ins, the sysctl ports drop-in: CTO C-R1-TC-PORTS-2; the docker unit's dockerd drop-in: seed-host's port row. The dockerd wrapper is LIB code and is not on this list: C-R1-TC-PORTS-3). The one
 # non-literal component is W2's directory, `user@<uid>.service.d`: the uid is the host's, so it is matched as a positive decimal without a leading zero (never root's
 # `user@0`). A new entry needs a CTO ruling. No sudoers path, ever: the gate's sudoers file is not removable through root-io.
 UID_DROPIN = re.compile(r"user@[1-9][0-9]*\.service\.d")
@@ -105,7 +121,10 @@ REMOVABLE = (("etc", "ssh", "sshd_config.d", "90-temper-login.conf"),
              ("etc", "systemd", "system", "user.slice.d", "90-temper.conf"),
              ("etc", "systemd", "system", "system.slice.d", "90-temper.conf"),
              ("etc", "sysctl.d", "90-temper-ports.conf"),
-             ("etc", "xdg", "systemd", "user", "temper-docker.service.d", "dockerd.conf"))
+             ("etc", "xdg", "systemd", "user", "temper-docker.service.d", "dockerd.conf"),
+             ("etc", "systemd", "system", "user@.service.d", "10-oomd-user-service-defaults.conf"),
+             ("etc", "systemd", "system", "-.slice.d", "10-oomd-root-slice-defaults.conf"),
+             ("etc", "systemd", "system", "systemd-oomd.service.d", "90-oomd-dropins-started.conf"))
 WANTS_TARGET = "../temper-docker.service"
 
 
@@ -349,7 +368,7 @@ def parse_global(argv):
     TERM_AFTER[0] = c.term
     c.rest = argv[i:]
     if not c.rest:
-        usage("no subcommand (canon read write mkdir install-from-commit show-from-commit host-read ledger-append remove symlink install-archive)")
+        usage("no subcommand (canon read write mkdir install-from-commit show-from-commit host-read host-exec ledger-append remove symlink install-archive)")
     return c
 
 
@@ -1319,8 +1338,23 @@ def cmd_host_read(c, args):
     raise Done(UNREADABLE, "UNREADABLE: %s exited %d%s" % (base, r.returncode, (": " + text) if text else ""))
 
 
+def cmd_host_exec(c, args):
+    if len(args) < 2 or args[0] != "--":
+        usage("host-exec -- /abs/cmd ARGS")
+    cmd = args[1:]
+    if not cmd[0].startswith("/"):
+        usage("host-exec wants the command by absolute path, not %r" % cmd[0])
+    base = cmd[0].rsplit("/", 1)[-1]
+    shapes = HOST_EXEC.get(base)
+    if shapes is None:
+        refuse("host-exec: %s is not a tool of the table" % base)
+    if not any(len(shape) == len(cmd) - 1 and all(re.fullmatch(p, a) for p, a in zip(shape, cmd[1:])) for shape in shapes):
+        refuse("host-exec: %s with that argv is not a shape of the table" % base)
+    return cmd_host_read(c, args)
+
+
 COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install, "show-from-commit": cmd_show,
-            "host-read": cmd_host_read, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive}
+            "host-read": cmd_host_read, "host-exec": cmd_host_exec, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive}
 
 
 def one_line(message):

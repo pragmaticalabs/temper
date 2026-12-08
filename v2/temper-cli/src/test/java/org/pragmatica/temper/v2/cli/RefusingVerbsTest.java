@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.cli;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
@@ -84,6 +86,7 @@ class RefusingVerbsTest {
         var table = new LinkedHashMap<String, List<String>>();
 
         table.put("build", List.of("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--", "verify"));
+        table.put("mutate", mutateRow());
         table.put("exec", List.of("exec", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--mem", "4", "--", "true"));
         table.put("wait", List.of("wait", "ticket:t10000000000", "--deadline", "1", "--result", "r.json"));
         table.put("show", List.of("show", "t10000000000"));
@@ -95,6 +98,21 @@ class RefusingVerbsTest {
         table.put("lane", List.of("lane", "lane-a"));
         table.put("lane --close", List.of("lane", "lane-a", "--close"));
         return table;
+    }
+
+    /// A well-formed `mutate`: its definitions file is the one `.temper/mutants.json` of a source directory that exists (the CLI reads it before it asks anything).
+    private static List<String> mutateRow() {
+        try {
+            var work = Files.createTempDirectory("refusing-verbs-mutate").resolve("work");
+            var file = work.resolve(".temper/mutants.json");
+
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, "{\"mutants\":[{\"id\":\"m1\"}]}");
+
+            return List.of("mutate", "--src", work.toString(), "--spec", file.toString(), "--repo", "o/r", "--lane", "lane-a", "--", "verify");
+        } catch (java.io.IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
+        }
     }
 
     /// Every controller touch is recorded; every read fails with a plain cause, so a `wait` ends (unreachable) instead of
@@ -122,7 +140,7 @@ class RefusingVerbsTest {
                        _ -> Unit.unit(),
                        Option::none,
                        (_, _) -> Result.success(Unit.unit()),
-                       (_, _) -> Result.success(Sources.Bundle.bundle("0".repeat(40), new byte[0])),
+                       WorkingSources.bundling(Sources.Bundle.bundle("0".repeat(40), new byte[0])),
                        ProtocolSubmitCodec.PROTOCOL);
     }
 
