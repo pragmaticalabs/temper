@@ -55,10 +55,6 @@ class Failed(Exception):
     pass
 
 
-class Usage(Exception):
-    pass
-
-
 class Ctx:
     def __init__(self, args):
         self.args, self.root, self.tools = args, args.root, args.tools
@@ -844,10 +840,28 @@ UNIT_TEXT = ("[Unit]\nDescription=temper reverse tunnel to %i (the controller po
              "Restart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\n").replace("%%i", "%i")
 
 
+def tunnel_host_arg(v):
+    if not HOST_ID.fullmatch(v):
+        raise argparse.ArgumentTypeError("host is an id token; --address a host name or address")
+    return v
+
+
+def tunnel_address_arg(v):
+    if not TUNNEL_ADDRESS.fullmatch(v):
+        raise argparse.ArgumentTypeError("host is an id token; --address a host name or address")
+    return v
+
+
+def tunnel_hostkey_arg(v):
+    if not HOSTKEY.match(v):
+        raise argparse.ArgumentTypeError("hostkey is exactly one bare public key `<type> <base64>`: no host name, option, marker or second line")
+    return v
+
+
 def tunnel_args(ap):
-    ap.add_argument("host", help="the cloud host's alias (an id token): the unit instance temper-tunnel@HOST")
-    ap.add_argument("hostkey", help="the host's public key, `<type> <base64>`, read ON the host (never learned on first connect)")
-    ap.add_argument("--address", default=None, help="the address the alias maps to (default: the alias itself)")
+    ap.add_argument("host", type=tunnel_host_arg, help="the cloud host's alias (an id token): the unit instance temper-tunnel@HOST")
+    ap.add_argument("hostkey", type=tunnel_hostkey_arg, help="the host's public key, `<type> <base64>`, read ON the host (never learned on first connect)")
+    ap.add_argument("--address", type=tunnel_address_arg, default=None, help="the address the alias maps to (default: the alias itself)")
 
 
 def tunnel_block(host, address):
@@ -873,11 +887,7 @@ def append_state(ctx, path, entry, owns):
 
 def tunnel_steps(ctx):
     a = ctx.args
-    if not HOST_ID.fullmatch(a.host) or (a.address is not None and not TUNNEL_ADDRESS.fullmatch(a.address)):
-        raise Usage("host is an id token; --address a host name or address")
-    m = HOSTKEY.match(a.hostkey)
-    if not m:
-        raise Usage("hostkey is exactly one bare public key `<type> <base64>`: no host name, option, marker or second line")
+    m = HOSTKEY.match(a.hostkey)  # tunnel_args' validators refused anything else
     address = a.address or a.host
     block = tunnel_block(a.host, address).encode()
     known = ("%s %s %s\n" % (a.host, m.group(1), m.group(2))).encode()
@@ -899,11 +909,11 @@ def tunnel_steps(ctx):
             raise Refuse("temper-keys check controller gave no answer: the key set is not known to be placed")
         return "SKIP", "temper-keys check controller passes", ""
 
-    def plan_unit(ctx):
+    def plan_tunnel_unit(ctx):
         st, d = file_state(ctx, TUNNEL_UNIT, UNIT_TEXT.encode(), 0o644)
         return st, d, "rm " + TUNNEL_UNIT + "; systemctl daemon-reload"
 
-    def act_unit(ctx):
+    def act_tunnel_unit(ctx):
         put_file(ctx, TUNNEL_UNIT, UNIT_TEXT.encode(), 0o644)
 
     def plan_file(path, entry, owns, undo):
@@ -926,13 +936,13 @@ def tunnel_steps(ctx):
         return ("DO", "systemd holds an older copy of the template", "") if present and b"NeedDaemonReload=yes" in out else ("SKIP", "", "")
 
     def act_reload(ctx):
-        ctx.run("systemctl", "daemon-reload")
+        run_host(ctx, "systemctl", "daemon-reload")
 
     conf_owns = lambda t: ("Host %s\n" % a.host) in t
-    known_owns = lambda t: any(l.split(" ")[0] == a.host for l in t.splitlines() if l.strip())
+    known_owns = lambda t: len([l for l in t.splitlines() if l.strip() and l.split(" ")[0] == a.host]) > 0
     return [("keys-check", plan_keys, lambda ctx: None),
             ("secrets", plan_secrets, lambda ctx: None),
-            ("unit", plan_unit, act_unit),
+            ("unit", plan_tunnel_unit, act_tunnel_unit),
             ("ssh-conf", plan_file(TUNNEL_CONF, block, conf_owns, "remove the Host %s block from %s" % (a.host, TUNNEL_CONF)), act_file(TUNNEL_CONF, block)),
             ("known-hosts", plan_file(TUNNEL_KNOWN, known, known_owns, "remove the %s line from %s" % (a.host, TUNNEL_KNOWN)), act_file(TUNNEL_KNOWN, known)),
             ("reload", plan_reload, act_reload)]
@@ -983,11 +993,7 @@ def main(argv):
             raise Refuse("--root needs --tools: a fake root never reaches the real tools")
         if real_root(ctx.root) and args.live and os.geteuid() != 0:
             raise Refuse("--live needs root")
-        try:
-            steps = SUBCOMMANDS[args.subcommand][1](ctx)
-        except Usage as e:
-            print("usage: %s" % e, file=sys.stderr)
-            return 2
+        steps = SUBCOMMANDS[args.subcommand][1](ctx)
         plans, refused = [], False
         for name, plan, act in steps:
             if refused and plans[0][0] == "preflight":
