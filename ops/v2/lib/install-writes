@@ -30,4 +30,4 @@
 /etc/systemd/user/temper-docker.service top seed-host
 /etc/systemd/user/default.target.wants/temper-docker.service top seed-host
 /etc/sysctl.d/90-temper-ports.conf top seed-host
-/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf top seed-host
+/etc/systemd/user/temper-docker.service.d/dockerd.conf top seed-host

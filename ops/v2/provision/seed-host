@@ -62,7 +62,7 @@ HOST_RANGE, DOCKER_RANGE = (49152, 60999), (32768, 49151)
 RANGE_KEY = "net.ipv4.ip_local_port_range"
 PORTS_CONF = "/etc/sysctl.d/90-temper-ports.conf"
 WRAPPER = "/usr/local/lib/temper-v2/lib/dockerd-narrow"  # LIB code (ops/v2/lib/dockerd-narrow), installed by the installer: referenced here, never written or removed
-DOCKER_DROPIN = "/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf"
+DOCKER_DROPIN = "/etc/systemd/user/temper-docker.service.d/dockerd.conf"
 SYSTEM = "/etc/systemd/system"
 # the terms a cap or a check reads
 NEEDED = ("arc_cap", "L", "t_L", "S", "S_min", "reserve", "watermark")
