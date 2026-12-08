@@ -207,6 +207,7 @@ final class SeedHostFixture {
                     echo "$v"; exit 0;;
                   show*) cat "$WORK/slice.effective" 2>/dev/null || echo user.slice; exit 0;;
                   restart*) echo temper.slice > "$WORK/slice.effective"; echo "$$" > "$WORK/agent.pid"; [ -e "$WORK/child.range" ] && echo "32768 49151" > "$WORK/child.range"; exit 0;;
+                  is-active*user@1001.service*) [ -e "$WORK/usermgr.inactive" ] && { echo inactive; exit 3; }; echo active; exit 0;;
                   is-active*) [ -e "$WORK/agent.active" ] && { echo active; exit 0; }; echo inactive; exit 3;;
                   list-units*) [ -e "$WORK/jobs.loaded" ] && cat "$WORK/jobs.loaded"; exit 0;;
                 esac
@@ -415,6 +416,11 @@ final class SeedHostFixture {
     /// the systemctl calls of the run so far, one `systemctl ARGS` line each
     List<String> systemctlCalls() throws IOException {
         return Files.readAllLines(trace).stream().filter(l -> !l.isBlank()).toList();
+    }
+
+    /// the whole trace of fake-tool calls, one text
+    String trace() throws IOException {
+        return Files.readString(trace);
     }
 
     List<String> restarts() throws IOException {
