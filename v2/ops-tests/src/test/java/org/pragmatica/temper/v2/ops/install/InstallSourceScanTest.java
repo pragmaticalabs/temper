@@ -1,87 +1,57 @@
 package org.pragmatica.temper.v2.ops.install;
 
 import java.nio.file.Files;
-import java.util.ArrayList;
+import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.regex.Pattern;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// Every root write of `temper-install controller|terms` goes through root-io (plan section 3, brief: never a second writer). A source scan, because a second writer
-/// is a way the behaviour tests cannot see until it is used (C-V269-R1 F5: the first scan caught `open(` and nothing else). Three layers, each with one test row per
-/// writer form it must catch:
-///  - a denylist of writer tokens (`FORBIDDEN`: file writes, renames, links, permission changes, subprocesses, archive extraction, pathlib writers, dynamic code);
-///  - an import allow-list: the section imports only the five read-only modules, so an alias (`import os as o`, `from os import remove`) is red;
-///  - an attribute allow-list for the modules the section uses (`os.` only `path`, `zipfile.` only the readers, ...), so a writer nobody listed is red too.
+/// is a way the behaviour tests cannot see until it is used. C-V269-R2: two rounds of a token denylist were beaten (`open (`, `os . remove(`, `__builtins__['open'](`,
+/// `ctx.run('tee', ..)`), so the mechanism is an allowlist, not a list of spelled forms: `install-scan/scan_section.py` parses the section with `python3 -I -B` and the
+/// stdlib `ast`, and every Call node must name a callee on its allowlist (root-io entry points, `ctx.run` with a string-literal read-only tool, pure helpers; each entry
+/// carries its reason). Every other callee is red, however it is spelled. `REAL_TOOLS` holds no writing tool.
 class InstallSourceScanTest {
-    static final List<String> FORBIDDEN = List.of("open(", "os.remove", "os.unlink", "os.rename", "os.replace", "os.symlink", "os.link", "os.chmod", "os.chown", "os.makedirs", "os.mkdir",
-                                                  "os.rmdir", "shutil", "write_text", "write_bytes", "tempfile", "os.system", "import ctypes", "subprocess", "extractall", "extract(",
-                                                  "os.write", "os.truncate", "os.ftruncate", "os.fchmod", "os.fchown", "os.lchown", "os.utime", "os.mkfifo", "os.mknod", "os.sendfile",
-                                                  "os.copy_file_range", "os.popen", "os.exec", "os.spawn", "os.posix_spawn", "os.fork", "tarfile", "pathlib", "Path(", ".mkdir(", ".touch(",
-                                                  ".unlink(", ".rmdir(", ".rename(", ".symlink_to(", ".chmod(", ".write(", ".writestr(", ".writelines(", "__import__", "importlib", "exec(",
-                                                  "eval(", "getattr(", "setattr(", "globals(");
-    static final Set<String> IMPORTS = Set.of("hashlib", "io", "posixpath", "zipfile", "zlib");
-    static final Map<String, Set<String>> ATTRIBUTES = Map.of("os", Set.of("path"), "zipfile", Set.of("ZipFile", "BadZipFile"), "io", Set.of("BytesIO"), "hashlib", Set.of("sha256"),
-                                                              "posixpath", Set.of("normpath", "dirname", "basename"), "zlib", Set.of("error"), "re", Set.of("compile"),
-                                                              "argparse", Set.of("ArgumentTypeError"), "sys", Set.of());
-    static final Pattern IMPORT = Pattern.compile("^\\s*(?:import\\s+([\\w., ]+)|from\\s+([\\w.]+)\\s+import\\b)", Pattern.MULTILINE);
-    static final Pattern ATTRIBUTE = Pattern.compile("\\b(os|zipfile|io|hashlib|posixpath|zlib|re|argparse|sys)\\.(\\w+)");
+    static final Path SCANNER = Path.of("src", "test", "resources", "install-scan", "scan_section.py").toAbsolutePath();
 
-    /// What the layers find in `code` (comments already removed): the empty list for a section that writes through root-io only.
-    static List<String> violations(String code) {
-        var found = new ArrayList<String>();
+    @TempDir
+    Path tmp;
 
-        FORBIDDEN.stream().filter(code::contains).forEach(t -> found.add("token " + t));
+    /// What the scanner prints for `content` in `mode` ("section": a whole temper-install; "snippet": code parsed as the section): violation lines, then `calls=<n>`.
+    List<String> scan(String mode, String content) throws Exception {
+        var file = Files.writeString(tmp.resolve("scanned-" + System.nanoTime() + ".py"), content);
+        var process = new ProcessBuilder("python3", "-I", "-B", SCANNER.toString(), mode, file.toString()).redirectErrorStream(true).start();
+        var out = new String(process.getInputStream().readAllBytes());
 
-        var imports = IMPORT.matcher(code);
-
-        while (imports.find()) {
-            var modules = imports.group(2) != null ? List.of(imports.group(2)) : List.of(imports.group(1).split("\\s*,\\s*"));
-
-            for (var m : modules) {
-                if (!IMPORTS.contains(m.trim())) {
-                    found.add("import " + m.trim());
-                }
-            }
-        }
-
-        var attributes = ATTRIBUTE.matcher(code);
-
-        while (attributes.find()) {
-            if (!ATTRIBUTES.get(attributes.group(1)).contains(attributes.group(2))) {
-                found.add("attribute " + attributes.group());
-            }
-        }
-        return found;
+        assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("<<the scanner finished>>").isTrue();
+        assertThat(process.exitValue()).as("<<the scanner ran>> " + out).isZero();
+        return out.lines().toList();
     }
 
-    static String stripComments(String section) {
-        return String.join("\n", section.lines().map(l -> l.replaceFirst("#.*$", "")).toList());
+    static long calls(List<String> lines) {
+        return Long.parseLong(lines.getLast().substring("calls=".length()));
+    }
+
+    static List<String> violations(List<String> lines) {
+        return lines.subList(0, lines.size() - 1);
     }
 
     @Test
-    void theControllerAndTermsSectionNamesNoWriterOtherThanRootIo() throws Exception {
-        var whole = Files.readString(InstallFixture.SCRIPT);
-        var begin = whole.indexOf("==== BEGIN subcommand: controller, terms");
-        var end = whole.indexOf("==== END subcommand: controller, terms");
+    void theControllerAndTermsSectionCallsNothingOutsideTheAllowlist() throws Exception {
+        var lines = scan("section", Files.readString(InstallFixture.SCRIPT));
 
-        assertThat(begin).as("<<the marker lines of this lane are in the file>>").isNotNegative();
-        assertThat(end).isGreaterThan(begin);
-
-        var code = stripComments(whole.substring(begin, end));
-
-        assertThat(violations(code)).as("<<a root write outside root-io>>").isEmpty();
-        assertThat(code).as("<<the section really goes through root-io: this scan is not reading an empty file>>").contains("install-archive", "symlink", "install-from-commit");
+        assertThat(violations(lines)).as("<<a callee outside the allowlist, or a writing tool in REAL_TOOLS>>").isEmpty();
+        assertThat(calls(lines)).as("<<the scan really read the section: it is not parsing an empty file>>").isGreaterThan(100);
     }
 
-    /// One row per writer form: a line a second writer would add to the section. The scan must go red on each.
+    /// One row per callee class outside the allowlist, and per spelling that beat the token scan. The scan must go red on each.
     static Stream<String> writerForms() {
         return Stream.of("open('/etc/x', 'w').write('x')", "io.open('/etc/x', 'w')", "codecs.open('/etc/x', 'w')", "os.open('/etc/x', 0)", "os.write(1, b'x')", "os.truncate('/etc/x', 0)",
                          "os.remove('/etc/x')", "os.unlink('/etc/x')", "os.rmdir('/etc/x')", "os.rename('/a', '/b')", "os.replace('/a', '/b')", "os.symlink('/a', '/b')",
@@ -92,24 +62,46 @@ class InstallSourceScanTest {
                          "pathlib.Path('/a').write_text('x')", "Path('/a').write_bytes(b'x')", "p.mkdir()", "p.touch()", "p.unlink()", "p.rename(q)", "p.symlink_to(q)", "p.chmod(0)",
                          "f.write(b'x')", "f.writelines([])", "tempfile.mkstemp()", "__import__('os').remove('/a')", "importlib.import_module('os')", "exec('x')", "eval('x')",
                          "getattr(os, 'remove')('/a')", "setattr(x, 'y', 1)", "import ctypes", "import os as o", "from os import remove", "from shutil import copy", "import subprocess, hashlib",
-                         "import pathlib", "import tarfile", "import sys", "sys.stdout.write('x')", "os.getcwd()", "os.environ", "re.sub('a', 'b', c)",
+                         "import pathlib", "import tarfile", "import sys", "sys.stdout.write('x')", "os.getcwd()", "re.sub('a', 'b', c)",
                          // C-V269-R2: the forms the token scan did not see (v269c probe2), and the callee classes behind them
                          "open ('/etc/x', 'w')", "zf.extract ('x', '/srv')", "f.write (b'x')", "os . remove('/a')", "__builtins__['open']('/a', 'w')",
                          "ctx.run('tee', '/a')", "ctx.run(name, '/a')", "ctx.run('cp', 'a', 'b')", "ctx.run(*argv)", "subprocess.check_call(['cp', 'a', 'b'])",
-                         "z.extractall('/srv')", "(lambda g: g)(os.remove)('/a')", "w = os.remove; w('/a')", "shutil . copy('a', 'b')");
+                         "z.extractall('/srv')", "(lambda g: g)(os.remove)('/a')", "w = os.remove; w('/a')", "shutil . copy('a', 'b')",
+                         "def open(x):\n    return x\nopen('/a')", "REAL_TOOLS['tee'] = '/usr/bin/tee'", "zipfile.ZipFile('/a', 'w')", "zipfile.ZipFile(io.BytesIO(d), 'w')",
+                         "@os.remove\ndef f():\n    pass", "class W:\n    pass", "check = os.remove", "ctx.run = os.remove");
     }
 
     @ParameterizedTest
     @MethodSource("writerForms")
-    void theScanGoesRedOnEveryWriterForm(String form) {
-        assertThat(violations("def f(ctx):\n    " + form + "\n")).as("<<the scan must see: " + form + ">>").isNotEmpty();
+    void theScanGoesRedOnEveryCalleeOutsideTheAllowlist(String form) throws Exception {
+        assertThat(violations(scan("snippet", form + "\n"))).as("<<the scan must see: " + form + ">>").isNotEmpty();
     }
 
     @Test
-    void theScanStaysGreenOnTheReadOnlyFormsTheSectionUses() {
+    void theScanStaysGreenOnTheReadOnlyFormsTheSectionUses() throws Exception {
         var code = "import hashlib\nimport io\nimport posixpath\nimport zipfile\nimport zlib\n"
-                   + "zf = zipfile.ZipFile(io.BytesIO(d)); h = hashlib.sha256(d).hexdigest(); n = posixpath.normpath(os.path.dirname(p)); e = zlib.error; r = re.compile('x')\n";
+                   + "zf = zipfile.ZipFile(io.BytesIO(d)); h = hashlib.sha256(d).hexdigest(); n = posixpath.normpath(os.path.dirname(p)); e = zlib.error; r = re.compile('x')\n"
+                   + "d = {}; d['a'] = 1; ctx.run('getent', 'passwd'); rio(ctx, 'read', '--exists', p); b = zf.read(i); x = out.decode('utf-8').split('\\n')\n";
 
-        assertThat(violations(code)).as("<<a control: the scan does not flag everything>>").isEmpty();
+        assertThat(violations(scan("snippet", code))).as("<<a control: the scan does not flag everything>>").isEmpty();
+    }
+
+    @Test
+    void aCallToAnythingInsertedIntoTheRealSectionIsRedAtItsLine() throws Exception {
+        var script = Files.readString(InstallFixture.SCRIPT);
+        var anchor = "def zip_arg(value):\n";
+        var mutated = script.replace(anchor, anchor + "    os.remove('/etc/x')\n");
+
+        assertThat(mutated).as("<<the anchor is in the script>>").isNotEqualTo(script);
+        assertThat(violations(scan("section", mutated))).as("<<the section mode sees a writer>>").anyMatch(l -> l.contains("os.remove"));
+    }
+
+    @Test
+    void aWritingToolInRealToolsIsRed() throws Exception {
+        var script = Files.readString(InstallFixture.SCRIPT);
+        var mutated = script.replace("REAL_TOOLS = {\"getent\"", "REAL_TOOLS = {\"tee\": \"/usr/bin/tee\", \"getent\"");
+
+        assertThat(mutated).as("<<the anchor is in the script>>").isNotEqualTo(script);
+        assertThat(violations(scan("section", mutated))).as("<<REAL_TOOLS names tee>>").anyMatch(l -> l.contains("writing tool tee"));
     }
 }
