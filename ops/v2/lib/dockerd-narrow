@@ -1,0 +1,6 @@
+#!/bin/sh
+# dockerd-narrow: temper-docker's dockerd, started with the child network namespace's outgoing port range narrowed to docker's own half (C-R1-TC-PORTS-2).
+# docker's port allocator follows the rootlesskit CHILD namespace's ip_local_port_range, never the host sysctl; the host's range (49152-60999) is seed-host's row.
+# LIB code, installed root-owned 0755 at /usr/local/lib/temper-v2/dockerd-narrow by the installer; the temper-docker drop-in names it as DOCKERD.
+nsenter -n"$ROOTLESSKIT_STATE_DIR/netns" sysctl -w net.ipv4.ip_local_port_range="32768 49151" >&2
+exec dockerd "$@"

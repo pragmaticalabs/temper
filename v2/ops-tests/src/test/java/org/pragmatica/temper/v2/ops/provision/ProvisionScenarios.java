@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 final class ProvisionScenarios {
     /// The steps in the order the script runs them.
     static final List<String> STEPS = List.of("packages", "allow-lists", "user-temper", "linger", "user-tpc", "login-key", "mirror", "gate-files",
-                                              "sudoers", "etc-temper", "seed-host", "ledger");
+                                              "terms-tree", "sudoers", "etc-temper", "seed-host", "ledger");
     /// `a` must run before `b`, with the reason. Every step is named in at least one pair, so moving any step past its partner is a violation.
     static final List<String[]> BEFORE = List.of(
             new String[] {"packages", "user-temper", "newuidmap and newgidmap exist before the first subuid user"},
@@ -30,6 +30,8 @@ final class ProvisionScenarios {
             new String[] {"mirror", "seed-host", "the agent's mirror exists before seed-host starts the host"},
             new String[] {"user-temper", "sudoers", "the line names a user that exists"},
             new String[] {"gate-files", "sudoers", "the line never points at an absent broker"},
+            new String[] {"gate-files", "terms-tree", "the ops/v2 tree install prunes LIB/terms, so the terms tree lands after it"},
+            new String[] {"terms-tree", "seed-host", "seed-host runs LIB/terms/temper-terms, which must be installed before it acts (B1)"},
             new String[] {"gate-files", "ledger", "the ledger pins installed bytes, the gate's among them"},
             new String[] {"etc-temper", "ledger", "the ledger pins the installed inputs"},
             new String[] {"seed-host", "ledger", "the ledger line is the LAST line and describes what seed-host left in the rows (C-V247-R1 addendum a)"},
