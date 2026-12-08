@@ -166,15 +166,36 @@ run_current() {
   [ "$(cat "$1/.bb/start" 2>/dev/null)" = "$3" ]
 }
 reactors() { pgrep -u "$USER" -fc "$PAT" || true; }
-waiter_alive() { pgrep -u "$USER" -f -- "bb-build __run $1( |\$)" > /dev/null; }
+# PROCESS SNAPSHOT (O-1207-QUEUE2, C-QUEUE-CONVOY fix 2): reap reads the process table ONCE per lock hold, whatever the number of waiting
+# tickets (it was one pgrep per ticket: ~3 s of lock hold at N=50, the lock held in every sample). reap declares PSNAP/PSNAP_ON `local`, so
+# they are visible to waiter_alive/waiter_pids/co_reactor_alive only during that reap and gone when it returns (never a stale table, #90);
+# outside reap PSNAP_ON is unset and each of the three reads the live table as before. PSNAP lines: "pid args" of this user's processes.
+# A ps that fails leaves PSNAP_ON unset (the live pgrep path), so a failed read never makes every waiter look dead.
+snap_take() { local s; if s=$(ps -u "$USER" -ww -o pid= -o args= 2> /dev/null); then PSNAP=$s; PSNAP_ON=1; fi; return 0; }
+waiter_alive() {
+  if [ -n "${PSNAP_ON-}" ]; then
+    case "$PSNAP" in *"bb-build __run $1"|*"bb-build __run $1 "*|*"bb-build __run $1"$'\n'*) return 0;; esac; return 1
+  fi
+  pgrep -u "$USER" -f -- "bb-build __run $1( |\$)" > /dev/null
+}
 # co_reactor_alive <co>: a maven reactor is running with its cwd in <co> OR BELOW it (it outlives a kill -9 of its waiter).
 # "Or below" (2026-11-09): a surefire/failsafe fork runs in a submodule directory, so an exact match missed a build whose
 # classworlds launcher was gone but whose forks were not, and reap moved a still-running ticket (and freed its port group).
-co_reactor_alive() { local p; for p in $(pgrep -u "$USER" -f "$PAT"); do under "$(readlink "/proc/$p/cwd" 2>/dev/null)" "$1" && return 0; done; return 1; }
+co_reactor_alive() { local p; for p in $(reactor_pids); do under "$(readlink "/proc/$p/cwd" 2>/dev/null)" "$1" && return 0; done; return 1; }
 # under <dir> <co>: <dir> is <co> or a directory below it.
 under() { [ -n "$1" ] && [ -n "$2" ] && case "$1" in "$2"|"$2"/*) return 0;; esac; return 1; }
 # waiter_pids <id>: the exact PIDs of a ticket's waiter processes (bb-build __run <id>).
-waiter_pids() { pgrep -u "$USER" -f -- "bb-build __run $1( |\$)" || true; }
+waiter_pids() {
+  local l p
+  if [ -z "${PSNAP_ON-}" ]; then pgrep -u "$USER" -f -- "bb-build __run $1( |\$)" || true; return 0; fi
+  while IFS= read -r l; do case "$l" in *"bb-build __run $1"|*"bb-build __run $1 "*) read -r p _ <<< "$l"; echo "$p";; esac; done <<< "$PSNAP"
+}
+# reactor_pids: the PIDs of this user's processes whose command line matches $PAT (pgrep -f "$PAT"), from the reap snapshot when there is one.
+reactor_pids() {
+  local l p a
+  if [ -z "${PSNAP_ON-}" ]; then pgrep -u "$USER" -f "$PAT" || true; return 0; fi
+  while IFS= read -r l; do read -r p a <<< "$l"; [[ $a =~ $PAT ]] && echo "$p"; done <<< "$PSNAP"; return 0
+}
 # tree_of <pid>...: those PIDs plus all their descendants (this user's processes), one per line.
 tree_of() {
   [ $# -gt 0 ] || return 0
@@ -429,14 +450,17 @@ mutate_driver() {
 # its checkout stays running (it still holds its reactor slot and, if group=1, the port group) until maven exits.
 # Prints ONE line on stdout: the live launch count, which the caller passes to pick in the same lock hold (`r=$(reap); pick "$r" ..`).
 reap() {
-  local f id co p r
+  local f id co p r PSNAP="" PSNAP_ON="" W=() R=()
   ledger_write
   # #88: the launch count pick uses in this lock hold, read BEFORE any running ticket is kept for a live launch. Read later, a launch
   # that exits between this reap keeping its ticket and pick's count would grant the next ticket and leave the kept one in running/ with
   # no waiter left to reap it. A process dead at this read stays dead, so pick never counts as gone a launch reap counted as live.
   # #90: printed, not a global: a global outlives its lock hold, so a pick without a reap there would read a stale count.
   r=$(ledger_count)
-  for f in "$Q"/waiting/*; do
+  # The ticket lists are taken BEFORE the one snapshot, so a ticket in a list has its waiter spawned no later than the snapshot (an enqueue
+  # writes the ticket, then spawns the waiter): the snapshot is never older than the list it judges, as the per-ticket pgrep never was.
+  W=("$Q"/waiting/*); R=("$Q"/running/*); snap_take
+  for f in "${W[@]}"; do
     [ -f "$f" ] || continue; id=${f##*/}; co=$(field "$f" co)
     # checkout removed under a live waiter (bb-temper rm, a deleted tree): nothing can ever be built; stop the waiter by PID.
     # Not never_started: that would recreate the vanished directory.
@@ -447,7 +471,7 @@ reap() {
     waiter_alive "$id" && continue
     abandon "$f" "waiter process gone"
   done
-  for f in "$Q"/running/*; do
+  for f in "${R[@]}"; do
     [ -f "$f" ] || continue; id=${f##*/}; waiter_alive "$id" && continue
     ledger_has "$id" && continue   # its launch still runs (the ledger, not a pattern, knows it)
     co=$(field "$f" co); co_reactor_alive "$co" && continue

@@ -28,6 +28,11 @@ confirm each line below. A check that disagrees is a finding for the fake, not a
 - root-io `host-read` runs the tool by absolute path (/usr/bin/systemctl, docker, ps, id) with a fixed environment; a missing tool is UNREADABLE.
 - After rollback the record is `v1-record.rolled-back.<time>` plus a one-line tombstone in `v1-record` (root-io has no rename or delete): a second
   rollback finds no record, a second v1-stop is allowed. [guess]
+- G-S4, slot-unfilled (C-QUEUE-CONVOY): with one free slot on the rehearsal host and 200 WAITING tickets queued behind it, a ticket starts within 10 s of
+  the slot freeing (measure p50/p90/max from the three poll instants: slot released, offer in the answer, `running[]` in the answer), and `temper alarms`
+  shows no `slot-unfilled(<host>)`. Then stop the polls of that host for 35 s with the slot free and a waiting ticket (waiting more than 30 s):
+  `slot-unfilled(<host>)` opens by 40 s and closes within one period of the poll resuming. A check that disagrees is a finding for the test, not a pass.
+  [unverified until run on the rehearsal host; the alarm's reference for "free for 30 s" is the age of the host's last poll, a guess recorded at `Alarms.SLOT_UNFILLED`]
 
 ## Trust (item 5, root-io)
 - Install the cutover scripts, lists and ../lib/root-io under /usr/local/lib/temper-v2/ (C-V2-LAYOUT), root-owned and not group/other-writable
@@ -44,6 +49,20 @@ confirm each line below. A check that disagrees is a finding for the fake, not a
 - PATH and /usr/bin: reads call /usr/bin/<tool> by absolute path (a missing one is UNREADABLE, REFUSE); acts (`systemctl`, `docker`) use root's PATH, so docker in /usr/local/bin or snap makes reads and acts hit different binaries. Settle: `command -v systemctl docker ps id` as the owner's root command prints /usr/bin/* for all four.
 - Linger advice: the REFUSE for an unanswering user manager tells the owner to enable linger; the scripts never do. Settle: `loginctl show-user aether -p Linger` on the host and the owner's wording of the advice.
 - F3 (this round): the timers' services are stopped and checked, see the first section; the timers re-fire them after a rollback.
+
+## Roll-forward after the switch (G-S1', O-1207-SWITCH: a bigboy build installs through #269's check and the system restarts)
+After the cutover there is no v1 queue to make the release file, so the recovery is roll-forward: build v2 on bigboy, install it, restart. The install keeps its provenance check; it is not bypassed.
+- Build, on bigboy, outside the queue, in a CLEAN checkout of the commit TIP (`git status --porcelain --untracked-files=no` empty; the build refuses a dirty tree):
+  `mvn -B -f v2/pom.xml clean verify` (the temperd pom runs v2/temperd/release-sha256.sh in the verify phase). It leaves `v2/temperd/target/release/temperd-terra.zip` and
+  `RELEASE-<TIP>.sha256` (`<sha256>  temperd-terra.zip`), the same files a queue build makes. Confirm `<TIP>` equals `git rev-parse HEAD` of that checkout.
+- Hand-over: the owner copies both files into a root-owned `/srv/temper/incoming/<TIP>/` (every component root-owned, not group/other-writable: root-io's trust walk) and
+  states the zip's sha256 from the build's own output, read on bigboy, not from the copied file.
+- Install on the controller host: `temper-install controller /srv/temper/incoming/<TIP>/temperd-terra.zip --sha256 <hex> --tip <TIP>` DRY, then `--live`. Confirm the DRY plan
+  shows controller-dir DO and controller-link DO; after --live `readlink /srv/temper/controller` is `controller-<TIP>` and `ls -lR /srv/temper/controller-<TIP>` is root-owned, a-w.
+  A rerun prints `skip controller-dir`. Refusals to try once: one byte changed under application/ of the installed directory; a RELEASE file naming another sha (both must REFUSE with the link unmoved).
+- Restart: `systemctl restart temperd.service` [guess: the unit name and that it follows the controller link; settle on the rehearsal host with `systemctl cat temperd.service`], then
+  `systemctl is-active temperd.service` is `active` and the controller answers its health check. [unverified: needs the real host]
+- Same for a failed install: rc 4 leaves the link where it was; the previous `controller-<OLD TIP>` still runs.
 
 ## Honest limits
 - aether is root-equivalent by the owner's choice, like root: a compromise of the owner's session on bigboy reaches v2 (C-BB-AETHER-HUMAN).

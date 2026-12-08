@@ -6,8 +6,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 
-import static org.pragmatica.lang.Option.none;
-import static org.pragmatica.lang.Option.some;
+import org.pragmatica.lang.Option;
 
 final class GcFixture {
     static final Instant ACK = Instant.parse("2026-12-01T00:00:00Z");
@@ -16,11 +15,12 @@ final class GcFixture {
     private GcFixture() {}
 
     static GcTicket acked(String id) {
-        return GcTicket.gcTicket(id, some(ACK));
+        return GcTicket.acknowledged(id, ACK);
     }
 
-    static GcTicket unacked(String id) {
-        return GcTicket.gcTicket(id, none());
+    /// Unsettled (never acknowledged), born at [#ACK], its sealed record not stored since `sealed` (none: nothing sealed or already stored).
+    static GcTicket unsettled(String id, Option<Instant> sealed) {
+        return GcTicket.unsettled(id, ACK, sealed);
     }
 
     static Path made(Path root, String directory, String name) throws IOException {

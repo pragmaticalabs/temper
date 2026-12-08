@@ -269,6 +269,7 @@ class BbInstallIT {
         assertThat(pin("BB_BUILD_PRE189")).isEqualTo(BbFixtures.md5(prev("bb-build.pre189")));
         assertThat(pin("BB_TEST_PRE189")).isEqualTo(BbFixtures.md5(prev("bb-test.pre189")));
         assertThat(pin("BB_LIB_PRE189")).isEqualTo(BbFixtures.md5(prev("bb-queue-lib.sh.pre189")));
+        assertThat(pin("BB_LIB_PRESNAP")).isEqualTo(BbFixtures.md5(prev("bb-queue-lib.sh.presnap")));
         assertThat(pin("BB_RESULT_PRE189")).isEqualTo(BbFixtures.md5(prev("bb-result.pre189")));
         assertThat(pin("BB_MUTATE_PRE189")).isEqualTo(BbFixtures.md5(prev("bb-mutate.pre189")));
         assertThat(pin("BB_TICKETS_PRE189")).isEqualTo(BbFixtures.md5(prev("bb-tickets.pre189")));
@@ -1571,6 +1572,7 @@ class BbInstallIT {
                            + "|" + pin("BB_LIB_PRE164")
                            + "|" + pin("BB_LIB_PRES0A")
                            + "|" + pin("BB_LIB_PRE189")
+                           + "|" + pin("BB_LIB_PRESNAP")
                            + "|" + pin("BB_LIB_NEW"))
                   .contains("bb-queue installed=" + BbFixtures.md5("unrelated tool\n".getBytes())
                            + " expected=" + BbFixtures.BB_QUEUE_OLD

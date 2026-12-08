@@ -125,8 +125,13 @@ public final class DiskTickets implements TicketFiles {
     }
 
     @Override
-    public Unit settle(TicketId id, Option<String> hash) {
-        return index.settle(id, hash);
+    public Unit settle(TicketId id, Option<String> hash, Option<Instant> born) {
+        return index.settle(id, hash, born);
+    }
+
+    @Override
+    public Option<Instant> born(TicketId id) {
+        return index.born(id);
     }
 
     @Override

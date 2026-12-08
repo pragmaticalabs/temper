@@ -41,8 +41,14 @@ public interface TicketFiles {
         return Option.none();
     }
 
-    /// Records that `id` is settled, as it was read now: `hash` is its record's sha-256, or `none` for a cleaned ticket.
-    default Unit settle(TicketId id, Option<String> hash) {
+    /// When a settled ticket stored and not acknowledged was born (`accept.json`'s modification time, its directory's where there is none), read once when it was classified; `none` for any other ticket (#258 C-V2-GC-LIMITS).
+    default Option<Instant> born(TicketId id) {
+        return Option.none();
+    }
+
+    /// Records that `id` is settled, as it was read now: `hash` is its record's sha-256, or `none` for a cleaned ticket; `born` is `accept.json`'s modification time, read once with the classification (`none` where the ticket has no
+    /// `accept.json` or is cleaned: the directory's time then stands for it).
+    default Unit settle(TicketId id, Option<String> hash, Option<Instant> born) {
         return Unit.unit();
     }
 

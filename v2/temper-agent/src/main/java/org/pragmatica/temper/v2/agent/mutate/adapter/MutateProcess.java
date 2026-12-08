@@ -6,6 +6,7 @@ import java.util.List;
 
 import org.pragmatica.json.JsonMapper;
 import org.pragmatica.lang.Cause;
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -35,10 +36,16 @@ public sealed interface MutateProcess {
     Cause ONE_ARGUMENT = Causes.cause("temper-mutate takes one argument: the job file");
 
     static int start(List<String> args) {
+        return start(args, MutateProcess::hostCgroups);
+    }
+
+    /// The same start over another kernel edge: `cgroupsOf` makes the cgroup subtree of the unit's directory. Production is `start(args)` (the host's own cgroup v2 directory
+    /// and `/proc`); the end-to-end test passes a model, because cgroup delegation and `oom_score_adj` below 0 need privileges a build host does not give a test.
+    static int start(List<String> args, Fn1<CgroupFs, Path> cgroupsOf) {
         return Option.from(args.stream().findFirst())
                      .filter(_ -> args.size() == 1)
                      .toResult(ONE_ARGUMENT)
-                     .flatMap(MutateProcess::assembled)
+                     .flatMap(path -> assembled(path, cgroupsOf))
                      .onFailure(cause -> System.err.println("temper-mutate refuses to start: " + cause.message()))
                      .fold(MutateProcess::exitOf, MutateProcess::ran);
     }
@@ -56,13 +63,17 @@ public sealed interface MutateProcess {
                               assembly.driver());
     }
 
-    private static Result<Assembly> assembled(String jobPath) {
+    private static CgroupFs hostCgroups(Path unit) {
+        return DirCgroupFs.dirCgroupFs(unit, ROOT.resolve("proc"));
+    }
+
+    private static Result<Assembly> assembled(String jobPath, Fn1<CgroupFs, Path> cgroupsOf) {
         return HostAdapters.findIn(ROOT, jobPath)
                            .flatMap(found -> found.toResult(ABSENT_JOB))
                            .flatMap(MutateProcess::jobFile)
-                           .flatMap(job -> definitions(job).flatMap(definitions -> driver(job).map(driver -> Assembly.assembly(definitions,
-                                                                                                                               job,
-                                                                                                                               driver))));
+                           .flatMap(job -> definitions(job).flatMap(definitions -> driver(job, cgroupsOf).map(driver -> Assembly.assembly(definitions,
+                                                                                                                                          job,
+                                                                                                                                          driver))));
     }
 
     private static Result<JobFile> jobFile(String text) {
@@ -74,10 +85,10 @@ public sealed interface MutateProcess {
                                      job.mutants());
     }
 
-    private static Result<MutateDriver> driver(JobFile job) {
+    private static Result<MutateDriver> driver(JobFile job, Fn1<CgroupFs, Path> cgroupsOf) {
         var unit = Path.of(job.cgroup());
         var workspace = Path.of(job.workspace());
-        CgroupFs cgroups = DirCgroupFs.dirCgroupFs(unit, ROOT.resolve("proc"));
+        CgroupFs cgroups = cgroupsOf.apply(unit);
 
         return CgroupTree.cgroupTree(cgroups,
                                      job.budget(),
