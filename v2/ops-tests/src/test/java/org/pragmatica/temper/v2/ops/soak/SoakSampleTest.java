@@ -155,6 +155,7 @@ class SoakSampleTest {
 
         assertThat(r.rc()).as(r.err()).isZero();
         assertThat(raw.resolve("proc-10s.tsv")).doesNotExist();
+        assertThat(raw.resolve("void.tsv")).as("the void row is recorded").exists();
         assertThat(Files.readAllLines(raw.resolve("void.tsv"))).containsExactly("1000\tproc:agent\t999999");
     }
 
@@ -164,6 +165,7 @@ class SoakSampleTest {
         var r = sample(raw, 1000, Map.of(), "--cg", "gone.service=gone.service");
 
         assertThat(r.rc()).as(r.err()).isZero();
+        assertThat(raw.resolve("void.tsv")).as("the void row is recorded").exists();
         assertThat(Files.readAllLines(raw.resolve("void.tsv"))).containsExactly("1000\tcg:gone.service\tgone.service");
         assertThat(Files.readAllLines(raw.resolve("cg-10s.tsv"))).noneMatch(l -> l.contains("gone.service")).hasSize(3);
     }
@@ -176,6 +178,7 @@ class SoakSampleTest {
         var r = sample(raw, 1000, Map.of());
 
         assertThat(r.rc()).as(r.err()).isZero();
+        assertThat(raw.resolve("void.tsv")).as("the void row is recorded").exists();
         assertThat(Files.readAllLines(raw.resolve("void.tsv"))).containsExactly("1000\thost\t" + dir.resolve("proc"));
         assertThat(raw.resolve("host-10s.tsv")).doesNotExist();
     }
