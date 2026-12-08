@@ -30,6 +30,6 @@ class EligibilityStoredAtThePollHttpTest extends AgentsTestBase {
 
         post(HOST_A, pollFree(1, 100, List.of()));
 
-        assertThat(query("SELECT report::text LIKE '%reservedAt%' FROM hosts WHERE name = '" + HOST_A + "'")).as("the head (500) is wider than free (100) and fits H_nominal (1000)").isEqualTo("t");
+        assertThat(query("SELECT report::text LIKE '%reserved_at%' FROM hosts WHERE name = '" + HOST_A + "'")).as("the head (500) is wider than free (100) and fits H_nominal (1000)").isEqualTo("t");
     }
 }
