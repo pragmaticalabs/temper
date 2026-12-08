@@ -43,8 +43,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-MUTATE-WIRE, the proof from the verb to the unit: `temper mutate` (`adapter.Main.run`, the production `ControllerClient` over loopback HTTP) submits into temperd's real
 /// submit route over a real PostgreSQL; the spec the controller stored is what the agent's `UnitArgv` turns into the unit's vector, and the real `job.sh` runs that vector in a
-/// workspace prepared from the same repository. A mutate must end in the DRIVER (`temper-agent mutate <job.json>`, a recorder here) and never in `mvn`: a mutate that ran as a
-/// build is what this test is red on. The driver's own work (definitions, cgroup tree, builds) is `MutateProcess`'s and has its own tests.
+/// workspace prepared from the same repository. The two launch tests end in a recorder driver and a recording `mvn`: a mutate must end in the DRIVER (`temper-agent mutate <job.json>`) and never in `mvn`; a mutate that ran as a build is what they are red on.
+/// The two verdict tests run the REAL driver (`MutateProcess`; `ModelKernel` replaces only the cgroup and `oom_score_adj` edge) with real Maven on a fixture module, from `job.sh` to the sealed record.
 class CliMutateEndToEndTest {
     private static final String REPO = "pragmaticalabs/temper";
     private static final String LANE = "lane-e2e";
