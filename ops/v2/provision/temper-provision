@@ -254,7 +254,7 @@ def s3_privilege(ctx):
     file the installed tree will carry) through root-io's commit read and run as `python3 -IS -` (stdin: no bytecode cache, no path to plant). In tests
     the fake root is handed as DRIFT_ROOT/DRIFT_BIN, the reader's own seam. Exit 0 passes; 82 (a finding) and 83 (unread: never green) refuse."""
     code = source_bytes(ctx, "gate/lib/drift-read")
-    r = s3_run(ctx, code)
+    r = s3_run(ctx, code, source_bytes(ctx, "lib/install-writes"))  # C-V276-R3 1: the installers' one write table, from the same commit as the reader
     if r.returncode == 0 and getattr(ctx, "admins_untrusted", None):
         raise Refuse("S3: the admins list cannot be trusted (%s): not judged green on the owner alone" % ctx.admins_untrusted[:200])
     if r.returncode != 0:
@@ -262,8 +262,9 @@ def s3_privilege(ctx):
         raise Refuse("S3: another identity holds privilege over temper, or it cannot be read (drift-read s3 rc %d): %s" % (r.returncode, said_by))
 
 
-def s3_run(ctx, code):
-    env = {"PATH": FIXED_PATH, "LC_ALL": "C", "DRIFT_ADMINS": ",".join(effective_admins(ctx))}  # C-V276-R1 2 (amended): S3 judges the admin set the act will write
+def s3_run(ctx, code, writes):
+    env = {"PATH": FIXED_PATH, "LC_ALL": "C", "DRIFT_ADMINS": ",".join(effective_admins(ctx)),  # C-V276-R1 2 (amended): S3 judges the admin set the act will write
+           "DRIFT_INSTALL_WRITES": writes.decode("utf-8", "replace")}
     if ctx.tools:
         env.update({"DRIFT_ROOT": ctx.root, "DRIFT_BIN": ctx.tools})
     try:

@@ -22,6 +22,7 @@ import org.pragmatica.temper.v2.ops.HermeticProcess;
 final class ProvisionFixture {
     static final Path SCRIPT = Path.of("..", "..", "ops", "v2", "provision", "temper-provision").toAbsolutePath().normalize();
     static final Path ROOT_IO = Path.of("..", "..", "ops", "v2", "lib", "root-io").toAbsolutePath().normalize();
+    static final Path INSTALL_WRITES = Path.of("..", "..", "ops", "v2", "lib", "install-writes").toAbsolutePath().normalize();
     static final String DIGEST = "ab".repeat(32);
     static final String Q0 = "8G";
     /// the login key file as the script names it: a path inside the root, read through root-io
@@ -87,6 +88,9 @@ final class ProvisionFixture {
         Files.createDirectories(src.resolve("ops/v2/lib"));
         Files.createDirectories(src.resolve("ops/v2/provision"));
         Files.copy(ROOT_IO, src.resolve("ops/v2/lib/root-io"));
+        if (Files.exists(INSTALL_WRITES)) {  // the real table: S3 reads it from the commit (C-V276-R3 1); without it the provisioner refuses
+            Files.copy(INSTALL_WRITES, src.resolve("ops/v2/lib/install-writes"));
+        }
         Files.writeString(src.resolve("ops/v2/provision/temper-provision"), "#!/usr/bin/python3 -IS\n# the provisioner, stand-in\n");
         Files.createDirectories(src.resolve("ops/v2/provision/terms"));
         Files.writeString(src.resolve("ops/v2/provision/terms/" + HOST + ".toml"), TERMS);

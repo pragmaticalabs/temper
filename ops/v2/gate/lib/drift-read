@@ -69,9 +69,9 @@ FIND_BOUND = 900
 AETHER = "aether"
 # The groups whose members act as root (B4 R): the table of the reach closure and of `take`. OPEN: the gate's own group is named
 # nowhere in ops/v2 or in the design (the gate socket is group temper's), so none is listed.
-# What an installer of v2 owns (C-SH-PLAN 17, third S3 class): every path in these trees is read for who can write it. "tree": the path and all below it; "top": the path itself.
-TEMPER_PATHS = (("/etc/temper", "tree"), ("/home/temper", "top"), ("/usr/local/lib/temper-v2", "tree"), ("/etc/sudoers.d/temper-gate", "top"),
-                ("/etc/ssh/authorized_keys/temper", "top"))
+# What an installer of v2 owns (C-SH-PLAN 17, third S3 class; C-V276-R3 1): no list here. The installers' one table, ops/v2/lib/install-writes, arrives as
+# DRIFT_INSTALL_WRITES (the provisioner hands the tip commit's copy): `<path> <tree|top> <installers>` per row; absent or malformed is unread, never green.
+INSTALL_WRITES_ENV = "DRIFT_INSTALL_WRITES"
 ROOT_EQUIVALENT_GROUPS = ("docker", "disk", "lxd", "sudo", "adm", "temper", "libvirt", "incus-admin")
 # The gate's own group: temper holds it by design, so it is the one table group that temper's PRIMARY group may be (any other table
 # group as temper's primary group is a finding: D1 names it instead of masking it as `<primary>`).
@@ -773,11 +773,17 @@ def ledger_rules(o, pin, take):
         raise Refused("ledger revision %s is not the stage's pin %s" % (rev, pin))
 
 
+def chain(path):
+    """THE ancestor walk (C-V276-R3 2: D9, the AETHER units and S3's temper paths call this one): the components of the path and of the path with every link
+    followed, each nearest the file first (a red names the most specific component)."""
+    return components(path)[::-1] + components(resolve(path))[::-1]
+
+
 def chain_hits(subject, paths, search=(), owner_uid=None):
     """THE whole-path-chain check (D9's; the AETHER class runs the same): ({path: (component, "writable" | "owned")}, the `search`
-    paths the uid may search). A chain is the components of the path and of the path with every link followed; a component is a hit
-    when the uid may write it (the kernel's answer, asked as the uid) or, with `owner_uid`, owns it (followed or not)."""
-    chains = {path: components(path)[::-1] + components(resolve(path))[::-1] for path in paths}  # each nearest the file first: the red names the most specific component
+    paths the uid may search). A chain is `chain(path)`; a component is a hit when the uid may write it (the kernel's answer, asked as the uid) or, with
+    `owner_uid`, owns it (followed or not)."""
+    chains = {path: chain(path) for path in paths}
     writable, searchable = as_uid_access(subject, sorted({c for chain in chains.values() for c in chain}), list(search))
     hits = {}
     for path in sorted(chains):
@@ -1394,22 +1400,45 @@ def read_admins(o):
     return frozenset(names)
 
 
-def temper_path_list():
-    """[path]: every existing path of TEMPER_PATHS (a tree walked without following links); an unreadable one is Unread."""
-    out = []
-    for top, kind in TEMPER_PATHS:
-        stack = [top]
+def install_writes(uid):
+    """[(path, kind)] of the installers' table (DRIFT_INSTALL_WRITES); a row naming `<T>` while temper has no uid yet stands for its directory above `<T>`."""
+    text = os.environ.get(INSTALL_WRITES_ENV)
+    if not text:
+        raise Unread("no installer write table (%s): the temper paths cannot be named" % INSTALL_WRITES_ENV)
+    rows = []
+    for number, line in enumerate(text.splitlines(), 1):
+        cols = line.split("#", 1)[0].split()
+        if not cols:
+            continue
+        if len(cols) != 3 or not cols[0].startswith("/") or cols[1] not in ("tree", "top"):
+            raise Unread("installer write table line %d is not `<path> <tree|top> <installers>`" % number)
+        path, kind = cols[0], cols[1]
+        if "<T>" in path:
+            path, kind = (path.replace("<T>", str(uid)), kind) if uid is not None and uid >= 0 else (path.split("<T>")[0].rsplit("/", 1)[0], "top")
+        rows.append((path, kind))
+    return rows
+
+
+def temper_path_list(uid):
+    """[(path, st)]: every existing path of the installers' table (a tree walked without following links) and every existing component of each row's `chain`
+    (the ancestors D9 walks: a writer of /usr/local/lib can replace temper-v2 below it); an unreadable one is Unread."""
+    found, seen = {}, set()
+    for top, kind in install_writes(uid):
+        stack = [(c, False) for c in chain(top) if c != top] + [(top, kind == "tree")]
         while stack:
-            path = stack.pop()
+            path, walk = stack.pop()
+            if (path, walk) in seen:
+                continue
+            seen.add((path, walk))
             got = host_read(path, "lstat")
             if got.state == ABSENT:
                 continue
             if got.state != READ:
                 raise Unread("cannot read %s: %s" % (path, got.why))
-            out.append((path, got.st))
-            if kind == "tree" and stat.S_ISDIR(got.st.st_mode):
-                stack.extend(os.path.join(path, n) for n in need(path, "list").data)
-    return sorted(out, key=lambda x: x[0])
+            found[path] = got.st
+            if walk and stat.S_ISDIR(got.st.st_mode):
+                stack.extend((os.path.join(path, n), True) for n in need(path, "list").data)
+    return sorted(found.items())
 
 
 def acl_entries(data, path):
@@ -1422,34 +1451,28 @@ def acl_entries(data, path):
             for i in range(4, len(data), 8)]
 
 
-def read_temper_paths(o, view, allowed):
+def read_temper_paths(o, view, allowed, subject_uid):
     """C-SH-PLAN 17, third class: another identity that can WRITE a path v2's installers own can become temper or root. Red lines for the owner, a group
     holder (mode group-write, or the ACL's group entries under its mask), any user (other-write) and every ACL user or group entry with write that is
     outside `allowed`. Under DRIFT_ROOT the running uid (or DRIFT_ROOT_UID) stands for root (a fake root is owned by whoever built it)."""
     euid = int(os.environ.get("DRIFT_ROOT_UID", os.geteuid())) if ROOT else 0  # the fake root's own uid (tests may name another: nobody can chown there)
-    for path, st in temper_path_list():
+    for path, st in temper_path_list(subject_uid):
         writers = []
         uid = 0 if st.st_uid == euid else st.st_uid
         writers.append(("owner", view.canonical(uid)))
-        if stat.S_ISLNK(st.st_mode):  # a link's own mode says nothing; its owner can replace it
-            pass
-        else:
-            acl = acl_entries(need(path, "acl").data, path)
+        if not stat.S_ISLNK(st.st_mode):  # a link's own mode says nothing; its owner can replace it
+            # the kernel's access ACL, or the mode's minimal ACL when there is none (the mode's bits ARE that ACL): one entry loop judges both
+            acl = acl_entries(need(path, "acl").data, path) or [(4, st.st_mode >> 3 & 7, 0), (0x20, st.st_mode & 7, 0)]
             mask = next((perm for tag, perm, _ in acl if tag == 0x10), 7)
-            if acl:
-                owner_group = next((perm for tag, perm, _ in acl if tag == 4), 0)
-                group_write = bool(owner_group & mask & 2)
-            else:
-                group_write = bool(st.st_mode & 0o020)
-            if group_write:
-                writers += [("group %d" % st.st_gid, w) for w in view.holders(st.st_gid)]
             for tag, perm, ident in acl:
+                if tag == 4 and perm & mask & 2:
+                    writers += [("group %d" % st.st_gid, w) for w in view.holders(st.st_gid)]
                 if tag == 2 and perm & mask & 2:
                     writers.append(("ACL user %d" % ident, view.canonical(ident)))
                 if tag == 8 and perm & mask & 2:
                     writers += [("ACL group %d" % ident, w) for w in view.holders(ident)]
-            if st.st_mode & 0o002 or any(tag == 0x20 and perm & 2 for tag, perm, _ in acl):
-                writers.append(("other-write", ANYONE))
+                if tag == 0x20 and perm & 2:
+                    writers.append(("other-write", ANYONE))
         for why, who in writers:
             if who not in allowed:
                 o.rules.append("aether: temper path %s is writable by %s (%s, mode %o)" % (path, who, why, st.st_mode & 0o7777))
@@ -1489,7 +1512,7 @@ def read_aether(ctx):
     exempt = admins if account is not None else admins | {AETHER}  # aether is read (as a subject of its own) only where it exists and is no admin
     if ctx.get("s3"):  # the compare mode has D9 for what the uid writes; the host's admission asks the third class as well
         try:
-            read_temper_paths(o, view, allowed)
+            read_temper_paths(o, view, allowed, subject.uid)
         except Unread as e:
             o.unread.append("aether: %s" % e)
     reach_aliases(edges, view)
