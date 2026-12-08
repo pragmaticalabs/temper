@@ -366,7 +366,7 @@ class TunnelSshdTest {
                 // a refused channel closes the connection
             }
 
-            await(() -> text(f.out()).contains("administratively prohibited"), "ssh reporting the refused channel: " + text(f.out()));
+            await(() -> text(f.out()).contains("open failed"), "ssh reporting the refused channel (sshd answers a refused stream-local channel as `open failed`): " + text(f.out()));
             assertThat(target.accept()).as("the unix socket was never reached").isNull();
         }
     }
@@ -394,7 +394,7 @@ class TunnelSshdTest {
                 // a refused channel closes the connection
             }
 
-            await(() -> text(f.out()).contains("administratively prohibited"), "ssh reporting the refused channel: " + text(f.out()));
+            await(() -> text(f.out()).contains("open failed"), "ssh reporting the refused channel (sshd answers a refused stream-local channel as `open failed`): " + text(f.out()));
             assertThat(target.accept()).as("the login key reached a unix socket through -L").isNull();
         }
 

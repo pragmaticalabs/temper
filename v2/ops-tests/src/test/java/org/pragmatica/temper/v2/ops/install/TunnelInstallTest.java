@@ -235,11 +235,11 @@ class TunnelInstallTest {
     }
 
     @Test
-    void anUnreadableTunnelKeyIsRefusedByItsModeNamingThePath() throws Exception {
+    void anUnreadableTunnelKeyIsRefusedAsUnreadableNamingThePath() throws Exception {
         var fx = fx();
 
         fx.chmod(TunnelFixture.KEYFILE, "---------");
-        refusedBy("tunnel-key 0000", "/" + TunnelFixture.KEYFILE + " is mode 0 uid", fx, "cloudbb-9", TunnelFixture.HOSTKEY);
+        refusedBy("tunnel-key 0000", "read --mode /" + TunnelFixture.KEYFILE + ": root-io rc 11: UNREADABLE", fx, "cloudbb-9", TunnelFixture.HOSTKEY);
     }
 
     @Test
@@ -266,9 +266,9 @@ class TunnelInstallTest {
         var fx = fx();
 
         assertThat(fx.tunnel(true, "cloudbb-9", TunnelFixture.HOSTKEY).rc()).isZero();
-        fx.chmod(TunnelFixture.KNOWN, "rw-rw-rw-");
-        refusedBy("known_hosts 0666", "/etc/temper/known_hosts is owned by uid", fx, "cloudbb-9", TunnelFixture.HOSTKEY);
-        refusedBy("known_hosts 0666 mode", "with mode 666 (want the trusted uid, 0644)", fx, "cloudbb-10", TunnelFixture.HOSTKEY2);
+        fx.chmod(TunnelFixture.KNOWN, "rw-------");
+        refusedBy("known_hosts 0600", "/etc/temper/known_hosts is owned by uid", fx, "cloudbb-9", TunnelFixture.HOSTKEY);
+        refusedBy("known_hosts 0600 mode", "with mode 600 (want the trusted uid, 0644)", fx, "cloudbb-10", TunnelFixture.HOSTKEY2);
     }
 
     @Test

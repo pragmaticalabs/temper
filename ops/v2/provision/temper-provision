@@ -54,7 +54,7 @@ KEY_FILE = KEY_DIR + "/" + TEMPER
 # bind) after Interval x (CountMax + 1); the design's bound is 75 s (D:988-993). AllowTcpForwarding remote: only -R is allowed, so -L, -D and -W are refused for uid temper
 # (no ops code uses them). AllowStreamLocalForwarding no: `permitlisten` gates TCP only, a unix-socket forward would stay open. PermitTunnel no, PermitUserRC no: no tun device,
 # no ~/.ssh/rc. AcceptEnv is not set here: the main config's value stands (the forced command ignores the environment).
-EFFECTIVE = (("AllowTcpForwarding", "remote"), ("AllowStreamLocalForwarding", "no"), ("ClientAliveInterval", "15"), ("ClientAliveCountMax", "3"), ("PermitTunnel", "no"), ("PermitUserRC", "no"))
+EFFECTIVE = (("ClientAliveInterval", "15"), ("ClientAliveCountMax", "3"), ("AllowTcpForwarding", "remote"), ("AllowStreamLocalForwarding", "no"), ("PermitTunnel", "no"), ("PermitUserRC", "no"))
 DROPIN_TEXT = "Match User %s\nAuthorizedKeysFile %s/%%u\n%s" % (TEMPER, KEY_DIR, "".join(("%s %s\n" % (k, v)) for k, v in EFFECTIVE))
 # The tunnel key's line: a transport only. `restrict` drops pty, agent, X11 and rc; `port-forwarding` re-enables forwards, so `permitlisten` limits -R to the
 # controller port (-L, -D and -W are refused by the drop-in's AllowTcpForwarding remote); any command runs nologin, which `ssh -N` never asks for.
