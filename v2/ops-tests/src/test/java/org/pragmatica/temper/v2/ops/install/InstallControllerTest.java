@@ -359,6 +359,35 @@ class InstallControllerTest {
         assertThat(refused(zip, release.sha()).out()).contains("bin/terra", "missing");
     }
 
+    @Test
+    void aFileOfTheInstalledTreeSwappedForASymlinkIsRefusedOnTheSkipPathAndTheLinkStays() throws Exception {
+        var release = InstallFixture.release(InstallFixture.files());
+        var zip = installedWithTheLinkElsewhere(release);
+        var bin = fx.root.resolve(DEST + "/bin");
+
+        writable(bin);
+        Files.delete(bin.resolve("terra"));
+        Files.createSymbolicLink(bin.resolve("terra"), Path.of("../application/blueprint.toml"));
+
+        assertThat(refused(zip, release.sha()).out()).as("<<root-io's trust walk names the link>>").contains("symlink");
+        assertLinkStaysOnOld();
+    }
+
+    @Test
+    void aDirectoryOfTheInstalledTreeSwappedForASymlinkIsRefusedOnTheSkipPathAndTheLinkStays() throws Exception {
+        var release = InstallFixture.release(InstallFixture.files());
+        var zip = installedWithTheLinkElsewhere(release);
+        var dest = fx.root.resolve(DEST);
+        var aside = Files.createDirectory(tmp.resolve("aside"));
+
+        writable(dest);
+        Files.move(dest.resolve("application"), aside.resolve("application"));
+        Files.createSymbolicLink(dest.resolve("application"), aside.resolve("application"));
+
+        assertThat(refused(zip, release.sha()).out()).as("<<root-io's trust walk names the link>>").contains("symlink");
+        assertLinkStaysOnOld();
+    }
+
     /// root-io is wrapped so that, right after a successful install-archive, `action` (shell, with $d = the new directory) changes the tree under it.
     private void tamperAfterUnpack(String action) throws Exception {
         fx.wrapRootIo("""
