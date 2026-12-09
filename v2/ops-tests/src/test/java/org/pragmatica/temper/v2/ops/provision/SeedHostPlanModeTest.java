@@ -234,4 +234,54 @@ class SeedHostPlanModeTest {
         assertThat(out.rc()).as(out.out()).isEqualTo(3);
         assertThat(out.out()).doesNotContainPattern("(?m)^unchecked +\\[provisioner step gate-files\\]");
     }
+
+    /// C-SWITCH-R5 2 / R6 (N1): every wait or unchecked line names its provisioner step, the live-state line included
+    @Test
+    void everyWaitOrUncheckedLineNamesItsProvisionerStep() throws Exception {
+        unprovision();
+
+        var out = plan();
+        var lines = out.out().lines().filter(l -> l.startsWith("wait") || l.startsWith("unchecked")).toList();
+
+        assertThat(lines).isNotEmpty();
+        assertThat(lines).allSatisfy(l -> assertThat(l).containsPattern("^(wait|unchecked) +\\[provisioner step [a-z-]+\\] "));
+        assertThat(out.out()).containsPattern("(?m)^wait +\\[provisioner step user-temper\\] the live-state reads");
+    }
+
+    /// C-SWITCH-R7 (d), by RECORDING (not static extraction): plan runs on the fixture in its host states and every host-read argv it sends root-io is admitted by root-io's
+    /// plan table (no "plan mode refuses" anywhere), and the shapes seen cover every tool of the table. A shape that seed-host adds and the table lacks is refused here.
+    @Test
+    void everyHostReadArgvPlanEmitsIsInTheTable() throws Exception {
+        fx.plant("run/user/" + SeedHostFixture.UID_T + "/dockerd-rootless/child_pid", "4242\n");
+        Files.writeString(work.resolve("jobs.loaded"), "temper-job-1.service loaded active running\n");
+        Files.writeString(work.resolve("agent.active"), "");
+
+        var states = new ArrayList<String>();
+
+        states.add(plan().out());
+        fx.plant("var/lib/fake-dpkg", "uidmap\nslirp4netns\npasst\ndocker-ce=5:29.3.1-1\ndocker-ce-cli=5:29.3.1-1\ndocker-ce-rootless-extras=5:29.10.1-1\n");
+        states.add(plan().out());
+        unprovision();
+        states.add(plan().out());
+
+        for (var s : states) {
+            assertThat(s).as("<<a read the table refuses would be a refusal here>>").doesNotContain("plan mode refuses");
+        }
+
+        var shapes = new java.util.TreeSet<String>();
+
+        for (var line : fx.rioLog().split("\n")) {
+            if (line.startsWith("host-read -- ")) {
+                var f = line.split(" ");
+                var base = f[2].substring(f[2].lastIndexOf('/') + 1);
+
+                shapes.add(base + (f.length > 3 ? " " + f[3] : "") + (base.equals("systemctl") && f.length > 4 && f[3].equals("is-active") ? " " + f[4] : ""));
+            }
+        }
+
+        assertThat(shapes).as("<<the argv shapes plan sent, by tool and verb>>").contains("getent passwd", "getent group", "dpkg-query --show",
+                                                                                          "sysctl -n", "nsenter -t", "temper-terms check", "temper-terms get", "systemctl show",
+                                                                                          "systemctl is-active --user", "systemctl is-active user@" + SeedHostFixture.UID_T + ".service", "systemctl list-units");
+        assertThat(shapes).anyMatch(x -> x.startsWith("readlink /"));
+    }
 }
