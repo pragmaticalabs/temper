@@ -30,6 +30,8 @@ writing verb (rc 12) and every host-read that is not a read argv; a tool this sc
 
 Terms and the live MemTotal are read ONLY through temper-terms (`check`, `get`): this script holds no terms parser and no /proc reader of its own.
 
+Exit of `plan`: 0 all ready (no wait, no refusal), 7 waits only (every `wait` line is a provisioner-owned item of the CLOSED list, uid temper, packages (their apparmor profile), subuid, each naming its
+provisioner step, and every `unchecked` line a check whose input the provisioner installs later: terms, LIB), 3 at least one refusal; nothing is written whatever the code.
 Exit: 0 done, 2 usage, 3 refused (nothing written by this run, with no exception), 4 a step failed (something may have changed): the provisioner's codes; 5 refused AFTER the
 writes (the port check of I15: the rows that landed are listed, no ledger line was appended); 6 `unseed` removed the files but live state persists (named in the output).
 """
@@ -157,6 +159,7 @@ class Ctx:
         self.plan = args.verb == "plan"
         self.unprovisioned = False  # plan mode: uid temper does not exist, so what only the provisioner creates is a `wait` line, not a refusal
         self.refusals = []
+        self.waits = []
         self.rio_opts = (["--plan"] if self.plan else []) + ["--root", args.root] + (["--seam-anchor", args.seam_anchor, "--seam-uid", args.seam_uid] if self.seam else [])
         self.uid_t = self.home = None
         self.landed = []  # the ids of the rows written so far
@@ -169,12 +172,13 @@ class Ctx:
     def tool(self, name):
         return os.path.join(self.tools, name) if self.tools else REAL_TOOLS[name]
 
-    def report(self, message, waits=False):
+    def report(self, message, waits=False, step="", kind="wait"):
         """plan mode: record one refusal (or, on a host the provisioner has not run on, one wait) and go on; any other mode: the REFUSE ends the run"""
         if not self.plan:
             raise Refuse(message)
         if waits and self.unprovisioned:
-            print("wait   %s" % message)
+            self.waits.append(message)
+            print("%-9s [provisioner step %s] %s" % (kind, step, message))
         else:
             self.refusals.append(message)
             print("refuse %s" % message)
@@ -321,27 +325,27 @@ def preflight_rootless(ctx, e):
     for pkg in PACKAGES:
         present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${db:Status-Abbrev}", pkg)
         if not present or not out.startswith(b"ii"):
-            ctx.report("package %s is not installed" % pkg, waits=True)
+            ctx.report("package %s is not installed" % pkg, waits=True, step="packages")
     versions = {}
     for pkg in DOCKER_PACKAGES:
         present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${Version}\\n", pkg)
         if present and out.strip():
             versions[pkg] = out.decode("utf-8", "replace").strip()
         else:
-            ctx.report("package %s is not installed" % pkg, waits=True)
+            ctx.report("package %s is not installed" % pkg, waits=True, step="packages")
     if len(set(versions.values())) > 1:
         ctx.report("the docker packages are at different versions (%s): the provisioner pins one version for all three" % ", ".join("%s %s" % (k, v) for k, v in versions.items()))
     profiles = read_bytes(ctx, APPARMOR_PROFILES)
     if profiles is None or b"rootlesskit" not in profiles:
-        ctx.report("%s does not name a rootlesskit profile" % APPARMOR_PROFILES, waits=True)
+        ctx.report("%s does not name a rootlesskit profile" % APPARMOR_PROFILES, waits=True, step="packages")
     for f in ("/etc/subuid", "/etc/subgid"):
         if len([l for l in (read_bytes(ctx, f) or b"").decode("utf-8", "replace").splitlines() if l.startswith(TEMPER + ":")]) != 1:
-            ctx.report("%s does not hold exactly one %s line" % (f, TEMPER), waits=True)
+            ctx.report("%s does not hold exactly one %s line" % (f, TEMPER), waits=True, step="user-temper")
     present, out = host_read(ctx, "getent", "group", "docker")
     if present and e is not None:
         g = out.decode("utf-8", "replace").strip().split(":")
         if len(g) >= 4 and (TEMPER in g[3].split(",") or g[2] == e[3]):
-            ctx.report("uid temper holds the docker group: root-equivalent", waits=True)
+            ctx.report("uid temper holds the docker group: root-equivalent")
 
 
 def parse_q0(text):
@@ -660,17 +664,21 @@ def plan(ctx):
         e = None
         ctx.report(str(x))
     if e is None:
-        ctx.report("uid temper does not exist: the host is not provisioned (the rows of uid temper and the reads as temper wait for the provisioner)", waits=True)
+        ctx.report("uid temper does not exist: the host is not provisioned (the rows of uid temper and the reads as temper wait for the provisioner)", waits=True, step="user-temper")
     else:
         attempt(ctx, temper_identity, ctx)
-    attempt(ctx, preflight_rootless, ctx, e, waits=True)
+    attempt(ctx, preflight_rootless, ctx, e)
     v = m_ppm = None
     if attempt(ctx, read_bytes, ctx, TERMS_PATH) is None:
-        ctx.report("%s is absent: the terms are not installed, so temper-terms, q0 and the caps are not checked (the commit's terms are read for the ledger line)" % TERMS_PATH, waits=True)
+        ctx.report("%s is absent: the terms are not installed, so temper-terms, q0 and the caps are not checked (the commit's terms are read for the ledger line)" % TERMS_PATH, waits=True, step="etc-temper", kind="unchecked")
     else:
         got = attempt(ctx, check_terms, ctx)
         v, m_ppm = got if got else (None, None)
-    attempt(ctx, check_wrapper, ctx, waits=True)
+    seen = len(ctx.refusals)
+    if ctx.unprovisioned and attempt(ctx, read_bytes, ctx, WRAPPER) is None and len(ctx.refusals) == seen:
+        ctx.report("%s is absent: LIB is not installed, so the wrapper's owner and mode are not checked" % WRAPPER, waits=True, step="gate-files", kind="unchecked")
+    else:
+        attempt(ctx, check_wrapper, ctx)
     lines = attempt(ctx, ledger_lines, ctx)
     digests = (md5(rows), md5(terms)) if rows is not None and terms is not None else None
     if digests:
@@ -705,6 +713,9 @@ def plan(ctx):
     if ctx.refusals:
         print("REFUSED: %d refusals; nothing was written" % len(ctx.refusals))
         return 3
+    if ctx.waits:
+        print("PLAN waits: %d items wait for the provisioner; nothing was written" % len(ctx.waits))
+        return 7
     print("PLAN ok: nothing was written")
     return 0
 

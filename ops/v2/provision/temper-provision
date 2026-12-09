@@ -454,14 +454,34 @@ def docker_pins():
     return ["%s=%s" % (p, DOCKER_VERSION) for p in DOCKER_PACKAGES]
 
 
+def version_key(version):
+    """the upstream part of a dpkg version as a number tuple (`5:29.10.1-1~ubuntu...` -> (29, 10, 1)); None when it has none"""
+    m = re.match(r"(?:[0-9]+:)?([0-9]+(?:\.[0-9]+)*)", version)
+    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+
+
+def in_use(ctx):
+    """what a docker downgrade would kill: uid temper's agent is active or a job unit is loaded (seed-host's reading); no uid temper, nothing runs"""
+    if passwd(ctx, TEMPER) is None:
+        return False
+    if host_read(ctx, "systemctl", "is-active", "--user", "-M", TEMPER + "@", "temper-agent")[0]:
+        return True
+    return bool(host_read(ctx, "systemctl", "list-units", "--user", "-M", TEMPER + "@", "--plain", "--no-legend", "temper-job-*")[1].strip())
+
+
 def plan_packages(ctx, s):
-    """SKIP when the rootless packages are installed and the three docker packages are ALL at DOCKER_VERSION; DO otherwise. [guess] a NEWER installed docker is DO too:
-    the pin is exact, and apt installs it with --allow-downgrades (C-SWITCH-R4 a)"""
+    """SKIP when the rootless packages are installed and the three docker packages are ALL at DOCKER_VERSION; DO otherwise. A docker NEWER than the pin is a downgrade:
+    DO only when in_use() says nothing runs, else REFUSE naming both versions (C-SWITCH-R5 3)"""
     present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${db:Status-Abbrev}|${Version}\\n", *PACKAGES, *DOCKER_PACKAGES)
     rows = [l.split(b"|", 1) for l in out.split(b"\n") if l.strip()] if present else []
-    if len(rows) == len(PACKAGES) + len(DOCKER_PACKAGES) and all(r[0].strip() == b"ii" and len(r) == 2 for r in rows) \
-            and all(r[1].decode("utf-8", "replace").strip() == DOCKER_VERSION for r in rows[len(PACKAGES):]):
-        return "SKIP", "packages installed, docker at " + DOCKER_VERSION, ""
+    if len(rows) == len(PACKAGES) + len(DOCKER_PACKAGES) and all(len(r) == 2 and r[0].strip() == b"ii" for r in rows):
+        installed = [r[1].decode("utf-8", "replace").strip() for r in rows[len(PACKAGES):]]
+        if all(v == DOCKER_VERSION for v in installed):
+            return "SKIP", "packages installed, docker at " + DOCKER_VERSION, ""
+        pin = version_key(DOCKER_VERSION)
+        newer = [v for v in installed if version_key(v) is not None and version_key(v) > pin]
+        if newer and in_use(ctx):
+            return "REFUSE", "docker %s is installed, newer than the pin %s, and the host is in use (the agent is active or a job unit is loaded): a downgrade is not made on a busy host" % (newer[0], DOCKER_VERSION), ""
     return "DO", "apt-get install -y --allow-downgrades " + " ".join(list(PACKAGES) + docker_pins()), "apt-get remove " + " ".join(PACKAGES) + " (only if absent before)"
 
 
