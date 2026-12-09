@@ -1480,24 +1480,67 @@ COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": c
 
 # PLAN MODE (C-SWITCH-R3 3). The verbs that only read; every other verb of COMMANDS is a write under --plan (the default is the refusal).
 READ_VERBS = {"canon", "read", "show-from-commit", "host-read"}
-# host-read runs any absolute tool, so under --plan it runs only these argvs: tool basename -> does the argv only read
-PLAN_READS = {"getent": lambda a: len(a) == 2 and a[0] in ("passwd", "group"),
-              "dpkg-query": lambda a: a[:1] in (["--show"], ["-W"]),
-              "systemctl": lambda a: a[:1] in (["is-active"], ["show"], ["list-units"]),
-              "readlink": lambda a: len(a) == 1 and not a[0].startswith("-"),
-              "sysctl": lambda a: len(a) == 2 and a[0] == "-n",
-              "temper-terms": lambda a: a[:1] in (["check"], ["get"]),
-              "nsenter": lambda a: a[-3:-1] == ["sysctl", "-n"]}
+# host-read runs any absolute tool, so under --plan it runs only an argv that EQUALS one entry of PLAN_READS, token for token (C-SWITCH-R7). An entry is a closed
+# template: a literal token matches itself, a slot matches one token by its own type (Rx: a whole-token regex; RootPath: one fixed path under --root). The length must be the
+# template's: no token before, inside or after it is ever skipped, and no suffix, prefix or substring test exists in the table. The tool itself is exact: in production its
+# absolute path is PLAN_TOOLS[name]; under the test seam (refused for uid 0) it is any absolute path whose last component is a name of the table (the fixture's fake tools),
+# chain-checked later like every host-read tool. [guess] the seam rule is the only place a path other than the real one is admitted; what settles it: a verifier run of
+# `host-read -- /tmp/x/nsenter ...` without the seam (RootIoPlanTest pins it).
+class Rx:
+    def __init__(self, pattern):
+        self.pattern = re.compile(pattern, re.ASCII)
+
+    def ok(self, arg, root):
+        return self.pattern.fullmatch(arg) is not None
+
+
+class RootPath:
+    def __init__(self, *paths):
+        self.paths = paths
+
+    def ok(self, arg, root):
+        return arg in [root + p for p in self.paths]
+
+
+PLAN_TOOLS = {"getent": "/usr/bin/getent", "dpkg-query": "/usr/bin/dpkg-query", "systemctl": "/usr/bin/systemctl", "readlink": "/usr/bin/readlink",
+              "sysctl": "/usr/sbin/sysctl", "nsenter": "/usr/bin/nsenter", "temper-terms": "/usr/local/lib/temper-v2/terms/temper-terms"}
+USER_NAME, PACKAGE, TERM_NAME = Rx(r"[a-z_][a-z0-9_-]{0,31}"), Rx(r"[a-z0-9][a-z0-9+.-]{0,63}"), Rx(r"[a-z][a-z0-9_]{0,31}")
+USER_AT, PID, SYSCTL_KEY = Rx(r"user@[0-9]{1,10}\.service"), Rx(r"[1-9][0-9]{0,9}"), Rx(r"[a-z0-9_]+(\.[a-z0-9_]+){0,5}")
+LINK_PATH = RootPath("/etc/systemd/user/default.target.wants/temper-docker.service", "/srv/temper/m2-seed")
+TERMS_FILE, MEMINFO_FILE = RootPath("/etc/temper/terms"), RootPath("/proc/meminfo")
+# (seam_only, tokens): seam_only entries carry the fake-root file options seed-host gives temper-terms only when it runs under a fake root
+PLAN_READS = {
+    "getent": [(False, ("passwd", USER_NAME)), (False, ("group", "docker"))],
+    "dpkg-query": [(False, ("--show", "-f", "${db:Status-Abbrev}", PACKAGE)), (False, ("--show", "-f", "${Version}\\n", PACKAGE))],
+    "systemctl": [(False, ("show", "-p", "Slice", "--value", USER_AT)),
+                  (False, ("is-active", "--user", "-M", "temper@", "temper-agent")),
+                  (False, ("list-units", "--user", "-M", "temper@", "--plain", "--no-legend", "temper-job-*")),
+                  (False, ("is-active", USER_AT))],
+    "readlink": [(False, (LINK_PATH,))],
+    "sysctl": [(False, ("-n", SYSCTL_KEY))],
+    "nsenter": [(False, ("-t", PID, "-U", "-n", "--preserve-credentials", "sysctl", "-n", SYSCTL_KEY))],
+    "temper-terms": [(False, ("check",)), (True, ("check", "--terms-file", TERMS_FILE, "--meminfo-file", MEMINFO_FILE)),
+                     (False, ("get", TERM_NAME)), (True, ("get", TERM_NAME, "--terms-file", TERMS_FILE))],
+}
+
+
+def plan_read_admits(seam, root, tool, argv):
+    """True when `tool` (absolute) and the WHOLE of `argv` are one entry of PLAN_READS"""
+    base = tool.rsplit("/", 1)[-1]
+    if base not in PLAN_READS or not (tool.startswith("/") and (seam or tool == PLAN_TOOLS[base])):
+        return False
+    return any((seam or not seam_only) and len(argv) == len(t) and all(s.ok(a, root) if hasattr(s, "ok") else s == a for s, a in zip(t, argv)) for seam_only, t in PLAN_READS[base])
 
 
 def plan_gate(c, sub, args):
     """under --plan: a verb that is not a read is REFUSED, and host-read only runs an argv of PLAN_READS; nothing has been changed when this answers"""
     if sub not in READ_VERBS:
         refuse("plan mode refuses %s: it writes" % sub)
-    if sub == "host-read" and len(args) >= 2 and args[0] == "--":
-        base = args[1].rsplit("/", 1)[-1]
-        if base not in PLAN_READS or not PLAN_READS[base](args[2:]):
-            refuse("plan mode refuses host-read %s %s: not a read argv of the plan table" % (base, " ".join(args[2:3])))
+    if sub == "host-read":
+        root = "/".join([""] + components(c.root, "--root"))
+        root = "" if root == "/" else root
+        if len(args) < 2 or args[0] != "--" or not plan_read_admits(c.anchor is not None, root, args[1], args[2:]):
+            refuse("plan mode refuses host-read %s: not a whole read argv of the plan table" % " ".join(args[1:3]))
 
 
 def one_line(message):

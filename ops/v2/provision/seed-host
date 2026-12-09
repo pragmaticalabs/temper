@@ -698,7 +698,7 @@ def plan(ctx):
             changed.append(row)
         print("plan %-4s %-6s %s" % (row.id, st, path))
     if ctx.uid_t is None:
-        print("wait   the live-state reads of user@<T>.service and temper-docker wait for uid temper")
+        print("%-9s [provisioner step user-temper] the live-state reads of user@<T>.service and temper-docker wait for uid temper" % "wait")
     else:
         restart = attempt(ctx, effective_slice, ctx) != "temper.slice"
         docker_stale = attempt(ctx, live_child, ctx) not in (None, DOCKER_RANGE)
