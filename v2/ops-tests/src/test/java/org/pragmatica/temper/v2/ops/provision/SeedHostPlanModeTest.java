@@ -259,6 +259,9 @@ class SeedHostPlanModeTest {
         var states = new ArrayList<String>();
 
         states.add(plan().out());
+        Files.delete(work.resolve("agent.active"));  // the agent is not active: in_use() goes on to list the job units
+        states.add(plan().out());
+        Files.writeString(work.resolve("agent.active"), "");
         fx.plant("var/lib/fake-dpkg", "uidmap\nslirp4netns\npasst\ndocker-ce=5:29.3.1-1\ndocker-ce-cli=5:29.3.1-1\ndocker-ce-rootless-extras=5:29.10.1-1\n");
         states.add(plan().out());
         unprovision();
@@ -281,7 +284,7 @@ class SeedHostPlanModeTest {
 
         assertThat(shapes).as("<<the argv shapes plan sent, by tool and verb>>").contains("getent passwd", "getent group", "dpkg-query --show",
                                                                                           "sysctl -n", "nsenter -t", "temper-terms check", "temper-terms get", "systemctl show",
-                                                                                          "systemctl is-active --user", "systemctl is-active user@" + SeedHostFixture.UID_T + ".service", "systemctl list-units");
+                                                                                          "systemctl is-active --user", "systemctl list-units");
         assertThat(shapes).anyMatch(x -> x.startsWith("readlink /"));
     }
 }

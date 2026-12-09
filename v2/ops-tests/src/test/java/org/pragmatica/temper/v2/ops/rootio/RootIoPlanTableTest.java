@@ -180,8 +180,9 @@ class RootIoPlanTableTest {
                          Arguments.of("sysctl", List.of("-n", "k\nx")),
                          Arguments.of("readlink", List.of("/etc/passwd")),
                          Arguments.of("readlink", List.of("-f", "/srv/temper/m2-seed")),
-                         Arguments.of("systemctl", List.of("is-active", "user@1001.service ")),
-                         Arguments.of("systemctl", List.of("is-active", "user@x.service")),
+                         Arguments.of("systemctl", List.of("show", "-p", "Slice", "--value", "user@1001.service ")),
+                         Arguments.of("systemctl", List.of("show", "-p", "Slice", "--value", "user@x.service")),
+                         Arguments.of("systemctl", List.of("is-active", "user@1001.service")),
                          Arguments.of("nsenter", List.of("-t", "0", "-U", "-n", "--preserve-credentials", "sysctl", "-n", "k")),
                          Arguments.of("nsenter", List.of("-t", "4242", "-U", "-n", "--preserve-credentials", "touch", "-n", "k")),
                          Arguments.of("dpkg-query", List.of("--show", "-f", "${Version}\\n", "-x")));

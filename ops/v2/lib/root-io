@@ -1514,8 +1514,7 @@ PLAN_READS = {
     "dpkg-query": [(False, ("--show", "-f", "${db:Status-Abbrev}", PACKAGE)), (False, ("--show", "-f", "${Version}\\n", PACKAGE))],
     "systemctl": [(False, ("show", "-p", "Slice", "--value", USER_AT)),
                   (False, ("is-active", "--user", "-M", "temper@", "temper-agent")),
-                  (False, ("list-units", "--user", "-M", "temper@", "--plain", "--no-legend", "temper-job-*")),
-                  (False, ("is-active", USER_AT))],
+                  (False, ("list-units", "--user", "-M", "temper@", "--plain", "--no-legend", "temper-job-*"))],  # no is-active user@N.service: only apply reads it (after its first write)
     "readlink": [(False, (LINK_PATH,))],
     "sysctl": [(False, ("-n", SYSCTL_KEY))],
     "nsenter": [(False, ("-t", PID, "-U", "-n", "--preserve-credentials", "sysctl", "-n", SYSCTL_KEY))],
