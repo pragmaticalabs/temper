@@ -73,6 +73,16 @@ class WiringTest {
     }
 
     @Test
+    void mode0644_isRefusedAsAuth_andNeverReadsTheKey() {
+        ControllerFiles.write(home, "url=http://localhost:1\nkey=" + KEY + "\n", "rw-r--r--");
+
+        var refusal = refusalOf(homeOnly());
+
+        assertThat(refusal.code()).isEqualTo(31);
+        assertThat(refusal.message()).contains("mode 0644").contains("chmod 600").doesNotContain(KEY);
+    }
+
+    @Test
     void groupOrWorldBits_areRefusedAsAuth_namingTheMode() {
         for (var mode : List.of("rw-r-----", "rw--w----", "rw----r--", "rw-----w-", "rw-rw-rw-", "rw------x", "rw---x---")) {
             ControllerFiles.write(home, "url=http://localhost:1\nkey=" + KEY + "\n", mode);
