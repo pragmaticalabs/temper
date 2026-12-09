@@ -27,10 +27,12 @@ class DeriveFloorClassesTest {
                                                     "temperd memory_max", "temperd memory_min", "temperd xmx");
     private static final Set<String> CAPACITY = Set.of("bmax", "h_nominal", "headroom_base");
 
-    /// A file whose q is exactly `q` (memtotal moved; the live fixture total stays above it, so no drop).
+    private static final long BASELINE_RESERVE = 2_214_592_512L;
+
+    /// A file whose q is exactly `q` (reserve moved, memtotal stays a 256 MiB multiple: C-SWITCH-R8).
     private static Path withQ(long q, Path dir) {
-        var memtotal = BASELINE_MEMTOTAL - BASELINE_Q + q;
-        return Fixtures.write(dir, "terms", Fixtures.replace(Fixtures.CONTROLLER, "memtotal = " + BASELINE_MEMTOTAL, "memtotal = " + memtotal));
+        var reserve = BASELINE_RESERVE + BASELINE_Q - q;
+        return Fixtures.write(dir, "terms", Fixtures.setField(Fixtures.CONTROLLER, "terms.reserve", "value", "value = " + reserve));
     }
 
     @Test
@@ -84,9 +86,9 @@ class DeriveFloorClassesTest {
     void capacityDerive_bmaxOfZeroAndOfFewBytes_isPrinted(@TempDir Path dir) {
         var meminfo = Fixtures.write(dir, "meminfo", Fixtures.liveMeminfo());
         var zero = Fixtures.replace(Fixtures.CONTROLLER, "memtotal = " + BASELINE_MEMTOTAL, "memtotal = 0");
-        var few = Fixtures.replace(Fixtures.CONTROLLER, "memtotal = " + BASELINE_MEMTOTAL, "memtotal = 1000");
+        var few = Fixtures.replace(Fixtures.CONTROLLER, "memtotal = " + BASELINE_MEMTOTAL, "memtotal = 268435456");
 
         assertThat(Commands.run("derive bmax", Fixtures.write(dir, "zero", zero), meminfo).stdout()).isEqualTo("0\n");
-        assertThat(Commands.run("derive bmax", Fixtures.write(dir, "few", few), meminfo).stdout()).isEqualTo("750\n");
+        assertThat(Commands.run("derive bmax", Fixtures.write(dir, "few", few), meminfo).stdout()).isEqualTo("201326592\n");
     }
 }

@@ -57,7 +57,7 @@ class Sha256VerbTest {
     void sha256_changesWithOneByte_andIsTheSameForTheSameBytes(@TempDir Path dir) {
         var first = Fixtures.write(dir, "first", Fixtures.CONTROLLER);
         var same = Fixtures.write(dir, "same", Fixtures.CONTROLLER);
-        var changed = Fixtures.write(dir, "changed", Fixtures.replace(Fixtures.CONTROLLER, "memtotal = 67108864000", "memtotal = 67108864001"));
+        var changed = Fixtures.write(dir, "changed", Fixtures.replace(Fixtures.CONTROLLER, "memtotal = 67108864000", "memtotal = 67377299456"));
 
         assertThat(sha256Of(first).stdout()).isEqualTo(sha256Of(same).stdout());
         assertThat(sha256Of(changed).stdout()).isNotEqualTo(sha256Of(first).stdout());
