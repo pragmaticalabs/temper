@@ -39,6 +39,7 @@ class SeedHostPlanModeTest {
         git("init", "-q");
         git("config", "gc.auto", "0");
         git("config", "maintenance.auto", "false");
+        git("config", "gc.autoDetach", "false");
         Files.createDirectories(repo.resolve("ops/v2/gate/rows"));
         Files.createDirectories(repo.resolve("ops/v2/provision/terms"));
         Files.writeString(repo.resolve("ops/v2/gate/rows/host-gates.rows"), ROWS);
