@@ -211,7 +211,7 @@ final class SeedHostFixture {
                   show*) cat "$WORK/slice.effective" 2>/dev/null || echo user.slice; exit 0;;
                   restart*) echo temper.slice > "$WORK/slice.effective"; echo "$$" > "$WORK/agent.pid"; [ -e "$WORK/child.range" ] && echo "32768 49151" > "$WORK/child.range"; exit 0;;
                   is-active*user@1001.service*) [ -e "$WORK/usermgr.inactive" ] && { echo inactive; exit 3; }; echo active; exit 0;;
-                  is-active*) [ -e "$WORK/agent.active" ] && { echo active; exit 0; }; echo inactive; exit 3;;
+                  is-active*) [ -e "$WORK/agent.active" ] && { echo active; exit 0; }; echo inactive; exit 4;;  # a fresh host: temper-agent is not installed yet, systemd 255 answers 4 "no such unit" (C-SWITCH-R2, seen on cloudbb-14)
                   list-units*) [ -e "$WORK/jobs.loaded" ] && cat "$WORK/jobs.loaded"; exit 0;;
                 esac
                 exit 0

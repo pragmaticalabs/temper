@@ -1472,6 +1472,17 @@ class RootIoTest {
         assertThat(fx.call().run("host-read", "--", systemctl.toString(), "show", "u").rc()).as("show has no absent code").isEqualTo(UNREADABLE);
     }
 
+    @Test
+    void hostRead_systemctlIsActive_rc4NoSuchUnitIsAbsent_rc1StaysUnreadable_cSwitchR2() throws Exception {
+        var noSuchUnit = tool("systemctl", "echo inactive; exit 4");
+        var other = tool("systemctl", "exit 1");
+
+        assertThat(fx.call().run("host-read", "--", noSuchUnit.toString(), "is-active", "--user", "-M", "temper@", "temper-agent").rc())
+            .as("is-active: 4 is systemctl(1)'s documented 'no such unit' (a unit not installed yet)").isEqualTo(ABSENT);
+        assertThat(fx.call().run("host-read", "--", noSuchUnit.toString(), "show", "u").rc()).as("show has no absent code: 4 there is UNREADABLE").isEqualTo(UNREADABLE);
+        assertThat(fx.call().run("host-read", "--", other.toString(), "is-active", "u").rc()).as("1 is not a documented is-active absent code").isEqualTo(UNREADABLE);
+    }
+
     // ---- fix round 1, item 7: tests for the mutant survivors (each names the line it pins) ----------------------------------------------------
 
     private static String perms(Path path) throws IOException {
