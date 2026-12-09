@@ -43,6 +43,8 @@ V1_LOGIN = "aether"
 TEMPER, TPC = "temper", "tpc"
 TEMPER_GECOS, TPC_GECOS = "temper (provisioned)", "temper drift scratch (provisioned)"
 PACKAGES = ("uidmap", "slirp4netns", "passt")
+DOCKER_PACKAGES = ("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras")
+DOCKER_VERSION = "5:29.10.1-1~ubuntu.24.04~noble"  # C-SWITCH-R4 (a): one docker for every host
 LIB = "/usr/local/lib/temper-v2"  # C-V2-LAYOUT: the whole committed ops/v2 tree lands here, modes from git
 SEED_HOST = LIB + "/provision/seed-host"
 TERMS_SUBDIR = "v2/temper-terms/src/main/python"  # the same tree `temper-install terms` installs
@@ -448,15 +450,23 @@ def allow_bytes(ctx):
     return ("\n".join(crontab_owners(ctx)) + "\n").encode()
 
 
+def docker_pins():
+    return ["%s=%s" % (p, DOCKER_VERSION) for p in DOCKER_PACKAGES]
+
+
 def plan_packages(ctx, s):
-    present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${db:Status-Abbrev}\\n", *PACKAGES)
-    if present and len(out.split()) == len(PACKAGES) and all(o == b"ii" for o in out.split()):
-        return "SKIP", "packages installed", ""
-    return "DO", "apt-get install -y " + " ".join(PACKAGES), "apt-get remove " + " ".join(PACKAGES) + " (only if absent before)"
+    """SKIP when the rootless packages are installed and the three docker packages are ALL at DOCKER_VERSION; DO otherwise. [guess] a NEWER installed docker is DO too:
+    the pin is exact, and apt installs it with --allow-downgrades (C-SWITCH-R4 a)"""
+    present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${db:Status-Abbrev}|${Version}\\n", *PACKAGES, *DOCKER_PACKAGES)
+    rows = [l.split(b"|", 1) for l in out.split(b"\n") if l.strip()] if present else []
+    if len(rows) == len(PACKAGES) + len(DOCKER_PACKAGES) and all(r[0].strip() == b"ii" and len(r) == 2 for r in rows) \
+            and all(r[1].decode("utf-8", "replace").strip() == DOCKER_VERSION for r in rows[len(PACKAGES):]):
+        return "SKIP", "packages installed, docker at " + DOCKER_VERSION, ""
+    return "DO", "apt-get install -y --allow-downgrades " + " ".join(PACKAGES + docker_pins()), "apt-get remove " + " ".join(PACKAGES) + " (only if absent before)"
 
 
 def act_packages(ctx, s):
-    ctx.run("apt-get", "install", "-y", *PACKAGES)
+    ctx.run("apt-get", "install", "-y", "--allow-downgrades", *PACKAGES, *docker_pins())
 
 
 def plan_allow(ctx, s):

@@ -47,6 +47,7 @@ REAL_TOOLS = {"getent": "/usr/bin/getent", "dpkg-query": "/usr/bin/dpkg-query", 
               "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test", "readlink": "/usr/bin/readlink", "sysctl": "/usr/sbin/sysctl",
               "nsenter": "/usr/bin/nsenter", "cat": "/usr/bin/cat", "temper-terms": "/usr/local/lib/temper-v2/terms/temper-terms"}
 PACKAGES = ("uidmap", "slirp4netns", "passt")
+DOCKER_PACKAGES = ("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras")  # one version for all three (C-SWITCH-R4 b): the provisioner pins it, this script refuses a skew
 APPARMOR_PROFILES = "/sys/kernel/security/apparmor/profiles"
 INPUT_DIR = "/etc/temper"
 ROWS_PATH, TERMS_PATH, LEDGER = INPUT_DIR + "/host-gates.rows", INPUT_DIR + "/terms", INPUT_DIR + "/ledger"
@@ -321,6 +322,15 @@ def preflight_rootless(ctx, e):
         present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${db:Status-Abbrev}", pkg)
         if not present or not out.startswith(b"ii"):
             ctx.report("package %s is not installed" % pkg, waits=True)
+    versions = {}
+    for pkg in DOCKER_PACKAGES:
+        present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${Version}\\n", pkg)
+        if present and out.strip():
+            versions[pkg] = out.decode("utf-8", "replace").strip()
+        else:
+            ctx.report("package %s is not installed" % pkg, waits=True)
+    if len(set(versions.values())) > 1:
+        ctx.report("the docker packages are at different versions (%s): the provisioner pins one version for all three" % ", ".join("%s %s" % (k, v) for k, v in versions.items()))
     profiles = read_bytes(ctx, APPARMOR_PROFILES)
     if profiles is None or b"rootlesskit" not in profiles:
         ctx.report("%s does not name a rootlesskit profile" % APPARMOR_PROFILES, waits=True)
