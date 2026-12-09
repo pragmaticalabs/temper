@@ -76,6 +76,26 @@ class RootIoPlanTest {
         assertThat(Files.exists(fx.root.resolve("etc/temper/ledger"))).as("<<no ledger line, no ledger>>").isFalse();
     }
 
+    /// a verb added to root-io is classified here too: the verbs of the test (reads and writes) are exactly root-io's COMMANDS
+    @Test
+    void everyVerbOfRootIoIsClassifiedByThisTest() throws Exception {
+        var text = Files.readString(RootIoFixture.ROOT_IO);
+        var start = text.indexOf("COMMANDS = {");
+        var table = text.substring(start, text.indexOf("}", start));
+        var verbs = new java.util.TreeSet<String>();
+        var m = java.util.regex.Pattern.compile("\"([a-z-]+)\": cmd_").matcher(table);
+
+        while (m.find()) {
+            verbs.add(m.group(1));
+        }
+
+        var known = new java.util.TreeSet<>(java.util.List.of("canon", "read", "show-from-commit", "host-read"));
+
+        writingVerbs().forEach(v -> known.add(v.get(0)));
+
+        assertThat(verbs).isEqualTo(known);
+    }
+
     @Test
     void theReadsStillAnswerInPlanMode() throws Exception {
         Files.writeString(fx.root.resolve("etc/temper/provisioned"), "temper 1001\n");

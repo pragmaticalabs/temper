@@ -125,8 +125,9 @@ class SeedHostPlanModeTest {
         var before = fx.snapshot();
         var out = plan();
 
-        assertThat(out.rc()).as(out.out()).isZero();
-        assertThat(out.out()).doesNotContain("REFUSED");
+        assertThat(out.rc()).as("<<waits only: 7, never 0 (all ready) and never 3 (refused)>>" + out.out()).isEqualTo(7);
+        assertThat(out.out()).doesNotContain("REFUSED").contains("[provisioner step user-temper]");
+        assertThat(out.out()).as("<<the checks whose input the provisioner installs later are named, not passed>>").containsPattern("(?m)^unchecked +\\[provisioner step (etc-temper|gate-files)\\]");
 
         for (var row : fx.table()) {
             assertThat(out.out()).as("<<row " + row[0] + ">>").containsPattern("(?m)^plan +" + row[0] + " ");

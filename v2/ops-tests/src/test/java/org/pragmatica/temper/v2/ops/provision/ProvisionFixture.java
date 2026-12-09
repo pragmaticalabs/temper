@@ -378,6 +378,11 @@ final class ProvisionFixture {
                 """);
         tool("systemctl", helpCase("systemctl") + """
                 echo "systemctl $*" >> "$TRACE"
+                case "$*" in
+                  *is-active*) [ -e "$WORK/agent.active" ] && exit 0; exit 4;;
+                  *list-units*) [ -e "$WORK/jobs.loaded" ] && command -p cat "$WORK/jobs.loaded"; exit 0;;
+                esac
+                exit 0
                 """);
     }
 

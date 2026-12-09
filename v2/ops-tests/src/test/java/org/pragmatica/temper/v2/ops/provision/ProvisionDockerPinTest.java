@@ -61,12 +61,48 @@ class ProvisionDockerPinTest {
         assertThat(packagesLine(f.dry(ProvisionFixture.SCRIPT).out())).contains("DO");
     }
 
-    /// [guess] a NEWER installed version is DO too (the pin is exact; apt installs it with --allow-downgrades): settled by the CTO if newer should be left alone
-    @Test
-    void aNewerInstalledVersionPlansDoToo() throws Exception {
+    private ProvisionFixture newerHost() throws Exception {
         var newer = "5:30.0.0-1~ubuntu.24.04~noble";
         var f = host(BASE + "docker-ce=" + newer + "\ndocker-ce-cli=" + newer + "\ndocker-ce-rootless-extras=" + newer + "\n");
 
-        assertThat(packagesLine(f.dry(ProvisionFixture.SCRIPT).out())).contains("DO");
+        Files.createDirectories(f.root.resolve("etc"));
+        Files.writeString(f.root.resolve("etc/passwd"), "temper:x:1001:1001:temper (provisioned):/home/temper:/bin/bash\n");
+
+        return f;
+    }
+
+    /// C-SWITCH-R5 3: a docker NEWER than the pin is a downgrade: DO when nothing runs
+    @Test
+    void aNewerInstalledVersionPlansDoWhenTheHostIsIdle() throws Exception {
+        assertThat(packagesLine(newerHost().dry(ProvisionFixture.SCRIPT).out())).contains("DO");
+    }
+
+    @Test
+    void aNewerInstalledVersionIsRefusedWhenTheAgentIsActiveNamingBothVersions() throws Exception {
+        var f = newerHost();
+
+        Files.writeString(f.work.resolve("agent.active"), "x");
+
+        var line = packagesLine(f.dry(ProvisionFixture.SCRIPT).out());
+
+        assertThat(line).contains("REFUSE").contains("5:30.0.0-1~ubuntu.24.04~noble").contains(PIN);
+    }
+
+    @Test
+    void aNewerInstalledVersionIsRefusedWhenAJobUnitIsLoaded() throws Exception {
+        var f = newerHost();
+
+        Files.writeString(f.work.resolve("jobs.loaded"), "temper-job-1.service loaded active running job\n");
+
+        assertThat(packagesLine(f.dry(ProvisionFixture.SCRIPT).out())).contains("REFUSE");
+    }
+
+    @Test
+    void anOlderVersionOnABusyHostStillPlansDo() throws Exception {
+        var f = host(BASE + "docker-ce=5:29.3.1-1~ubuntu.24.04~noble\ndocker-ce-cli=5:29.3.1-1~ubuntu.24.04~noble\ndocker-ce-rootless-extras=" + PIN + "\n");
+
+        Files.writeString(f.work.resolve("agent.active"), "x");
+
+        assertThat(packagesLine(f.dry(ProvisionFixture.SCRIPT).out())).as("<<only a downgrade is held back by a busy host>>").contains("DO");
     }
 }
