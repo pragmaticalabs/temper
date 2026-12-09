@@ -455,9 +455,11 @@ def docker_pins():
 
 
 def version_key(version):
-    """the upstream part of a dpkg version as a number tuple (`5:29.10.1-1~ubuntu...` -> (29, 10, 1)); None when it has none"""
-    m = re.match(r"(?:[0-9]+:)?([0-9]+(?:\.[0-9]+)*)", version)
-    return tuple(int(x) for x in m.group(1).split(".")) if m else None
+    """the numeric upstream tuple of a dpkg version: the epoch (`5:`) and the revision (the part after the LAST `-`) stripped (`5:29.10.1-1~ubuntu...` -> (29, 10, 1));
+    None when what is left is not dotted decimal numbers (C-SWITCH-R6 4)"""
+    rest = re.sub(r"^[0-9]+:", "", version)
+    upstream = rest.rpartition("-")[0] if "-" in rest else rest
+    return tuple(int(x) for x in upstream.split(".")) if re.fullmatch(r"[0-9]+(\.[0-9]+)*", upstream) else None
 
 
 def in_use(ctx):
@@ -479,7 +481,10 @@ def plan_packages(ctx, s):
         if all(v == DOCKER_VERSION for v in installed):
             return "SKIP", "packages installed, docker at " + DOCKER_VERSION, ""
         pin = version_key(DOCKER_VERSION)
-        newer = [v for v in installed if version_key(v) is not None and version_key(v) > pin]
+        unparsed = [v for v in installed if version_key(v) is None]
+        if unparsed:
+            return "REFUSE", "the installed docker version %s does not parse (epoch, dotted decimal upstream, revision): it cannot be compared with the pin %s" % (unparsed[0], DOCKER_VERSION), ""
+        newer = [v for v in installed if version_key(v) > pin]
         if newer and in_use(ctx):
             return "REFUSE", "docker %s is installed, newer than the pin %s, and the host is in use (the agent is active or a job unit is loaded): a downgrade is not made on a busy host" % (newer[0], DOCKER_VERSION), ""
     return "DO", "apt-get install -y --allow-downgrades " + " ".join(list(PACKAGES) + docker_pins()), "apt-get remove " + " ".join(PACKAGES) + " (only if absent before)"

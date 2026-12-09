@@ -31,7 +31,8 @@ writing verb (rc 12) and every host-read that is not a read argv; a tool this sc
 Terms and the live MemTotal are read ONLY through temper-terms (`check`, `get`): this script holds no terms parser and no /proc reader of its own.
 
 Exit of `plan`: 0 all ready (no wait, no refusal), 7 waits only (every `wait` line is a provisioner-owned item of the CLOSED list, uid temper, packages (their apparmor profile), subuid, each naming its
-provisioner step, and every `unchecked` line a check whose input the provisioner installs later: terms, LIB), 3 at least one refusal; nothing is written whatever the code.
+provisioner step, and every `unchecked` line a check whose input is ABSENT because the provisioner installs it later (terms, LIB), listing each check it skips; a file that is present but malformed or unreadable
+is a refusal), 3 at least one refusal; nothing is written whatever the code. Exit 7 never certifies an unchecked check: `apply` still enforces every one of them.
 Exit: 0 done, 2 usage, 3 refused (nothing written by this run, with no exception), 4 a step failed (something may have changed): the provisioner's codes; 5 refused AFTER the
 writes (the port check of I15: the rows that landed are listed, no ledger line was appended); 6 `unseed` removed the files but live state persists (named in the output).
 """
@@ -669,14 +670,17 @@ def plan(ctx):
         attempt(ctx, temper_identity, ctx)
     attempt(ctx, preflight_rootless, ctx, e)
     v = m_ppm = None
-    if attempt(ctx, read_bytes, ctx, TERMS_PATH) is None:
-        ctx.report("%s is absent: the terms are not installed, so temper-terms, q0 and the caps are not checked (the commit's terms are read for the ledger line)" % TERMS_PATH, waits=True, step="etc-temper", kind="unchecked")
-    else:
+    seen = len(ctx.refusals)
+    if attempt(ctx, read_bytes, ctx, TERMS_PATH) is None and len(ctx.refusals) == seen:
+        # ABSENT only (C-SWITCH-R6 1): a terms file that is present but unreadable, or malformed (temper-terms check), is a refusal below
+        ctx.report("%s is absent: NOT checked: temper-terms check (schema, every term, m, live MemTotal), q0 between Q_min and the closed sum, S >= S_min, the provisional-term check of --move, "
+                   "the capped check of rows w1 w13 w14 w18 (the commit's terms are read for the ledger line only)" % TERMS_PATH, waits=True, step="etc-temper", kind="unchecked")
+    elif len(ctx.refusals) == seen:
         got = attempt(ctx, check_terms, ctx)
         v, m_ppm = got if got else (None, None)
     seen = len(ctx.refusals)
     if ctx.unprovisioned and attempt(ctx, read_bytes, ctx, WRAPPER) is None and len(ctx.refusals) == seen:
-        ctx.report("%s is absent: LIB is not installed, so the wrapper's owner and mode are not checked" % WRAPPER, waits=True, step="gate-files", kind="unchecked")
+        ctx.report("%s is absent: NOT checked: the wrapper's owner (root) and mode (0755), I16" % WRAPPER, waits=True, step="gate-files", kind="unchecked")
     else:
         attempt(ctx, check_wrapper, ctx)
     lines = attempt(ctx, ledger_lines, ctx)
