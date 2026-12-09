@@ -179,6 +179,44 @@ class ProvisionDockerPinTest {
         assertThat(r.rc()).as(r.out()).isEqualTo(3);
     }
 
+    private ProvisionFixture passtAbsentDocker(String version) throws Exception {
+        var f = host("uidmap\nslirp4netns\ndocker-ce=" + version + "\ndocker-ce-cli=" + version + "\ndocker-ce-rootless-extras=" + version + "\n");
+
+        temperUser(f);
+
+        return f;
+    }
+
+    /// C-SWITCH-R9 (lead review): dpkg-query exits 1 when ANY queried package is unknown; the downgrade guard must not hang on the rootless packages being there
+    @Test
+    void aNewerDockerOnABusyHostIsRefusedEvenWhenPasstIsAbsent() throws Exception {
+        var f = passtAbsentDocker("5:30.0.0-1~ubuntu.24.04~noble");
+
+        Files.writeString(f.work.resolve("agent.active"), "x");
+
+        assertThat(packagesLine(f.dry(ProvisionFixture.SCRIPT).out())).contains("REFUSE").contains("5:30.0.0-1~ubuntu.24.04~noble").contains(PIN);
+    }
+
+    @Test
+    void aNewerDockerOnAnIdleHostWithPasstAbsentPlansDo() throws Exception {
+        assertThat(packagesLine(passtAbsentDocker("5:30.0.0-1~ubuntu.24.04~noble").dry(ProvisionFixture.SCRIPT).out())).contains("DO");
+    }
+
+    @Test
+    void anUnparseableDockerWithPasstAbsentIsRefused() throws Exception {
+        assertThat(packagesLine(passtAbsentDocker("5:abc-1").dry(ProvisionFixture.SCRIPT).out())).contains("REFUSE").contains("5:abc-1");
+    }
+
+    /// an rc 1 answer is ABSENT and root-io drops its stdout (nothing on it is read); the rc 0 answers of the other packages are keyed and refuse a stranger
+    @Test
+    void anUnqueriedRowRefusesEvenWhenAnotherPackageIsAbsent() throws Exception {
+        var f = host(BASE.replace("passt\n", "") + "docker-ce=" + PIN + "\ndocker-ce-cli=" + PIN + "\ndocker-ce-rootless-extras=" + PIN + "\nstranger=1.0\n");
+
+        Files.writeString(f.work.resolve("dpkg.extra"), "stranger");
+
+        assertThat(packagesLine(f.dry(ProvisionFixture.SCRIPT).out())).contains("REFUSE").contains("stranger");
+    }
+
     /// uid temper as the provisioner leaves it (passwd, a locked shadow entry, its record), so the preflight (`absent or ours`) passes and the plan prints
     private static void temperUser(ProvisionFixture f) throws Exception {
         Files.writeString(f.root.resolve("etc/passwd"), Files.readString(f.root.resolve("etc/passwd")) + "temper:x:1001:1001:temper (provisioned):/home/temper:/bin/bash\n");

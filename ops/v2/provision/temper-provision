@@ -493,23 +493,31 @@ def keyed_rows(out, queried, tool, width=3):
     return rows
 
 
+def package_row(ctx, pkg):
+    """(status, version) of ONE package, or None when dpkg-query says it is unknown (rc 1 drops stdout, so one call per package: a package that is absent
+    can never hide what the others are at). The row is keyed by the ${Package} it prints and refused when it is not the queried one, repeated, or missing."""
+    present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${Package}|${db:Status-Abbrev}|${Version}\\n", pkg)
+    if not present:
+        return None
+    row = keyed_rows(out, [pkg], "dpkg-query")[pkg]
+    return row[1].strip(), row[2].decode("utf-8", "replace").strip()
+
+
 def plan_packages(ctx, s):
-    """SKIP when the rootless packages are installed and the three docker packages are ALL at DOCKER_VERSION; DO otherwise. A docker NEWER than the pin is a downgrade:
-    DO only when in_use() says nothing runs, else REFUSE naming both versions (C-SWITCH-R5 3)"""
-    wanted = list(PACKAGES) + list(DOCKER_PACKAGES)
-    present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${Package}|${db:Status-Abbrev}|${Version}\\n", *wanted)
-    rows = keyed_rows(out, wanted, "dpkg-query") if present else {}
-    if rows and all(r[1].strip() == b"ii" for r in rows.values()):
-        installed = [rows[p][2].decode("utf-8", "replace").strip() for p in DOCKER_PACKAGES]
-        if all(v == DOCKER_VERSION for v in installed):
-            return "SKIP", "packages installed, docker at " + DOCKER_VERSION, ""
-        pin = version_key(DOCKER_VERSION)
-        unparsed = [v for v in installed if version_key(v) is None]
-        if unparsed:
-            return "REFUSE", "the installed docker version %s does not parse (epoch, dotted decimal upstream, revision): it cannot be compared with the pin %s" % (unparsed[0], DOCKER_VERSION), ""
-        newer = [v for v in installed if version_key(v) > pin]
-        if newer and in_use(ctx):
-            return "REFUSE", "docker %s is installed, newer than the pin %s, and the host is in use (the agent is active or a job unit is loaded): a downgrade is not made on a busy host" % (newer[0], DOCKER_VERSION), ""
+    """SKIP when the rootless packages are installed and the three docker packages are ALL at DOCKER_VERSION; DO otherwise. A docker NEWER than the pin is a downgrade,
+    judged on whatever docker packages ARE installed whether or not the rootless ones are: DO only when in_use() says nothing runs, else REFUSE naming both versions
+    (C-SWITCH-R5 3, C-SWITCH-R9)"""
+    rows = {p: package_row(ctx, p) for p in list(PACKAGES) + list(DOCKER_PACKAGES)}
+    installed = [rows[p][1] for p in DOCKER_PACKAGES if rows[p] is not None and rows[p][0] == b"ii"]
+    if all(rows[p] is not None and rows[p][0] == b"ii" for p in rows) and all(v == DOCKER_VERSION for v in installed):
+        return "SKIP", "packages installed, docker at " + DOCKER_VERSION, ""
+    pin = version_key(DOCKER_VERSION)
+    unparsed = [v for v in installed if version_key(v) is None]
+    if unparsed:
+        return "REFUSE", "the installed docker version %s does not parse (epoch, dotted decimal upstream, revision): it cannot be compared with the pin %s" % (unparsed[0], DOCKER_VERSION), ""
+    newer = [v for v in installed if version_key(v) > pin]
+    if newer and in_use(ctx):
+        return "REFUSE", "docker %s is installed, newer than the pin %s, and the host is in use (the agent is active or a job unit is loaded): a downgrade is not made on a busy host" % (newer[0], DOCKER_VERSION), ""
     return "DO", "apt-get install -y --allow-downgrades " + " ".join(list(PACKAGES) + docker_pins()), "apt-get remove " + " ".join(PACKAGES) + " (only if absent before)"
 
 
