@@ -32,7 +32,7 @@ subprocess and never imports it.
   host-exec -- /abs/cmd ARGS                  the same, for a tool of the fixed table HOST_EXEC and an argv of one of that tool's exact templates (C-V269-R3: the
                                               ONE runner of temper-install; C-STK-R1: each slot a literal or a member of a named set PINS); anything else is REFUSED, nothing run
 
-PLAN MODE (--plan, C-SWITCH-R3 3): every verb that writes is REFUSED (rc 12, nothing changed, no ledger line) and host-read runs only the read argvs of PLAN_READS. The
+PLAN MODE (--plan, C-SWITCH-R3 3): every verb that writes is REFUSED (rc 12, nothing changed, no ledger line) and host-read runs only an argv that equals, whole, one exact template of PLAN_READS (C-SWITCH-R7). The
 verbs: canon read show-from-commit host-read READ; write mkdir install-from-commit host-exec ledger-append remove symlink install-archive WRITE (host-exec is a runner of acts, so it is
 WRITE whatever the template). A verb in neither list is WRITE: a new verb is refused under --plan until it is classified. The switch is here, in the one writer: a caller
 that forgets it on one path (or runs a tool itself) is the caller's bug, and a caller that passes it on every call cannot write through root-io.
