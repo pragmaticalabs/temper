@@ -99,6 +99,7 @@ class RootIoPlanTest {
     @Test
     void theReadsStillAnswerInPlanMode() throws Exception {
         Files.writeString(fx.root.resolve("etc/temper/provisioned"), "temper 1001\n");
+        RootIoFixture.mode(fx.root.resolve("etc/temper/provisioned"), "rw-r--r--");
 
         var canon = fx.call().run("--plan", "canon");
         var read = fx.call().run("--plan", "read", "/etc/temper/provisioned");

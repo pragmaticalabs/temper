@@ -649,7 +649,7 @@ def plan_row(ctx, row, v):
         return "??", row.path
     if v is None and row.derived and read_bytes(ctx, ctx.path(row)) is not None:
         return "??", ctx.path(row)
-    st = attempt(ctx, state, ctx, row, v)
+    st = attempt(ctx, state, ctx, row, v if v is not None else {"Q": 0, "L": 0, "S": 0, "S_min": 0, "t_L": 0})  # no terms: a derived row that exists was answered ?? above, so these zeros are never compared
     return ("REFUSE" if st is None else st), ctx.path(row)
 
 

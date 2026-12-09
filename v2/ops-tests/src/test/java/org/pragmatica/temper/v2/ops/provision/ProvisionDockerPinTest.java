@@ -65,8 +65,7 @@ class ProvisionDockerPinTest {
         var newer = "5:30.0.0-1~ubuntu.24.04~noble";
         var f = host(BASE + "docker-ce=" + newer + "\ndocker-ce-cli=" + newer + "\ndocker-ce-rootless-extras=" + newer + "\n");
 
-        Files.createDirectories(f.root.resolve("etc"));
-        Files.writeString(f.root.resolve("etc/passwd"), "temper:x:1001:1001:temper (provisioned):/home/temper:/bin/bash\n");
+        temperUser(f);
 
         return f;
     }
@@ -112,8 +111,7 @@ class ProvisionDockerPinTest {
         var other = "5:29.10.1-9~ubuntu.24.04~noble";
         var f = host(BASE + "docker-ce=" + other + "\ndocker-ce-cli=" + other + "\ndocker-ce-rootless-extras=" + other + "\n");
 
-        Files.createDirectories(f.root.resolve("etc"));
-        Files.writeString(f.root.resolve("etc/passwd"), "temper:x:1001:1001:temper (provisioned):/home/temper:/bin/bash\n");
+        temperUser(f);
         Files.writeString(f.work.resolve("agent.active"), "x");
 
         assertThat(packagesLine(f.dry(ProvisionFixture.SCRIPT).out())).contains("DO");
@@ -125,5 +123,17 @@ class ProvisionDockerPinTest {
         var f = host(BASE + "docker-ce=" + odd + "\ndocker-ce-cli=" + PIN + "\ndocker-ce-rootless-extras=" + PIN + "\n");
 
         assertThat(packagesLine(f.dry(ProvisionFixture.SCRIPT).out())).contains("REFUSE").contains(odd).contains(PIN);
+    }
+
+    /// uid temper as the provisioner leaves it (passwd, a locked shadow entry, its record), so the preflight (`absent or ours`) passes and the plan prints
+    private static void temperUser(ProvisionFixture f) throws Exception {
+        Files.writeString(f.root.resolve("etc/passwd"), Files.readString(f.root.resolve("etc/passwd")) + "temper:x:1001:1001:temper (provisioned):/home/temper:/bin/bash\n");
+        Files.writeString(f.root.resolve("etc/shadow"), Files.readString(f.root.resolve("etc/shadow")) + "temper:!:19000:0:99999:7:::\n");
+
+        var dir = Files.createDirectories(f.root.resolve("etc/temper"));
+
+        Files.writeString(dir.resolve("provisioned"), "temper 1001\n");
+        java.nio.file.Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+        java.nio.file.Files.setPosixFilePermissions(dir.resolve("provisioned"), java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
     }
 }
