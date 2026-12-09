@@ -72,7 +72,15 @@ TOOL_TIMEOUT = 120  # seconds a host command or git may take: one bound for ever
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 # THE one table of absent exit codes: tool -> {subcommand -> codes}, None = any subcommand. A command not listed has none (every
 # non-zero exit is UNREADABLE). No call site names a code: `host-read` has no --absent option.
-ABSENT_CODES = {"getent": {None: {2}}, "dpkg-query": {None: {1}}, "systemctl": {"is-active": {3}}}
+# C-SWITCH-R2 (2): every row is cited to the tool's own man page, EXIT STATUS section (Ubuntu 24.04: getent glibc 2.39, dpkg 1.22, systemd 255);
+# a code without a citation is not a row, so it stays UNREADABLE.
+#   tool        subcommand  code  citation
+#   getent      (any)       2     getent(1): "One or more supplied key could not be found in the database."
+#   dpkg-query  (any)       1     dpkg-query(1): "The requested query failed either fully or partially, due to no file or package being found"
+#   systemctl   is-active   3     systemctl(1), Exit status table: LSB "program is not running", systemd "unit is not active"
+#   systemctl   is-active   4     systemctl(1), Exit status table: LSB "program or service status is unknown", systemd "no such unit"
+#                                 (a unit not installed yet, e.g. temper-agent before agent-install: seen on cloudbb-14, s58)
+ABSENT_CODES = {"getent": {None: {2}}, "dpkg-query": {None: {1}}, "systemctl": {"is-active": {3, 4}}}
 
 # THE one table of what `host-exec` runs (C-V269-R3, C-STK-R1 1): tool basename -> the argv templates it may have. Every template is EXACT: a slot is a
 # literal (compared by equality, never a pattern) or Pin(<set>), whose value must be a member of the named constant set <set>. The runner is the
