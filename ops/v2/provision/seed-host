@@ -3,6 +3,7 @@
 
   seed-host apply --tip SHA --rev MD5 --q0 SIZE [--through S2|S3] [--move] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
   seed-host unseed [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+  seed-host plan --tip SHA --host NAME --src DIR --q0 SIZE [--through S2|S3] [--move] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
   seed-host table [--through S2|S3]      the one write table, `id stage kind path` per line: reads nothing, writes nothing
 
 THE WRITE TABLE (ROWS below) is the only list of what this script writes. Every write goes through `land`, which refuses a row that is not in the table, and every
@@ -20,6 +21,12 @@ Every read of the host goes through root-io. The whole plan is read BEFORE the f
 with equal inputs makes no write call and appends nothing. The ledger line (`seed-host <md5 rows> <md5 terms> <rev> <tip>`) is appended by root-io, LAST, when a
 row changed or the last seed-host line does not describe the installed rows and terms (a run stopped before its append). `unseed` removes the files and links of
 the table, never a directory, and appends one `unseed` line.
+
+PLAN (C-SWITCH-R3 3): `plan` does every host read of `apply` and writes nothing, on a host that is not provisioned yet. The rows and the terms digests come from the commit
+(`--src DIR --tip SHA --host NAME`, the provisioner's source: ops/v2/gate/rows/host-gates.rows and ops/v2/provision/terms/NAME.toml, read by root-io show-from-commit); what only the
+provisioner creates (uid temper, /etc/temper, LIB) is a `wait` line, not a refusal. It COLLECTS every refusal (a `refuse` line each, then `REFUSED: N refusals`) and still prints a
+`plan` line per row. Exit 0 with none, 3 with some; nothing is written either way. The enforcer is root-io: every root-io call carries `--plan`, under which root-io refuses every
+writing verb (rc 12) and every host-read that is not a read argv; a tool this script would run itself (ctx.run, as_temper) is refused here in plan mode, except the as-temper `test` and `cat` reads.
 
 Terms and the live MemTotal are read ONLY through temper-terms (`check`, `get`): this script holds no terms parser and no /proc reader of its own.
 
@@ -146,7 +153,10 @@ class Ctx:
         self.args, self.root, self.tools = args, args.root, args.tools
         self.seam = args.seam_anchor is not None
         self.trusted_uid = int(args.seam_uid) if self.seam else 0
-        self.rio_opts = ["--root", args.root] + (["--seam-anchor", args.seam_anchor, "--seam-uid", args.seam_uid] if self.seam else [])
+        self.plan = args.verb == "plan"
+        self.unprovisioned = False  # plan mode: uid temper does not exist, so what only the provisioner creates is a `wait` line, not a refusal
+        self.refusals = []
+        self.rio_opts = (["--plan"] if self.plan else []) + ["--root", args.root] + (["--seam-anchor", args.seam_anchor, "--seam-uid", args.seam_uid] if self.seam else [])
         self.uid_t = self.home = None
         self.landed = []  # the ids of the rows written so far
         self.acting = False  # set when the first write is about to be made: a refused read is a REFUSE before it, a FAIL after it
@@ -158,7 +168,22 @@ class Ctx:
     def tool(self, name):
         return os.path.join(self.tools, name) if self.tools else REAL_TOOLS[name]
 
+    def report(self, message, waits=False):
+        """plan mode: record one refusal (or, on a host the provisioner has not run on, one wait) and go on; any other mode: the REFUSE ends the run"""
+        if not self.plan:
+            raise Refuse(message)
+        if waits and self.unprovisioned:
+            print("wait   %s" % message)
+        else:
+            self.refusals.append(message)
+            print("refuse %s" % message)
+
     def run(self, name, *argv, ok=(0,), env=None):
+        if self.plan:
+            raise Failed("plan mode runs no tool of its own: %s" % name)
+        return self.exec(name, *argv, ok=ok, env=env)
+
+    def exec(self, name, *argv, ok=(0,), env=None):
         r = subprocess.run([self.tool(name)] + list(argv), env=env or {"PATH": FIXED_PATH, "LC_ALL": "C"}, stdin=subprocess.DEVNULL, capture_output=True,
                            text=True, check=False)
         if r.returncode not in ok:
@@ -220,8 +245,10 @@ def host_read(ctx, name, *argv):
 
 def as_temper(ctx, name, *argv, ok=(0,)):
     """C-B5-GAPS2: a temper-owned path is written only AS uid temper. The drop, then a fixed environment; the tool is named by its absolute path."""
+    if ctx.plan and name not in ("test", "cat"):
+        raise Failed("plan mode runs only the as-temper reads test and cat, not %s" % name)
     env = {"PATH": FIXED_PATH, "HOME": ctx.p(ctx.home), "LC_ALL": "C"}
-    return ctx.run("setpriv", "--reuid=" + TEMPER, "--regid=" + TEMPER, "--init-groups", ctx.tool(name), *argv, ok=ok, env=env)
+    return ctx.exec("setpriv", "--reuid=" + TEMPER, "--regid=" + TEMPER, "--init-groups", ctx.tool(name), *argv, ok=ok, env=env)
 
 
 # ---- the one chokepoint: nothing is written that is not a row of the table ----------------------------------------------------------
@@ -293,18 +320,18 @@ def preflight_rootless(ctx, e):
     for pkg in PACKAGES:
         present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${db:Status-Abbrev}", pkg)
         if not present or not out.startswith(b"ii"):
-            raise Refuse("package %s is not installed" % pkg)
+            ctx.report("package %s is not installed" % pkg, waits=True)
     profiles = read_bytes(ctx, APPARMOR_PROFILES)
     if profiles is None or b"rootlesskit" not in profiles:
-        raise Refuse("%s does not name a rootlesskit profile" % APPARMOR_PROFILES)
+        ctx.report("%s does not name a rootlesskit profile" % APPARMOR_PROFILES, waits=True)
     for f in ("/etc/subuid", "/etc/subgid"):
         if len([l for l in (read_bytes(ctx, f) or b"").decode("utf-8", "replace").splitlines() if l.startswith(TEMPER + ":")]) != 1:
-            raise Refuse("%s does not hold exactly one %s line" % (f, TEMPER))
+            ctx.report("%s does not hold exactly one %s line" % (f, TEMPER), waits=True)
     present, out = host_read(ctx, "getent", "group", "docker")
-    if present:
+    if present and e is not None:
         g = out.decode("utf-8", "replace").strip().split(":")
         if len(g) >= 4 and (TEMPER in g[3].split(",") or g[2] == e[3]):
-            raise Refuse("uid temper holds the docker group: root-equivalent")
+            ctx.report("uid temper holds the docker group: root-equivalent", waits=True)
 
 
 def parse_q0(text):
@@ -581,6 +608,97 @@ def apply(ctx):
     return 0
 
 
+# ---- plan ------------------------------------------------------------------------------------------------------------------------------
+
+def commit_file(ctx, path):
+    """one file of the commit's ops/v2 tree, through root-io show-from-commit (the provisioner's own source); absent is a REFUSE"""
+    a = ctx.args
+    r = rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", "ops/v2", path)
+    if r.returncode == 10:
+        raise Refuse("the commit holds no ops/v2/%s" % path)
+    return check(ctx, r, "commit file " + path).stdout
+
+
+def attempt(ctx, fn, *args, waits=False):
+    """plan mode: the result of fn, or None after the REFUSE it raised was recorded (as a wait line when `waits` and the host is not provisioned): the next read still runs"""
+    try:
+        return fn(*args)
+    except Refuse as e:
+        ctx.report(str(e), waits)
+        return None
+
+
+def plan_row(ctx, row, v):
+    """(state word, path) of one row: DO, SKIP, REFUSE, or ?? when what the state needs does not exist yet"""
+    if ("<T>" in row.path or "<home>" in row.path) and ctx.uid_t is None:
+        return "??", row.path
+    if v is None and row.derived and read_bytes(ctx, ctx.path(row)) is not None:
+        return "??", ctx.path(row)
+    st = attempt(ctx, state, ctx, row, v)
+    return ("REFUSE" if st is None else st), ctx.path(row)
+
+
+def plan(ctx):
+    """every read of apply, no write: the plan, with every refusal collected (exit 3) or none (exit 0)"""
+    a = ctx.args
+    rows = attempt(ctx, commit_file, ctx, "gate/rows/host-gates.rows")
+    terms = attempt(ctx, commit_file, ctx, "provision/terms/%s.toml" % a.host)
+    try:
+        e = passwd(ctx, TEMPER)
+        ctx.unprovisioned = e is None
+    except Refuse as x:
+        e = None
+        ctx.report(str(x))
+    if e is None:
+        ctx.report("uid temper does not exist: the host is not provisioned (the rows of uid temper and the reads as temper wait for the provisioner)", waits=True)
+    else:
+        attempt(ctx, temper_identity, ctx)
+    attempt(ctx, preflight_rootless, ctx, e, waits=True)
+    v = m_ppm = None
+    if attempt(ctx, read_bytes, ctx, TERMS_PATH) is None:
+        ctx.report("%s is absent: the terms are not installed, so temper-terms, q0 and the caps are not checked (the commit's terms are read for the ledger line)" % TERMS_PATH, waits=True)
+    else:
+        got = attempt(ctx, check_terms, ctx)
+        v, m_ppm = got if got else (None, None)
+    attempt(ctx, check_wrapper, ctx, waits=True)
+    lines = attempt(ctx, ledger_lines, ctx)
+    digests = (md5(rows), md5(terms)) if rows is not None and terms is not None else None
+    if digests:
+        print("plan src  rows %s terms %s (commit %s, host %s)" % (digests[0], digests[1], a.tip, a.host))
+    changed = []
+    for row in selected(a.through):
+        if row is LEDGER_ROW:
+            continue
+        st, path = plan_row(ctx, row, v)
+        if st == "DO" and row.id in CAPS and v is not None and ctx.uid_t is not None:
+            attempt(ctx, check_capped, ctx, row, v, m_ppm)
+        if st == "DO":
+            changed.append(row)
+        print("plan %-4s %-6s %s" % (row.id, st, path))
+    if ctx.uid_t is None:
+        print("wait   the live-state reads of user@<T>.service and temper-docker wait for uid temper")
+    else:
+        restart = attempt(ctx, effective_slice, ctx) != "temper.slice"
+        docker_stale = attempt(ctx, live_child, ctx) not in (None, DOCKER_RANGE)
+        if (restart or docker_stale) and not a.move and attempt(ctx, in_use, ctx):
+            ctx.report("user@%s or temper-docker must restart (the slice or docker's port range) and a job or the agent is running: stop them, or pass --move" % ctx.uid_t)
+        if restart:
+            print("plan restart user@%s.service" % ctx.uid_t)
+        elif docker_stale:
+            print("plan restart temper-docker")
+    host = attempt(ctx, host_read, ctx, "sysctl", "-n", RANGE_KEY)
+    if host is not None and parse_range(host[1].decode("utf-8", "replace"), "the host " + RANGE_KEY) != HOST_RANGE:
+        print("plan sysctl -p %s" % PORTS_CONF)
+    if digests:
+        finished = described(lines, digests)
+        print("plan %-4s %-6s %s %s" % (LEDGER_ROW.id, "SKIP" if finished and not changed else "DO", LEDGER, "seed-host %s %s %s %s" % (digests[0], digests[1], digests[0], a.tip)))
+    if ctx.refusals:
+        print("REFUSED: %d refusals; nothing was written" % len(ctx.refusals))
+        return 3
+    print("PLAN ok: nothing was written")
+    return 0
+
+
 # ---- unseed ----------------------------------------------------------------------------------------------------------------------------
 
 def unseed_state(ctx, row):
@@ -648,7 +766,7 @@ def unseeded(ctx, what):
 def parse(argv):
     ap = argparse.ArgumentParser(prog="seed-host", add_help=True)
     sub = ap.add_subparsers(dest="verb", required=True)
-    for name in ("apply", "unseed"):
+    for name in ("apply", "unseed", "plan"):
         p = sub.add_parser(name)
         p.add_argument("--root", default="/")
         p.add_argument("--tools", default=None)
@@ -657,6 +775,13 @@ def parse(argv):
         if name == "apply":
             p.add_argument("--tip", required=True)
             p.add_argument("--rev", required=True)
+            p.add_argument("--q0", required=True)
+            p.add_argument("--through", default=STAGES[-1])
+            p.add_argument("--move", action="store_true")
+        if name == "plan":
+            p.add_argument("--tip", required=True)
+            p.add_argument("--host", required=True)
+            p.add_argument("--src", required=True)
             p.add_argument("--q0", required=True)
             p.add_argument("--through", default=STAGES[-1])
             p.add_argument("--move", action="store_true")
@@ -682,6 +807,9 @@ def parse(argv):
     if args.verb == "apply" and not (is_hex(args.tip, 40) and is_hex(args.rev, 32)):
         print("usage: --tip is 40 lowercase hex, --rev 32", file=sys.stderr)
         return None
+    if args.verb == "plan" and not (is_hex(args.tip, 40) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.host or "")):
+        print("usage: --tip is 40 lowercase hex, --host an id token", file=sys.stderr)
+        return None
     return args
 
 
@@ -700,7 +828,7 @@ def main(argv):
     try:
         if real_root(ctx.root) and os.geteuid() != 0:
             raise Refuse("seed-host needs root")
-        return (apply if args.verb == "apply" else unseed)(ctx)
+        return {"apply": apply, "unseed": unseed, "plan": plan}[args.verb](ctx)
     except Refuse as e:
         if ctx.acting:
             print("REFUSED AFTER THE WRITES: %s; rows written by this run: %s; NO ledger line was appended: fix it and rerun" % (e, " ".join(ctx.landed) or "none"))
