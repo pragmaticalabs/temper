@@ -1,7 +1,7 @@
 schema = 1
 host = "bigboy"
 controller = true
-memtotal = 33430548480
+memtotal = 33285996544
 
 [m]
 value = 0.25

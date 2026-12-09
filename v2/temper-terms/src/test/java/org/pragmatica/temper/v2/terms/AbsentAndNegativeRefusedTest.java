@@ -29,7 +29,7 @@ class AbsentAndNegativeRefusedTest {
 
     @Test
     void closedSumAboveMemtotal_qIsNotPrinted_refused83(@TempDir Path dir) {
-        var text = Fixtures.replace(Fixtures.CONTROLLER, "memtotal = 67108864000", "memtotal = 20000000000");
+        var text = Fixtures.replace(Fixtures.CONTROLLER, "memtotal = 67108864000", "memtotal = 19864223744");
         var terms = Fixtures.write(dir, "terms", text);
         var meminfo = Fixtures.write(dir, "meminfo", Fixtures.liveMeminfo());
 

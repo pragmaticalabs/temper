@@ -1,7 +1,7 @@
 schema = 1
 host = "cloudbb-14"
 controller = false
-memtotal = 32853487616
+memtotal = 32749125632
 
 [m]
 value = 0.25
