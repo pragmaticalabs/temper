@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.cli.adapter;
 
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -53,36 +52,50 @@ public record ControllerFile(String url, String key) {
         if ((mode & TYPE_MASK) != REGULAR) {
             return Refusal.auth(path + " is not a regular file (a symlink or a directory is refused)").result();
         }
+
         if ((mode & GROUP_OR_WORLD) != 0) {
-            return Refusal.auth(path + " has group or world permissions (mode " + String.format("%04o", mode & 07777)
-                                + "); chmod 600 it").result();
+            return Refusal.auth(path
+                               + " has group or world permissions (mode " + String.format("%04o", mode & 07777)
+                               + "); chmod 600 it").result();
         }
+
         if (owner != uid) {
             return Refusal.auth(path + " is owned by uid " + owner + ", not the invoking uid " + uid).result();
         }
+
         return Result.success(path);
     }
 
     private static Result<ControllerFile> parsed(Path path) {
         return Result.lift(thrown -> Refusal.auth("cannot read " + path + ": " + thrown.getMessage()),
-                           () -> contents(path))
+                           () -> {
+                               try (var in = Files.newInputStream(path,
+                                                                  StandardOpenOption.READ,
+                                                                  LinkOption.NOFOLLOW_LINKS)) {
+                                   return new String(in.readAllBytes(),
+                                                     StandardCharsets.UTF_8);
+                               }
+                           })
                      .map(ControllerFile::lines)
-                     .flatMap(lines -> named(lines, "url", Refusal::usage, path)
-                                           .flatMap(url -> named(lines, "key", Refusal::auth, path)
-                                                               .map(key -> new ControllerFile(url, key))));
+                     .flatMap(lines -> fromLines(lines, path));
     }
 
-    private static String contents(Path path) throws IOException {
-        try (var in = Files.newInputStream(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        }
+    private static Result<ControllerFile> fromLines(Map<String, String> lines, Path path) {
+        return named(lines, "url", Refusal::usage, path).flatMap(url -> withKey(lines, path, url));
+    }
+
+    private static Result<ControllerFile> withKey(Map<String, String> lines, Path path, String url) {
+        return named(lines, "key", Refusal::auth, path).map(key -> new ControllerFile(url, key));
     }
 
     private static Map<String, String> lines(String text) {
         return text.lines()
                    .filter(line -> line.indexOf('=') > 0)
-                   .collect(Collectors.toMap(line -> line.substring(0, line.indexOf('=')).strip(),
-                                             line -> line.substring(line.indexOf('=') + 1).strip(),
+                   .collect(Collectors.toMap(line -> line.substring(0,
+                                                                    line.indexOf('='))
+                                                         .strip(),
+                                             line -> line.substring(line.indexOf('=') + 1)
+                                                         .strip(),
                                              (first, _) -> first));
     }
 

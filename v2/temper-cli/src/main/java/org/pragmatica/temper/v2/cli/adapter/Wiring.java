@@ -6,7 +6,6 @@ import java.time.InstantSource;
 import java.util.List;
 import java.util.function.Function;
 
-import com.sun.security.auth.module.UnixSystem;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
@@ -14,6 +13,8 @@ import org.pragmatica.temper.v2.cli.Env;
 import org.pragmatica.temper.v2.cli.Fallback;
 import org.pragmatica.temper.v2.cli.Refusal;
 import org.pragmatica.temper.v2.cli.ResultSink;
+
+import com.sun.security.auth.module.UnixSystem;
 
 import static org.pragmatica.lang.Unit.unit;
 
@@ -37,17 +38,19 @@ public sealed interface Wiring {
     /// The same with the uid the file must be owned by given (the production one is the process's own).
     static Result<Env> environment(Function<String, String> variables, long uid) {
         return noKeyVariables(variables).flatMap(_ -> home(variables))
-                                        .flatMap(home -> ControllerFile.read(home.resolve(ControllerFile.RELATIVE), uid))
-                                        .map(file -> wired(file.url(), file.key()));
+                             .flatMap(home -> ControllerFile.read(home.resolve(ControllerFile.RELATIVE),
+                                                                  uid))
+                             .map(file -> wired(file.url(),
+                                                file.key()));
     }
 
     private static Result<Unit> noKeyVariables(Function<String, String> variables) {
         return REFUSED_VARIABLES.stream()
                                 .filter(name -> variables.apply(name) != null)
                                 .findFirst()
-                                .map(name -> Refusal.usage(name + " is set; the CLI reads the controller url and key only from $HOME/"
-                                                           + ControllerFile.RELATIVE + ", unset " + name)
-                                                    .<Unit> result())
+                                .map(name -> Refusal.usage(name
+                                                          + " is set; the CLI reads the controller url and key only from $HOME/" + ControllerFile.RELATIVE
+                                                          + ", unset " + name).<Unit> result())
                                 .orElseGet(() -> Result.success(unit()));
     }
 
