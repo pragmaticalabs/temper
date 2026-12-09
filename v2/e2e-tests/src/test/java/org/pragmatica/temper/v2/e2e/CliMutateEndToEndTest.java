@@ -72,7 +72,7 @@ class CliMutateEndToEndTest {
 
         var answer = Main.run(List.of("mutate", "--src", work.toString(), "--spec", spec.toString(), "--base", "HEAD~1", "--repo", REPO, "--lane", LANE, "--mem", "8", "--deadline", "10", "--",
                                       "verify", "-pl", "v2"),
-                              Map.of("TEMPER_URL", temperd.url(), "TEMPER_KEY", LiveTemperd.KEY)::get);
+                              temperd.cliEnvironment(directory.resolve("cli-home"))::get);
 
         assertThat(answer.code()).as("the verb: " + answer.err()).isZero();
 
@@ -88,7 +88,7 @@ class CliMutateEndToEndTest {
     @Test
     void aMutateSpecSubmittedOnTheWire_isStoredByTheController_andItsUnitLaunchesTheDriverNotMaven() throws Exception {
         var work = repository();
-        var env = Wiring.environment(Map.of("TEMPER_URL", temperd.url(), "TEMPER_KEY", LiveTemperd.KEY)::get).unwrap();
+        var env = Wiring.environment(temperd.cliEnvironment(directory.resolve("cli-home"))::get).unwrap();
         var blob = env.wire().upload(new byte[]{1, 2, 3}).unwrap().strip();
         var raw = RawSpec.rawSpec(REPO, git(work, "rev-parse", "HEAD").strip(), "mutate", List.of("verify"), List.of(), List.of(), Option.some(8), 1, false, List.of("m1", "m2"), false,
                                   "host", Option.some(600));
@@ -137,7 +137,7 @@ class CliMutateEndToEndTest {
         var spec = work.resolve(".temper/mutants.json");
         var answer = Main.run(List.of("mutate", "--src", work.toString(), "--spec", spec.toString(), "--base", "HEAD~1", "--repo", REPO, "--lane", LANE, "--mem", "8", "--deadline", "10", "--",
                                       "-o", "test"),
-                              Map.of("TEMPER_URL", temperd.url(), "TEMPER_KEY", LiveTemperd.KEY)::get);
+                              temperd.cliEnvironment(directory.resolve("cli-home"))::get);
 
         assertThat(answer.code()).as("the verb: " + answer.err()).isZero();
 

@@ -1,37 +1,169 @@
 package org.pragmatica.temper.v2.cli.adapter;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.cli.Env;
 import org.pragmatica.temper.v2.cli.Refusal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// The production environment's configuration (MARKED GUESS: `TEMPER_URL`, `TEMPER_KEY`): a missing or blank url is usage (30),
-/// a missing key is auth (31), both set builds the environment.
+/// C-V2-KEY (#300): the controller url and key come from `$HOME/.config/temper/controller` (MARKED GUESS: the path and the
+/// `url=` / `key=` lines), a regular 0600 file owned by the invoking uid, never from the environment. No file, no url: usage
+/// (30); no key: auth (31). An unsafe file (group or world bits, not a regular file, a symlink, another owner): auth (31).
+/// `TEMPER_URL` or `TEMPER_KEY` set: usage (30), naming the variable and never echoing its value. Every HOME is a temp dir.
 class WiringTest {
-    @Test
-    void environment_noUrl_isUsage() {
-        assertThat(codeOf(Map.of("TEMPER_KEY", "k"))).isEqualTo(30);
-        assertThat(codeOf(Map.of("TEMPER_URL", " ", "TEMPER_KEY", "k"))).isEqualTo(30);
+    private static final String KEY = "s3cret-key-value";
+
+    @TempDir
+    Path home;
+
+    private Map<String, String> homeOnly() {
+        return Map.of("HOME", home.toString());
+    }
+
+    private static Refusal refusalOf(Result<Env> environment) {
+        return environment.fold(cause -> (Refusal) cause, _ -> new Refusal(-1, "built"));
+    }
+
+    private Refusal refusalOf(Map<String, String> variables) {
+        return refusalOf(Wiring.environment(variables::get));
     }
 
     @Test
-    void environment_noKey_isAuth() {
-        assertThat(codeOf(Map.of("TEMPER_URL", "http://localhost:1"))).isEqualTo(31);
+    void noFile_isUsage_namingTheFile() {
+        var refusal = refusalOf(homeOnly());
+
+        assertThat(refusal.code()).isEqualTo(30);
+        assertThat(refusal.message()).contains(ControllerFiles.fileIn(home).toString());
     }
 
     @Test
-    void environment_neither_isUsage_theUrlFirst() {
-        assertThat(codeOf(Map.of())).isEqualTo(30);
+    void noHome_isUsage() {
+        assertThat(refusalOf(Map.of()).code()).isEqualTo(30);
     }
 
     @Test
-    void environment_urlAndKey_buildsTheEnvironment() {
-        assertThat(Wiring.environment(Map.of("TEMPER_URL", "http://localhost:1", "TEMPER_KEY", "k")::get).isSuccess()).isTrue();
+    void noUrl_isUsage() {
+        ControllerFiles.write(home, "key=" + KEY + "\n", "rw-------");
+        assertThat(refusalOf(homeOnly()).code()).isEqualTo(30);
+
+        ControllerFiles.write(home, "url=  \nkey=" + KEY + "\n", "rw-------");
+        assertThat(refusalOf(homeOnly()).code()).isEqualTo(30);
     }
 
-    private static int codeOf(Map<String, String> variables) {
-        return Wiring.environment(variables::get).fold(cause -> ((Refusal) cause).code(), _ -> -1);
+    @Test
+    void noKey_isAuth() {
+        ControllerFiles.write(home, "url=http://localhost:1\n", "rw-------");
+        assertThat(refusalOf(homeOnly()).code()).isEqualTo(31);
+
+        ControllerFiles.write(home, "url=http://localhost:1\nkey=\n", "rw-------");
+        assertThat(refusalOf(homeOnly()).code()).isEqualTo(31);
+    }
+
+    @Test
+    void urlAndKey_inA0600File_buildTheEnvironment() {
+        assertThat(Wiring.environment(ControllerFiles.environment(home, "http://localhost:1", KEY)::get).isSuccess()).isTrue();
+    }
+
+    @Test
+    void groupOrWorldBits_areRefusedAsAuth_namingTheMode() {
+        for (var mode : List.of("rw-r-----", "rw--w----", "rw----r--", "rw-----w-", "rw-rw-rw-", "rw------x", "rw---x---")) {
+            ControllerFiles.write(home, "url=http://localhost:1\nkey=" + KEY + "\n", mode);
+
+            var refusal = refusalOf(homeOnly());
+
+            assertThat(refusal.code()).as(mode).isEqualTo(31);
+            assertThat(refusal.message()).as(mode).contains("group or world").doesNotContain(KEY);
+        }
+    }
+
+    @Test
+    void aSymlinkToASafeFile_isRefusedAsAuth() throws Exception {
+        var real = ControllerFiles.write(home.resolve("elsewhere"), "url=http://localhost:1\nkey=" + KEY + "\n", "rw-------");
+        var link = ControllerFiles.fileIn(home);
+
+        Files.createDirectories(link.getParent());
+        Files.createSymbolicLink(link, real);
+
+        var refusal = refusalOf(homeOnly());
+
+        assertThat(refusal.code()).isEqualTo(31);
+        assertThat(refusal.message()).contains("not a regular file");
+    }
+
+    @Test
+    void aDanglingSymlink_isRefusedAsAuth_notReadAsAbsent() throws Exception {
+        var link = ControllerFiles.fileIn(home);
+
+        Files.createDirectories(link.getParent());
+        Files.createSymbolicLink(link, home.resolve("nowhere"));
+
+        assertThat(refusalOf(homeOnly()).code()).isEqualTo(31);
+    }
+
+    @Test
+    void aDirectory_isRefusedAsAuth() throws Exception {
+        Files.createDirectories(ControllerFiles.fileIn(home));
+
+        var refusal = refusalOf(homeOnly());
+
+        assertThat(refusal.code()).isEqualTo(31);
+        assertThat(refusal.message()).contains("not a regular file");
+    }
+
+    @Test
+    void aFileOwnedByAnotherUid_isRefusedAsAuth() throws Exception {
+        var file = ControllerFiles.write(home, "url=http://localhost:1\nkey=" + KEY + "\n", "rw-------");
+        var owner = ((Number) Files.getAttribute(file, "unix:uid")).longValue();
+
+        assertThat(Wiring.environment(homeOnly()::get, owner).isSuccess()).as("the owner's own uid").isTrue();
+
+        var refusal = refusalOf(Wiring.environment(homeOnly()::get, owner + 1));
+
+        assertThat(refusal.code()).isEqualTo(31);
+        assertThat(refusal.message()).contains("owned by uid " + owner);
+    }
+
+    @Test
+    void temperKeyInTheEnvironment_isRefusedAsUsage_namingIt_withoutItsValue_evenWithASafeFile() {
+        var variables = new HashMap<>(ControllerFiles.environment(home, "http://localhost:1", KEY));
+
+        variables.put("TEMPER_KEY", "leaked-value");
+
+        var refusal = refusalOf(variables);
+
+        assertThat(refusal.code()).isEqualTo(30);
+        assertThat(refusal.message()).contains("TEMPER_KEY").doesNotContain("leaked-value");
+    }
+
+    @Test
+    void temperUrlInTheEnvironment_isRefusedAsUsage_namingIt() {
+        var variables = new HashMap<>(ControllerFiles.environment(home, "http://localhost:1", KEY));
+
+        variables.put("TEMPER_URL", "http://localhost:2");
+
+        var refusal = refusalOf(variables);
+
+        assertThat(refusal.code()).isEqualTo(30);
+        assertThat(refusal.message()).contains("TEMPER_URL");
+    }
+
+    @Test
+    void aSetVariable_isRefusedEvenWhenEmpty_andWithNoFile() {
+        assertThat(refusalOf(Map.of("HOME", home.toString(), "TEMPER_KEY", "")).message()).contains("TEMPER_KEY");
+    }
+
+    @Test
+    void versionAndUsage_answerWithNoFile() {
+        assertThat(Main.run(List.of("--version"), homeOnly()::get).code()).isZero();
+        assertThat(Main.run(List.of("--version"), Map.<String, String>of()::get).code()).isZero();
+        assertThat(Main.run(List.of(), homeOnly()::get).err()).contains("usage: temper");
     }
 }

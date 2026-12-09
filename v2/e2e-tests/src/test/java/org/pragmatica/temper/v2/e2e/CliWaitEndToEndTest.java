@@ -3,7 +3,6 @@ package org.pragmatica.temper.v2.e2e;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,7 +41,7 @@ class CliWaitEndToEndTest {
 
         var file = directory.resolve("out/wait-result.json");
         var answer = Main.run(List.of("wait", "ticket:e2e100000000", "--deadline", "1", "--result", file.toString()),
-                              Map.of("TEMPER_URL", temperd.url(), "TEMPER_KEY", LiveTemperd.KEY)::get);
+                              temperd.cliEnvironment(directory.resolve("cli-home"))::get);
 
         assertThat(answer.code()).as(answer.err()).isZero();
 

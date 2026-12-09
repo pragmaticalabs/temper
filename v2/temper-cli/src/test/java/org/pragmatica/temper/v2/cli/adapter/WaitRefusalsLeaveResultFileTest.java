@@ -14,13 +14,25 @@ import org.pragmatica.temper.v2.protocol.wait.WaitResult;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// L1 (C-V214D): the result file is the contract of EVERY exit of `temper wait` given `--result`, those that end before the
-/// engine runs included: a missing `TEMPER_URL` (30), a missing `TEMPER_KEY` (31) and every argument error. Driven through
+/// engine runs included: no controller file or no url in it (30), no key in it (31) and every argument error. Driven through
 /// `Main.run`, the entry the shim execs, with the production wiring.
 class WaitRefusalsLeaveResultFileTest {
-    private static final Map<String, String> BOTH = Map.of("TEMPER_URL", "http://127.0.0.1:1", "TEMPER_KEY", "k");
-
     @TempDir
     Path dir;
+
+    @TempDir
+    Path home;
+
+    private Map<String, String> both() {
+        return ControllerFiles.environment(home, "http://127.0.0.1:1", "k");
+    }
+
+    /// A controller file with the url and no key.
+    private Map<String, String> urlOnly() {
+        ControllerFiles.write(home, "url=http://127.0.0.1:1\n", "rw-------");
+
+        return Map.of("HOME", home.toString());
+    }
 
     private Cli.Answer run(Map<String, String> environment, String... args) {
         return Main.run(List.of(args), environment::get);
@@ -33,7 +45,7 @@ class WaitRefusalsLeaveResultFileTest {
 
     @Test
     void missingKey_exits31_andTheResultFileHoldsCode31() throws Exception {
-        var answer = run(Map.of("TEMPER_URL", "http://127.0.0.1:1"), "wait", "ticket:t00000000000", "--deadline", "1", "--result", dir.resolve("r.json").toString());
+        var answer = run(urlOnly(), "wait", "ticket:t00000000000", "--deadline", "1", "--result", dir.resolve("r.json").toString());
 
         assertThat(answer.code()).isEqualTo(31);
         assertThat(resultOf("r.json").code()).isEqualTo(31);
@@ -42,7 +54,7 @@ class WaitRefusalsLeaveResultFileTest {
 
     @Test
     void missingUrl_exits30_andTheResultFileHoldsCode30() throws Exception {
-        var answer = run(Map.of(), "wait", "ticket:t00000000000", "--deadline", "1", "--result", dir.resolve("r.json").toString());
+        var answer = run(Map.of("HOME", home.toString()), "wait", "ticket:t00000000000", "--deadline", "1", "--result", dir.resolve("r.json").toString());
 
         assertThat(answer.code()).isEqualTo(30);
         assertThat(resultOf("r.json").code()).isEqualTo(30);
@@ -62,14 +74,14 @@ class WaitRefusalsLeaveResultFileTest {
 
         for (var args : bad) {
             Files.deleteIfExists(dir.resolve("r.json"));
-            assertThat(Main.run(args, BOTH::get).code()).as(args.toString()).isEqualTo(30);
+            assertThat(Main.run(args, both()::get).code()).as(args.toString()).isEqualTo(30);
             assertThat(resultOf("r.json").code()).as(args.toString()).isEqualTo(30);
         }
     }
 
     @Test
     void withoutResult_noFileIsWritten_andTheExitIsUnchanged() throws Exception {
-        var answer = run(Map.of("TEMPER_URL", "http://127.0.0.1:1"), "wait", "ticket:t00000000000", "--deadline", "1");
+        var answer = run(urlOnly(), "wait", "ticket:t00000000000", "--deadline", "1");
 
         assertThat(answer.code()).isEqualTo(31);
         try (var names = Files.list(dir)) {
@@ -83,17 +95,17 @@ class WaitRefusalsLeaveResultFileTest {
 
         Files.writeString(blocked, "x");
 
-        var answer = run(Map.of("TEMPER_URL", "http://127.0.0.1:1"), "wait", "ticket:t00000000000", "--deadline", "1", "--result", blocked.resolve("r.json").toString());
+        var answer = run(urlOnly(), "wait", "ticket:t00000000000", "--deadline", "1", "--result", blocked.resolve("r.json").toString());
 
         assertThat(answer.code()).isEqualTo(31);
-        assertThat(answer.err()).contains("TEMPER_KEY").contains("result file not written");
+        assertThat(answer.err()).contains("no key").contains("result file not written");
     }
 
     @Test
     void aRepeatedResultFlag_isRefusedWithCode30_namingTheFlag_andLeavesAResultOfCode30AtTheLastPath() throws Exception {
         var first = dir.resolve("first.json").toString();
         var last = dir.resolve("last.json").toString();
-        var answer = Main.run(List.of("wait", "ticket:t00000000000", "--deadline", "1", "--result", first, "--result", last), BOTH::get);
+        var answer = Main.run(List.of("wait", "ticket:t00000000000", "--deadline", "1", "--result", first, "--result", last), both()::get);
 
         assertThat(answer.code()).isEqualTo(30);
         assertThat(answer.err()).contains("--result").contains("more than once");
