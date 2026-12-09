@@ -471,13 +471,36 @@ def in_use(ctx):
     return bool(host_read(ctx, "systemctl", "list-units", "--user", "-M", TEMPER + "@", "--plain", "--no-legend", "temper-job-*")[1].strip())
 
 
+def keyed_rows(out, queried, tool, width=3):
+    """{key: fields} of a tool's multi-row answer, keyed by the FIRST field the tool prints (C-SWITCH-R9: dpkg-query answers in package-name order, never in
+    argument order, so a row's place means nothing). REFUSE when a row is malformed, a queried key is missing or printed twice, or a key nobody queried appears."""
+    rows = {}
+    for line in out.split(b"\n"):
+        if not line.strip():
+            continue
+        f = line.split(b"|", width - 1)
+        key = f[0].decode("utf-8", "replace").strip()
+        if len(f) != width:
+            raise Refuse("%s printed a row that is not %d |-separated fields: %r" % (tool, width, line[:80]))
+        if key not in queried:
+            raise Refuse("%s printed a row for %r, which was not queried" % (tool, key))
+        if key in rows:
+            raise Refuse("%s printed %r twice" % (tool, key))
+        rows[key] = f
+    missing = [k for k in queried if k not in rows]
+    if missing:
+        raise Refuse("%s printed no row for %s (rc 0): the answer cannot be trusted" % (tool, ", ".join(missing)))
+    return rows
+
+
 def plan_packages(ctx, s):
     """SKIP when the rootless packages are installed and the three docker packages are ALL at DOCKER_VERSION; DO otherwise. A docker NEWER than the pin is a downgrade:
     DO only when in_use() says nothing runs, else REFUSE naming both versions (C-SWITCH-R5 3)"""
-    present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${db:Status-Abbrev}|${Version}\\n", *PACKAGES, *DOCKER_PACKAGES)
-    rows = [l.split(b"|", 1) for l in out.split(b"\n") if l.strip()] if present else []
-    if len(rows) == len(PACKAGES) + len(DOCKER_PACKAGES) and all(len(r) == 2 and r[0].strip() == b"ii" for r in rows):
-        installed = [r[1].decode("utf-8", "replace").strip() for r in rows[len(PACKAGES):]]
+    wanted = list(PACKAGES) + list(DOCKER_PACKAGES)
+    present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${Package}|${db:Status-Abbrev}|${Version}\\n", *wanted)
+    rows = keyed_rows(out, wanted, "dpkg-query") if present else {}
+    if rows and all(r[1].strip() == b"ii" for r in rows.values()):
+        installed = [rows[p][2].decode("utf-8", "replace").strip() for p in DOCKER_PACKAGES]
         if all(v == DOCKER_VERSION for v in installed):
             return "SKIP", "packages installed, docker at " + DOCKER_VERSION, ""
         pin = version_key(DOCKER_VERSION)
