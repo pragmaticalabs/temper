@@ -305,16 +305,23 @@ final class ProvisionFixture {
                     *) pk+=("$1"); shift;;
                   esac
                 done
-                for p in "${pk[@]}"; do
+                # the real dpkg-query answers in package-name order, never in argument order (c14, C-SWITCH-R9); the fault files plant what a
+                # wrong tool could print: dpkg.drop (a queried name left out, rc 0), dpkg.dup (a name printed twice), dpkg.extra (a name nobody asked for)
+                [ -e "$WORK/dpkg.extra" ] && pk+=("$(command -p cat "$WORK/dpkg.extra")")
+                [ -e "$WORK/dpkg.dup" ] && pk+=("$(command -p cat "$WORK/dpkg.dup")")
+                sorted=$(printf '%s\\n' "${pk[@]}" | LC_ALL=C command -p sort)
+                while IFS= read -r p; do
+                  [ -n "$p" ] || continue
+                  [ -e "$WORK/dpkg.drop" ] && [ "$p" = "$(command -p cat "$WORK/dpkg.drop")" ] && continue
                   line=$(grep -E "^$p(=|$)" "$PROVISION_ROOT/var/lib/fake-dpkg" 2>/dev/null | head -1)
                   if [ -n "$line" ]; then
                     ver=${line#*=}; [ "$ver" = "$line" ] && ver=1.0
-                    out=${fmt//'${db:Status-Abbrev}'/ii }; out=${out//'${Version}'/$ver}
+                    out=${fmt//'${db:Status-Abbrev}'/ii }; out=${out//'${Version}'/$ver}; out=${out//'${Package}'/$p}
                     printf '%b' "$out"
                   else
                     echo "dpkg-query: no packages found matching $p" >&2; rc=1
                   fi
-                done
+                done <<< "$sorted"
                 exit $rc
                 """);
         tool("apt-get", helpCase("apt-get") + """
