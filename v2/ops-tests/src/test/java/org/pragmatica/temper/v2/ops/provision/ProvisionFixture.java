@@ -306,8 +306,10 @@ final class ProvisionFixture {
                   esac
                 done
                 for p in "${pk[@]}"; do
-                  if grep -qx "$p" "$PROVISION_ROOT/var/lib/fake-dpkg" 2>/dev/null; then
-                    out=${fmt//'${db:Status-Abbrev}'/ii }
+                  line=$(grep -E "^$p(=|$)" "$PROVISION_ROOT/var/lib/fake-dpkg" 2>/dev/null | head -1)
+                  if [ -n "$line" ]; then
+                    ver=${line#*=}; [ "$ver" = "$line" ] && ver=1.0
+                    out=${fmt//'${db:Status-Abbrev}'/ii }; out=${out//'${Version}'/$ver}
                     printf '%b' "$out"
                   else
                     echo "dpkg-query: no packages found matching $p" >&2; rc=1
@@ -318,9 +320,9 @@ final class ProvisionFixture {
         tool("apt-get", helpCase("apt-get") + """
                 echo "apt-get $*" >> "$TRACE"
                 [ "$1" = install ] || exit 1
-                shift; shift
+                shift
                 mkdir -p "$PROVISION_ROOT/var/lib"
-                for p in "$@"; do echo "$p" >> "$PROVISION_ROOT/var/lib/fake-dpkg"; done
+                for p in "$@"; do case $p in -*) ;; *) echo "$p" >> "$PROVISION_ROOT/var/lib/fake-dpkg";; esac; done
                 """);
         tool("useradd", helpCase("useradd") + """
                 create_home=0; system=0; shell=; comment=; pw=

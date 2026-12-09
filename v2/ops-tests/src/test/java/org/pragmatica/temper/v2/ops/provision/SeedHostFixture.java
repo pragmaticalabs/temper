@@ -75,7 +75,7 @@ final class SeedHostFixture {
         plant("etc/subgid", "temper:100000:65536\n");
         plant("etc/temper/provisioned", "temper " + UID_T + "\n");
         plant("etc/temper/host-gates.rows", "# fixture rows\nrow one\n");
-        plant("var/lib/fake-dpkg", "uidmap\nslirp4netns\npasst\n");
+        plant("var/lib/fake-dpkg", "uidmap\nslirp4netns\npasst\ndocker-ce=5:29.10.1-1~ubuntu.24.04~noble\ndocker-ce-cli=5:29.10.1-1~ubuntu.24.04~noble\ndocker-ce-rootless-extras=5:29.10.1-1~ubuntu.24.04~noble\n");
         plant("sys/kernel/security/apparmor/profiles", "rootlesskit (enforce)\n");
         // the stock Ubuntu 24.04 shape: the systemd package ships /etc/xdg/systemd/user as a symlink to ../../systemd/user (cloudbb-14, 2026-12-09)
         Files.createDirectories(root.resolve("etc/xdg/systemd"));
@@ -187,7 +187,11 @@ final class SeedHostFixture {
                   esac
                 done
                 for p in "${pk[@]}"; do
-                  if grep -qx "$p" "$ROOT/var/lib/fake-dpkg" 2>/dev/null; then printf 'ii '; else echo "dpkg-query: no packages found matching $p" >&2; rc=1; fi
+                  line=$(grep -E "^$p(=|$)" "$ROOT/var/lib/fake-dpkg" 2>/dev/null | head -1)
+                  if [ -n "$line" ]; then
+                    ver=${line#*=}; [ "$ver" = "$line" ] && ver=1.0
+                    out=${fmt//'${db:Status-Abbrev}'/ii }; out=${out//'${Version}'/$ver}; printf '%b' "$out"
+                  else echo "dpkg-query: no packages found matching $p" >&2; rc=1; fi
                 done
                 exit $rc
                 """);

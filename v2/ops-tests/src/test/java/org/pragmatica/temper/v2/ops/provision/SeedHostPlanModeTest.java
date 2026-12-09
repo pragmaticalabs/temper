@@ -170,4 +170,28 @@ class SeedHostPlanModeTest {
 
         assertNothingWritten(before);
     }
+
+    /// C-SWITCH-R4 (b): the three docker packages at different versions (cloudbb-14: docker-ce 29.3.1, rootless-extras 29.10.1) are REFUSED, by plan and by apply,
+    /// before the first write
+    @Test
+    void skewedDockerVersionsAreRefusedByPlanAndByApplyAndTheLedgerStaysEmpty() throws Exception {
+        fx.plant("var/lib/fake-dpkg", "uidmap\nslirp4netns\npasst\ndocker-ce=5:29.3.1-1\ndocker-ce-cli=5:29.3.1-1\ndocker-ce-rootless-extras=5:29.10.1-1\n");
+
+        var before = fx.snapshot();
+        var planned = plan();
+        var applied = fx.apply();
+
+        assertThat(planned.rc()).as(planned.out()).isEqualTo(3);
+        assertThat(planned.out()).contains("docker-ce").contains("29.3.1").contains("29.10.1");
+        assertThat(applied.rc()).as(applied.out()).isEqualTo(3);
+        assertThat(applied.out()).contains("29.3.1").contains("29.10.1");
+        assertNothingWritten(before);
+    }
+
+    @Test
+    void alignedDockerVersionsAreNotRefused() throws Exception {
+        var out = plan();
+
+        assertThat(out.rc()).as(out.out()).isZero();
+    }
 }
