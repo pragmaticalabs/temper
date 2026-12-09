@@ -195,4 +195,42 @@ class SeedHostPlanModeTest {
 
         assertThat(out.rc()).as(out.out()).isZero();
     }
+
+    /// C-SWITCH-R6 1-2: ABSENT terms and LIB are `unchecked`, naming their step and every check they skip; exit 7 (never 0)
+    @Test
+    void anUnprovisionedHostListsEveryCheckItSkips() throws Exception {
+        unprovision();
+
+        var out = plan();
+
+        assertThat(out.rc()).isEqualTo(7);
+        assertThat(out.out()).containsPattern("(?m)^unchecked +\\[provisioner step etc-temper\\].*temper-terms check.*Q_min.*S_min.*capped check");
+        assertThat(out.out()).containsPattern("(?m)^unchecked +\\[provisioner step gate-files\\].*owner.*mode");
+    }
+
+    /// a PRESENT terms file that does not parse is a refusal, not an unchecked line, even on a host with no uid temper
+    @Test
+    void presentButMalformedTermsAreRefusedNotUnchecked() throws Exception {
+        unprovision();
+        Files.createDirectories(fx.root.resolve("etc/temper"));
+        fx.plant("etc/temper/terms", "this is not a terms file\n");
+
+        var out = plan();
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(3);
+        assertThat(out.out()).contains("REFUSED").contains("temper-terms");
+        assertThat(out.out()).doesNotContainPattern("(?m)^unchecked +\\[provisioner step etc-temper\\]");
+    }
+
+    @Test
+    void aPresentLibWrapperWithTheWrongModeIsRefusedNotUnchecked() throws Exception {
+        unprovision();
+        fx.plant(SeedHostFixture.WRAPPER, "#!/bin/sh\n");
+        java.nio.file.Files.setPosixFilePermissions(fx.root.resolve(SeedHostFixture.WRAPPER), java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+
+        var out = plan();
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(3);
+        assertThat(out.out()).doesNotContainPattern("(?m)^unchecked +\\[provisioner step gate-files\\]");
+    }
 }

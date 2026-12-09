@@ -105,4 +105,25 @@ class ProvisionDockerPinTest {
 
         assertThat(packagesLine(f.dry(ProvisionFixture.SCRIPT).out())).as("<<only a downgrade is held back by a busy host>>").contains("DO");
     }
+
+    /// C-SWITCH-R6 4: the epoch and the revision are stripped, the numeric upstream tuple compared: the same upstream at another revision is not newer
+    @Test
+    void theSameUpstreamAtAnotherRevisionOnABusyHostIsNotARefusal() throws Exception {
+        var other = "5:29.10.1-9~ubuntu.24.04~noble";
+        var f = host(BASE + "docker-ce=" + other + "\ndocker-ce-cli=" + other + "\ndocker-ce-rootless-extras=" + other + "\n");
+
+        Files.createDirectories(f.root.resolve("etc"));
+        Files.writeString(f.root.resolve("etc/passwd"), "temper:x:1001:1001:temper (provisioned):/home/temper:/bin/bash\n");
+        Files.writeString(f.work.resolve("agent.active"), "x");
+
+        assertThat(packagesLine(f.dry(ProvisionFixture.SCRIPT).out())).contains("DO");
+    }
+
+    @Test
+    void anUnparseableInstalledVersionIsRefused() throws Exception {
+        var odd = "5:abc-1";
+        var f = host(BASE + "docker-ce=" + odd + "\ndocker-ce-cli=" + PIN + "\ndocker-ce-rootless-extras=" + PIN + "\n");
+
+        assertThat(packagesLine(f.dry(ProvisionFixture.SCRIPT).out())).contains("REFUSE").contains(odd).contains(PIN);
+    }
 }
