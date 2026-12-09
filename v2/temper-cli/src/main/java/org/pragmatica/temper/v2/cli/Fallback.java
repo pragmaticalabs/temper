@@ -7,7 +7,7 @@ import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.utils.Causes;
 
 
-/// What a `wait` that could not get its environment (no `TEMPER_URL`, no `TEMPER_KEY`) leaves its result file with: the sink
+/// What a `wait` that could not get its environment (no controller file, an untrusted one, no url or key in it, or `TEMPER_URL` / `TEMPER_KEY` set) leaves its result file with: the sink
 /// and the clock of a refused run. The adapter supplies the production one; a run with no controller configured has none, and a
 /// refused `wait` then says its file was not written.
 public record Fallback(ResultSink results, InstantSource clock) {
