@@ -168,7 +168,7 @@ class ProvisionMutantTest {
                      ProvisionScenarios::sudoTargetIsThePlanPath, "item5 sudoers line"),
                 edit("an open <A> conflict is not looked for", "not line.strip().startswith(\"#\") and \"<A>\" in line:", "not line.strip().startswith(\"#\") and False:",
                      (script, dir) -> ProvisionScenarios.openConflictRefused("rows: own row carries <A>", script, dir), "item3 rows: own row carries <A> rc"),
-                edit("the dpkg-query format is read as -f=", "\"--show\", \"-f\", \"${db:Status-Abbrev}|${Version}\\\\n\"", "\"--show\", \"-f=${db:Status-Abbrev}|${Version}\\\\n\"",
+                edit("the dpkg-query format is read as -f=", "\"--show\", \"-f\", \"${Package}|${db:Status-Abbrev}|${Version}\\\\n\"", "\"--show\", \"-f=${Package}|${db:Status-Abbrev}|${Version}\\\\n\"",
                      ProvisionScenarios::secondRunSkips, "secondRunSkips acts nothing"),
                 // L2 F3: every foreign-state guard turned into a DO survives only if no input reaches it
                 foreign("a file that differs is installed over", "    return \"REFUSE\", \"%s exists and differs (bytes or mode %o)\" % (path, got)",
