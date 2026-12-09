@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SeedHostPortsTest {
     private static final String CONF = "etc/sysctl.d/90-temper-ports.conf";
     private static final String WRAPPER = SeedHostFixture.WRAPPER;
-    private static final String DROPIN = "etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf";
+    private static final String DROPIN = "etc/systemd/user/temper-docker.service.d/dockerd.conf";
 
     @TempDir
     Path work;
@@ -44,6 +44,19 @@ class SeedHostPortsTest {
         assertThat(fx.apply().rc()).isZero();
         assertThat(Files.readString(fx.root.resolve(CONF))).isEqualTo("net.ipv4.ip_local_port_range = 49152 60999\n");
         assertThat(Files.readString(fx.root.resolve(DROPIN))).isEqualTo("[Service]\nEnvironment=DOCKERD=/usr/local/lib/temper-v2/lib/dockerd-narrow\n");
+    }
+
+    @Test
+    void aStockHostWithASymlinkedXdgUserDirectoryIsSeededAtTheRealSystemdPath() throws Exception {
+        assertThat(Files.isSymbolicLink(fx.root.resolve("etc/xdg/systemd/user"))).as("<<the fixture models the stock host>>").isTrue();
+
+        var out = fx.apply();
+
+        assertThat(out.rc()).as(out.out()).isZero();
+        assertThat(fx.root.resolve(DROPIN)).isRegularFile();
+        assertThat(Files.isSymbolicLink(fx.root.resolve(DROPIN))).isFalse();
+        assertThat(fx.root.resolve("etc/systemd/user/temper-docker.service.d")).isDirectory();
+        assertThat(Files.isSymbolicLink(fx.root.resolve("etc/systemd/user/temper-docker.service.d"))).isFalse();
     }
 
     @Test
@@ -165,7 +178,7 @@ class SeedHostPortsTest {
     void theDropInsAreWrittenByRootIoAndTheWrapperNeverWritten() throws Exception {
         assertThat(fx.apply().rc()).isZero();
         assertThat(fx.writeCalls(0)).anyMatch(c -> c.startsWith("write --mode 0644 ") && c.endsWith("/etc/sysctl.d/90-temper-ports.conf"))
-                                    .anyMatch(c -> c.startsWith("write --mode 0644 ") && c.endsWith("/etc/xdg/systemd/user/temper-docker.service.d/dockerd.conf"))
+                                    .anyMatch(c -> c.startsWith("write --mode 0644 ") && c.endsWith("/etc/systemd/user/temper-docker.service.d/dockerd.conf"))
                                     .noneMatch(c -> c.contains("dockerd-narrow"));
     }
 

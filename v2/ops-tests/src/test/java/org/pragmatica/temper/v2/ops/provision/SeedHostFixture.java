@@ -77,6 +77,9 @@ final class SeedHostFixture {
         plant("etc/temper/host-gates.rows", "# fixture rows\nrow one\n");
         plant("var/lib/fake-dpkg", "uidmap\nslirp4netns\npasst\n");
         plant("sys/kernel/security/apparmor/profiles", "rootlesskit (enforce)\n");
+        // the stock Ubuntu 24.04 shape: the systemd package ships /etc/xdg/systemd/user as a symlink to ../../systemd/user (cloudbb-14, 2026-12-09)
+        Files.createDirectories(root.resolve("etc/xdg/systemd"));
+        Files.createSymbolicLink(root.resolve("etc/xdg/systemd/user"), Path.of("../../systemd/user"));
         Files.createDirectories(root.resolve("home/temper"));
         plant(WRAPPER, "#!/bin/sh\nexec dockerd \"$@\"\n");
         Files.setPosixFilePermissions(root.resolve(WRAPPER), PosixFilePermissions.fromString("rwxr-xr-x"));

@@ -123,6 +123,10 @@ class SourceWorkspaceTest {
     @Test
     void aBundleOfExactly64MiB_passesTheSizeGate_andIsRefusedAsNoBundle() {
         var limit = new byte[64 << 20];
+        // #293: git 2.43 reads a bundle header one byte per read(2) until a newline; an invalid first line makes it refuse at once instead of after 64 MiB of zeros
+        var header = "not a bundle\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+
+        System.arraycopy(header, 0, limit, 0, header.length);
         var refused = prepare(limit, sha256(limit), head, directory.resolve("ws/t-5"));
 
         assertThat(cause(refused)).isInstanceOf(SourceError.Unverifiable.class);

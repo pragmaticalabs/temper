@@ -42,6 +42,17 @@ class InstallWritesCoverageTest {
         assertThat(InstallWrites.uncovered(written)).as("<<provisioner writes outside install-writes>> of %s", written).isEmpty();
     }
 
+    /// C-SWITCH-R1 (c): the docker drop-in's old path, under the package-owned symlink /etc/xdg/systemd/user, is in neither the write table nor root-io's REMOVABLE table.
+    @Test
+    void theXdgDockerDropInPathIsInNeitherTheWriteTableNorRootIosRemovableTable() throws Exception {
+        var rootIo = Path.of("..", "..", "ops", "v2", "lib", "root-io").toAbsolutePath().normalize();
+
+        assertThat(Files.readString(InstallWrites.TABLE)).as("<<install-writes names no xdg path>>").doesNotContain("xdg");
+        assertThat(Files.readString(rootIo)).as("<<root-io names no xdg path>>").doesNotContain("\"xdg\"").doesNotContain("/xdg/");
+        assertThat(Files.readString(rootIo)).as("<<the real path is removable>>").contains("(\"etc\", \"systemd\", \"user\", \"temper-docker.service.d\", \"dockerd.conf\")");
+        assertThat(Files.readString(SEED_HOST)).as("<<seed-host writes the real path>>").doesNotContain("/xdg/");
+    }
+
     /// seed-host's write table, with its own path vocabulary (SYSTEM, PORTS_CONF, DOCKER_DROPIN, LEDGER, `<home>`) resolved the way it resolves them.
     @Test
     void everySeedHostWriteTableRowIsInTheTable() throws Exception {
