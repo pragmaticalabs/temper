@@ -57,13 +57,13 @@ public sealed interface AgentMain {
     Path HOST = Path.of("/");
     /// The argument that makes the agent's jar the mutate driver instead of the agent.
     String MUTATE = "mutate";
-
     /// The argument that makes the agent print the TIP its jar was built for and exit (C-RELEASE-R1: the release smoke checks it).
     String VERSION = "--version";
 
     @Contract
     static void main(String[] args) {
-        versionAsked(args).fold(() -> mutating(args).fold(() -> runAgent(System.getenv()), rest -> exit(MutateProcess.start(rest))),
+        versionAsked(args).fold(() -> mutating(args).fold(() -> runAgent(System.getenv()),
+                                                          rest -> exit(MutateProcess.start(rest))),
                                 _ -> printVersion());
     }
 
