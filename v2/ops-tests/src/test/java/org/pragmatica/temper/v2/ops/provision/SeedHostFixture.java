@@ -186,13 +186,16 @@ final class SeedHostFixture {
                     *) pk+=("$1"); shift;;
                   esac
                 done
-                for p in "${pk[@]}"; do
+                # the real dpkg-query answers in package-name order, never in argument order (C-SWITCH-R9)
+                sorted=$(printf '%s\\n' "${pk[@]}" | LC_ALL=C command -p sort)
+                while IFS= read -r p; do
+                  [ -n "$p" ] || continue
                   line=$(grep -E "^$p(=|$)" "$ROOT/var/lib/fake-dpkg" 2>/dev/null | head -1)
                   if [ -n "$line" ]; then
                     ver=${line#*=}; [ "$ver" = "$line" ] && ver=1.0
-                    out=${fmt//'${db:Status-Abbrev}'/ii }; out=${out//'${Version}'/$ver}; printf '%b' "$out"
+                    out=${fmt//'${db:Status-Abbrev}'/ii }; out=${out//'${Version}'/$ver}; out=${out//'${Package}'/$p}; printf '%b' "$out"
                   else echo "dpkg-query: no packages found matching $p" >&2; rc=1; fi
-                done
+                done <<< "$sorted"
                 exit $rc
                 """);
         tool("systemctl", """
