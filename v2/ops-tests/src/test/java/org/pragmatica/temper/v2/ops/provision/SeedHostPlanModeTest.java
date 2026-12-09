@@ -256,6 +256,10 @@ class SeedHostPlanModeTest {
         Files.writeString(work.resolve("jobs.loaded"), "temper-job-1.service loaded active running\n");
         Files.writeString(work.resolve("agent.active"), "");
 
+        // a link row that exists, so plan reads its target (readlink)
+        Files.createDirectories(fx.root.resolve("etc/systemd/user/default.target.wants"));
+        Files.createSymbolicLink(fx.root.resolve("etc/systemd/user/default.target.wants/temper-docker.service"), Path.of("../temper-docker.service"));
+
         var states = new ArrayList<String>();
 
         states.add(plan().out());

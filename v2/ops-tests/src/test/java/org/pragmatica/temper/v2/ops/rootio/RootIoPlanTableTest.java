@@ -66,11 +66,12 @@ class RootIoPlanTableTest {
 
     /// the table, with every RootPath slot given a path under a placeholder root (the production table has the real root: the empty prefix)
     static List<Entry> entries(String rootPrefix) throws IOException, InterruptedException {
-        var process = new ProcessBuilder("python3", "-I", "-S", "-c", DUMP, RootIoFixture.ROOT_IO.toString(), rootPrefix).start();
+        var process = new ProcessBuilder("python3", "-B", "-I", "-S", "-c", DUMP, RootIoFixture.ROOT_IO.toString(), rootPrefix).start();
         var text = new String(process.getInputStream().readAllBytes());
 
         assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
         assertThat(process.exitValue()).as(new String(process.getErrorStream().readAllBytes())).isZero();
+        assertThat(RootIoFixture.ROOT_IO.resolveSibling("__pycache__")).as("<<the dump wrote no bytecode into the real tree (the gate scans it)>>").doesNotExist();
 
         var all = new ArrayList<Entry>();
 
