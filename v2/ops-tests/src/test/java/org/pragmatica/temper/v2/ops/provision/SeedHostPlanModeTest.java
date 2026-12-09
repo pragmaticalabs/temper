@@ -1,0 +1,173 @@
+package org.pragmatica.temper.v2.ops.provision;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.ops.HermeticProcess;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// `seed-host plan --tip SHA --host NAME --src DIR --q0 SIZE` (C-SWITCH-R3 3): every host read and the whole plan, zero writes, on a host that is not provisioned yet
+/// (no /etc/temper, no uid temper, no LIB). The rows and the terms come from the commit. Every refusal is collected and printed; exit 0 with none, 3 with some.
+/// root-io's `--plan` is what refuses a write (RootIoPlanTest): seed-host passes it on every call.
+class SeedHostPlanModeTest {
+    static final String GIT = "/usr/bin/git";
+    static final String HOST = "cloudbb-15";
+    static final String ROWS = "# commit rows\nrow one\n";
+
+    @TempDir
+    Path work;
+
+    SeedHostFixture fx;
+    Path repo;
+    String commit;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        fx = new SeedHostFixture(work);
+        repo = Files.createDirectories(work.resolve("src"));
+        git("init", "-q");
+        git("config", "gc.auto", "0");
+        git("config", "maintenance.auto", "false");
+        Files.createDirectories(repo.resolve("ops/v2/gate/rows"));
+        Files.createDirectories(repo.resolve("ops/v2/provision/terms"));
+        Files.writeString(repo.resolve("ops/v2/gate/rows/host-gates.rows"), ROWS);
+        Files.writeString(repo.resolve("ops/v2/provision/terms/" + HOST + ".toml"), SeedHostFixture.termsText(java.util.Map.of()));
+        git("add", "-A");
+        git("commit", "-q", "-m", "c1");
+        commit = git("rev-parse", "HEAD");
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        fx.relax();
+    }
+
+    private String git(String... args) throws IOException, InterruptedException {
+        var command = new ArrayList<String>(List.of(GIT, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-C", repo.toString()));
+
+        command.addAll(List.of(args));
+
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
+        var outFile = Files.createTempFile(work, "git", ".out");
+
+        builder.redirectErrorStream(true);
+        builder.redirectOutput(outFile.toFile());
+
+        var process = builder.start();
+
+        assertThat(process.waitFor(60, TimeUnit.SECONDS)).isTrue();
+
+        var text = Files.readString(outFile);
+
+        assertThat(process.exitValue()).as(String.join(" ", args) + ": " + text).isZero();
+
+        try (Stream<Path> all = Files.walk(repo)) {
+            for (var p : (Iterable<Path>) all::iterator) {
+                if (Files.isDirectory(p) && !Files.isSymbolicLink(p)) {
+                    var perms = Files.getPosixFilePermissions(p);
+
+                    perms.removeAll(List.of(PosixFilePermission.GROUP_WRITE, PosixFilePermission.OTHERS_WRITE));
+                    Files.setPosixFilePermissions(p, perms);
+                }
+            }
+        }
+
+        return text.strip();
+    }
+
+    private SeedHostFixture.Out plan(String... extra) throws Exception {
+        var command = new ArrayList<String>(List.of(fx.install(SeedHostFixture.SCRIPT).toString(), "plan", "--tip", commit, "--host", HOST, "--src", repo.toString(),
+                                                    "--q0", SeedHostFixture.Q0));
+
+        command.addAll(fx.seam());
+        command.addAll(List.of(extra));
+        fx.tighten();
+
+        return SeedHostFixture.run(command);
+    }
+
+    private void unprovision() throws Exception {
+        try (Stream<Path> all = Files.walk(fx.root.resolve("etc/temper"))) {
+            for (var p : all.sorted(java.util.Comparator.reverseOrder()).toList()) {
+                Files.delete(p);
+            }
+        }
+
+        fx.plant("etc/passwd", "root:x:0:0:root:/root:/bin/bash\n");
+        fx.plant("etc/subuid", "");
+        fx.plant("etc/subgid", "");
+        Files.delete(fx.root.resolve(SeedHostFixture.WRAPPER));
+    }
+
+    private void assertNothingWritten(java.util.Map<String, String> before) throws Exception {
+        assertThat(fx.snapshot()).as("<<the host is byte-identical>>").isEqualTo(before);
+        assertThat(fx.writeCalls(0)).as("<<no write verb was even called>>").isEmpty();
+        assertThat(fx.writingDrops(0)).isEmpty();
+        assertThat(fx.trace()).as("<<no tool that acts was run>>").doesNotContain("daemon-reload").doesNotContain("restart").doesNotContain("sysctl -p");
+        assertThat(fx.ledgerLines()).isEmpty();
+    }
+
+    @Test
+    void planOnAHostWithNoEtcTemperAndNoUidTemperWritesNothingAndListsEveryRow() throws Exception {
+        unprovision();
+
+        var before = fx.snapshot();
+        var out = plan();
+
+        assertThat(out.rc()).as(out.out()).isZero();
+        assertThat(out.out()).doesNotContain("REFUSED");
+
+        for (var row : fx.table()) {
+            assertThat(out.out()).as("<<row " + row[0] + ">>").containsPattern("(?m)^plan +" + row[0] + " ");
+        }
+
+        assertThat(out.out()).as("<<absent because the provisioner has not run: a plan line, not a refusal>>").contains("uid temper").contains("not provisioned");
+        assertThat(out.out()).as("<<the rows revision is the commit's, there is no /etc/temper to read>>").contains(SeedHostFixture.md5(ROWS));
+        assertNothingWritten(before);
+    }
+
+    @Test
+    void planOnAProvisionedHostThatNeedsARestartPlansItAndRunsNothing() throws Exception {
+        var before = fx.snapshot();
+        var out = plan();
+
+        assertThat(out.rc()).as(out.out()).isZero();
+        assertThat(out.out()).contains("restart user@" + SeedHostFixture.UID_T + ".service");
+        assertNothingWritten(before);
+    }
+
+    @Test
+    void planCollectsEveryRefusalAndStillListsTheOtherRows() throws Exception {
+        // two independent refusals: the user unit directory is a link (root-io's walk refuses it), and /etc/subuid holds two temper lines
+        Files.createDirectories(fx.root.resolve("elsewhere"));
+        Files.createDirectories(fx.root.resolve("etc/systemd"));
+        Files.createSymbolicLink(fx.root.resolve("etc/systemd/user"), Path.of("../../elsewhere"));
+        fx.plant("etc/subuid", "temper:100000:65536\ntemper:200000:65536\n");
+
+        var before = fx.snapshot();
+        var out = plan();
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(3);
+        assertThat(out.out()).as("<<the first refusal>>").contains("/etc/subuid");
+        assertThat(out.out()).as("<<the second refusal, after the first>>").contains("/etc/systemd/user");
+        assertThat(out.out().lines().filter(l -> l.startsWith("refuse ")).count()).as("<<one line per refusal>>").isGreaterThanOrEqualTo(2);
+        assertThat(out.out()).containsPattern("(?m)^REFUSED: [0-9]+ refusals");
+
+        for (var id : List.of("w1", "w7", "wp1")) {
+            assertThat(out.out()).as("<<row " + id + " is still planned>>").containsPattern("(?m)^plan +" + id + " ");
+        }
+
+        assertNothingWritten(before);
+    }
+}

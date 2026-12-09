@@ -278,6 +278,7 @@ final class SeedHostFixture {
                 while [ $i -lt $# ]; do
                   case ${args[$i]} in
                     --root|--seam-anchor|--seam-uid|--trust|--seam-swap|--seam-term-after) i=$((i+2));;
+                    --plan) i=$((i+1));;
                     *) break;;
                   esac
                 done
