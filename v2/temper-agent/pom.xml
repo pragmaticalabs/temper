@@ -117,6 +117,10 @@
                             <transformers>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                     <mainClass>org.pragmatica.temper.v2.agent.adapter.AgentMain</mainClass>
+                                    <!-- C-RELEASE-R1 (b): the TIP this jar was built for; `java -jar agent.jar --version` prints it (AgentMain.version). -->
+                                    <manifestEntries>
+                                        <Implementation-Version>${temper.tip}</Implementation-Version>
+                                    </manifestEntries>
                                 </transformer>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                             </transformers>
