@@ -321,7 +321,7 @@ final class ProvisionScenarios {
         var r = f.live(script);
         var trace = f.traceText();
 
-        assertThat(trace).as("<<packages exact set>>").contains("apt-get install -y uidmap slirp4netns passt\n");
+        assertThat(trace).as("<<packages exact set>>").contains("apt-get install -y --allow-downgrades uidmap slirp4netns passt docker-ce=5:29.10.1-1~ubuntu.24.04~noble docker-ce-cli=5:29.10.1-1~ubuntu.24.04~noble docker-ce-rootless-extras=5:29.10.1-1~ubuntu.24.04~noble\n");
         assertThat(trace).as("<<subuid and subgid range flags>>").contains("usermod --add-subuids 100000-165535 --add-subgids 100000-165535 temper\n");
         assertThat(r.rc()).as("<<RUN-CRASH packagesAndSubidRange rc>> %s", r.out()).isZero();
         assertThat(Files.readString(f.root.resolve("etc/subuid"))).as("<<subuid range>>").isEqualTo("temper:100000:65536\n");

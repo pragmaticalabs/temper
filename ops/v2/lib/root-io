@@ -2,7 +2,7 @@
 """root-io: the one place a root-run v2 ops script reads as trusted, or writes (C-ROOT-IO). Bash calls it; python runs it as a
 subprocess and never imports it.
 
-  root-io [--root DIR] [--trust PATH]... [seam options] SUBCOMMAND ARGS
+  root-io [--root DIR] [--trust PATH]... [--plan] [seam options] SUBCOMMAND ARGS
 
   canon                                       print the canonical root
   read [--exists|--list|--mode] PATH          the file's bytes | present? | sorted names | `MODE UID` of the file or directory (fstat of the walked fd)
@@ -31,6 +31,11 @@ subprocess and never imports it.
   host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
   host-exec -- /abs/cmd ARGS                  the same, for a tool of the fixed table HOST_EXEC and an argv of one of that tool's exact templates (C-V269-R3: the
                                               ONE runner of temper-install; C-STK-R1: each slot a literal or a member of a named set PINS); anything else is REFUSED, nothing run
+
+PLAN MODE (--plan, C-SWITCH-R3 3): every verb that writes is REFUSED (rc 12, nothing changed, no ledger line) and host-read runs only an argv that equals, whole, one exact template of PLAN_READS (C-SWITCH-R7). The
+verbs: canon read show-from-commit host-read READ; write mkdir install-from-commit host-exec ledger-append remove symlink install-archive WRITE (host-exec is a runner of acts, so it is
+WRITE whatever the template). A verb in neither list is WRITE: a new verb is refused under --plan until it is classified. The switch is here, in the one writer: a caller
+that forgets it on one path (or runs a tool itself) is the caller's bug, and a caller that passes it on every call cannot write through root-io.
 
 Exit: 0 ok/READ  2 usage  10 ABSENT  11 UNREADABLE  12 REFUSE (nothing was changed)  13 FAIL (something may have been changed: the
 message names it, "may have changed: ..."). A REFUSE or a signal after the first change is therefore FAIL, never REFUSE. stderr starts
@@ -72,7 +77,15 @@ TOOL_TIMEOUT = 120  # seconds a host command or git may take: one bound for ever
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 # THE one table of absent exit codes: tool -> {subcommand -> codes}, None = any subcommand. A command not listed has none (every
 # non-zero exit is UNREADABLE). No call site names a code: `host-read` has no --absent option.
-ABSENT_CODES = {"getent": {None: {2}}, "dpkg-query": {None: {1}}, "systemctl": {"is-active": {3}}}
+# C-SWITCH-R2 (2): every row is cited to the tool's own man page, EXIT STATUS section (Ubuntu 24.04: getent glibc 2.39, dpkg 1.22, systemd 255);
+# a code without a citation is not a row, so it stays UNREADABLE.
+#   tool        subcommand  code  citation
+#   getent      (any)       2     getent(1): "One or more supplied key could not be found in the database."
+#   dpkg-query  (any)       1     dpkg-query(1): "The requested query failed either fully or partially, due to no file or package being found"
+#   systemctl   is-active   3     systemctl(1), Exit status table: LSB "program is not running", systemd "unit is not active"
+#   systemctl   is-active   4     systemctl(1), Exit status table: LSB "program or service status is unknown", systemd "no such unit"
+#                                 (a unit not installed yet, e.g. temper-agent before agent-install: seen on cloudbb-14, s58)
+ABSENT_CODES = {"getent": {None: {2}}, "dpkg-query": {None: {1}}, "systemctl": {"is-active": {3, 4}}}
 
 # THE one table of what `host-exec` runs (C-V269-R3, C-STK-R1 1): tool basename -> the argv templates it may have. Every template is EXACT: a slot is a
 # literal (compared by equality, never a pattern) or Pin(<set>), whose value must be a member of the named constant set <set>. The runner is the
@@ -417,7 +430,12 @@ def parse_global(argv):
     c.root, c.trust, c.anchor, c.uid, c.swap, c.term, c.gid = "/", [], None, None, None, 0, None
     i = 0
     wants = {"--root", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap", "--seam-term-after", "--seam-gid"}
-    while i < len(argv) and argv[i].startswith("--") and argv[i] in wants:
+    c.plan = False
+    while i < len(argv) and argv[i].startswith("--") and (argv[i] in wants or argv[i] == "--plan"):
+        if argv[i] == "--plan":
+            c.plan = True
+            i += 1
+            continue
         if i + 1 >= len(argv):
             usage("%s wants a value" % argv[i])
         key, val = argv[i], argv[i + 1]
@@ -1460,6 +1478,70 @@ COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": c
             "host-read": cmd_host_read, "host-exec": cmd_host_exec, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive}
 
 
+# PLAN MODE (C-SWITCH-R3 3). The verbs that only read; every other verb of COMMANDS is a write under --plan (the default is the refusal).
+READ_VERBS = {"canon", "read", "show-from-commit", "host-read"}
+# host-read runs any absolute tool, so under --plan it runs only an argv that EQUALS one entry of PLAN_READS, token for token (C-SWITCH-R7). An entry is a closed
+# template: a literal token matches itself, a slot matches one token by its own type (Rx: a whole-token regex; RootPath: one fixed path under --root). The length must be the
+# template's: no token before, inside or after it is ever skipped, and no suffix, prefix or substring test exists in the table. The tool itself is exact: in production its
+# absolute path is PLAN_TOOLS[name]; under the test seam (refused for uid 0) it is any absolute path whose last component is a name of the table (the fixture's fake tools),
+# chain-checked later like every host-read tool. [guess] the seam rule is the only place a path other than the real one is admitted; what settles it: a verifier run of
+# `host-read -- /tmp/x/nsenter ...` without the seam (RootIoPlanTest pins it).
+class Rx:
+    def __init__(self, pattern):
+        self.pattern = re.compile(pattern, re.ASCII)
+
+    def ok(self, arg, root):
+        return self.pattern.fullmatch(arg) is not None
+
+
+class RootPath:
+    def __init__(self, *paths):
+        self.paths = paths
+
+    def ok(self, arg, root):
+        return arg in [root + p for p in self.paths]
+
+
+PLAN_TOOLS = {"getent": "/usr/bin/getent", "dpkg-query": "/usr/bin/dpkg-query", "systemctl": "/usr/bin/systemctl", "readlink": "/usr/bin/readlink",
+              "sysctl": "/usr/sbin/sysctl", "nsenter": "/usr/bin/nsenter", "temper-terms": "/usr/local/lib/temper-v2/terms/temper-terms"}
+USER_NAME, PACKAGE, TERM_NAME = Rx(r"[a-z_][a-z0-9_-]{0,31}"), Rx(r"[a-z0-9][a-z0-9+.-]{0,63}"), Rx(r"[A-Za-z][A-Za-z0-9_]{0,31}")
+USER_AT, PID, SYSCTL_KEY = Rx(r"user@[0-9]{1,10}\.service"), Rx(r"[1-9][0-9]{0,9}"), Rx(r"[a-z0-9_]+(\.[a-z0-9_]+){0,5}")
+LINK_PATH = RootPath("/etc/systemd/user/default.target.wants/temper-docker.service", "/srv/temper/m2-seed")
+TERMS_FILE, MEMINFO_FILE = RootPath("/etc/temper/terms"), RootPath("/proc/meminfo")
+# (seam_only, tokens): seam_only entries carry the fake-root file options seed-host gives temper-terms only when it runs under a fake root
+PLAN_READS = {
+    "getent": [(False, ("passwd", USER_NAME)), (False, ("group", "docker"))],
+    "dpkg-query": [(False, ("--show", "-f", "${db:Status-Abbrev}", PACKAGE)), (False, ("--show", "-f", "${Version}\\n", PACKAGE))],
+    "systemctl": [(False, ("show", "-p", "Slice", "--value", USER_AT)),
+                  (False, ("is-active", "--user", "-M", "temper@", "temper-agent")),
+                  (False, ("list-units", "--user", "-M", "temper@", "--plain", "--no-legend", "temper-job-*"))],  # no is-active user@N.service: only apply reads it (after its first write)
+    "readlink": [(False, (LINK_PATH,))],
+    "sysctl": [(False, ("-n", SYSCTL_KEY))],
+    "nsenter": [(False, ("-t", PID, "-U", "-n", "--preserve-credentials", "sysctl", "-n", SYSCTL_KEY))],
+    "temper-terms": [(False, ("check",)), (True, ("check", "--terms-file", TERMS_FILE, "--meminfo-file", MEMINFO_FILE)),
+                     (False, ("get", TERM_NAME)), (True, ("get", TERM_NAME, "--terms-file", TERMS_FILE))],
+}
+
+
+def plan_read_admits(seam, root, tool, argv):
+    """True when `tool` (absolute) and the WHOLE of `argv` are one entry of PLAN_READS"""
+    base = tool.rsplit("/", 1)[-1]
+    if base not in PLAN_READS or not (tool.startswith("/") and (seam or tool == PLAN_TOOLS[base])):
+        return False
+    return any((seam or not seam_only) and len(argv) == len(t) and all(s.ok(a, root) if hasattr(s, "ok") else s == a for s, a in zip(t, argv)) for seam_only, t in PLAN_READS[base])
+
+
+def plan_gate(c, sub, args):
+    """under --plan: a verb that is not a read is REFUSED, and host-read only runs an argv of PLAN_READS; nothing has been changed when this answers"""
+    if sub not in READ_VERBS:
+        refuse("plan mode refuses %s: it writes" % sub)
+    if sub == "host-read":
+        root = "/".join([""] + components(c.root, "--root"))
+        root = "" if root == "/" else root
+        if len(args) < 2 or args[0] != "--" or not plan_read_admits(c.anchor is not None, root, args[1], args[2:]):
+            refuse("plan mode refuses host-read %s: not a whole read argv of the plan table" % " ".join(args[1:3]))
+
+
 def one_line(message):
     """A message on stderr is one line whatever it embeds (a tool's stderr, a path): newlines are written as \\n."""
     return message.replace("\r", "\\r").replace("\n", "\\n")
@@ -1487,6 +1569,8 @@ def main(argv):
         sub = c.rest[0]
         if sub not in COMMANDS:
             usage("unknown subcommand %r" % sub)
+        if c.plan:
+            plan_gate(c, sub, c.rest[1:])
         establish(c)
         return COMMANDS[sub](c, c.rest[1:])
     except Done as d:

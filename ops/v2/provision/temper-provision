@@ -43,6 +43,8 @@ V1_LOGIN = "aether"
 TEMPER, TPC = "temper", "tpc"
 TEMPER_GECOS, TPC_GECOS = "temper (provisioned)", "temper drift scratch (provisioned)"
 PACKAGES = ("uidmap", "slirp4netns", "passt")
+DOCKER_PACKAGES = ("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras")
+DOCKER_VERSION = "5:29.10.1-1~ubuntu.24.04~noble"  # C-SWITCH-R4 (a): one docker for every host
 LIB = "/usr/local/lib/temper-v2"  # C-V2-LAYOUT: the whole committed ops/v2 tree lands here, modes from git
 SEED_HOST = LIB + "/provision/seed-host"
 TERMS_SUBDIR = "v2/temper-terms/src/main/python"  # the same tree `temper-install terms` installs
@@ -448,15 +450,48 @@ def allow_bytes(ctx):
     return ("\n".join(crontab_owners(ctx)) + "\n").encode()
 
 
+def docker_pins():
+    return ["%s=%s" % (p, DOCKER_VERSION) for p in DOCKER_PACKAGES]
+
+
+def version_key(version):
+    """the numeric upstream tuple of a dpkg version: the epoch (`5:`) and the revision (the part after the LAST `-`) stripped (`5:29.10.1-1~ubuntu...` -> (29, 10, 1));
+    None when what is left is not dotted decimal numbers (C-SWITCH-R6 4)"""
+    rest = re.sub(r"^[0-9]+:", "", version)
+    upstream = rest.rpartition("-")[0] if "-" in rest else rest
+    return tuple(int(x) for x in upstream.split(".")) if re.fullmatch(r"[0-9]+(\.[0-9]+)*", upstream) else None
+
+
+def in_use(ctx):
+    """what a docker downgrade would kill: uid temper's agent is active or a job unit is loaded (seed-host's reading); no uid temper, nothing runs"""
+    if passwd(ctx, TEMPER) is None:
+        return False
+    if host_read(ctx, "systemctl", "is-active", "--user", "-M", TEMPER + "@", "temper-agent")[0]:
+        return True
+    return bool(host_read(ctx, "systemctl", "list-units", "--user", "-M", TEMPER + "@", "--plain", "--no-legend", "temper-job-*")[1].strip())
+
+
 def plan_packages(ctx, s):
-    present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${db:Status-Abbrev}\\n", *PACKAGES)
-    if present and len(out.split()) == len(PACKAGES) and all(o == b"ii" for o in out.split()):
-        return "SKIP", "packages installed", ""
-    return "DO", "apt-get install -y " + " ".join(PACKAGES), "apt-get remove " + " ".join(PACKAGES) + " (only if absent before)"
+    """SKIP when the rootless packages are installed and the three docker packages are ALL at DOCKER_VERSION; DO otherwise. A docker NEWER than the pin is a downgrade:
+    DO only when in_use() says nothing runs, else REFUSE naming both versions (C-SWITCH-R5 3)"""
+    present, out = host_read(ctx, "dpkg-query", "--show", "-f", "${db:Status-Abbrev}|${Version}\\n", *PACKAGES, *DOCKER_PACKAGES)
+    rows = [l.split(b"|", 1) for l in out.split(b"\n") if l.strip()] if present else []
+    if len(rows) == len(PACKAGES) + len(DOCKER_PACKAGES) and all(len(r) == 2 and r[0].strip() == b"ii" for r in rows):
+        installed = [r[1].decode("utf-8", "replace").strip() for r in rows[len(PACKAGES):]]
+        if all(v == DOCKER_VERSION for v in installed):
+            return "SKIP", "packages installed, docker at " + DOCKER_VERSION, ""
+        pin = version_key(DOCKER_VERSION)
+        unparsed = [v for v in installed if version_key(v) is None]
+        if unparsed:
+            return "REFUSE", "the installed docker version %s does not parse (epoch, dotted decimal upstream, revision): it cannot be compared with the pin %s" % (unparsed[0], DOCKER_VERSION), ""
+        newer = [v for v in installed if version_key(v) > pin]
+        if newer and in_use(ctx):
+            return "REFUSE", "docker %s is installed, newer than the pin %s, and the host is in use (the agent is active or a job unit is loaded): a downgrade is not made on a busy host" % (newer[0], DOCKER_VERSION), ""
+    return "DO", "apt-get install -y --allow-downgrades " + " ".join(list(PACKAGES) + docker_pins()), "apt-get remove " + " ".join(PACKAGES) + " (only if absent before)"
 
 
 def act_packages(ctx, s):
-    ctx.run("apt-get", "install", "-y", *PACKAGES)
+    ctx.run("apt-get", "install", "-y", "--allow-downgrades", *PACKAGES, *docker_pins())
 
 
 def plan_allow(ctx, s):

@@ -75,7 +75,7 @@ final class SeedHostFixture {
         plant("etc/subgid", "temper:100000:65536\n");
         plant("etc/temper/provisioned", "temper " + UID_T + "\n");
         plant("etc/temper/host-gates.rows", "# fixture rows\nrow one\n");
-        plant("var/lib/fake-dpkg", "uidmap\nslirp4netns\npasst\n");
+        plant("var/lib/fake-dpkg", "uidmap\nslirp4netns\npasst\ndocker-ce=5:29.10.1-1~ubuntu.24.04~noble\ndocker-ce-cli=5:29.10.1-1~ubuntu.24.04~noble\ndocker-ce-rootless-extras=5:29.10.1-1~ubuntu.24.04~noble\n");
         plant("sys/kernel/security/apparmor/profiles", "rootlesskit (enforce)\n");
         // the stock Ubuntu 24.04 shape: the systemd package ships /etc/xdg/systemd/user as a symlink to ../../systemd/user (cloudbb-14, 2026-12-09)
         Files.createDirectories(root.resolve("etc/xdg/systemd"));
@@ -187,7 +187,11 @@ final class SeedHostFixture {
                   esac
                 done
                 for p in "${pk[@]}"; do
-                  if grep -qx "$p" "$ROOT/var/lib/fake-dpkg" 2>/dev/null; then printf 'ii '; else echo "dpkg-query: no packages found matching $p" >&2; rc=1; fi
+                  line=$(grep -E "^$p(=|$)" "$ROOT/var/lib/fake-dpkg" 2>/dev/null | head -1)
+                  if [ -n "$line" ]; then
+                    ver=${line#*=}; [ "$ver" = "$line" ] && ver=1.0
+                    out=${fmt//'${db:Status-Abbrev}'/ii }; out=${out//'${Version}'/$ver}; printf '%b' "$out"
+                  else echo "dpkg-query: no packages found matching $p" >&2; rc=1; fi
                 done
                 exit $rc
                 """);
@@ -211,7 +215,7 @@ final class SeedHostFixture {
                   show*) cat "$WORK/slice.effective" 2>/dev/null || echo user.slice; exit 0;;
                   restart*) echo temper.slice > "$WORK/slice.effective"; echo "$$" > "$WORK/agent.pid"; [ -e "$WORK/child.range" ] && echo "32768 49151" > "$WORK/child.range"; exit 0;;
                   is-active*user@1001.service*) [ -e "$WORK/usermgr.inactive" ] && { echo inactive; exit 3; }; echo active; exit 0;;
-                  is-active*) [ -e "$WORK/agent.active" ] && { echo active; exit 0; }; echo inactive; exit 3;;
+                  is-active*) [ -e "$WORK/agent.active" ] && { echo active; exit 0; }; echo inactive; exit 4;;  # a fresh host: temper-agent is not installed yet, systemd 255 answers 4 "no such unit" (C-SWITCH-R2, seen on cloudbb-14)
                   list-units*) [ -e "$WORK/jobs.loaded" ] && cat "$WORK/jobs.loaded"; exit 0;;
                 esac
                 exit 0
@@ -278,6 +282,7 @@ final class SeedHostFixture {
                 while [ $i -lt $# ]; do
                   case ${args[$i]} in
                     --root|--seam-anchor|--seam-uid|--trust|--seam-swap|--seam-term-after) i=$((i+2));;
+                    --plan) i=$((i+1));;
                     *) break;;
                   esac
                 done
