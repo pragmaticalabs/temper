@@ -245,15 +245,15 @@ class KeysHostTest {
         assertThat(fx.noKeyFiles()).isTrue();
     }
 
-    // ---- an unfinished mint (CTO 2026-12-10 ruling 2): no repair verb; the next mint refuses and prints the manual fix ----
+    // ---- a stopped mint is RESTARTABLE (CTO 2026-12-10, ruling 2 revised): a re-run finishes it with the key temperd.env holds, no new secret ----
 
     @Test
-    void aMintStoppedBetweenItsRenames_isRefusedOnTheNextMintWithAFixThatWorks() throws Exception {
+    void aMintStoppedBetweenItsRenames_isFinishedByARerunWithTheSameKey() throws Exception {
         var fx = new KeysFixture(tmp);
         var dir = fx.generated();
         var bigboy = Files.readAllBytes(dir.resolve("bigboy.tar"));
 
-        // the second rename (bigboy.tar) fails for real: the mint stops after temperd.env was replaced
+        // the second rename (bigboy.tar) fails for real: the mint stops after temperd.env was replaced, before either tar
         Files.delete(dir.resolve("bigboy.tar"));
         Files.createDirectory(dir.resolve("bigboy.tar"));
 
@@ -263,51 +263,87 @@ class KeysHostTest {
         Files.delete(dir.resolve("bigboy.tar"));
         Files.write(dir.resolve("bigboy.tar"), bigboy);
         Files.setPosixFilePermissions(dir.resolve("bigboy.tar"), PosixFilePermissions.fromString("rw-------"));
-        assertThat(Files.readString(dir.resolve("temperd.env"))).as("<<the first rename landed>>").contains("TERRA_API_KEYS__CLOUDBB_14__KEY=");
-        assertThat(dir.resolve("agent-cloudbb-14.tar")).doesNotExist();
 
-        for (var name : List.of("cloudbb-14", "cloudbb-15")) {
-            var again = fx.host(dir, name);
+        var env = Files.readString(dir.resolve("temperd.env"));
+        var key = KeysFixture.hostKey(dir, "cloudbb-14");
 
-            assertThat(again.rc()).as("<<" + name + " after the stopped mint>>" + again.text()).isEqualTo(1);
-            assertThat(again.err()).contains("a mint did not finish").contains("host cloudbb-14").contains("bigboy.tar does not carry it")
-                                   .contains("grep -v '^TERRA_API_KEYS__CLOUDBB_14__'");
-        }
+        assertThat(dir.resolve("agent-cloudbb-14.tar")).as("<<stopped before the agent tar>>").doesNotExist();
 
-        applyFix(fx, dir, fx.host(dir, "cloudbb-15").err());
+        var other = fx.host(dir, "cloudbb-15");
 
-        assertThat(fx.host(dir, "cloudbb-14").rc()).as("<<the fix, then the mint again>>").isZero();
+        assertThat(other.rc()).as("<<another host waits for the stopped one>>" + other.text()).isEqualTo(1);
+        assertThat(other.err()).contains("finish it first").contains("temper-keys host " + dir + " cloudbb-14");
+
+        var rerun = fx.host(dir, "cloudbb-14");
+
+        assertThat(rerun.rc()).as(rerun.text()).isZero();
+        assertThat(rerun.out()).contains("finished the stopped mint of host cloudbb-14").contains("no new secret");
+        assertRebuiltFrom(dir, env, key);
         assertThat(fx.place(KeysFixture.bigboyTar(dir), "--live", TIP).rc()).isZero();
     }
 
     @Test
-    void aMintStoppedBeforeItsAgentTar_isRefusedOnTheNextMintWithAFixThatWorks() throws Exception {
+    void aMintStoppedBeforeItsAgentTar_isFinishedByARerunWithTheSameKey() throws Exception {
         var fx = new KeysFixture(tmp);
         var dir = fx.generated();
 
         assertThat(fx.host(dir, "cloudbb-14").rc()).isZero();
-        // the state of a stop between the second and the third rename: temperd.env and bigboy.tar carry the host, its agent tar is absent
+        // the state a stop between the second and the third rename leaves: temperd.env and bigboy.tar carry the host, its agent tar is absent
         Files.delete(dir.resolve("agent-cloudbb-14.tar"));
 
-        var again = fx.host(dir, "cloudbb-15");
+        var env = Files.readString(dir.resolve("temperd.env"));
+        var rerun = fx.host(dir, "cloudbb-14");
 
-        assertThat(again.rc()).as(again.text()).isEqualTo(1);
-        assertThat(again.err()).contains("agent-cloudbb-14.tar is absent").contains("grep -v '^TERRA_API_KEYS__CLOUDBB_14__'");
-
-        applyFix(fx, dir, again.err());
-
-        assertThat(fx.host(dir, "cloudbb-14").rc()).isZero();
-        assertThat(fx.host(dir, "cloudbb-15").rc()).isZero();
-        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(dir.resolve("temperd.env")))).as("<<the fix keeps 0600>>").isEqualTo("rw-------");
+        assertThat(rerun.rc()).as(rerun.text()).isZero();
+        assertRebuiltFrom(dir, env, KeysFixture.hostKey(dir, "cloudbb-14"));
+        assertThat(fx.host(dir, "cloudbb-14").rc()).as("<<finished, so a duplicate again>>").isEqualTo(1);
     }
 
-    /// The printed fix line, run by the owner's shell: everything before ` && temper-keys host` (the test then runs the mint itself).
-    private static void applyFix(KeysFixture fx, Path dir, String err) throws Exception {
-        var line = err.lines().filter(l -> l.startsWith("  ( umask 077;")).findFirst().orElseThrow(() -> new AssertionError("no fix line in: " + err));
-        var shell = line.substring(0, line.indexOf(" && temper-keys host")).strip();
-        var p = new ProcessBuilder("/bin/sh", "-c", shell).redirectErrorStream(true).start();
+    @Test
+    void aHostATarCarriesButTemperdEnvDoesNot_isRefused_theReverseHalfState() throws Exception {
+        var fx = new KeysFixture(tmp);
+        var dir = fx.generated();
 
-        assertThat(p.waitFor()).as(new String(p.getInputStream().readAllBytes())).isZero();
+        assertThat(fx.host(dir, "cloudbb-14").rc()).isZero();
+
+        var dropped = Files.readAllLines(dir.resolve("temperd.env")).stream().filter(l -> !l.contains("CLOUDBB_14")).map(l -> l + "\n")
+                           .collect(java.util.stream.Collectors.joining());
+
+        Files.writeString(dir.resolve("temperd.env"), dropped);
+
+        var before = snapshot(dir);
+        var both = fx.host(dir, "cloudbb-14");
+
+        assertThat(both.rc()).as("<<both tars carry it, temperd.env does not>>" + both.text()).isEqualTo(1);
+        assertThat(both.err()).contains("not in").contains("temperd.env");
+        assertThat(snapshot(dir)).isEqualTo(before);
+
+        // the agent tar alone: bigboy.tar rebuilt without the host by another mint first
+        assertThat(fx.host(dir, "cloudbb-15").rc()).isZero();
+
+        var tarOnly = fx.host(dir, "cloudbb-14");
+
+        assertThat(tarOnly.rc()).as("<<only agent-cloudbb-14.tar carries it>>" + tarOnly.text()).isEqualTo(1);
+    }
+
+    /// A finished re-run: temperd.env is byte-for-byte what the stopped mint left (no new secret), bigboy.tar carries exactly it, and the agent tar
+    /// carries exactly the entry's key.
+    private static void assertRebuiltFrom(Path dir, String env, String key) throws Exception {
+        assertThat(Files.readString(dir.resolve("temperd.env"))).as("<<no new secret>>").isEqualTo(env);
+        assertThat(member(dir.resolve("bigboy.tar"), "temperd.env")).isEqualTo(env);
+        assertThat(member(dir.resolve("agent-cloudbb-14.tar"), "agent.env")).as("<<the rebuilt tar's key is temperd.env's>>").isEqualTo("TEMPER_AGENT_KEY=" + key + "\n");
+        assertThat(member(dir.resolve("agent-cloudbb-14.tar"), "agent.host")).isEqualTo("cloudbb-14\n");
+        for (var name : List.of("temperd.env", "bigboy.tar", "agent-cloudbb-14.tar")) {
+            assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(dir.resolve(name)))).as(name).isEqualTo("rw-------");
+        }
+    }
+
+    private static String member(Path tar, String name) throws Exception {
+        var p = new ProcessBuilder("tar", "xOf", tar.toString(), name).start();
+        var text = new String(p.getInputStream().readAllBytes());
+
+        assertThat(p.waitFor()).as("tar xOf " + tar + " " + name).isZero();
+        return text;
     }
 
     private static List<String> names(Path tar) throws Exception {
