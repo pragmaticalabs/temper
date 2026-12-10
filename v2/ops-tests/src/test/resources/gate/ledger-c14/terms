@@ -1,0 +1,67 @@
+schema = 1
+host = "cloudbb-14"
+controller = false
+memtotal = 32749125632
+
+[m]
+value = 0.25
+provisional = true
+basis = "D585 guess"
+
+[terms.arc_cap]
+value = 0
+provisional = true
+measured_in = "none"
+basis = "read 2026-12-08 by the temper lead: no ZFS on this host"
+
+[terms.L]
+value = 3221225472
+provisional = true
+measured_in = "none"
+basis = "user.slice holds the admin's and aether's login sessions only (21 MiB now) plus room for one interactive build, lead guess; m=0.25"
+
+[terms.t_L]
+value = 1073741824
+provisional = true
+measured_in = "none"
+basis = "temper's own login sessions only (the manager sits in temper.slice); lead guess"
+
+[terms.S]
+value = 2147483648
+provisional = true
+measured_in = "none"
+basis = "system.slice pinned ~0.3 GiB now (sshd, journald, the system docker idle), x(1+m) and room; m=0.25"
+
+[terms.S_min]
+value = 2147483648
+provisional = true
+measured_in = "none"
+basis = "D724 guess"
+
+[terms.reserve]
+value = 2147483648
+provisional = true
+measured_in = "none"
+basis = "pinned uncharged now ~0.13 GiB (SUnreclaim), sized as the 64 GiB S0 host's 2.06 GiB for container kernel memory; m=0.25"
+
+[terms.watermark]
+value = 134950912
+provisional = true
+measured_in = "none"
+basis = "read 2026-12-08 by the temper lead: zoneinfo high 32947 pages x4096"
+
+[terms.A]
+value = 1610625081
+provisional = true
+measured_in = "S2"
+basis = "AgentPinnedPeak over S2 tests, +50%"
+
+[terms.disk_floor]
+value = 53687091200
+provisional = true
+measured_in = "none"
+basis = "D732 guess; / has 615 GB free"
+
+[drift]
+min_free_kbytes = 67584
+watermark_scale_factor = 10

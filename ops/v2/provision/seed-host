@@ -54,6 +54,7 @@ DOCKER_PACKAGES = ("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras")  #
 APPARMOR_PROFILES = "/sys/kernel/security/apparmor/profiles"
 INPUT_DIR = "/etc/temper"
 ROWS_PATH, TERMS_PATH, LEDGER = INPUT_DIR + "/host-gates.rows", INPUT_DIR + "/terms", INPUT_DIR + "/ledger"
+EXCEPTIONS_PATH = INPUT_DIR + "/exceptions"  # the provisioner's (C-SWITCH-R10): read here only to fold into field 3 of the ledger line (C-SWITCH-R10c1)
 PROVISIONED = INPUT_DIR + "/provisioned"
 MEMINFO_SEAM = "/proc/meminfo"  # only the NAME of the live-memory file a fake root gives temper-terms as its --meminfo-file: this script never opens it
 Q_MIN = 8 << 30
@@ -72,6 +73,7 @@ STAGES = ("S2", "S3")
 HOST_RANGE, DOCKER_RANGE = (49152, 60999), (32768, 49151)
 RANGE_KEY = "net.ipv4.ip_local_port_range"
 PORTS_CONF = "/etc/sysctl.d/90-temper-ports.conf"
+LEDGER_FORM = "/usr/local/lib/temper-v2/gate/lib/ledger_form.py"  # LIB code (ops/v2/gate/lib/ledger_form.py): its rows_digest is field 3 (C-SWITCH-R10c1); read, never written
 WRAPPER = "/usr/local/lib/temper-v2/lib/dockerd-narrow"  # LIB code (ops/v2/lib/dockerd-narrow), installed by the installer: referenced here, never written or removed
 DOCKER_DROPIN = "/etc/systemd/user/temper-docker.service.d/dockerd.conf"
 SYSTEM = "/etc/systemd/system"
@@ -207,6 +209,17 @@ def real_root(root):
 
 def md5(data):
     return hashlib.md5(data).hexdigest()
+
+
+def rows_digest(ctx, rows, exceptions):
+    """Field 3 of a ledger line: ledger_form.rows_digest (C-SWITCH-R10c1), from the installed LIB copy (LEDGER_FORM: the file the gate loads, which the
+    provisioner's gate-files step installs before seed-host runs), read through root-io (a link or a foreign owner refuses) and run from those bytes."""
+    source = read_bytes(ctx, LEDGER_FORM)
+    if source is None:
+        raise Refuse("%s is absent: the installer has not installed LIB" % LEDGER_FORM)
+    namespace = {"__name__": "ledger_form"}
+    exec(compile(source, LEDGER_FORM, "exec", dont_inherit=True), namespace)
+    return namespace["rows_digest"](rows, exceptions or b"")
 
 
 # ---- root-io: the one way this script reads the trusted host or writes it --------------------------------------------------------
@@ -430,11 +443,11 @@ def ledger_lines(ctx):
 
 
 def installed_digests(ctx):
-    """(md5 of the rows, md5 of the terms) as INSTALLED, read back through root-io"""
+    """(field 3: the rows with the exceptions file folded in (C-SWITCH-R10c1), md5 of the terms) as INSTALLED, read back through root-io"""
     rows = read_bytes(ctx, ROWS_PATH)
     if rows is None:
         raise Refuse("%s is absent: the provisioner has not installed the rows" % ROWS_PATH)
-    return md5(rows), md5(read_bytes(ctx, TERMS_PATH) or b"")
+    return rows_digest(ctx, rows, read_bytes(ctx, EXCEPTIONS_PATH)), md5(read_bytes(ctx, TERMS_PATH) or b"")
 
 
 def file_state(ctx, row, want):

@@ -82,6 +82,8 @@ final class SeedHostFixture {
         Files.createSymbolicLink(root.resolve("etc/xdg/systemd/user"), Path.of("../../systemd/user"));
         Files.createDirectories(root.resolve("home/temper"));
         plant(WRAPPER, "#!/bin/sh\nexec dockerd \"$@\"\n");
+        // the installed ledger grammar (LIB/gate/lib/ledger_form.py, the real file): seed-host folds the exceptions file into ledger field 3 with its rows_digest (C-SWITCH-R10c1)
+        plant("usr/local/lib/temper-v2/gate/lib/ledger_form.py", Files.readString(Path.of("..", "..", "ops", "v2", "gate", "lib", "ledger_form.py").toAbsolutePath().normalize()));
         Files.setPosixFilePermissions(root.resolve(WRAPPER), PosixFilePermissions.fromString("rwxr-xr-x"));
         writeTools();
         writeTerms();

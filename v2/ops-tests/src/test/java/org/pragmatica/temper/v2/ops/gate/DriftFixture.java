@@ -269,13 +269,29 @@ final class DriftFixture implements AutoCloseable {
         put("proc/self/mountinfo", mountinfo);
     }
 
-    /// The ledger's one line in the grammar of `ledger_form.py`: `<UTC> <act> <md5 rows> <md5 terms> <rev> <sha>` (C-134N 3).
+    /// The ledger's one line in the grammar of `ledger_form.py`: `<UTC> <act> <md5 rows> <md5 terms> <rev> <sha>` (C-134N 3). Field 3 folds in the box's
+    /// etc/temper/exceptions when it holds bytes (C-SWITCH-R10c1), as the act that installed it writes it: call again after an exceptions edit.
     void writeLedger(String rev) throws Exception {
         put("etc/temper/ledger", ledgerLine(rev) + "\n");
     }
 
     String ledgerLine(String rev) throws Exception {
-        return "2026-12-01T00:00:00Z first-act %s %s %s %s".formatted(md5("rows\n"), md5("terms\n"), rev, SHA);
+        return "2026-12-01T00:00:00Z first-act %s %s %s %s".formatted(rowsDigest(), md5("terms\n"), rev, SHA);
+    }
+
+    /// Field 3, computed here independently of `ledger_form.rows_digest`: md5(rows) when exceptions are absent or empty, else
+    /// md5(rows + "\0temper-exceptions\0" + exceptions) (C-SWITCH-R10c1).
+    private String rowsDigest() throws Exception {
+        var exceptions = root.resolve("etc/temper/exceptions");
+        var rows = "rows\n".getBytes();
+        var digest = MessageDigest.getInstance("MD5");
+
+        digest.update(rows);
+        if (Files.exists(exceptions) && Files.size(exceptions) > 0) {
+            digest.update("\0temper-exceptions\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            digest.update(Files.readAllBytes(exceptions));
+        }
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     /// A pid of the uid: its status, cgroup and user-namespace link.

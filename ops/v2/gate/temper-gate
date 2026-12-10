@@ -34,6 +34,7 @@ PREFIX = "/usr/local/lib/temper-v2"  # C-V2-LAYOUT: the one root-owned install p
 GATE_AT, LIB_AT = "gate/temper-gate", "gate/lib"  # the ONE place the lib directory is named (drift-read names the same directory: LIB_DIR)  # relative to the prefix, as in the repo's ops/v2
 INPUT_DIR = "/etc/temper"
 ROWS, TERMS, LEDGER = "host-gates.rows", "terms", "ledger"
+EXCEPTIONS = "exceptions"  # S3's exception rows (C-SWITCH-R10): folded into the ledger's rows md5 (C-SWITCH-R10c1); absent is empty
 CGROUP_ROOT = "/sys/fs/cgroup"
 SYSTEMCTL_TIMEOUT = 10
 EXEC_ENV = {"PATH": "/usr/sbin:/usr/bin", "LANG": "C"}
@@ -292,10 +293,13 @@ def write_flushed(stream, name, text):
 # READER-END
 
 
-def read_checked(env, name):
-    """One installed input, read by the one reader. Absent and unreadable both refuse 83 (each with its own words)."""
+def read_checked(env, name, absent=None):
+    """One installed input, read by the one reader. Absent refuses 83, unless the input may be absent (`absent`: what an absent one reads as, the
+    exceptions file's b""); unreadable refuses 83 (each with its own words)."""
     state, data = host_read(INPUT, env.path(INPUT_DIR + "/" + name), env.owner)
     if state == ABSENT:
+        if absent is not None:
+            return absent
         raise Refusal(83, "%s absent" % name)
     return data
 
@@ -315,24 +319,27 @@ def read_sources(env):
     strict_text, the one strict reader."""
     check_install(env)
     rows, terms, ledger = (read_checked(env, n) for n in (ROWS, TERMS, LEDGER))
-    recorded_md5s = load_ledger_form(env)(ledger)
+    exceptions = read_checked(env, EXCEPTIONS, absent=b"")  # absent is empty (no rows); unreadable refuses 83
+    form = load_ledger_form(env)
+    recorded_md5s = form["ledger_last_line"](ledger)
     if recorded_md5s is None:
         raise Refusal(83, "ledger is not well formed (a line, or the ending newline)")
-    for name, data, recorded in zip((ROWS, TERMS), (rows, terms), recorded_md5s):
-        if hashlib.md5(data).hexdigest() != recorded:
-            raise Refusal(83, "%s differs from the ledger's last line" % name)
+    for name, digest, recorded in ((ROWS, form["rows_digest"](rows, exceptions), recorded_md5s[0]),
+                                   (TERMS, hashlib.md5(terms).hexdigest(), recorded_md5s[1])):
+        if digest != recorded:
+            raise Refusal(83, "%s differs from the ledger's last line%s" % (name, " (" + EXCEPTIONS + " folded in)" if name == ROWS else ""))
     return parse_input(ROWS, rows)
 
 
 def load_ledger_form(env):
-    """THE load site of lib code (C-V227-R1): `ledger_last_line`, from the lib source the checked reader returned, run from those bytes.
+    """THE load site of lib code (C-V227-R1): {name: function} of `ledger_last_line` and `rows_digest`, from the lib source the checked reader returned, run from those bytes.
     No import system, so no bytecode cache is read or written; nothing of the lib runs before the reader has checked its directory and
     file. A source that does not compile, or lacks the function, is not a Refusal here: the one catch-all makes it 83."""
     path = os.path.join(env.lib, "ledger_form.py")
     state, source = host_read(CODE, (path, env.lib_top), env.lib_owner)
     namespace = {"__name__": "ledger_form"}
     exec(compile(source, path, "exec", dont_inherit=True), namespace)
-    return namespace["ledger_last_line"]
+    return {name: namespace[name] for name in ("ledger_last_line", "rows_digest")}
 
 
 def id_token(token):

@@ -97,6 +97,36 @@ class ProvisionSeedTest {
     }
 
     @Test
+    void aPolkitExceptionFromTheFlagIsJudgedAndWritten() throws Exception {
+        ProvisionSeedScenarios.aPolkitExceptionFromTheFlagIsJudgedAndWritten(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aPolkitExceptionWhoseFileDoesNotHashToTheRowIsRefused() throws Exception {
+        ProvisionSeedScenarios.aPolkitExceptionWhoseFileDoesNotHashToTheRowIsRefused(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aPolkitExceptionThatIsNotAccountPathSha256IsAUsageError() throws Exception {
+        ProvisionSeedScenarios.aPolkitExceptionThatIsNotAccountPathSha256IsAUsageError(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aGroupExceptionFromTheFlagIsJudgedAndWritten() throws Exception {
+        ProvisionSeedScenarios.aGroupExceptionFromTheFlagIsJudgedAndWritten(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void anAttestedPolkitExceptionCoversAnUnreadFileAndIsPrintedApart() throws Exception {
+        ProvisionSeedScenarios.anAttestedPolkitExceptionCoversAnUnreadFileAndIsPrintedApart(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void aPolkitExceptionFileThatHoldsRowsIsKept() throws Exception {
+        ProvisionSeedScenarios.aPolkitExceptionFileThatHoldsRowsIsKept(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
     void aWorldWritableEtcTemperIsRefusedAndNothingIsWritten() throws Exception {
         ProvisionSeedScenarios.aWorldWritableEtcTemperIsRefusedByTheRealReader(ProvisionFixture.SCRIPT, work);
     }

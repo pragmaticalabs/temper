@@ -118,7 +118,7 @@ public final class GateFixture {
     static final String SHA = "0123456789abcdef0123456789abcdef01234567";
 
     GateFixture install(String act) throws IOException {
-        var line = "2026-12-04T00:00:00Z %s %s %s rev0 %s\n".formatted(act, md5("host-gates.rows"), md5("terms"), SHA);
+        var line = "2026-12-04T00:00:00Z %s %s %s rev0 %s\n".formatted(act, rowsDigest(), md5("terms"), SHA);
         var ledger = root.resolve("etc/temper/ledger");
 
         Files.writeString(ledger,
@@ -309,9 +309,30 @@ public final class GateFixture {
         }
     }
 
+    /// Field 3 by C-SWITCH-R10c1, written here apart from ledger_form.rows_digest: md5 of the rows when /etc/temper/exceptions is absent or empty, else
+    /// md5(rows + "\0temper-exceptions\0" + exceptions).
+    String rowsDigest() throws IOException {
+        var exceptions = root.resolve("etc/temper/exceptions");
+        var rows = Files.readAllBytes(root.resolve("etc/temper/host-gates.rows"));
+
+        if (!Files.exists(exceptions) || Files.size(exceptions) == 0) {
+            return md5Of(rows);
+        }
+        var out = new java.io.ByteArrayOutputStream();
+
+        out.write(rows);
+        out.write("\0temper-exceptions\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        out.write(Files.readAllBytes(exceptions));
+        return md5Of(out.toByteArray());
+    }
+
     private String md5(String name) throws IOException {
+        return md5Of(Files.readAllBytes(root.resolve("etc/temper/" + name)));
+    }
+
+    private static String md5Of(byte[] bytes) {
         try {
-            var digest = MessageDigest.getInstance("MD5").digest(Files.readAllBytes(root.resolve("etc/temper/" + name)));
+            var digest = MessageDigest.getInstance("MD5").digest(bytes);
 
             return "%032x".formatted(new BigInteger(1, digest));
         } catch (NoSuchAlgorithmException e) {

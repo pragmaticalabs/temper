@@ -84,6 +84,8 @@ final class ProvisionFixture {
         Files.writeString(gate.resolve("temper-gate"), "#!/usr/bin/python3 -IS\n# the broker, stand-in\n");
         Files.writeString(gate.resolve("lib/drift-read"), "#!/usr/bin/python3 -IS\n# drift-read, stand-in\n");
         Files.writeString(gate.resolve("lib/controller-hosts"), "#!/usr/bin/python3 -IS\n# controller-hosts, stand-in\n");
+        // the real ledger grammar: the provisioner folds the exceptions file into ledger field 3 with its rows_digest, read from this commit (C-SWITCH-R10c1)
+        Files.copy(Path.of("..", "..", "ops", "v2", "gate", "lib", "ledger_form.py").toAbsolutePath().normalize(), gate.resolve("lib/ledger_form.py"));
         Files.writeString(gate.resolve("rows/host-gates.rows"),
                           "# rows <T> <A> <D>\nid: c1\nkind: read\nact: gate /usr/local/lib/temper-v2/gate/drift-read | target: uid <T> sha256:<D>\n");
         Files.createDirectories(src.resolve("ops/v2/lib"));

@@ -177,6 +177,7 @@ def six_field_line(rows="a" * 32, terms="b" * 32, rev="pin"):
 
 def ledger_rules_a_line_not_of_the_six_field_form_is_unread():
     m.md5_nofollow = lambda p: "a" * 32
+    m.installed_rows_digest = lambda rows_digest: "a" * 32
     ok = six_field_line()
     for text in ("", "\n  \n", "a b c\n", ok.rstrip("\n"), ok[:-1] + "d\n", "older " + ok, ok.replace(" pin ", " pin x "),
                  "2026-12-01T00:00:00Z first-act %s %s %s pin deadbeef\n" % ("a" * 32, "b" * 32, "b" * 32), six_field_line() + "\n",
@@ -187,6 +188,7 @@ def ledger_rules_a_line_not_of_the_six_field_form_is_unread():
 
 def ledger_rules_the_last_line_governs_and_the_six_field_line_is_the_form():
     m.md5_nofollow = lambda p: {m.INPUTS[0]: "a" * 32, m.INPUTS[1]: "b" * 32}[p]
+    m.installed_rows_digest = lambda rows_digest: "a" * 32
     plant_ledger(six_field_line(rev="older") + six_field_line(rev="old") + six_field_line(rev="pin"))
     m.ledger_rules(m.Obs(), "pin", False)
     plant_ledger(six_field_line(rev="pin") + six_field_line(rev="other"))
@@ -202,9 +204,11 @@ def ledger_rules_an_installed_input_whose_md5_is_not_the_ledgers_is_refused_nami
     plant_ledger(six_field_line())
     want = {m.INPUTS[0]: "a" * 32, m.INPUTS[1]: "b" * 32}
     m.md5_nofollow = lambda p: want[p]
+    m.installed_rows_digest = lambda rows_digest: want[m.INPUTS[0]]  # field 3 as installed (C-SWITCH-R10c1; its own checks: ledger_rules_field_3_...)
     m.ledger_rules(m.Obs(), "pin", True)  # every input matches: no refusal
     for bad in m.INPUTS:
         m.md5_nofollow = lambda p, b=bad: "other" if p == b else want[p]
+        m.installed_rows_digest = lambda rows_digest, b=bad: "other" if b == m.INPUTS[0] else want[m.INPUTS[0]]
         try:
             m.ledger_rules(m.Obs(), "pin", True)
         except m.Refused as e:
@@ -250,6 +254,14 @@ def polkit_half_closed_parenthesis_is_unread():
     raises(m.Unread, m.polkit_who, '(subject.isInGroup("wheel")')
     raises(m.Unread, m.polkit_who, '(subject.user == "a""')  # never closes (the last quote opens a string): not the user a
     eq(m.polkit_who('(subject.isInGroup("wheel"))'), frozenset([("g", "wheel")]))
+
+
+def polkit_group_call_with_a_space_before_its_parenthesis_reads_the_group():
+    # Ubuntu desktop rules (gnome-control-center, NetworkManager, gtk.vfs) write `subject.isInGroup ("sudo")`: JavaScript allows the space
+    eq(m.polkit_who('subject.isInGroup ("sudo")'), frozenset([("g", "sudo")]))
+    eq(m.polkit_who('subject.isInGroup ( "g" ) && subject.local'), frozenset([("g", "g")]))
+    eq(m.polkit_who('(subject.isInGroup ("sudo") || subject.isInGroup ("netdev"))'), frozenset([("g", "sudo"), ("g", "netdev")]))
+    raises(m.Unread, m.polkit_who, 'subject.isInGroupX ("sudo")')
 
 
 def polkit_result_used_in_a_form_it_cannot_follow_is_unread():
@@ -481,14 +493,14 @@ def polkit_returns_a_block_closed_without_a_semicolon_leaves_no_condition_behind
 
 
 def polkit_returns_a_brace_in_a_string_is_not_a_block_edge():
-    code = 'if (subject.user == "a") { var s = "}"; return polkit.Result.YES; }'
-    eq(m.polkit_returns("r", code), [("YES", ['subject.user == "a"'])])
+    code = 'if (subject.user == "a") { if (action.id == "}") return polkit.Result.NO; return polkit.Result.YES; }'
+    eq(m.polkit_returns("r", code), [("NO", ['subject.user == "a"', 'action.id == "}"']), ("YES", ['subject.user == "a"'])])
 
 
 def polkit_returns_a_closing_brace_ends_the_single_statements_open_inside_its_block():
-    one = 'if (subject.user == "a") { if (x) return polkit.Result.NO }\nreturn polkit.Result.YES;'
-    eq(m.polkit_returns("r", one), [("NO", ['subject.user == "a"', "x"]), ("YES", [])])
-    two = 'if (subject.user == "a") { if (x) f(); else return polkit.Result.NO }\nreturn polkit.Result.YES;'
+    one = 'if (subject.user == "a") { if (subject.local) return polkit.Result.NO }\nreturn polkit.Result.YES;'
+    eq(m.polkit_returns("r", one), [("NO", ['subject.user == "a"', "subject.local"]), ("YES", [])])
+    two = 'if (subject.user == "a") { if (subject.local) ; else return polkit.Result.NO }\nreturn polkit.Result.YES;'
     eq(m.polkit_returns("r", two), [("NO", ['subject.user == "a"']), ("YES", [])])
 
 
@@ -611,8 +623,14 @@ def compare_names_the_held_back_names_only_when_there_are_some():
         eq("held back" in buf.getvalue(), want, repr(held))
 
 
+def rule(body):
+    return "polkit.addRule(function(action, subject) {\n%s\n});\n" % body
+
+
 def plant_polkit(files):
-    """The first polkit rule dir lists `files` ({name: text}), the second is empty."""
+    """The first polkit rule dir lists `files` ({name: text}; a text that adds no rule is a rule's body, wrapped in one), the second is empty."""
+    files = {n: t if "polkit.add" in t else rule(t) for n, t in files.items()}
+
     def read(p, k="file"):
         if k == "list":
             return m.Got(m.READ, sorted(files) if p == m.POLKIT_RULE_DIRS[0] else [], None, "")
@@ -634,7 +652,7 @@ def reach_polkit_reads_only_files_named_rules():
 
 def reach_polkit_an_admin_rule_names_its_users_and_groups_and_only_an_admin_rule_does():
     v = plant_polkit({"b.rules": 'polkit.addAdminRule(function(a, s) { return ["unix-user:bob", "unix-group:wheel"]; });',
-                      "c.rules": 'var x = "unix-user:bob";'})
+                      "c.rules": 'if (action.id == "unix-user:bob") return polkit.Result.NO;'})
     e = m.Edges()
     m.reach_polkit(e, v)
     eq(dict(e.table), {"u:bob": BOB_TO_ROOT,
@@ -652,6 +670,113 @@ def reach_polkit_an_unknown_result_is_unread_a_denial_grants_nothing_an_uncondit
 
 def polkit_who_a_conjunction_of_group_terms_admits_what_its_first_group_term_admits():
     eq(m.polkit_who('subject.isInGroup("a") && subject.isInGroup("b")'), frozenset([("g", "a")]))
+
+
+BIGBOY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "polkit-bigboy")  # real rule files copied byte for byte from bigboy (C-SWITCH-R10 1)
+
+
+def polkit_file_principals(name, text):
+    """The principal set reach_polkit draws for ONE rule file: ("u", user), ("g", group) or ("*", "") for everyone; a group's members are
+    shown as `@group`, so each edge names the term that admitted it."""
+    v = plant_polkit({name: text})
+    v.users, v.canonical, v.members = {"root": (0, 0), "*everyone*": (1, 1)}, (lambda uid: "ROOT"), (lambda n: ["@" + n])
+    e = m.Edges()
+    m.reach_polkit(e, v)
+    out = set()
+    for src in e.table:
+        who = src[2:]
+        out.add(("*", "") if who == "*everyone*" else (("g", who[1:]) if who.startswith("@") else ("u", who)))
+    return out
+
+
+BIGBOY_PRINCIPALS = {
+    "20-gnome-initial-setup.rules": m.Unread,  # `return 'yes'` under `if (actionMatches)`: a string result is a result, and `actionMatches` is a condition it cannot read
+    "20-gnome-remote-desktop.rules": {("u", "gnome-remote-desktop")},
+    "49-ubuntu-admin.rules": {("g", "admin"), ("g", "sudo")},
+    "50-default.rules": {("g", "sudo")},
+    "com.ubuntu.desktop.rules": {("g", "lpadmin"), ("g", "sudo")},
+    "gamemode.rules": {("g", "gamemode")},
+    "gnome-control-center.rules": {("g", "sudo")},
+    "org.a11y.brlapi.rules": {("g", "brlapi")},
+    "org.freedesktop.GeoClue2.rules": {("u", "geoclue")},
+    "org.freedesktop.NetworkManager.rules": {("g", "sudo"), ("g", "netdev")},
+    "org.freedesktop.bolt.rules": {("g", "sudo")},
+    "org.freedesktop.fwupd.rules": {("g", "sudo")},
+    "org.freedesktop.packagekit.rules": {("g", "sudo")},
+    "org.gtk.vfs.file-operations.rules": {("g", "sudo")},
+    "sssd-pcsc.rules": {("u", "root")},
+    "systemd-networkd.rules": {("u", "systemd-network")},
+}
+
+
+def polkit_every_real_bigboy_rule_file_reads_its_exact_principal_set():
+    names = sorted(n for n in os.listdir(BIGBOY) if n.endswith(".rules"))
+    eq(names, sorted(BIGBOY_PRINCIPALS), "the fixture files")
+    for name in names:
+        with open(os.path.join(BIGBOY, name), "rb") as f:
+            text = f.read().decode("utf-8")
+        want = BIGBOY_PRINCIPALS[name]
+        if want is m.Unread:
+            raises(m.Unread, polkit_file_principals, name, text)
+        else:
+            eq(polkit_file_principals(name, text), want, name)
+
+
+# Each form the reader matches, as its tokens: JavaScript allows any whitespace (newlines too) between two tokens, never inside one.
+POLKIT_TERMS = [
+    (["subject", ".", "user", "==", '"bob"'], frozenset([("u", "bob")])),
+    (['"bob"', "===", "subject", ".", "user"], frozenset([("u", "bob")])),
+    (["subject", ".", "user", "===", "'bob'"], frozenset([("u", "bob")])),
+    (["subject", ".", "isInGroup", "(", '"sudo"', ")"], frozenset([("g", "sudo")])),
+    (["subject", ".", "isInGroup", "(", "'sudo'", ")"], frozenset([("g", "sudo")])),
+    (["action", ".", "id", "==", '"org.x"'], None),
+    (["action", ".", "id", ".", "indexOf", "(", '"org.x."', ")", "===", "0"], None),
+    (["subject", ".", "local"], None),
+    (["subject", ".", "active", "==", "true"], None),
+    (["subject", ".", "system_unit", "==", '"u.service"'], None),
+]
+GAPS = (" ", "\n", "\t\n  ", "\r\n")
+
+
+def polkit_whitespace_and_newlines_at_every_token_boundary_of_a_condition_are_read():
+    for tokens, want in POLKIT_TERMS:
+        for gap in GAPS:
+            for at in range(1, len(tokens)):  # one boundary at a time, then all of them
+                eq(m.polkit_who("".join(tokens[:at]) + gap + "".join(tokens[at:])), want, repr(tokens) + " gap at %d" % at)
+            eq(m.polkit_who(gap.join(tokens)), want, repr(gap.join(tokens)))
+            eq(m.polkit_who("(" + gap + gap.join(tokens) + gap + ")"), want, "wrapped " + repr(gap))
+
+
+def polkit_whitespace_and_newlines_at_every_token_boundary_of_a_result_are_read():
+    tokens = ["return", "polkit", ".", "Result", ".", "YES", ";"]
+    for gap in GAPS:
+        for at in range(2, len(tokens)):  # `return` and what follows it need the gap already
+            text = 'if (subject.user == "bob") { ' + " ".join(tokens[:1]) + " " + "".join(tokens[1:at]) + gap + "".join(tokens[at:]) + " }"
+            eq(m.polkit_returns("r", text), [("YES", ['subject.user == "bob"'])], repr(text))
+        text = "if" + gap + "(" + gap + 'subject.user == "bob"' + gap + ")" + gap + "{" + gap + gap.join(tokens) + gap + "}"
+        eq(m.polkit_returns("r", text), [("YES", ['subject.user == "bob"'])], repr(text))
+
+
+def polkit_a_result_spaced_or_bracketed_out_of_a_return_is_unread():
+    for text in ("var x = polkit . Result . YES; return x;", "var x = polkit\n.Result.YES; return x;", 'return polkit["Result"].YES;',
+                 'var R = polkit.Result; return R.YES;', 'return polkit.Result["YES"];'):
+        raises(m.Unread, m.polkit_returns, "r", text)
+
+
+def polkit_a_string_result_is_a_result():
+    # polkit takes the result's string value as the result: `return "yes"` grants as polkit.Result.YES does
+    eq(m.polkit_returns("r", 'if (subject.user == "bob") { return "yes"; }'), [("YES", ['subject.user == "bob"'])])
+    eq(m.polkit_returns("r", "if (subject.user == 'bob') return 'auth_self_keep';"), [("AUTH_SELF_KEEP", ["subject.user == 'bob'"])])
+    eq(m.polkit_returns("r", 'return "no";'), [("NO", [])])
+    for text in ('var x = "yes"; return x;', 'return ok ? "yes" : "no";', 'return "y\\x65s";', 'var x = "y\\x65s"; return x;', "return 'a\\'' || \"yes\";"):
+        raises(m.Unread, m.polkit_returns, "r", text)
+
+
+def polkit_a_malformed_condition_stays_unread_whatever_its_spacing():
+    for cond in ('subject.isInGroup ("sudo"', 'subject . isInGroupX ("sudo")', 'subject.user = "bob"', 'subject . . user == "bob"',
+                 'subject.user == bob', 'subject.user == "bo\\x62"', 'subject.isInGroup ("su\\x64o")', 'subject.isInGroup ("a", "b")',
+                 'subject.user = = "bob"', 'action.id.indexOf ("org.x") == 1', 'subject.user == "bob" "x"', "subject.user == 'bob\""):
+        raises(m.Unread, m.polkit_who, cond)
 
 
 def plant_cron(text):
@@ -945,7 +1070,426 @@ def read_aether_an_unreadable_list_is_unread_and_the_take_reads_no_list():
     eq((o.unread, o.rules), ([], []))
 
 
-CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron", "plant_admins", "plant_ledger", "six_field_line")}
+# ---- C-SWITCH-R10 (2), amendments a and b: exception rows (account, kind, object, fingerprint, attestation) --------------------------------------
+SHA_A, SHA_B = "a" * 64, "b" * 64
+
+
+def exception_rows_are_one_shape_for_polkit_group_and_attested_and_any_other_line_is_unread():
+    text = ("# the operator's list\n\ncups-browsed polkit /usr/share/polkit-1/rules.d/c.rules %s\n  geoclue   polkit /etc/polkit-1/rules.d/g.rules %s  # why\n"
+            "syslog group adm 4\ngis polkit /usr/share/polkit-1/rules.d/i.rules %s siy cto 2026-12-10\n") % (SHA_A, SHA_B, SHA_A)
+    eq(m.exception_rows(text, "f"), frozenset([("cups-browsed", "polkit", "/usr/share/polkit-1/rules.d/c.rules", SHA_A, None),
+                                               ("geoclue", "polkit", "/etc/polkit-1/rules.d/g.rules", SHA_B, None),
+                                               ("syslog", "group", "adm", "4", None),
+                                               ("gis", "polkit", "/usr/share/polkit-1/rules.d/i.rules", SHA_A, ("siy", "cto", "2026-12-10"))]))
+    for bad in ("geoclue polkit /etc/x.rules", "geoclue polkit /etc/x.rules %s extra" % SHA_A, "geoclue polkit etc/x.rules %s" % SHA_A,
+                "geoclue polkit /etc/x.rules %s" % SHA_A.upper(), "geoclue polkit /etc/x.rules %s" % SHA_A[:63], "Geo:clue polkit /etc/x.rules %s" % SHA_A,
+                "root polkit /etc/x.rules %s" % SHA_A, "geoclue /etc/x.rules %s" % SHA_A, "geoclue sudo /etc/x.rules %s" % SHA_A,
+                "syslog group adm", "syslog group adm x", "syslog group adm 04", "syslog group adm -4", "syslog group /adm 4", "root group adm 4",
+                "syslog group adm 4 siy cto 2026-12-10", "gis polkit /i.rules %s siy siy 2026-12-10" % SHA_A, "gis polkit /i.rules %s siy cto" % SHA_A,
+                "gis polkit /i.rules %s siy cto 10-12-2026" % SHA_A):
+        raises(m.Unread, m.exception_rows, bad + "\n", "f")
+
+
+def plant_exceptions(state, data=b"", uid=0, mode=0o100600, dirs=None):
+    plant_admins(state, data, uid, mode, dirs)
+    m.EXCEPTIONS_GIVEN = None
+
+
+GEO_ROW_LINE = "geoclue polkit /etc/polkit-1/rules.d/g.rules %s\n" % SHA_A
+GEO_ROW_TUPLE = ("geoclue", "polkit", "/etc/polkit-1/rules.d/g.rules", SHA_A, None)
+
+
+def exceptions_a_root_only_file_is_believed_absent_is_none_unreadable_is_unread():
+    plant_exceptions(m.READ, GEO_ROW_LINE.encode())
+    o = m.Obs()
+    eq(m.read_exceptions(o), frozenset([GEO_ROW_TUPLE]))
+    eq(o.rules, [])
+    plant_exceptions(m.ABSENT)
+    eq(m.read_exceptions(m.Obs()), frozenset())
+    plant_exceptions(m.UNREADABLE)
+    raises(m.Unread, m.read_exceptions, m.Obs())
+
+
+def exceptions_a_file_another_uid_owns_or_others_write_is_red_and_not_believed():
+    for uid, mode, dirs, why in ((1000, 0o100600, None, "owner uid 1000, mode 600"), (0, 0o100620, None, "owner uid 0, mode 620"),
+                                 (0, 0o100602, None, "owner uid 0, mode 602"),
+                                 (0, 0o100600, {"/etc/temper": (0, 0o040775)}, "directory /etc/temper: owner uid 0, mode 775"),
+                                 (0, 0o100600, {"/etc": (1000, 0o040755)}, "directory /etc: owner uid 1000, mode 755")):
+        plant_exceptions(m.READ, GEO_ROW_LINE.encode(), uid, mode, dirs)
+        o = m.Obs()
+        eq(m.read_exceptions(o), frozenset(), why)
+        eq(o.rules, ["aether: /etc/temper/exceptions is not root-only (%s)" % why])
+
+
+def exceptions_given_by_the_provisioner_are_judged_as_given_and_nothing_is_read():
+    m.host_read = lambda p, k="file": (_ for _ in ()).throw(AssertionError("read %s" % p))
+    m.EXCEPTIONS_GIVEN = GEO_ROW_LINE
+    eq(m.read_exceptions(m.Obs()), frozenset([GEO_ROW_TUPLE]))
+    m.EXCEPTIONS_GIVEN = "geoclue polkit g.rules x\n"
+    raises(m.Unread, m.read_exceptions, m.Obs())
+
+
+GRANT_GEO = rule('if (subject.user == "geo") { return polkit.Result.YES; }')
+GEO_SHA = __import__("hashlib").sha256(GRANT_GEO.encode()).hexdigest()
+GEO_PATH = "/etc/polkit-1/rules.d/g.rules"
+GEO_ROW = ("geo", "polkit", GEO_PATH, GEO_SHA, None)
+UNPARSED = rule('var granted = true; if (granted) return "yes";')
+UNPARSED_SHA = __import__("hashlib").sha256(UNPARSED.encode()).hexdigest()
+UNPARSED_PATH = "/etc/polkit-1/rules.d/u.rules"
+ATTESTED_ROW = ("geo", "polkit", UNPARSED_PATH, UNPARSED_SHA, ("siy", "cto", "2026-12-10"))
+
+
+def plant_geo(extra=None):
+    v = plant_polkit(dict({"g.rules": GRANT_GEO}, **(extra or {})))
+    v.users = {"root": (0, 0), "geo": (5, 5)}
+    v.privileged = {0: "root", 7: "temper"}
+    v.uid_of = lambda n: v.users[n][0] if n in v.users else None
+    return v
+
+
+def reach_polkit_a_row_whose_hash_matches_exempts_that_accounts_grants_in_that_file_only():
+    v = plant_geo({"h.rules": GRANT_GEO})
+    e = m.Edges()
+    eq(m.reach_polkit(e, v, frozenset([GEO_ROW])), (frozenset([GEO_ROW]), frozenset()))
+    eq(e.reported("u:geo"), [("u:root", "polkit rule /etc/polkit-1/rules.d/h.rules grants it root (user geo)")])
+    eq(e.excepted, {("u:geo", "u:root", "polkit rule /etc/polkit-1/rules.d/g.rules grants it root (user geo)")}, "the exempted grant stays in the closure (v303 B1)")
+
+
+def reach_polkit_a_row_whose_hash_does_not_match_exempts_nothing():
+    v = plant_geo()
+    e = m.Edges()
+    eq(m.reach_polkit(e, v, frozenset([("geo", "polkit", GEO_PATH, SHA_A, None)])), (frozenset(), frozenset()))
+    eq(dict(e.table), {"u:geo": [("u:root", "polkit rule /etc/polkit-1/rules.d/g.rules grants it root (user geo)")]})
+
+
+def reach_polkit_a_group_row_exempts_no_polkit_grant():
+    v = plant_geo()
+    e = m.Edges()
+    eq(m.reach_polkit(e, v, frozenset([("geo", "group", GEO_PATH, "5", None)])), (frozenset(), frozenset()))
+    eq(dict(e.table), {"u:geo": [("u:root", "polkit rule /etc/polkit-1/rules.d/g.rules grants it root (user geo)")]})
+
+
+def reach_polkit_an_unparsed_file_is_unread_unless_an_attested_row_matches_its_sha256():
+    v = plant_geo({"u.rules": UNPARSED})
+    raises(m.Unread, m.reach_polkit, m.Edges(), v, frozenset())
+    raises(m.Unread, m.reach_polkit, m.Edges(), v, frozenset([ATTESTED_ROW[:4] + (None,)]))  # an unattested row honours the bytes, not an unread file
+    raises(m.Unread, m.reach_polkit, m.Edges(), v, frozenset([ATTESTED_ROW[:3] + (SHA_A, ATTESTED_ROW[4])]))  # attested, another sha256
+    e = m.Edges()
+    eq(m.reach_polkit(e, v, frozenset([ATTESTED_ROW])), (frozenset([ATTESTED_ROW]), frozenset([ATTESTED_ROW])))
+    eq(e.reported("u:geo"), [("u:root", "polkit rule /etc/polkit-1/rules.d/g.rules grants it root (user geo)")])
+    eq(e.excepted, {("u:geo", "u:root", "polkit rule %s grants it root (operator-attested: siy cto 2026-12-10)" % UNPARSED_PATH)}, "the attested grant is in the closure")
+
+
+def plant_shell(shells):
+    m.read_text = lambda p: "".join("%s:x:%d:%d::/h:%s\n" % (n, i + 5, i + 5, s) for i, (n, s) in enumerate(sorted(shells.items()))) if p == "/etc/passwd" else ""
+
+
+def exception_red_a_row_not_honoured_is_red_naming_it():
+    plant_shell({"geo": "/usr/sbin/nologin"})
+    o = m.Obs()
+    gone = ("geo", "polkit", GEO_PATH, SHA_A, None)
+    group = ("geo", "group", "adm", "4", None)
+    m.exception_red(o, m.Edges(), plant_geo(), frozenset([gone, group]), frozenset())
+    eq(o.rules, ["aether: exception geo group adm 4: the group's gid is not the row's, or the group is gone",
+                 "aether: exception geo polkit %s %s: the file's sha256 is not the row's, or the file is gone" % (GEO_PATH, SHA_A)])
+
+
+def exception_red_only_the_three_no_login_shells_are_no_login():
+    for row in (GEO_ROW, ("geo", "group", "adm", "4", None)):
+        for shell in ("/usr/sbin/nologin", "/bin/false", "/usr/bin/false"):
+            plant_shell({"geo": shell})
+            o = m.Obs()
+            m.exception_red(o, m.Edges(), plant_geo(), frozenset([row]), frozenset([row]))
+            eq(o.rules, [], shell)
+        for shell in ("/bin/bash", "", "/sbin/nologin", "/usr/sbin/nologin ", "/bin/falsey"):
+            plant_shell({"geo": shell})
+            o = m.Obs()
+            m.exception_red(o, m.Edges(), plant_geo(), frozenset([row]), frozenset([row]))
+            eq(o.rules, ["aether: exception account geo has a login shell (%s)" % shell], repr(shell))
+        plant_shell({"other": "/usr/sbin/nologin"})
+        o = m.Obs()
+        m.exception_red(o, m.Edges(), plant_geo(), frozenset([row]), frozenset([row]))
+        eq(o.rules, ["aether: exception account geo is not in /etc/passwd: its shell cannot be checked"])
+
+
+def exception_red_any_edge_of_the_account_or_a_privileged_uid_is_another_privilege():
+    plant_shell({"geo": "/usr/sbin/nologin"})
+    for row in (GEO_ROW, ("geo", "group", "adm", "4", None)):
+        e = m.Edges()
+        e.add("u:geo", "u:nobody", "sudo runas (nobody) reaches temper or root: (nobody) ALL")
+        o = m.Obs()
+        m.exception_red(o, e, plant_geo(), frozenset([row]), frozenset([row]))
+        eq(o.rules, ["aether: exception account geo holds another privilege: sudo runas (nobody) reaches temper or root: (nobody) ALL"])
+        for uid, who in ((0, "root"), (7, "temper")):
+            v = plant_geo()
+            v.users["geo"] = (uid, 5)
+            o = m.Obs()
+            m.exception_red(o, m.Edges(), v, frozenset([row]), frozenset([row]))
+            eq(o.rules, ["aether: exception account geo holds another privilege: uid %d, the uid of %s" % (uid, who)])
+
+
+def exception_red_an_attested_row_is_printed_apart_and_only_an_honoured_one():
+    plant_shell({"geo": "/usr/sbin/nologin"})
+    o = m.Obs()
+    m.exception_red(o, m.Edges(), plant_geo(), frozenset([ATTESTED_ROW, GEO_ROW]), frozenset([ATTESTED_ROW, GEO_ROW]))
+    eq((o.rules, o.notes), ([], ["operator-attested: geo polkit %s %s siy cto 2026-12-10" % (UNPARSED_PATH, UNPARSED_SHA)]))
+    o = m.Obs()
+    m.exception_red(o, m.Edges(), plant_geo(), frozenset([ATTESTED_ROW]), frozenset())
+    eq(o.notes, [])
+
+
+def plant_groups(group):
+    m.read_text = lambda p: ("root:x:0:0::/:/bin/sh\nsyslog:x:104:110::/h:/usr/sbin/nologin\nsiy:x:1000:1000::/h:/bin/bash\n" if p == "/etc/passwd"
+                             else (group if p == "/etc/group" else ""))
+    m.getent = lambda db, key: None
+    return m.View(None, {0: "root"})
+
+
+def reach_groups_a_group_row_whose_gid_matches_leaves_out_that_one_membership_only():
+    row = ("syslog", "group", "adm", "4", None)
+    v = plant_groups("adm:x:4:syslog,siy\nsyslog:x:110:\nsudo:x:27:syslog\n")
+    e = m.Edges()
+    eq(m.reach_groups(e, v, None, {4: "adm", 27: "sudo"}, {m.AETHER}, frozenset([row])), frozenset([row]))
+    eq(sorted((k, d) for k in list(e.table) for d, _ in e.reported(k)), [("u:siy", "g:adm"), ("u:syslog", "g:sudo")])
+    eq({(k, d) for k, d, _ in e.excepted}, {("u:syslog", "g:adm")}, "the exempted membership stays in the closure (v303 B1)")
+    for gid in ("44", "0"):  # THE gid compare: a row whose gid is not the group's exempts nothing
+        e = m.Edges()
+        eq(m.reach_groups(e, v, None, {4: "adm", 27: "sudo"}, {m.AETHER}, frozenset([row[:3] + (gid, None)])), frozenset())
+        eq(sorted((k, d) for k, ds in e.table.items() for d, _ in ds), [("u:siy", "g:adm"), ("u:syslog", "g:adm"), ("u:syslog", "g:sudo")])
+    e = m.Edges()
+    eq(m.reach_groups(e, v, None, {4: "adm"}, {m.AETHER}, frozenset([("syslog", "polkit", "adm", "4", None)])), frozenset())
+    eq(sorted((k, d) for k, ds in e.table.items() for d, _ in ds), [("u:siy", "g:adm"), ("u:syslog", "g:adm")])
+
+
+# ---- C-SWITCH-R10 amendment b: the reader concludes a grant set only from a WHOLE-file match --------------------------------------------------
+GOOD = rule('if (subject.user == "bob") { return polkit.Result.YES; }')
+
+
+def polkit_file_a_good_file_with_any_statement_appended_is_unread():
+    eq(m.polkit_file("r", GOOD), ([("YES", ['subject.user == "bob"'])], set()))
+    for extra in ("if (true) return polkit.Result.YES;", "if (true) { return polkit.Result.YES; }", 'return "yes";', "return 'yes';",
+                  "return polkit.Result.YES;", "x = 1;", "f();"):
+        for sep in ("\n", "", " ;\n"):
+            raises(m.Unread, m.polkit_file, "r", GOOD + sep + extra)
+
+
+def polkit_file_a_comment_hides_no_statement():
+    for hidden in ("// note\u2028if (true) return polkit.Result.YES;", "// note\u2029return 'yes';", "// note\rreturn 'yes';",
+                   "/* note */ return 'yes';", "<!-- note\nreturn 'yes';", "/* note\nreturn 'yes';", "--> note\n"):
+        raises(m.Unread, m.polkit_file, "r", GOOD + hidden)
+    eq(m.polkit_returns("r", "// note\u2028return polkit.Result.YES;"), [("YES", [])])  # inside a rule a line terminator ends the comment: the grant is read
+    eq(m.polkit_returns("r", "/* x */ return /* y */ 'yes' // z\n;"), [("YES", [])])
+
+
+def polkit_file_two_rules_one_unparseable_is_unread():
+    for bad in ("var x = 1;", "if (actionMatches) { return polkit.Result.YES; }", 'if (subject.user == "a") while (x) { }', "return action;",
+                "switch (x) { }", "return polkit.Result.YES ? 1 : 2;"):
+        raises(m.Unread, m.polkit_file, "r", GOOD + rule(bad))
+        raises(m.Unread, m.polkit_file, "r", rule(bad) + GOOD)
+    found, admins = m.polkit_file("r", GOOD + 'polkit.addAdminRule(function(a, s) { return ["unix-group:wheel"]; });')
+    eq((found, admins), ([("YES", ['subject.user == "bob"'])], {("g", "wheel")}))
+
+
+def polkit_file_a_condition_under_a_denial_is_read_too():
+    raises(m.Unread, m.polkit_file, "r", rule('if (granted) { return polkit.Result.NO; }'))
+    raises(m.Unread, m.polkit_file, "r", rule('if (subject.user == "a") ; else if (granted) ; return polkit.Result.NO;'))
+
+
+def polkit_file_an_admin_rule_returns_only_identities():
+    for bad in ('return ["unix-netgroup:x"];', 'return [];', 'return ["unix-user:a",];', "return polkit.Result.YES;", 'return "unix-user:a";'):
+        raises(m.Unread, m.polkit_file, "r", "polkit.addAdminRule(function(a, s) { %s });" % bad)
+
+
+def polkit_file_gnome_initial_setup_is_unread():
+    with open(os.path.join(BIGBOY, "20-gnome-initial-setup.rules"), "rb") as f:
+        raises(m.Unread, m.polkit_file, "20-gnome-initial-setup.rules", f.read().decode("utf-8"))
+
+
+
+# ---- v303 B1: an exception row exempts only the account itself from being reported; its edge stays, so whoever acts AS it is red ----------------
+NOLOGIN = "/usr/sbin/nologin"
+
+
+def reached_by(e, who):
+    """The closure_red lines that name `who` as the reporting principal (aether's own lines name no principal)."""
+    return [l for l in m.closure_red(e, {"root"}, frozenset()) if (l.startswith("aether: principal %s: " % who) if who != m.AETHER else not l.startswith("aether: principal "))]
+
+
+def plant_geo_and_bob(extra=None):
+    plant_shell({"geo": NOLOGIN, "bob": "/bin/bash"})
+    v = plant_geo(extra)
+    v.users["bob"] = (6, 6)
+    v.principal = lambda t: t
+    return v
+
+
+def reach_polkit_an_exempted_account_is_not_reported_and_holds_no_other_privilege():
+    v = plant_geo_and_bob()
+    e = m.Edges()
+    honoured, _ = m.reach_polkit(e, v, frozenset([GEO_ROW]))
+    o = m.Obs()
+    m.exception_red(o, e, v, frozenset([GEO_ROW]), honoured)
+    eq(o.rules, [], "the honoured file's own grant is no other privilege")
+    eq(m.closure_red(e, {"root"}, frozenset()), [], "the exempted account itself is not reported")
+
+
+def closure_red_a_sudo_runas_to_an_account_a_polkit_row_exempts_is_red():
+    v = plant_geo_and_bob()
+    m.sudo_rules = lambda n: [("geo", "(geo) ALL")] if n == "bob" else []
+    e = m.Edges()
+    m.reach_sudo(m.Obs(), e, v, NS(), {}, frozenset())
+    m.reach_polkit(e, v, frozenset([GEO_ROW]))
+    got = reached_by(e, "bob")
+    assert got and all("bob -> geo -> root" in l for l in got), "bob acts as geo, which a row exempts: %r" % got
+
+
+def closure_red_a_unit_edge_into_an_account_a_polkit_row_exempts_is_red():
+    v = plant_geo_and_bob()
+    e = m.Edges()
+    e.add(m.node("u", m.AETHER), m.node("u", "geo"), "unit g.service: path /x: component /x writable by aether, so aether runs as geo")
+    m.reach_polkit(e, v, frozenset([GEO_ROW]))
+    got = reached_by(e, m.AETHER)
+    assert got and all("aether -> geo -> root" in l for l in got), "aether runs as geo, which a row exempts: %r" % got
+
+
+def closure_red_a_sudo_runas_to_an_account_an_attested_row_exempts_is_red():
+    v = plant_geo_and_bob({"u.rules": UNPARSED})
+    m.sudo_rules = lambda n: [("geo", "(geo) ALL")] if n == "bob" else []
+    e = m.Edges()
+    m.reach_sudo(m.Obs(), e, v, NS(), {}, frozenset())
+    m.reach_polkit(e, v, frozenset([GEO_ROW, ATTESTED_ROW]))
+    o = m.Obs()
+    m.exception_red(o, e, v, frozenset([GEO_ROW, ATTESTED_ROW]), frozenset([GEO_ROW, ATTESTED_ROW]))
+    eq(o.rules, [], "the attested grant is the row's own")
+    got = reached_by(e, "bob")
+    assert got and all("bob -> geo -> root" in l for l in got), "bob acts as geo: %r" % got
+    e = m.Edges()  # the attested file alone: its account's grant is in the closure too (the operator's reading, pinned by the sha256)
+    v = plant_geo_and_bob({"u.rules": UNPARSED})
+    m.sudo_rules = lambda n: [("geo", "(geo) ALL")] if n == "bob" else []
+    m.host_read = (lambda read: lambda p, k="file": m.Got(m.READ, [n for n in read(p, k).data if n != "g.rules"], None, "") if k == "list" else read(p, k))(m.host_read)
+    m.reach_sudo(m.Obs(), e, v, NS(), {}, frozenset())
+    m.reach_polkit(e, v, frozenset([ATTESTED_ROW]))
+    got = reached_by(e, "bob")
+    assert got and all("bob -> geo -> root" in l for l in got), "bob acts as geo, granted only by the attested file: %r" % got
+
+
+def closure_red_a_sudo_runas_to_an_account_a_group_row_exempts_is_red():
+    row = ("syslog", "group", "adm", "4", None)
+    v = plant_groups("adm:x:4:syslog\nsyslog:x:110:\n")
+    m.sudo_rules = lambda n: [("syslog", "(syslog) ALL")] if n == "siy" else []
+    e = m.Edges()
+    honoured = m.reach_groups(e, v, None, {4: "adm"}, {m.AETHER}, frozenset([row]))
+    m.reach_sudo(m.Obs(), e, v, NS(), {4: "adm"}, frozenset())
+    o = m.Obs()
+    m.exception_red(o, e, v, frozenset([row]), honoured)
+    eq(o.rules, [], "the honoured membership is no other privilege")
+    lines = m.closure_red(e, {"root"}, {m.node("g", "adm")})
+    eq([l for l in lines if l.startswith("aether: principal syslog: ")], [], "the exempted account itself is not reported")
+    got = [l for l in lines if l.startswith("aether: principal siy: ")]
+    assert got and all("siy -> syslog -> group adm" in l for l in got), "siy acts as syslog, whose adm membership a row exempts: %r" % got
+
+
+# ---- v303 B2: the reader reads the file's bytes, not a substitute: bytes that are not strict UTF-8 are Unread --------------------------------
+GOOD_BYTES = GOOD.encode()
+
+
+def reach_polkit_bytes_that_are_not_strict_utf8_are_unread():
+    for bad in (b"\xc0\x8a", b"\xe0\x80\x8a", b"\xf0\x82\x80\xa8", b"\xff"):  # overlong LF (2 and 3 bytes), overlong U+2028 (duktape takes each as a line end), a stray byte
+        for text in (GOOD_BYTES + b"// note " + bad + b" return polkit.Result.YES;\n",  # in a comment: duktape ends the comment there and runs the YES
+                     rule('if (subject.user == "bo%sb") { return polkit.Result.YES; }').encode().replace(b"%s", bad)):  # in a string
+            files = {"b.rules": text}
+
+            def read(p, k="file", files=files):
+                if k == "list":
+                    return m.Got(m.READ, sorted(files) if p == m.POLKIT_RULE_DIRS[0] else [], None, "")
+                return m.Got(m.READ, files[p.rsplit("/", 1)[1]], None, "")
+            m.host_read = read
+            v = NS(users={"root": (0, 0), "bob": (5, 5)}, canon=lambda n: n, canonical=lambda uid: "root", members=lambda n: [])
+            raises(m.Unread, m.reach_polkit, m.Edges(), v)
+
+
+def reach_polkit_an_attested_row_covers_bytes_that_are_not_strict_utf8_only_by_its_sha256():
+    data = GOOD_BYTES + b"// \xc0\x8a\n"
+    sha = __import__("hashlib").sha256(data).hexdigest()
+    row = ("geo", "polkit", "/etc/polkit-1/rules.d/b.rules", sha, ("siy", "cto", "2026-12-10"))
+    m.host_read = lambda p, k="file": m.Got(m.READ, ["b.rules"] if p == m.POLKIT_RULE_DIRS[0] else [], None, "") if k == "list" else m.Got(m.READ, data, None, "")
+    v = NS(users={"root": (0, 0), "geo": (5, 5)}, canon=lambda n: n, canonical=lambda uid: "root", members=lambda n: [])
+    raises(m.Unread, m.reach_polkit, m.Edges(), v, frozenset([row[:4] + (None,)]))
+    eq(m.reach_polkit(m.Edges(), v, frozenset([row])), (frozenset([row]), frozenset([row])))
+
+
+# ---- v303 B3: what a result MEANS: YES, AUTH_SELF and AUTH_SELF_KEEP grant; NO, AUTH_ADMIN, AUTH_ADMIN_KEEP and NOT_HANDLED do not ------------
+def reach_polkit_each_result_grants_or_not_in_both_forms():
+    granting = {"YES": "yes", "AUTH_SELF": "auth_self", "AUTH_SELF_KEEP": "auth_self_keep"}
+    denying = {"NO": "no", "AUTH_ADMIN": "auth_admin", "AUTH_ADMIN_KEEP": "auth_admin_keep", "NOT_HANDLED": "not_handled"}
+    for table, grants in ((granting, True), (denying, False)):
+        for result, string in table.items():
+            for form in ("polkit.Result." + result, '"%s"' % string, "'%s'" % string):
+                e = m.Edges()
+                m.reach_polkit(e, plant_polkit({"b.rules": 'if (subject.user == "bob") { return %s; }' % form}))
+                eq(dict(e.table), {"u:bob": BOB_TO_ROOT} if grants else {}, form)
+
+
+# ---- C-SWITCH-R10c1: ledger field 3 folds the exceptions file into the rows' md5 (one function, ledger_form.rows_digest) ----------------------
+C15 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ledger-c15")  # cloudbb-15's installed rows, terms and ledger, copied 2026-12-10 (provisioned 12-09 at 6545c85c8)
+C14 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ledger-c14")  # cloudbb-14's, copied 2026-12-10 (4 lines: seed-host, unseed, seed-host, provision at 6545c85c8)
+C15_REV = "f177101a30d71415c5e8d97e6253bcb6"
+
+
+def c15(name, host=None):
+    with open(os.path.join(host or C15, name), "rb") as f:
+        return f.read()
+
+
+def plant_installed(files):
+    """The host holds exactly `files` ({host path: bytes}); every other path is absent. The ledger grammar is the repo's ledger_form.py (the `trusted` seam)."""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "ledger_form.py")).read()
+    m.trusted = lambda p: src if p == m.LEDGER_FORM else None
+    m.host_read = lambda p, kind="file": m.Got(m.READ, files[p], None, "") if p in files else m.Got(m.ABSENT, None, None, "absent")
+
+
+def c15_host(exceptions=None, field3=None, host=None):
+    rows, terms = c15("host-gates.rows", host), c15("terms", host)
+    ledger = c15("ledger", host) if field3 is None else (
+        "2026-12-10T00:00:00Z provision %s %s %s %s\n" % (field3, __import__("hashlib").md5(terms).hexdigest(), C15_REV, "6545c85c826c785b0f4e7bc40817e170be5897df")).encode()
+    files = {m.INPUTS[0]: rows, m.INPUTS[1]: terms, m.LEDGER: ledger}
+    if exceptions is not None:
+        files[m.EXCEPTIONS] = exceptions
+    plant_installed(files)
+
+
+def ledger_rules_the_c14_and_c15_ledgers_of_2026_12_09_still_match_without_exceptions():
+    for host in (C14, C15):
+        for exceptions in (None, b""):  # absent or empty: field 3 is the plain md5 of the rows, as every line written before the fold
+            c15_host(exceptions, host=host)
+            m.ledger_rules(m.Obs(), C15_REV, False)
+
+
+TWO_ROWS = b"syslog group adm 4\ngeo group adm 4\n"
+
+
+def folded(rows, exceptions):
+    """field 3 by the ruling's own words, written apart from ledger_form: md5(rows + "\0temper-exceptions\0" + exceptions)."""
+    return __import__("hashlib").md5(rows + b"\0temper-exceptions\0" + exceptions).hexdigest()
+
+
+def ledger_rules_field_3_folds_the_exceptions_file_and_any_change_of_it_is_refused():
+    rows = c15("host-gates.rows")
+    c15_host(TWO_ROWS, folded(rows, TWO_ROWS))
+    m.ledger_rules(m.Obs(), C15_REV, False)  # the line describes rows and exceptions: no refusal
+    for what, now in (("a row added after the act", TWO_ROWS + b"bob group adm 4\n"), ("a row removed", b"syslog group adm 4\n"),
+                      ("the file emptied", b""), ("the file removed", None)):
+        c15_host(now, folded(rows, TWO_ROWS))
+        try:
+            m.ledger_rules(m.Obs(), C15_REV, False)
+        except m.Refused as e:
+            assert m.INPUTS[0] in str(e) and m.EXCEPTIONS in str(e), "%s: the refusal names neither the rows nor the exceptions file: %s" % (what, e)
+        else:
+            raise AssertionError("%s: not refused" % what)
+    c15_host(TWO_ROWS)  # the 12-09 line (plain md5 of the rows) on a host that now holds rows: refused
+    raises(m.Refused, m.ledger_rules, m.Obs(), C15_REV, False)
+
+CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron", "plant_admins", "plant_ledger", "six_field_line", "polkit_file_principals", "plant_exceptions", "plant_geo", "plant_shell", "rule", "plant_groups", "reached_by", "plant_geo_and_bob", "c15", "plant_installed", "c15_host", "folded")}
 
 if sys.argv[2] == "--list":
     print("\n".join(CHECKS))

@@ -43,6 +43,53 @@ class GateInputsTest {
         assertThat(host.run("--check", "reboot").rc()).isZero();
     }
 
+    // ---- C-SWITCH-R10c1: field 3 is ledger_form.rows_digest, the rows' md5 with /etc/temper/exceptions folded in when it holds bytes ---------------
+
+    static final String TWO_ROWS = "syslog group adm 4\ngeo group adm 4\n";
+
+    @Test
+    void aHostWithExceptions_whoseLastLineFoldsThem_passes() throws Exception {
+        host.write("etc/temper/exceptions", TWO_ROWS).install("provision");
+
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).as("the line describes the rows and the exceptions: %s", result.err()).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"a row added", "a row removed", "the file emptied", "the file removed"})
+    void anExceptionsFileChangedAfterTheAct_is83(String change) throws Exception {
+        host.write("etc/temper/exceptions", TWO_ROWS).install("provision");
+        switch (change) {
+            case "a row added" -> host.write("etc/temper/exceptions", TWO_ROWS + "bob group adm 4\n");
+            case "a row removed" -> host.write("etc/temper/exceptions", "syslog group adm 4\n");
+            case "the file emptied" -> host.write("etc/temper/exceptions", "");
+            default -> Files.delete(dir.resolve("etc/temper/exceptions"));
+        }
+        var result = host.run("--check", "reboot");
+
+        assertThat(result.rc()).as("%s after the act, no ledger line: %s", change, result.err()).isEqualTo(83);
+        assertThat(result.err()).contains("host-gates.rows").contains("differs from the ledger's last line");
+    }
+
+    /// The control: cloudbb-14's and cloudbb-15's installed rows, terms and ledger as provisioned on 2026-12-09 (6-field lines, no exceptions file) still pass.
+    @ParameterizedTest
+    @ValueSource(strings = {"ledger-c14", "ledger-c15"})
+    void theCloudLedgersOf2026_12_09_withNoExceptionsFile_stillPass(String copy) throws Exception {
+        var c15 = Path.of("src", "test", "resources", "gate", copy).toAbsolutePath();
+
+        for (var name : INPUTS) {
+            host.writeBytes("etc/temper/" + name, Files.readAllBytes(c15.resolve(name)));
+        }
+        var result = host.run("--check", "C1");
+
+        assertThat(result.err()).as("the sources match the ledger (C1's own check may answer anything else): %s", result.err())
+                                .doesNotContain("ledger").doesNotContain("absent").doesNotContain("unreadable");
+        // the instrument: the same host whose last line names another rows md5 is refused at the source check
+        host.writeBytes("etc/temper/ledger", Files.readString(c15.resolve("ledger")).replace("provision d0300168", "provision e0300168").getBytes());
+        assertThat(host.run("--check", "C1").err()).contains("host-gates.rows differs from the ledger's last line");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"host-gates.rows", "terms"})
     void anInputRewrittenWithNoLedgerLine_is83(String input) throws Exception {
