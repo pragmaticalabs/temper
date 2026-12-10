@@ -311,16 +311,23 @@ class DriftReadPolkitExceptionsTest {
     @ParameterizedTest
     @ValueSource(strings = {"620", "602", "666"})
     void anExceptionFileOthersMayWrite_isRedAndNotBelieved(String mode) throws Exception {
-        exceptions(String.join("\n", ALL) + "\n", mode);
+        withoutTheInitialSetupFile();  // a list not believed attests nothing: with the file, the polkit read is unread and draws no grant to name
+        exceptions(String.join("\n", ROWS) + "\n", mode);
 
         red(box.run("s3"), "/etc/temper/exceptions is not root-only", "principal geoclue: polkit rule");
     }
 
     @Test
     void anExceptionFileInADirectoryOthersMayWrite_isRedAndNotBelieved() throws Exception {
+        withoutTheInitialSetupFile();
+        exceptions(ROWS);
         box.chmod("775", "etc/temper");
 
         red(box.run("s3"), "/etc/temper/exceptions is not root-only (directory /etc/temper", "principal geoclue: polkit rule");
+    }
+
+    private void withoutTheInitialSetupFile() throws Exception {
+        box.mutate(() -> Files.delete(box.root.resolve(RULES + "20-gnome-initial-setup.rules")));
     }
 
     @Test

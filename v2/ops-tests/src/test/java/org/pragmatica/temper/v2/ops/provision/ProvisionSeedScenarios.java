@@ -390,7 +390,7 @@ final class ProvisionSeedScenarios {
 
         f.commitRealDriftRead();
         f.sudoer("owner", 1001);
-        f.appendPasswd("geo:x:1003:1003::/nonexistent:/usr/sbin/nologin");
+        f.appendPasswd("geo:x:3003:3003::/nonexistent:/usr/sbin/nologin");
         f.plant(GEO_RULE, GEO_TEXT);
         return f;
     }
@@ -481,7 +481,7 @@ final class ProvisionSeedScenarios {
 
         f.commitRealDriftRead();
         f.sudoer("owner", 1001);
-        f.appendPasswd("syslog:x:1004:1004::/nonexistent:/usr/sbin/nologin");
+        f.appendPasswd("syslog:x:3004:3004::/nonexistent:/usr/sbin/nologin");
         Files.writeString(f.root.resolve("etc/group"), "adm:x:4:syslog\n", java.nio.file.StandardOpenOption.APPEND);
 
         var none = f.dry(script);
@@ -509,7 +509,7 @@ final class ProvisionSeedScenarios {
 
         f.commitRealDriftRead();
         f.sudoer("owner", 1001);
-        f.appendPasswd("geo:x:1003:1003::/nonexistent:/usr/sbin/nologin");
+        f.appendPasswd("geo:x:3003:3003::/nonexistent:/usr/sbin/nologin");
         f.plant(GEO_RULE, text);
 
         var unattested = f.provision(script, "--exception", "geo:polkit:/" + GEO_RULE + ":" + sha256(text));
