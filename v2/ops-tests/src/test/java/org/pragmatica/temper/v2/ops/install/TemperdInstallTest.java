@@ -235,12 +235,70 @@ class TemperdInstallTest {
     void aFilterSystemdDoesNotReportIsAFailureNotASuccess() throws Exception {
         var fx = fx();
 
-        fx.flag("show.deny.off");
+        fx.showOverride("IPAddressDeny", "");
 
         var r = fx.temperd(true);
 
         assertThat(r.rc()).as(r.out()).isEqualTo(4);
         assertThat(r.out()).contains("FAILED").contains("IPAddressDeny");
+    }
+
+    @Test
+    void theRealSystemd255CaptureWithTheSlash32FormIsAccepted() throws Exception {
+        var fx = fx();
+        var r = fx.temperd(true);
+
+        assertThat(Files.readString(InstallFixture.SHOW_CAPTURE)).contains("IPAddressAllow=::1/128 " + InstallFixture.PG_IP + "/32 127.0.0.0/8");
+        assertThat(r.rc()).as(r.out()).isZero();
+    }
+
+    @Test
+    void anExtraAllowEntryIsAFailure() throws Exception {
+        assertFilterFails("IPAddressAllow", "::1/128 172.17.0.2/32 127.0.0.0/8 10.0.0.0/8", "IPAddressAllow", "expected exactly", "10.0.0.0/8");
+    }
+
+    @Test
+    void aDuplicatedAllowTokenIsAFailure() throws Exception {
+        assertFilterFails("IPAddressAllow", "::1/128 172.17.0.2/32 127.0.0.0/8 127.0.0.0/8", "IPAddressAllow", "expected exactly");
+    }
+
+    /// the fake docker answers `fd00::2` for the new container's address; pg_address refuses it before any post-check: `<pg>/32` is only right for IPv4, so no /128 is ever derived.
+    @Test
+    void aPgAddressThatIsNotIpv4IsRefused() throws Exception {
+        var fx = fx();
+
+        Files.writeString(fx.work.resolve("pg.ip"), "fd00::2");
+
+        var r = fx.temperd(true);
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.out()).contains("not an IPv4 address");
+    }
+
+    @Test
+    void aMissingLoopbackV6IsAFailure() throws Exception {
+        assertFilterFails("IPAddressAllow", "172.17.0.2/32 127.0.0.0/8", "IPAddressAllow", "expected exactly");
+    }
+
+    @Test
+    void anExtraDenyEntryIsAFailure() throws Exception {
+        assertFilterFails("IPAddressDeny", "0.0.0.0/0 ::/0 10.0.0.0/8", "IPAddressDeny", "10.0.0.0/8");
+    }
+
+    @Test
+    void aDenyWithoutTheV6DefaultIsAFailure() throws Exception {
+        assertFilterFails("IPAddressDeny", "0.0.0.0/0", "IPAddressDeny", "::/0");
+    }
+
+    private void assertFilterFails(String prop, String value, String... mentions) throws Exception {
+        var fx = fx();
+
+        fx.showOverride(prop, value);
+
+        var r = fx.temperd(true);
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(4);
+        assertThat(r.out()).contains("FAILED").contains(mentions);
     }
 
     @Test

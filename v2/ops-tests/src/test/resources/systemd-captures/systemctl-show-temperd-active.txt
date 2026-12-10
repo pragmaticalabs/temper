@@ -1,0 +1,11 @@
+# REAL CAPTURE (not hand-written). host: bigboy (aether@bigboy-aether), captured 2026-12-10, read-only, by lane-ip.
+# command: systemctl show -p User,IPAddressDeny,IPAddressAllow,MemoryMax,ActiveState,UnitFileState temperd
+# state: temperd.service live, installed by temper-install --live (post-check had failed on the /32 form).
+# systemctl --version: systemd 255 (255.4-1ubuntu8.19)
+# Note: systemd prints properties in its own order and normalizes a bare address to <addr>/32.
+MemoryMax=2500000000
+IPAddressAllow=::1/128 172.17.0.2/32 127.0.0.0/8
+IPAddressDeny=0.0.0.0/0 ::/0
+User=temperd
+ActiveState=active
+UnitFileState=enabled

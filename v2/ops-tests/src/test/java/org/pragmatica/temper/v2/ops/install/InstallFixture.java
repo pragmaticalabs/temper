@@ -29,6 +29,8 @@ import org.pragmatica.temper.v2.ops.HermeticProcess;
 /// mirrors the host's, so the script finds root-io where it expects it, and `work` is the seam anchor. `src/` is a one-commit git checkout holding temper-terms.
 /// `temper-install` runs from the same layout (its shebang is python3 -IS); `tools/` is an empty fake tool directory, which a fake root requires.
 final class InstallFixture {
+    /// Real `systemctl show` output of the live temperd unit on bigboy (systemd 255); provenance in its header.
+    static final Path SHOW_CAPTURE = Path.of("src", "test", "resources", "systemd-captures", "systemctl-show-temperd-active.txt").toAbsolutePath();
     static final Path ROOT_IO = Path.of("..", "..", "ops", "v2", "lib", "root-io").toAbsolutePath().normalize();
     static final Path SCRIPT = Path.of("..", "..", "ops", "v2", "install", "temper-install").toAbsolutePath().normalize();
     static final String TIP = "0123456789abcdef0123456789abcdef01234567";
@@ -78,6 +80,7 @@ final class InstallFixture {
         dir(work.resolve("ops/v2/lib"));
         dir(work.resolve("ops/v2/install"));
         Files.copy(ROOT_IO, work.resolve("ops/v2/lib/root-io"));
+        Files.copy(SHOW_CAPTURE, work.resolve("show.capture"));
         Files.copy(SCRIPT, work.resolve("ops/v2/install/temper-install"));
         this.tools = dir(work.resolve("tools"));
         this.state = work.resolve("state");
@@ -239,6 +242,11 @@ final class InstallFixture {
         Files.delete(root.resolve(rel));
     }
 
+    /// Replaces one property of the replayed capture (`systemctl show` prints `Prop=<value>`; an empty value is an empty property).
+    void showOverride(String prop, String value) throws IOException {
+        Files.writeString(work.resolve("show." + prop), value);
+    }
+
     void flag(String name) throws IOException {
         Files.writeString(work.resolve(name), "1");
     }
@@ -336,11 +344,11 @@ final class InstallFixture {
                       case "$1" in
                         -p) shift
                           for prop in ${1//,/ }; do case "$prop" in
+                            # User, ActiveState, UnitFileState, MemoryMax: hand-written rows (they follow the unit file / state the test built; the capture is of the live unit).
+                            User) echo "User=$(grep -h '^User=' "$U" | cut -d= -f2)";;
                             ActiveState) [ -e "$S/active" ] && echo ActiveState=active || echo ActiveState=inactive;;
                             UnitFileState) if [ -e "$S/enabled" ]; then echo UnitFileState=enabled; elif [ -e "$U" ]; then echo UnitFileState=disabled; else echo UnitFileState=; fi;;
-                            User) echo "User=$(grep -h '^User=' "$U" | cut -d= -f2)";;
-                            IPAddressDeny) if [ -e "$WORK/show.deny.off" ] || ! grep -q '^IPAddressDeny=any' "$U" 2>/dev/null; then echo IPAddressDeny=; else echo "IPAddressDeny=0.0.0.0/0 ::/0"; fi;;
-                            IPAddressAllow) echo "IPAddressAllow=$(grep -h '^IPAddressAllow=' "$U" "$U.d"/*.conf 2>/dev/null | cut -d= -f2 | sed 's|^localhost$|127.0.0.0/8 ::1/128|' | tr '\\n' ' ')";;
+                            IPAddressDeny|IPAddressAllow) if [ -e "$WORK/show.$prop" ]; then echo "$prop=$(cat "$WORK/show.$prop")"; else grep "^$prop=" "$WORK/show.capture"; fi;;
                             MemoryMax) echo "MemoryMax=$(grep -h '^MemoryMax=' "$U.d"/*.conf 2>/dev/null | cut -d= -f2)";;
                           esac; done;;
                       esac
@@ -362,13 +370,13 @@ final class InstallFixture {
                   inspect) n=$4; case "$3" in
                     *Running*) cat "$S/ct.$n.running";; *IPAddress*) cat "$S/ct.$n.ip";; *Mounts*) cat "$S/ct.$n.mount";;
                     *Config.Image*) cat "$S/ct.$n.image";; *Labels*) cat "$S/ct.$n.label";; esac; echo; exit 0;;
-                  start) echo true > "$S/ct.$2.running"; echo "172.17.0.2" > "$S/ct.$2.ip"; echo "$2"; exit 0;;
+                  start) echo true > "$S/ct.$2.running"; echo "$(cat "$WORK/pg.ip" 2>/dev/null || echo 172.17.0.2)" > "$S/ct.$2.ip"; echo "$2"; exit 0;;
                   run) name=; mount=; label=; for a in "$@"; do last=$a; done
                     prev=; for a in "$@"; do
                       case "$prev" in --name) name=$a;; --label) label=${a#*=};; -v) case "$a" in *:/var/lib/postgresql/data) mount=${a%%:*};; esac;; esac
                       prev=$a; done
                     echo "$last" > "$S/ct.$name.image"; echo "$mount" > "$S/ct.$name.mount"; echo "$label" > "$S/ct.$name.label"
-                    echo true > "$S/ct.$name.running"; echo "172.17.0.2" > "$S/ct.$name.ip"; echo "$name"; exit 0;;
+                    echo true > "$S/ct.$name.running"; echo "$(cat "$WORK/pg.ip" 2>/dev/null || echo 172.17.0.2)" > "$S/ct.$name.ip"; echo "$name"; exit 0;;
                 esac
                 exit 1
                 """);
