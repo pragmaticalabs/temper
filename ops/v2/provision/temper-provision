@@ -39,7 +39,8 @@ LIB MOVES (#307): a LIB that is not --tip's tree is REFUSED unless it moves. It 
 (2) to a --tip that descends from it (root-io is-ancestor, from the source's own commit objects), (3) when --release-record is the gate's record of exactly --tip: `sha` and
 `tip-at-gate` are --tip and every job the tip's own temper-release requires reads `job NAME success`, once. The new tree is built beside LIB (LIB.prev, which keeps the old tree
 afterwards) and exchanged with LIB in ONE atomic step (root-io exchange), so LIB is the old tree or the new one, never a mixture; the ledger line that follows records the move
-(its tip is the new one), and a run stopped between the exchange and that line appends it on the next run. Undo: root-io exchange LIB.prev LIB.
+(its tip is the new one) is the very next write after the exchange; a run stopped between the two finds LIB at the tip's tree and a ledger that still names the old tip, and appends the line on the next run (LIB wins, the ledger catches up).
+--src must be a clean checkout of --tip (root-io checkout-state: whole chain root-only, .git HEAD is --tip, ops/v2 files exactly the commit's) and the script is to be run from it (the installed LIB has the old root-io). Going back to the old tip is refused (it does not descend from the ledgered tip). Undo: root-io exchange LIB.prev LIB.
 
 Exit: 0 done (or dry plan with no REFUSE), 2 usage, 3 refused (nothing written by this run), 4 a step failed.
 S3 (bigbang-plan section 2): before any write, ONE predicate on every host: drift-read's `s3` mode (the reader of the AETHER class, loaded from the source of --tip)
@@ -884,6 +885,9 @@ def plan_lib_move(ctx, why):
     unlike = tree_unlike(ctx, prev, LIB)
     if unlike:
         return no("LIB is not the ledgered tip %s: %s" % (prev, unlike))
+    r = rio(ctx, "checkout-state", "--src", a.src, "--commit", a.tip)
+    if r.returncode != 0:
+        return no("--src is not a clean checkout of the tip (%s)" % said(r))
     r = rio(ctx, "is-ancestor", "--src", a.src, "--ancestor", prev, "--descendant", a.tip)
     if r.returncode == 10:
         return no("%s does not descend from the ledgered tip %s" % (a.tip, prev))
@@ -901,11 +905,11 @@ def plan_lib_move(ctx, why):
 
 def act_gate(ctx, s):
     if ctx.lib_move:
-        return move_lib(ctx)
+        return move_lib(ctx, s)
     check(ctx, rio(ctx, "install-from-commit", "--src", ctx.args.src, "--commit", ctx.args.tip, "--subdir", "ops/v2", "--dest", LIB), "install-from-commit")
 
 
-def move_lib(ctx):
+def move_lib(ctx, s):
     """Built beside LIB (a stop before the exchange leaves LIB whole, and a rerun syncs LIB.prev again), proven by readback, then ONE atomic exchange, then proven again."""
     a = ctx.args
     for subdir, dest in (("ops/v2", LIB_BESIDE), (TERMS_SUBDIR, LIB_BESIDE + "/terms")):  # the first install prunes what the commit's ops/v2 does not hold, terms included
@@ -917,6 +921,9 @@ def move_lib(ctx):
     unlike = tree_unlike(ctx, a.tip, LIB)
     if unlike:
         raise Failed("after the exchange LIB is not the tree of %s (%s): undo with root-io exchange %s %s" % (a.tip, unlike, LIB_BESIDE, LIB))
+    # the move's own ledger line, the very next write: the host's rows and terms as they are now (read back), this tip. A stop between the exchange and this line is
+    # recovered by plan_ledger (LIB is the tip's tree, the last provision line names the old tip): LIB, the bytes, are what wins and the ledger catches up on the next run.
+    check(ctx, rio(ctx, "ledger-append", INPUT_DIR + "/ledger", *ledger_fields(ctx, s)), "ledger-append (the move)")
 
 
 def terms_tree(ctx, commit=None):
@@ -1061,6 +1068,8 @@ def plan_ledger(ctx, s):
     ours = [l.split()[1:] for l in lines if l.split()[1:2] == ["provision"]]
     if lines[0].split()[1:2] not in (["provision"], ["seed-host"]):  # the host's first act: seed-host's line when it ran before the provisioner's first
         return "REFUSE", "ledger line 1 is not this provisioner's or seed-host's", ""
+    if ctx.lib_move and not set(ctx.changing) - {"gate-files"}:
+        return "SKIP", "the LIB move appends its own line", ""
     if ctx.changing:
         return "DO", "append a provision line: %s changes the host" % ", ".join(ctx.changing), ""
     if ctx.uid_t is None:

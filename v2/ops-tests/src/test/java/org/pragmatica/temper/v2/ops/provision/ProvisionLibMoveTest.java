@@ -327,6 +327,127 @@ class ProvisionLibMoveTest {
         assertThat(tipOf(ledger(f).getLast())).as("<<lib-move the line names B>>").isEqualTo(h.b());
     }
 
+    private static String commitMore(ProvisionFixture f, String name) throws Exception {
+        Files.writeString(f.src.resolve("ops/v2/gate/lib/controller-hosts"), "#!/usr/bin/python3 -IS\n# controller-hosts, " + name + "\n");
+        f.srcGit("add", ".");
+        f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", name);
+
+        return f.tip();
+    }
+
+    @Test
+    void aCheckoutAtAnotherCommitThanTheTipIsRefused() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        f.plant(RECORD_PATH, record(h.b(), h.b()));
+        commitMore(f, "later");
+        refused(f, h.b(), "not a clean checkout of the tip");
+    }
+
+    @Test
+    void aCheckoutWithAnEditedTrackedFileIsRefused() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        f.plant(RECORD_PATH, record(h.b(), h.b()));
+        Files.writeString(f.src.resolve("ops/v2/gate/temper-gate"), BROKER_B + "# edited after the commit\n");
+        refused(f, h.b(), "not a clean checkout of the tip");
+    }
+
+    @Test
+    void aCheckoutWithAnUntrackedFileUnderOpsV2IsRefused() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        f.plant(RECORD_PATH, record(h.b(), h.b()));
+        Files.writeString(f.src.resolve("ops/v2/gate/planted"), "x\n");
+        refused(f, h.b(), "which the commit does not");
+    }
+
+    @Test
+    void aCheckoutWhoseChainIsWritableByOthersIsRefusedAndNothingChanges() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        f.plant(RECORD_PATH, record(h.b(), h.b()));
+        Files.setPosixFilePermissions(f.src, java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwxr-x"));
+
+        var before = f.snapshot();
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), MOVE);
+
+        assertThat(r.rc()).as("<<lib-move writable --src chain rc>> %s", r.out()).isEqualTo(3);
+        assertThat(f.snapshot()).as("<<lib-move writable --src chain: root unchanged>>").isEqualTo(before);
+    }
+
+    /// B's parent (A's line) is read from objects: when an object of the walk is absent the answer is undecided, and undecided is a REFUSE, never a move.
+    @Test
+    void aHistoryThatCannotBeReadWholeLeavesAncestryUndecidedAndIsRefused() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+        var d = commitMore(f, "D");
+
+        f.plant(RECORD_PATH, record(d, d));
+        Files.delete(f.src.resolve(".git/objects/" + h.b().substring(0, 2) + "/" + h.b().substring(2)));
+        refused(f, d, "is not in the source");
+    }
+
+    @Test
+    void theSameTipAgainIsASkipWithNoLedgerLineEvenWithARecord() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        assertThat(f.live(ProvisionFixture.SCRIPT).rc()).as("<<RUN-CRASH lib-move same tip setup>>").isZero();
+
+        var a = f.tip();
+        var lines = ledger(f);
+
+        f.plant(RECORD_PATH, record(a, a));
+
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, a, MOVE);
+
+        assertThat(r.rc()).as("<<RUN-CRASH lib-move same tip>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<lib-move same tip: gate-files SKIP, ledger SKIP>>").containsPattern("plan gate-files\\s+SKIP").containsPattern("plan ledger\\s+SKIP");
+        assertThat(ledger(f)).as("<<lib-move same tip appends nothing>>").isEqualTo(lines);
+    }
+
+    /// Going back to A after the move is not supported: A does not descend from the ledgered B. The refusal is the answer; nothing is changed.
+    @Test
+    void aRollbackToTheOldTipThroughTheProvisionerIsRefused() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        f.plant(RECORD_PATH, record(h.b(), h.b()));
+        assertThat(f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), MOVE).rc()).as("<<RUN-CRASH lib-move rollback setup>>").isZero();
+        f.srcGit("checkout", "-q", h.a());
+        f.plant(RECORD_PATH, record(h.a(), h.a()));
+        refused(f, h.a(), "does not descend from the ledgered tip " + h.b());
+    }
+
+    /// The hand-made undo (root-io exchange) is not a ledgered act: LIB is A's tree again and the ledger still names B, so the next provision refuses (LIB is not the ledgered tip): it fails shut.
+    @Test
+    void aHandMadeExchangeBackLeavesTheLedgerAheadOfLibAndTheNextRunRefuses() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        f.plant(RECORD_PATH, record(h.b(), h.b()));
+        assertThat(f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), MOVE).rc()).as("<<RUN-CRASH lib-move hand exchange setup>>").isZero();
+
+        var lib = f.root.resolve(LIB);
+        var prev = f.root.resolve(LIB + ".prev");
+        var parked = f.root.resolve(LIB + ".parked");
+
+        Files.move(lib, parked);
+        Files.move(prev, lib);
+        Files.move(parked, prev);
+        f.tighten();
+        assertThat(Files.readString(f.root.resolve(BROKER))).as("<<lib-move LIB is A's tree again>>").isEqualTo(BROKER_A);
+
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), MOVE);
+
+        assertThat(r.rc()).as("<<lib-move hand exchange rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<lib-move hand exchange: LIB differs from its tip, REFUSE>>").containsPattern("plan gate-files\\s+REFUSE");
+    }
+
     private void recordRefused(UnaryOperator<String> damage, String keyword) throws Exception {
         var h = provisionedAtA();
 

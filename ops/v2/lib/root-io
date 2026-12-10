@@ -16,6 +16,8 @@ subprocess and never imports it.
                                               one file of the tree of one commit, or `MODE PATH` per file: read-only, never the working tree
   is-ancestor --src DIR --ancestor SHA --descendant SHA
                                               rc 0 when ANCESTOR is a strict ancestor of DESCENDANT, 10 ABSENT when it is not; read from the source's raw commit objects, each hashed here
+  checkout-state --src DIR --commit SHA [--subdir P]
+                                              rc 0 only when DIR's whole chain is root-only, its .git HEAD is the commit and its files under P (default ops/v2) are exactly the commit's
   exchange BESIDE LIVE                        two sibling directories swapped atomically (renameat2 RENAME_EXCHANGE); only the pair temper-v2.prev / temper-v2 under /usr/local/lib. The same call again is the undo
   remove PATH                                 one regular file of the fixed list REMOVABLE (the sshd drop-in, oomd-dropins' three rows, seed-host's unit, drop-in and sysctl files), or the one symlink of
                                               the links of REMOVABLE_LINKS (W4, W9), unlinked (ABSENT when it is not there; a path off the list, a link where a
@@ -1324,6 +1326,79 @@ def cmd_is_ancestor(c, args):
     raise Done(ABSENT, "ABSENT: %s is not an ancestor of %s" % (opts["--ancestor"], opts["--descendant"]))
 
 
+def trusted_bytes(walker, path, what):
+    """the bytes of `path` after its whole chain passed the trust rule (root-owned, nothing group/other-writable, no link); None when it is absent."""
+    try:
+        chain_check(walker, path, what)
+    except Done as d:
+        if d.rc == REFUSE and d.message.endswith("does not exist"):
+            return None
+        raise
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def checkout_head(walker, git_dir):
+    """the commit HEAD of the checkout names: a detached sha, or the loose or packed ref a `ref:` line names."""
+    head = trusted_bytes(walker, git_dir + "/HEAD", "HEAD")
+    if head is None:
+        refuse("%s has no HEAD" % git_dir)
+    text = head.decode("utf-8", "replace").strip()
+    if not text.startswith("ref: "):
+        return text
+    ref = text[5:]
+    if not re.fullmatch(r"refs/[A-Za-z0-9._/-]+", ref) or ".." in ref:
+        refuse("HEAD names the ref %r" % ref)
+    loose = trusted_bytes(walker, git_dir + "/" + ref, "ref")
+    if loose is not None:
+        return loose.decode("utf-8", "replace").strip()
+    packed = trusted_bytes(walker, git_dir + "/packed-refs", "packed-refs") or b""
+    for line in packed.decode("utf-8", "replace").splitlines():
+        if line.endswith(" " + ref):
+            return line.split(" ", 1)[0]
+    refuse("the ref %s is neither loose nor packed" % ref)
+
+
+def cmd_checkout_state(c, args):
+    """checkout-state --src DIR --commit SHA [--subdir P]: OK only when DIR's whole chain is root-only, its HEAD IS the commit, and its working files under P are exactly the commit's
+    (bytes, executable bit, no other file): the checkout a root-run script is started from is the commit that is being acted on. Nothing is written and no git runs."""
+    opts = {"--src": None, "--commit": None, "--subdir": "ops/v2"}
+    i = 0
+    while i < len(args):
+        if args[i] in opts and i + 1 < len(args):
+            opts[args[i]] = args[i + 1]
+            i += 2
+        else:
+            usage("checkout-state --src DIR --commit FULLSHA [--subdir P]")
+    if not opts["--src"] or not opts["--commit"] or not re.fullmatch(r"[0-9a-f]{40}", opts["--commit"]):
+        usage("checkout-state needs --src and a full lowercase 40-hex --commit")
+    src = opts["--src"].rstrip("/")
+    chain_check(c.chain, src, "source")
+    git_dir = src + "/.git"
+    if not os.path.isdir(git_dir):
+        refuse("%s is not a checkout with a .git directory" % src)
+    head = checkout_head(c.chain, git_dir)
+    if head != opts["--commit"]:
+        refuse("the checkout %s is at %s, not %s" % (src, head, opts["--commit"]))
+    want = {rel: (mode, data) for rel, mode, data in commit_entries(c.chain, src, opts["--commit"], opts["--subdir"])}
+    base = src + "/" + opts["--subdir"].strip("/")
+    have = set()
+    for top, _dirs, names in os.walk(base, followlinks=False):
+        for name in names:
+            have.add(os.path.relpath(top + "/" + name, base))
+    extra = sorted(have - set(want))
+    if extra:
+        refuse("the checkout holds %s, which the commit does not" % extra[0])
+    for rel, (mode, data) in sorted(want.items()):
+        got = trusted_bytes(c.chain, base + "/" + rel, "file")
+        if got is None:
+            refuse("the checkout lacks %s" % rel)
+        if got != data or bool(os.stat(base + "/" + rel).st_mode & 0o111) != bool(mode & 0o111):
+            refuse("the checkout's %s is not the commit's (bytes or executable bit)" % rel)
+    sys.stdout.write("clean: %s is %s\n" % (src, opts["--commit"]))
+    return OK
+
+
 # `exchange` swaps two directories that are siblings, atomically (renameat2 RENAME_EXCHANGE): after it each name holds what the other held, so a reader of the live name sees the
 # old tree or the new one, never a mixture, and the same call again is the undo. The pairs are fixed: BESIDE -> LIVE. LIB is built under LIB.prev, then exchanged (C-LIB-MOVE).
 EXCHANGES = {("usr", "local", "lib", "temper-v2.prev"): ("usr", "local", "lib", "temper-v2")}
@@ -1580,11 +1655,11 @@ def cmd_host_exec(c, args):
 
 COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install, "show-from-commit": cmd_show,
             "host-read": cmd_host_read, "host-exec": cmd_host_exec, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive,
-            "is-ancestor": cmd_is_ancestor, "exchange": cmd_exchange}
+            "is-ancestor": cmd_is_ancestor, "exchange": cmd_exchange, "checkout-state": cmd_checkout_state}
 
 
 # PLAN MODE (C-SWITCH-R3 3). The verbs that only read; every other verb of COMMANDS is a write under --plan (the default is the refusal).
-READ_VERBS = {"canon", "read", "show-from-commit", "host-read", "is-ancestor"}
+READ_VERBS = {"canon", "read", "show-from-commit", "host-read", "is-ancestor", "checkout-state"}
 # host-read runs any absolute tool, so under --plan it runs only an argv that EQUALS one entry of PLAN_READS, token for token (C-SWITCH-R7). An entry is a closed
 # template: a literal token matches itself, a slot matches one token by its own type (Rx: a whole-token regex; RootPath: one fixed path under --root). The length must be the
 # template's: no token before, inside or after it is ever skipped, and no suffix, prefix or substring test exists in the table. The tool itself is exact: in production its
