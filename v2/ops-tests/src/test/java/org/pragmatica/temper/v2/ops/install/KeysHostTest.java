@@ -36,6 +36,8 @@ class KeysHostTest {
         assertThat(key).as("<<not the controller host's key>>").isNotEqualTo(KeysFixture.hostKey(dir, KeysFixture.CONTROLLER_HOST)).matches("[0-9a-f]{64}");
         assertThat(env).noneMatch(l -> l.startsWith("TERRA_API_KEYS__AGENT__"));
 
+        assertThat(names(dir.resolve("agent-cloudbb-14.tar"))).containsExactly("agent.env", "agent.host");
+
         var placed = fx.place(Files.readAllBytes(dir.resolve("agent-cloudbb-14.tar")), "--live", TIP);
 
         assertThat(placed.rc()).as(placed.text()).isZero();
@@ -53,7 +55,7 @@ class KeysHostTest {
         var out = fx.place(KeysFixture.bigboyTar(dir), "--live", TIP);
 
         assertThat(out.rc()).as(out.text()).isZero();
-        assertThat(out.out()).contains("agent.env is the key of host bigboy");
+        assertThat(out.out()).contains("agent.env is the key of host bigboy, and this machine is host bigboy");
         assertThat(Files.readString(fx.etc("temperd.env"))).isEqualTo(Files.readString(dir.resolve("temperd.env")))
                                                            .contains("TERRA_API_KEYS__CLOUDBB_14__ROLES=agent\n")
                                                            .contains("TERRA_API_KEYS__CLOUDBB_15__ROLES=agent\n");
@@ -164,6 +166,156 @@ class KeysHostTest {
             assertThat(out.rc()).as(out.text()).isEqualTo(1);
             assertThat(fx.etc("temperd.env")).doesNotExist();
         }
+    }
+
+    // ---- place --host (CTO 2026-12-10 ruling 1): the tar is placed only as the host it was made for, on the machine that IS that host ----
+
+    @Test
+    void placeRefusesAControllerSetWhoseAgentKeyIsAnotherHostsKey_keySwap() throws Exception {
+        var fx = new KeysFixture(tmp);
+        var dir = fx.generated();
+
+        assertThat(fx.host(dir, "cloudbb-14").rc()).isZero();
+
+        var members = KeysFixture.members(dir, KeysFixture.CONTROLLER_FILES);
+
+        members.put("agent.env", ("TEMPER_AGENT_KEY=" + KeysFixture.hostKey(dir, "cloudbb-14") + "\n").getBytes());
+
+        var out = fx.place(KeysFixture.tarOf(members), "--host", "bigboy", "--live", TIP);
+
+        assertThat(out.rc()).as("<<bigboy's agent would poll as cloudbb-14>>" + out.text()).isEqualTo(1);
+        assertThat(out.err()).contains("not the key of host bigboy");
+        assertThat(fx.noKeyFiles()).isTrue();
+    }
+
+    @Test
+    void placeRefusesAnotherHostsAgentTar_andATarNamedForAnotherHost() throws Exception {
+        var fx = new KeysFixture(tmp);
+        var dir = fx.generated();
+
+        assertThat(fx.host(dir, "cloudbb-15").rc()).isZero();
+
+        var out = fx.place(Files.readAllBytes(dir.resolve("agent-cloudbb-15.tar")), "--host", "cloudbb-14", "--live", TIP);
+
+        assertThat(out.rc()).as("<<c15's key on c14 would poll as cloudbb-15>>" + out.text()).isEqualTo(1);
+        assertThat(out.err()).contains("agent.host does not name host cloudbb-14");
+
+        var controller = fx.place(KeysFixture.bigboyTar(dir), "--host", "cloudbb-15", "--live", TIP);
+
+        assertThat(controller.rc()).as("<<bigboy.tar as cloudbb-15>>" + controller.text()).isEqualTo(1);
+        assertThat(fx.noKeyFiles()).isTrue();
+    }
+
+    @Test
+    void placeRefusesAWellFormedHostOnTheWrongMachine_byTheProvisionersTerms() throws Exception {
+        var fx = new KeysFixture(tmp);
+        var dir = fx.generated();
+
+        assertThat(fx.host(dir, "cloudbb-14").rc()).isZero();
+        fx.machine = "cloudbb-15";
+
+        var agent = fx.place(Files.readAllBytes(dir.resolve("agent-cloudbb-14.tar")), "--host", "cloudbb-14", "--live", TIP);
+
+        assertThat(agent.rc()).as("<<c14's tar, named c14, on the machine c15>>" + agent.text()).isEqualTo(1);
+        assertThat(agent.err()).contains("this machine is host cloudbb-15");
+
+        var controller = fx.place(KeysFixture.bigboyTar(dir), "--host", "bigboy", "--live", TIP);
+
+        assertThat(controller.rc()).as("<<bigboy.tar on c15>>" + controller.text()).isEqualTo(1);
+        assertThat(fx.noKeyFiles()).isTrue();
+    }
+
+    @Test
+    void placeRefusesAMachineWithNoTermsAndAPlaceWithNoHost() throws Exception {
+        var fx = new KeysFixture(tmp);
+        var dir = fx.generated();
+        var noHost = fx.run(KeysFixture.bigboyTar(dir), java.util.stream.Stream.concat(java.util.stream.Stream.of("place"), fx.rootOptions().stream())
+                                                                                 .toArray(String[]::new));
+
+        assertThat(noHost.rc()).as("<<--host is required>>" + noHost.text()).isEqualTo(2);
+
+        var withHost = new java.util.ArrayList<>(List.of("place", "--host", "bigboy", "--live", TIP));
+
+        withHost.addAll(fx.rootOptions());
+
+        var out = fx.run(KeysFixture.bigboyTar(dir), withHost.toArray(String[]::new));
+
+        assertThat(out.rc()).as("<<an unprovisioned machine>>" + out.text()).isEqualTo(1);
+        assertThat(out.err()).contains("/etc/temper/terms is missing");
+        assertThat(fx.noKeyFiles()).isTrue();
+    }
+
+    // ---- an unfinished mint (CTO 2026-12-10 ruling 2): no repair verb; the next mint refuses and prints the manual fix ----
+
+    @Test
+    void aMintStoppedBetweenItsRenames_isRefusedOnTheNextMintWithAFixThatWorks() throws Exception {
+        var fx = new KeysFixture(tmp);
+        var dir = fx.generated();
+        var bigboy = Files.readAllBytes(dir.resolve("bigboy.tar"));
+
+        // the second rename (bigboy.tar) fails for real: the mint stops after temperd.env was replaced
+        Files.delete(dir.resolve("bigboy.tar"));
+        Files.createDirectory(dir.resolve("bigboy.tar"));
+
+        var stopped = fx.host(dir, "cloudbb-14");
+
+        assertThat(stopped.rc()).as(stopped.text()).isEqualTo(2);
+        Files.delete(dir.resolve("bigboy.tar"));
+        Files.write(dir.resolve("bigboy.tar"), bigboy);
+        Files.setPosixFilePermissions(dir.resolve("bigboy.tar"), PosixFilePermissions.fromString("rw-------"));
+        assertThat(Files.readString(dir.resolve("temperd.env"))).as("<<the first rename landed>>").contains("TERRA_API_KEYS__CLOUDBB_14__KEY=");
+        assertThat(dir.resolve("agent-cloudbb-14.tar")).doesNotExist();
+
+        for (var name : List.of("cloudbb-14", "cloudbb-15")) {
+            var again = fx.host(dir, name);
+
+            assertThat(again.rc()).as("<<" + name + " after the stopped mint>>" + again.text()).isEqualTo(1);
+            assertThat(again.err()).contains("a mint did not finish").contains("host cloudbb-14").contains("bigboy.tar does not carry it")
+                                   .contains("grep -v '^TERRA_API_KEYS__CLOUDBB_14__'");
+        }
+
+        applyFix(fx, dir, fx.host(dir, "cloudbb-15").err());
+
+        assertThat(fx.host(dir, "cloudbb-14").rc()).as("<<the fix, then the mint again>>").isZero();
+        assertThat(fx.place(KeysFixture.bigboyTar(dir), "--live", TIP).rc()).isZero();
+    }
+
+    @Test
+    void aMintStoppedBeforeItsAgentTar_isRefusedOnTheNextMintWithAFixThatWorks() throws Exception {
+        var fx = new KeysFixture(tmp);
+        var dir = fx.generated();
+
+        assertThat(fx.host(dir, "cloudbb-14").rc()).isZero();
+        // the state of a stop between the second and the third rename: temperd.env and bigboy.tar carry the host, its agent tar is absent
+        Files.delete(dir.resolve("agent-cloudbb-14.tar"));
+
+        var again = fx.host(dir, "cloudbb-15");
+
+        assertThat(again.rc()).as(again.text()).isEqualTo(1);
+        assertThat(again.err()).contains("agent-cloudbb-14.tar is absent").contains("grep -v '^TERRA_API_KEYS__CLOUDBB_14__'");
+
+        applyFix(fx, dir, again.err());
+
+        assertThat(fx.host(dir, "cloudbb-14").rc()).isZero();
+        assertThat(fx.host(dir, "cloudbb-15").rc()).isZero();
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(dir.resolve("temperd.env")))).as("<<the fix keeps 0600>>").isEqualTo("rw-------");
+    }
+
+    /// The printed fix line, run by the owner's shell: everything before ` && temper-keys host` (the test then runs the mint itself).
+    private static void applyFix(KeysFixture fx, Path dir, String err) throws Exception {
+        var line = err.lines().filter(l -> l.startsWith("  ( umask 077;")).findFirst().orElseThrow(() -> new AssertionError("no fix line in: " + err));
+        var shell = line.substring(0, line.indexOf(" && temper-keys host")).strip();
+        var p = new ProcessBuilder("/bin/sh", "-c", shell).redirectErrorStream(true).start();
+
+        assertThat(p.waitFor()).as(new String(p.getInputStream().readAllBytes())).isZero();
+    }
+
+    private static List<String> names(Path tar) throws Exception {
+        var p = new ProcessBuilder("tar", "tf", tar.toString()).redirectErrorStream(true).start();
+        var text = new String(p.getInputStream().readAllBytes());
+
+        p.waitFor();
+        return text.lines().filter(l -> !l.isBlank()).toList();
     }
 
     private static Map<String, String> snapshot(Path dir) throws Exception {

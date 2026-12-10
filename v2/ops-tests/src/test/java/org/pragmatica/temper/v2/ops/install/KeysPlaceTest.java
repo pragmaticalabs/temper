@@ -32,7 +32,7 @@ class KeysPlaceTest {
     }
 
     private void assertNothingPlaced() throws Exception {
-        assertThat(fx.root.resolve("etc/temper")).as("<<the host is untouched>>").doesNotExist();
+        assertThat(fx.noKeyFiles()).as("<<the host is untouched>>").isTrue();
         assertThat(fx.rioLog()).as("<<no write reached root-io>>").doesNotContain("write ").doesNotContain("mkdir ");
     }
 
