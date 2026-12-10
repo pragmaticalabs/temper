@@ -9,7 +9,7 @@ Every read of the host, every write and every commit read goes through root-io (
 no file operation is made here. The one exception is what git does AS uid temper for the mirror (C-B5-GAPS2: a temper-owned path is
 written only by uid temper, never by root).
 
-  temper-provision --src DIR --tip SHA --host NAME --q0 SIZE --digest SHA256 --login-key FILE [--tunnel-key FILE] [--through STAGE] [--move] [--admin NAME]... [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+  temper-provision --src DIR --tip SHA --host NAME --q0 SIZE --digest SHA256 --login-key FILE [--tunnel-key FILE] [--through STAGE] [--move] [--admin NAME]... [--polkit-exception ACCOUNT:PATH:SHA256]... [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
 
   --src        a git checkout of temper: the commit --tip is read from its git objects, never its working tree
   --tip        the 40-lowercase-hex commit to provision from (required, also for a dry run; root never resolves a ref). The ledger records it
@@ -20,6 +20,10 @@ written only by uid temper, never by root).
   --move       passed through to seed-host: the apply is a move, so a provisional term is refused (C-SH-PLAN 15)
   --admin      a further admin account (repeatable; never inferred): with SUDO_USER, written to /etc/temper/admins (root:root 0600) before S3 when that file is absent or
                empty on a --live run. S3 admits exactly the names in it, root and temper (C-V276-R1 2)
+  --polkit-exception  a polkit exception row (repeatable; never inferred; C-SWITCH-R10 2): ACCOUNT's grants in the rule file PATH, whose sha256 is SHA256, are
+               not privilege to S3. Written to /etc/temper/polkit-exceptions (root:root 0600) when that file holds no row; a file that holds rows is the operator's and
+               is judged as it is (the flag is then not read). A row whose file does not hash to it NOW is refused. S3 still refuses the row when the account has a login
+               shell or any other privilege [guess: the flag, the path, the row form `ACCOUNT PATH SHA256`]
   --digest     the pinned fixture image digest, 64 hex: substituted for <D> in the rows
   --login-key  one OpenSSH public key line (a path inside the root): the temper session's login key
   --tunnel-key one OpenSSH public key line (a path inside the root): the bigboy tunnel's key. It is added to the temper key file as a RESTRICTED line (forward of
@@ -73,6 +77,7 @@ TUNNEL_OPTIONS = 'restrict,port-forwarding,permitlisten="%s",command="/usr/sbin/
 HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # the ledger id grammar (C-LEDGER-FORM)
 TERMS_PATH = INPUT_DIR + "/terms"
 ROWS_PATH = INPUT_DIR + "/host-gates.rows"
+EXCEPTIONS_PATH = INPUT_DIR + "/polkit-exceptions"  # root:root 0600; the polkit exception rows S3 honours (C-SWITCH-R10 2), from --polkit-exception
 ADMINS_PATH = INPUT_DIR + "/admins"  # root:root 0600; the accounts S3 admits besides root and temper (C-V276-R1 2): the invoking owner, seeded below
 STAGE_PATH = INPUT_DIR + "/seed-stage"  # root:root 0644; the stage set the last seed-host apply ran with (the ledger grammar has no field for it)
 SUBID_START, SUBID_COUNT = 100000, 65536  # the first block of this size that no existing /etc/subuid or /etc/subgid range touches
@@ -280,6 +285,7 @@ def s3_privilege(ctx):
 
 def s3_run(ctx, code, writes):
     env = {"PATH": FIXED_PATH, "LC_ALL": "C", "DRIFT_ADMINS": ",".join(effective_admins(ctx)),  # C-V276-R1 2 (amended): S3 judges the admin set the act will write
+           "DRIFT_POLKIT_EXCEPTIONS": "".join(r + "\n" for r in effective_exceptions(ctx)),  # C-SWITCH-R10 2: and the exception rows it will write
            "DRIFT_INSTALL_WRITES": writes.decode("utf-8", "replace")}
     if ctx.tools:
         env.update({"DRIFT_ROOT": ctx.root, "DRIFT_BIN": ctx.tools})
@@ -305,6 +311,35 @@ def effective_admins(ctx):
         names = [n for n in names if n]
         ctx.admin_set = names or list(dict.fromkeys([owner_login()] + list(ctx.args.admin or [])))
     return ctx.admin_set
+
+
+EXCEPTION_FLAG = re.compile(r"([a-z_][a-z0-9_.-]*\$?):(/[^\s:]+):([0-9a-f]{64})\Z")
+
+
+def effective_exceptions(ctx):
+    """C-SWITCH-R10 (2): the ONE polkit exception row set, computed once as effective_admins is: the rows of /etc/temper/polkit-exceptions when it holds any, else the
+    --polkit-exception rows. S3 judges exactly these and the act writes exactly them. A row whose rule file does not hash to it NOW is a REFUSE, before any write; a
+    list root-io does not trust (a link, a writable list or directory) is a REFUSE too, never judged on the flags alone."""
+    if not hasattr(ctx, "exception_rows"):
+        have = read_bytes(ctx, EXCEPTIONS_PATH)
+        rows = [(" ".join(l.split("#", 1)[0].split()), "a row of " + EXCEPTIONS_PATH) for l in (have or b"").decode("utf-8", "replace").splitlines()]
+        rows = [r for r in rows if r[0]] or [(" ".join(EXCEPTION_FLAG.match(x).groups()), "--polkit-exception " + x) for x in ctx.args.polkit_exception or []]
+        for row, given in rows:
+            f = row.split(" ")
+            data = read_bytes(ctx, f[1]) if len(f) == 3 and f[1].startswith("/") else None
+            if data is None or hashlib.sha256(data).hexdigest() != f[2]:
+                raise Refuse("%s: the file is absent or its sha256 is not the row's" % given)
+        ctx.exception_rows = list(dict.fromkeys(r for r, _ in rows))
+    return ctx.exception_rows
+
+
+def exceptions_wanted(ctx):
+    """the exception list's bytes: the file as it is when it holds a row, else the effective rows; None when there is no row (nothing is written)."""
+    have = read_bytes(ctx, EXCEPTIONS_PATH)
+    rows = effective_exceptions(ctx)
+    if have is not None and any(l.split("#", 1)[0].strip() for l in have.decode("utf-8", "replace").splitlines()):
+        return have
+    return "".join(r + "\n" for r in rows).encode() if rows else None
 
 
 def admins_wanted(ctx):
@@ -795,7 +830,9 @@ def rows_same(have, want):
 
 def etc_targets(ctx, s):
     """(path, bytes or None before uid temper exists, mode): the rows with <T>/<D> substituted, the host's terms blob, the root-only empty admins list."""
-    return [(ROWS_PATH, substitute(ctx, s["rows"]), 0o644), (TERMS_PATH, s["terms"], 0o644), (ADMINS_PATH, admins_wanted(ctx), 0o600)]
+    rows = exceptions_wanted(ctx)
+    return [(ROWS_PATH, substitute(ctx, s["rows"]), 0o644), (TERMS_PATH, s["terms"], 0o644), (ADMINS_PATH, admins_wanted(ctx), 0o600)] + (
+        [(EXCEPTIONS_PATH, rows, 0o600)] if rows is not None else [])
 
 
 def etc_states(ctx, s):
@@ -803,7 +840,9 @@ def etc_states(ctx, s):
     (<A>) and the admins list is the owner's: seeded once (before S3) and never rewritten once it holds a name."""
     out = []
     for p, d, m in etc_targets(ctx, s):
-        if p == ADMINS_PATH:  # root's file: absent or empty is DO (the seed); a list is the owner's if it names the invoking owner, else foreign
+        if p == EXCEPTIONS_PATH:  # root's file, the admins list's way: absent or rowless is DO (the operator's rows), a file that holds rows is kept as it is
+            st = file_state(ctx, p, d, m, restore=True)
+        elif p == ADMINS_PATH:  # root's file: absent or empty is DO (the seed); a list is the owner's if it names the invoking owner, else foreign
             listed = {l.split("#", 1)[0].strip() for l in d.decode("utf-8", "replace").splitlines()}
             st = file_state(ctx, p, d, m, restore=True) if owner_login() in listed else ("REFUSE", "%s lists others but not the invoking owner %s" % (p, owner_login()))
         elif ctx.uid_t is None:  # uid temper does not exist yet: only an absent file is not foreign
@@ -818,7 +857,7 @@ def plan_etc(ctx, s):
     st, d = all_states([(x[3], x[4]) for x in etc_states(ctx, s)])
     if st != "DO":
         return st, d or "/etc/temper inputs", ""
-    return "DO", "write %s: rows (<T>,<D> substituted), terms (the commit's blob for %s), admins (SUDO_USER and --admin names, root-only)" % (INPUT_DIR, ctx.args.host), "rm -r " + INPUT_DIR
+    return "DO", "write %s: rows (<T>,<D> substituted), terms (the commit's blob for %s), admins (SUDO_USER and --admin names, root-only)%s" % (INPUT_DIR, ctx.args.host, ", polkit exceptions (the --polkit-exception rows, root-only)" if exceptions_wanted(ctx) else ""), "rm -r " + INPUT_DIR
 
 
 def act_etc(ctx, s):
@@ -968,6 +1007,7 @@ def parse(argv):
     ap.add_argument("--through", default=None)
     ap.add_argument("--move", action="store_true")
     ap.add_argument("--admin", action="append", default=None)
+    ap.add_argument("--polkit-exception", action="append", default=None)
     ap.add_argument("--live", action="store_true")
     ap.add_argument("--root", default="/")
     ap.add_argument("--tools", default=None)
@@ -982,6 +1022,9 @@ def parse(argv):
         return None
     if any(not ADMIN_NAME.match(n) or n in ("root", TEMPER) for n in args.admin or []):
         print("usage: --admin is an account name (not root or %s)" % TEMPER, file=sys.stderr)
+        return None
+    if any(not EXCEPTION_FLAG.match(x) or x.split(":", 1)[0] in ("root", TEMPER) for x in args.polkit_exception or []):
+        print("usage: --polkit-exception is ACCOUNT:PATH:SHA256 (an account name, not root or %s; an absolute path without whitespace or `:`; 64 lowercase hex)" % TEMPER, file=sys.stderr)
         return None
     if args.through is not None and not STAGE.fullmatch(args.through):
         print("usage: --through is a stage name ([A-Za-z0-9][A-Za-z0-9._-]*)", file=sys.stderr)

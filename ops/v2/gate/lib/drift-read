@@ -37,6 +37,9 @@ MARKER = ".fake-root"
 BASELINE = "/etc/temper/drift-baseline.json"
 LEDGER = "/etc/temper/ledger"
 ADMINS = "/etc/temper/admins"
+# C-SWITCH-R10 (2): the polkit exception rows, `<account> <rule file path> <sha256 of that file>` per line, root:root 0600, written by the provisioner from
+# its explicit operator list [guess: the path and the row form; the ruling names neither]
+POLKIT_EXCEPTIONS = "/etc/temper/polkit-exceptions"
 RUN_DIR = "/run/temper"
 INPUTS = ("/etc/temper/host-gates.rows", "/etc/temper/terms")  # the two md5s the ledger's last line records, in its order (C-134N 3); standing and hosts.map are dropped with the old layout [guess: C-134N names no third input]
 PREFIX = "/usr/local/lib/temper-v2"  # the one root-owned prefix of the installed tree, which mirrors ops/v2 (C-V2-LAYOUT 2026-12-04)
@@ -83,6 +86,7 @@ CLASSES = ("MOUNTS", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D11"
 TWO_WAY = frozenset(("MOUNTS", "D5", "D7"))
 ENV = {}
 ADMINS_GIVEN = None
+POLKIT_EXCEPTIONS_GIVEN = None
 ROOT = ""
 BIN = DEFAULT_BIN
 
@@ -1122,14 +1126,26 @@ def reach_sudo(o, edges, view, subject, gids, exempt):
                     edges.add(src, node("g", gids.get(gid, view.gid_name(gid) if gid is not None else token)), power)
 
 
-# polkit: a rule file grants through `return polkit.Result.YES` (or AUTH_SELF*) under conditions; the conditions are read as a
-# conjunction of `subject.user == "n"`, `subject.isInGroup("g")` and terms that do not name a subject (`action.id == ...`,
-# `subject.local`, `subject.active`); a rule it cannot read that way is Unread, never green.
+# polkit: a rule file grants through `return polkit.Result.YES` (or AUTH_SELF*), or the result's string value (`return "yes"`), under conditions;
+# the conditions are read as a conjunction of `subject.user == "n"`, `subject.isInGroup("g")` and terms that do not name a subject (`action.id == ...`,
+# `subject.local`, `subject.active`); a rule it cannot read that way is Unread, never green. JavaScript allows whitespace (newlines too) between
+# any two tokens, so every form allows it at every token boundary (`_`), never inside a token (C-SWITCH-R10 1). A name is a string literal in
+# either quote without a backslash: an escape (`"bo\x62"`) would name another account than its text, so it is not read.
 POLKIT_STRING = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
-POLKIT_USER = re.compile(r'\s*(?:subject\.user\s*===?\s*("[^"]*")|("[^"]*")\s*===?\s*subject\.user)\s*\Z')
-POLKIT_GROUP = re.compile(r'\s*subject\.isInGroup\(\s*("[^"]*")\s*\)\s*\Z')
-POLKIT_NEUTRAL = re.compile(r'\s*(?:action\.id\s*===?\s*"[^"]*"|action\.id\.indexOf\(\s*"[^"]*"\s*\)\s*===?\s*0'
-                            r'|subject\.(?:local|active|system_unit)(?:\s*===?\s*(?:true|"[^"]*"))?)\s*\Z')
+_ = r"\s*"
+NAME = r"""("[^"\\\n]*"|'[^'\\\n]*')"""
+SUBJECT_USER = _.join(("subject", r"\.", "user"))
+POLKIT_USER = re.compile(_ + "(?:" + _.join((SUBJECT_USER, "===?", NAME)) + "|" + _.join((NAME, "===?", SUBJECT_USER)) + ")" + _ + r"\Z")
+POLKIT_GROUP = re.compile(_ + _.join(("subject", r"\.", "isInGroup", r"\(", NAME, r"\)")) + _ + r"\Z")
+POLKIT_NEUTRAL = re.compile(_ + "(?:" + _.join(("action", r"\.", "id", "===?", NAME)) +
+                            "|" + _.join(("action", r"\.", "id", r"\.", "indexOf", r"\(", NAME, r"\)", "===?", "0")) +
+                            "|" + _.join(("subject", r"\.", r"(?:local|active|system_unit)\b")) + "(?:" + _ + "===?" + _ + "(?:true\\b|" + NAME + "))?)" + _ + r"\Z")
+POLKIT_RESULT = re.compile(_.join((r"(?<![\w.])polkit", r"\.", "Result")) + r"\b")  # every mention, spaced or not: each must be a return the reader follows
+POLKIT_RETURN = re.compile(r"(?<![\w.])return\b" + _ + _.join(("polkit", r"\.", "Result", r"\.", r"(\w+)")))
+# polkit takes a result's string value as that result (polkit_implicit_authorization_from_string: the exact lowercase names)
+POLKIT_RESULT_STRINGS = {"no": "NO", "auth_admin": "AUTH_ADMIN", "auth_admin_keep": "AUTH_ADMIN_KEEP", "auth_self": "AUTH_SELF",
+                         "auth_self_keep": "AUTH_SELF_KEEP", "yes": "YES", "not_handled": "NOT_HANDLED"}
+POLKIT_RETURN_STRING = re.compile(r"(?<![\w.])return\b" + _ + r"""("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')""")
 ELSE = object()
 
 
@@ -1193,10 +1209,10 @@ def polkit_who(cond):
         return polkit_who(term[1:-1])
     m = POLKIT_USER.match(term)
     if m:
-        return frozenset([("u", (m.group(1) or m.group(2)).strip('"'))])
+        return frozenset([("u", (m.group(1) or m.group(2))[1:-1])])
     m = POLKIT_GROUP.match(term)
     if m:
-        return frozenset([("g", m.group(1).strip('"'))])
+        return frozenset([("g", m.group(1)[1:-1])])
     if POLKIT_NEUTRAL.match(term):
         return None
     raise Unread("polkit condition not read: %s" % term[:50])
@@ -1228,9 +1244,10 @@ def polkit_returns(path, text):
             if stack and stack[-1][1]: stack.pop()  # an `else` ends the statement before it that has no `;`
             pending, i = (ELSE if pending is None else pending), i + 4
             continue
-        m = re.compile(r"(?<![\w.])return\s+polkit\.Result\.(\w+)").match(code, i)
-        if m:
-            found.append((m.group(1), [e[0] for e in stack if e[0] is not None and e[0] is not ELSE]))
+        m = POLKIT_RETURN.match(code, i) or POLKIT_RETURN_STRING.match(code, i)
+        if m and (m.re is POLKIT_RETURN or m.group(1)[1:-1] in POLKIT_RESULT_STRINGS):
+            result = m.group(1) if m.re is POLKIT_RETURN else POLKIT_RESULT_STRINGS[m.group(1)[1:-1]]
+            found.append((result, [e[0] for e in stack if e[0] is not None and e[0] is not ELSE]))
             i = m.end()
             continue
         if c == "{":
@@ -1243,15 +1260,21 @@ def polkit_returns(path, text):
             while stack and stack[-1][1]:
                 stack.pop()
         i += 1
-    if len(re.findall(r"polkit\.Result\b", code)) != len(found) or "`" in code:  # a template literal is not read
-        raise Unread("polkit rule %s uses polkit.Result in a form it cannot follow" % path)
+    literals = POLKIT_STRING.findall(code)
+    if any("\\" in x for x in literals):
+        raise Unread("polkit rule %s holds a string with an escape: its value is not read" % path)  # `"y\x65s"` is "yes"
+    strings = sum(1 for x in literals if x[1:-1] in POLKIT_RESULT_STRINGS)
+    if len(POLKIT_RESULT.findall(code)) + strings != len(found) or "`" in code or re.search(r"(?<![\w.])polkit" + _ + r"\[", code):
+        raise Unread("polkit rule %s uses polkit.Result in a form it cannot follow" % path)  # a template literal, `polkit[...]`, a result held in a variable
     return found
 
 
-def reach_polkit(edges, view):
+def reach_polkit(edges, view, rows=frozenset()):
     """Edges of the polkit rule files of POLKIT_RULE_DIRS (/etc, /run, /usr/local/share, /usr/share): a rule that grants (YES, AUTH_SELF) to a principal other than root gives
-    it root (an `addAdminRule` names the identities that approve as administrators: they act as root)."""
+    it root (an `addAdminRule` names the identities that approve as administrators: they act as root). The exception rows (C-SWITCH-R10 2) whose sha256 is the
+    sha256 of the bytes read here are honoured: no edge is drawn for the grants of THAT file to THAT account. The honoured rows are returned."""
     everyone = [node("u", c) for c in sorted({view.canon(n) for n in view.users}) if c != view.canonical(0)]
+    grants, sums = [], {}
     for d in POLKIT_RULE_DIRS:
         listing = host_read(d, "list")
         if listing.state == UNREADABLE:
@@ -1260,7 +1283,9 @@ def reach_polkit(edges, view):
             if not name.endswith(".rules"):
                 continue
             path = d + "/" + name
-            text = need(path).data.decode("utf-8", "replace")
+            data = need(path).data
+            sums[path] = hashlib.sha256(data).hexdigest()
+            text = data.decode("utf-8", "replace")
             who = set()
             for result, conds in polkit_returns(path, text):
                 if result not in POLKIT_GRANTS and result not in POLKIT_NOT_GRANTS:
@@ -1273,7 +1298,13 @@ def reach_polkit(edges, view):
             for kind, n in sorted(who):
                 members = everyone if kind == "*" else ([node("u", view.canon(n))] if kind == "u" else [node("u", m) for m in view.members(n)])
                 for m in members:
-                    edges.add(m, node("u", view.canonical(0)), "polkit rule %s grants it root (%s)" % (path, "everyone" if kind == "*" else ("user " if kind == "u" else "group ") + n))
+                    grants.append((m, path, "polkit rule %s grants it root (%s)" % (path, "everyone" if kind == "*" else ("user " if kind == "u" else "group ") + n)))
+    honoured = frozenset(r for r in rows if sums.get(r[1]) == r[2])  # THE hash compare: the row's sha256 against the bytes the grants were read from
+    exempt = {(node("u", view.canon(account)), path) for account, path, _ in honoured}
+    for m, path, power in grants:
+        if (m, path) not in exempt:
+            edges.add(m, node("u", view.canonical(0)), power)
+    return honoured
 
 
 def reach_units(edges, view):
@@ -1353,10 +1384,10 @@ def closure_red(edges, allowed, targets):
 ACCOUNT_NAME = re.compile(r"[a-z_][a-z0-9_.-]*\$?\Z")
 
 
-def untrusted_directory(owner):
-    """(path, owner uid, mode) of the first directory on the way to ADMINS, "/" included, that is a link, not owned by `owner`, or group- or
+def untrusted_directory(owner, of=ADMINS):
+    """(path, owner uid, mode) of the first directory on the way to `of` (ADMINS, POLKIT_EXCEPTIONS), "/" included, that is a link, not owned by `owner`, or group- or
     other-writable (whoever writes it replaces the list), else None; a directory that cannot be read is Unread."""
-    path = os.path.dirname(ADMINS)
+    path = os.path.dirname(of)
     while True:
         got = host_read(path, "lstat")
         if got.state != READ:
@@ -1377,27 +1408,91 @@ def read_admins(o):
             if not ACCOUNT_NAME.match(name):
                 raise Unread("DRIFT_ADMINS names %r, which is not an account name" % name[:40])
         return frozenset(ADMINS_GIVEN)
-    got = host_read(ADMINS, "nofollow")
-    if got.state == ABSENT:
-        return frozenset()
-    if got.state != READ:
-        raise Unread("cannot read %s: %s" % (ADMINS, got.why))
-    owner = os.geteuid() if ROOT else 0
-    if got.st.st_uid != owner or got.st.st_mode & 0o022:
-        o.rules.append("aether: %s is not root-only (owner uid %d, mode %o)" % (ADMINS, got.st.st_uid, got.st.st_mode & 0o7777))
-        return frozenset()
-    spoiled = untrusted_directory(owner)
-    if spoiled:
-        o.rules.append("aether: %s is not root-only (directory %s: owner uid %d, mode %o)" % ((ADMINS,) + spoiled))
-        return frozenset()
+    data = root_only_list(o, ADMINS)
     names = set()
-    for number, line in enumerate(got.data.decode("utf-8", "replace").splitlines(), 1):
+    for number, line in enumerate((data or b"").decode("utf-8", "replace").splitlines(), 1):
         name = line.split("#", 1)[0].strip()
         if name and not ACCOUNT_NAME.match(name):
             raise Unread("%s line %d is not an account name" % (ADMINS, number))
         if name:
             names.add(name)
     return frozenset(names)
+
+
+def root_only_list(o, path):
+    """The bytes of a root-only list (ADMINS, POLKIT_EXCEPTIONS), b"" when it is absent. A list that is not a regular file of root's that nobody else writes,
+    in directories of root's that nobody else writes, is red and not believed (b""); a link or an unreadable list is Unread."""
+    got = host_read(path, "nofollow")
+    if got.state == ABSENT:
+        return b""
+    if got.state != READ:
+        raise Unread("cannot read %s: %s" % (path, got.why))
+    owner = os.geteuid() if ROOT else 0
+    if got.st.st_uid != owner or got.st.st_mode & 0o022:
+        o.rules.append("aether: %s is not root-only (owner uid %d, mode %o)" % (path, got.st.st_uid, got.st.st_mode & 0o7777))
+        return b""
+    spoiled = untrusted_directory(owner, path)
+    if spoiled:
+        o.rules.append("aether: %s is not root-only (directory %s: owner uid %d, mode %o)" % ((path,) + spoiled))
+        return b""
+    return got.data
+
+
+EXCEPTION_ROW = re.compile(r"([a-z_][a-z0-9_.-]*\$?) (/\S*) ([0-9a-f]{64})\Z")
+
+
+def polkit_exception_rows(text, where):
+    """{(account, rule file path, sha256)} of the exception rows (one per line, `#` comments and blank lines skipped); any other line is Unread."""
+    rows = set()
+    for number, line in enumerate(text.splitlines(), 1):
+        row = " ".join(line.split("#", 1)[0].split())
+        if not row:
+            continue
+        m = EXCEPTION_ROW.match(row)
+        if m is None or m.group(1) == "root":
+            raise Unread("%s line %d is not `<account> <rule file path> <sha256>`" % (where, number))
+        rows.add(m.groups())
+    return frozenset(rows)
+
+
+def read_polkit_exceptions(o):
+    """The rows of POLKIT_EXCEPTIONS, read as ADMINS is (C-SWITCH-R10 2): absent is none; a file anyone but root may write is red and not believed. `s3`
+    called with the provisioner's rows (DRIFT_POLKIT_EXCEPTIONS: the rows the act writes) judges them as given and reads nothing, so a dry and a live run answer alike."""
+    if POLKIT_EXCEPTIONS_GIVEN is not None:
+        return polkit_exception_rows(POLKIT_EXCEPTIONS_GIVEN, "DRIFT_POLKIT_EXCEPTIONS")
+    return polkit_exception_rows(root_only_list(o, POLKIT_EXCEPTIONS).decode("utf-8", "replace"), POLKIT_EXCEPTIONS)
+
+
+# "No login": a passwd shell field naming a program that refuses every session and runs no command (nologin prints a refusal, false exits 1). Every other
+# value is a login shell: an empty field is /bin/sh to login(1), su and sshd, and any other path runs as the account's session. Exact paths only: no other
+# name is assumed to be one of these programs (/sbin/nologin is a login shell here; on a merged-/usr host it is the same file, but the reader does not resolve it).
+NO_LOGIN_SHELLS = ("/usr/sbin/nologin", "/bin/false", "/usr/bin/false")
+
+
+def login_shell(name):
+    """The shell field of the first passwd line of `name`, None when the file holds no such account."""
+    return next((f[6] for _, f in entries("/etc/passwd", read_text("/etc/passwd")) if f[0] == name and len(f) == 7), None)
+
+
+def polkit_exception_red(o, edges, view, rows, honoured):
+    """C-SWITCH-R10 (2): the red lines of the exception rows. A row reach_polkit did not honour (its file's sha256 is not the row's, or the file is gone) is red; an
+    account of a row with a login shell is red (the nologin precondition is read, not assumed); an honoured account that holds ANY other privilege is red: any
+    edge left in the table (reach_polkit drew none for the honoured file), a sudo runas to anyone included, or a uid of root or temper."""
+    for account, path, sha in sorted(rows - honoured):
+        o.rules.append("aether: polkit exception %s %s: the file's sha256 is not the row's %s, or the file is gone" % (account, path, sha))
+    for account in sorted({r[0] for r in rows}):
+        shell = login_shell(account)
+        if shell is None:
+            o.rules.append("aether: polkit exception account %s is not in /etc/passwd: its shell cannot be checked" % account)
+        elif shell not in NO_LOGIN_SHELLS:
+            o.rules.append("aether: polkit exception account %s has a login shell (%s)" % (account, shell))
+    for account in sorted({r[0] for r in honoured}):
+        uid = view.uid_of(account)
+        if uid in view.privileged:
+            o.rules.append("aether: polkit exception account %s holds another privilege: uid %d, the uid of %s" % (account, uid, view.privileged[uid]))
+        for src in sorted({node("u", account), node("u", view.canon(account))}):
+            for _, power in edges.table.get(src, ()):
+                o.rules.append("aether: polkit exception account %s holds another privilege: %s" % (account, power))
 
 
 def install_writes(uid):
@@ -1489,6 +1584,7 @@ def read_aether(ctx):
         return o
     try:
         listed = read_admins(o)
+        rows = read_polkit_exceptions(o)
         account = find_account()
     except Unread as e:
         o.unread.append("aether: %s" % e)
@@ -1516,13 +1612,19 @@ def read_aether(ctx):
         except Unread as e:
             o.unread.append("aether: %s" % e)
     reach_aliases(edges, view)
+    honoured = []
     steps = [lambda: reach_groups(edges, view, subject, gids, exempt), lambda: reach_sudo(o, edges, view, subject, gids, exempt),
-             lambda: reach_polkit(edges, view)]
+             lambda: honoured.append(reach_polkit(edges, view, rows))]
     if AETHER not in exempt:
         steps.append(lambda: reach_units(edges, view))
     for step in steps:
         try:
             step()
+        except Unread as e:
+            o.unread.append("aether: %s" % e)
+    if honoured:  # the rows are judged only on a whole polkit read (an unread one honours nothing it could name)
+        try:
+            polkit_exception_red(o, edges, view, rows, honoured[0])
         except Unread as e:
             o.unread.append("aether: %s" % e)
     o.rules.extend(closure_red(edges, allowed, {node("g", n) for n in gids.values()} | {ANYONE}))
@@ -1671,9 +1773,11 @@ def s3():
     """`s3`: the one class a host must pass BEFORE v2 is provisioned on it (bigbang-plan section 2 S3, C-SH-PLAN 17): the reach closure of read_aether, alone.
     No baseline and no other class is read. uid temper need not exist yet (the provisioner asks first): its uid and gid are then the ones no account holds.
     Exit 0 no other identity reaches root, temper or a root-equivalent group; 82 one does (each finding is printed); 83 a source was unread."""
-    global ADMINS_GIVEN
+    global ADMINS_GIVEN, POLKIT_EXCEPTIONS_GIVEN
     if "DRIFT_ADMINS" in os.environ:
         ADMINS_GIVEN = [n for n in os.environ["DRIFT_ADMINS"].split(",") if n]
+    if "DRIFT_POLKIT_EXCEPTIONS" in os.environ:  # the provisioner's rows, one per line (C-SWITCH-R10 2)
+        POLKIT_EXCEPTIONS_GIVEN = os.environ["DRIFT_POLKIT_EXCEPTIONS"]
     try:
         subject = Subject("temper", "temper")
     except Unread:

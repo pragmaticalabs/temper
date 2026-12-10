@@ -758,7 +758,7 @@ def polkit_a_string_result_is_a_result():
     eq(m.polkit_returns("r", 'if (subject.user == "bob") { return "yes"; }'), [("YES", ['subject.user == "bob"'])])
     eq(m.polkit_returns("r", "if (subject.user == 'bob') return 'auth_self_keep';"), [("AUTH_SELF_KEEP", ["subject.user == 'bob'"])])
     eq(m.polkit_returns("r", 'return "no";'), [("NO", [])])
-    for text in ('var x = "yes"; return x;', 'return ok ? "yes" : "no";', 'return "y\\x65s";'):
+    for text in ('var x = "yes"; return x;', 'return ok ? "yes" : "no";', 'return "y\\x65s";', 'var x = "y\\x65s"; return x;', "return 'a\\'' || \"yes\";"):
         raises(m.Unread, m.polkit_returns, "r", text)
 
 
