@@ -17,6 +17,10 @@ final class ProvisionTermsScenarios {
     }
 
     private static List<String> provisionLines(ProvisionFixture f) throws Exception {
+        if (!Files.exists(ledger(f))) {
+            return List.of();
+        }
+
         return Files.readAllLines(ledger(f)).stream().filter(l -> l.split(" ")[1].equals("provision")).toList();
     }
 
@@ -62,7 +66,10 @@ final class ProvisionTermsScenarios {
     static void theTermsFileInstalledIsTheCommittedBlobAtTheTipNotTheWorkingTree(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
+        // #307 F2: a fresh run's LIB move gates --src as a clean checkout, so the working-tree edit comes after it, on a run at the same tip (no LIB move)
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R terms blob first>>").isZero();
         Files.writeString(f.src.resolve("ops/v2/provision/terms/" + ProvisionFixture.HOST + ".toml"), "# working tree edit, never committed\n");
+        Files.delete(f.root.resolve("etc/temper/terms"));
 
         var r = f.live(script);
         var terms = f.root.resolve("etc/temper/terms");
@@ -81,7 +88,7 @@ final class ProvisionTermsScenarios {
 
         assertThat(r.rc()).as("<<R readback mismatch rc>> %s", r.out()).isEqualTo(4);
         assertThat(r.out()).as("<<R readback mismatch names the terms file>>").contains("/etc/temper/terms");
-        assertThat(Files.exists(ledger(f))).as("<<R readback mismatch appends no ledger line>>").isFalse();
+        assertThat(provisionLines(f)).as("<<R readback mismatch appends no ledger line>>").hasSize(1);  // the bootstrap's LIB line only (#307 pick (a))
     }
 
     static void aRerunWhoseEveryStepIsSkippedAppendsNoLedgerLine(Path script, Path work) throws Exception {
@@ -136,7 +143,7 @@ final class ProvisionTermsScenarios {
         assertThat(r.rc()).as("<<R new tip rc>> %s", r.out()).isZero();
         assertThat(r.out()).as("<<R new tip: gate-files is the move, the ledger step SKIPs>>").containsPattern("plan gate-files\\s+DO\\s+move LIB")
                            .containsPattern("plan ledger\\s+SKIP");
-        assertThat(provisionLines(f)).as("<<R new tip: one more provision line (a fresh run leaves two: the bootstrap's and the ledger step's)>>").hasSize(3);
+        assertThat(provisionLines(f)).as("<<R new tip: one more provision line>>").hasSize(3);  // a fresh run leaves two (#307 pick (a))
         assertThat(provisionLines(f).getLast()).as("<<R new tip: the line names the new tip>>").endsWith(" " + tip);
     }
 
@@ -153,7 +160,7 @@ final class ProvisionTermsScenarios {
         assertThat(r.rc()).as("<<R drift rc>> %s", r.out()).isEqualTo(3);
         assertThat(r.out()).as("<<R drift: gate-files names it>>").containsPattern("plan gate-files\\s+REFUSE\\s+LIB has drifted");
         assertThat(f.snapshot()).as("<<R drift: root unchanged>>").isEqualTo(before);
-        assertThat(provisionLines(f)).as("<<R drift: no provision line (the fresh run's two only)>>").hasSize(2);
+        assertThat(provisionLines(f)).as("<<R drift: no provision line>>").hasSize(2);  // the fresh run's two (#307 pick (a))
     }
 
     static void theRequiredHostRegisterHoldsTheTermsRowOwnedByTemper(Path script, Path work) throws Exception {
@@ -326,7 +333,7 @@ final class ProvisionTermsScenarios {
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<R rewritten rc>> %s", r.out()).isZero();
-        assertThat(provisionLines(f)).as("<<R rewritten one line appended (after the fresh run's two)>>").hasSize(3);
+        assertThat(provisionLines(f)).as("<<R rewritten one line appended>>").hasSize(3);  // a fresh run leaves two (the bootstrap's, the ledger step's: #307 pick (a))
         assertThat(lastProvisionField(f, 2)).as("<<R rewritten line carries the md5 of the rows as installed (rewritten)>>")
                                             .isEqualTo(ProvisionScenarios.md5(Files.readString(f.root.resolve("etc/temper/host-gates.rows"))));
         assertThat(lastProvisionField(f, 3)).as("<<R rewritten line carries the md5 of the terms as installed>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
@@ -346,7 +353,7 @@ final class ProvisionTermsScenarios {
 
         assertThat(r.rc()).as("<<R one step rc>> %s", r.out()).isZero();
         assertThat(Files.exists(allow)).as("<<R one step byte restored>>").isTrue();
-        assertThat(provisionLines(f)).as("<<R one step change appends one line (after the fresh run's two)>>").hasSize(3);
+        assertThat(provisionLines(f)).as("<<R one step change appends one line>>").hasSize(3);  // a fresh run leaves two (#307 pick (a))
     }
 
     /// A stop after seed-host and before the ledger append leaves no provision line (a fresh host): the rerun must append it, not refuse for ever.
@@ -368,7 +375,7 @@ final class ProvisionTermsScenarios {
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<R stop rerun rc>> %s", r.out()).isZero();
-        assertThat(provisionLines(f)).as("<<R stop rerun appends the line after the bootstrap's>>").hasSize(2);
+        assertThat(provisionLines(f)).as("<<R stop rerun appends the line>>").hasSize(2);  // after the bootstrap's (#307 pick (a))
         assertThat(lastProvisionField(f, 3)).as("<<R stop rerun line carries the installed terms md5>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
     }
 
@@ -409,7 +416,7 @@ final class ProvisionTermsScenarios {
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<R again rc>> %s", r.out()).isZero();
-        assertThat(provisionLines(f)).as("<<R again appends one line (after the fresh run's two)>>").hasSize(3);
+        assertThat(provisionLines(f)).as("<<R again appends one line>>").hasSize(3);  // a fresh run leaves two (#307 pick (a))
         assertThat(lastProvisionField(f, 2)).as("<<R again line carries the rewritten rows md5>>").isEqualTo(ProvisionScenarios.md5(Files.readString(rows)));
     }
 
@@ -453,7 +460,7 @@ final class ProvisionTermsScenarios {
 
         assertThat(r.rc()).as("<<R rows readback mismatch rc>> %s", r.out()).isEqualTo(4);
         assertThat(r.out()).as("<<R rows readback mismatch names the cause>>").contains("not what");
-        assertThat(provisionLines(f)).as("<<R rows readback mismatch: the ledger step appends no line (the bootstrap's LIB line only)>>").hasSize(1);
+        assertThat(provisionLines(f)).as("<<R rows readback mismatch appends no ledger line>>").hasSize(1);  // the bootstrap's LIB line only (#307 pick (a))
     }
 
     /// G1: a ledger-append that fails fails the run, nonzero, and the run does not print DONE.

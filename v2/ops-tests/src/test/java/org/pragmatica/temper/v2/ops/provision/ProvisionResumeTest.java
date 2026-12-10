@@ -14,8 +14,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// state. A fresh run is stopped before each of its writes in turn (every root-io call of a writing verb, the n-th for n = 1, 2, ... until a run makes fewer), and
 /// the next run is the resume. The property pinned: every stop resumes to the one fresh ledger shape [provision, seed-host, provision] with the last line describing
 /// the installed bytes, except exactly the two stops inside the bootstrap that leave LIB present with no provision line (before the exchange: an empty LIB; before
-/// the bootstrap's line: LIB at the tip's tree), and those are REFUSED with nothing written, never healed. Tool calls outside root-io (useradd, loginctl, the package
-/// manager) are not stop points here: a stop after one of them is the stop before the next root-io write.
+/// the bootstrap's line: LIB at the tip's tree), and those are REFUSED with nothing written, never healed. One older class is not #307's and is classified, not
+/// changed: a stop inside user-temper or user-tpc after useradd and before the provisioner's record (/etc/temper/provisioned) leaves a uid the record does not
+/// name, which the rerun REFUSES as a lookalike (it cannot tell its own unrecorded uid from a foreign one); such a stop is always before the mirror step acts.
+/// Tool calls outside root-io (useradd, loginctl, the package manager) are not stop points here: a stop after one of them is the stop before the next root-io write.
 class ProvisionResumeTest {
     private static final String LIB = "usr/local/lib/temper-v2";
 
@@ -25,6 +27,7 @@ class ProvisionResumeTest {
     @Test
     void aFreshRunStoppedBeforeAnyOneOfItsWritesResumesToTheFreshLedgerShapeOrIsAHalfStateRefused() throws Exception {
         var halves = new ArrayList<String>();
+        var lookalikes = new ArrayList<String>();
         var stops = 0;
 
         for (var n = 1; ; n++) {
@@ -55,6 +58,12 @@ class ProvisionResumeTest {
                 assertThat(f.snapshot()).as("<<resume n=%d: nothing written>>", n).isEqualTo(before);
                 continue;
             }
+            if (second.rc() == 3 && second.out().contains("the provisioner's record does not name it")) {
+                lookalikes.add(where);
+                assertThat(first.out()).as("<<resume n=%d stopped before %s: a lookalike window is inside the user steps>>", n, where).doesNotContain("act  mirror done");
+                assertThat(f.snapshot()).as("<<resume n=%d: nothing written>>", n).isEqualTo(before);
+                continue;
+            }
             assertThat(second.rc()).as("<<resume n=%d stopped before %s: the rerun completes>> %s", n, where, second.out()).isZero();
 
             var lines = ledger(f);
@@ -70,7 +79,7 @@ class ProvisionResumeTest {
         }
 
         assertThat(stops).as("<<resume: the instrument stopped a fresh run before many writes>>").isGreaterThan(10);
-        assertThat(halves).as("<<resume: the only refused stops are the two inside the bootstrap>>").containsExactly("exchange", "ledger-append");
+        assertThat(halves).as("<<resume: the only half states are the two stops inside the bootstrap (lookalike windows: %s)>>", lookalikes).containsExactly("exchange", "ledger-append");
     }
 
     private static List<String> ledger(ProvisionFixture f) throws Exception {

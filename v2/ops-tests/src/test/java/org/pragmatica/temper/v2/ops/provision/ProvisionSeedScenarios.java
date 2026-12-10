@@ -223,7 +223,7 @@ final class ProvisionSeedScenarios {
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<s3Commit rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<s3Commit refused by S3>>").contains("S3");
+        assertThat(r.out()).as("<<s3Commit refused by S3>>").contains("S3").doesNotContain("preflight ok");  // #307 F2: the LIB move's checkout gate refuses this dirty tree too; S3 must be the refuser
     }
 
     /// A dry run reads only, and S3 is a read: it refuses a dry run too.

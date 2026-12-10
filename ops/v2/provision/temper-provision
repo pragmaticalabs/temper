@@ -832,17 +832,33 @@ def commit_tree(ctx, commit):
 
 def tree_unlike(ctx, commit, base):
     """None when `base` (LIB or LIB.prev) holds exactly the commit's ops/v2 tree and its temper-terms tree under base/terms (every file's bytes and mode from git, owned by the
-    trusted uid, no other name at the top of base or of base/terms); else why not."""
+    trusted uid, no other name in any directory of base or of base/terms: an added file deep in the tree is drift too); else why not."""
     tree, terms = commit_tree(ctx, commit), terms_tree(ctx, commit)
-    if set(listdir(ctx, base)) != {p.split("/")[0] for p in tree} | {"terms"}:
-        return "%s holds other names than the tree of %s" % (base, commit)
-    if set(listdir(ctx, base + "/terms")) != {p.split("/")[0] for p in terms}:
-        return "%s/terms holds other names than the temper-terms tree of %s" % (base, commit)
+    other = names_unlike(ctx, base, tree, {"terms"})
+    if other:
+        return "%s holds other names than the tree of %s" % (other, commit)
+    other = names_unlike(ctx, base + "/terms", terms, set())
+    if other:
+        return "%s holds other names than the temper-terms tree of %s" % (other, commit)
     for root, files, mask in ((base, tree, 0o7777), (base + "/terms", terms, 0o777)):
         for rel, (mode, data) in sorted(files.items()):
             path = root + "/" + rel
             if read_bytes(ctx, path) != data or mode_of(ctx, path) != (mode & mask, ctx.trusted_uid):
                 return "%s is not the file of %s (bytes, mode or owner)" % (path, commit)
+    return None
+
+
+def names_unlike(ctx, base, files, top):
+    """The first directory under `base` whose names are not exactly those the commit's `files` (paths relative to base) put there (plus `top` at base itself), or None."""
+    want = {"": set(top)}
+    for rel in files:
+        parts = rel.split("/")
+        for i in range(len(parts)):
+            want.setdefault("/".join(parts[:i]), set()).add(parts[i])
+    for d in sorted(want):
+        here = base + "/" + d if d else base
+        if set(listdir(ctx, here)) != want[d]:
+            return here
     return None
 
 

@@ -117,7 +117,7 @@ class ProvisionMutantTest {
                      "    put_file(ctx, SUDOERS, SUDOERS_LINE.encode(), 0o440)\n    ctx.run(\"visudo\", \"--check\", \"--file\", ctx.p(copy))\n",
                      ProvisionScenarios::visudoGuardsTheLine, "a rejected sudoers copy leaves no final file"),
                 edit("the gate step never reports SKIP", "    return \"SKIP\", \"LIB is the tree of the ledgered tip %s\" % a.tip, \"\"", "    return \"DO\", \"LIB is the tree of the ledgered tip %s\" % a.tip, \"\"",
-                     ProvisionScenarios::secondRunSkips, "secondRunSkips acts nothing"),
+                     ProvisionScenarios::secondRunSkips, "secondRunSkips r rc"),  // #307 F2: no in-place LIB path, so a DO with no move fails the run (it acted nothing before)
                 edit("the ledger's first two md5s swapped", "[\"provision\", *installed_digests(ctx), rows_revision(s)", "[\"provision\", *installed_digests(ctx)[::-1], rows_revision(s)",
                      ProvisionScenarios::result, "result ledger md5 rows (the substituted bytes as installed)"),
                 edit("the allow lists keep temper and the v1 login", " | {\"root\"}) - {TEMPER, TPC, V1_LOGIN})", " | {\"root\"}))",

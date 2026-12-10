@@ -76,9 +76,13 @@ final class ProvisionScenarios {
 
         var order = actOrder(r.out());
 
-        assertThat(order).as("<<freshLive steps acted>>").containsExactlyInAnyOrderElementsOf(STEPS);
+        // #307 F3: terms-tree never acts (LIB/terms arrives with gate-files' LIB move); its place in the plan is pinned by orderIsDeclared
+        assertThat(order).as("<<freshLive steps acted>>").containsExactlyInAnyOrderElementsOf(STEPS.stream().filter(s -> !s.equals("terms-tree")).toList());
 
         for (var pair : BEFORE) {
+            if (List.of(pair).contains("terms-tree")) {
+                continue;
+            }
             assertThat(order.indexOf(pair[0])).as("<<order %s before %s>> %s%n%s", pair[0], pair[1], pair[2], r.out()).isLessThan(order.indexOf(pair[1]));
         }
 
@@ -125,7 +129,6 @@ final class ProvisionScenarios {
 
         assertThat(ledger.stream().map(l -> l.split(" ")[1]).toList()).as("<<result ledger: the bootstrap's LIB line, seed-host's, the ledger step's (CTO pick (a))>>")
                                                                  .containsExactly("provision", "seed-host", "provision");
-        assertThat(ledger.get(0).split(" ")[5]).as("<<result the bootstrap's line names the tip>>").isEqualTo(f.tip());
 
         var fields = ledger.get(2).split(" ");
 
@@ -137,6 +140,7 @@ final class ProvisionScenarios {
         assertThat(fields[4]).as("<<result ledger rev (md5 of the unsubstituted rows at the tip)>>").isEqualTo(md5(Files.readString(f.src.resolve("ops/v2/gate/rows/host-gates.rows"))));
         assertThat(fields[2]).as("<<result substituted and unsubstituted rows differ>>").isNotEqualTo(fields[4]);
         assertThat(fields[5]).as("<<result ledger sha is --tip>>").isEqualTo(f.tip());
+        assertThat(ledger.get(0).split(" ")[5]).as("<<result the bootstrap's line names the tip>>").isEqualTo(f.tip());
 
         for (var rel : List.of("etc/cron.allow", "etc/at.allow", "etc/sudoers.d/temper-gate", "etc/subuid", "etc/subgid", "etc/ssh/authorized_keys/temper", "etc/ssh/sshd_config.d/90-temper-login.conf",
                                "etc/temper/ledger")) {
@@ -177,7 +181,8 @@ final class ProvisionScenarios {
         assertThat(r.out()).as("<<dryWritesNothing banner>>").contains("DRY: nothing written");
 
         for (var step : STEPS) {
-            assertThat(r.out()).containsPattern("plan " + step + "\\s+DO");
+            // #307 F3: terms-tree is a check; on a fresh host LIB/terms arrives with gate-files' LIB move
+            assertThat(r.out()).containsPattern("plan " + step + (step.equals("terms-tree") ? "\\s+SKIP\\s+installed with the LIB move" : "\\s+DO"));
         }
 
         assertThat(f.snapshot()).as("<<dryWritesNothing root unchanged>>").isEqualTo(before);
@@ -294,9 +299,7 @@ final class ProvisionScenarios {
     static void orderIsDeclared(Path script, Path work) throws Exception {
         var f = fresh(work);
         var r = f.dry(script);
-
-        assertThat(r.rc()).as("<<RUN-CRASH orderIsDeclared rc>> %s", r.out()).isZero();
-
+        // the order is read before the exit code (#307 F3): terms-tree's plan reads gate-files' (the LIB move), so a swapped order refuses in the plan
         var order = new ArrayList<String>();
         var m = PLAN.matcher(r.out());
 
@@ -313,6 +316,7 @@ final class ProvisionScenarios {
         }
 
         soft.assertAll();
+        assertThat(r.rc()).as("<<RUN-CRASH orderIsDeclared rc>> %s", r.out()).isZero();
     }
 
     /// The package set, the subuid range and the subgid flag are exactly the ones the design names (L2 F2). The trace is read BEFORE the exit
