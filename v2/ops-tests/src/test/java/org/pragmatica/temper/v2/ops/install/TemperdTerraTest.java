@@ -28,12 +28,12 @@ class TemperdTerraTest {
     }
 
     private InstallFixture.Out refused(InstallFixture fx, String reason) throws Exception {
-        var before = fx.hostSnapshot();
+        var before = fx.hostSnapshotAsIs();
         var out = fx.temperdAsIs(true);
 
         assertThat(out.rc()).as("<<REFUSED, nothing written>> " + out.out()).isEqualTo(REFUSED);
         assertThat(out.out()).as("<<names the reason>>").contains(reason);
-        assertThat(fx.hostSnapshot()).isEqualTo(before);
+        assertThat(fx.hostSnapshotAsIs()).isEqualTo(before);
         for (var m : InstallFixture.MUTATING) {
             assertThat(fx.traceText()).as("no %s", m).doesNotContain(m);
         }
@@ -115,7 +115,10 @@ class TemperdTerraTest {
         var link = fx.root.resolve("srv/temper/controller");
 
         Files.delete(link);
-        Files.createSymbolicLink(link, Path.of(target));
+        // `ln -s`, not Files.createSymbolicLink: a java.nio Path drops a trailing slash, and the target must keep every spelling
+        var ln = new ProcessBuilder("ln", "-s", "--", target, link.toString()).redirectErrorStream(true).start();
+
+        assertThat(ln.waitFor()).as(new String(ln.getInputStream().readAllBytes())).isZero();
     }
 
     /// the link must name exactly `controller-<TIP>`, the bare relative name `temper-install controller` writes: another tree, a path, any other spelling of the same tree
@@ -134,12 +137,12 @@ class TemperdTerraTest {
     @Test
     void aTipOtherThanTheLinksTreeIsRefused() throws Exception {
         var fx = InstallFixture.forTemperd(work);
-        var before = fx.hostSnapshot();
+        var before = fx.hostSnapshotAsIs();
         var out = fx.temperdAsIs(true, InstallFixture.OLD_TIP);
 
         assertThat(out.rc()).as(out.out()).isEqualTo(REFUSED);
         assertThat(out.out()).contains("names").contains("controller-" + InstallFixture.OLD_TIP);
-        assertThat(fx.hostSnapshot()).isEqualTo(before);
+        assertThat(fx.hostSnapshotAsIs()).isEqualTo(before);
     }
 
     @ParameterizedTest(name = "--tip {0}")

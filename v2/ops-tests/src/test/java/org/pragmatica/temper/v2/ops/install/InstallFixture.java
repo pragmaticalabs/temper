@@ -465,7 +465,11 @@ final class InstallFixture {
     /// path -> mode and sha-256 of every file under root/ and state/ (the trace is outside both), to show a run changed nothing.
     Map<String, String> hostSnapshot() throws Exception {
         tighten();
+        return hostSnapshotAsIs();
+    }
 
+    /// `hostSnapshot` without `tighten`: a mode a test set (a group-writable directory) is still the mode at the snapshot and at the run.
+    Map<String, String> hostSnapshotAsIs() throws Exception {
         var result = new TreeMap<String, String>();
 
         for (var top : List.of(root, state)) {
