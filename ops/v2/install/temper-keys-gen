@@ -15,14 +15,16 @@
   agent.env      root:temper 0640: TEMPER_AGENT_KEY, the controller host's OWN agent key (the entry of --host)
   bigboy.tar     the five files above, for `temper-keys place` on the controller host
 
-`host DIR NAME` mints NAME's agent key: a new pair at the end of DIR/temperd.env, bigboy.tar rebuilt from it, and agent-NAME.tar (agent.env alone,
-holding NAME's key) for `temper-keys place` on NAME. Each host has its own key, and the key's NAME is the host: temperd's poll takes the host id from
+`host DIR NAME` mints NAME's agent key: a new pair at the end of DIR/temperd.env, bigboy.tar rebuilt from it, and agent-NAME.tar (agent.env holding
+NAME's key, and agent.host holding NAME, not secret: `place --host` refuses a tar made for another host) for `temper-keys place` on NAME. Each host has its own key, and the key's NAME is the host: temperd's poll takes the host id from
 the key name (`_` read back as `-`), so one host's key can never poll as another. Refused, with nothing written:
   - a NAME that is not `[a-z0-9]` runs joined by single `-` (at most 63 characters): a `_` would make two names one entry, and `--` or a trailing `-`
     would put Terra's `__` path separator inside the entry name;
   - a built-in key name (agent, tunnel, submit, admin): `agent` was the retired shared key, and an entry named like a built-in key would rewrite it;
   - a NAME whose entry is already in DIR/temperd.env (a host is minted once; a second mint would be a silent rotation), or whose agent-NAME.tar exists;
   - a DIR that is not a directory of the caller's own, or that is group- or world-writable (another account could swap the files the owner then places).
+  - a DIR where an earlier mint stopped between its renames (temperd.env holds a host whose agent-H.tar is absent or that bigboy.tar lacks): no repair
+    verb (CTO 2026-12-10); the refusal prints the manual fix, which drops that host's two lines and mints it again (its key was never placed).
 A new host's key reaches temperd only when the rebuilt bigboy.tar is placed AND temperd restarts (Terra reads the keys at launch).
 
 The values are never printed: the output names files and modes only. Every file here is mode 0600 (the modes of the host are `place`'s table).
@@ -151,6 +153,40 @@ def private_dir_refusal(directory):
     return None
 
 
+BUILT_IN = tuple(name.upper() for name in API_KEYS)
+
+
+def unfinished_mints(directory, found):
+    """[(host, why)]: every host entry of temperd.env (but the controller host's own, whose key is agent.env) whose mint stopped between its renames
+    (temperd.env, then bigboy.tar, then agent-H.tar): bigboy.tar does not carry the entry, or agent-H.tar is absent. temperd.env is the authority; a
+    bigboy.tar that is merely stale in another way is rebuilt by the next mint."""
+    with open(os.path.join(directory, "agent.env"), "r") as agent:
+        own = agent.read().strip().partition("=")[2]
+    try:
+        with tarfile.open(os.path.join(directory, "bigboy.tar"), "r:") as tar:
+            placed = tar.extractfile("temperd.env").read().decode()
+    except (OSError, KeyError, AttributeError, tarfile.TarError):
+        placed = ""
+    in_tar = {m.group("entry") for m in KEY_LINE.finditer(placed)}
+    unfinished = []
+    for f in found:
+        if f["entry"] in BUILT_IN or f["key"] == own:
+            continue
+        h = f["entry"].lower().replace("_", "-")
+        missing = [why for why, bad in (("bigboy.tar does not carry it", f["entry"] not in in_tar),
+                                         ("agent-%s.tar is absent" % h, not os.path.lexists(os.path.join(directory, "agent-%s.tar" % h)))) if bad]
+        if missing:
+            unfinished.append((h, " and ".join(missing)))
+    return unfinished
+
+
+def manual_fix(directory, host):
+    """The owner's commands that undo an unfinished mint of HOST and mint it again (temperd.env stays 0600: umask 077 for the copy)."""
+    env = os.path.join(directory, "temperd.env")
+    return ("  ( umask 077; grep -v '^TERRA_API_KEYS__%s__' %s > %s.new ) && mv %s.new %s && rm -f %s && temper-keys host %s %s"
+            % (entry(host), env, env, env, env, os.path.join(directory, "agent-%s.tar" % host), directory, host))
+
+
 def mint(directory, host):
     """One host's key into the set in DIR. Every new file is written beside its final name first; nothing is replaced until all are written."""
     with open(os.path.join(directory, "temperd.env"), "r") as env:
@@ -158,6 +194,12 @@ def mint(directory, host):
     found = [m.groupdict() for m in KEY_LINE.finditer(text)]
     if not found:
         raise Refused("%s holds no TERRA_API_KEYS__<entry>__KEY line: it is not a key set made by `temper-keys gen`" % os.path.join(directory, "temperd.env"))
+    unfinished = unfinished_mints(directory, found)
+    if unfinished:
+        raise Refused("a mint did not finish in %s (host %s: temperd.env has its key, but %s); its key was never in a placed tar, so the manual fix is to drop "
+                      "that entry and mint the host again. ONLY if neither tar of that host nor a bigboy.tar holding it was placed, run the line below\n%s"
+                      % (directory, ", ".join(h for h, _ in unfinished), "; ".join(why for _, why in unfinished),
+                         "\n".join(manual_fix(directory, h) for h, _ in unfinished)))
     if entry(host) in [f["entry"] for f in found]:
         raise Refused("host %r is already minted in %s (entry TERRA_API_KEYS__%s): a host is minted once; a new key for it is a rotation (`gen` a new set)"
                       % (host, directory, entry(host)))
@@ -175,11 +217,12 @@ def mint(directory, host):
     try:
         put(staged, "temperd.env", (text + host_lines(host, key)).encode())
         put(staged, "agent.env", ("TEMPER_AGENT_KEY=%s\n" % key).encode())
+        put(staged, "agent.host", (host + "\n").encode())
         for name in CONTROLLER[1:]:
             with open(os.path.join(directory, name), "rb") as source:
                 data = source.read()
             put(staged, name + ".controller", data)
-        make_tar(staged, tar_name, ("agent.env",))
+        make_tar(staged, tar_name, ("agent.env", "agent.host"))
         tar_members(staged, "bigboy.tar", {"temperd.env": "temperd.env", **{name: name + ".controller" for name in CONTROLLER[1:]}})
         os.replace(os.path.join(staged, "temperd.env"), os.path.join(directory, "temperd.env"))
         os.replace(os.path.join(staged, "bigboy.tar"), os.path.join(directory, "bigboy.tar"))
@@ -219,9 +262,10 @@ def main_host(argv):
     try:
         tar_name = mint(directory, host)
     except Refused as e:
-        return refuse("%s; nothing was written" % e)
+        head, newline, fix = str(e).partition("\n")
+        return refuse("%s; nothing was written%s%s" % (head, newline, fix))
     except BaseException as e:
-        print("FAIL: %s: the set in %s is as it was unless a replace above finished" % (e if isinstance(e, RuntimeError) else type(e).__name__, directory), file=sys.stderr)
+        print("FAIL: %s: the mint of %s stopped; a re-run of `temper-keys host %s %s` names what is left and the fix" % (e if isinstance(e, RuntimeError) else type(e).__name__, host, directory, host), file=sys.stderr)
         return 2
     print("wrote %s 0600 (host %s added as entry TERRA_API_KEYS__%s, role agent)" % (os.path.join(directory, "temperd.env"), host, entry(host)))
     print("wrote %s 0600" % os.path.join(directory, "bigboy.tar"))

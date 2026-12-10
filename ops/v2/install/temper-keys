@@ -3,13 +3,16 @@
 
   temper-keys gen DIR --host NAME [--ssh-keygen PATH]   the owner's machine: new keys into the new 0700 directory DIR (the work of temper-keys-gen)
   temper-keys host DIR NAME                     the owner's machine: one more host's own agent key into the set in DIR (temper-keys-gen; CTO 2026-12-10)
-  temper-keys place [--live TIP]                a host, as root: a tar of key files on STDIN, written through root-io. DRY unless --live <tip>
+  temper-keys place --host H [--live TIP]       a host, as root: a tar of key files on STDIN, written through root-io. DRY unless --live <tip>. H must be
+                                                the host the provisioner installed (/etc/temper/terms `host = "H"`) and the tar must be H's (CTO 2026-12-10)
   temper-keys check controller|agent            a host: refuses unless every key file of the set is present with its owner, group and mode AND the stamp says one
                                                 generation was placed whole
 
 The owner pipes the tar from the owner's own machine (C-INSTALL-PLAN G6): `ssh -t siy@bigboy 'sudo LIB/install/temper-keys place --live TIP' < keys/bigboy.tar`; the shell
-that opens the redirect is the owner's, never root's. `place` accepts exactly the five controller files (bigboy.tar) or exactly agent.env (agent-NAME.tar, the
-host NAME's own key). The table (G5), all in /etc/temper:
+that opens the redirect is the owner's, never root's. `place` accepts exactly the five controller files (bigboy.tar) or exactly agent.env + agent.host
+(agent-NAME.tar, the host NAME's own key; agent.host is the non-secret name and is judged, never written). With --host H: the controller set's agent.env
+must be the key of H's entry in its temperd.env, an agent set's agent.host must be H, and H must be the `host` of /etc/temper/terms (the provisioner's
+record of which host this is, read as trusted): a tar made for another host, or for this host on another machine, is REFUSED. The table (G5), all in /etc/temper:
 
   temperd.env    root:root  0600   TERRA_API_KEYS__{TUNNEL,SUBMIT,ADMIN}__KEY + TERRA_DATABASE__JDBC_URL + one KEY/ROLES=agent pair per host   (systemd reads it as PID 1)
   temper2-pg.pw  root:root  0600   the database password
@@ -52,6 +55,10 @@ MAX_TAR, MAX_MEMBER = 1 << 20, 16384
 # name -> (mode, group): the G5 table. The group None is root's own.
 FILES = {"temperd.env": ("0600", None), "temper2-pg.pw": ("0600", None), "tunnel.env": ("0600", None), "tunnel-key": ("0640", "temper"), "agent.env": ("0640", "temper")}
 SETS = {"controller": tuple(FILES), "agent": ("agent.env",)}
+TAR_SETS = {"controller": tuple(FILES), "agent": ("agent.env", "agent.host")}  # what a tar holds; agent.host is judged, never written
+TERMS = INPUT_DIR + "/terms"  # the provisioner's per-host terms (temper-provision --host NAME installs terms/NAME.toml here): its `host` line names this host
+TERMS_HOST = re.compile(rb'(?m)^host = "([^"\n]*)"$')
+HOST_FORM = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 
 KEY, PASSWORD = rb"[0-9a-f]{64}", rb"[0-9a-f]{48}"
 NAMES_FORM = re.compile(rb"user (?P<user>[a-z_][a-z0-9_]{0,62})\ndb (?P<db>[a-z_][a-z0-9_]{0,62})\nport (?P<port>[1-9][0-9]{0,4})\n")
@@ -109,7 +116,7 @@ def read_tar(data):
     try:
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
             for m in tar.getmembers():
-                if m.name not in FILES:
+                if m.name not in FILES and m.name != "agent.host":
                     raise Refuse("member %r is not a key file (the tar holds %s)" % (m.name[:60], ", ".join(FILES)))
                 if not m.isreg():
                     raise Refuse("member %s is not a regular file" % m.name)
@@ -125,10 +132,10 @@ def read_tar(data):
 
 def which_set(members):
     names = set(members)
-    for which, wanted in SETS.items():
+    for which, wanted in TAR_SETS.items():
         if names == set(wanted):
             return which
-    raise Refuse("the tar must hold exactly the five controller files or exactly agent.env; it holds %s" % (", ".join(sorted(names)) or "nothing"))
+    raise Refuse("the tar must hold exactly the five controller files or exactly agent.env and agent.host; it holds %s" % (", ".join(sorted(names)) or "nothing"))
 
 
 RESERVED = ("AGENT", "TUNNEL", "SUBMIT", "ADMIN")  # built-in key names: never a host's entry (the shared AGENT key is retired)
@@ -172,8 +179,8 @@ def read_names(ctx):
     return found.groupdict()
 
 
-def judge(members, which, names):
-    """The form of every member and the agreement between them. Messages name files, never values."""
+def judge(members, which, names, host):
+    """The form of every member and the agreement between them, and that the set is HOST's. Messages name files, never values."""
     found = {}
     for name in SETS[which]:
         form = env_form(names) if name == "temperd.env" else FORMS[name]
@@ -182,23 +189,38 @@ def judge(members, which, names):
             raise Refuse("%s does not have its exact form (a blank, extra or missing line, or a value of the wrong shape)" % name)
         found[name] = m.groupdict()
     if which == "agent":
+        if members["agent.host"] != (host + "\n").encode():
+            raise Refuse("agent.host does not name host %s: the tar was made for another host" % host)
         return
     env = found["temperd.env"]
     hosts = hosts_of(env["hosts"])
     keys = [env[k] for k in ("tunnel", "submit", "admin")] + list(hosts.values())
     if len(set(keys)) != len(keys):
         raise Refuse("two of the API keys in temperd.env are the same value")
-    own = [name for name, key in hosts.items() if key == found["agent.env"]["agent"]]
-    if not own:
-        raise Refuse("agent.env's key is none of the controller's host keys")
+    own = host.upper().replace("-", "_")
+    if own not in hosts:
+        raise Refuse("temperd.env has no entry for host %s (TERRA_API_KEYS__%s): the set was not made for it" % (host, own))
+    if found["agent.env"]["agent"] != hosts[own]:
+        raise Refuse("agent.env's key is not the key of host %s's entry in temperd.env" % host)
     if found["tunnel.env"]["tunnel"] != env["tunnel"]:
         raise Refuse("tunnel.env's key is not the controller's tunnel key")
     if found["temper2-pg.pw"]["password"] != env["password"]:
         raise Refuse("temper2-pg.pw is not the password in the JDBC URL of temperd.env")
-    return own[0].lower().replace("_", "-")
 
 
 # ---- the table, checked on a host (I3) ---------------------------------------------------------------------------------------
+
+def this_host(ctx, host):
+    """REFUSE unless /etc/temper/terms (the provisioner's, read as trusted) names HOST: the one record of which host this machine is."""
+    r = rio(ctx, "read", TERMS)
+    if r.returncode == 10:
+        raise Refuse("%s is missing: this machine is not provisioned as any host (temper-provision --host installs it); keys are placed after the provisioner" % TERMS)
+    found = TERMS_HOST.findall(r.stdout) if r.returncode == 0 else []
+    if len(found) != 1:
+        raise Refuse("%s cannot be read as one `host = \"NAME\"` line (root-io rc %d: %s)" % (TERMS, r.returncode, said(r)))
+    if found[0].decode("utf-8", "replace") != host:
+        raise Refuse("this machine is host %s by %s, not %s: the tar is placed only on the host it was made for" % (found[0].decode("utf-8", "replace")[:63], TERMS, host))
+
 
 def check_set(ctx, which):
     """(problems, ok lines): every file of the set against the table: present, owned by the trusted user, group and mode exact. Metadata only (I2)."""
@@ -273,6 +295,9 @@ def stamp(ctx, state, which, gen):
 
 
 def do_place(ctx, args):
+    if len(args.host) > 63 or not HOST_FORM.fullmatch(args.host):
+        print("usage: --host takes the host's name, [a-z0-9] runs joined by single '-'", file=sys.stderr)
+        return 2
     if args.live is not None and not TIP.fullmatch(args.live):
         print("usage: --live takes the tip, 7 to 40 lowercase hex digits", file=sys.stderr)
         return 2
@@ -283,9 +308,9 @@ def do_place(ctx, args):
         raise Refuse("stdin is larger than %d bytes" % MAX_TAR)
     members = read_tar(data)
     which = which_set(members)
-    own = judge(members, which, read_names(ctx) if which == "controller" else None)
-    if own:
-        print("agent.env is the key of host %s" % own)
+    judge(members, which, read_names(ctx) if which == "controller" else None, args.host)
+    this_host(ctx, args.host)
+    print("agent.env is the key of host %s, and this machine is host %s by %s" % (args.host, args.host, TERMS))
     for name in SETS[which]:
         mode, group = FILES[name]
         print("plan write %s/%s %s root:%s" % (INPUT_DIR, name, mode, group or "root"))
@@ -325,10 +350,11 @@ def parse(argv):
     seam.add_argument("--seam-anchor", default=None)
     seam.add_argument("--seam-uid", default=None)
     seam.add_argument("--seam-gid", default=None)
-    ap = argparse.ArgumentParser(prog="temper-keys", description="gen DIR --host NAME | host DIR NAME | place [--live TIP] < tar | check controller|agent")
+    ap = argparse.ArgumentParser(prog="temper-keys", description="gen DIR --host NAME | host DIR NAME | place --host H [--live TIP] < tar | check controller|agent")
     sub = ap.add_subparsers(dest="command", required=True)
     place = sub.add_parser("place", parents=[seam])
     place.add_argument("--live", default=None)
+    place.add_argument("--host", required=True)
     check = sub.add_parser("check", parents=[seam])
     check.add_argument("set", choices=sorted(SETS))
     try:
