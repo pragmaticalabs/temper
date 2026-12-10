@@ -248,7 +248,7 @@ class RootIoSymlinkTest {
         dirs("/srv/temper");
         assertThat(fx.call().run("symlink", "m2-seed-a", "/srv//temper/./m2-seed").rc()).as("<<the normalized path decides>>").isEqualTo(OK);
         assertThat(Files.readSymbolicLink(seedLink())).isEqualTo(Path.of("m2-seed-a"));
-        assertThat(Path.of("/srv/temper/m2-seed")).as("<<nothing is made at the real path>>").doesNotExist();
+        assertNothingElse(fx.root.resolve("srv/temper"), "m2-seed");
         assertThat(fx.call().run("symlink", "m2-seed-b", "/srv/x/../temper/m2-seed").rc()).as("<<a '..' spelling is refused>>").isEqualTo(REFUSE);
         assertThat(Files.readSymbolicLink(seedLink())).isEqualTo(Path.of("m2-seed-a"));
     }
