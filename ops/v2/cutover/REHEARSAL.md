@@ -65,7 +65,7 @@ the rehearsal head and quote the `ExecStartPre` line of each.
 
 ## temperd and temper2-pg (C-STK-R1 3; `temper-install temperd` and `pg-record`, PR #280): rows for the rehearsal host, NOT run in CI
 The operator CLI is the production caller; this row is what runs it on a real host. It needs temper-keys placed (one generation) and the controller installed.
-- Install: `temper-install temperd --java-home <JDK 25>` DRY (plan: preflight, user, pg, unit, start), then `--live`. Evidence: `getent passwd temperd` (a system uid,
+- Install: `temper-install temperd --tip <TIP> --java-home <JDK 25>` DRY (plan: preflight, user, pg, unit, start), then `--live`. Evidence: `getent passwd temperd` (a system uid,
   nologin, locked), `docker inspect -f '{{.Config.Image}} {{json .HostConfig.PortBindings}}' temper2-pg` is root-io's pinned digest on `127.0.0.1:55442` (never 55432),
   `systemctl show -p User,Restart,RestartSec,MemoryMax temperd` reads `User=temperd`, `Restart=on-failure`, `RestartSec=5s` and the derived figure, and the health URL answers.
   A rerun prints SKIP for every step.

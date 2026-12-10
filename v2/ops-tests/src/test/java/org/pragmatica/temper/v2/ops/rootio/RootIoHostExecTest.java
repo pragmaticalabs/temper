@@ -52,7 +52,7 @@ class RootIoHostExecTest {
                          Arguments.of("docker", new String[]{"ps", "-a", "--format", "{{.Names}}"}),
                          // temperd's rows (gap5a, ported onto the table after #269): every tool and argv shape `temper-install temperd` runs
                          Arguments.of("useradd", new String[]{"--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "--comment", "temperd (installed)", "--password", "!", "temperd"}),
-                         Arguments.of("test", new String[]{"-x", "/srv/temper/controller/bin/terra"}),
+                         Arguments.of("readlink", new String[]{"/srv/temper/controller"}),
                          Arguments.of("systemctl", new String[]{"--quiet", "enable", "--now", "temperd.service"}),
                          Arguments.of("systemctl", new String[]{"show", "-p", "ActiveState,UnitFileState", "temperd.service"}),
                          Arguments.of("docker", new String[]{"volume", "ls", "--format", "{{.Name}}"}),
@@ -105,6 +105,10 @@ class RootIoHostExecTest {
                          Arguments.of("useradd", new String[]{"-o", "-u", "0", "temperd"}), Arguments.of("getent", new String[]{"passwd"}),
                          Arguments.of("getent", new String[]{"passwd", "a b"}), Arguments.of("getent", new String[]{"group", "root"}),
                          Arguments.of("test", new String[]{"-w", "/x"}), Arguments.of("test", new String[]{"-e", "x"}), Arguments.of("ss", new String[]{"-K"}),
+                         // the one readlink row names the controller link and nothing else: no other path, no option that resolves or creates
+                         Arguments.of("readlink", new String[]{"/etc/shadow"}), Arguments.of("readlink", new String[]{"-f", "/srv/temper/controller"}),
+                         Arguments.of("readlink", new String[]{"/srv/temper/controller/bin/terra"}), Arguments.of("readlink", new String[]{"/srv/temper/controller", "/etc/shadow"}),
+                         Arguments.of("test", new String[]{"-x", "/srv/temper/controller/bin/terra"}),
                          // temperd's tools with an argv beside their shapes: a privileged or host-mounting run, a second mount, another image form, a foreign health URL
                          Arguments.of("docker", withArg(PG_RUN, 1, "--privileged")), Arguments.of("docker", withArg(PG_RUN, 23, "/:/h")),
                          Arguments.of("docker", withArg(PG_RUN, 21, "/etc/shadow:/run/secrets/pw:ro")), Arguments.of("docker", withArg(PG_RUN, 5, "always")),

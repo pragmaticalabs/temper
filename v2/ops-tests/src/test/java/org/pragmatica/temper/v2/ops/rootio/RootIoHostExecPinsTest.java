@@ -58,7 +58,7 @@ class RootIoHostExecPinsTest {
 
     @Test
     void theInstallerNamesThePinnedValuesAndNoOthers() throws Exception {
-        assertThat(walk("mirror", INSTALL)).as("<<temper-install's unit, user, container, label, image, health URL and binary are the PINS members>>").isEqualTo("OK");
+        assertThat(walk("mirror", INSTALL)).as("<<temper-install's unit, user, container, label, image, health URL and controller link are the PINS members>>").isEqualTo("OK");
     }
 
     /// the one `docker run` of temper2-pg, as the table pins it
@@ -79,7 +79,8 @@ class RootIoHostExecPinsTest {
                          Arguments.of("systemctl", new String[]{"--quiet", "enable", "--now", "sshd.service"}),
                          Arguments.of("systemctl", new String[]{"show", "-p", "ExecStart", "sshd.service"}),
                          Arguments.of("journalctl", new String[]{"-u", "sshd.service", "--no-pager", "-n", "50"}),
-                         Arguments.of("test", new String[]{"-x", "/etc/shadow"}),
+                         Arguments.of("test", new String[]{"-x", "/etc/shadow"}), Arguments.of("readlink", new String[]{"/etc/shadow"}),
+                         Arguments.of("readlink", new String[]{"/srv/temper/controller-0123456789abcdef0123456789abcdef01234567"}),
                          Arguments.of("curl", new String[]{"-fsS", "--max-time", "5", "http://127.0.0.1:2375/containers/json"}),
                          Arguments.of("docker", withArg(PG_RUN, 3, "temper-pg")), Arguments.of("docker", withArg(PG_RUN, 7, "127.0.0.1:55432:5432")),
                          Arguments.of("docker", withArg(PG_RUN, 24, "evil@sha256:" + "0".repeat(64))),

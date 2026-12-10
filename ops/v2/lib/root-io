@@ -124,7 +124,7 @@ PINS = {
     "pg_label": ("org.pragmatica.temper=v2",),
     "pg_image": ("postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a",),  # G8: by digest (postgres:16, Docker Hub 2026-12-08)
     "health_url": ("http://127.0.0.1:8443/__terra/health/ready",),
-    "binary": ("/srv/temper/controller/bin/terra",),  # the installed binary `test -x` checks
+    "controller_link": ("/srv/temper/controller",),  # the link `readlink` names the installed controller tree by (terra's path is read through the tree it names)
     "show_props": ("ActiveState,UnitFileState", "User,IPAddressDeny,IPAddressAllow,MemoryMax"),
     "inspect_format": ("{{.State.Running}}", "{{.Config.Image}}", "{{range .Mounts}}{{.Name}}{{end}}", '{{index .Config.Labels "org.pragmatica.temper"}}',
                        "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"),
@@ -170,7 +170,7 @@ HOST_EXEC = {
     "getent": [("passwd", U), ("shadow", U)],
     "journalctl": [("-u", UNIT, "--no-pager", "-n", "50")],
     "ss": [("-ltn",)],
-    "test": [("-x", Pin("binary"))],
+    "readlink": [(Pin("controller_link"),)],
     "systemctl": [("daemon-reload",), ("--quiet", "enable", "--now", UNIT), ("restart", UNIT), ("show", "-p", Pin("show_props"), UNIT),
                   ("show", "-p", "NeedDaemonReload", HostId())],  # #275's tunnel row: does systemd hold an older copy of the template (C-STK-R2)
     "docker": [("ps", "-a", "--format", "{{.Names}}"), ("volume", "ls", "--format", "{{.Name}}"), ("inspect", "--format", Pin("inspect_format"), PGN),

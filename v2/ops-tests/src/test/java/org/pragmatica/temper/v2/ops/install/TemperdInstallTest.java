@@ -168,7 +168,7 @@ class TemperdInstallTest {
         try (Stream<Path> s = Files.walk(fx.root)) {
             for (var p : (Iterable<Path>) s::iterator) {
                 if (Files.isRegularFile(p) && !p.endsWith("temperd.env") && !p.endsWith("temper2-pg.pw")) {
-                    assertThat(Files.readString(p)).as(p.toString()).doesNotContain(InstallFixture.CANARY);
+                    assertThat(new String(Files.readAllBytes(p), java.nio.charset.StandardCharsets.ISO_8859_1)).as(p.toString()).doesNotContain(InstallFixture.CANARY);  // bytes: the installed release zip is binary
                 }
             }
         }
@@ -496,10 +496,11 @@ class TemperdInstallTest {
     @Test
     void anImageArgumentIsRefusedAsUsage() throws Exception {
         var fx = fx();
-        var r = fx.raw("temperd", "--pg-image", InstallFixture.IMAGE, "--java-home", InstallFixture.JAVA_HOME, "--root", fx.root.toString(), "--tools",
+        var r = fx.raw("temperd", "--tip", InstallFixture.TIP, "--pg-image", InstallFixture.IMAGE, "--java-home", InstallFixture.JAVA_HOME, "--root", fx.root.toString(), "--tools",
                        fx.tools.toString(), "--seam-anchor", fx.work.toString(), "--seam-uid", InstallFixture.uid());
 
         assertThat(r.rc()).as(r.out()).isEqualTo(2);
+        assertThat(r.out()).as("<<the refusal is the image argument, not a missing --tip>>").contains("unrecognized arguments: --pg-image");
     }
 
     @Test
