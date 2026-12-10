@@ -94,7 +94,7 @@ class ProvisionLibMoveTest {
         return new String[] {"--live", "--ci-api", ciBase()};
     }
 
-    /// A host provisioned at A (one commit); the fixture's `src` then gets commit B on top of it (a changed broker and terms program,).
+    /// A host provisioned at A (one commit); the fixture's `src` then gets commit B on top of it (a changed broker and terms program, and a file A lacks).
     private record Host(ProvisionFixture f, String a, String b) {}
 
     private Host provisionedAtA() throws Exception {
@@ -110,6 +110,8 @@ class ProvisionLibMoveTest {
     private static String commitB(ProvisionFixture f) throws Exception {
         Files.writeString(f.src.resolve("ops/v2/gate/temper-gate"), BROKER_B);
         Files.writeString(f.src.resolve(ProvisionFixture.TERMS_PROGRAM), TERMS_PROGRAM_B);
+        Files.createDirectories(f.src.resolve("ops/v2/release"));
+        Files.writeString(f.src.resolve("ops/v2/release/temper-release"), "#!/bin/sh\n# a file only B has, stand-in\n");  // a name A lacks: the move must bring new files, not only changed ones
         f.srcGit("add", ".");
         f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "B");
 
