@@ -86,7 +86,7 @@ public record ControllerFile(String url, String key) {
 
     private static Result<ControllerFile> withKey(Map<String, String> lines, Path path, String url) {
         return named(lines, "key", Refusal::auth, path).flatMap(key -> headerSafe(key, path))
-                                                       .map(key -> new ControllerFile(url, key));
+                    .map(key -> new ControllerFile(url, key));
     }
 
     /// v302 F1: a key goes into the X-API-Key header, whose builder throws an exception quoting the value for a control
@@ -95,8 +95,7 @@ public record ControllerFile(String url, String key) {
         return key.chars()
                   .allMatch(ControllerFile::printableAscii)
                ? Result.success(key)
-               : Refusal.auth("the key in " + path + " holds a character outside printable ASCII (value not shown)")
-                        .result();
+               : Refusal.auth("the key in " + path + " holds a character outside printable ASCII (value not shown)").result();
     }
 
     private static boolean printableAscii(int c) {
