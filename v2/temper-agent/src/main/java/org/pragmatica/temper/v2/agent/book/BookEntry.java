@@ -4,6 +4,7 @@ import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
+import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -23,9 +24,9 @@ public record BookEntry(TicketId id, Option<Long> seq, long budget, boolean runn
         Components.nonNull(this);
     }
 
-    /// The cgroup of the entry's unit, once it runs (`BookPaths.jobCgroup`).
-    public String cgroup() {
-        return BookPaths.jobCgroup(id);
+    /// The cgroup of the entry's unit, once it runs (`AgentCgroup.jobCgroup`).
+    public String cgroup(AgentCgroup agent) {
+        return agent.jobCgroup(id);
     }
 
     /// Whether the entry is the accept of offer `(id, offered)`: a grant-only entry names no `seq`, so it is none.

@@ -80,7 +80,7 @@ class HostBookRefusesByHeadroomTest {
         var refusals = Refusals.refusals();
         var tickets = FakeTickets.empty().accepted("run000000000", 3, GIB).granted("run000000000", GIB);
         var host = BookFixture.queuePinned(WiredFixture.quiet(root), 4 * GIB)
-                              .cgroup(org.pragmatica.temper.v2.agent.book.BookPaths.jobCgroup(TicketId.fromWire("run000000000")), 2 * GIB, FakeHost.stat(0, 0, 0, 0, 0));
+                              .cgroup(BookFixture.AGENT_CG.jobCgroup(TicketId.fromWire("run000000000")), 2 * GIB, FakeHost.stat(0, 0, 0, 0, 0));
         var book = WiredFixture.book(host, tickets, PLENTY, writer, refusals);
 
         assertThat(book.accept(BookFixture.offer("next00000000", 7 * GIB)).isSuccess()).isTrue();

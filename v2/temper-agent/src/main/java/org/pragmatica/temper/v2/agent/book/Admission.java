@@ -5,6 +5,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.memory.Headroom;
 import org.pragmatica.temper.v2.agent.memory.MemInfo;
@@ -18,7 +19,11 @@ import static org.pragmatica.lang.Result.success;
 
 /// AD3: the agent is the authority on admission to its own host. It reads `H`, the book and `MemTotal` at each decision and applies
 /// `AdmissionRule`; an offer for an id already in the book is answered from the book, not admitted again (G-h). `agentCgroup` is the agent unit's cgroup (D711) and `agentTerm` is `A`, a term and not a host reading.
-public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, String agentCgroup, long agentTerm) {
+public record Admission(HostFiles files,
+                        Cgroups cgroups,
+                        TicketStore tickets,
+                        AgentCgroup agentCgroup,
+                        long agentTerm) {
     /// D_max: the longest run deadline the agent accepts, so a unit is stopped (`RuntimeMaxSec`) before the collection could reach its ticket: `GcPlan.TICKET_LIFE` (L_gc, 7 days) exceeds `Ticket.OFFER_LIFETIME` (15 s, controller) + D_max + `GcPlan.RUN_MARGIN` (2 days), pinned by `TicketLifeCoversTheOfferAndTheRunTest` (e2e-tests; `GcLimitsTest` pins D_max + RUN_MARGIN alone).
     /// [guess: 24 hours, the longest legitimate v1 run; no v1 duration figure is recorded in cutover-metrics.md; settle: CTO from the v1 queue]
     public static final int DEADLINE_MAX_SECONDS = 24 * 60 * 60;
@@ -26,7 +31,7 @@ public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, S
 
     private static final Cause NEGATIVE_TERM = Causes.cause("The agent term A is a byte count and cannot be negative");
 
-    public Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, String agentCgroup, long agentTerm) {
+    public Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, AgentCgroup agentCgroup, long agentTerm) {
         this.files = files;
         this.cgroups = cgroups;
         this.tickets = tickets;
@@ -37,7 +42,7 @@ public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, S
 
     public static Result<Admission> admission(HostFiles files,
                                               TicketStore tickets,
-                                              String agentCgroup,
+                                              AgentCgroup agentCgroup,
                                               long agentTerm) {
         return Verify.ensure(agentTerm, Verify.Is::nonNegative, NEGATIVE_TERM).map(term -> new Admission(files,
                                                                                                          Cgroups.cgroups(files),
@@ -97,8 +102,8 @@ public record Admission(HostFiles files, Cgroups cgroups, TicketStore tickets, S
     private Result<Standing> standingOf(JobBook book) {
         return Result.all(cgroups.memoryMax(Cgroups.QUEUE),
                           cgroups.residue(Cgroups.QUEUE,
-                                          agentCgroup,
-                                          book.jobCgroups()))
+                                          agentCgroup.unit(),
+                                          book.jobCgroups(agentCgroup)))
                      .map((queue, residue) -> Standing.standing(Headroom.h(queue, agentTerm, residue),
                                                                 residue,
                                                                 book.sum()));

@@ -348,6 +348,26 @@ public sealed interface HostText {
                  : Result.success(name.substring(0, slash));
     }
 
+    /// The name of a cgroup from the path `/proc/<pid>/cgroup` gives (`/a/b/c` -> `a/b/c`, the spelling of `HostPath.in`): trailing slashes are not
+    /// part of it, and a path with no name (`/`) is refused. A path that is not absolute is refused by the grammar that read it.
+    static Result<String> cgroupName(String path) {
+        var name = withoutTrailingSlashes(path);
+
+        return name.length() > 1 && name.charAt(0) == '/'
+               ? Result.success(name.substring(1))
+               : noHolder(path, "it names no cgroup");
+    }
+
+    /// The cgroup that holds the cgroup named `name` (`a/b/c` -> `a/b`); a name with no parent (`c`) is refused. Unlike `holdingGroup` the queue's own
+    /// `temper.slice` is a holder: it is where a unit placed directly in the queue's slice lives.
+    static Result<String> parentName(String name) {
+        var slash = name.lastIndexOf('/');
+
+        return slash <= 0
+               ? noHolder(name, "it has no parent cgroup")
+               : Result.success(name.substring(0, slash));
+    }
+
     private static boolean directlyUnderQueue(String parent) {
         return parent.endsWith("/temper.slice");
     }

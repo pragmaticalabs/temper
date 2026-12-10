@@ -1,0 +1,13 @@
+Real captures from the live bigboy host (192.168.0.71), taken read-only as user aether over ssh (no sudo, no writes), for lane-cg (fix/v2-agent-cgroup-from-kernel).
+  captured 2026-12-10T18:58:29Z
+  7.0.0-44-generic
+  systemd 255 (255.4-1ubuntu8.19)
+  305394
+Files, each the byte-exact output of the command named:
+  proc-self-cgroup.txt     cat /proc/<pid of temper-agent.service>/cgroup   (pid 305394, uid temper; the agent's own /proc/self/cgroup)
+  agent-memory.current.txt cat /sys/fs/cgroup/temper.slice/user@1002.service/app.slice/temper-agent.service/memory.current
+  agent-memory.stat.txt    cat <same dir>/memory.stat
+  queue-memory.current.txt cat /sys/fs/cgroup/temper.slice/memory.current
+  queue-memory.stat.txt    cat /sys/fs/cgroup/temper.slice/memory.stat
+  queue-memory.max.txt     cat /sys/fs/cgroup/temper.slice/memory.max
+The defect these pin: the agent read /sys/fs/cgroup/temper.slice/temper-agent.service/memory.current (no such file) because it spelled its own path.

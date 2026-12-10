@@ -29,7 +29,7 @@ import org.pragmatica.temper.v2.temperd.rows.RowsError.CorruptRow;
 /// `HostSilence`, reads its lease's host) and the statements the Agents slice's poll writes. MARKED GUESSES (V001 does not fix
 /// them): `state` is the [HostState] name, `tunnel` is [TunnelEvent] and `report` is [Report], each as the protocol's JSON
 /// writes it, `answer_seq` (V003) is the count of answers given to the host. The poll writes `state`, `epoch`, `last_poll`,
-/// `report` and `answer_seq`; `tunnel` and `h_nominal` belong to other writers, so [#UPDATE] leaves them alone.
+/// `report`, `answer_seq` and `h_nominal` (which `Host.reported` moves once, from unset 0 to the first known headroom); `tunnel` belongs to another writer, so [#UPDATE] leaves it alone.
 public sealed interface HostRows {
     String TABLE = "hosts";
 
@@ -37,7 +37,7 @@ public sealed interface HostRows {
                   + " tunnel::text AS tunnel, tunnel IS NOT NULL AS tunnel_set, report::text AS report, report IS NOT NULL AS report_set, answer_seq"
                   + " FROM hosts";
 
-    String UPDATE = "UPDATE hosts SET state = ?, epoch = ?, last_poll = ?, report = ?::jsonb, answer_seq = ? WHERE name = ?";
+    String UPDATE = "UPDATE hosts SET state = ?, epoch = ?, last_poll = ?, report = ?::jsonb, answer_seq = ?, h_nominal = ? WHERE name = ?";
 
     String INSERT = "INSERT INTO hosts(name, state, h_nominal, answer_seq) VALUES (?, 'NEW', ?, 0) ON CONFLICT (name) DO NOTHING";
 
@@ -112,8 +112,8 @@ public sealed interface HostRows {
                           host.lastPoll().toResult(NOT_POLLED).map(UtcInstant::value))
                      .map((report, at) -> new Object[]{host.state()
                                                            .name(), host.epoch()
-                                                                        .or(0L), at, report, answerSeq, host.name()
-                                                                                                            .text()});
+                                                                        .or(0L), at, report, answerSeq, host.hNominal(), host.name()
+                                                                                                                             .text()});
     }
 
     /// The row mapper of [#SELECT].

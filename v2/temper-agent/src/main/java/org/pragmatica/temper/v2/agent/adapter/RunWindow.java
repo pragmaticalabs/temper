@@ -7,6 +7,7 @@ import org.pragmatica.lang.utils.Causes;
 import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.book.GrantRecord;
 import org.pragmatica.temper.v2.agent.book.TicketFiles;
+import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.window.SealWindow;
 import org.pragmatica.temper.v2.agent.window.Window;
 import org.pragmatica.temper.v2.agent.window.WindowReader;
@@ -18,15 +19,16 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// The window of one run on this host: the baseline is written into `grant.json` at grant, the end is read at seal from the
 /// baseline that file holds. The run's own cgroups are named from its id and nothing else (D714), so no other unit's cgroup is
 /// read: the other units' kills are already in the root children's counters (D872-875).
-public record RunWindow(TicketFiles files, WindowReader reader) implements SealWindow {
-    public RunWindow(TicketFiles files, WindowReader reader) {
+public record RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agent) implements SealWindow {
+    public RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agent) {
         this.files = files;
         this.reader = reader;
+        this.agent = agent;
         Components.nonNull(this);
     }
 
-    public static RunWindow runWindow(TicketFiles files, WindowReader reader) {
-        return new RunWindow(files, reader);
+    public static RunWindow runWindow(TicketFiles files, WindowReader reader, AgentCgroup agent) {
+        return new RunWindow(files, reader, agent);
     }
 
     /// The text of `grant.json` for a grant: the baseline is read now, and a baseline that cannot be read fails the grant.
@@ -49,9 +51,9 @@ public record RunWindow(TicketFiles files, WindowReader reader) implements SealW
                                                  BookStores::grantRecord));
     }
 
-    private static List<String> own(TicketId id, boolean isolated) {
+    private List<String> own(TicketId id, boolean isolated) {
         return isolated
-               ? List.of(BookPaths.jobCgroup(id), BookPaths.isoCgroup(id))
-               : List.of(BookPaths.jobCgroup(id));
+               ? List.of(agent.jobCgroup(id), agent.isoCgroup(id))
+               : List.of(agent.jobCgroup(id));
     }
 }

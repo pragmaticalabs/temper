@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Functions.Fn2;
 import org.pragmatica.lang.Option;
@@ -86,10 +87,10 @@ public final class JobBook {
                       .sum();
     }
 
-    public List<String> jobCgroups() {
+    public List<String> jobCgroups(AgentCgroup agent) {
         return entries().stream()
                       .filter(BookEntry::running)
-                      .map(BookEntry::cgroup)
+                      .map(entry -> entry.cgroup(agent))
                       .toList();
     }
 
