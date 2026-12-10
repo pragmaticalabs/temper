@@ -17,8 +17,7 @@ written only by uid temper, never by root).
   --q0         the owner's temper.slice MemoryMax: bytes or K/M/G/T suffix, validated here. An argument, never computed from the host
                (C-S0-CODE (3)). temper.slice and the user-<T>.slice cap are written by seed-host only, never by this script (C-SH-PLAN 6)
   --through    the last seed-host stage to apply (passed through as given; absent: seed-host's bare apply, the cutover set)
-  --release-record FILE  a published RELEASE-RECORD (ops/v2/release/temper-release), a path inside the root read through root-io: required only when LIB (below) must MOVE
-               to --tip; ignored otherwise
+  --ci-api BASE  the GitHub API base URL the LIB move's gate reads (default https://api.github.com); tests only, refused unless the test seam options are given
   --move       passed through to seed-host: the apply is a move, so a provisional term is refused (C-SH-PLAN 15)
   --admin      a further admin account (repeatable; never inferred): with SUDO_USER, written to /etc/temper/admins (root:root 0600) before S3 when that file is absent or
                empty on a --live run. S3 admits exactly the names in it, root and temper (C-V276-R1 2)
@@ -36,10 +35,11 @@ written only by uid temper, never by root).
   --root, --tools, --seam-anchor, --seam-uid   a fake root, its fake tools and root-io's test seam (tests only; refused with the real root "/")
 
 LIB MOVES (#307): a LIB that is not --tip's tree is REFUSED unless it moves. It moves only (1) from the tip of the ledger's last provision line, whose tree LIB must hold whole,
-(2) to a --tip that descends from it (root-io is-ancestor, from the source's own commit objects), (3) when --release-record is the gate's record of exactly --tip: `sha` and
-`tip-at-gate` are --tip and every job the tip's own temper-release requires reads `job NAME success`, once. The new tree is built beside LIB (LIB.prev, which keeps the old tree
-afterwards) and exchanged with LIB in ONE atomic step (root-io exchange), so LIB is the old tree or the new one, never a mixture; the ledger line that follows records the move
-(its tip is the new one) is the very next write after the exchange; a run stopped between the two finds LIB at the tip's tree and a ledger that still names the old tip, and appends the line on the next run (LIB wins, the ledger catches up).
+(2) to a --tip that descends from it (root-io is-ancestor, from the source's own commit objects), (3) when GitHub's required check ci-ok of the commit --tip is completed with
+conclusion success (GET /repos/pragmaticalabs/temper/commits/<tip>/check-runs?check_name=ci-ok, the public API, no token, read by root itself: the newest run of that name; a failure, an
+absent run, a run of another sha, an unreachable API or an unreadable answer is a REFUSE). The new tree is built beside LIB (LIB.prev, which keeps the old tree afterwards) and exchanged
+with LIB in ONE atomic step (root-io exchange), so LIB is the old tree or the new one, never a mixture. The ledger line that records the move (its tip is the new one) is the very next
+write after the exchange; a run stopped between the two finds LIB at the tip's tree and a ledger that still names the old tip, and appends the line on the next run (LIB wins, the ledger catches up).
 --src must be a clean checkout of --tip (root-io checkout-state: whole chain root-only, .git HEAD is --tip, ops/v2 files exactly the commit's) and the script is to be run from it (the installed LIB has the old root-io). Going back to the old tip is refused (it does not descend from the ledgered tip). Undo: root-io exchange LIB.prev LIB.
 
 Exit: 0 done (or dry plan with no REFUSE), 2 usage, 3 refused (nothing written by this run), 4 a step failed.
@@ -844,27 +844,32 @@ def ledgered_tip(ctx):
     return last[0][-1] if last and len(last[0]) == 6 and TIP.match(last[0][-1]) else None
 
 
-def record_refusal(ctx, text):
-    """None when `text` is the gate's RELEASE-RECORD of exactly --tip with every job the tip's own temper-release requires green; else why not. ops/v2/release/temper-release
-    writes it: one `sha`, one `tip-at-gate`, a `job NAME success` per required job."""
+GITHUB_API = "https://api.github.com"
+CI_REPO = "pragmaticalabs/temper"  # [guess] the repository whose CI gates a release; settles: the one temper-release's --repo default names
+CI_TIMEOUT = 20
+
+
+def ci_ok_refusal(ctx):
+    """None when the public GitHub API says the newest check run named ci-ok of --tip is completed and a success; else why not (an unreachable or unreadable API is undecided, so a refusal)."""
+    import json
+    import urllib.error
+    import urllib.request
     tip = ctx.args.tip
-    required = re.search(r"^REQUIRED_JOBS='([^']*)'", source_bytes(ctx, "release/temper-release").decode("utf-8", "replace"), re.M)
-    if required is None or not required.group(1).strip():
-        return "the tip's temper-release names no REQUIRED_JOBS"
-    lines = text.splitlines()
-    for key in ("sha", "tip-at-gate"):
-        found = [l[len(key) + 1:] for l in lines if l.startswith(key + " ")]
-        if found != [tip]:
-            return "the record's %s is [%s], not %s" % (key, ", ".join(found) or "absent", tip)
-    seen = {}
-    for l in lines:
-        if l.startswith("job "):
-            name, _, result = l[4:].rpartition(" ")
-            seen.setdefault(name, []).append(result)
-    red = sorted(n for n, rs in seen.items() if rs != ["success"])
-    gone = [n for n in required.group(1).split("\n") if n and seen.get(n) != ["success"] and n not in red]
-    if red or gone:
-        return "the record's jobs are not all a single success: %s" % "; ".join(["%s is [%s]" % (n, ", ".join(seen[n])) for n in red] + ["%s is absent" % n for n in gone])
+    url = "%s/repos/%s/commits/%s/check-runs?check_name=ci-ok" % ((ctx.args.ci_api or GITHUB_API).rstrip("/"), CI_REPO, tip)
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "temper-provision"})
+    try:
+        with urllib.request.urlopen(request, timeout=CI_TIMEOUT) as answer:
+            body = json.loads(answer.read(1 << 20).decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return "ci-ok of %s is undecided: %s" % (tip, e)
+    runs = [r for r in body.get("check_runs", []) if isinstance(r, dict) and r.get("name") == "ci-ok"] if isinstance(body, dict) else []
+    if not runs:
+        return "no check run ci-ok exists for %s" % tip
+    newest = max(runs, key=lambda r: r.get("id") if isinstance(r.get("id"), int) else 0)
+    if newest.get("head_sha") != tip:
+        return "the ci-ok run is for %s, not %s" % (newest.get("head_sha"), tip)
+    if newest.get("status") != "completed" or newest.get("conclusion") != "success":
+        return "ci-ok of %s is %s/%s, not completed/success" % (tip, newest.get("status"), newest.get("conclusion"))
     return None
 
 
@@ -875,8 +880,6 @@ def plan_lib_move(ctx, why):
     def no(reason):
         return "REFUSE", "%s; no move: %s" % (why, reason), ""
 
-    if a.release_record is None:
-        return no("a move needs --release-record, the gated tip's RELEASE-RECORD")
     prev = ledgered_tip(ctx)
     if prev is None:
         return no("the ledger has no provision line with a tip: no record of the previous tip")
@@ -892,10 +895,7 @@ def plan_lib_move(ctx, why):
     if r.returncode == 10:
         return no("%s does not descend from the ledgered tip %s" % (a.tip, prev))
     check(ctx, r, "is-ancestor")
-    record = read_bytes(ctx, a.release_record)
-    if record is None:
-        return no("%s is absent" % a.release_record)
-    bad = record_refusal(ctx, record.decode("utf-8", "replace"))
+    bad = ci_ok_refusal(ctx)
     if bad:
         return no(bad)
     ctx.lib_move = prev
@@ -1174,7 +1174,7 @@ def parse(argv):
     ap.add_argument("--tunnel-key", default=None)
     ap.add_argument("--through", default=None)
     ap.add_argument("--move", action="store_true")
-    ap.add_argument("--release-record", default=None)
+    ap.add_argument("--ci-api", default=None)
     ap.add_argument("--admin", action="append", default=None)
     ap.add_argument("--exception", action="append", default=None)
     ap.add_argument("--live", action="store_true")
@@ -1198,6 +1198,9 @@ def parse(argv):
         return None
     if args.through is not None and not STAGE.fullmatch(args.through):
         print("usage: --through is a stage name ([A-Za-z0-9][A-Za-z0-9._-]*)", file=sys.stderr)
+        return None
+    if args.ci_api is not None and (args.seam_anchor is None or not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", args.ci_api)):
+        print("usage: --ci-api is the test seam's local http://127.0.0.1:PORT, and goes with --seam-anchor", file=sys.stderr)
         return None
     if not TIP.match(args.tip) or (args.seam_anchor is None) != (args.seam_uid is None) or (args.seam_uid is not None and not args.seam_uid.isdigit()):
         print("usage: --tip is 40 lowercase hex; --seam-anchor and --seam-uid (a number) go together", file=sys.stderr)

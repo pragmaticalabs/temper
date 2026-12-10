@@ -1,20 +1,27 @@
 package org.pragmatica.temper.v2.ops.provision;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.function.UnaryOperator;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// #307: LIB (/usr/local/lib/temper-v2) moves from the ledgered tip A to a LATER tip B, and only then: B descends from A, the --release-record is the gate's record of exactly B with
+/// #307: LIB (/usr/local/lib/temper-v2) moves from the ledgered tip A to a LATER tip B, and only then: B descends from A, GitHub's required check ci-ok of exactly B (read by root from the public API; the tests point --ci-api at a local server) is a success and
 /// every required job green, and the ledger names A. The new tree is built beside LIB (LIB.prev) and exchanged in one step, so a stop leaves the old tree whole; the ledger line that
 /// records the move is appended even when a run stopped after the exchange. Each refusal leaves the whole root byte-identical.
 class ProvisionLibMoveTest {
@@ -24,15 +31,54 @@ class ProvisionLibMoveTest {
     private static final String BROKER_A = "#!/usr/bin/python3 -IS\n# the broker, stand-in\n";
     private static final String TERMS_PROGRAM_B = "#!/usr/bin/python3 -I\n# temper-terms, stand-in, next release\n";
     private static final String TERMS_INSTALLED = LIB + "/terms/temper-terms";
-    private static final String RECORD_PATH = "release-record";
-    private static final String RELEASE_SCRIPT = "ops/v2/release/temper-release";
-    private static final Path REAL_RELEASE = Path.of("..", "..", RELEASE_SCRIPT).toAbsolutePath().normalize();
-    private static final String[] MOVE = {"--live", "--release-record", "/" + RECORD_PATH};
 
     @TempDir
     Path work;
 
-    /// A host provisioned at A (one commit); the fixture's `src` then gets commit B on top of it (a changed broker and terms program, and the real temper-release the record is judged by).
+    private HttpServer ci;
+    private final List<String> asked = new CopyOnWriteArrayList<>();
+    private volatile String conclusion = "success";
+    private volatile String status = "completed";
+    private volatile String runSha;
+    private volatile boolean omit;
+    private volatile int http = 200;
+    private volatile String raw;
+
+    @BeforeEach
+    void ciUp() throws IOException {
+        ci = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        ci.createContext("/", ex -> {
+            var path = ex.getRequestURI().toString();
+            var m = Pattern.compile("/commits/([0-9a-f]{40})/check-runs").matcher(path);
+            var tip = m.find() ? m.group(1) : "";
+
+            asked.add(path);
+
+            var runs = omit ? "" : "{\"id\":7,\"name\":\"ci-ok\",\"head_sha\":\"" + (runSha != null ? runSha : tip) + "\",\"status\":\"" + status + "\",\"conclusion\":"
+                                   + (conclusion == null ? "null" : "\"" + conclusion + "\"") + "}";
+            var bytes = (raw != null ? raw : "{\"total_count\":" + (omit ? 0 : 1) + ",\"check_runs\":[" + runs + "]}").getBytes(StandardCharsets.UTF_8);
+
+            ex.sendResponseHeaders(http, bytes.length);
+            ex.getResponseBody().write(bytes);
+            ex.close();
+        });
+        ci.start();
+    }
+
+    @AfterEach
+    void ciDown() {
+        ci.stop(0);
+    }
+
+    private String ciBase() {
+        return "http://127.0.0.1:" + ci.getAddress().getPort();
+    }
+
+    private String[] move() {
+        return new String[] {"--live", "--ci-api", ciBase()};
+    }
+
+    /// A host provisioned at A (one commit); the fixture's `src` then gets commit B on top of it (a changed broker and terms program,).
     private record Host(ProvisionFixture f, String a, String b) {}
 
     private Host provisionedAtA() throws Exception {
@@ -48,29 +94,10 @@ class ProvisionLibMoveTest {
     private static String commitB(ProvisionFixture f) throws Exception {
         Files.writeString(f.src.resolve("ops/v2/gate/temper-gate"), BROKER_B);
         Files.writeString(f.src.resolve(ProvisionFixture.TERMS_PROGRAM), TERMS_PROGRAM_B);
-        Files.createDirectories(f.src.resolve("ops/v2/release"));
-        Files.copy(REAL_RELEASE, f.src.resolve(RELEASE_SCRIPT));
         f.srcGit("add", ".");
         f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "B");
 
         return f.tip();
-    }
-
-    private static List<String> requiredJobs() throws IOException {
-        var m = Pattern.compile("^REQUIRED_JOBS='([^']*)'", Pattern.MULTILINE).matcher(Files.readString(REAL_RELEASE));
-
-        assertThat(m.find()).as("<<the real temper-release names REQUIRED_JOBS>>").isTrue();
-
-        return m.group(1).lines().filter(l -> !l.isBlank()).toList();
-    }
-
-    /// what temper-release writes for a gate that passed at `sha` (gate part of RELEASE-RECORD).
-    private static String record(String sha, String tipAtGate) throws IOException {
-        var out = new StringBuilder("sha " + sha + "\nrepo pragmaticalabs/temper\nrun 1 event push branch main attempt 1\n");
-
-        requiredJobs().forEach(j -> out.append("job ").append(j).append(" success\n"));
-
-        return out.append("gated-at 2026-12-10T00:00:00Z\ntip-at-gate ").append(tipAtGate).append("\nfallback none\n").toString();
     }
 
     private static Map<String, String> libOf(ProvisionFixture f) throws IOException {
@@ -101,9 +128,8 @@ class ProvisionLibMoveTest {
         var f = h.f();
         var linesBefore = ledger(f).size();
 
-        f.plant(RECORD_PATH, record(h.b(), h.b()));
 
-        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), MOVE);
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move());
 
         assertThat(r.rc()).as("<<RUN-CRASH lib-move A to B>> %s", r.out()).isZero();
         assertThat(r.out()).as("<<lib-move gate-files is DO>>").containsPattern("plan gate-files\\s+DO\\s+move LIB from " + h.a() + " to " + h.b());
@@ -121,13 +147,12 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(RECORD_PATH, record(h.b(), h.b()));
-        assertThat(f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), MOVE).rc()).as("<<RUN-CRASH lib-move rerun setup>>").isZero();
+        assertThat(f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move()).rc()).as("<<RUN-CRASH lib-move rerun setup>>").isZero();
 
         var lines = ledger(f);
         var before = f.snapshot();
 
-        for (var extra : List.of(MOVE, new String[] {"--live"})) {
+        for (var extra : List.of(move(), new String[] {"--live"})) {
             var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), extra);
 
             assertThat(r.rc()).as("<<RUN-CRASH lib-move rerun>> %s", r.out()).isZero();
@@ -142,10 +167,9 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(RECORD_PATH, record(h.b(), h.b()));
 
         var before = f.snapshot();
-        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), "--release-record", "/" + RECORD_PATH);
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), "--ci-api", ciBase());
 
         assertThat(r.rc()).as("<<RUN-CRASH lib-move dry>> %s", r.out()).isZero();
         assertThat(r.out()).as("<<lib-move dry says DO and the undo>>").containsPattern("plan gate-files\\s+DO\\s+move LIB").contains("root-io exchange");
@@ -162,65 +186,7 @@ class ProvisionLibMoveTest {
 
         var side = f.tip();
 
-        f.plant(RECORD_PATH, record(side, side));
         refused(f, side, "does not descend from the ledgered tip " + h.a());
-    }
-
-    @Test
-    void aRecordWithAMissingRequiredJobIsRefused() throws Exception {
-        var job = requiredJobs().getLast();
-
-        recordRefused(r -> r.replace("job " + job + " success\n", ""), job + " is absent");
-    }
-
-    @Test
-    void aRecordWithARedJobIsRefused() throws Exception {
-        var first = requiredJobs().getFirst();
-
-        recordRefused(r -> r.replace("job " + first + " success", "job " + first + " failure"), first + " is [failure]");
-    }
-
-    @Test
-    void aRecordWithASkippedJobIsRefused() throws Exception {
-        var first = requiredJobs().getFirst();
-
-        recordRefused(r -> r.replace("job " + first + " success", "job " + first + " skipped"), first + " is [skipped]");
-    }
-
-    @Test
-    void aRecordThatNamesAJobTwiceIsRefused() throws Exception {
-        var first = requiredJobs().getFirst();
-
-        recordRefused(r -> r + "job " + first + " success\n", first + " is [success, success]");
-    }
-
-    @Test
-    void aRecordWhoseTipAtGateDiffersIsRefused() throws Exception {
-        recordRefused(r -> r.replaceAll("(?m)^tip-at-gate .*$", "tip-at-gate " + "2".repeat(40)), "tip-at-gate is [" + "2".repeat(40) + "]");
-    }
-
-    @Test
-    void aRecordOfAnotherShaIsRefused() throws Exception {
-        recordRefused(r -> r.replaceAll("(?m)^sha .*$", "sha " + "3".repeat(40)), "sha is [" + "3".repeat(40) + "]");
-    }
-
-    @Test
-    void aMoveWithoutAReleaseRecordIsRefused() throws Exception {
-        var h = provisionedAtA();
-        var f = h.f();
-        var before = f.snapshot();
-        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), "--live");
-
-        assertThat(r.rc()).as("<<lib-move without a record rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<lib-move without a record names the flag>>").containsPattern("gate-files\\s+REFUSE.*needs --release-record");
-        assertThat(f.snapshot()).as("<<lib-move without a record: root unchanged>>").isEqualTo(before);
-    }
-
-    @Test
-    void aRecordFileThatIsAbsentIsRefused() throws Exception {
-        var h = provisionedAtA();
-
-        refused(h.f(), h.b(), "/" + RECORD_PATH + " is absent");
     }
 
     @Test
@@ -228,7 +194,6 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(RECORD_PATH, record(h.b(), h.b()));
         Files.delete(f.root.resolve("etc/temper/ledger"));
         refused(f, h.b(), "no record of the previous tip");
     }
@@ -247,7 +212,6 @@ class ProvisionLibMoveTest {
         var ledgerPath = f.root.resolve("etc/temper/ledger");
 
         Files.writeString(ledgerPath, Files.readString(ledgerPath).replace(h.a(), h.b()));
-        f.plant(RECORD_PATH, record(d, d));
         refused(f, d, "LIB is not the ledgered tip " + h.b());
     }
 
@@ -256,7 +220,6 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(RECORD_PATH, record(h.b(), h.b()));
         f.plant(BROKER, "#!/bin/sh\n# not ours\n");
         f.chmod(BROKER, "rwxr-xr-x");
         refused(f, h.b(), "LIB is not the ledgered tip " + h.a());
@@ -267,7 +230,6 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(RECORD_PATH, record(h.a(), h.a()));
         f.plant(BROKER, "#!/bin/sh\n# not ours\n");
         f.chmod(BROKER, "rwxr-xr-x");
         refused(f, h.a(), "the ledger's last provision line is this tip");
@@ -278,14 +240,13 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(RECORD_PATH, record(h.b(), h.b()));
 
         var lib = libOf(f);
         var lines = ledger(f);
 
         f.killBuildBesideLib(true);
 
-        var stopped = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), MOVE);
+        var stopped = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move());
 
         assertThat(stopped.rc()).as("<<lib-move stopped build: FAILED>> %s", stopped.out()).isEqualTo(4);
         assertThat(Files.exists(f.root.resolve(LIB + ".prev"))).as("<<lib-move the stop was inside the build beside LIB>>").isTrue();
@@ -293,7 +254,7 @@ class ProvisionLibMoveTest {
         assertThat(ledger(f)).as("<<lib-move a stopped build appends no ledger line>>").isEqualTo(lines);
         f.killBuildBesideLib(false);
 
-        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), MOVE);
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move());
 
         assertThat(r.rc()).as("<<RUN-CRASH lib-move completes after a stopped build>> %s", r.out()).isZero();
         assertThat(Files.readString(f.root.resolve(BROKER))).as("<<lib-move rerun: LIB is B>>").isEqualTo(BROKER_B);
@@ -305,14 +266,13 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(RECORD_PATH, record(h.b(), h.b()));
 
         var lines = ledger(f);
 
         f.failLedgerAppendWhileFlagged();
         Files.writeString(work.resolve("ledger.fail"), "");
 
-        var stopped = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), MOVE);
+        var stopped = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move());
 
         assertThat(stopped.rc()).as("<<lib-move stopped at the ledger: FAILED>> %s", stopped.out()).isEqualTo(4);
         assertThat(Files.readString(f.root.resolve(BROKER))).as("<<lib-move the exchange had happened: LIB is B>>").isEqualTo(BROKER_B);
@@ -340,7 +300,6 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(RECORD_PATH, record(h.b(), h.b()));
         commitMore(f, "later");
         refused(f, h.b(), "not a clean checkout of the tip");
     }
@@ -350,7 +309,6 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(RECORD_PATH, record(h.b(), h.b()));
         Files.writeString(f.src.resolve("ops/v2/gate/temper-gate"), BROKER_B + "# edited after the commit\n");
         refused(f, h.b(), "not a clean checkout of the tip");
     }
@@ -360,7 +318,6 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(RECORD_PATH, record(h.b(), h.b()));
         Files.writeString(f.src.resolve("ops/v2/gate/planted"), "x\n");
         refused(f, h.b(), "which the commit does not");
     }
@@ -370,11 +327,10 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(RECORD_PATH, record(h.b(), h.b()));
         Files.setPosixFilePermissions(f.src, java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwxr-x"));
 
         var before = f.snapshot();
-        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), MOVE);
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move());
 
         assertThat(r.rc()).as("<<lib-move writable --src chain rc>> %s", r.out()).isEqualTo(3);
         assertThat(f.snapshot()).as("<<lib-move writable --src chain: root unchanged>>").isEqualTo(before);
@@ -387,7 +343,6 @@ class ProvisionLibMoveTest {
         var f = h.f();
         var d = commitMore(f, "D");
 
-        f.plant(RECORD_PATH, record(d, d));
         Files.delete(f.src.resolve(".git/objects/" + h.b().substring(0, 2) + "/" + h.b().substring(2)));
         refused(f, d, "is not in the source");
     }
@@ -401,9 +356,8 @@ class ProvisionLibMoveTest {
         var a = f.tip();
         var lines = ledger(f);
 
-        f.plant(RECORD_PATH, record(a, a));
 
-        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, a, MOVE);
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, a, move());
 
         assertThat(r.rc()).as("<<RUN-CRASH lib-move same tip>> %s", r.out()).isZero();
         assertThat(r.out()).as("<<lib-move same tip: gate-files SKIP, ledger SKIP>>").containsPattern("plan gate-files\\s+SKIP").containsPattern("plan ledger\\s+SKIP");
@@ -416,10 +370,8 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(RECORD_PATH, record(h.b(), h.b()));
-        assertThat(f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), MOVE).rc()).as("<<RUN-CRASH lib-move rollback setup>>").isZero();
+        assertThat(f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move()).rc()).as("<<RUN-CRASH lib-move rollback setup>>").isZero();
         f.srcGit("checkout", "-q", h.a());
-        f.plant(RECORD_PATH, record(h.a(), h.a()));
         refused(f, h.a(), "does not descend from the ledgered tip " + h.b());
     }
 
@@ -429,8 +381,7 @@ class ProvisionLibMoveTest {
         var h = provisionedAtA();
         var f = h.f();
 
-        f.plant(RECORD_PATH, record(h.b(), h.b()));
-        assertThat(f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), MOVE).rc()).as("<<RUN-CRASH lib-move hand exchange setup>>").isZero();
+        assertThat(f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move()).rc()).as("<<RUN-CRASH lib-move hand exchange setup>>").isZero();
 
         var lib = f.root.resolve(LIB);
         var prev = f.root.resolve(LIB + ".prev");
@@ -442,22 +393,109 @@ class ProvisionLibMoveTest {
         f.tighten();
         assertThat(Files.readString(f.root.resolve(BROKER))).as("<<lib-move LIB is A's tree again>>").isEqualTo(BROKER_A);
 
-        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), MOVE);
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move());
 
         assertThat(r.rc()).as("<<lib-move hand exchange rc>> %s", r.out()).isEqualTo(3);
         assertThat(r.out()).as("<<lib-move hand exchange: LIB differs from its tip, REFUSE>>").containsPattern("plan gate-files\\s+REFUSE");
     }
 
-    private void recordRefused(UnaryOperator<String> damage, String keyword) throws Exception {
+    @Test
+    void aFailedCiOkIsRefused() throws Exception {
+        conclusion = "failure";
+        ciRefused("is completed/failure, not completed/success");
+    }
+
+    @Test
+    void aCiOkThatHasNotCompletedIsRefused() throws Exception {
+        status = "in_progress";
+        conclusion = null;
+        ciRefused("in_progress/None, not completed/success");
+    }
+
+    @Test
+    void aTipWithNoCiOkRunIsRefused() throws Exception {
+        omit = true;
+        ciRefused("no check run ci-ok exists");
+    }
+
+    @Test
+    void aCiOkRunOfAnotherShaIsRefused() throws Exception {
+        runSha = "4".repeat(40);
+        ciRefused("the ci-ok run is for " + "4".repeat(40));
+    }
+
+    @Test
+    void anUnreachableApiLeavesCiOkUndecidedAndIsRefused() throws Exception {
         var h = provisionedAtA();
 
-        h.f().plant(RECORD_PATH, damage.apply(record(h.b(), h.b())));
+        ci.stop(0);
+        refused(h.f(), h.b(), "is undecided");
+    }
+
+    @Test
+    void anApiErrorAndAnUnreadableAnswerLeaveCiOkUndecided() throws Exception {
+        http = 500;
+        ciRefused("is undecided");
+    }
+
+    @Test
+    void anUnreadableAnswerLeavesCiOkUndecided() throws Exception {
+        raw = "not json at all";
+        ciRefused("is undecided");
+    }
+
+    @Test
+    void theMoveAsksForTheCiOkRunOfExactlyTheTipAndNothingElse() throws Exception {
+        var h = provisionedAtA();
+        var r = h.f().provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move());
+
+        assertThat(r.rc()).as("<<RUN-CRASH ci-ok ask>> %s", r.out()).isZero();
+        assertThat(asked).as("<<ci-ok one request for the tip's check-runs, named ci-ok>>").contains("/repos/pragmaticalabs/temper/commits/" + h.b() + "/check-runs?check_name=ci-ok");
+    }
+
+    @Test
+    void aCheckoutMissingAFileOfTheTipIsRefused() throws Exception {
+        var h = provisionedAtA();
+
+        Files.delete(h.f().src.resolve("ops/v2/gate/lib/drift-read"));
+        refused(h.f(), h.b(), "not a clean checkout of the tip");
+    }
+
+    @Test
+    void aLedgerThatOthersCanWriteIsRefused() throws Exception {
+        var h = provisionedAtA();
+
+        h.f().chmod("etc/temper/ledger", "rw-rw-r--");
+        refused(h.f(), h.b(), "group/other-writable");
+    }
+
+    /// the tip LIB moves from is the last PROVISION line: a seed-host line after it (another tip) changes nothing.
+    @Test
+    void aLaterSeedHostLineDoesNotChangeTheTipTheMoveStartsFrom() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+        var path = f.root.resolve("etc/temper/ledger");
+        var last = ledger(f).getLast();
+        var seed = last.replace(" provision ", " seed-host ").replace(h.a(), "9".repeat(40));
+
+        Files.writeString(path, Files.readString(path) + seed + "\n");
+
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move());
+
+        assertThat(r.rc()).as("<<RUN-CRASH seed-host line after the provision line>> %s", r.out()).isZero();
+        assertThat(Files.readString(f.root.resolve(BROKER))).as("<<the move started from the provision line's tip>>").isEqualTo(BROKER_B);
+        assertThat(tipOf(ledger(f).getLast())).as("<<the move's line names B>>").isEqualTo(h.b());
+    }
+
+    private void ciRefused(String keyword) throws Exception {
+        var h = provisionedAtA();
+
         refused(h.f(), h.b(), keyword);
     }
 
     private void refused(ProvisionFixture f, String tip, String keyword) throws Exception {
         var before = f.snapshot();
-        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, tip, MOVE);
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, tip, move());
 
         assertThat(r.rc()).as("<<lib-move refusal rc>> %s", r.out()).isEqualTo(3);
         assertThat(r.out()).as("<<lib-move refusal names gate-files and why>>").containsPattern("plan gate-files\\s+REFUSE").contains(keyword);
