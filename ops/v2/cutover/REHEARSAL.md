@@ -55,10 +55,10 @@ Dependency: `temper-keys check` stops a service only where a unit or installer c
 `ExecStartPre=+... check controller` and its install preflight), tun-a (temper-tunnel@.service, the same line and its preflight), gap4 (`check agent` in the agent's
 USER unit, no `+`, so it runs as uid temper). THIS ROW REFUSES (is NOT RUN, not skipped) while any of the three is unmerged: read the three units in the tree at
 the rehearsal head and quote the `ExecStartPre` line of each.
-- Mixed set refused at a real start: on the host with generation one placed and its units running, stop them; run `place --live TIP` with a NEW tar under
+- Mixed set refused at a real start: on the host with generation one placed and its units running, stop them; run `place --host <host> --live TIP` with a NEW tar under
   `timeout -s KILL` after its third write (or `kill -KILL` from a second shell once `/etc/temper/keys.gen` reads `switching`); `systemctl start temperd`,
   `temper-tunnel@<host>` and `systemctl --user --machine=temper@.host start temper-agent` each FAIL at their `ExecStartPre` (`systemctl status` names it); then re-run the
-  same `place --live` and the same three starts succeed. Evidence: the three failing statuses, `check controller` rc 1, then rc 0 and one generation id.
+  same `place --host <host> --live` and the same three starts succeed. Evidence: the three failing statuses, `check controller` rc 1, then rc 0 and one generation id.
 - Group-only reader: `sudo -u temper LIB/install/temper-keys check agent` exits 0 (agent.env root:temper 0640, keys.gen 0644, no root), and `sudo -u temper ... check controller` is
   refused or unreadable (the 0600 files are root's), which is why the controller and tunnel units use `ExecStartPre=+`.
 - Password rotation on r2 (real docker and postgres; C-V268-R1 F2 (ii), needs the gap5a launcher merged: the row REFUSES, is NOT RUN, while it is not): with generation one placed, temper2-pg initialised and temperd connected, `place --live` a NEW tar; start temperd: it REFUSES (the launcher names the generation mismatch; `psql` with the new password fails and with the old one still connects). Run the runbook's ALTER step (RUNBOOK 5.3); start temperd: it connects. Evidence: the refusal text, then `PGPASSWORD=<new> psql -h 127.0.0.1 -p 55442 ... -c 'select 1'` rc 0 and the same with the OLD password rc != 0 (`password authentication failed`), then temperd's ready probe. Never print either password: compare by the exit codes.

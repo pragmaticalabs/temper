@@ -297,9 +297,10 @@ class KeysPlaceTest {
     void aFakeRootWithoutTheSeamIsRefused() throws Exception {
         ready();
 
-        var out = fx.run(KeysFixture.bigboyTar(keys), "place", "--root", fx.root.toString());
+        var out = fx.run(KeysFixture.bigboyTar(keys), "place", "--host", KeysFixture.CONTROLLER_HOST, "--root", fx.root.toString());
 
-        assertThat(out.rc()).as("<<--root is for tests and comes with the seam>>" + out.text()).isNotZero();
+        // rc 1 is the refusal; rc 2 would be a usage error that never reached the seam check
+        assertThat(out.rc()).as("<<--root is for tests and comes with the seam>>" + out.text()).isEqualTo(1);
         assertNothingPlaced();
     }
 
@@ -308,7 +309,7 @@ class KeysPlaceTest {
         assumeFalse("root".equals(System.getProperty("user.name")), "the real root would be written");
         ready();
 
-        var out = fx.run(KeysFixture.bigboyTar(keys), "place", "--live", TIP);
+        var out = fx.run(KeysFixture.bigboyTar(keys), "place", "--host", KeysFixture.CONTROLLER_HOST, "--live", TIP);
 
         assertThat(out.rc()).as(out.text()).isEqualTo(1);
         assertThat(out.err()).containsIgnoringCase("root");

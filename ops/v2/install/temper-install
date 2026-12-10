@@ -596,13 +596,13 @@ def keys_generation(ctx):
     """the generation of the placed controller key set, from the non-secret stamp only; `switching`, an agent-only set or no stamp is a REFUSE."""
     raw = read_bytes(ctx, KEYS_GEN)
     if raw is None:
-        raise Refuse("%s is missing: no `temper-keys place --live` completed" % KEYS_GEN)
+        raise Refuse("%s is missing: no `temper-keys place --host <this host> --live` completed" % KEYS_GEN)
     found = KEYS_GEN_FORM.fullmatch(raw)
     if not found:
         raise Refuse("%s cannot be read as `<state> <set> <gen>`" % KEYS_GEN)
     state, placed, gen = (g.decode() for g in found.groups())
     if state != "complete":
-        raise Refuse("%s says a switch to generation %s was interrupted: re-run `temper-keys place --live` first" % (KEYS_GEN, gen))
+        raise Refuse("%s says a switch to generation %s was interrupted: re-run `temper-keys place --host <this host> --live` first" % (KEYS_GEN, gen))
     if placed != "controller":
         raise Refuse("%s: generation %s placed the %s set only" % (KEYS_GEN, gen, placed))
     return gen
