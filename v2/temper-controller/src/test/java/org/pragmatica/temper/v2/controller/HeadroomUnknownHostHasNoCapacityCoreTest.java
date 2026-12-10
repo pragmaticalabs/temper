@@ -40,7 +40,7 @@ class HeadroomUnknownHostHasNoCapacityCoreTest {
         var answered = round(FRESH, unknown(), List.of());
 
         assertThat(answered.host().state()).isEqualTo(HostState.ACTIVE);
-        assertThat(answered.host().report()).isPresent();
+        assertThat(answered.host().report().isPresent()).isTrue();
         assertThat(answered.host().headroomUnknown()).isTrue();
         assertThat(answered.host().hNominal()).as("nothing to freeze: unset").isZero();
     }
