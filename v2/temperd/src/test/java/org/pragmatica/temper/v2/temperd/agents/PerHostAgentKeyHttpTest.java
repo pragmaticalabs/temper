@@ -45,4 +45,11 @@ class PerHostAgentKeyHttpTest extends AgentsTestBase {
         assertThat(response.statusCode()).as("the poll of the key named tunnel (roles agent): %s", response.body()).isEqualTo(403);
         assertThat(query("SELECT count(*) FROM hosts")).as("hosts registered by a refused poll").isEqualTo("0");
     }
+
+    @Test
+    void recordUpload_withAKeyNamedAgent_isRefused() throws Exception {
+        var response = uploadRecord(keyOf(SHARED), "shared000000", recordJson("shared000000", SHARED, 1, "v1"));
+
+        assertThat(response.statusCode()).as("the record upload of the key named agent: %s", response.body()).isEqualTo(403);
+    }
 }
