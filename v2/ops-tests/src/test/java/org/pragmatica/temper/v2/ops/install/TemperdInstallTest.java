@@ -168,7 +168,7 @@ class TemperdInstallTest {
         try (Stream<Path> s = Files.walk(fx.root)) {
             for (var p : (Iterable<Path>) s::iterator) {
                 if (Files.isRegularFile(p) && !p.endsWith("temperd.env") && !p.endsWith("temper2-pg.pw")) {
-                    assertThat(Files.readString(p)).as(p.toString()).doesNotContain(InstallFixture.CANARY);
+                    assertThat(new String(Files.readAllBytes(p), java.nio.charset.StandardCharsets.ISO_8859_1)).as(p.toString())  // bytes: the installed release zip is binary.doesNotContain(InstallFixture.CANARY);
                 }
             }
         }
