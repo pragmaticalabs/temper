@@ -777,6 +777,16 @@ def show(ctx, *props):
     return {l.split("=", 1)[0]: l.split("=", 1)[1] for l in out.decode("utf-8", "replace").splitlines() if "=" in l} if present else {}
 
 
+def check_ipfilter(deny, allow, address):
+    """systemd 255 prints a bare IPv4 address as <addr>/32 (pg_address refuses anything but IPv4): the printed tokens, sorted, equal the canonical list."""
+    want_allow = sorted(["127.0.0.0/8", "::1/128", address + "/32"])
+    want_deny = sorted(["0.0.0.0/0", "::/0"])
+    if sorted(deny.split()) != want_deny:
+        raise Failed("systemd reports IPAddressDeny=%r: expected exactly %s, the filter is not as declared (I4)" % (deny, want_deny))
+    if sorted(allow.split()) != want_allow:
+        raise Failed("systemd reports IPAddressAllow=%r: expected exactly %s (an extra, duplicated or missing token fails) (I4)" % (allow, want_allow))
+
+
 def plan_start(ctx):
     got = show(ctx, "ActiveState", "UnitFileState")
     ctx.was_active = got.get("ActiveState") == "active"
@@ -803,10 +813,7 @@ def act_start(ctx):
     got = show(ctx, "User", "IPAddressDeny", "IPAddressAllow", "MemoryMax")
     if got.get("User") != TEMPERD:
         raise Failed("systemd reports User=%s, not %s (G4)" % (got.get("User"), TEMPERD))
-    if "0.0.0.0/0" not in got.get("IPAddressDeny", ""):
-        raise Failed("systemd reports IPAddressDeny=%r: the filter is not in force (I4)" % got.get("IPAddressDeny", ""))
-    if "127.0.0.0/8" not in got.get("IPAddressAllow", "") or address not in got.get("IPAddressAllow", "").split():
-        raise Failed("systemd reports IPAddressAllow=%r: not localhost and %s (I4)" % (got.get("IPAddressAllow", ""), address))
+    check_ipfilter(got.get("IPAddressDeny", ""), got.get("IPAddressAllow", ""), address)
     if got.get("MemoryMax") != str(ctx.figs["memory_max"]):
         raise Failed("systemd reports MemoryMax=%r, not the derived figure (I5)" % got.get("MemoryMax"))
     journal = run_host(ctx, "journalctl", "-u", UNIT_NAME, "--no-pager", "-n", "50").stdout.decode("utf-8", "replace").strip().splitlines()
