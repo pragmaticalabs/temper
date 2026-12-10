@@ -1,16 +1,29 @@
 #!/usr/bin/python3 -I
-"""temper-keys-gen DIR [--ssh-keygen PATH]: the owner's keys, made once, on the owner's machine (INSTALL K1). Run as `temper-keys gen DIR`.
+"""temper-keys-gen: the owner's keys, made on the owner's machine (INSTALL K1). The ONE writer of every key (CTO 2026-12-10: per-host agent keys).
 
-Makes DIR (mode 0700; it must not exist: an old key set is never overwritten, because that would rotate it silently) and in it:
+  temper-keys gen DIR --host NAME [--ssh-keygen PATH]   a new key set; NAME is the controller host, whose own agent runs beside temperd
+  temper-keys host DIR NAME                             one more host's agent key, added to the set in DIR
 
-  temperd.env    root:root 0600 on the host: TERRA_API_KEYS__{AGENT,TUNNEL,SUBMIT,ADMIN}__KEY and TERRA_DATABASE__JDBC_URL
+`gen` makes DIR (mode 0700; it must not exist: an old key set is never overwritten, because that would rotate it silently) and in it:
+
+  temperd.env    root:root 0600 on the host: TERRA_API_KEYS__{TUNNEL,SUBMIT,ADMIN}__KEY, TERRA_DATABASE__JDBC_URL, then one pair per host:
+                 TERRA_API_KEYS__<ENV>__KEY and TERRA_API_KEYS__<ENV>__ROLES=agent (ENV: the host name upper-cased, `-` written `_`)
   temper2-pg.pw  root:root 0600: the database password
   tunnel.env     root:root 0600: TEMPER_TUNNEL_KEY
   tunnel-key     root:temper 0640: the tunnel's ssh private key (ed25519); tunnel-key.pub is its public half (not secret: the provisioner's input;
                  the restrict/permitlisten line that confines it on a cloud host is added by temper-provision --tunnel-key (T2), never here)
-  agent.env      root:temper 0640: TEMPER_AGENT_KEY (one key shared by every agent, C-INSTALL-PLAN G11)
+  agent.env      root:temper 0640: TEMPER_AGENT_KEY, the controller host's OWN agent key (the entry of --host)
   bigboy.tar     the five files above, for `temper-keys place` on the controller host
-  agent.tar      agent.env alone, for `temper-keys place` on a cloud host
+
+`host DIR NAME` mints NAME's agent key: a new pair at the end of DIR/temperd.env, bigboy.tar rebuilt from it, and agent-NAME.tar (agent.env alone,
+holding NAME's key) for `temper-keys place` on NAME. Each host has its own key, and the key's NAME is the host: temperd's poll takes the host id from
+the key name (`_` read back as `-`), so one host's key can never poll as another. Refused, with nothing written:
+  - a NAME that is not `[a-z0-9]` runs joined by single `-` (at most 63 characters): a `_` would make two names one entry, and `--` or a trailing `-`
+    would put Terra's `__` path separator inside the entry name;
+  - a built-in key name (agent, tunnel, submit, admin): `agent` was the retired shared key, and an entry named like a built-in key would rewrite it;
+  - a NAME whose entry is already in DIR/temperd.env (a host is minted once; a second mint would be a silent rotation), or whose agent-NAME.tar exists;
+  - a DIR that is not a directory of the caller's own, or that is group- or world-writable (another account could swap the files the owner then places).
+A new host's key reaches temperd only when the rebuilt bigboy.tar is placed AND temperd restarts (Terra reads the keys at launch).
 
 The values are never printed: the output names files and modes only. Every file here is mode 0600 (the modes of the host are `place`'s table).
 This script writes on the owner's own machine; it is not a root script and does not use the host's trusted writer.
@@ -20,11 +33,16 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 
-API_KEYS = ("agent", "tunnel", "submit", "admin")
+API_KEYS = ("tunnel", "submit", "admin")  # the built-in keys; agent keys are per host
+RESERVED = ("agent",) + API_KEYS
+HOST_FORM = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+MAX_HOST = 63
+KEY_LINE = re.compile(r"TERRA_API_KEYS__(?P<entry>[A-Z0-9_]+)__KEY=(?P<key>[0-9a-f]{64})")
 # the database's user, name and port have ONE source, beside this script (C-INSTALL-TUNNEL (2)): the temper2-pg step reads the same file
 NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "temper2-pg.names")
 NAMES_FORM = re.compile(r"user (?P<user>[a-z_][a-z0-9_]{0,62})\ndb (?P<db>[a-z_][a-z0-9_]{0,62})\nport (?P<port>[1-9][0-9]{0,4})\n")
@@ -68,18 +86,41 @@ def pg_names():
     return found.group("user"), found.group("db"), found.group("port")
 
 
-def build(directory, keygen):
+def entry(host):
+    """The environment form of a host's key entry: TERRA_API_KEYS__<entry>__KEY. Terra lowercases it, temperd reads `_` back as `-`."""
+    return host.upper().replace("-", "_")
+
+
+def host_lines(host, key):
+    return "TERRA_API_KEYS__%s__KEY=%s\nTERRA_API_KEYS__%s__ROLES=agent\n" % (entry(host), key, entry(host))
+
+
+def host_refusal(host):
+    """Why NAME cannot be a host's key name, or None."""
+    if len(host) > MAX_HOST or not HOST_FORM.fullmatch(host):
+        return ("%r is not a host name of [a-z0-9] runs joined by single '-' (at most %d characters): its key entry would not name it alone"
+                % (host[:80], MAX_HOST))
+    if host in RESERVED:
+        return "%r is a built-in key name (%s), never a host's" % (host, ", ".join(RESERVED))
+    return None
+
+
+def build(directory, keygen, host):
     user, db, port = pg_names()
     keys = {name: secrets.token_hex(32) for name in API_KEYS}
     password = secrets.token_hex(24)
     if len(set(keys.values())) != len(keys) or password in keys.values():
         raise RuntimeError("the random source repeated a value")
     jdbc = "jdbc:postgresql://127.0.0.1:%s/%s?user=%s&password=%s" % (port, db, user, password)
-    lines = ["TERRA_API_KEYS__%s__KEY=%s\n" % (name.upper(), keys[name]) for name in API_KEYS] + ["TERRA_DATABASE__JDBC_URL=%s\n" % jdbc]
+    agent = secrets.token_hex(32)
+    if agent in keys.values() or agent == password:
+        raise RuntimeError("the random source repeated a value")
+    lines = ["TERRA_API_KEYS__%s__KEY=%s\n" % (name.upper(), keys[name]) for name in API_KEYS] + ["TERRA_DATABASE__JDBC_URL=%s\n" % jdbc,
+                                                                                               host_lines(host, agent)]
     put(directory, "temperd.env", "".join(lines).encode())
     put(directory, "temper2-pg.pw", (password + "\n").encode())
     put(directory, "tunnel.env", ("TEMPER_TUNNEL_KEY=%s\n" % keys["tunnel"]).encode())
-    put(directory, "agent.env", ("TEMPER_AGENT_KEY=%s\n" % keys["agent"]).encode())
+    put(directory, "agent.env", ("TEMPER_AGENT_KEY=%s\n" % agent).encode())
     # ssh-keygen's output is captured: it names the key file, and a failure must not echo anything but its own message
     made = subprocess.run([keygen, "-q", "-t", "ed25519", "-N", "", "-C", "temper-tunnel", "-f", os.path.join(directory, "tunnel-key")],
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
@@ -89,18 +130,128 @@ def build(directory, keygen):
         if not PRIVATE.fullmatch(private.read()):
             raise RuntimeError("ssh-keygen did not make an OpenSSH private key")
     os.chmod(os.path.join(directory, "tunnel-key"), OWNER_ONLY)
-    make_tar(directory, "bigboy.tar", ("temperd.env", "temper2-pg.pw", "tunnel.env", "tunnel-key", "agent.env"))
-    make_tar(directory, "agent.tar", ("agent.env",))
+    make_tar(directory, "bigboy.tar", CONTROLLER)
+
+
+CONTROLLER = ("temperd.env", "temper2-pg.pw", "tunnel.env", "tunnel-key", "agent.env")
+
+
+def private_dir_refusal(directory):
+    """R4: the key dir must be a real directory of the caller's own that no other account can write."""
+    try:
+        st = os.lstat(directory)
+    except FileNotFoundError:
+        return "%s does not exist (make the set with `temper-keys gen` first)" % directory
+    if not stat.S_ISDIR(st.st_mode):
+        return "%s is not a directory" % directory
+    if st.st_uid != os.getuid():
+        return "%s is not owned by this account (uid %d)" % (directory, os.getuid())
+    if st.st_mode & 0o022:
+        return "%s is group- or world-writable (mode %04o): another account could swap the files the owner places" % (directory, stat.S_IMODE(st.st_mode))
+    return None
+
+
+def mint(directory, host):
+    """One host's key into the set in DIR. Every new file is written beside its final name first; nothing is replaced until all are written."""
+    with open(os.path.join(directory, "temperd.env"), "r") as env:
+        text = env.read()
+    found = [m.groupdict() for m in KEY_LINE.finditer(text)]
+    if not found:
+        raise Refused("%s holds no TERRA_API_KEYS__<entry>__KEY line: it is not a key set made by `temper-keys gen`" % os.path.join(directory, "temperd.env"))
+    if entry(host) in [f["entry"] for f in found]:
+        raise Refused("host %r is already minted in %s (entry TERRA_API_KEYS__%s): a host is minted once; a new key for it is a rotation (`gen` a new set)"
+                      % (host, directory, entry(host)))
+    tar_name = "agent-%s.tar" % host
+    if os.path.lexists(os.path.join(directory, tar_name)):
+        raise Refused("%s exists: host %r was minted before or a mint was interrupted; nothing was changed" % (os.path.join(directory, tar_name), host))
+    for name in CONTROLLER:
+        if not os.path.isfile(os.path.join(directory, name)):
+            raise Refused("%s is missing: DIR is not a whole key set" % os.path.join(directory, name))
+    key = secrets.token_hex(32)
+    if key in [f["key"] for f in found]:
+        raise RuntimeError("the random source repeated a value")
+    staged = os.path.join(directory, ".mint-" + host)
+    os.mkdir(staged, 0o700)
+    try:
+        put(staged, "temperd.env", (text + host_lines(host, key)).encode())
+        put(staged, "agent.env", ("TEMPER_AGENT_KEY=%s\n" % key).encode())
+        for name in CONTROLLER[1:]:
+            with open(os.path.join(directory, name), "rb") as source:
+                data = source.read()
+            put(staged, name + ".controller", data)
+        make_tar(staged, tar_name, ("agent.env",))
+        tar_members(staged, "bigboy.tar", {"temperd.env": "temperd.env", **{name: name + ".controller" for name in CONTROLLER[1:]}})
+        os.replace(os.path.join(staged, "temperd.env"), os.path.join(directory, "temperd.env"))
+        os.replace(os.path.join(staged, "bigboy.tar"), os.path.join(directory, "bigboy.tar"))
+        os.replace(os.path.join(staged, tar_name), os.path.join(directory, tar_name))
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)
+    return tar_name
+
+
+def tar_members(directory, name, sources):
+    """A tar of DIR's files under other member names (member -> source file), as make_tar writes it."""
+    with tarfile.open(os.path.join(directory, name), "w") as tar:
+        for member, source_name in sources.items():
+            with open(os.path.join(directory, source_name), "rb") as source:
+                data = source.read()
+            info = tarfile.TarInfo(member)
+            info.size, info.mode, info.mtime = len(data), OWNER_ONLY, 0
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            tar.addfile(info, io.BytesIO(data))
+    os.chmod(os.path.join(directory, name), OWNER_ONLY)
+
+
+class Refused(Exception):
+    pass
+
+
+def main_host(argv):
+    if len(argv) != 2:
+        print("usage: temper-keys host DIR NAME", file=sys.stderr)
+        return 2
+    directory, host = os.path.abspath(argv[0]), argv[1]
+    why = host_refusal(host) or private_dir_refusal(directory)
+    if why:
+        return refuse(why + "; nothing was written")
+    os.umask(0o077)
+    try:
+        tar_name = mint(directory, host)
+    except Refused as e:
+        return refuse("%s; nothing was written" % e)
+    except BaseException as e:
+        print("FAIL: %s: the set in %s is as it was unless a replace above finished" % (e if isinstance(e, RuntimeError) else type(e).__name__, directory), file=sys.stderr)
+        return 2
+    print("wrote %s 0600 (host %s added as entry TERRA_API_KEYS__%s, role agent)" % (os.path.join(directory, "temperd.env"), host, entry(host)))
+    print("wrote %s 0600" % os.path.join(directory, "bigboy.tar"))
+    print("wrote %s 0600" % os.path.join(directory, tar_name))
+    print("next: place bigboy.tar on the controller host, restart temperd (it reads keys at launch), then place %s on %s" % (tar_name, host))
+    return 0
 
 
 def main(argv):
-    if len(argv) == 3 and argv[1] == "--ssh-keygen":
-        directory, keygen = argv[0], argv[2]
-    elif len(argv) == 1:
-        directory, keygen = argv[0], "/usr/bin/ssh-keygen"
-    else:
-        print("usage: temper-keys gen DIR", file=sys.stderr)
+    if argv[:1] == ["host"]:
+        return main_host(argv[1:])
+    if argv[:1] == ["gen"]:
+        argv = argv[1:]
+    directory, keygen, host, rest = None, "/usr/bin/ssh-keygen", None, list(argv)
+    while rest:
+        word = rest.pop(0)
+        if word in ("--ssh-keygen", "--host") and rest:
+            value = rest.pop(0)
+            keygen, host = (value, host) if word == "--ssh-keygen" else (keygen, value)
+        elif directory is None and not word.startswith("--"):
+            directory = word
+        else:
+            directory = None
+            break
+    if directory is None or host is None:
+        print("usage: temper-keys gen DIR --host NAME [--ssh-keygen PATH]   (NAME: the controller host, whose agent key goes into bigboy.tar)", file=sys.stderr)
         return 2
+    why = host_refusal(host)
+    if why:
+        return refuse(why)
     directory = os.path.abspath(directory)
     if os.path.lexists(directory):
         return refuse("%s exists: an old key set is never overwritten (that would rotate it silently); name a new directory" % directory)
@@ -110,13 +261,14 @@ def main(argv):
     os.mkdir(directory, 0o700)
     os.chmod(directory, 0o700)
     try:
-        build(directory, keygen)
+        build(directory, keygen, host)
     except BaseException as e:  # half a key set must not look like a finished one
         shutil.rmtree(directory, ignore_errors=True)
         print("FAIL: %s: nothing was kept" % (e if isinstance(e, RuntimeError) else type(e).__name__), file=sys.stderr)
         return 2
-    for name in ("temperd.env", "temper2-pg.pw", "tunnel.env", "tunnel-key", "agent.env", "bigboy.tar", "agent.tar"):
+    for name in CONTROLLER + ("bigboy.tar",):
         print("wrote %s 0600" % os.path.join(directory, name))
+    print("agent.env and the temperd.env entry TERRA_API_KEYS__%s are host %s's key; mint every other host with `temper-keys host %s NAME`" % (entry(host), host, directory))
     print("wrote %s (public: not secret; the provisioner's --tunnel-key input)" % os.path.join(directory, "tunnel-key.pub"))
     return 0
 
