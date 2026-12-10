@@ -114,6 +114,7 @@ class RootIoLibMoveTest {
 
     @Test
     void aRefOrAnAbbreviationIsUsageAndNothingIsRead() throws Exception {
+        assertThat(ancestor(c1, c3).rc()).as("<<is-ancestor answers the full-sha form (control)>>").isEqualTo(OK);
         assertThat(ancestor("main", c3).rc()).as("<<is-ancestor refuses a ref>>").isEqualTo(USAGE);
         assertThat(ancestor(c1.substring(0, 8), c3).rc()).as("<<is-ancestor refuses an abbreviation>>").isEqualTo(USAGE);
     }

@@ -854,7 +854,7 @@ def record_refusal(ctx, text):
     for key in ("sha", "tip-at-gate"):
         found = [l[len(key) + 1:] for l in lines if l.startswith(key + " ")]
         if found != [tip]:
-            return "the record's %s is %s, not %s" % (key, found or "absent", tip)
+            return "the record's %s is [%s], not %s" % (key, ", ".join(found) or "absent", tip)
     seen = {}
     for l in lines:
         if l.startswith("job "):
@@ -863,7 +863,7 @@ def record_refusal(ctx, text):
     red = sorted(n for n, rs in seen.items() if rs != ["success"])
     gone = [n for n in required.group(1).split("\n") if n and seen.get(n) != ["success"] and n not in red]
     if red or gone:
-        return "the record's jobs are not all a single success: %s" % "; ".join(["%s is %s" % (n, seen[n]) for n in red] + ["%s is absent" % n for n in gone])
+        return "the record's jobs are not all a single success: %s" % "; ".join(["%s is [%s]" % (n, ", ".join(seen[n])) for n in red] + ["%s is absent" % n for n in gone])
     return None
 
 
