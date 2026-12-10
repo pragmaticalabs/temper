@@ -133,6 +133,8 @@ final class ProvisionFixture {
 
         // root-io refuses a source with a group-writable directory, and a git object directory takes the host's umask (0002 on a build host).
         tightenDirectories(src);
+        // a LIB move runs root-io checkout-state, which walks .git/HEAD, the refs and every ops/v2 file as trusted: a file the host umask made 0664 is refused like a directory
+        stripGroupAndOtherWrite(src);
 
         return out;
     }
@@ -641,6 +643,20 @@ final class ProvisionFixture {
     boolean tamperTerms;
     boolean tamperRows;
     boolean hooked;
+
+    /// Test hook (LIB move): while on, root-io is told to send itself SIGTERM after its 3rd host change whenever it installs into LIB.prev, so the build beside LIB stops
+    /// half-way. Taken per run (the flag file `beside.kill` in the work directory), so a test can stop one run and let the next pass.
+    void killBuildBesideLib(boolean on) throws IOException {
+        hooked = true;
+
+        var flag = work.resolve("beside.kill");
+
+        if (on) {
+            Files.writeString(flag, "");
+        } else {
+            Files.deleteIfExists(flag);
+        }
+    }
     String sudoUser = "owner";
 
     /// Test hook: like [#tamperTermsAfterWrite], for the rows (a host-side change between the etc write and the ledger step).
@@ -675,6 +691,12 @@ final class ProvisionFixture {
                 for a in "$@"; do
                   if [ "$a" = ledger-append ] && [ -e "$(dirname "$0")/../../../ledger.fail" ]; then echo "FAIL: ledger-append: no space left (test hook)" >&2; exit 13; fi
                 done
+                ic=0; beside=0
+                for a in "$@"; do
+                  [ "$a" = install-from-commit ] && ic=1
+                  case "$a" in */temper-v2.prev) beside=1;; esac
+                done
+                if [ "$ic" = 1 ] && [ "$beside" = 1 ] && [ -e "$(dirname "$0")/../../../beside.kill" ]; then exec "$(dirname "$0")/root-io.real" --seam-term-after 3 "$@"; fi
                 "$(dirname "$0")/root-io.real" "$@"
                 rc=$?
                 prev=""; root=/; write=0
