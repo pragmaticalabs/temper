@@ -35,6 +35,21 @@ class ProvisionLibMoveTest {
     @TempDir
     Path work;
 
+    /// REAL captures of the public API (2026-12-10, https://api.github.com/repos/pragmaticalabs/temper/commits/<sha>/check-runs?check_name=ci-ok): `success.json` is the ci-ok of
+    /// 5032c7932 (completed/success), `absent.json` is 5286dfb33 while its main CI was still running (total_count 0). The fake replays them; the tip's sha replaces the captured one,
+    /// and the failure, in-progress and other-sha cases are DERIVED from the success capture by changing only that field.
+    private static final String CAPTURE_SHA = "5032c79324538168ea2e67a8581c1f253656390c";
+    private static final String CAPTURE_SUCCESS = capture("success.json");
+    private static final String CAPTURE_ABSENT = capture("absent.json");
+
+    private static String capture(String name) {
+        try {
+            return Files.readString(Path.of("src", "test", "resources", "ci-ok", name));
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private HttpServer ci;
     private final List<String> asked = new CopyOnWriteArrayList<>();
     private volatile String conclusion = "success";
@@ -54,9 +69,10 @@ class ProvisionLibMoveTest {
 
             asked.add(path);
 
-            var runs = omit ? "" : "{\"id\":7,\"name\":\"ci-ok\",\"head_sha\":\"" + (runSha != null ? runSha : tip) + "\",\"status\":\"" + status + "\",\"conclusion\":"
-                                   + (conclusion == null ? "null" : "\"" + conclusion + "\"") + "}";
-            var bytes = (raw != null ? raw : "{\"total_count\":" + (omit ? 0 : 1) + ",\"check_runs\":[" + runs + "]}").getBytes(StandardCharsets.UTF_8);
+            var text = raw != null ? raw : omit ? CAPTURE_ABSENT : CAPTURE_SUCCESS.replace(CAPTURE_SHA, runSha != null ? runSha : tip)
+                                                                                    .replace("\"status\": \"completed\"", "\"status\": \"" + status + "\"")
+                                                                                    .replace("\"conclusion\": \"success\"", "\"conclusion\": " + (conclusion == null ? "null" : "\"" + conclusion + "\""));
+            var bytes = text.getBytes(StandardCharsets.UTF_8);
 
             ex.sendResponseHeaders(http, bytes.length);
             ex.getResponseBody().write(bytes);
