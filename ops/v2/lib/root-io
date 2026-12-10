@@ -1383,7 +1383,10 @@ def cmd_checkout_state(c, args):
     want = {rel: (mode, data) for rel, mode, data in commit_entries(c.chain, src, opts["--commit"], opts["--subdir"])}
     base = src + "/" + opts["--subdir"].strip("/")
     have = set()
-    for top, _dirs, names in os.walk(base, followlinks=False):
+    for top, dirs, names in os.walk(base, followlinks=False):
+        for name in dirs + names:  # a symlink to a directory is listed in dirs, never in names: every entry is judged, and no tree holds a link (proven_entries refuses one)
+            if os.path.islink(top + "/" + name):
+                refuse("the checkout holds a symlink at %s; the commit holds none" % os.path.relpath(top + "/" + name, base))
         for name in names:
             have.add(os.path.relpath(top + "/" + name, base))
     extra = sorted(have - set(want))

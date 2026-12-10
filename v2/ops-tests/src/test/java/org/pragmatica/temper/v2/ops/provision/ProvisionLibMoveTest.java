@@ -340,6 +340,51 @@ class ProvisionLibMoveTest {
         refused(f, h.b(), "which the commit does not");
     }
 
+    /// F1 (v310): a symlink to a directory is listed by a walk among the directories, never among the files, so a file-set check alone does not see it. The tree holds no link
+    /// (root-io refuses a tree with one), so any link under the checkout's ops/v2 is not the commit's.
+    @Test
+    void aCheckoutWithAnExtraSymlinkToADirectoryUnderOpsV2IsRefused() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        Files.createSymbolicLink(f.src.resolve("ops/v2/gate/linked"), f.src.resolve("ops/v2/lib"));
+        refused(f, h.b(), "symlink at gate/linked");
+    }
+
+    /// The other half of F1: a commit whose ops/v2 holds a link (any target) is never a tree root-io accepts, so no checkout's link can match one. A pin: root-io refused such a
+    /// tree before #310 too.
+    @Test
+    void aTipWhoseTreeHoldsASymlinkUnderOpsV2IsRefused() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        Files.createSymbolicLink(f.src.resolve("ops/v2/gate/linked"), Path.of("lib"));
+        f.srcGit("add", ".");
+        f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "C with a link");
+
+        var c = f.tip();
+        var before = f.snapshot();
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, c, move());
+
+        assertThat(r.rc()).as("<<lib-move tree with a link rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<lib-move tree with a link: named>>").contains("the tree has a symlink");
+        assertThat(f.snapshot()).as("<<lib-move tree with a link: root unchanged>>").isEqualTo(before);
+    }
+
+    /// M1 (v310): --ci-api is accepted only beside the test seam. A run against the real root (no --root, --tools or seam) given --ci-api is usage, before any read: the gate
+    /// can never be pointed at another server on a real host.
+    @Test
+    void ciApiWithoutTheTestSeamIsUsageAndTheServerIsNeverAsked() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+        var command = List.of(f.install(ProvisionFixture.SCRIPT).toString(), "--src", f.src.toString(), "--q0", ProvisionFixture.Q0, "--digest", ProvisionFixture.DIGEST,
+                              "--login-key", ProvisionFixture.KEY_ARG, "--host", ProvisionFixture.HOST, "--tip", f.tip(), "--ci-api", ciBase());
+        var r = ProvisionFixture.run(command, Map.of());
+
+        assertThat(r.rc()).as("<<ci-api without the seam is usage>> %s", r.out()).isEqualTo(2);
+        assertThat(r.out()).as("<<ci-api without the seam: the usage names --ci-api>>").contains("--ci-api is the test seam's");
+        assertThat(asked).as("<<ci-api without the seam: the server is never asked>>").isEmpty();
+    }
+
     @Test
     void aCheckoutWhoseChainIsWritableByOthersIsRefusedAndNothingChanges() throws Exception {
         var h = provisionedAtA();
