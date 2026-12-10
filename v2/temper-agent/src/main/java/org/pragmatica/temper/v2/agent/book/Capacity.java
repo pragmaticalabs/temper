@@ -31,6 +31,4 @@ public sealed interface Capacity {
                      .map(Known::known)
                      .fold(Unknown::unknown, known -> known);
     }
-
-    record unused() implements Capacity {}
 }
