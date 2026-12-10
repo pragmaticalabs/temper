@@ -41,7 +41,7 @@ class HeadroomUnknownHostListedWithNoCapacityHttpTest extends FleetTestBase {
         assertThat(offered(HOST_A, poll(0, 0, List.of("headroom-unknown", "headroom read failed: No such host file: x")))).isEmpty();
 
         assertThat(host(HOST_A).path("state").asString()).isEqualTo("ACTIVE");
-        assertThat(host(HOST_A).path("localAlarms").toString()).contains("headroom-unknown");
+        assertThat(host(HOST_A).path("local_alarms").toString()).contains("headroom-unknown");
         assertThat(alarmIds()).contains("headroom-unknown(host-a)");
         assertThat(query("SELECT state FROM tickets WHERE id = 't00000000001'")).isEqualTo("WAITING");
         assertThat(query("SELECT h_nominal FROM hosts WHERE name = 'host-a'")).isEqualTo("0");
