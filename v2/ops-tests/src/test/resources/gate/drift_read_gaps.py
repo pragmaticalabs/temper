@@ -1147,7 +1147,8 @@ def reach_polkit_a_row_whose_hash_matches_exempts_that_accounts_grants_in_that_f
     v = plant_geo({"h.rules": GRANT_GEO})
     e = m.Edges()
     eq(m.reach_polkit(e, v, frozenset([GEO_ROW])), (frozenset([GEO_ROW]), frozenset()))
-    eq(dict(e.table), {"u:geo": [("u:root", "polkit rule /etc/polkit-1/rules.d/h.rules grants it root (user geo)")]})
+    eq(e.reported("u:geo"), [("u:root", "polkit rule /etc/polkit-1/rules.d/h.rules grants it root (user geo)")])
+    eq(e.excepted, {("u:geo", "u:root", "polkit rule /etc/polkit-1/rules.d/g.rules grants it root (user geo)")}, "the exempted grant stays in the closure (v303 B1)")
 
 
 def reach_polkit_a_row_whose_hash_does_not_match_exempts_nothing():
@@ -1171,7 +1172,8 @@ def reach_polkit_an_unparsed_file_is_unread_unless_an_attested_row_matches_its_s
     raises(m.Unread, m.reach_polkit, m.Edges(), v, frozenset([ATTESTED_ROW[:3] + (SHA_A, ATTESTED_ROW[4])]))  # attested, another sha256
     e = m.Edges()
     eq(m.reach_polkit(e, v, frozenset([ATTESTED_ROW])), (frozenset([ATTESTED_ROW]), frozenset([ATTESTED_ROW])))
-    eq(dict(e.table), {"u:geo": [("u:root", "polkit rule /etc/polkit-1/rules.d/g.rules grants it root (user geo)")]})
+    eq(e.reported("u:geo"), [("u:root", "polkit rule /etc/polkit-1/rules.d/g.rules grants it root (user geo)")])
+    eq(e.excepted, {("u:geo", "u:root", "polkit rule %s grants it root (operator-attested: siy cto 2026-12-10)" % UNPARSED_PATH)}, "the attested grant is in the closure")
 
 
 def plant_shell(shells):
@@ -1244,7 +1246,8 @@ def reach_groups_a_group_row_whose_gid_matches_leaves_out_that_one_membership_on
     v = plant_groups("adm:x:4:syslog,siy\nsyslog:x:110:\nsudo:x:27:syslog\n")
     e = m.Edges()
     eq(m.reach_groups(e, v, None, {4: "adm", 27: "sudo"}, {m.AETHER}, frozenset([row])), frozenset([row]))
-    eq(sorted((k, d) for k, ds in e.table.items() for d, _ in ds), [("u:siy", "g:adm"), ("u:syslog", "g:sudo")])
+    eq(sorted((k, d) for k in list(e.table) for d, _ in e.reported(k)), [("u:siy", "g:adm"), ("u:syslog", "g:sudo")])
+    eq({(k, d) for k, d, _ in e.excepted}, {("u:syslog", "g:adm")}, "the exempted membership stays in the closure (v303 B1)")
     for gid in ("44", "0"):  # THE gid compare: a row whose gid is not the group's exempts nothing
         e = m.Edges()
         eq(m.reach_groups(e, v, None, {4: "adm", 27: "sudo"}, {m.AETHER}, frozenset([row[:3] + (gid, None)])), frozenset())

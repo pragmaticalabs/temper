@@ -887,14 +887,23 @@ def shown(n):
 
 
 class Edges:
-    """principal -> [(target, text of the edge when it reaches power)]."""
+    """principal -> [(target, text of the edge when it reaches power)]. `excepted`: the (source, target, text) of the edges an honoured exception row covers
+    (v303 B1). Such an edge stays in the table, so whoever acts AS the exempted account still reaches what it reaches; only the edge itself is not reported
+    (closure_red) and is not another privilege of its account (exception_red)."""
 
     def __init__(self):
         self.table = collections.defaultdict(list)
+        self.excepted = set()
 
-    def add(self, src, dst, power):
+    def add(self, src, dst, power, excepted=False):
         if src != dst and (dst, power) not in self.table[src]:
             self.table[src].append((dst, power))
+        if src != dst and excepted:
+            self.excepted.add((src, dst, power))
+
+    def reported(self, src):
+        """The edges of `src` that no honoured exception row covers."""
+        return [(dst, power) for dst, power in self.table.get(src, ()) if (src, dst, power) not in self.excepted]
 
     def reached(self, targets):
         """{source: (target, text)}: every source with a chain of edges ending in `targets` (a source that is one is not listed)."""
@@ -1051,7 +1060,8 @@ def reach_aliases(edges, view):
 
 def reach_groups(edges, view, subject, gids, exempt, rows=frozenset()):
     """Edges of every group membership; what aether's own processes hold is read only where aether is no admin and exists (`exempt`). A group exception row
-    whose gid matches (amendment a) leaves out that one membership edge, account to group; the group still reaches what it reaches. The honoured rows are returned."""
+    whose gid matches (amendment a) marks that one membership edge, account to group, as excepted: it stays in the closure (whoever acts as the account
+    holds the group through it, v303 B1) but is not reported as the account's own. The honoured rows are returned."""
     honoured = honoured_groups(view, rows)
     skip = {(node("u", view.canon(r[0])), int(r[3])) for r in honoured}
     held_by = collections.defaultdict(set)  # principal -> gids
@@ -1068,10 +1078,8 @@ def reach_groups(edges, view, subject, gids, exempt, rows=frozenset()):
         held_by[AETHER] |= held & set(gids)
     for who, mine in held_by.items():
         for gid in sorted(mine):
-            if (node("u", who), gid) in skip:
-                continue
             edges.add(node("u", who), node("g", gids[gid]),
-                      "holds group %s (gid %d), which reaches temper or root" % (gids[gid], gid))
+                      "holds group %s (gid %d), which reaches temper or root" % (gids[gid], gid), excepted=(node("u", who), gid) in skip)
     return honoured
 
 
@@ -1376,9 +1384,14 @@ def polkit_returns(path, text):
 def reach_polkit(edges, view, rows=frozenset()):
     """Edges of the polkit rule files of POLKIT_RULE_DIRS (/etc, /run, /usr/local/share, /usr/share): a rule that grants (YES, AUTH_SELF) to a principal other than root gives
     it root (an `addAdminRule` names the identities that approve as administrators: they act as root). Each file is read WHOLE (polkit_file) or it is Unread.
-    The polkit exception rows (C-SWITCH-R10 2, amendment a) whose sha256 is the sha256 of the bytes read here are honoured: no edge is drawn for the grants of THAT
-    file to THAT account. A file the grammar cannot read is Unread unless an honoured row that carries an attestation (operator, reviewer, date) covers it
-    (amendment b): its grants are then the rows' accounts, which the rows exempt (the claim is the operator's, the sha256 pins the bytes). (honoured rows, attested rows)."""
+    The polkit exception rows (C-SWITCH-R10 2, amendment a) whose sha256 is the sha256 of the bytes read here are honoured: the grants of THAT file to THAT account
+    are drawn as excepted edges (in the closure, so whoever acts as the account reaches root through it; not reported as the account's own: v303 B1).
+    The file is read as its bytes: bytes that are not strict UTF-8 are Unread (v303 B2: polkit's duktape takes an overlong encoding such as C0 8A as the
+    character it encodes, a line end that closes a comment; a decoder that substitutes would read another text than the one polkit runs).
+    A file the grammar cannot read is Unread unless an honoured row that carries an attestation (operator, reviewer, date) covers it (amendment b): its grants are
+    then the rows' accounts, drawn as excepted edges (the claim is the operator's, the sha256 pins the bytes). The operator attests two things: whom the file grants,
+    and that the file is self-contained: it changes no JavaScript state that other rule files use (polkit.Result, polkit.addRule, a prototype), which S3 cannot
+    see in a file it does not read (v303, guess 3). (honoured rows, attested rows)."""
     everyone = [node("u", c) for c in sorted({view.canon(n) for n in view.users}) if c != view.canonical(0)]
     grants, honoured, attested = [], set(), set()
     for d in POLKIT_RULE_DIRS:
@@ -1393,14 +1406,19 @@ def reach_polkit(edges, view, rows=frozenset()):
             sha = hashlib.sha256(data).hexdigest()
             matched = {r for r in rows if r[1] == "polkit" and r[2] == path and r[3] == sha}  # THE hash compare: the row's sha256 against the bytes read here
             honoured |= matched
-            text = data.decode("utf-8", "replace")
             who = set()
             try:
+                try:
+                    text = data.decode("utf-8")  # strict (v303 B2): the reader reads the bytes polkit runs, or nothing
+                except UnicodeDecodeError as e:
+                    raise Unread("polkit rule %s is not UTF-8 (byte %d): not read" % (path, e.start))
                 found, admins = polkit_file(path, text)
             except Unread:
                 if not any(r[4] for r in matched):
                     raise
-                attested |= {r for r in matched if r[4]}
+                for r in sorted(r for r in matched if r[4]):
+                    attested.add(r)
+                    grants.append((node("u", view.canon(r[0])), path, "polkit rule %s grants it root (operator-attested: %s)" % (path, " ".join(r[4]))))
                 continue
             for result, conds in found:
                 if result not in POLKIT_GRANTS and result not in POLKIT_NOT_GRANTS:
@@ -1415,8 +1433,7 @@ def reach_polkit(edges, view, rows=frozenset()):
                     grants.append((m, path, "polkit rule %s grants it root (%s)" % (path, "everyone" if kind == "*" else ("user " if kind == "u" else "group ") + n)))
     exempt = {(node("u", view.canon(r[0])), r[2]) for r in honoured}
     for m, path, power in grants:
-        if (m, path) not in exempt:
-            edges.add(m, node("u", view.canonical(0)), power)
+        edges.add(m, node("u", view.canonical(0)), power, excepted=(m, path) in exempt)
     return frozenset(honoured), frozenset(attested)
 
 
@@ -1480,14 +1497,15 @@ def timer_findings(user):
 
 
 def closure_red(edges, allowed, targets):
-    """The red lines: every principal outside `allowed` that reaches a target (with its path)."""
+    """The red lines: every principal outside `allowed` that reaches a target (with its path), by each edge no honoured exception row covers. An excepted edge
+    is a step of the closure like any other: a principal that reaches the exempted account reaches what the account reaches (v303 B1)."""
     found = edges.reached(targets | {node("u", a) for a in allowed})
     out = []
     targets = targets | {node("u", a) for a in allowed}
     for src in sorted(found, key=lambda x: (x != node("u", AETHER), x)):
         who = src[2:]
         if src.startswith("u:") and who not in allowed:
-            for dst, power in edges.table[src]:  # every edge that reaches, each with its path
+            for dst, power in edges.reported(src):  # every edge that reaches and no honoured row covers, each with its path
                 if dst in targets or dst in found:
                     out.append("aether: %s%s (path: %s)" % ("" if who == AETHER else "principal %s: " % who, power,
                                                             " -> ".join(shown(x) for x in [src] + edges.path(dst, found))))
@@ -1610,8 +1628,8 @@ def login_shell(name):
 def exception_red(o, edges, view, rows, honoured):
     """C-SWITCH-R10 (2), amendment a: the red lines of the exception rows, the same for both kinds. A row not honoured (a polkit file's sha256 is not the row's or
     the file is gone; a group's gid is not the row's or the group is gone) is red; an account of a row with a login shell is red (the nologin precondition is read,
-    not assumed); an honoured account that holds ANY other privilege is red: any edge left in the table (only the honoured file's grants and the honoured
-    membership were not drawn), a sudo runas to anyone included, or a uid of root or temper."""
+    not assumed); an honoured account that holds ANY other privilege is red: any edge of it that no honoured row covers (only the honoured file's grants and
+    the honoured membership are excepted), a sudo runas to anyone included, or a uid of root or temper."""
     for r in sorted(rows - honoured):
         o.rules.append(("aether: exception %s: the file's sha256 is not the row's, or the file is gone" if r[1] == "polkit" else
                         "aether: exception %s: the group's gid is not the row's, or the group is gone") % shown_row(r))
@@ -1626,7 +1644,7 @@ def exception_red(o, edges, view, rows, honoured):
         if uid in view.privileged:
             o.rules.append("aether: exception account %s holds another privilege: uid %d, the uid of %s" % (account, uid, view.privileged[uid]))
         for src in sorted({node("u", account), node("u", view.canon(account))}):
-            for _, power in edges.table.get(src, ()):
+            for _, power in edges.reported(src):
                 o.rules.append("aether: exception account %s holds another privilege: %s" % (account, power))
     for r in sorted(r for r in honoured if r[4]):  # amendment b: the census prints them apart; S3 cannot verify the operator's reading of the file
         o.notes.append("operator-attested: %s" % shown_row(r))
