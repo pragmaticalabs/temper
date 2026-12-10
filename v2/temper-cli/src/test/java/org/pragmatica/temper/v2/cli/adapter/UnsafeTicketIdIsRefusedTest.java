@@ -2,7 +2,6 @@ package org.pragmatica.temper.v2.cli.adapter;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -21,7 +20,7 @@ class UnsafeTicketIdIsRefusedTest {
 
     private boolean refusedWithNoRequest(List<String> args) throws Exception {
         try (var controller = FakeController.serving("/", _ -> Reply.ok("{}"))) {
-            var answer = Main.run(args, Map.of("TEMPER_URL", controller.url(), "TEMPER_KEY", "k")::get);
+            var answer = Main.run(args, ControllerFiles.environment(dir.resolve("home"), controller.url(), "k")::get);
 
             return answer.code() == 30 && answer.err().contains("not a ticket id") && controller.requests().isEmpty();
         }
@@ -51,7 +50,7 @@ class UnsafeTicketIdIsRefusedTest {
     @Test
     void aSafeId_isStillServed() throws Exception {
         try (var controller = FakeController.serving("/", _ -> Reply.ok("{\"id\":\"t10000000000\"}"))) {
-            var answer = Main.run(List.of("show", "t10000000000"), Map.of("TEMPER_URL", controller.url(), "TEMPER_KEY", "k")::get);
+            var answer = Main.run(List.of("show", "t10000000000"), ControllerFiles.environment(dir.resolve("home"), controller.url(), "k")::get);
 
             assertThat(answer.code()).isZero();
             assertThat(controller.requests()).containsExactly("/api/v1/tickets/t10000000000|k");

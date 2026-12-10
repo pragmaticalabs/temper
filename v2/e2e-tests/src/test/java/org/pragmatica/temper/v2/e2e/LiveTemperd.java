@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.sql.DriverManager;
 import java.sql.SQLException;
@@ -11,6 +12,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.pragmatica.lang.Option;
@@ -81,6 +83,18 @@ final class LiveTemperd implements AutoCloseable {
 
     String url() {
         return "http://localhost:" + server.port();
+    }
+
+    /// The CLI's variables for this temperd (C-V2-KEY, #300): `HOME` = `home`, holding `.config/temper/controller` (0600) with
+    /// this url and `KEY`. The CLI refuses `TEMPER_URL` / `TEMPER_KEY`, so no test hands it either.
+    Map<String, String> cliEnvironment(Path home) throws IOException {
+        var file = home.resolve(".config/temper/controller");
+
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "url=" + url() + "\nkey=" + KEY + "\n");
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
+
+        return Map.of("HOME", home.toString());
     }
 
     @Override

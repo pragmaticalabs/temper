@@ -5,7 +5,6 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -70,7 +69,7 @@ class ShowCarriesTestReportsEndToEndTest {
     void show_aTicketSealedFromARealRunsReports_printsPerModuleCountsAndTheFailuresClassMethodAndMessage() throws Exception {
         temperd.insertTicket(SealedRealRun.ID, "lane-e2e", sealedRecordOfARealRun());
 
-        var answer = Main.run(List.of("show", SealedRealRun.ID), Map.of("TEMPER_URL", temperd.url(), "TEMPER_KEY", LiveTemperd.KEY)::get);
+        var answer = Main.run(List.of("show", SealedRealRun.ID), temperd.cliEnvironment(directory.resolve("cli-home"))::get);
 
         assertThat(answer.code()).as(answer.err()).isZero();
         assertThat(answer.out()).contains("m-a", "m-b").contains("p.BTest", "breaks", "expected 4 but was 5");
