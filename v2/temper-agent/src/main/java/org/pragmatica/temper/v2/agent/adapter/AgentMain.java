@@ -57,10 +57,34 @@ public sealed interface AgentMain {
     Path HOST = Path.of("/");
     /// The argument that makes the agent's jar the mutate driver instead of the agent.
     String MUTATE = "mutate";
+    /// The argument that makes the agent print the TIP its jar was built for and exit (C-RELEASE-R1: the release smoke checks it).
+    String VERSION = "--version";
 
     @Contract
     static void main(String[] args) {
-        mutating(args).fold(() -> runAgent(System.getenv()), rest -> exit(MutateProcess.start(rest)));
+        versionAsked(args).fold(() -> mutating(args).fold(() -> runAgent(System.getenv()),
+                                                          rest -> exit(MutateProcess.start(rest))),
+                                _ -> printVersion());
+    }
+
+    private static Option<Unit> versionAsked(String[] args) {
+        return Option.option(args)
+                     .filter(given -> given.length == 1 && given[0].equals(VERSION))
+                     .map(_ -> unit());
+    }
+
+    /// The TIP the build stamped into the jar's manifest (`Implementation-Version` = `-Dtemper.tip`, "dev" by default); "dev" outside a jar.
+    static String version() {
+        return Option.option(AgentMain.class.getPackage())
+                     .flatMap(found -> Option.option(found.getImplementationVersion()))
+                     .or("dev");
+    }
+
+    @TerminalOperation
+    private static Unit printVersion() {
+        System.out.println(version());
+
+        return unit();
     }
 
     /// `temper-agent mutate <job.json>` is the mutate unit's main process (MU1, G2: `job.sh` execs it); the arguments after `mutate`.

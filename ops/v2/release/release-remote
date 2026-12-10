@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# release-remote SHA: the build-host half of temper-release (C-RELEASE-R1 (b), (c)). temper-release ships it with rel.bundle (ref rel-tip at SHA) and
+# gate.txt into ~/work/rel-SHA.in and runs it there over ssh, as the build user (aether on bigboy), with HOME the user's home.
+#  (b) clone the bundle into ~/work/rel-SHA (must not exist: a fresh checkout); HEAD == SHA; `git status --porcelain --untracked-files=all` empty.
+#      Build: ~/tools/maven/bin/mvn -B -f v2/pom.xml clean verify -DskipTests -Dtemper.tip=SHA -Dmaven.repo.local=~/work/rel-SHA.m2
+#      -Dmaven.repo.local.tail=~/work/terra-<first 12 of v2/ci/terra-pin> (the recipe this replaces, with -DskipTests: surefire and failsafe are
+#      skipped, every packaging step still runs, test-jars included). After it, HEAD is still SHA and the tracked tree unchanged.
+#  (c) smoke the built bytes, never the sources: both .sha256 files check; the bundle holds exactly agent.jar, job.sh, temper-terms; the
+#      bundle's agent.jar answers exactly SHA to `--version`; the bundle's temper-terms derives `agent xmx` from ops/v2/release/smoke-terms.toml
+#      (host release-smoke, a non-production target; the derive agent-install makes) over a meminfo whose MemTotal is that file's memtotal;
+#      temperd-terra.zip passes unzip -t, holds the archive's entries, its SHA256SUMS matches lib/, and temperd's jar in it says SHA.
+#  Publish: the four artifacts and RELEASE-RECORD (gate.txt plus what (b) and (c) saw) are staged in ~/work/release/SHA.part and renamed to
+#  ~/work/release/SHA in one mv; nothing is written there before every check passed, and an existing ~/work/release/SHA is never replaced.
+# Exit: 0 published, 3 REFUSE.
+set -u
+umask 022
+fail() { echo "release-remote: REFUSE: $1" >&2; exit 3; }
+[ $# -eq 1 ] && [[ "$1" =~ ^[0-9a-f]{40}$ ]] || fail "usage: release-remote <40 hex SHA>"
+sha=$1
+in=$HOME/work/rel-$sha.in
+wd=$HOME/work/rel-$sha
+m2=$HOME/work/rel-$sha.m2
+rel=$HOME/work/release/$sha
+mvn=$HOME/tools/maven/bin/mvn
+sum256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+check256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum -c --status "$1"; else shasum -a 256 -c -s "$1"; fi; }
+# [guess] java is the JDK on the build user's PATH, else $JAVA_HOME/bin/java: the same JDK mvn runs on.
+java=$(command -v java 2>/dev/null || true); [ -n "$java" ] || java=${JAVA_HOME:+$JAVA_HOME/bin/java}
+[ -f "$in/rel.bundle" ] && [ -f "$in/gate.txt" ] || fail "$in lacks rel.bundle or gate.txt"
+[ ! -e "$wd" ] || fail "$wd exists: the package step needs a fresh checkout (remove it first)"
+[ ! -e "$rel" ] || fail "$rel exists: a published release is never replaced"
+[ -x "$mvn" ] || fail "no maven at $mvn"
+[ -n "$java" ] && [ -x "$java" ] || fail "no java on PATH and no JAVA_HOME"
+
+# ---- (b) a clean checkout of exactly SHA, packaged -------------------------------------------------------------------------------------------
+git clone -q -b rel-tip "$in/rel.bundle" "$wd" </dev/null || fail "cannot clone the bundle"
+head=$(git -C "$wd" rev-parse HEAD) || fail "no HEAD in $wd"
+[ "$head" = "$sha" ] || fail "the checkout's HEAD is $head, not the gated $sha"  # guard:head-clone
+dirty=$(git -C "$wd" status --porcelain --untracked-files=all) || fail "cannot read the status of $wd"
+[ -z "$dirty" ] || fail "the checkout is not clean: $(echo "$dirty" | head -3)"
+pin=$(tr -d '[:space:]' < "$wd/v2/ci/terra-pin" 2>/dev/null)
+[[ "$pin" =~ ^[0-9a-f]{40}$ ]] || fail "v2/ci/terra-pin at $sha is not a 40-hex sha"
+tail=$HOME/work/terra-${pin:0:12}
+[ -d "$tail" ] || fail "no frozen Terra repository at $tail (the pin at $sha)"
+build=(-B -f v2/pom.xml clean verify -DskipTests "-Dtemper.tip=$sha" "-Dmaven.repo.local=$m2" "-Dmaven.repo.local.tail=$tail")
+(cd "$wd" && "$mvn" "${build[@]}") </dev/null > "$in/build.log" 2>&1 || { tail -30 "$in/build.log" >&2; fail "the package build failed (log $in/build.log)"; }
+after=$(git -C "$wd" rev-parse HEAD) && [ "$after" = "$sha" ] || fail "HEAD moved during the build: $after"  # guard:head-build
+changed=$(git -C "$wd" status --porcelain --untracked-files=no) && [ -z "$changed" ] || fail "the build changed tracked files: $(echo "$changed" | head -3)"  # guard:tracked
+
+# ---- (c) the smoke, on the built artifacts ---------------------------------------------------------------------------------------------------
+agent_dir=$wd/v2/temper-agent/target
+release_dir=$wd/v2/temperd/target/release
+bundle=$agent_dir/agent-$sha.tar
+[ -f "$bundle" ] && [ -f "$bundle.sha256" ] || fail "no agent-$sha.tar with its .sha256 in $agent_dir (was it stamped with another tip?)"
+(cd "$agent_dir" && check256 "agent-$sha.tar.sha256") || fail "agent-$sha.tar does not match its .sha256"
+releases=$(cd "$release_dir" 2>/dev/null && ls RELEASE-*.sha256 2>/dev/null)
+[ "$releases" = "RELEASE-$sha.sha256" ] || fail "temperd's release dir holds '$(echo $releases)', not exactly RELEASE-$sha.sha256"  # guard:one-release
+(cd "$release_dir" && check256 "RELEASE-$sha.sha256") || fail "temperd-terra.zip does not match RELEASE-$sha.sha256"
+smoke=$in/smoke
+rm -rf "$smoke" && mkdir "$smoke" || fail "no smoke dir"
+members=$(tar -t -f "$bundle" | LC_ALL=C sort | tr '\n' ' ') || fail "agent-$sha.tar is not a tar"
+[ "$members" = "agent.jar job.sh temper-terms " ] || fail "agent-$sha.tar holds '$members', not agent.jar job.sh temper-terms"
+tar -x -f "$bundle" -C "$smoke" || fail "cannot unpack agent-$sha.tar"
+# A hung jar must not hold the release: --version gets RELEASE_SMOKE_TIMEOUT seconds (default 120; the variable is a test seam, ssh never sends it).
+limit=()
+limit=(timeout "${RELEASE_SMOKE_TIMEOUT:-120}")  # guard:version-timeout
+version=$("${limit[@]}" "$java" -jar "$smoke/agent.jar" --version 2>"$in/version.err"); vrc=$?
+[ "$vrc" -ne 124 ] || fail "the built agent.jar did not answer --version within ${RELEASE_SMOKE_TIMEOUT:-120}s"
+[ "$vrc" -eq 0 ] || fail "the built agent.jar does not run --version: $(head -3 "$in/version.err")"
+[ "$version" = "$sha" ] || fail "the built agent.jar says version '$version', not the gated $sha"
+terms=$wd/ops/v2/release/smoke-terms.toml
+memtotal=$(sed -n 's/^memtotal = \([0-9][0-9]*\)$/\1/p' "$terms")
+[ -n "$memtotal" ] || fail "no memtotal in $terms"
+printf 'MemTotal: %s kB\nMemFree: %s kB\nKReclaimable: 0 kB\n' $((memtotal / 1024)) $((memtotal / 2048)) > "$smoke/meminfo"
+xmx=$(timeout 120 python3 -I "$smoke/temper-terms" derive agent xmx --terms-file "$terms" --meminfo-file "$smoke/meminfo" 2>"$in/terms.err") \
+  || fail "the built temper-terms failed the smoke derive: $(head -3 "$in/terms.err")"
+[[ "$xmx" =~ ^[0-9]+$ ]] || fail "the built temper-terms derived '$xmx', not a count"
+# The Terra archive (#301 B3): it is what temper-install controller unpacks, so its bytes are smoked too, not only its checksum. unzip -t (every
+# CRC); the entries the archive layout has (read from the 6545c85c8 release); SHA256SUMS states exactly lib/'s files with their hashes (what
+# temper-install checks); temperd's own jar in lib/ says Implementation-Version = SHA (v2/temperd/pom.xml stamps -Dtemper.tip).
+zip=$release_dir/temperd-terra.zip
+unzip -tq "$zip" > "$in/unzip.out" 2>&1 || fail "temperd-terra.zip fails unzip -t: $(head -3 "$in/unzip.out")"  # guard:zip-test
+zipcheck=$(python3 -I - "$zip" "$sha" 2>&1 <<'PY'
+import hashlib, io, re, sys, zipfile
+def fail(why):
+    print(why); sys.exit(1)
+path, sha = sys.argv[1], sys.argv[2]
+z = zipfile.ZipFile(path)
+names = set(z.namelist())
+missing = sorted({".terra-distribution", "SHA256SUMS", "bin/terra", "application/terra.toml", "application/blueprint.toml"} - names)
+if missing: fail("temperd-terra.zip lacks %s" % ", ".join(missing))  # pyguard:zip-entries
+temperd = sorted(n for n in names if re.fullmatch(r"lib/org\.pragmatica\.temper\.v2_temperd_jar_[^/]+\.jar", n))
+if len(temperd) != 1: fail("temperd-terra.zip holds %d temperd jars in lib/, not one: %s" % (len(temperd), temperd))
+stated = {}
+for line in z.read("SHA256SUMS").decode("ascii", "replace").splitlines():
+    m = re.fullmatch(r"([0-9a-f]{64})  (lib/[^/]+)", line)
+    stated[m.group(2) if m else line] = m.group(1) if m else None
+actual = {n: hashlib.sha256(z.read(n)).hexdigest() for n in names if n.startswith("lib/") and not n.endswith("/")}
+if stated != actual: fail("SHA256SUMS of temperd-terra.zip disagrees with its lib/: %s" % sorted(set(stated.items()) ^ set(actual.items()))[:3])  # pyguard:zip-sums
+manifest = zipfile.ZipFile(io.BytesIO(z.read(temperd[0]))).read("META-INF/MANIFEST.MF").decode("utf-8", "replace")
+version = (re.findall(r"^Implementation-Version: (\S+?)\r?$", manifest, re.M) or [""])[0]
+if version != sha: fail("the temperd jar in temperd-terra.zip says version %r, not the gated %s" % (version, sha))  # pyguard:zip-stamp
+print("%d entries, temperd jar version %s" % (len(names), version))
+PY
+) || fail "$zipcheck"
+
+# ---- publish: one rename --------------------------------------------------------------------------------------------------------------------
+mkdir -p "$HOME/work/release" || fail "no $HOME/work/release"
+part=$rel.part
+rm -rf "$part" && mkdir "$part" || fail "cannot stage $part"
+cp "$bundle" "$bundle.sha256" "$release_dir/RELEASE-$sha.sha256" "$release_dir/temperd-terra.zip" "$part/" || fail "cannot stage the artifacts"
+{
+  cat "$in/gate.txt"
+  echo "built-at $(date -u +%Y-%m-%dT%H:%M:%SZ) host $(uname -n) user $(id -un)"
+  echo "checkout $wd from bundle ref rel-tip"
+  echo "checkout head $sha clean"
+  echo "build mvn ${build[*]}"
+  (cd "$part" && sum256 "agent-$sha.tar" temperd-terra.zip) | sed 's/^/artifact /'
+  echo "smoke version $version"
+  echo "smoke zip temperd-terra.zip unzip -t ok"
+  echo "smoke zip ${zipcheck#*, }"
+  echo "smoke terms derive agent xmx $xmx (ops/v2/release/smoke-terms.toml, host release-smoke)"
+} > "$part/RELEASE-RECORD" || fail "cannot write the record"
+[ ! -e "$rel" ] || fail "$rel appeared during the build"
+mv -T "$part" "$rel" || fail "cannot publish $rel"
+echo "release-remote: published $rel"

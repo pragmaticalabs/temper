@@ -50,6 +50,18 @@ class AgentJarBuildTest {
         }
     }
 
+    /// C-RELEASE-R1 (b): the built jar carries the TIP it was built for (`-Dtemper.tip`, "dev" by default) and prints it as its version, so the
+    /// release smoke can check the bytes it publishes against the gated SHA.
+    @Test
+    void execStartJar_answersTheBuildTipToVersion() throws Exception {
+        var java = ProcessHandle.current().info().command().orElseThrow();
+        var process = new ProcessBuilder(java, "-jar", built().toString(), "--version").redirectErrorStream(true).start();
+        var out = new String(process.getInputStream().readAllBytes());
+
+        assertThat(process.waitFor()).as(out).isZero();
+        assertThat(out).isEqualTo(System.getProperty("temper.tip", "dev") + "\n");
+    }
+
     @Test
     void execStartJar_isReadFromTheUnit_notAssumed() {
         assertThat(execStartJar(List.of("ExecStart=/usr/bin/java -Xmx${X} -jar %h/.temper/agent/a.jar"))).isEqualTo("%h/.temper/agent/a.jar");

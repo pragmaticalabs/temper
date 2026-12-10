@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# temper-release: C-RELEASE-R1. Packages the v2 release at one main commit SHA without running its tests, gated on CI having proved that exact SHA.
+#   temper-release --sha SHA [--check] [--fallback] [--repo OWNER/NAME] [--host SSH-TARGET] [--wait SECONDS] [--poll SECONDS]
+#   temper-release --required-jobs      prints the jobs the gate requires, one per line (ReleaseJobsTest derives them from ci.yml)
+# Runs on the operator's Mac [guess: gh is authenticated there and nowhere else we know of; the build host needs no GitHub credential]. Steps:
+#  (a) gate: `gh run list/view` of workflow ci.yml. The newest run with headSha == SHA, event == push, headBranch == main is the one judged; its
+#      view must say the same three fields again. Not created yet or not completed: wait (--poll seconds apart) until --wait seconds have passed,
+#      then REFUSE. Completed: every job in REQUIRED_JOBS must appear exactly once with its OWN status completed, conclusion success and at least one
+#      step (a skipped job has conclusion skipped and no steps); the run's summary conclusion is never what decides. A cancelled run REFUSES at once.
+#      No other SHA is ever looked at. Past a green verdict main's TIP is read (`gh api repos/R/branches/main`) and recorded as tip-at-gate; SHA != TIP
+#      (an older green SHA: main moved on) REFUSES unless --fallback is given, and then the record says `fallback SHA is not the TIP T (--fallback)`;
+#      otherwise `fallback none`.
+#  (b) package: a git bundle of exactly SHA (ref rel-tip, made in a throwaway shared clone of this checkout; no branch or remote-tracking ref
+#      of the checkout changes: a SHA it lacks is fetched by itself with --no-write-fetch-head, which writes no ref) and
+#      release-remote go over ssh to SSH-TARGET (default aether@bigboy-aether), which clones it fresh, checks HEAD == SHA and a clean tree, and runs
+#      `mvn clean verify -DskipTests -Dtemper.tip=SHA` (release-remote has the whole command and the smoke).
+#  (c) smoke, publish and record: release-remote. Only a passing smoke moves the artifacts into ~/work/release/SHA on the host.
+# --check stops after the gate (nothing shipped). Exit: 0 released (or gate green under --check), 2 usage, 3 REFUSE (nothing published).
+set -u
+umask 022
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+SRC=$(cd "$HERE/../../.." && pwd -P)
+# The jobs of .github/workflows/ci.yml that ci-ok needs, matrix shards by their run names, then ci-ok (ReleaseJobsTest pins this list to ci.yml).
+REQUIRED_JOBS='v1-frozen
+v2
+v2-ops (1/5)
+v2-ops (2/5)
+v2-ops (3/5)
+v2-ops (4/5)
+v2-ops (5/5)
+v2-ops-sum
+ci-ok'
+sha= check= fallback_ok= repo=pragmaticalabs/temper host=aether@bigboy-aether wait=5400 poll=60 tmp=
+fail() { echo "temper-release: $1" >&2; exit "${2:-3}"; }
+refuse() { fail "REFUSE: $1" 3; }
+usage() { fail "usage: temper-release --sha SHA [--check] [--fallback] [--repo OWNER/NAME] [--host SSH-TARGET] [--wait SECONDS] [--poll SECONDS] | --required-jobs ($1)" 2; }
+cleanup() { [ -n "$tmp" ] && rm -rf "$tmp"; return 0; }
+trap cleanup EXIT
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --required-jobs) printf '%s\n' "$REQUIRED_JOBS"; exit 0;;
+    --sha) [ $# -ge 2 ] || usage "--sha needs a value"; sha=$2; shift 2;;
+    --check) check=1; shift;;
+    --fallback) fallback_ok=1; shift;;
+    --repo) [ $# -ge 2 ] || usage "--repo needs a value"; repo=$2; shift 2;;
+    --host) [ $# -ge 2 ] || usage "--host needs a value"; host=$2; shift 2;;
+    --wait) [ $# -ge 2 ] || usage "--wait needs a value"; wait=$2; shift 2;;
+    --poll) [ $# -ge 2 ] || usage "--poll needs a value"; poll=$2; shift 2;;
+    *) usage "unknown argument $1";;
+  esac
+done
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || usage "--sha must be a full commit: 40 lowercase hex"
+[[ "$wait" =~ ^[0-9]+$ ]] && [[ "$poll" =~ ^[0-9]+$ ]] || usage "--wait and --poll are whole seconds"
+[[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || usage "--repo is OWNER/NAME"
+command -v gh >/dev/null 2>&1 || refuse "gh is not on PATH"
+command -v python3 >/dev/null 2>&1 || refuse "python3 is not on PATH"
+tmp=$(mktemp -d) || refuse "no temp dir"
+
+# ---- (a) the gate -----------------------------------------------------------------------------------------------------------------------------
+# pick LIST SHA: the newest run of the list at SHA, pushed to main; prints its id, or nothing.
+pick() {
+  python3 -I - "$1" "$2" <<'PY'
+import json, sys
+runs = json.load(open(sys.argv[1]))
+ids = [r["databaseId"] for r in runs
+       if isinstance(r, dict) and r.get("headSha") == sys.argv[2] and r.get("event") == "push" and r.get("headBranch") == "main"
+       and isinstance(r.get("databaseId"), int)]
+print(max(ids) if ids else "")
+PY
+}
+# judge VIEW SHA REQUIRED: one line, GREEN | WAIT <why> | RED <why>.
+judge() {
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import json, sys
+try:
+    run = json.load(open(sys.argv[1]))
+except Exception as error:
+    print("RED the run view is not JSON: %s" % error); sys.exit(0)
+sha, required = sys.argv[2], open(sys.argv[3]).read().splitlines()
+for key, want in (("headSha", sha), ("event", "push"), ("headBranch", "main")):
+    if run.get(key) != want:
+        print("RED run %s has %s %r, not %r" % (run.get("databaseId"), key, run.get(key), want)); sys.exit(0)
+if run.get("status") != "completed":
+    print("WAIT run %s is %s" % (run.get("databaseId"), run.get("status"))); sys.exit(0)
+if run.get("conclusion") == "cancelled":
+    print("RED run %s was cancelled" % run.get("databaseId")); sys.exit(0)
+jobs = run.get("jobs") if isinstance(run.get("jobs"), list) else []
+bad = []
+for name in required:
+    found = [j for j in jobs if isinstance(j, dict) and j.get("name") == name]
+    if len(found) != 1:
+        bad.append("%s appears %d times" % (name, len(found))); continue
+    job = found[0]
+    steps = job.get("steps") if isinstance(job.get("steps"), list) else []
+    if job.get("status") != "completed" or job.get("conclusion") != "success":
+        bad.append("%s is %s/%s" % (name, job.get("status"), job.get("conclusion")))
+    elif not steps:
+        bad.append("%s ran no step (a skip)" % name)
+print("RED required jobs not green: " + "; ".join(bad) if bad else "GREEN")
+PY
+}
+printf '%s\n' "$REQUIRED_JOBS" > "$tmp/required"
+deadline=$(( $(date +%s) + wait ))
+run_id= verdict=
+while :; do
+  gh run list -R "$repo" --workflow ci.yml --commit "$sha" --event push --branch main --limit 20 \
+     --json databaseId,headSha,event,headBranch,status,conclusion,attempt > "$tmp/list.json" || refuse "gh run list failed"
+  run_id=$(pick "$tmp/list.json" "$sha") || refuse "the run list is not JSON"
+  if [ -z "$run_id" ]; then
+    verdict="WAIT no push run of ci.yml on main at $sha yet"
+  else
+    gh run view "$run_id" -R "$repo" --json databaseId,headSha,event,headBranch,status,conclusion,attempt,jobs > "$tmp/view.json" \
+      || refuse "gh run view $run_id failed"
+    verdict=$(judge "$tmp/view.json" "$sha" "$tmp/required") || refuse "cannot judge run $run_id"
+  fi
+  case "$verdict" in
+    GREEN) break;;
+    RED\ *) refuse "gate: ${verdict#RED }";;
+    WAIT\ *)
+      [ "$(date +%s)" -lt "$deadline" ] || refuse "gate: CI at $sha not finished within ${wait}s (${verdict#WAIT }); no older SHA is used"
+      echo "temper-release: waiting: ${verdict#WAIT }" >&2
+      sleep "$poll";;
+    *) refuse "gate: unreadable verdict '$verdict'";;
+  esac
+done
+attempt=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("attempt"))' "$tmp/view.json")
+gh api "repos/$repo/branches/main" > "$tmp/branch.json" || refuse "gh api repos/$repo/branches/main failed: main's TIP is unknown"
+tip=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"]["sha"])' "$tmp/branch.json" 2>/dev/null)
+[[ "$tip" =~ ^[0-9a-f]{40}$ ]] || refuse "main's TIP read from gh is '$tip', not a commit"
+fallback=none
+if [ "$tip" != "$sha" ]; then
+  [ -n "$fallback_ok" ] || refuse "gate: $sha is green but is not main's TIP $tip (an older green SHA); --fallback releases it, named in the record"  # guard:tip
+  fallback="$sha is not the TIP $tip (--fallback)"
+fi
+echo "gate: GREEN run $run_id attempt $attempt at $sha (main's TIP $tip, fallback $fallback)"
+[ -z "$check" ] || exit 0
+
+# ---- the record's gate part, the bundle of exactly SHA ----------------------------------------------------------------------------------------
+{
+  echo "sha $sha"
+  echo "repo $repo"
+  echo "run $run_id event push branch main attempt $attempt"
+  while IFS= read -r name; do echo "job $name success"; done < "$tmp/required"
+  echo "gated-at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "tip-at-gate $tip"
+  echo "fallback $fallback"
+} > "$tmp/gate.txt"
+git -C "$SRC" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$SRC" fetch -q --no-write-fetch-head origin "$sha" 2>/dev/null
+git -C "$SRC" cat-file -e "$sha^{commit}" 2>/dev/null || refuse "commit $sha is not in $SRC (fetch it first)"
+mkdir "$tmp/ship" || refuse "no staging dir"
+git clone -q --shared --bare --no-tags "$SRC" "$tmp/b.git" </dev/null 2>/dev/null || refuse "cannot clone $SRC for the bundle"
+git -C "$tmp/b.git" update-ref refs/heads/rel-tip "$sha" || refuse "cannot point rel-tip at $sha"
+git -C "$tmp/b.git" bundle create -q "$tmp/ship/rel.bundle" refs/heads/rel-tip </dev/null 2>/dev/null || refuse "cannot bundle $sha"
+cp "$HERE/release-remote" "$tmp/ship/release-remote" && cp "$tmp/gate.txt" "$tmp/ship/gate.txt" || refuse "cannot stage the shipment"
+
+# ---- (b)+(c) on the build host ----------------------------------------------------------------------------------------------------------------
+in=work/rel-$sha.in
+tar -c -C "$tmp/ship" rel.bundle release-remote gate.txt \
+  | ssh -o BatchMode=yes "$host" "set -e; mkdir -p work; test ! -e work/rel-$sha; test ! -e work/release/$sha; rm -rf $in; mkdir $in; tar -x -C $in" \
+  || refuse "cannot ship the bundle to $host (a checkout work/rel-$sha or a release work/release/$sha already there, or ssh failed)"
+ssh -o BatchMode=yes "$host" "bash $in/release-remote $sha" </dev/null || refuse "packaging or smoke at $sha on $host failed (above); nothing published"
+echo "temper-release: released $sha on $host: work/release/$sha"
