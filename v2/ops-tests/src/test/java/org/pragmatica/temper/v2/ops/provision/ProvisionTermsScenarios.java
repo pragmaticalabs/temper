@@ -67,7 +67,7 @@ final class ProvisionTermsScenarios {
         var f = ProvisionScenarios.fresh(work);
 
         // #307 F2: a fresh run's LIB move gates --src as a clean checkout, so the working-tree edit comes after it, on a run at the same tip (no LIB move)
-        assertThat(f.live(script).rc()).as("<<RUN-CRASH R terms blob first>>").isZero();
+        assertThat(f.live(script).rc()).as("<<R terms blob rc>>").isZero();  // the claim's own rc: the first run installs the blob and succeeds
         Files.writeString(f.src.resolve("ops/v2/provision/terms/" + ProvisionFixture.HOST + ".toml"), "# working tree edit, never committed\n");
         Files.delete(f.root.resolve("etc/temper/terms"));
 

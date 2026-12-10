@@ -176,7 +176,13 @@ final class ProvisionFixture {
                 fi
                 [ -e "$W/seed.fail" ] && { echo "seed-host: partial write" >&2; exit 1; }
                 # the line describes the installed bytes (lane-sh-c's I7): `<utc> seed-host <md5 rows> <md5 terms> <rev> <tip>`
-                echo "2026-01-01T00:00:00Z seed-host $(md5sum < "$R/etc/temper/host-gates.rows" | cut -d' ' -f1) $(md5sum < "$R/etc/temper/terms" | cut -d' ' -f1) $REV $TIP" >> "$R/etc/temper/ledger"
+                RM=$(md5sum < "$R/etc/temper/host-gates.rows" | cut -d' ' -f1); TM=$(md5sum < "$R/etc/temper/terms" | cut -d' ' -f1)
+                # I8, as the real seed-host (SeedHostPlanTest pins it): a rerun with the same argv whose last seed-host line still describes the installed rows
+                # and terms changes nothing and appends no line ("DONE restarted only"); a stop after its append and before the provisioner's stage record is such a rerun
+                LASTSEED=$(grep ' seed-host ' "$R/etc/temper/ledger" 2>/dev/null | tail -1 | cut -d' ' -f3,4)
+                if [ -f "$W/seed.applied" ] && [ "$(cat "$W/seed.applied")" = "$ARGV" ] && [ "$LASTSEED" = "$RM $TM" ]; then echo "DONE restarted only: no ledger line"; exit 0; fi
+                echo "2026-01-01T00:00:00Z seed-host $RM $TM $REV $TIP" >> "$R/etc/temper/ledger"
+                printf '%s' "$ARGV" > "$W/seed.applied"
                 """);
         Files.setPosixFilePermissions(seed, PosixFilePermissions.fromString("rwxr-xr-x"));
     }

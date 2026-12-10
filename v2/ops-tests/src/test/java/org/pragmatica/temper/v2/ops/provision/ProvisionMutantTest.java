@@ -103,7 +103,7 @@ class ProvisionMutantTest {
                 edit("S3 reads 83 (unread) as green", "    if r.returncode != 0:\n        said_by", "    if r.returncode not in (0, 83):\n        said_by",
                      ProvisionSeedScenarios::anUnreadReaderIsRefused, "s3Unread rc"),
                 edit("S3 runs the working-tree drift-read", "    code = source_bytes(ctx, \"gate/lib/drift-read\")", "    code = open(os.path.join(ctx.args.src, \"ops/v2/gate/lib/drift-read\"), \"rb\").read()",
-                     ProvisionSeedScenarios::theReaderIsLoadedFromTheTipCommit, "s3Commit rc"),
+                     ProvisionSeedScenarios::theReaderIsLoadedFromTheTipCommit, "s3Commit refused by S3"),  // #307 F2: the LIB move's checkout gate refuses the dirty tree too (rc 3), so S3 not refusing is what fires
                 edit("the foreign uid check removed", "        if passwd(ctx, name) is not None and not is_ours(ctx, name):", "        if False:",
                      ProvisionScenarios::foreignTemperRefused, "foreignTemperRefused r rc"),
                 edit("the seed-host presence check removed", "    if listing.get(\"provision/seed-host\", 0) & 0o111 == 0:", "    if False:",
