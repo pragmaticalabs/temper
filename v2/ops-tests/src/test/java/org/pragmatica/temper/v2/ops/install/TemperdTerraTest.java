@@ -125,7 +125,7 @@ class TemperdTerraTest {
     @ParameterizedTest(name = "link -> {0}")
     @ValueSource(strings = {"../../etc", "controller-fedcba9876543210fedcba9876543210fedcba98", "/srv/temper/controller-" + InstallFixture.TIP,
                             "./controller-" + InstallFixture.TIP, "../temper/controller-" + InstallFixture.TIP, "controller-" + InstallFixture.TIP + "/",
-                            "x/../controller-" + InstallFixture.TIP})
+                            "x/../controller-" + InstallFixture.TIP, "controller-" + InstallFixture.TIP + "\n"})
     void aLinkThatIsNotExactlyTheTipsTreeIsRefused(String target) throws Exception {
         var fx = InstallFixture.forTemperd(work);
 
