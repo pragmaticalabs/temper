@@ -211,7 +211,11 @@ final class InstallFixture {
 
     /// `temper-install temperd` exactly as the host would run it: no `tighten`, so a mode a test set stays the mode the script meets.
     Out temperdAsIs(boolean live) throws Exception {
-        var args = new ArrayList<String>(List.of("temperd", "--java-home", JAVA_HOME));
+        return temperdAsIs(live, TIP);
+    }
+
+    Out temperdAsIs(boolean live, String tip) throws Exception {
+        var args = new ArrayList<String>(List.of("temperd", "--tip", tip, "--java-home", JAVA_HOME));
 
         if (live) {
             args.add("--live");
@@ -415,7 +419,7 @@ final class InstallFixture {
     }
 
     Out temperd(Path script, boolean live, String... extra) throws Exception {
-        var command = new ArrayList<String>(List.of(install(script).toString(), "temperd", "--java-home", JAVA_HOME));
+        var command = new ArrayList<String>(List.of(install(script).toString(), "temperd", "--tip", TIP, "--java-home", JAVA_HOME));
 
         command.addAll(List.of(extra));
 

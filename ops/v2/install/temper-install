@@ -484,7 +484,6 @@ ENV_FILE = INPUT_DIR + "/temperd.env"  # root:root 0600, read by PID 1 as Enviro
 PG_PW = INPUT_DIR + "/temper2-pg.pw"  # root:root 0600; reaches the container as POSTGRES_PASSWORD_FILE
 CONTROLLER = "/srv/temper/controller"  # the link INSTALL C2 moves last; root-io's pin controller_link
 TERRA = CONTROLLER + "/bin/terra"  # the unit's ExecStart path, through the link
-TREE = re.compile(r"controller-[0-9a-f]{40}")
 UNIT = "/etc/systemd/system/temperd.service"
 UNIT_D = UNIT + ".d"
 LIMITS = UNIT_D + "/10-limits.conf"
@@ -540,6 +539,7 @@ def pg_names(ctx):
 
 
 def add_temperd_args(ap):
+    ap.add_argument("--tip", required=True, type=tip_arg)  # the controller tree this start is for: the link must name exactly controller-<TIP> (CTO 2026-12-10)
     ap.add_argument("--java-home", required=True, type=java_home_arg)  # [guess] Terra's launcher needs JAVA_HOME (F1); the host's JDK 25 path
     ap.add_argument("--ready-timeout", type=seconds_arg, default=120)
 
@@ -627,17 +627,17 @@ def recorded_generation(ctx):
 
 
 def check_terra(ctx):
-    """What temperd.service relies on (CTO 2026-12-10): `/bin/sh TERRA` as temperd. terra is a regular root-owned file nobody else can write, so is every directory above it, and
+    """What temperd.service relies on (CTO 2026-12-10): `/bin/sh TERRA` as temperd. terra is a regular root-owned file nobody else can write, so is every directory above it and above the link, and
     temperd can read it (the other-read bit: it is root:root) and search down to it. The exec bit is not asked: sh reads the script. root-io refuses a link at any component, so the
     path is read through the tree the link names; its walk already refuses a foreign owner and a group/other-writable component, and the answers are compared again here."""
     ok, named = host_read(ctx, "readlink", CONTROLLER)
-    tree = named.decode("utf-8", "replace").strip() if ok else ""
-    if not TREE.fullmatch(tree):
-        raise Refuse("%s names %r, not controller-<TIP>: the controller is not installed" % (CONTROLLER, tree))
+    tree = "controller-" + ctx.args.tip
+    if not ok or named.decode("utf-8", "replace").rstrip("\n") != tree:  # exactly the bare name act_controller_link writes: no path, no other tree, no other link
+        raise Refuse("%s names %r, not %s: the controller of --tip is not the installed one" % (CONTROLLER, named.decode("utf-8", "replace").rstrip("\n")[:100], tree))
     terra = SRV + "/" + tree + "/bin/terra"
-    if read_bytes(ctx, terra) is None:  # a regular file only: a directory or a FIFO is not read
+    if read_bytes(ctx, terra) is None:  # a regular file only: a directory or a FIFO is not read; the walk also refuses a link at the tree or at any component
         raise Refuse("%s is missing: the controller is not installed" % terra)
-    for path, search in ((terra, False), (SRV + "/" + tree + "/bin", True), (SRV + "/" + tree, True), (SRV, True), ("/srv", True)):
+    for path, search in ((terra, False), (SRV + "/" + tree + "/bin", True), (SRV + "/" + tree, True), (SRV, True), ("/srv", True), ("/", True)):
         mode, uid = mode_of(ctx, path)
         if uid != ctx.trusted_uid:
             raise Refuse("%s: owner uid %d is not root" % (path, uid))

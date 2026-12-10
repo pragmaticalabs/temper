@@ -111,14 +111,76 @@ class TemperdTerraTest {
         refused(fx, "not searchable by temperd");
     }
 
-    @Test
-    void aLinkThatDoesNotNameAControllerTreeIsRefused() throws Exception {
-        var fx = InstallFixture.forTemperd(work);
+    private static void relink(InstallFixture fx, String target) throws IOException {
         var link = fx.root.resolve("srv/temper/controller");
 
         Files.delete(link);
-        Files.createSymbolicLink(link, Path.of("../../etc"));
-        refused(fx, "controller-<TIP>");
+        Files.createSymbolicLink(link, Path.of(target));
+    }
+
+    /// the link must name exactly `controller-<TIP>`, the bare relative name `temper-install controller` writes: another tree, a path, any other spelling of the same tree
+    @ParameterizedTest(name = "link -> {0}")
+    @ValueSource(strings = {"../../etc", "controller-fedcba9876543210fedcba9876543210fedcba98", "/srv/temper/controller-" + InstallFixture.TIP,
+                            "./controller-" + InstallFixture.TIP, "../temper/controller-" + InstallFixture.TIP, "controller-" + InstallFixture.TIP + "/",
+                            "x/../controller-" + InstallFixture.TIP})
+    void aLinkThatIsNotExactlyTheTipsTreeIsRefused(String target) throws Exception {
+        var fx = InstallFixture.forTemperd(work);
+
+        Files.createDirectory(fx.root.resolve("srv/temper/controller-" + InstallFixture.OLD_TIP));
+        relink(fx, target);
+        refused(fx, "names");
+    }
+
+    @Test
+    void aTipOtherThanTheLinksTreeIsRefused() throws Exception {
+        var fx = InstallFixture.forTemperd(work);
+        var before = fx.hostSnapshot();
+        var out = fx.temperdAsIs(true, InstallFixture.OLD_TIP);
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(REFUSED);
+        assertThat(out.out()).contains("names").contains("controller-" + InstallFixture.OLD_TIP);
+        assertThat(fx.hostSnapshot()).isEqualTo(before);
+    }
+
+    @ParameterizedTest(name = "--tip {0}")
+    @ValueSource(strings = {"x/../y", "0123456789ABCDEF0123456789ABCDEF01234567", "0123456789abcdef", ""})
+    void aTipThatIsNotFortyLowerCaseHexIsAUsageErrorBeforeAnyRead(String tip) throws Exception {
+        var fx = InstallFixture.forTemperd(work);
+        var out = fx.temperdAsIs(false, tip);
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(2);
+    }
+
+    @Test
+    void noTipIsAUsageError() throws Exception {
+        var fx = InstallFixture.forTemperd(work);
+        var out = fx.run(java.util.List.of("temperd", "--java-home", InstallFixture.JAVA_HOME));
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(2);
+    }
+
+    /// the tree the link names is itself a link: root-io's walk refuses a link at any component
+    @Test
+    void aLinkToALinkIsRefused() throws Exception {
+        var fx = InstallFixture.forTemperd(work);
+        var old = fx.root.resolve("srv/temper/controller-" + InstallFixture.OLD_TIP);
+
+        Files.createSymbolicLink(old, Path.of("controller-" + InstallFixture.TIP));
+        relink(fx, "controller-" + InstallFixture.OLD_TIP);
+
+        var out = fx.temperdAsIs(true, InstallFixture.OLD_TIP);
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(REFUSED);
+        assertThat(out.out()).contains("symlink");
+    }
+
+    /// the directory that holds the link, not only the one above terra: /srv/temper group-writable lets another user swap the link
+    @Test
+    void aLinkInAGroupWritableDirectoryIsRefused() throws Exception {
+        var fx = InstallFixture.forTemperd(work);
+
+        chmod(fx.root.resolve("srv/temper"), "rwxrwxr-x");
+        refused(fx, "group/other-writable");
     }
 
     /// Ownership and the write bits are root-io's walk first (it refuses before it answers); a build that is not root cannot make a foreign-owned file. These cases put the
@@ -131,6 +193,7 @@ class TemperdTerraTest {
                 "tree root group-writable,/srv/temper/controller-0123456789abcdef0123456789abcdef01234567,0575,0,group/other-writable",
                 "/srv/temper other-writable,/srv/temper,0757,0,group/other-writable",
                 "/srv other-writable,/srv,0757,0,group/other-writable",
+                "/ group-writable,/,0775,0,group/other-writable",
                 "a parent owned by another uid,/srv/temper,0755,1,owner uid"})
     void theScriptsOwnComparisonRefusesWhatRootIoReports(String name, String path, String mode, int uidOffset, String reason) throws Exception {
         var fx = InstallFixture.forTemperd(work);
