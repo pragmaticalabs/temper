@@ -24,6 +24,7 @@ class HostPathGrammarTest {
                                                                          Map.entry(HostPath.PROC_SELF_STATUS, Grammar.PROC_STATUS),
                                                                          Map.entry(HostPath.PROC_STATUS, Grammar.PROC_STATUS),
                                                                          Map.entry(HostPath.PROC_CGROUP, Grammar.PROC_CGROUP),
+                                                                         Map.entry(HostPath.PROC_SELF_CGROUP, Grammar.PROC_CGROUP),
                                                                          Map.entry(HostPath.PROC_SELF_MOUNTINFO, Grammar.MOUNTINFO),
                                                                          Map.entry(HostPath.VM_MIN_FREE_KBYTES, Grammar.MIN_FREE_KBYTES),
                                                                          Map.entry(HostPath.VM_WATERMARK_SCALE_FACTOR, Grammar.WATERMARK_SCALE_FACTOR),
