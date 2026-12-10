@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # temper-release: C-RELEASE-R1. Packages the v2 release at one main commit SHA without running its tests, gated on CI having proved that exact SHA.
-#   temper-release --sha SHA [--check] [--repo OWNER/NAME] [--host SSH-TARGET] [--wait SECONDS] [--poll SECONDS]
+#   temper-release --sha SHA [--check] [--fallback] [--repo OWNER/NAME] [--host SSH-TARGET] [--wait SECONDS] [--poll SECONDS]
 #   temper-release --required-jobs      prints the jobs the gate requires, one per line (ReleaseJobsTest derives them from ci.yml)
 # Runs on the operator's Mac [guess: gh is authenticated there and nowhere else we know of; the build host needs no GitHub credential]. Steps:
 #  (a) gate: `gh run list/view` of workflow ci.yml. The newest run with headSha == SHA, event == push, headBranch == main is the one judged; its
 #      view must say the same three fields again. Not created yet or not completed: wait (--poll seconds apart) until --wait seconds have passed,
 #      then REFUSE. Completed: every job in REQUIRED_JOBS must appear exactly once with its OWN status completed, conclusion success and at least one
 #      step (a skipped job has conclusion skipped and no steps); the run's summary conclusion is never what decides. A cancelled run REFUSES at once.
-#      There is no fallback: no other SHA is ever looked at, and the record says `fallback none`.
-#  (b) package: a git bundle of exactly SHA (ref rel-tip, made in a throwaway shared clone of this checkout, so no ref of it changes) and
+#      No other SHA is ever looked at. Past a green verdict main's TIP is read (`gh api repos/R/branches/main`) and recorded as tip-at-gate; SHA != TIP
+#      (an older green SHA: main moved on) REFUSES unless --fallback is given, and then the record says `fallback SHA is not the TIP T (--fallback)`;
+#      otherwise `fallback none`.
+#  (b) package: a git bundle of exactly SHA (ref rel-tip, made in a throwaway shared clone of this checkout; no branch or remote-tracking ref
+#      of the checkout changes: a SHA it lacks is fetched by itself with --no-write-fetch-head, which writes no ref) and
 #      release-remote go over ssh to SSH-TARGET (default aether@bigboy-aether), which clones it fresh, checks HEAD == SHA and a clean tree, and runs
 #      `mvn clean verify -DskipTests -Dtemper.tip=SHA` (release-remote has the whole command and the smoke).
 #  (c) smoke, publish and record: release-remote. Only a passing smoke moves the artifacts into ~/work/release/SHA on the host.
@@ -27,10 +30,10 @@ v2-ops (4/5)
 v2-ops (5/5)
 v2-ops-sum
 ci-ok'
-sha= check= repo=pragmaticalabs/temper host=aether@bigboy-aether wait=5400 poll=60 tmp=
+sha= check= fallback_ok= repo=pragmaticalabs/temper host=aether@bigboy-aether wait=5400 poll=60 tmp=
 fail() { echo "temper-release: $1" >&2; exit "${2:-3}"; }
 refuse() { fail "REFUSE: $1" 3; }
-usage() { fail "usage: temper-release --sha SHA [--check] [--repo OWNER/NAME] [--host SSH-TARGET] [--wait SECONDS] [--poll SECONDS] | --required-jobs ($1)" 2; }
+usage() { fail "usage: temper-release --sha SHA [--check] [--fallback] [--repo OWNER/NAME] [--host SSH-TARGET] [--wait SECONDS] [--poll SECONDS] | --required-jobs ($1)" 2; }
 cleanup() { [ -n "$tmp" ] && rm -rf "$tmp"; return 0; }
 trap cleanup EXIT
 while [ $# -gt 0 ]; do
@@ -38,6 +41,7 @@ while [ $# -gt 0 ]; do
     --required-jobs) printf '%s\n' "$REQUIRED_JOBS"; exit 0;;
     --sha) [ $# -ge 2 ] || usage "--sha needs a value"; sha=$2; shift 2;;
     --check) check=1; shift;;
+    --fallback) fallback_ok=1; shift;;
     --repo) [ $# -ge 2 ] || usage "--repo needs a value"; repo=$2; shift 2;;
     --host) [ $# -ge 2 ] || usage "--host needs a value"; host=$2; shift 2;;
     --wait) [ $# -ge 2 ] || usage "--wait needs a value"; wait=$2; shift 2;;
@@ -120,7 +124,15 @@ while :; do
   esac
 done
 attempt=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("attempt"))' "$tmp/view.json")
-echo "gate: GREEN run $run_id attempt $attempt at $sha"
+gh api "repos/$repo/branches/main" > "$tmp/branch.json" || refuse "gh api repos/$repo/branches/main failed: main's TIP is unknown"
+tip=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"]["sha"])' "$tmp/branch.json" 2>/dev/null)
+[[ "$tip" =~ ^[0-9a-f]{40}$ ]] || refuse "main's TIP read from gh is '$tip', not a commit"
+fallback=none
+if [ "$tip" != "$sha" ]; then
+  [ -n "$fallback_ok" ] || refuse "gate: $sha is green but is not main's TIP $tip (an older green SHA); --fallback releases it, named in the record"  # guard:tip
+  fallback="$sha is not the TIP $tip (--fallback)"
+fi
+echo "gate: GREEN run $run_id attempt $attempt at $sha (main's TIP $tip, fallback $fallback)"
 [ -z "$check" ] || exit 0
 
 # ---- the record's gate part, the bundle of exactly SHA ----------------------------------------------------------------------------------------
@@ -130,9 +142,10 @@ echo "gate: GREEN run $run_id attempt $attempt at $sha"
   echo "run $run_id event push branch main attempt $attempt"
   while IFS= read -r name; do echo "job $name success"; done < "$tmp/required"
   echo "gated-at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "fallback none"
+  echo "tip-at-gate $tip"
+  echo "fallback $fallback"
 } > "$tmp/gate.txt"
-git -C "$SRC" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$SRC" fetch -q origin main 2>/dev/null
+git -C "$SRC" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$SRC" fetch -q --no-write-fetch-head origin "$sha" 2>/dev/null
 git -C "$SRC" cat-file -e "$sha^{commit}" 2>/dev/null || refuse "commit $sha is not in $SRC (fetch it first)"
 mkdir "$tmp/ship" || refuse "no staging dir"
 git clone -q --shared --bare --no-tags "$SRC" "$tmp/b.git" </dev/null 2>/dev/null || refuse "cannot clone $SRC for the bundle"

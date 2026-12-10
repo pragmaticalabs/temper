@@ -21,6 +21,9 @@
         <hikari.version>7.0.2</hikari.version>
         <postgresql.version>42.7.5</postgresql.version>
         <testcontainers.version>1.21.4</testcontainers.version>
+        <!-- C-RELEASE-R1 (b), #301 B3: the tip stamped into temperd's jar (Implementation-Version), so the Terra archive carries it inside.
+             The release build passes -Dtemper.tip=<40 hex>; any other build stamps dev. -->
+        <temper.tip>dev</temper.tip>
     </properties>
 
     <dependencyManagement>
@@ -166,6 +169,18 @@
                         <arg>-Aslice.artifactId=temperd</arg>
                         <arg>-Aslice.version=${project.version}</arg>
                     </compilerArgs>
+                </configuration>
+            </plugin>
+            <plugin>
+                <!-- The jar the Terra archive puts in lib/ carries the build tip; the release smoke and ReleaseStampTest (e2e-tests) read it. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <archive>
+                        <manifestEntries>
+                            <Implementation-Version>${temper.tip}</Implementation-Version>
+                        </manifestEntries>
+                    </archive>
                 </configuration>
             </plugin>
             <plugin>
