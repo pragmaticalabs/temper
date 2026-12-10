@@ -84,6 +84,8 @@ final class ProvisionFixture {
         Files.writeString(gate.resolve("temper-gate"), "#!/usr/bin/python3 -IS\n# the broker, stand-in\n");
         Files.writeString(gate.resolve("lib/drift-read"), "#!/usr/bin/python3 -IS\n# drift-read, stand-in\n");
         Files.writeString(gate.resolve("lib/controller-hosts"), "#!/usr/bin/python3 -IS\n# controller-hosts, stand-in\n");
+        // the real ledger grammar: the provisioner folds the exceptions file into ledger field 3 with its rows_digest, read from this commit (C-SWITCH-R10c1)
+        Files.copy(Path.of("..", "..", "ops", "v2", "gate", "lib", "ledger_form.py").toAbsolutePath().normalize(), gate.resolve("lib/ledger_form.py"));
         Files.writeString(gate.resolve("rows/host-gates.rows"),
                           "# rows <T> <A> <D>\nid: c1\nkind: read\nact: gate /usr/local/lib/temper-v2/gate/drift-read | target: uid <T> sha256:<D>\n");
         Files.createDirectories(src.resolve("ops/v2/lib"));
@@ -624,19 +626,6 @@ final class ProvisionFixture {
         return found;
     }
 
-    /// The ledger grammar's one definition, where the scripts read it: <work>/ops/v2/gate/lib/ledger_form.py, beside the <work>/ops/v2/lib/root-io they run
-    /// (C-SWITCH-R10c1: field 3 of their ledger line is its `rows_digest`), 0644 in 0755 directories.
-    static void installLedgerForm(Path work) throws IOException {
-        var lib = Files.createDirectories(work.resolve("ops/v2/gate/lib"));
-
-        Files.copy(Path.of("..", "..", "ops", "v2", "gate", "lib", "ledger_form.py").toAbsolutePath().normalize(), lib.resolve("ledger_form.py"),
-                   java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        Files.setPosixFilePermissions(lib.resolve("ledger_form.py"), PosixFilePermissions.fromString("rw-r--r--"));
-        for (var d : List.of(work.resolve("ops/v2/gate"), lib)) {
-            Files.setPosixFilePermissions(d, PosixFilePermissions.fromString("rwxr-xr-x"));
-        }
-    }
-
     /// Installs `script` (the real one, or a mutant of it) as <work>/ops/v2/provision/temper-provision and the real root-io as
     /// <work>/ops/v2/lib/root-io, both 0755: the layout the script derives root-io's path from, and the seam anchor.
     Path install(Path script) throws IOException {
@@ -709,7 +698,6 @@ final class ProvisionFixture {
 
         Files.copy(script, installed, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         Files.copy(ROOT_IO, libDir.resolve("root-io"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        installLedgerForm(work);
 
         for (var p : List.of(installed, libDir.resolve("root-io"))) {
             Files.setPosixFilePermissions(p, PosixFilePermissions.fromString("rwxr-xr-x"));

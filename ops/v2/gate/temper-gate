@@ -293,10 +293,13 @@ def write_flushed(stream, name, text):
 # READER-END
 
 
-def read_checked(env, name):
-    """One installed input, read by the one reader. Absent and unreadable both refuse 83 (each with its own words)."""
+def read_checked(env, name, absent=None):
+    """One installed input, read by the one reader. Absent refuses 83, unless the input may be absent (`absent`: what an absent one reads as, the
+    exceptions file's b""); unreadable refuses 83 (each with its own words)."""
     state, data = host_read(INPUT, env.path(INPUT_DIR + "/" + name), env.owner)
     if state == ABSENT:
+        if absent is not None:
+            return absent
         raise Refusal(83, "%s absent" % name)
     return data
 
@@ -316,12 +319,12 @@ def read_sources(env):
     strict_text, the one strict reader."""
     check_install(env)
     rows, terms, ledger = (read_checked(env, n) for n in (ROWS, TERMS, LEDGER))
-    state, exceptions = host_read(INPUT, env.path(INPUT_DIR + "/" + EXCEPTIONS), env.owner)  # the one reader; absent is empty, unreadable refuses 83
+    exceptions = read_checked(env, EXCEPTIONS, absent=b"")  # absent is empty (no rows); unreadable refuses 83
     form = load_ledger_form(env)
     recorded_md5s = form["ledger_last_line"](ledger)
     if recorded_md5s is None:
         raise Refusal(83, "ledger is not well formed (a line, or the ending newline)")
-    for name, digest, recorded in ((ROWS, form["rows_digest"](rows, exceptions if state == READ else b""), recorded_md5s[0]),
+    for name, digest, recorded in ((ROWS, form["rows_digest"](rows, exceptions), recorded_md5s[0]),
                                    (TERMS, hashlib.md5(terms).hexdigest(), recorded_md5s[1])):
         if digest != recorded:
             raise Refusal(83, "%s differs from the ledger's last line%s" % (name, " (" + EXCEPTIONS + " folded in)" if name == ROWS else ""))

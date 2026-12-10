@@ -44,8 +44,6 @@ import subprocess
 import sys
 
 ROOT_IO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "root-io"))
-# The ledger grammar's one definition, beside root-io in the same ops/v2 tree (C-V2-LAYOUT): its `rows_digest` is field 3 of every ledger line (C-SWITCH-R10c1).
-LEDGER_FORM = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gate", "lib", "ledger_form.py"))
 TEMPER = "temper"
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "dpkg-query": "/usr/bin/dpkg-query", "systemctl": "/usr/bin/systemctl", "setpriv": "/usr/bin/setpriv",
@@ -75,6 +73,7 @@ STAGES = ("S2", "S3")
 HOST_RANGE, DOCKER_RANGE = (49152, 60999), (32768, 49151)
 RANGE_KEY = "net.ipv4.ip_local_port_range"
 PORTS_CONF = "/etc/sysctl.d/90-temper-ports.conf"
+LEDGER_FORM = "/usr/local/lib/temper-v2/gate/lib/ledger_form.py"  # LIB code (ops/v2/gate/lib/ledger_form.py): its rows_digest is field 3 (C-SWITCH-R10c1); read, never written
 WRAPPER = "/usr/local/lib/temper-v2/lib/dockerd-narrow"  # LIB code (ops/v2/lib/dockerd-narrow), installed by the installer: referenced here, never written or removed
 DOCKER_DROPIN = "/etc/systemd/user/temper-docker.service.d/dockerd.conf"
 SYSTEM = "/etc/systemd/system"
@@ -212,12 +211,14 @@ def md5(data):
     return hashlib.md5(data).hexdigest()
 
 
-def rows_digest(rows, exceptions):
-    """Field 3 of a ledger line: ledger_form.rows_digest (C-SWITCH-R10c1), run from the source of LEDGER_FORM (the tree root-io comes from; no import system,
-    so no bytecode cache): the rows' md5, with the exceptions file folded in when it holds bytes."""
+def rows_digest(ctx, rows, exceptions):
+    """Field 3 of a ledger line: ledger_form.rows_digest (C-SWITCH-R10c1), from the installed LIB copy (LEDGER_FORM: the file the gate loads, which the
+    provisioner's gate-files step installs before seed-host runs), read through root-io (a link or a foreign owner refuses) and run from those bytes."""
+    source = read_bytes(ctx, LEDGER_FORM)
+    if source is None:
+        raise Refuse("%s is absent: the installer has not installed LIB" % LEDGER_FORM)
     namespace = {"__name__": "ledger_form"}
-    with open(LEDGER_FORM, "rb") as f:
-        exec(compile(f.read(), LEDGER_FORM, "exec", dont_inherit=True), namespace)
+    exec(compile(source, LEDGER_FORM, "exec", dont_inherit=True), namespace)
     return namespace["rows_digest"](rows, exceptions or b"")
 
 
@@ -446,7 +447,7 @@ def installed_digests(ctx):
     rows = read_bytes(ctx, ROWS_PATH)
     if rows is None:
         raise Refuse("%s is absent: the provisioner has not installed the rows" % ROWS_PATH)
-    return rows_digest(rows, read_bytes(ctx, EXCEPTIONS_PATH)), md5(read_bytes(ctx, TERMS_PATH) or b"")
+    return rows_digest(ctx, rows, read_bytes(ctx, EXCEPTIONS_PATH)), md5(read_bytes(ctx, TERMS_PATH) or b"")
 
 
 def file_state(ctx, row, want):

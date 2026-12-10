@@ -72,8 +72,12 @@ class DriftReadPolkitExceptionsTest {
         exceptions(rows.stream().map(r -> r + "\n").collect(Collectors.joining()), "600");
     }
 
+    /// An exceptions edit is an act: the act's ledger line folds the new file into field 3 (C-SWITCH-R10c1), which compare mode's D9 checks.
     private void exceptions(String content, String mode) throws Exception {
-        box.mutate(() -> box.put(EXCEPTIONS, content));
+        box.mutate(() -> {
+            box.put(EXCEPTIONS, content);
+            box.writeLedger(DriftFixture.REV);
+        });
         box.chmod(mode, EXCEPTIONS);
     }
 

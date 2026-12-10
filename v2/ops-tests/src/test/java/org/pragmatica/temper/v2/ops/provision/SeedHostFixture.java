@@ -82,6 +82,8 @@ final class SeedHostFixture {
         Files.createSymbolicLink(root.resolve("etc/xdg/systemd/user"), Path.of("../../systemd/user"));
         Files.createDirectories(root.resolve("home/temper"));
         plant(WRAPPER, "#!/bin/sh\nexec dockerd \"$@\"\n");
+        // the installed ledger grammar (LIB/gate/lib/ledger_form.py, the real file): seed-host folds the exceptions file into ledger field 3 with its rows_digest (C-SWITCH-R10c1)
+        plant("usr/local/lib/temper-v2/gate/lib/ledger_form.py", Files.readString(Path.of("..", "..", "ops", "v2", "gate", "lib", "ledger_form.py").toAbsolutePath().normalize()));
         Files.setPosixFilePermissions(root.resolve(WRAPPER), PosixFilePermissions.fromString("rwxr-xr-x"));
         writeTools();
         writeTerms();
@@ -252,19 +254,6 @@ final class SeedHostFixture {
         tool("readlink", "exec readlink \"$@\"\n");
     }
 
-    /// The ledger grammar's one definition, where the scripts read it: <work>/ops/v2/gate/lib/ledger_form.py, beside the <work>/ops/v2/lib/root-io they run
-    /// (C-SWITCH-R10c1: field 3 of their ledger line is its `rows_digest`), 0644 in 0755 directories.
-    static void installLedgerForm(Path work) throws IOException {
-        var lib = Files.createDirectories(work.resolve("ops/v2/gate/lib"));
-
-        Files.copy(Path.of("..", "..", "ops", "v2", "gate", "lib", "ledger_form.py").toAbsolutePath().normalize(), lib.resolve("ledger_form.py"),
-                   java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        Files.setPosixFilePermissions(lib.resolve("ledger_form.py"), PosixFilePermissions.fromString("rw-r--r--"));
-        for (var d : List.of(work.resolve("ops/v2/gate"), lib)) {
-            Files.setPosixFilePermissions(d, PosixFilePermissions.fromString("rwxr-xr-x"));
-        }
-    }
-
     /// Installs the script and the wrapped root-io as <work>/ops/v2/provision/seed-host and <work>/ops/v2/lib/root-io (the layout the script derives root-io's
     /// path from, and the seam anchor).
     Path install(Path script) throws IOException {
@@ -276,7 +265,6 @@ final class SeedHostFixture {
 
         Files.copy(script, installed, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         Files.copy(ROOT_IO, real, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        installLedgerForm(work);
         Files.writeString(wrapper, wrapperText());
 
         for (var p : List.of(installed, real, wrapper)) {
