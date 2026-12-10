@@ -37,7 +37,7 @@ class ReleasePackageTest {
         var r = f.releaseSha();
 
         assertThat(r.rc()).as(r.out()).isZero();
-        assertThat(f.published()).containsExactly(f.sha,
+        assertThat(f.published()).as("<<the order is not pinned: it depends on whether SHA starts with a digit or a letter>>").containsExactlyInAnyOrder(f.sha,
                                                   f.sha + "/RELEASE-" + f.sha + ".sha256",
                                                   f.sha + "/RELEASE-RECORD",
                                                   f.sha + "/agent-" + f.sha + ".tar",
