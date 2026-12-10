@@ -41,6 +41,12 @@ final class ReleaseFixture {
     String mvnMode = "good";
 
     ReleaseFixture(Path work) throws Exception {
+        this(work, List.of());
+    }
+
+    /// The fixture with the guards named in `mutants` disabled in its copies of the release scripts: the guard's one line (tagged `# guard:<id>` in
+    /// bash, `# pyguard:<id>` in an embedded python block) becomes a no-op. ReleaseMutantTest runs each guard's attack on such a copy.
+    ReleaseFixture(Path work, List<String> mutants) throws Exception {
         this.work = work;
         this.src = Files.createDirectories(work.resolve("src"));
         this.gh = Files.createDirectories(work.resolve("gh"));
@@ -50,6 +56,9 @@ final class ReleaseFixture {
         Files.writeString(trace, "");
         copy(OPS.resolve("release/temper-release"), "ops/v2/release/temper-release");
         copy(OPS.resolve("release/release-remote"), "ops/v2/release/release-remote");
+        for (var id : mutants) {
+            mutate(id);
+        }
         copy(OPS.resolve("release/smoke-terms.toml"), "ops/v2/release/smoke-terms.toml");
         copy(TERMS, "v2/temper-terms/src/main/python/temper-terms");
         copy(PIN, "v2/ci/terra-pin");
@@ -62,9 +71,38 @@ final class ReleaseFixture {
         this.sha = git("rev-parse", "HEAD").out().trim();
         Files.createDirectories(remote.resolve("work/terra-" + Files.readString(PIN).trim().substring(0, 12)));
         tool(remote.resolve("tools/maven/bin/mvn"), MVN);
+        tool(remote.resolve("tools/mkzip.py"), MKZIP);
         tool(bin.resolve("gh"), GH);
         tool(bin.resolve("ssh"), SSH);
         tool(bin.resolve("java"), JAVA);
+    }
+
+    /// Disables the one guard line tagged `id` across both scripts; exactly one such line must exist.
+    private void mutate(String id) throws IOException {
+        var hits = 0;
+
+        for (var name : List.of("ops/v2/release/temper-release", "ops/v2/release/release-remote")) {
+            var file = src.resolve(name);
+            var lines = new ArrayList<String>();
+
+            for (var line : Files.readAllLines(file)) {
+                var indent = line.substring(0, line.length() - line.stripLeading().length());
+
+                if (line.endsWith("# guard:" + id)) {
+                    lines.add(indent + ": # mutant " + id);
+                    hits++;
+                } else if (line.endsWith("# pyguard:" + id)) {
+                    lines.add(indent + "pass  # mutant " + id);
+                    hits++;
+                } else {
+                    lines.add(line);
+                }
+            }
+            Files.write(file, lines);
+        }
+        if (hits != 1) {
+            throw new AssertionError("guard " + id + " tags " + hits + " lines, not exactly one");
+        }
     }
 
     private void copy(Path from, String to) throws IOException {
@@ -142,10 +180,28 @@ final class ReleaseFixture {
         Files.writeString(gh.resolve("view-" + id + "." + call + ".json"), body);
     }
 
-    /// The green push run at this fixture's commit, as id 7.
+    /// The green push run at this fixture's commit, as id 7; main's TIP is that commit.
     void greenAtSha() throws IOException {
         list(run(7, sha, "push", "main", "completed", "success"));
         view(7, view(7, sha, "push", "main", "completed", "success", jobs(Map.of())));
+        tip(sha);
+    }
+
+    /// What `gh api repos/<repo>/branches/main` answers: main's TIP.
+    void tip(String at) throws IOException {
+        Files.writeString(gh.resolve("branch.json"), "{\"name\":\"main\",\"commit\":{\"sha\":\"" + at + "\",\"commit\":{}},\"protected\":true}");
+    }
+
+    /// Runs release-remote directly, as temper-release's second ssh would, on a shipment whose bundle's rel-tip is at `bundled` (not SHA).
+    Out remoteDirect(String bundled) throws Exception {
+        var in = Files.createDirectories(remote.resolve("work/rel-" + sha + ".in"));
+
+        git("branch", "-f", "rel-tip", bundled);
+        git("bundle", "create", "-q", in.resolve("rel.bundle").toString(), "rel-tip");
+        Files.writeString(in.resolve("gate.txt"), "sha " + sha + "\n");
+        return exec(List.of("bash", src.resolve("ops/v2/release/release-remote").toString(), sha),
+                    Map.of("HOME", remote.toString(), "FAKE_TRACE", trace.toString(), "FAKE_MVN_MODE", mvnMode, "RELEASE_SMOKE_TIMEOUT", "3",
+                           "PATH", bin + ":/usr/bin:/bin"));
     }
 
     /// A script `gh/on-view` runs (once, before answering) at the first `gh run view`.
@@ -160,7 +216,7 @@ final class ReleaseFixture {
 
         command.addAll(List.of(args));
         return exec(command, Map.of("FAKE_GH", gh.toString(), "FAKE_REMOTE", remote.toString(), "FAKE_TRACE", trace.toString(), "FAKE_MVN_MODE", mvnMode,
-                                    "PATH", bin + ":/usr/bin:/bin"));
+                                    "RELEASE_SMOKE_TIMEOUT", "3", "PATH", bin + ":/usr/bin:/bin"));
     }
 
     Out releaseSha(String... more) throws Exception {
@@ -228,6 +284,7 @@ final class ReleaseFixture {
           cat "$FAKE_GH/$1.json"
         }
         case "$1 $2" in
+          "api "*) next branch;;
           "run list") next list;;
           "run view")
             if [ -x "$FAKE_GH/on-view" ] && [ ! -e "$FAKE_GH/on-view.done" ]; then touch "$FAKE_GH/on-view.done"; "$FAKE_GH/on-view" >/dev/null 2>&1; fi
@@ -244,10 +301,12 @@ final class ReleaseFixture {
         cd "$FAKE_REMOTE" && HOME="$FAKE_REMOTE" exec bash -c "$*"
         """;
 
+    /// `java -jar X --version` prints the `version` line of the fake jar X, after sleeping the seconds of its `sleep` line when it has one.
     static final String JAVA = """
         #!/bin/bash
         echo "java $*" >> "$FAKE_TRACE"
         if [ "$1" = -jar ] && [ "$3" = --version ]; then
+          s=$(sed -n 's/^sleep //p' "$2"); [ -z "$s" ] || sleep "$s"
           v=$(sed -n 's/^version //p' "$2"); [ -n "$v" ] || { echo "Error: Invalid or corrupt jarfile $2" >&2; exit 1; }
           echo "$v"; exit 0
         fi
@@ -255,8 +314,10 @@ final class ReleaseFixture {
         """;
 
     /// The real build's outputs at the paths the release reads: the agent bundle agent-<tip>.tar (+ .sha256) with the jar the fake java runs, and
-    /// temperd's release dir with RELEASE-<HEAD>.sha256 (release-sha256.sh names it by the checkout's commit). Modes: good; fail (the build is red);
-    /// other-version (the jar answers another SHA); broken-jar (the jar is not runnable); broken-terms (the bundle's temper-terms fails).
+    /// temperd's release dir with temperd-terra.zip (laid out as the real Terra archive: mkzip.py) and RELEASE-<HEAD>.sha256 (release-sha256.sh
+    /// names it by the checkout's commit). Modes: good; fail (the build is red); other-version (the jar answers another SHA); broken-jar (the jar
+    /// is not runnable); slow-jar (the jar takes 8 s to answer); broken-terms (the bundle's temper-terms fails); move-head (the build commits);
+    /// touch-tracked (the build edits a tracked file); two-releases (a second RELEASE-*.sha256 beside the right one); zip-* (mkzip.py's modes).
     static final String MVN = """
         #!/bin/bash
         echo "mvn $*" >> "$FAKE_TRACE"
@@ -267,15 +328,50 @@ final class ReleaseFixture {
         version=$tip; [ "$mode" = other-version ] && version=2222222222222222222222222222222222222222
         a=v2/temper-agent/target; mkdir -p "$a/b"
         if [ "$mode" = broken-jar ]; then printf 'PK\\003\\004 truncated\\n' > "$a/b/agent.jar"; else printf 'version %s\\n' "$version" > "$a/b/agent.jar"; fi
+        [ "$mode" = slow-jar ] && printf 'sleep 8\\n' >> "$a/b/agent.jar"
         printf '#!/bin/sh\\nexec java -jar agent.jar\\n' > "$a/b/job.sh"
         cp v2/temper-terms/src/main/python/temper-terms "$a/b/temper-terms"
         [ "$mode" = broken-terms ] && printf '#!/usr/bin/python3 -I\\nimport sys\\nsys.exit(83)\\n' > "$a/b/temper-terms"
         chmod 755 "$a/b/job.sh" "$a/b/temper-terms"
         tar -c -f "$a/agent-$tip.tar" -C "$a/b" agent.jar job.sh temper-terms
         (cd "$a" && sha256sum "agent-$tip.tar" > "agent-$tip.tar.sha256")
-        r=v2/temperd/target/release; mkdir -p "$r"; printf 'PK-terra\\n' > "$r/temperd-terra.zip"
+        r=v2/temperd/target/release; mkdir -p "$r"
+        python3 -I "$HOME/tools/mkzip.py" "$r/temperd-terra.zip" "$tip" "$mode" || exit 1
         (cd "$r" && sha256sum temperd-terra.zip > "RELEASE-$(git rev-parse HEAD).sha256")
+        [ "$mode" = two-releases ] && cp "$r/RELEASE-$(git rev-parse HEAD).sha256" "$r/RELEASE-3333333333333333333333333333333333333333.sha256"
+        [ "$mode" = touch-tracked ] && printf '# edited by the build\\n' >> ops/v2/release/smoke-terms.toml
+        [ "$mode" = move-head ] && git -c user.email=b@example.invalid -c user.name=b commit -q --allow-empty -m "the build committed"
         echo "[INFO] BUILD SUCCESS"
+        """;
+
+    /// temperd-terra.zip as the real Terra archive lays it out (read from the 6545c85c8 release on bigboy, 2026-12-10): .terra-distribution,
+    /// SHA256SUMS over lib/, bin/terra, application/{terra,blueprint}.toml, and lib/ with temperd's own jar, whose manifest carries
+    /// Implementation-Version = the tip. Modes: zip-crc (a stored byte of a lib jar flipped after writing: the CRC no longer matches), zip-missing
+    /// (no application/terra.toml), zip-sums (SHA256SUMS states a wrong hash for one jar), zip-stamp (temperd's jar says another SHA).
+    static final String MKZIP = """
+        import hashlib, io, sys, zipfile
+        out, tip, mode = sys.argv[1:4]
+        def jar(version):
+            b = io.BytesIO()
+            with zipfile.ZipFile(b, "w") as z:
+                z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\\r\\nImplementation-Version: %s\\r\\n\\r\\n" % version)
+            return b.getvalue()
+        stamp = "2222222222222222222222222222222222222222" if mode == "zip-stamp" else tip
+        libs = {"lib/org.pragmatica.temper.v2_temperd_jar_0.1.0-SNAPSHOT.jar": jar(stamp),
+                "lib/org.pragmatica-lite_core_jar_1.0.0-rc5.jar": b"core-jar-bytes" * 64}
+        sums = "".join("%s  %s\\n" % ("0" * 64 if mode == "zip-sums" and "core" in name else hashlib.sha256(data).hexdigest(), name)
+                       for name, data in sorted(libs.items()))
+        entries = {".terra-distribution": "Terra distribution format 1\\n", "SHA256SUMS": sums, "bin/terra": "#!/bin/sh\\n",
+                   "application/blueprint.toml": "", "application/terra.toml": ""}
+        if mode == "zip-missing":
+            del entries["application/terra.toml"]
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+            for name, data in list(entries.items()) + list(libs.items()):
+                z.writestr(name, data)
+        if mode == "zip-crc":
+            data = bytearray(open(out, "rb").read())
+            data[data.find(b"core-jar-bytes") + 3] ^= 0x20
+            open(out, "wb").write(bytes(data))
         """;
 
     static String resource(String name) throws IOException {

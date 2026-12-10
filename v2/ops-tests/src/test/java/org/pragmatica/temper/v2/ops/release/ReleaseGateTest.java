@@ -41,6 +41,7 @@ class ReleaseGateTest {
 
         Files.writeString(f.gh.resolve("list.json"), ReleaseFixture.resource("list-6545c85c8.json"));
         Files.writeString(f.gh.resolve("view-48397491339.json"), ReleaseFixture.resource("view-48397491339.json"));
+        f.tip(sha);
 
         var r = f.release("--check", "--sha", sha, "--wait", "0", "--poll", "0");
 
@@ -153,12 +154,50 @@ class ReleaseGateTest {
         f.listAt(3, run(7, f.sha, "push", "main", "completed", "success"));
         f.viewAt(7, 1, view(7, f.sha, "push", "main", "in_progress", "", jobs(Map.of("ci-ok", job("ci-ok", "queued", "", 0)))));
         f.viewAt(7, 2, view(7, f.sha, "push", "main", "completed", "success", jobs(Map.of())));
+        f.tip(f.sha);
 
         var r = f.release("--check", "--sha", f.sha, "--wait", "60", "--poll", "0");
 
         assertThat(r.rc()).as("<<waited, then green>> %s", r.out()).isZero();
         assertThat(r.out()).contains("gate: GREEN run 7");
         assertThat(f.ghViews()).isEqualTo(2);
+    }
+
+    @Test
+    void aGreenShaThatIsNoLongerMainsTipIsRefused() throws Exception {
+        f.greenAtSha();
+        f.tip(ReleaseFixture.OTHER);
+
+        var r = f.releaseSha();
+
+        refusedBeforePackaging(r, "SHA is green but main moved on: an older green SHA");
+        assertThat(r.out()).contains("is not main's TIP").contains(ReleaseFixture.OTHER);
+    }
+
+    @Test
+    void anOlderGreenShaIsReleasedOnlyUnderFallback_andTheRecordNamesIt() throws Exception {
+        f.greenAtSha();
+        f.tip(ReleaseFixture.OTHER);
+
+        var r = f.releaseSha("--fallback");
+
+        assertThat(r.rc()).as(r.out()).isZero();
+
+        var record = Files.readString(f.released(f.sha).resolve("RELEASE-RECORD"));
+
+        assertThat(record).contains("tip-at-gate " + ReleaseFixture.OTHER)
+                          .contains("fallback " + f.sha + " is not the TIP " + ReleaseFixture.OTHER + " (--fallback)")
+                          .doesNotContain("fallback none");
+    }
+
+    @Test
+    void theRecordStatesTheTipAtTheGate() throws Exception {
+        f.greenAtSha();
+
+        var r = f.releaseSha();
+
+        assertThat(r.rc()).as(r.out()).isZero();
+        assertThat(Files.readString(f.released(f.sha).resolve("RELEASE-RECORD"))).contains("tip-at-gate " + f.sha).contains("fallback none");
     }
 
     @Test
