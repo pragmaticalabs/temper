@@ -261,7 +261,7 @@ final class ProvisionSeedScenarios {
         assertThat(Files.readString(work.resolve("getent-calls.log"))).as("<<realS3 green: the reader asked getent about a root-equivalent group, so its absence is an answer>>")
                                                                       .contains("getent group docker");
         assertThat(Files.readAllLines(work.resolve("s3-env.log"))).as("<<realS3 the reader's seams are the fake root's alone: no DRIFT_ROOT_UID reaches it>>")
-                                                              .containsExactly("DRIFT_ADMINS", "DRIFT_BIN", "DRIFT_INSTALL_WRITES", "DRIFT_ROOT");
+                                                              .containsExactly("DRIFT_ADMINS", "DRIFT_BIN", "DRIFT_INSTALL_WRITES", "DRIFT_POLKIT_EXCEPTIONS", "DRIFT_ROOT");
     }
 
     /// F3 red arm, F2: another sudoer (neither SUDO_USER nor listed): the real reader answers 82 on a dry AND a live run, naming that principal, and nothing is written.
@@ -367,6 +367,105 @@ final class ProvisionSeedScenarios {
 
         assertThat(r.rc()).as("<<admins kept rc>> %s", r.out()).isZero();
         assertThat(adminsOf(f)).as("<<admins kept bytes>>").isEqualTo("# the owner's list\nowner\nbob\n");
+    }
+
+    // ---- C-SWITCH-R10 (2): polkit exception rows, from `--polkit-exception ACCOUNT:PATH:SHA256` [guess: the flag], into /etc/temper/polkit-exceptions -------
+
+    static final String GEO_RULE = "usr/share/polkit-1/rules.d/geo.rules";
+    static final String GEO_TEXT = "polkit.addRule(function(action, subject) {\n    if (subject.user == \"geo\") { return polkit.Result.YES; }\n});\n";
+    static final String GEO_ROW = "geo /" + GEO_RULE + " " + sha256(GEO_TEXT);
+
+    static String sha256(String text) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /// The owner, and a nologin service account `geo` that one polkit rule file grants.
+    private static ProvisionFixture aHostWithAGrantedServiceAccount(Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitRealDriftRead();
+        f.sudoer("owner", 1001);
+        f.appendPasswd("geo:x:1003:1003::/nonexistent:/usr/sbin/nologin");
+        f.plant(GEO_RULE, GEO_TEXT);
+        return f;
+    }
+
+    private static String exceptionsOf(ProvisionFixture f) throws IOException {
+        return Files.readString(f.root.resolve("etc/temper/polkit-exceptions"));
+    }
+
+    /// Without a row the grant is red on a dry run; with the flag, S3 judges the row on a dry run (nothing written) as on a live one, which writes exactly the
+    /// row, root-only, and records the run in the ledger.
+    static void aPolkitExceptionFromTheFlagIsJudgedAndWritten(Path script, Path work) throws Exception {
+        var f = aHostWithAGrantedServiceAccount(work);
+        var before = f.snapshot();
+        var none = f.dry(script);
+
+        assertThat(none.rc()).as("<<pkx no row rc>> %s", none.out()).isEqualTo(3);
+        assertThat(none.out()).as("<<pkx no row names geo>>").contains("rc 82").contains("principal geo: polkit rule /" + GEO_RULE);
+
+        var flag = "geo:/" + GEO_RULE + ":" + sha256(GEO_TEXT);
+        var dry = f.provision(script, "--polkit-exception", flag);
+
+        assertThat(dry.rc()).as("<<pkx dry rc>> %s", dry.out()).isZero();
+        assertThat(f.snapshot()).as("<<pkx dry writes nothing>>").isEqualTo(before);
+
+        var r = f.provision(script, "--live", "--polkit-exception", flag);
+
+        assertThat(r.rc()).as("<<pkx live rc>> %s", r.out()).isZero();
+        assertThat(exceptionsOf(f)).as("<<pkx the file holds the row>>").isEqualTo(GEO_ROW + "\n");
+        assertThat(Files.getPosixFilePermissions(f.root.resolve("etc/temper/polkit-exceptions"))).as("<<pkx root-only>>").isEqualTo(PosixFilePermissions.fromString("rw-------"));
+        assertThat(Files.readString(f.root.resolve("etc/temper/ledger"))).as("<<pkx the run that wrote it is in the ledger>>").contains(" provision ");
+
+        var again = f.live(script);
+
+        assertThat(again.rc()).as("<<pkx a rerun reads the written file rc>> %s", again.out()).isZero();
+        assertThat(exceptionsOf(f)).as("<<pkx kept>>").isEqualTo(GEO_ROW + "\n");
+    }
+
+    /// The provisioner refuses a row whose file does not hash to the row NOW (a dry and a live run alike), and writes nothing.
+    static void aPolkitExceptionWhoseFileDoesNotHashToTheRowIsRefused(Path script, Path work) throws Exception {
+        var f = aHostWithAGrantedServiceAccount(work);
+        var before = f.snapshot();
+
+        for (var row : new String[] {"geo:/" + GEO_RULE + ":" + "0".repeat(64), "geo:/usr/share/polkit-1/rules.d/gone.rules:" + sha256(GEO_TEXT)}) {
+            for (var live : new boolean[] {false, true}) {
+                var r = live ? f.provision(script, "--live", "--polkit-exception", row) : f.provision(script, "--polkit-exception", row);
+
+                assertThat(r.rc()).as("<<pkx hash rc live=%s %s>> %s", live, row, r.out()).isEqualTo(3);
+                assertThat(r.out()).as("<<pkx hash names the flag>>").contains("--polkit-exception " + row);
+                assertThat(f.snapshot()).as("<<pkx hash writes nothing>>").isEqualTo(before);
+            }
+        }
+    }
+
+    static void aPolkitExceptionThatIsNotAccountPathSha256IsAUsageError(Path script, Path work) throws Exception {
+        var f = aHostWithAGrantedServiceAccount(work);
+        var sha = sha256(GEO_TEXT);
+
+        for (var row : new String[] {"geo", "geo:/" + GEO_RULE, "geo:" + GEO_RULE + ":" + sha, "geo:/" + GEO_RULE + ":" + sha.toUpperCase(), "root:/" + GEO_RULE + ":" + sha,
+                                     "temper:/" + GEO_RULE + ":" + sha, "Geo:/" + GEO_RULE + ":" + sha, "geo:/a b.rules:" + sha}) {
+            var r = f.provision(script, "--polkit-exception", row);
+
+            assertThat(r.rc()).as("<<pkx usage %s>> %s", row, r.out()).isEqualTo(2);
+        }
+    }
+
+    /// A file that already holds rows is the operator's: S3 judges it and it is never rewritten (as the admins list).
+    static void aPolkitExceptionFileThatHoldsRowsIsKept(Path script, Path work) throws Exception {
+        var f = aHostWithAGrantedServiceAccount(work);
+
+        f.plant("etc/temper/polkit-exceptions", "# the operator's rows\n" + GEO_ROW + "\n");
+        f.chmod("etc/temper/polkit-exceptions", "rw-------");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<pkx kept rc>> %s", r.out()).isZero();
+        assertThat(exceptionsOf(f)).as("<<pkx kept bytes>>").isEqualTo("# the operator's rows\n" + GEO_ROW + "\n");
     }
 
     // ---- C-V276-R1 3: the stage set is part of the skip key -----------------------------------------------------------------------------------------
