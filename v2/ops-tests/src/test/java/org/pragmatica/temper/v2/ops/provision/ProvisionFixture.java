@@ -133,6 +133,8 @@ final class ProvisionFixture {
 
         // root-io refuses a source with a group-writable directory, and a git object directory takes the host's umask (0002 on a build host).
         tightenDirectories(src);
+        // a LIB move runs root-io checkout-state, which walks .git/HEAD, the refs and every ops/v2 file as trusted: a file the host umask made 0664 is refused like a directory
+        stripGroupAndOtherWrite(src);
 
         return out;
     }
