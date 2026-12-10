@@ -111,7 +111,7 @@ class TemperdTerraTest {
         refused(fx, "not searchable by temperd");
     }
 
-    private static void relink(InstallFixture fx, String target) throws IOException {
+    private static void relink(InstallFixture fx, String target) throws Exception {
         var link = fx.root.resolve("srv/temper/controller");
 
         Files.delete(link);
