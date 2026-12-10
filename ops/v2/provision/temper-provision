@@ -17,6 +17,8 @@ written only by uid temper, never by root).
   --q0         the owner's temper.slice MemoryMax: bytes or K/M/G/T suffix, validated here. An argument, never computed from the host
                (C-S0-CODE (3)). temper.slice and the user-<T>.slice cap are written by seed-host only, never by this script (C-SH-PLAN 6)
   --through    the last seed-host stage to apply (passed through as given; absent: seed-host's bare apply, the cutover set)
+  --release-record FILE  a published RELEASE-RECORD (ops/v2/release/temper-release), a path inside the root read through root-io: required only when LIB (below) must MOVE
+               to --tip; ignored otherwise
   --move       passed through to seed-host: the apply is a move, so a provisional term is refused (C-SH-PLAN 15)
   --admin      a further admin account (repeatable; never inferred): with SUDO_USER, written to /etc/temper/admins (root:root 0600) before S3 when that file is absent or
                empty on a --live run. S3 admits exactly the names in it, root and temper (C-V276-R1 2)
@@ -32,6 +34,12 @@ written only by uid temper, never by root).
   --tunnel-key one OpenSSH public key line (a path inside the root): the bigboy tunnel's key. It is added to the temper key file as a RESTRICTED line (forward of
                the controller port only, no shell, no pty). Optional: a host provisioned without it is refused a later run with it (the key file differs)
   --root, --tools, --seam-anchor, --seam-uid   a fake root, its fake tools and root-io's test seam (tests only; refused with the real root "/")
+
+LIB MOVES (#307): a LIB that is not --tip's tree is REFUSED unless it moves. It moves only (1) from the tip of the ledger's last provision line, whose tree LIB must hold whole,
+(2) to a --tip that descends from it (root-io is-ancestor, from the source's own commit objects), (3) when --release-record is the gate's record of exactly --tip: `sha` and
+`tip-at-gate` are --tip and every job the tip's own temper-release requires reads `job NAME success`, once. The new tree is built beside LIB (LIB.prev, which keeps the old tree
+afterwards) and exchanged with LIB in ONE atomic step (root-io exchange), so LIB is the old tree or the new one, never a mixture; the ledger line that follows records the move
+(its tip is the new one), and a run stopped between the exchange and that line appends it on the next run. Undo: root-io exchange LIB.prev LIB.
 
 Exit: 0 done (or dry plan with no REFUSE), 2 usage, 3 refused (nothing written by this run), 4 a step failed.
 S3 (bigbang-plan section 2): before any write, ONE predicate on every host: drift-read's `s3` mode (the reader of the AETHER class, loaded from the source of --tip)
@@ -53,6 +61,7 @@ PACKAGES = ("uidmap", "slirp4netns", "passt")
 DOCKER_PACKAGES = ("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras")
 DOCKER_VERSION = "5:29.10.1-1~ubuntu.24.04~noble"  # C-SWITCH-R4 (a): one docker for every host
 LIB = "/usr/local/lib/temper-v2"  # C-V2-LAYOUT: the whole committed ops/v2 tree lands here, modes from git
+LIB_BESIDE = LIB + ".prev"  # a LIB move builds the new tree here, then root-io exchange swaps it with LIB: the old tree stays here, the undo is the same call
 SEED_HOST = LIB + "/provision/seed-host"
 TERMS_SUBDIR = "v2/temper-terms/src/main/python"  # the same tree `temper-install terms` installs
 TERMS_DEST = LIB + "/terms"
@@ -115,6 +124,7 @@ class Ctx:
         self.uid_t = None
         self.acting = False  # set when the first write is about to be made: a refused read is a REFUSE before it, a FAIL after
         self.mirrors = []
+        self.lib_move = None  # the ledgered tip LIB moves from, once plan_gate has proven every condition of the move
         self.changing = []  # the steps planned DO so far: the ledger line is appended iff the act changes a host byte (C-B5-LEDGER-VALUES-R addendum)
 
     def p(self, path):
@@ -210,8 +220,8 @@ def source_list(ctx):
     return {line.split(" ", 1)[1]: int(line.split(" ", 1)[0], 8) for line in out.decode("utf-8", "replace").splitlines()}
 
 
-def source_bytes(ctx, path):
-    r = rio(ctx, "show-from-commit", "--src", ctx.args.src, "--commit", ctx.args.tip, "--subdir", "ops/v2", path)
+def source_bytes(ctx, path, commit=None):
+    r = rio(ctx, "show-from-commit", "--src", ctx.args.src, "--commit", commit or ctx.args.tip, "--subdir", "ops/v2", path)
     if r.returncode == 10:
         raise Refuse("the commit holds no ops/v2/%s" % path)
     return check(ctx, r, "commit file " + path).stdout
@@ -798,24 +808,127 @@ def plan_gate(ctx, s):
         else:
             sts.append(("REFUSE", "%s exists and differs (bytes, mode or owner)" % path))
     st, d = all_states(sts)
+    if st == "REFUSE":
+        return plan_lib_move(ctx, d)
     if st != "DO":
         return st, d or "temper-v2 tree", ""
     return "DO", "install the commit's ops/v2 tree (gate, lib, provision) under " + LIB, "rm -r " + LIB
 
 
+def commit_tree(ctx, commit):
+    """{path: (mode, bytes)} of the commit's ops/v2 tree, read from its git objects."""
+    out = check(ctx, rio(ctx, "show-from-commit", "--src", ctx.args.src, "--commit", commit, "--subdir", "ops/v2", "--list"), "commit " + commit).stdout
+    return {rel: (int(mode, 8), source_bytes(ctx, rel, commit)) for mode, rel in (line.split(" ", 1) for line in out.decode("utf-8", "replace").splitlines())}
+
+
+def tree_unlike(ctx, commit, base):
+    """None when `base` (LIB or LIB.prev) holds exactly the commit's ops/v2 tree and its temper-terms tree under base/terms (every file's bytes and mode from git, owned by the
+    trusted uid, no other name at the top of base or of base/terms); else why not."""
+    tree, terms = commit_tree(ctx, commit), terms_tree(ctx, commit)
+    if set(listdir(ctx, base)) != {p.split("/")[0] for p in tree} | {"terms"}:
+        return "%s holds other names than the tree of %s" % (base, commit)
+    if set(listdir(ctx, base + "/terms")) != {p.split("/")[0] for p in terms}:
+        return "%s/terms holds other names than the temper-terms tree of %s" % (base, commit)
+    for root, files, mask in ((base, tree, 0o7777), (base + "/terms", terms, 0o777)):
+        for rel, (mode, data) in sorted(files.items()):
+            path = root + "/" + rel
+            if read_bytes(ctx, path) != data or mode_of(ctx, path) != (mode & mask, ctx.trusted_uid):
+                return "%s is not the file of %s (bytes, mode or owner)" % (path, commit)
+    return None
+
+
+def ledgered_tip(ctx):
+    """the tip of the ledger's LAST provision line (`<utc> provision <rows> <terms> <rev> <tip>`), or None."""
+    last = act_lines(ctx, "provision")[-1:]
+    return last[0][-1] if last and len(last[0]) == 6 and TIP.match(last[0][-1]) else None
+
+
+def record_refusal(ctx, text):
+    """None when `text` is the gate's RELEASE-RECORD of exactly --tip with every job the tip's own temper-release requires green; else why not. ops/v2/release/temper-release
+    writes it: one `sha`, one `tip-at-gate`, a `job NAME success` per required job."""
+    tip = ctx.args.tip
+    required = re.search(r"^REQUIRED_JOBS='([^']*)'", source_bytes(ctx, "release/temper-release").decode("utf-8", "replace"), re.M)
+    if required is None or not required.group(1).strip():
+        return "the tip's temper-release names no REQUIRED_JOBS"
+    lines = text.splitlines()
+    for key in ("sha", "tip-at-gate"):
+        found = [l[len(key) + 1:] for l in lines if l.startswith(key + " ")]
+        if found != [tip]:
+            return "the record's %s is %s, not %s" % (key, found or "absent", tip)
+    seen = {}
+    for l in lines:
+        if l.startswith("job "):
+            name, _, result = l[4:].rpartition(" ")
+            seen.setdefault(name, []).append(result)
+    red = sorted(n for n, rs in seen.items() if rs != ["success"])
+    gone = [n for n in required.group(1).split("\n") if n and seen.get(n) != ["success"] and n not in red]
+    if red or gone:
+        return "the record's jobs are not all a single success: %s" % "; ".join(["%s is %s" % (n, seen[n]) for n in red] + ["%s is absent" % n for n in gone])
+    return None
+
+
+def plan_lib_move(ctx, why):
+    """LIB differs from --tip's tree (`why`). It moves only when every condition of the module doc's LIB MOVES holds; anything else keeps the REFUSE."""
+    a = ctx.args
+
+    def no(reason):
+        return "REFUSE", "%s; no move: %s" % (why, reason), ""
+
+    if a.release_record is None:
+        return no("a move needs --release-record, the gated tip's RELEASE-RECORD")
+    prev = ledgered_tip(ctx)
+    if prev is None:
+        return no("the ledger has no provision line with a tip: no record of the previous tip")
+    if prev == a.tip:
+        return no("the ledger's last provision line is this tip, and LIB is not its tree")
+    unlike = tree_unlike(ctx, prev, LIB)
+    if unlike:
+        return no("LIB is not the ledgered tip %s: %s" % (prev, unlike))
+    r = rio(ctx, "is-ancestor", "--src", a.src, "--ancestor", prev, "--descendant", a.tip)
+    if r.returncode == 10:
+        return no("%s does not descend from the ledgered tip %s" % (a.tip, prev))
+    check(ctx, r, "is-ancestor")
+    record = read_bytes(ctx, a.release_record)
+    if record is None:
+        return no("%s is absent" % a.release_record)
+    bad = record_refusal(ctx, record.decode("utf-8", "replace"))
+    if bad:
+        return no(bad)
+    ctx.lib_move = prev
+    return "DO", "move LIB from %s to %s (a gated descendant): build %s, then exchange it with LIB" % (prev, a.tip, LIB_BESIDE), \
+           "root-io exchange %s %s (the old tree is kept at %s until the next move)" % (LIB_BESIDE, LIB, LIB_BESIDE)
+
+
 def act_gate(ctx, s):
+    if ctx.lib_move:
+        return move_lib(ctx)
     check(ctx, rio(ctx, "install-from-commit", "--src", ctx.args.src, "--commit", ctx.args.tip, "--subdir", "ops/v2", "--dest", LIB), "install-from-commit")
 
 
-def terms_tree(ctx):
+def move_lib(ctx):
+    """Built beside LIB (a stop before the exchange leaves LIB whole, and a rerun syncs LIB.prev again), proven by readback, then ONE atomic exchange, then proven again."""
+    a = ctx.args
+    for subdir, dest in (("ops/v2", LIB_BESIDE), (TERMS_SUBDIR, LIB_BESIDE + "/terms")):  # the first install prunes what the commit's ops/v2 does not hold, terms included
+        check(ctx, rio(ctx, "install-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", subdir, "--dest", dest), "install-from-commit " + dest)
+    unlike = tree_unlike(ctx, a.tip, LIB_BESIDE)
+    if unlike:
+        raise Failed("%s is not the tree of %s (%s): LIB was not touched" % (LIB_BESIDE, a.tip, unlike))
+    check(ctx, rio(ctx, "exchange", LIB_BESIDE, LIB), "exchange")
+    unlike = tree_unlike(ctx, a.tip, LIB)
+    if unlike:
+        raise Failed("after the exchange LIB is not the tree of %s (%s): undo with root-io exchange %s %s" % (a.tip, unlike, LIB_BESIDE, LIB))
+
+
+def terms_tree(ctx, commit=None):
     """{path: (mode, bytes)} of the commit's temper-terms program tree (the one `temper-install terms` installs), read from git objects; REFUSE for a commit without it."""
     a = ctx.args
-    r = rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, "--list")
-    out = b"" if r.returncode == 10 else check(ctx, r, "commit " + a.tip).stdout
+    commit = commit or a.tip
+    r = rio(ctx, "show-from-commit", "--src", a.src, "--commit", commit, "--subdir", TERMS_SUBDIR, "--list")
+    out = b"" if r.returncode == 10 else check(ctx, r, "commit " + commit).stdout
     listing = {l.split(" ", 1)[1]: int(l.split(" ", 1)[0], 8) for l in out.decode("utf-8", "replace").splitlines()}
     if not listing:
         raise Refuse("the commit holds no files under %s: seed-host runs temper-terms from %s" % (TERMS_SUBDIR, TERMS_DEST))
-    return {path: (mode, check(ctx, rio(ctx, "show-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, path), "commit file " + path).stdout)
+    return {path: (mode, check(ctx, rio(ctx, "show-from-commit", "--src", a.src, "--commit", commit, "--subdir", TERMS_SUBDIR, path), "commit file " + path).stdout)
             for path, mode in listing.items()}
 
 
@@ -823,6 +936,8 @@ def plan_terms_tree(ctx, s):
     """C-V2-LAYOUT: seed-host (the next step) runs LIB/terms/temper-terms, which `temper-install terms` installs only once LIB exists. The same predicate as its plan_terms:
     every file of the commit's tree installed with its bytes and mode (the git mode), owned by the trusted uid, and nothing else in LIB/terms -> SKIP, so a later
     `temper-install terms --live` at this tip reads SKIP; absent -> DO; anything else is foreign -> REFUSE."""
+    if ctx.lib_move:
+        return "SKIP", "installed with the LIB move (its readback proves %s)" % TERMS_DEST, ""
     files = s["tfiles"]
     if not exists(ctx, TERMS_DEST):
         return "DO", "install %s from the commit into %s (root-owned)" % (TERMS_SUBDIR, TERMS_DEST), "rm -r " + TERMS_DEST
@@ -950,6 +1065,9 @@ def plan_ledger(ctx, s):
         return "DO", "append a provision line: %s changes the host" % ", ".join(ctx.changing), ""
     if ctx.uid_t is None:
         return "REFUSE", "the ledger exists but uid %s does not" % TEMPER, ""
+    stale = ours[-1][-1] if ours and TIP.match(ours[-1][-1]) and ours[-1][-1] != ctx.args.tip else None
+    if stale and commit_tree(ctx, stale) != commit_tree(ctx, ctx.args.tip):  # a LIB move stopped after its exchange: LIB is the tip's tree, the last line still names the old tip
+        return "DO", "append a provision line: LIB is the tree of %s, the last provision line names %s" % (ctx.args.tip, stale), ""
     if lines[-1].split()[1:2] != ["provision"]:  # also the ledger that holds no provision line: the gate reads the last line
         return "DO", "append a provision line: the last line is not this provisioner's", ""
     if ours[-1][1:3] != list(installed_digests(ctx)):
@@ -1047,6 +1165,7 @@ def parse(argv):
     ap.add_argument("--tunnel-key", default=None)
     ap.add_argument("--through", default=None)
     ap.add_argument("--move", action="store_true")
+    ap.add_argument("--release-record", default=None)
     ap.add_argument("--admin", action="append", default=None)
     ap.add_argument("--exception", action="append", default=None)
     ap.add_argument("--live", action="store_true")

@@ -4,6 +4,7 @@
 # directory above `<T>` is read instead). InstallWritesCoverageTest (provisioner, seed-host) and TemperInstallWritesCoverageTest (temper-install) are red when an installer writes a path no row covers.
 /etc/temper tree provision,seed-host,temper-install
 /usr/local/lib/temper-v2 tree provision,temper-install
+/usr/local/lib/temper-v2.prev tree provision
 /home/temper top provision
 /home/temper/.temper/mirror tree provision
 /home/temper/.local/share/docker top seed-host
