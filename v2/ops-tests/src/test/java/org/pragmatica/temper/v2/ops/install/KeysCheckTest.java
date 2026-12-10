@@ -106,7 +106,7 @@ class KeysCheckTest {
     void anAgentOnlyHostPassesTheAgentCheckAndFailsTheControllerCheck() throws Exception {
         fx = new KeysFixture(tmp);
         keys = fx.generated();
-        assertThat(fx.place(Files.readAllBytes(keys.resolve("agent.tar")), "--live", TIP).rc()).isZero();
+        assertThat(fx.place(fx.agentTar(keys), "--live", TIP).rc()).isZero();
 
         assertThat(fx.check("agent").rc()).isZero();
 

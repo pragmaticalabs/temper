@@ -80,7 +80,7 @@ final class TemperdHarness implements AutoCloseable {
                 roles = ["submit"]
                 authorization_role = "VIEWER"
 
-                [api_keys.agent]
+                [api_keys.agent-host]
                 key = "%s"
                 roles = ["agent"]
                 authorization_role = "VIEWER"

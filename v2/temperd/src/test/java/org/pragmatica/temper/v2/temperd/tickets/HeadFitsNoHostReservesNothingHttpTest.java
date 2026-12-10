@@ -15,11 +15,11 @@ import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.AGENT_KEY;
 /// `HeadFitsNoHostReservesNothingCoreTest`). Breaking input: `--mem` above every `H_nominal`. The head that fits no host is
 /// refused at submit and leaves no row, so no host is held for it: a ticket that fits, submitted after it, is offered to the
 /// host at its very next poll (a reservation for the head would have kept the host for it and offered nothing).
-/// The key named `agent` of the harness makes the host `agent`.
+/// The key named `agent-host` of the harness makes the host `agent-host` (a key named `agent` is refused at the poll, CTO 2026-12-10).
 class HeadFitsNoHostReservesNothingHttpTest extends SubmitTestBase {
     @Test
     void poll_afterARefusedHeadAndAFittingTicket_offersTheFittingTicket() throws Exception {
-        host("agent", "ACTIVE", 8, "now()");
+        host("agent-host", "ACTIVE", 8, "now()");
 
         var head = submit(raw(16));
         var fitting = submit(raw(4));

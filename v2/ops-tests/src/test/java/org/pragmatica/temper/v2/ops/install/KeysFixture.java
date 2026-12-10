@@ -152,9 +152,41 @@ final class KeysFixture {
                        Integer.toString(gid));
     }
 
-    /// `temper-keys gen DIR` with the fake ssh-keygen.
+    /// The controller host every generated set is made for (its own agent key goes into bigboy.tar).
+    static final String CONTROLLER_HOST = "bigboy";
+    /// The cloud host a test mints when it needs an agent-only tar.
+    static final String CLOUD_HOST = "cloudbb-14";
+
+    /// `temper-keys gen DIR --host bigboy` with the fake ssh-keygen.
     Out gen(Path dir) throws IOException, InterruptedException {
-        return run(null, "gen", dir.toString(), "--ssh-keygen", bin.resolve("ssh-keygen").toString());
+        return run(null, "gen", dir.toString(), "--host", CONTROLLER_HOST, "--ssh-keygen", bin.resolve("ssh-keygen").toString());
+    }
+
+    /// `temper-keys host DIR NAME`: one more host's agent key into the set in DIR.
+    Out host(Path dir, String name) throws IOException, InterruptedException {
+        return run(null, "host", dir.toString(), name);
+    }
+
+    /// The agent-only tar of [#CLOUD_HOST] (minted into DIR on the first call): what a cloud host is placed.
+    byte[] agentTar(Path dir) throws IOException, InterruptedException {
+        var tar = dir.resolve("agent-" + CLOUD_HOST + ".tar");
+
+        if (!Files.exists(tar)) {
+            var out = host(dir, CLOUD_HOST);
+
+            if (out.rc() != 0) {
+                throw new AssertionError("host failed: rc " + out.rc() + " " + out.text());
+            }
+        }
+        return Files.readAllBytes(tar);
+    }
+
+    /// The key of host `name`'s entry in DIR/temperd.env (`-` written `_`, upper case).
+    static String hostKey(Path dir, String name) throws IOException {
+        var prefix = "TERRA_API_KEYS__" + name.toUpperCase(java.util.Locale.ROOT).replace('-', '_') + "__KEY=";
+
+        return Files.readAllLines(dir.resolve("temperd.env")).stream().filter(l -> l.startsWith(prefix)).map(l -> l.substring(prefix.length()))
+                    .findFirst().orElseThrow(() -> new AssertionError("no entry " + prefix + " in temperd.env"));
     }
 
     Out place(byte[] tar, String... extra) throws IOException, InterruptedException {
@@ -230,14 +262,14 @@ final class KeysFixture {
         return dir;
     }
 
-    /// Every secret value of a generated dir (never printed by a script): the four API keys, the DB password and the private key's body lines.
+    /// Every secret value of a generated dir (never printed by a script): every API key (the `__ROLES` values are not secret), the DB password and the private key's body lines.
     static List<String> secrets(Path dir) throws IOException {
         var found = new ArrayList<String>();
 
         for (var line : Files.readAllLines(dir.resolve("temperd.env"))) {
             var at = line.indexOf('=');
 
-            if (line.startsWith("TERRA_API_KEYS__")) {
+            if (line.startsWith("TERRA_API_KEYS__") && line.substring(0, at).endsWith("__KEY")) {
                 found.add(line.substring(at + 1));
             }
         }
