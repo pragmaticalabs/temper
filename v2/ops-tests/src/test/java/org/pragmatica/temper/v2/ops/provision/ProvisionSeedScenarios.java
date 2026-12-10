@@ -261,7 +261,7 @@ final class ProvisionSeedScenarios {
         assertThat(Files.readString(work.resolve("getent-calls.log"))).as("<<realS3 green: the reader asked getent about a root-equivalent group, so its absence is an answer>>")
                                                                       .contains("getent group docker");
         assertThat(Files.readAllLines(work.resolve("s3-env.log"))).as("<<realS3 the reader's seams are the fake root's alone: no DRIFT_ROOT_UID reaches it>>")
-                                                              .containsExactly("DRIFT_ADMINS", "DRIFT_BIN", "DRIFT_INSTALL_WRITES", "DRIFT_POLKIT_EXCEPTIONS", "DRIFT_ROOT");
+                                                              .containsExactly("DRIFT_ADMINS", "DRIFT_BIN", "DRIFT_EXCEPTIONS", "DRIFT_INSTALL_WRITES", "DRIFT_ROOT");
     }
 
     /// F3 red arm, F2: another sudoer (neither SUDO_USER nor listed): the real reader answers 82 on a dry AND a live run, naming that principal, and nothing is written.
@@ -369,11 +369,12 @@ final class ProvisionSeedScenarios {
         assertThat(adminsOf(f)).as("<<admins kept bytes>>").isEqualTo("# the owner's list\nowner\nbob\n");
     }
 
-    // ---- C-SWITCH-R10 (2): polkit exception rows, from `--polkit-exception ACCOUNT:PATH:SHA256` [guess: the flag], into /etc/temper/polkit-exceptions -------
+    // ---- C-SWITCH-R10 (2), amendments a and b: exception rows, from `--exception ACCOUNT:polkit:PATH:SHA256[:OPERATOR:REVIEWER:DATE]` or
+    // `--exception ACCOUNT:group:NAME:GID` [guess: the flag], into /etc/temper/exceptions [guess: the path] -------------------------------------------------
 
     static final String GEO_RULE = "usr/share/polkit-1/rules.d/geo.rules";
     static final String GEO_TEXT = "polkit.addRule(function(action, subject) {\n    if (subject.user == \"geo\") { return polkit.Result.YES; }\n});\n";
-    static final String GEO_ROW = "geo /" + GEO_RULE + " " + sha256(GEO_TEXT);
+    static final String GEO_ROW = "geo polkit /" + GEO_RULE + " " + sha256(GEO_TEXT);
 
     static String sha256(String text) {
         try {
@@ -395,7 +396,7 @@ final class ProvisionSeedScenarios {
     }
 
     private static String exceptionsOf(ProvisionFixture f) throws IOException {
-        return Files.readString(f.root.resolve("etc/temper/polkit-exceptions"));
+        return Files.readString(f.root.resolve("etc/temper/exceptions"));
     }
 
     /// Without a row the grant is red on a dry run; with the flag, S3 judges the row on a dry run (nothing written) as on a live one, which writes exactly the
@@ -408,17 +409,17 @@ final class ProvisionSeedScenarios {
         assertThat(none.rc()).as("<<pkx no row rc>> %s", none.out()).isEqualTo(3);
         assertThat(none.out()).as("<<pkx no row names geo>>").contains("rc 82").contains("principal geo: polkit rule /" + GEO_RULE);
 
-        var flag = "geo:/" + GEO_RULE + ":" + sha256(GEO_TEXT);
-        var dry = f.provision(script, "--polkit-exception", flag);
+        var flag = "geo:polkit:/" + GEO_RULE + ":" + sha256(GEO_TEXT);
+        var dry = f.provision(script, "--exception", flag);
 
         assertThat(dry.rc()).as("<<pkx dry rc>> %s", dry.out()).isZero();
         assertThat(f.snapshot()).as("<<pkx dry writes nothing>>").isEqualTo(before);
 
-        var r = f.provision(script, "--live", "--polkit-exception", flag);
+        var r = f.provision(script, "--live", "--exception", flag);
 
         assertThat(r.rc()).as("<<pkx live rc>> %s", r.out()).isZero();
         assertThat(exceptionsOf(f)).as("<<pkx the file holds the row>>").isEqualTo(GEO_ROW + "\n");
-        assertThat(Files.getPosixFilePermissions(f.root.resolve("etc/temper/polkit-exceptions"))).as("<<pkx root-only>>").isEqualTo(PosixFilePermissions.fromString("rw-------"));
+        assertThat(Files.getPosixFilePermissions(f.root.resolve("etc/temper/exceptions"))).as("<<pkx root-only>>").isEqualTo(PosixFilePermissions.fromString("rw-------"));
         assertThat(Files.readString(f.root.resolve("etc/temper/ledger"))).as("<<pkx the run that wrote it is in the ledger>>").contains(" provision ");
 
         var again = f.live(script);
@@ -432,12 +433,13 @@ final class ProvisionSeedScenarios {
         var f = aHostWithAGrantedServiceAccount(work);
         var before = f.snapshot();
 
-        for (var row : new String[] {"geo:/" + GEO_RULE + ":" + "0".repeat(64), "geo:/usr/share/polkit-1/rules.d/gone.rules:" + sha256(GEO_TEXT)}) {
+        for (var row : new String[] {"geo:polkit:/" + GEO_RULE + ":" + "0".repeat(64), "geo:polkit:/usr/share/polkit-1/rules.d/gone.rules:" + sha256(GEO_TEXT),
+                                     "geo:polkit:/" + GEO_RULE + ":" + "0".repeat(64) + ":siy:cto:2026-12-10"}) {
             for (var live : new boolean[] {false, true}) {
-                var r = live ? f.provision(script, "--live", "--polkit-exception", row) : f.provision(script, "--polkit-exception", row);
+                var r = live ? f.provision(script, "--live", "--exception", row) : f.provision(script, "--exception", row);
 
                 assertThat(r.rc()).as("<<pkx hash rc live=%s %s>> %s", live, row, r.out()).isEqualTo(3);
-                assertThat(r.out()).as("<<pkx hash names the flag>>").contains("--polkit-exception " + row);
+                assertThat(r.out()).as("<<pkx hash names the flag>>").contains("--exception " + row);
                 assertThat(f.snapshot()).as("<<pkx hash writes nothing>>").isEqualTo(before);
             }
         }
@@ -447,9 +449,13 @@ final class ProvisionSeedScenarios {
         var f = aHostWithAGrantedServiceAccount(work);
         var sha = sha256(GEO_TEXT);
 
-        for (var row : new String[] {"geo", "geo:/" + GEO_RULE, "geo:" + GEO_RULE + ":" + sha, "geo:/" + GEO_RULE + ":" + sha.toUpperCase(), "root:/" + GEO_RULE + ":" + sha,
-                                     "temper:/" + GEO_RULE + ":" + sha, "Geo:/" + GEO_RULE + ":" + sha, "geo:/a b.rules:" + sha}) {
-            var r = f.provision(script, "--polkit-exception", row);
+        for (var row : new String[] {"geo", "geo:polkit:/" + GEO_RULE, "geo:polkit:" + GEO_RULE + ":" + sha, "geo:polkit:/" + GEO_RULE + ":" + sha.toUpperCase(),
+                                     "root:polkit:/" + GEO_RULE + ":" + sha, "temper:polkit:/" + GEO_RULE + ":" + sha, "Geo:polkit:/" + GEO_RULE + ":" + sha,
+                                     "geo:polkit:/a b.rules:" + sha, "geo:/" + GEO_RULE + ":" + sha, "geo:sudo:/" + GEO_RULE + ":" + sha,
+                                     "geo:polkit:/" + GEO_RULE + ":" + sha + ":siy:siy:2026-12-10", "geo:polkit:/" + GEO_RULE + ":" + sha + ":siy:cto",
+                                     "geo:polkit:/" + GEO_RULE + ":" + sha + ":siy:cto:10-12-2026", "syslog:group:adm", "syslog:group:adm:x", "syslog:group:adm:04",
+                                     "syslog:group:adm:4:siy:cto:2026-12-10", "root:group:adm:4"}) {
+            var r = f.provision(script, "--exception", row);
 
             assertThat(r.rc()).as("<<pkx usage %s>> %s", row, r.out()).isEqualTo(2);
         }
@@ -459,13 +465,63 @@ final class ProvisionSeedScenarios {
     static void aPolkitExceptionFileThatHoldsRowsIsKept(Path script, Path work) throws Exception {
         var f = aHostWithAGrantedServiceAccount(work);
 
-        f.plant("etc/temper/polkit-exceptions", "# the operator's rows\n" + GEO_ROW + "\n");
-        f.chmod("etc/temper/polkit-exceptions", "rw-------");
+        f.plant("etc/temper/exceptions", "# the operator's rows\n" + GEO_ROW + "\n");
+        f.chmod("etc/temper/exceptions", "rw-------");
 
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<pkx kept rc>> %s", r.out()).isZero();
         assertThat(exceptionsOf(f)).as("<<pkx kept bytes>>").isEqualTo("# the operator's rows\n" + GEO_ROW + "\n");
+    }
+
+    /// amendment a: a group row exempts its one membership at its gid. The real reader is red on a nologin syslog in adm (a root-equivalent group) without
+    /// the row, green with it, and the row is written; a row whose gid is not the group's is refused before any write.
+    static void aGroupExceptionFromTheFlagIsJudgedAndWritten(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitRealDriftRead();
+        f.sudoer("owner", 1001);
+        f.appendPasswd("syslog:x:1004:1004::/nonexistent:/usr/sbin/nologin");
+        Files.writeString(f.root.resolve("etc/group"), "adm:x:4:syslog\n", java.nio.file.StandardOpenOption.APPEND);
+
+        var none = f.dry(script);
+
+        assertThat(none.rc()).as("<<gx no row rc>> %s", none.out()).isEqualTo(3);
+        assertThat(none.out()).as("<<gx no row names syslog>>").contains("principal syslog: holds group adm");
+
+        var before = f.snapshot();
+        var wrong = f.provision(script, "--live", "--exception", "syslog:group:adm:40");
+
+        assertThat(wrong.rc()).as("<<gx gid rc>> %s", wrong.out()).isEqualTo(3);
+        assertThat(wrong.out()).as("<<gx gid names the flag>>").contains("--exception syslog:group:adm:40: the group is absent or its gid is not the row's");
+        assertThat(f.snapshot()).as("<<gx gid writes nothing>>").isEqualTo(before);
+
+        var r = f.provision(script, "--live", "--exception", "syslog:group:adm:4");
+
+        assertThat(r.rc()).as("<<gx live rc>> %s", r.out()).isZero();
+        assertThat(exceptionsOf(f)).as("<<gx the file holds the row>>").isEqualTo("syslog group adm 4\n");
+    }
+
+    /// amendment b: an attested row covers a rule file the reader cannot read whole (pinned by its sha256), and the run prints it as operator-attested.
+    static void anAttestedPolkitExceptionCoversAnUnreadFileAndIsPrintedApart(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+        var text = "polkit.addRule(function(action, subject) {\n    var ok = subject.user == \"geo\";\n    if (ok) return 'yes';\n});\n";
+
+        f.commitRealDriftRead();
+        f.sudoer("owner", 1001);
+        f.appendPasswd("geo:x:1003:1003::/nonexistent:/usr/sbin/nologin");
+        f.plant(GEO_RULE, text);
+
+        var unattested = f.provision(script, "--exception", "geo:polkit:/" + GEO_RULE + ":" + sha256(text));
+
+        assertThat(unattested.rc()).as("<<ax unattested rc>> %s", unattested.out()).isEqualTo(3);
+        assertThat(unattested.out()).as("<<ax unattested is unread>>").contains("rc 83").contains(GEO_RULE);
+
+        var r = f.provision(script, "--live", "--exception", "geo:polkit:/" + GEO_RULE + ":" + sha256(text) + ":siy:cto:2026-12-10");
+
+        assertThat(r.rc()).as("<<ax live rc>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<ax census>>").contains("S3 operator-attested: geo polkit /" + GEO_RULE + " " + sha256(text) + " siy cto 2026-12-10");
+        assertThat(exceptionsOf(f)).as("<<ax the file holds the row>>").isEqualTo("geo polkit /" + GEO_RULE + " " + sha256(text) + " siy cto 2026-12-10\n");
     }
 
     // ---- C-V276-R1 3: the stage set is part of the skip key -----------------------------------------------------------------------------------------

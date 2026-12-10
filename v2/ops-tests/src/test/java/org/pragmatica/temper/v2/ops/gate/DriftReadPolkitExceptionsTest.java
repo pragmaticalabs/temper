@@ -13,27 +13,32 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// C-SWITCH-R10 (2): a polkit exception row is (account, rule file path, sha256 of that file), read by S3 from the root-only file
-/// /etc/temper/polkit-exceptions [guess: path]. A row exempts ONLY the grants of that one file to that account; it is red when the file's
-/// hash no longer matches, when the account holds any other privilege, when the account has a login shell, and the file is not believed
-/// when anyone but root may write it. A sixth account with a grant and no row is red.
+/// C-SWITCH-R10 (2), amendments a and b: an exception row is ONE shape, (account, kind, object, fingerprint) plus an optional attestation
+/// (operator, reviewer, date), read by S3 from the root-only file /etc/temper/exceptions [guess: path]. kind polkit: (rule file path, its sha256);
+/// it exempts ONLY the grants of that one file to that account. kind group: (group name, its gid); it exempts ONLY that one membership. An
+/// attested polkit row may cover a file the reader cannot read whole; the census prints it apart as "operator-attested". Each row is red when
+/// its fingerprint no longer matches, when the account holds any other privilege, when the account has a login shell, and the file is not
+/// believed when anyone but root may write it. A further account with a grant and no row is red.
 ///
-/// The host is bigboy's own: its 16 polkit rule files, passwd and group, copied byte for byte (gate/polkit-bigboy). The admin set is
-/// {siy, aether} (siy as SUDO_USER, aether the owner's login). ONE edit to the real group file: syslog is dropped from adm (adm is a
-/// root-equivalent group of the table, a finding of its own that this ruling does not cover: [bigboyGroupAsIs_isRedOnlyOnSyslogInAdm]).
-/// 20-gnome-initial-setup.rules is left out of the green host: the reader cannot follow it (a string result under a variable condition),
-/// so a host carrying it is unread ([theInitialSetupRuleFile_isUnread_neverGreen]).
+/// The host is bigboy's own, UNEDITED: its 16 polkit rule files, passwd and group, copied byte for byte (gate/polkit-bigboy). The admin set is
+/// {siy, aether}. Six rows make it green: the five polkit rows and syslog's membership of adm (gid 4); a seventh, attested row covers
+/// 20-gnome-initial-setup.rules, which the reader cannot read whole (a `var` and a string result) [guess: operator siy, reviewer cto, the date].
 class DriftReadPolkitExceptionsTest {
     private static final Path BIGBOY = Path.of("src", "test", "resources", "gate", "polkit-bigboy").toAbsolutePath();
     private static final String RULES = "usr/share/polkit-1/rules.d/";
-    private static final String EXCEPTIONS = "etc/temper/polkit-exceptions";
+    private static final String EXCEPTIONS = "etc/temper/exceptions";
     private static final String DESKTOP = "/usr/share/polkit-1/rules.d/com.ubuntu.desktop.rules";
+    private static final String DESKTOP_SHA = "67b040fac7c4bd07e050aca9d7645a5714f9170d14cbd9e8fcd79b2e825c556e";
+    private static final String INITIAL_SETUP = "gnome-initial-setup polkit /usr/share/polkit-1/rules.d/20-gnome-initial-setup.rules "
+                                                + "e8d930c2f4ef56727ab4e64ebe21c98e3ab7aaf3a4079d15ddc6acf324a5a412 siy cto 2026-12-10";
     private static final List<String> ROWS = List.of(
-        "cups-browsed " + DESKTOP + " 67b040fac7c4bd07e050aca9d7645a5714f9170d14cbd9e8fcd79b2e825c556e",
-        "cups-pk-helper " + DESKTOP + " 67b040fac7c4bd07e050aca9d7645a5714f9170d14cbd9e8fcd79b2e825c556e",
-        "geoclue /usr/share/polkit-1/rules.d/org.freedesktop.GeoClue2.rules 392e205d6b993b8e629c35ddd2307ad8460bd41ff893801028c2e530fe816567",
-        "gnome-remote-desktop /usr/share/polkit-1/rules.d/20-gnome-remote-desktop.rules 559f983aa50bbea8f4927fa96dc06a4e0f781617495339155b2bd4d077ec4607",
-        "systemd-network /usr/share/polkit-1/rules.d/systemd-networkd.rules f199e386a9297858331b00df07ed0b0ee5fcf4bea67f6c0bccc8a92b7e310bbd");
+        "cups-browsed polkit " + DESKTOP + " " + DESKTOP_SHA,
+        "cups-pk-helper polkit " + DESKTOP + " " + DESKTOP_SHA,
+        "geoclue polkit /usr/share/polkit-1/rules.d/org.freedesktop.GeoClue2.rules 392e205d6b993b8e629c35ddd2307ad8460bd41ff893801028c2e530fe816567",
+        "gnome-remote-desktop polkit /usr/share/polkit-1/rules.d/20-gnome-remote-desktop.rules 559f983aa50bbea8f4927fa96dc06a4e0f781617495339155b2bd4d077ec4607",
+        "systemd-network polkit /usr/share/polkit-1/rules.d/systemd-networkd.rules f199e386a9297858331b00df07ed0b0ee5fcf4bea67f6c0bccc8a92b7e310bbd",
+        "syslog group adm 4");
+    private static final List<String> ALL = java.util.stream.Stream.concat(ROWS.stream(), java.util.stream.Stream.of(INITIAL_SETUP)).toList();
 
     private DriftFixture box;
 
@@ -42,18 +47,16 @@ class DriftReadPolkitExceptionsTest {
         box = DriftFixture.create();
         box.mutate(() -> {
             box.put("etc/passwd", real("passwd"));
-            box.put("etc/group", real("group").replace("adm:x:4:syslog,siy\n", "adm:x:4:siy\n"));
+            box.put("etc/group", real("group"));
             try (var files = Files.list(BIGBOY)) {
                 for (var f : files.filter(p -> p.getFileName().toString().endsWith(".rules")).sorted().toList()) {
-                    if (!f.getFileName().toString().equals("20-gnome-initial-setup.rules")) {
-                        box.put(RULES + f.getFileName(), Files.readString(f));
-                    }
+                    box.put(RULES + f.getFileName(), Files.readString(f));
                 }
             }
             box.put("etc/temper/admins", "siy\naether\n");
         });
         box.chmod("600", "etc/temper/admins");
-        exceptions(ROWS);
+        exceptions(ALL);
     }
 
     @AfterEach
@@ -81,9 +84,10 @@ class DriftReadPolkitExceptionsTest {
         box.mutate(() -> box.put(rel, text.replace(from, to)));
     }
 
+    /// Green, and the census prints the attested row apart: S3 cannot verify the operator's reading of a file it cannot read whole.
     private static void green(GateScripts.Out out) {
         assertThat(out.rc()).as("<<s3 green rc>> %s%s", out.out(), out.err()).isZero();
-        assertThat(out.out()).as("<<s3 green verdict>>").isEqualTo("drift-read s3: green\n");
+        assertThat(out.out()).as("<<s3 green verdict>>").isEqualTo("drift-read s3: green\noperator-attested: " + INITIAL_SETUP + "\n");
     }
 
     private static void red(GateScripts.Out out, String... tokens) {
@@ -97,51 +101,112 @@ class DriftReadPolkitExceptionsTest {
     // ---- the bigboy host, end to end -----------------------------------------------------------------------------------------------------
 
     @Test
-    void bigboyWithItsFiveRows_isGreen() throws Exception {
+    void bigboyAsItIs_withItsSixRowsAndTheAttestedOne_isGreen() throws Exception {
         green(box.run("s3"));
     }
 
-    /// Each of the 5 rows is load-bearing: without it, that account's grant in that file reaches root.
+    /// Each of the 6 rows is load-bearing: without it, that account's grant in that file (or its membership of adm) reaches root.
     @ParameterizedTest
-    @ValueSource(ints = {0, 1, 2, 3, 4})
-    void bigboyWithOneRowRemoved_isRedNamingThatAccountAndFile(int dropped) throws Exception {
+    @ValueSource(ints = {0, 1, 2, 3, 4, 5})
+    void bigboyWithOneRowRemoved_isRedNamingThatAccount(int dropped) throws Exception {
         var row = ROWS.get(dropped).split(" ");
 
-        exceptions(ROWS.stream().filter(r -> !r.equals(ROWS.get(dropped))).toList());
+        exceptions(ALL.stream().filter(r -> !r.equals(ROWS.get(dropped))).toList());
 
         var out = box.run("s3");
 
-        red(out, "principal " + row[0] + ": polkit rule " + row[1] + " grants it root");
+        red(out, row[1].equals("group") ? "principal syslog: holds group adm" : "principal " + row[0] + ": polkit rule " + row[2] + " grants it root");
         assertThat(out.out().lines().filter(l -> l.startsWith("red: ")).toList()).as("only the dropped row's grant is red:\n%s", out.out())
                                                                                 .allMatch(l -> l.contains("principal " + row[0] + ":"));
     }
 
     @Test
-    void bigboyWithNoExceptionFile_isRedOnEveryOneOfTheFiveAccounts() throws Exception {
+    void bigboyWithNoExceptionFile_isRedOnSyslog_andUnreadOnTheInitialSetupFile() throws Exception {
         box.mutate(() -> Files.delete(box.root.resolve(EXCEPTIONS)));
-
-        red(box.run("s3"), "principal cups-browsed:", "principal cups-pk-helper:", "principal geoclue:", "principal gnome-remote-desktop:",
-            "principal systemd-network:");
-    }
-
-    @Test
-    void bigboyGroupAsIs_isRedOnlyOnSyslogInAdm() throws Exception {
-        box.mutate(() -> box.put("etc/group", real("group")));
 
         var out = box.run("s3");
 
         red(out, "principal syslog: holds group adm");
-        assertThat(out.out().lines().filter(l -> l.startsWith("red: ")).toList()).as(out.out()).allMatch(l -> l.contains("principal syslog:"));
+        assertThat(out.out()).as(out.out()).containsPattern("(?m)^unread: .*20-gnome-initial-setup\\.rules");
     }
 
     @Test
-    void theInitialSetupRuleFile_isUnread_neverGreen() throws Exception {
-        box.mutate(() -> box.put(RULES + "20-gnome-initial-setup.rules", real("20-gnome-initial-setup.rules")));
+    void bigboyWithoutTheInitialSetupFile_andNoExceptionFile_isRedOnEveryOneOfTheSixAccounts() throws Exception {
+        box.mutate(() -> {
+            Files.delete(box.root.resolve(EXCEPTIONS));
+            Files.delete(box.root.resolve(RULES + "20-gnome-initial-setup.rules"));
+        });
 
-        var out = box.run("s3");
+        red(box.run("s3"), "principal cups-browsed:", "principal cups-pk-helper:", "principal geoclue:", "principal gnome-remote-desktop:",
+            "principal systemd-network:", "principal syslog: holds group adm");
+    }
 
-        assertThat(out.rc()).as("<<s3 initial setup rc>> %s%s", out.out(), out.err()).isEqualTo(83);
-        assertThat(out.out()).startsWith("drift-read s3: unread").contains("20-gnome-initial-setup.rules");
+    // ---- amendment b: a file the reader cannot read whole is Unread, unless an attested row pins its bytes --------------------------------
+
+    @Test
+    void theInitialSetupRuleFileWithoutItsAttestedRow_isUnread_neverGreen() throws Exception {
+        exceptions(ROWS);
+
+        unread(box.run("s3"), "20-gnome-initial-setup.rules");
+    }
+
+    @Test
+    void theInitialSetupRowWithoutItsAttestation_isUnread_neverGreen() throws Exception {
+        exceptions(java.util.stream.Stream.concat(ROWS.stream(), java.util.stream.Stream.of(INITIAL_SETUP.replace(" siy cto 2026-12-10", ""))).toList());
+
+        unread(box.run("s3"), "20-gnome-initial-setup.rules");
+    }
+
+    @Test
+    void theInitialSetupFileChangedAfterItsAttestedRow_isUnread_neverGreen() throws Exception {
+        edit(RULES + "20-gnome-initial-setup.rules", "    return undefined;\n});", "    return undefined;\n});\n// changed");
+
+        unread(box.run("s3"), "20-gnome-initial-setup.rules");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\nif (true) return polkit.Result.YES;\n", "\nreturn 'yes';\n", "\n// note\u2028return 'yes';\n",
+                            "\npolkit.addRule(function(action, subject) { var x = 1; return 'yes'; });\n"})
+    void aParsedFileWithAStatementAppended_isUnread_neverGreen(String appended) throws Exception {
+        box.mutate(() -> box.put("etc/polkit-1/rules.d/60-x.rules",
+                                 "polkit.addRule(function(action, subject) {\n    if (subject.user == \"geoclue\") { return polkit.Result.NO; }\n});\n" + appended));
+
+        unread(box.run("s3"), "60-x.rules");
+    }
+
+    private static void unread(GateScripts.Out out, String token) {
+        assertThat(out.rc()).as("<<s3 unread rc>> %s%s", out.out(), out.err()).isEqualTo(83);
+        assertThat(out.out()).as("<<s3 unread verdict>>").startsWith("drift-read s3: unread").contains(token);
+    }
+
+    // ---- amendment a: a group row exempts only that one membership, and only at its gid --------------------------------------------------
+
+    @Test
+    void aGroupRowWhoseGidIsNotTheGroups_isRed_andTheMembershipIsNotExempt() throws Exception {
+        exceptions(ALL.stream().map(r -> r.equals("syslog group adm 4") ? "syslog group adm 40" : r).toList());
+
+        red(box.run("s3"), "exception syslog group adm 40: the group's gid is not the row's", "principal syslog: holds group adm");
+    }
+
+    @Test
+    void aGroupRowExemptsNoOtherMembership() throws Exception {
+        edit("etc/group", "docker:x:984:siy,aether\n", "docker:x:984:siy,aether,syslog\n");
+
+        red(box.run("s3"), "exception account syslog holds another privilege: holds group docker");
+    }
+
+    @Test
+    void aGroupRowExemptsNoOtherMemberOfTheGroup() throws Exception {
+        edit("etc/group", "adm:x:4:syslog,siy\n", "adm:x:4:syslog,siy,saned\n");
+
+        red(box.run("s3"), "principal saned: holds group adm");
+    }
+
+    @Test
+    void aGroupRowsAccountWithALoginShell_isRed() throws Exception {
+        edit("etc/passwd", "syslog:x:102:102::/nonexistent:/usr/sbin/nologin\n", "syslog:x:102:102::/nonexistent:/bin/bash\n");
+
+        red(box.run("s3"), "exception account syslog has a login shell (/bin/bash)");
     }
 
     // ---- RED: the file's hash no longer matches the row ------------------------------------------------------------------------------------
@@ -150,7 +215,7 @@ class DriftReadPolkitExceptionsTest {
     void aRuleFileChangedAfterItsRowWasWritten_isRedNamingTheRow_andItsGrantsAreNotExempt() throws Exception {
         edit(RULES + "org.freedesktop.GeoClue2.rules", "});\n", "});\n// changed\n");
 
-        red(box.run("s3"), "polkit exception geoclue /usr/share/polkit-1/rules.d/org.freedesktop.GeoClue2.rules: the file's sha256 is",
+        red(box.run("s3"), "exception geoclue polkit /usr/share/polkit-1/rules.d/org.freedesktop.GeoClue2.rules 392e205d6b993b8e629c35ddd2307ad8460bd41ff893801028c2e530fe816567: the file's sha256 is",
             "principal geoclue: polkit rule /usr/share/polkit-1/rules.d/org.freedesktop.GeoClue2.rules grants it root");
     }
 
@@ -158,7 +223,7 @@ class DriftReadPolkitExceptionsTest {
     void aRowWhoseFileIsGone_isRed() throws Exception {
         box.mutate(() -> Files.delete(box.root.resolve(RULES + "systemd-networkd.rules")));
 
-        red(box.run("s3"), "polkit exception systemd-network /usr/share/polkit-1/rules.d/systemd-networkd.rules: the file's sha256 is");
+        red(box.run("s3"), "exception systemd-network polkit /usr/share/polkit-1/rules.d/systemd-networkd.rules f199e386a9297858331b00df07ed0b0ee5fcf4bea67f6c0bccc8a92b7e310bbd: the file's sha256 is");
     }
 
     // ---- RED: the exempted account holds any other privilege ------------------------------------------------------------------------------
@@ -168,14 +233,14 @@ class DriftReadPolkitExceptionsTest {
     void anExemptedAccountWithASudoRuleOfAnyRunas_isRed() throws Exception {
         box.answer("sudoU.geoclue", "User geoclue may run the following commands on h:\n    (nobody) NOPASSWD: /usr/bin/true\n");
 
-        red(box.run("s3"), "polkit exception account geoclue holds another privilege: sudo runas (nobody)");
+        red(box.run("s3"), "exception account geoclue holds another privilege: sudo runas (nobody)");
     }
 
     @Test
     void anExemptedAccountThatHoldsARootEquivalentGroup_isRed() throws Exception {
         edit("etc/group", "docker:x:984:siy,aether\n", "docker:x:984:siy,aether,geoclue\n");
 
-        red(box.run("s3"), "polkit exception account geoclue holds another privilege: holds group docker");
+        red(box.run("s3"), "exception account geoclue holds another privilege: holds group docker");
     }
 
     @Test
@@ -183,14 +248,14 @@ class DriftReadPolkitExceptionsTest {
         box.mutate(() -> box.put("etc/polkit-1/rules.d/60-geo.rules",
                                  "polkit.addRule(function(action, subject) {\n    if (subject.user == \"geoclue\") { return polkit.Result.YES; }\n});\n"));
 
-        red(box.run("s3"), "polkit exception account geoclue holds another privilege: polkit rule /etc/polkit-1/rules.d/60-geo.rules");
+        red(box.run("s3"), "exception account geoclue holds another privilege: polkit rule /etc/polkit-1/rules.d/60-geo.rules");
     }
 
     @Test
     void anExemptedAccountWithUidZero_isRed() throws Exception {
         edit("etc/passwd", "geoclue:x:114:117:", "geoclue:x:0:117:");
 
-        red(box.run("s3"), "polkit exception account geoclue holds another privilege: uid 0, the uid of root");
+        red(box.run("s3"), "exception account geoclue holds another privilege: uid 0, the uid of root");
     }
 
     @Test
@@ -201,7 +266,7 @@ class DriftReadPolkitExceptionsTest {
             box.put("etc/group", Files.readString(box.root.resolve("etc/group")) + "temper:x:2001:\n");
         });
 
-        red(box.run("s3"), "polkit exception account geoclue holds another privilege: uid 2001, the uid of temper");
+        red(box.run("s3"), "exception account geoclue holds another privilege: uid 2001, the uid of temper");
     }
 
     // ---- RED: the account has a login shell -----------------------------------------------------------------------------------------------
@@ -213,7 +278,7 @@ class DriftReadPolkitExceptionsTest {
     void anExemptedAccountWithALoginShell_isRed(String shell) throws Exception {
         edit("etc/passwd", "geoclue:x:114:117::/var/lib/geoclue:/usr/sbin/nologin\n", "geoclue:x:114:117::/var/lib/geoclue:" + shell + "\n");
 
-        red(box.run("s3"), "polkit exception account geoclue has a login shell (" + shell + ")");
+        red(box.run("s3"), "exception account geoclue has a login shell (" + shell + ")");
     }
 
     @ParameterizedTest
@@ -226,9 +291,9 @@ class DriftReadPolkitExceptionsTest {
 
     @Test
     void aRowForAnAccountThatDoesNotExist_isRed() throws Exception {
-        exceptions(String.join("\n", ROWS) + "\nghost " + DESKTOP + " 67b040fac7c4bd07e050aca9d7645a5714f9170d14cbd9e8fcd79b2e825c556e\n", "600");
+        exceptions(String.join("\n", ALL) + "\nghost polkit " + DESKTOP + " " + DESKTOP_SHA + "\n", "600");
 
-        red(box.run("s3"), "polkit exception account ghost is not in /etc/passwd");
+        red(box.run("s3"), "exception account ghost is not in /etc/passwd");
     }
 
     // ---- RED: a sixth account with a grant and no row ---------------------------------------------------------------------------------------
@@ -246,16 +311,16 @@ class DriftReadPolkitExceptionsTest {
     @ParameterizedTest
     @ValueSource(strings = {"620", "602", "666"})
     void anExceptionFileOthersMayWrite_isRedAndNotBelieved(String mode) throws Exception {
-        exceptions(String.join("\n", ROWS) + "\n", mode);
+        exceptions(String.join("\n", ALL) + "\n", mode);
 
-        red(box.run("s3"), "/etc/temper/polkit-exceptions is not root-only", "principal geoclue: polkit rule");
+        red(box.run("s3"), "/etc/temper/exceptions is not root-only", "principal geoclue: polkit rule");
     }
 
     @Test
     void anExceptionFileInADirectoryOthersMayWrite_isRedAndNotBelieved() throws Exception {
         box.chmod("775", "etc/temper");
 
-        red(box.run("s3"), "/etc/temper/polkit-exceptions is not root-only (directory /etc/temper", "principal geoclue: polkit rule");
+        red(box.run("s3"), "/etc/temper/exceptions is not root-only (directory /etc/temper", "principal geoclue: polkit rule");
     }
 
     @Test
@@ -268,7 +333,7 @@ class DriftReadPolkitExceptionsTest {
         var out = box.run("s3");
 
         assertThat(out.rc()).as("<<s3 link rc>> %s%s", out.out(), out.err()).isNotZero();
-        assertThat(out.out()).contains("cannot read /etc/temper/polkit-exceptions").doesNotStartWith("drift-read s3: green");
+        assertThat(out.out()).contains("cannot read /etc/temper/exceptions").doesNotStartWith("drift-read s3: green");
     }
 
     // ---- the agent's periodic read (compare mode) judges the same rows --------------------------------------------------------------------
@@ -289,7 +354,7 @@ class DriftReadPolkitExceptionsTest {
             box.put("etc/temper/admins", "aether\n");
         });
         box.takeBaseline();
-        exceptions(List.of("geo /" + RULES + "geo.rules " + sha));
+        exceptions(List.of("geo polkit /" + RULES + "geo.rules " + sha));
 
         var withRow = box.compare();
 

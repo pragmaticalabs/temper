@@ -112,6 +112,16 @@ class ProvisionSeedTest {
     }
 
     @Test
+    void aGroupExceptionFromTheFlagIsJudgedAndWritten() throws Exception {
+        ProvisionSeedScenarios.aGroupExceptionFromTheFlagIsJudgedAndWritten(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
+    void anAttestedPolkitExceptionCoversAnUnreadFileAndIsPrintedApart() throws Exception {
+        ProvisionSeedScenarios.anAttestedPolkitExceptionCoversAnUnreadFileAndIsPrintedApart(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
     void aPolkitExceptionFileThatHoldsRowsIsKept() throws Exception {
         ProvisionSeedScenarios.aPolkitExceptionFileThatHoldsRowsIsKept(ProvisionFixture.SCRIPT, work);
     }
