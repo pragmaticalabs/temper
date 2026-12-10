@@ -281,6 +281,8 @@ def s3_privilege(ctx):
     r = s3_run(ctx, code, source_bytes(ctx, "lib/install-writes"))  # C-V276-R3 1: the installers' one write table, from the same commit as the reader
     if r.returncode == 0 and getattr(ctx, "admins_untrusted", None):
         raise Refuse("S3: the admins list cannot be trusted (%s): not judged green on the owner alone" % ctx.admins_untrusted[:200])
+    if r.returncode == 0 and getattr(ctx, "exceptions_untrusted", None):
+        raise Refuse("S3: the exceptions list cannot be trusted (%s): not judged green without it" % ctx.exceptions_untrusted[:200])
     if r.returncode != 0:
         said_by = (r.stdout + r.stderr).decode("utf-8", "replace").strip().replace("\n", " | ")[:300]
         raise Refuse("S3: another identity holds privilege over temper, or it cannot be read (drift-read s3 rc %d): %s" % (r.returncode, said_by))
@@ -293,6 +295,8 @@ def s3_run(ctx, code, writes):
     env = {"PATH": FIXED_PATH, "LC_ALL": "C", "DRIFT_ADMINS": ",".join(effective_admins(ctx)),  # C-V276-R1 2 (amended): S3 judges the admin set the act will write
            "DRIFT_EXCEPTIONS": "".join(r + "\n" for r in effective_exceptions(ctx)),  # C-SWITCH-R10 2: and the exception rows it will write
            "DRIFT_INSTALL_WRITES": writes.decode("utf-8", "replace")}
+    if getattr(ctx, "exceptions_untrusted", None):  # an untrusted list is not replaced by the flags: the reader reads it itself (and is red on it)
+        del env["DRIFT_EXCEPTIONS"]
     if ctx.tools:
         env.update({"DRIFT_ROOT": ctx.root, "DRIFT_BIN": ctx.tools})
     try:
@@ -333,10 +337,15 @@ def exception_row(text):
 def effective_exceptions(ctx):
     """C-SWITCH-R10 (2): the ONE exception row set, computed once as effective_admins is: the rows of /etc/temper/exceptions when it holds any, else the
     --exception rows. S3 judges exactly these and the act writes exactly them. A row that is not one, a polkit row whose rule file does not hash to it NOW, or a
-    group row whose group does not have its gid NOW is a REFUSE, before any write; a list root-io does not trust (a link, a writable list or directory) is a
-    REFUSE too, never judged on the flags alone."""
+    group row whose group does not have its gid NOW is a REFUSE, before any write. A list root-io does not trust (a link, a writable list or directory) is never
+    judged on the flags: S3 is handed no row (the reader reads the list itself and is red on it) and can never pass on that basis (s3_privilege)."""
     if not hasattr(ctx, "exception_rows"):
-        have = read_bytes(ctx, EXCEPTIONS_PATH)
+        try:
+            have = read_bytes(ctx, EXCEPTIONS_PATH)
+        except Refuse as e:
+            ctx.exceptions_untrusted = str(e)
+            ctx.exception_rows = []
+            return ctx.exception_rows
         rows = [(" ".join(l.split("#", 1)[0].split()), "a row of " + EXCEPTIONS_PATH) for l in (have or b"").decode("utf-8", "replace").splitlines()]
         rows = [r for r in rows if r[0]] or [(x.replace(":", " "), "--exception " + x) for x in ctx.args.exception or []]
         for row, given in rows:
