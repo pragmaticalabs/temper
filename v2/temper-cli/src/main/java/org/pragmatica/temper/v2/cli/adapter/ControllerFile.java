@@ -85,7 +85,22 @@ public record ControllerFile(String url, String key) {
     }
 
     private static Result<ControllerFile> withKey(Map<String, String> lines, Path path, String url) {
-        return named(lines, "key", Refusal::auth, path).map(key -> new ControllerFile(url, key));
+        return named(lines, "key", Refusal::auth, path).flatMap(key -> headerSafe(key, path))
+                                                       .map(key -> new ControllerFile(url, key));
+    }
+
+    /// v302 F1: a key goes into the X-API-Key header, whose builder throws an exception quoting the value for a control
+    /// character. A key is printable ASCII without spaces (every temper-keys key is), refused here without the value.
+    private static Result<String> headerSafe(String key, Path path) {
+        return key.chars()
+                  .allMatch(ControllerFile::printableAscii)
+               ? Result.success(key)
+               : Refusal.auth("the key in " + path + " holds a character outside printable ASCII (value not shown)")
+                        .result();
+    }
+
+    private static boolean printableAscii(int c) {
+        return c > 0x20 && c < 0x7F;
     }
 
     private static Map<String, String> lines(String text) {
@@ -106,5 +121,11 @@ public record ControllerFile(String url, String key) {
         return Option.option(lines.get(name))
                      .filter(value -> !value.isBlank())
                      .toResult(refusal.apply("no " + name + " in " + path + " (a line " + name + "=...)"));
+    }
+
+    /// v302 N2: the key is never printed.
+    @Override
+    public String toString() {
+        return "ControllerFile[url=" + url + ", key=<redacted>]";
     }
 }

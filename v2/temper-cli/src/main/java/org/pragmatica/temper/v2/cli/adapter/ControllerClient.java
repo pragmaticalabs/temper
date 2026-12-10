@@ -223,4 +223,10 @@ public record ControllerClient(String baseUrl, String key, Duration timeout, Htt
                                                 .map(AlarmServedRead::id)
                                                 .toList());
     }
+
+    /// v302 N2: the key is never printed.
+    @Override
+    public String toString() {
+        return "ControllerClient[baseUrl=" + baseUrl + ", key=<redacted>, timeout=" + timeout + "]";
+    }
 }
