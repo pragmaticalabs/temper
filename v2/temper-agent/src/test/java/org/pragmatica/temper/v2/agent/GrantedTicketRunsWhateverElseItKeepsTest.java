@@ -22,7 +22,7 @@ class GrantedTicketRunsWhateverElseItKeepsTest {
 
         assertThat(book.entries()).hasSize(1);
         assertThat(book.entries().get(0).running()).isTrue();
-        assertThat(book.jobCgroups()).containsExactly(BookPaths.jobCgroup(FakeTickets.id("a00000000001")));
+        assertThat(book.jobCgroups(BookFixture.AGENT_CG)).containsExactly(BookFixture.AGENT_CG.jobCgroup(FakeTickets.id("a00000000001")));
         assertThat(book.sum()).isEqualTo(3 * GIB);
     }
 
@@ -31,7 +31,7 @@ class GrantedTicketRunsWhateverElseItKeepsTest {
         var book = JobBook.jobBook(BookStores.jsonStore(FakeTickets.empty().accepted("a00000000001", SEQ, 3 * GIB))).unwrap();
 
         assertThat(book.entries().get(0).running()).isFalse();
-        assertThat(book.jobCgroups()).isEmpty();
+        assertThat(book.jobCgroups(BookFixture.AGENT_CG)).isEmpty();
     }
 
     @Test

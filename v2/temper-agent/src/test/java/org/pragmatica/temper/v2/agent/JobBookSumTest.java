@@ -62,7 +62,7 @@ class JobBookSumTest {
     void onlyATicketWithAGrantNamesAJobCgroup() {
         var book = read(FakeTickets.empty().accepted("a00000000001", 1, GIB).granted("g00000000001", GIB));
 
-        assertThat(book.jobCgroups()).containsExactly(BookPaths.jobCgroup(FakeTickets.id("g00000000001")));
+        assertThat(book.jobCgroups(BookFixture.AGENT_CG)).containsExactly(BookFixture.AGENT_CG.jobCgroup(FakeTickets.id("g00000000001")));
     }
 
     @Test

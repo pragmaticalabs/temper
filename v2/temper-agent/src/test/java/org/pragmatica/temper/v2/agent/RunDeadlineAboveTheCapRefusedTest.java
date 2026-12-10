@@ -27,7 +27,7 @@ class RunDeadlineAboveTheCapRefusedTest {
 
     @Test
     void theRefusalIsDecidedBeforeAnyHostFileIsRead(@TempDir Path root) {
-        var admission = Admission.admission(FakeHost.under(root).files(), org.pragmatica.temper.v2.agent.adapter.BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT, BookFixture.A).unwrap();
+        var admission = Admission.admission(FakeHost.under(root).files(), org.pragmatica.temper.v2.agent.adapter.BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT_CG, BookFixture.A).unwrap();
         var above = BookFixture.offer("t00000000001", GIB, false, Option.some(Integer.MAX_VALUE));
 
         assertThat(admission.decide(above, Option.none()).unwrap()).isEqualTo(Decision.refused(above, Refusal.RUN_DEADLINE_OVER_MAX));

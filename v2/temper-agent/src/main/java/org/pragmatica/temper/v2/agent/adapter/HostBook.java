@@ -12,6 +12,7 @@ import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.entry.JobBook;
 import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.guard.Guards;
+import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.seam.DiskProbe;
 import org.pragmatica.temper.v2.agent.seam.HostFiles;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
@@ -33,7 +34,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// nothing: the offer is neither accepted nor refused, and the controller offers it again.
 public record HostBook(HostFiles files,
                        TicketStore tickets,
-                       String agentCgroup,
+                       AgentCgroup agentCgroup,
                        DiskProbe disk,
                        TermsSource terms,
                        BookWriter writer,
@@ -42,7 +43,7 @@ public record HostBook(HostFiles files,
                        Consumer<TicketAlarm> alarms) implements JobBook {
     public HostBook(HostFiles files,
                     TicketStore tickets,
-                    String agentCgroup,
+                    AgentCgroup agentCgroup,
                     DiskProbe disk,
                     TermsSource terms,
                     BookWriter writer,
@@ -63,7 +64,7 @@ public record HostBook(HostFiles files,
 
     public static HostBook hostBook(HostFiles files,
                                     TicketStore tickets,
-                                    String agentCgroup,
+                                    AgentCgroup agentCgroup,
                                     DiskProbe disk,
                                     TermsSource terms,
                                     BookWriter writer,

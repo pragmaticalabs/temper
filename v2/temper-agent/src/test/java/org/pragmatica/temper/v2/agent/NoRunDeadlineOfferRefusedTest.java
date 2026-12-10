@@ -19,7 +19,7 @@ class NoRunDeadlineOfferRefusedTest {
     @Test
     void anOfferWhoseSpecHasNoRunDeadlineIsRefusedOnAHostWithRoomAndNoHostFilesAreRead(@TempDir Path root) {
         // the root holds no files: a decision that read the host would fail, not refuse
-        var admission = Admission.admission(FakeHost.under(root).files(), BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT, BookFixture.A).unwrap();
+        var admission = Admission.admission(FakeHost.under(root).files(), BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT_CG, BookFixture.A).unwrap();
         var offer = BookFixture.offer("t00000000001", GIB, false, Option.none());
 
         assertThat(admission.decide(offer, Option.none()).unwrap()).isEqualTo(Decision.refused(offer, Refusal.NO_RUN_DEADLINE));

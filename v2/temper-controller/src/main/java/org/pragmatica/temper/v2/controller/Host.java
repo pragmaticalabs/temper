@@ -10,7 +10,9 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// One `hosts` row and its table (§3.2). `epoch` is the latest epoch issued to the host; it is live only while the state is
 /// `ACTIVE` or `DRAINING`, and a readmit issues the next one at the host's next poll, so an epoch number is never reused.
 /// `hNominal` is `H_nominal = Q - A` (AD4, §4.3): the poll of S1's protocol does not carry it (it arrives with T2), so it is an
-/// explicit field the Fleet slice writes (MARKED: not from `PollBody`).
+/// explicit field the Fleet slice writes (MARKED: not from `PollBody`). It is fixed by the first poll that knows the headroom: a first poll that lists
+/// `headroom-unknown` stores 0, and 0 means "not yet known" (MARKED GUESS: no host has `Q - A = 0` in service), so the first poll that does not list it
+/// sets it (`reported`); once set it never moves.
 public record Host(HostName name,
                    HostState state,
                    long hNominal,
@@ -49,11 +51,18 @@ public record Host(HostName name,
                      .isPresent();
     }
 
+    /// The host's latest poll lists `headroom-unknown`: the agent could not read its headroom, so the host has no capacity to place anything on.
+    public boolean headroomUnknown() {
+        return report.filter(last -> last.localAlarms()
+                                         .contains(Alarms.HEADROOM_UNKNOWN))
+                     .isPresent();
+    }
+
     /// The fields the poll writes (§3.2): `last_poll` and what the controller's functions read of the report.
     public Host reported(PollBody poll, Statement statement, UtcInstant at) {
         return new Host(name,
                         state,
-                        hNominal,
+                        nominalAfter(poll),
                         epoch,
                         Option.some(at),
                         tunnel,
@@ -63,6 +72,13 @@ public record Host(HostName name,
                                                   statement.revokedHeld(),
                                                   report,
                                                   at)));
+    }
+
+    private long nominalAfter(PollBody poll) {
+        return hNominal == 0 && !poll.localAlarms()
+                                     .contains(Alarms.HEADROOM_UNKNOWN)
+               ? poll.h()
+               : hNominal;
     }
 
     /// This poll found a reservation that holds the host: the report keeps `at` as `reservedAt`.

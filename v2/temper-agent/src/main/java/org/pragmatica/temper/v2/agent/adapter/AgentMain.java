@@ -25,8 +25,8 @@ import org.pragmatica.temper.v2.agent.book.Revocation;
 import org.pragmatica.temper.v2.agent.entry.FaultHook;
 import org.pragmatica.temper.v2.agent.entry.PollLoop;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
+import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.CgroupMount;
-import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.mutate.adapter.MutateProcess;
 import org.pragmatica.temper.v2.agent.unit.IdentityStop;
 import org.pragmatica.temper.v2.agent.unit.JobStart;
@@ -143,11 +143,17 @@ public sealed interface AgentMain {
     private static Result<PollLoop> assembled(Map<String, String> env, Path host, AgentSeams seams) {
         return Result.all(AgentEnvironment.read(env),
                           AgentEnvironment.stateDir(env),
-                          AgentEnvironment.unitArgv(env))
-                     .map((config, dir, argv) -> loop(config, dir, argv, host, seams));
+                          AgentEnvironment.unitArgv(env),
+                          AgentCgroup.read(HostAdapters.rootedFiles(host)))
+                     .map((config, dir, argv, agent) -> loop(config, dir, argv, agent, host, seams));
     }
 
-    private static PollLoop loop(AgentConfig config, Path dir, UnitArgv plain, Path host, AgentSeams seams) {
+    private static PollLoop loop(AgentConfig config,
+                                 Path dir,
+                                 UnitArgv plain,
+                                 AgentCgroup agent,
+                                 Path host,
+                                 AgentSeams seams) {
         var runner = seams.runner();
         var argv = plain.withLayout(UnitArgv.Layout.layout(dir.resolve("ws").toString(),
                                                            dir.resolve("mirror").toString(),
@@ -165,8 +171,9 @@ public sealed interface AgentMain {
         var identities = UnitIdentityFile.unitIdentityFile(onDisk);
         var stop = seams.stopping().apply(IdentityStop.identityStop(runner, argv.manager(), identities));
         var window = RunWindow.runWindow(ticketFiles,
-                                         WindowAdapters.reader(host, runner, HostClock.system()));
-        var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop);
+                                         WindowAdapters.reader(host, runner, HostClock.system()),
+                                         agent);
+        var starter = UnitStarter.unitStarter(runner, argv.manager(), argv, identities, stop, agent);
         var unknowns = Unknowns.unknowns();
         var failures = Failures.failures();
         Consumer<TicketAlarm> alarms = ((Consumer<TicketAlarm>) failures::record).andThen(seams.alarms());
@@ -228,7 +235,7 @@ public sealed interface AgentMain {
         return PollLoop.pollLoop(HostPollSource.hostPollSource(files,
                                                                tickets,
                                                                bytes,
-                                                               Cgroups.AGENT,
+                                                               agent,
                                                                disk,
                                                                terms,
                                                                refusals,
@@ -242,7 +249,7 @@ public sealed interface AgentMain {
                                  HttpPollTransport.httpPollTransport(client, config.controller(), config.key(), hooks),
                                  HostBook.hostBook(files,
                                                    tickets,
-                                                   Cgroups.AGENT,
+                                                   agent,
                                                    disk,
                                                    terms,
                                                    writer,

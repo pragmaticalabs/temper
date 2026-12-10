@@ -45,7 +45,7 @@ class RunWindowTest {
         static Run granted(Path root, boolean isolated) {
             var host = baselineHost(root, isolated);
             var tickets = FakeTickets.empty();
-            var window = RunWindow.runWindow(tickets, host.reader());
+            var window = RunWindow.runWindow(tickets, host.reader(), BookFixture.AGENT_CG);
 
             tickets.file("700000000000", BookPaths.GRANT, window.grantText(1, 3, 100).unwrap());
             return new Run(host, tickets, window);
@@ -191,7 +191,7 @@ class RunWindowTest {
         var run = Run.granted(root, false);
         run.host().own(neighbour, 0, 0);
         var seen = new ArrayList<String>();
-        var sealing = RunWindow.runWindow(run.tickets(), run.host().readerOver(recording(run.host(), seen)));
+        var sealing = RunWindow.runWindow(run.tickets(), run.host().readerOver(recording(run.host(), seen)), BookFixture.AGENT_CG);
 
         Files.delete(run.host().onDisk(HostPath.CGROUP_MEMORY_EVENTS.in(neighbour).unwrap()));
         run.host().vmstat(11).root("user.slice", 5, 1);
@@ -205,7 +205,7 @@ class RunWindowTest {
     void theSealReadsOnlyTheRootChildrenTheQueueTheDockerUnitItsServiceCgroupAndTheRunsOwnCgroups(@TempDir Path root) {
         var run = Run.granted(root, true);
         var seen = new ArrayList<String>();
-        var sealing = RunWindow.runWindow(run.tickets(), run.host().readerOver(recording(run.host(), seen)));
+        var sealing = RunWindow.runWindow(run.tickets(), run.host().readerOver(recording(run.host(), seen)), BookFixture.AGENT_CG);
 
         sealing.atSeal(ID, true, FAILED).unwrap();
 
@@ -230,7 +230,7 @@ class RunWindowTest {
         assertThat(plain.seal(OOM)).isEqualTo(WindowKills.OOMD);
         assertThat(isolated.window().atSeal(ID, true, OOM).unwrap().kills()).isEqualTo(WindowKills.OWN);
         assertThat(isolated.window().atSeal(ID, false, OOM).unwrap().kills()).isEqualTo(WindowKills.OOMD);
-        assertThat(BookPaths.isoCgroup(ID)).isEqualTo(ISO);
+        assertThat(BookFixture.AGENT_CG.isoCgroup(ID)).isEqualTo(ISO);
     }
 
     @Test
@@ -246,7 +246,7 @@ class RunWindowTest {
     @Test
     void aSealWithoutAGrantFileHasNoBaselineAndFails(@TempDir Path root) {
         var host = baselineHost(root, false);
-        var window = RunWindow.runWindow(FakeTickets.empty().bare("700000000000"), host.reader());
+        var window = RunWindow.runWindow(FakeTickets.empty().bare("700000000000"), host.reader(), BookFixture.AGENT_CG);
 
         assertThat(window.atSeal(ID, false, FAILED).isFailure()).isTrue();
     }
@@ -254,7 +254,7 @@ class RunWindowTest {
     @Test
     void aGrantFileWithoutABaselineFailsNeverReadsAsAZeroBaseline(@TempDir Path root) {
         var host = baselineHost(root, false);
-        var window = RunWindow.runWindow(FakeTickets.empty().granted("700000000000", 100), host.reader());
+        var window = RunWindow.runWindow(FakeTickets.empty().granted("700000000000", 100), host.reader(), BookFixture.AGENT_CG);
 
         assertThat(window.atSeal(ID, false, FAILED).isFailure()).isTrue();
     }
@@ -275,7 +275,7 @@ class RunWindowTest {
     }
 
     private static boolean grantFails(WindowFixture host) {
-        return RunWindow.runWindow(FakeTickets.empty(), host.reader()).grantText(1, 3, 100).isFailure();
+        return RunWindow.runWindow(FakeTickets.empty(), host.reader(), BookFixture.AGENT_CG).grantText(1, 3, 100).isFailure();
     }
 
     @Test
@@ -296,7 +296,7 @@ class RunWindowTest {
 
     @Test
     void theProductionRunWindowReadsTheHostFromTheRootAndTheSystemClock() {
-        var reader = RunWindow.runWindow(FakeTickets.empty(), WindowAdapters.reader(java.nio.file.Path.of("/"), HostAdapters.boundedRunner(java.time.Duration.ofSeconds(30)), HostClock.system())).reader();
+        var reader = RunWindow.runWindow(FakeTickets.empty(), WindowAdapters.reader(java.nio.file.Path.of("/"), HostAdapters.boundedRunner(java.time.Duration.ofSeconds(30)), HostClock.system()), BookFixture.AGENT_CG).reader();
 
         assertThat(reader.files().present("/etc/hosts").unwrap()).isTrue();
         assertThat(Duration.between(reader.clock().instant(), Instant.now()).abs()).isLessThan(Duration.ofMinutes(1));
