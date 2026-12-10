@@ -44,6 +44,8 @@ import subprocess
 import sys
 
 ROOT_IO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib", "root-io"))
+# The ledger grammar's one definition, beside root-io in the same ops/v2 tree (C-V2-LAYOUT): its `rows_digest` is field 3 of every ledger line (C-SWITCH-R10c1).
+LEDGER_FORM = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gate", "lib", "ledger_form.py"))
 TEMPER = "temper"
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "dpkg-query": "/usr/bin/dpkg-query", "systemctl": "/usr/bin/systemctl", "setpriv": "/usr/bin/setpriv",
@@ -54,6 +56,7 @@ DOCKER_PACKAGES = ("docker-ce", "docker-ce-cli", "docker-ce-rootless-extras")  #
 APPARMOR_PROFILES = "/sys/kernel/security/apparmor/profiles"
 INPUT_DIR = "/etc/temper"
 ROWS_PATH, TERMS_PATH, LEDGER = INPUT_DIR + "/host-gates.rows", INPUT_DIR + "/terms", INPUT_DIR + "/ledger"
+EXCEPTIONS_PATH = INPUT_DIR + "/exceptions"  # the provisioner's (C-SWITCH-R10): read here only to fold into field 3 of the ledger line (C-SWITCH-R10c1)
 PROVISIONED = INPUT_DIR + "/provisioned"
 MEMINFO_SEAM = "/proc/meminfo"  # only the NAME of the live-memory file a fake root gives temper-terms as its --meminfo-file: this script never opens it
 Q_MIN = 8 << 30
@@ -207,6 +210,15 @@ def real_root(root):
 
 def md5(data):
     return hashlib.md5(data).hexdigest()
+
+
+def rows_digest(rows, exceptions):
+    """Field 3 of a ledger line: ledger_form.rows_digest (C-SWITCH-R10c1), run from the source of LEDGER_FORM (the tree root-io comes from; no import system,
+    so no bytecode cache): the rows' md5, with the exceptions file folded in when it holds bytes."""
+    namespace = {"__name__": "ledger_form"}
+    with open(LEDGER_FORM, "rb") as f:
+        exec(compile(f.read(), LEDGER_FORM, "exec", dont_inherit=True), namespace)
+    return namespace["rows_digest"](rows, exceptions or b"")
 
 
 # ---- root-io: the one way this script reads the trusted host or writes it --------------------------------------------------------
@@ -430,11 +442,11 @@ def ledger_lines(ctx):
 
 
 def installed_digests(ctx):
-    """(md5 of the rows, md5 of the terms) as INSTALLED, read back through root-io"""
+    """(field 3: the rows with the exceptions file folded in (C-SWITCH-R10c1), md5 of the terms) as INSTALLED, read back through root-io"""
     rows = read_bytes(ctx, ROWS_PATH)
     if rows is None:
         raise Refuse("%s is absent: the provisioner has not installed the rows" % ROWS_PATH)
-    return md5(rows), md5(read_bytes(ctx, TERMS_PATH) or b"")
+    return rows_digest(rows, read_bytes(ctx, EXCEPTIONS_PATH)), md5(read_bytes(ctx, TERMS_PATH) or b"")
 
 
 def file_state(ctx, row, want):

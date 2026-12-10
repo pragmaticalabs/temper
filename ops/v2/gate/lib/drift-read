@@ -752,23 +752,33 @@ def md5_nofollow(path):
 
 
 def load_ledger_form():
-    """`ledger_last_line`, from the source of LEDGER_FORM that `trusted` returned (root-owned, a regular file, not group- or other-writable),
+    """{name: function} of LEDGER_FORM (`ledger_last_line`, `rows_digest`), from the source that `trusted` returned (root-owned, a regular file, not group- or other-writable),
     run from those bytes: the import system is never used, so no bytecode cache is read or written (the way temper-gate loads it). A source
     that does not compile or lacks the function is an unforeseen exception: collect() reports the class unread."""
     source = trusted(LEDGER_FORM)
     namespace = {"__name__": "ledger_form"}
     exec(compile(source, LEDGER_FORM, "exec", dont_inherit=True), namespace)
-    return namespace["ledger_last_line"]
+    return {name: namespace[name] for name in ("ledger_last_line", "rows_digest")}
+
+
+def installed_rows_digest(rows_digest):
+    """Field 3 as installed (C-SWITCH-R10c1): ledger_form.rows_digest of the rows and of EXCEPTIONS (absent is empty), both read without following a link."""
+    got = host_read(EXCEPTIONS, "nofollow")
+    if got.state not in (READ, ABSENT):
+        raise Unread("cannot read %s: %s" % (EXCEPTIONS, got.why))
+    return rows_digest(need(INPUTS[0], "nofollow").data, got.data if got.state == READ else b"")
 
 
 def ledger_rules(o, pin, take):
-    last = load_ledger_form()(need(LEDGER).data)
+    form = load_ledger_form()
+    last = form["ledger_last_line"](need(LEDGER).data)
     if last is None:
         raise Unread("ledger is not well formed (a line, or the ending newline)")
     md5_rows, md5_terms, rev = last
-    for path, want in zip(INPUTS, (md5_rows, md5_terms)):
-        if md5_nofollow(path) != want:
-            raise Refused("installed input %s: md5 is not the ledger's last line" % path)
+    if installed_rows_digest(form["rows_digest"]) != md5_rows:
+        raise Refused("installed input %s (with %s folded in): md5 is not the ledger's last line" % (INPUTS[0], EXCEPTIONS))
+    if md5_nofollow(INPUTS[1]) != md5_terms:
+        raise Refused("installed input %s: md5 is not the ledger's last line" % INPUTS[1])
     if take:
         return
     if pin is None:
