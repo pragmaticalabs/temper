@@ -19,6 +19,7 @@ import org.pragmatica.temper.v2.agent.adapter.BookStores;
 import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
+import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Partitions;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -68,6 +69,15 @@ class AgentCgroupFromTheKernelTest {
                                              alarm -> {});
     }
 
+    /// The poll of `epoch`: it must commit (an assertion, so a poll that fails is a red test and not an exception).
+    private static PollBody committed(HostPollSource source, long epoch) {
+        var polled = source.snapshot(epoch);
+
+        assertThat(polled.isSuccess()).as("the poll commits: the host is alive").isTrue();
+
+        return polled.unwrap();
+    }
+
     private static void remove(Path root, String hostPath) throws IOException {
         Files.delete(root.resolve("." + hostPath).normalize());
     }
@@ -88,7 +98,7 @@ class AgentCgroupFromTheKernelTest {
         var max = Long.parseLong(agentFile("queue-memory.max.txt").trim());
         var residue = Math.max(0, queue - agent);
 
-        var body = source(bigboy(root)).snapshot(1).unwrap();
+        var body = committed(source(bigboy(root)), 1);
 
         assertThat(body.localAlarms()).isEmpty();
         assertThat(body.pinnedResidue()).isEqualTo(residue);
@@ -102,8 +112,8 @@ class AgentCgroupFromTheKernelTest {
         var jobs = AgentCgroup.read(bigboy(root).files()).unwrap();
         var tickets = FakeTickets.empty().accepted("g00000000001", 1, GIB).granted("g00000000001", GIB);
         var host = bigboy(root).cgroup(jobs.jobCgroup(FakeTickets.id("g00000000001")), MIB, FakeHost.stat(0, 0, 0, 0, 0));
-        var without = source(bigboy(root.resolve("without")), tickets).snapshot(1).unwrap();
-        var with = source(host, tickets).snapshot(1).unwrap();
+        var without = committed(source(bigboy(root.resolve("without")), tickets), 1);
+        var with = committed(source(host, tickets), 1);
 
         assertThat(with.pinnedResidue()).as("the job's 1 MiB is the job's, not the residue's").isEqualTo(without.pinnedResidue() - MIB);
     }
@@ -170,10 +180,7 @@ class AgentCgroupFromTheKernelTest {
         var path = HostPath.CGROUP_MEMORY_CURRENT.in(BigboyCapture.UNIT).unwrap();
 
         remove(root, path);
-        var polled = source(host).snapshot(1);
-
-        assertThat(polled.isSuccess()).as("the poll commits: the host is alive").isTrue();
-        var body = polled.unwrap();
+        var body = committed(source(host), 1);
 
         assertThat(body.h()).as("no capacity").isZero();
         assertThat(body.free()).isZero();
@@ -188,7 +195,7 @@ class AgentCgroupFromTheKernelTest {
         var host = bigboy(root);
 
         remove(root, HostPath.CGROUP_MEMORY_MAX.in(Cgroups.QUEUE).unwrap());
-        var body = source(host).snapshot(1).unwrap();
+        var body = committed(source(host), 1);
 
         assertThat(body.h()).isZero();
         assertThat(body.localAlarms()).contains(HEADROOM_UNKNOWN);
@@ -201,9 +208,9 @@ class AgentCgroupFromTheKernelTest {
         var source = source(host);
 
         remove(root, path);
-        assertThat(source.snapshot(1).unwrap().h()).as("while the read fails").isZero();
+        assertThat(committed(source, 1).h()).as("while the read fails").isZero();
         host.file(path, agentFile("agent-memory.current.txt"));
-        var body = source.snapshot(2).unwrap();
+        var body = committed(source, 2);
 
         assertThat(body.h()).as("nothing is frozen at the unknown poll").isPositive();
         assertThat(body.free()).isPositive();
@@ -217,7 +224,7 @@ class AgentCgroupFromTheKernelTest {
 
         remove(root, HostPath.CGROUP_MEMORY_CURRENT.in(BigboyCapture.UNIT).unwrap());
         remove(root, HostPath.CGROUP_MEMORY_STAT.in(BigboyCapture.UNIT).unwrap());
-        var body = source(host).snapshot(1).unwrap();
+        var body = committed(source(host), 1);
 
         assertThat(body.localAlarms()).allMatch(text -> !text.contains("\n") && text.length() <= Failures.WIDTH);
     }
