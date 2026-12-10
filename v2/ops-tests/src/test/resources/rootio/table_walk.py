@@ -99,7 +99,7 @@ elif mode == "mirror":
     if HostId is not None and hid != [ns["HOST_ID"].pattern]:
         bad.append("MIRROR temper-install HOST_ID %r but root-io's HostId grammar is %r (C-STK-R2: one grammar)" % (hid, ns["HOST_ID"].pattern))
     for const, pin in (("TEMPERD", "user"), ("UNIT_NAME", "unit"), ("PG", "pg_name"), ("PG_LABEL", "pg_label"), ("PG_IMAGE", "pg_image"),
-                       ("HEALTH_URL", "health_url"), ("TERRA", "binary")):
+                       ("HEALTH_URL", "health_url"), ("CONTROLLER", "controller_link")):
         if const not in got:
             bad.append("MIRROR temper-install defines no constant %s (pin %s)" % (const, pin))
         elif (got[const],) != tuple(pins.get(pin, ())):

@@ -95,7 +95,7 @@ class TemperdTerraTest {
 
     /// temperd is neither root nor in root's group, so only the other-read bit lets it read terra
     @ParameterizedTest(name = "terra {0}")
-    @ValueSource(strings = {"r--------", "r--r-----", "-w-r--r--"})
+    @ValueSource(strings = {"r--------", "r--r-----"})
     void aTerraTemperdCannotReadIsRefused(String perms) throws Exception {
         var fx = InstallFixture.forTemperd(work);
 
@@ -108,7 +108,7 @@ class TemperdTerraTest {
         var fx = InstallFixture.forTemperd(work);
 
         chmod(fx.terra().getParent().getParent(), "r-xr-x---");
-        refused(fx, "not readable by temperd");
+        refused(fx, "not searchable by temperd");
     }
 
     @Test
