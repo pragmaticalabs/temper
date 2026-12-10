@@ -103,7 +103,7 @@ class ProvisionMutantTest {
                 edit("S3 reads 83 (unread) as green", "    if r.returncode != 0:\n        said_by", "    if r.returncode not in (0, 83):\n        said_by",
                      ProvisionSeedScenarios::anUnreadReaderIsRefused, "s3Unread rc"),
                 edit("S3 runs the working-tree drift-read", "    code = source_bytes(ctx, \"gate/lib/drift-read\")", "    code = open(os.path.join(ctx.args.src, \"ops/v2/gate/lib/drift-read\"), \"rb\").read()",
-                     ProvisionSeedScenarios::theReaderIsLoadedFromTheTipCommit, "s3Commit rc"),
+                     ProvisionSeedScenarios::theReaderIsLoadedFromTheTipCommit, "s3Commit refused by S3"),  // #307 F2: the LIB move's checkout gate refuses the dirty tree too (rc 3), so S3 not refusing is what fires
                 edit("the foreign uid check removed", "        if passwd(ctx, name) is not None and not is_ours(ctx, name):", "        if False:",
                      ProvisionScenarios::foreignTemperRefused, "foreignTemperRefused r rc"),
                 edit("the seed-host presence check removed", "    if listing.get(\"provision/seed-host\", 0) & 0o111 == 0:", "    if False:",
@@ -116,8 +116,8 @@ class ProvisionMutantTest {
                 edit("sudoers installed before visudo", "    ctx.run(\"visudo\", \"--check\", \"--file\", ctx.p(copy))\n    put_file(ctx, SUDOERS, SUDOERS_LINE.encode(), 0o440)\n",
                      "    put_file(ctx, SUDOERS, SUDOERS_LINE.encode(), 0o440)\n    ctx.run(\"visudo\", \"--check\", \"--file\", ctx.p(copy))\n",
                      ProvisionScenarios::visudoGuardsTheLine, "a rejected sudoers copy leaves no final file"),
-                edit("the gate step never reports SKIP", "    if st != \"DO\":\n        return st, d or \"temper-v2 tree\", \"\"", "    if st == \"REFUSE\":\n        return st, d, \"\"",
-                     ProvisionScenarios::secondRunSkips, "secondRunSkips acts nothing"),
+                edit("the gate step never reports SKIP", "    return \"SKIP\", \"LIB is the tree of the ledgered tip %s\" % a.tip, \"\"", "    return \"DO\", \"LIB is the tree of the ledgered tip %s\" % a.tip, \"\"",
+                     ProvisionScenarios::secondRunSkips, "secondRunSkips r rc"),  // #307 F2: no in-place LIB path, so a DO with no move fails the run (it acted nothing before)
                 edit("the ledger's first two md5s swapped", "[\"provision\", *installed_digests(ctx), rows_revision(s)", "[\"provision\", *installed_digests(ctx)[::-1], rows_revision(s)",
                      ProvisionScenarios::result, "result ledger md5 rows (the substituted bytes as installed)"),
                 edit("the allow lists keep temper and the v1 login", " | {\"root\"}) - {TEMPER, TPC, V1_LOGIN})", " | {\"root\"}))",
@@ -199,8 +199,8 @@ class ProvisionMutantTest {
                      ProvisionTermsScenarios::aOneStepChangeAppendsOneLine, "R one step change appends one line"),
                 edit("md-P11 a full SKIP rerun appends a line", "    return \"SKIP\", \"no host byte changes: no ledger line\", \"\"", "    return \"DO\", \"append\", \"\"",
                      ProvisionTermsScenarios::aRerunWhoseEveryStepIsSkippedAppendsNoLedgerLine, "R skip rerun ledger step"),
-                edit("md-P12 the tip counts as a host byte", "    if ours[-1][1:3] != list(installed_digests(ctx)):", "    if ours[-1][1:] != ledger_fields(ctx, s)[1:]:",
-                     ProvisionTermsScenarios::aRerunAtANewTipThatChangesNoHostByteAppendsNoLedgerLine, "R no byte ledger unchanged"),
+                // md-P12 ("the tip counts as a host byte") retired in v310: the ledger step compares the last line only at the ledgered tip (any other tip is a gated move that
+                // writes its own line), where the tip and the rows revision are equal by construction, so the mutant is equivalent.
                 edit("md-P13 the last provision line is not compared", "    if ours[-1][1:3] != list(installed_digests(ctx)):", "    if False:",
                      ProvisionTermsScenarios::aRowsRewriteAfterTheLastLineIsRecordedByTheRerun, "R again appends one line"),
                 edit("md-P14 the rows revision is not the unsubstituted rows' md5", "    return md5(s[\"rows\"])\n", "    return md5(s[\"rows\"] + b\"\\n\")\n", ProvisionScenarios::result,

@@ -111,6 +111,20 @@ class GateInputsTest {
         assertThat(Files.readAllLines(dir.resolve("etc/temper/ledger"))).hasSize(2);
     }
 
+    /// #307 CTO pick (a): a fresh host's ledger is [provision (the bootstrap's LIB line: md5s of nothing, the inputs not yet installed), seed-host, provision].
+    /// The gate reads the LAST line: the shape passes, and line 1 is never read as the inputs' md5s.
+    @Test
+    void theFreshLedgerShape_provisionSeedHostProvision_passesOnItsLastLine() throws Exception {
+        var ledger = dir.resolve("etc/temper/ledger");
+        var nothing = "d41d8cd98f00b204e9800998ecf8427e";
+
+        Files.writeString(ledger, "2026-12-04T00:00:00Z provision %s %s rev0 %s\n".formatted(nothing, nothing, GateFixture.SHA));
+        host.install("seed-host").install("provision");
+
+        assertThat(Files.readAllLines(ledger).stream().map(l -> l.split(" ")[1]).toList()).containsExactly("provision", "seed-host", "provision");
+        assertThat(host.run("--check", "reboot").rc()).as("the last line governs").isZero();
+    }
+
     @Test
     void aHostBeforeItsFirstAct_is83_neverZero() throws Exception {
         Files.delete(dir.resolve("etc/temper/ledger"));

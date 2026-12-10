@@ -1,6 +1,8 @@
 package org.pragmatica.temper.v2.ops.provision;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,8 +12,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import com.sun.net.httpserver.HttpServer;
 import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 
@@ -133,6 +137,8 @@ final class ProvisionFixture {
 
         // root-io refuses a source with a group-writable directory, and a git object directory takes the host's umask (0002 on a build host).
         tightenDirectories(src);
+        // a LIB move runs root-io checkout-state, which walks .git/HEAD, the refs and every ops/v2 file as trusted: a file the host umask made 0664 is refused like a directory
+        stripGroupAndOtherWrite(src);
 
         return out;
     }
@@ -170,7 +176,13 @@ final class ProvisionFixture {
                 fi
                 [ -e "$W/seed.fail" ] && { echo "seed-host: partial write" >&2; exit 1; }
                 # the line describes the installed bytes (lane-sh-c's I7): `<utc> seed-host <md5 rows> <md5 terms> <rev> <tip>`
-                echo "2026-01-01T00:00:00Z seed-host $(md5sum < "$R/etc/temper/host-gates.rows" | cut -d' ' -f1) $(md5sum < "$R/etc/temper/terms" | cut -d' ' -f1) $REV $TIP" >> "$R/etc/temper/ledger"
+                RM=$(md5sum < "$R/etc/temper/host-gates.rows" | cut -d' ' -f1); TM=$(md5sum < "$R/etc/temper/terms" | cut -d' ' -f1)
+                # I8, as the real seed-host (SeedHostPlanTest pins it): a rerun with the same argv whose last seed-host line still describes the installed rows
+                # and terms changes nothing and appends no line ("DONE restarted only"); a stop after its append and before the provisioner's stage record is such a rerun
+                LASTSEED=$(grep ' seed-host ' "$R/etc/temper/ledger" 2>/dev/null | tail -1 | cut -d' ' -f3,4)
+                if [ -f "$W/seed.applied" ] && [ "$(cat "$W/seed.applied")" = "$ARGV" ] && [ "$LASTSEED" = "$RM $TM" ]; then echo "DONE restarted only: no ledger line"; exit 0; fi
+                echo "2026-01-01T00:00:00Z seed-host $RM $TM $REV $TIP" >> "$R/etc/temper/ledger"
+                printf '%s' "$ARGV" > "$W/seed.applied"
                 """);
         Files.setPosixFilePermissions(seed, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
@@ -641,6 +653,20 @@ final class ProvisionFixture {
     boolean tamperTerms;
     boolean tamperRows;
     boolean hooked;
+
+    /// Test hook (LIB move): while on, root-io is told to send itself SIGTERM after its 3rd host change whenever it installs into LIB.prev, so the build beside LIB stops
+    /// half-way. Taken per run (the flag file `beside.kill` in the work directory), so a test can stop one run and let the next pass.
+    void killBuildBesideLib(boolean on) throws IOException {
+        hooked = true;
+
+        var flag = work.resolve("beside.kill");
+
+        if (on) {
+            Files.writeString(flag, "");
+        } else {
+            Files.deleteIfExists(flag);
+        }
+    }
     String sudoUser = "owner";
 
     /// Test hook: like [#tamperTermsAfterWrite], for the rows (a host-side change between the etc write and the ledger step).
@@ -649,9 +675,31 @@ final class ProvisionFixture {
     }
 
     /// Test hook: root-io is wrapped so that, while the flag file `ledger.fail` exists in the work directory, `ledger-append` fails (rc 13) and writes nothing:
-    /// the disk-full or killed-before-the-append case. Taken per run, so a test can fail one run and let the next pass.
+    /// the disk-full or killed-before-the-append case. Taken per run, so a test can fail one run and let the next pass. The file may hold a number k: the first k
+    /// appends (counted in `ledger.seen` while the flag exists) pass, so a fresh run's bootstrap line (CTO pick (a)) can pass and the ledger step's fail.
     void failLedgerAppendWhileFlagged() {
         hooked = true;
+    }
+
+    /// Test hook (CTO pick (a), a stop at each write of a run): root-io is wrapped so that the `n`th call of a writing verb (counted over the run, 1-based) fails
+    /// (rc 13) before it runs, so the host is left exactly as a stop between two writes leaves it; `stop.where` names the verb and its last argument. The hook is
+    /// taken off by [#noStop], so the next run is the resume.
+    void stopBeforeWrite(int n) throws IOException {
+        hooked = true;
+        Files.writeString(work.resolve("stop.at"), Integer.toString(n));
+        Files.deleteIfExists(work.resolve("stop.seen"));
+        Files.deleteIfExists(work.resolve("stop.where"));
+    }
+
+    void noStop() throws IOException {
+        Files.deleteIfExists(work.resolve("stop.at"));
+    }
+
+    /// The verb and last argument the [#stopBeforeWrite] hook stopped before, or null when the run made fewer writes.
+    String stoppedBefore() throws IOException {
+        var where = work.resolve("stop.where");
+
+        return Files.exists(where) ? Files.readString(where).strip() : null;
     }
 
     /// The owner's login user as the provisioner sees it: the SUDO_USER of its environment ("owner" unless a test says otherwise; null = unset).
@@ -672,9 +720,30 @@ final class ProvisionFixture {
         Files.move(rootIo, real, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         Files.writeString(rootIo, """
                 #!/bin/bash
+                W="$(dirname "$0")/../../.."
                 for a in "$@"; do
-                  if [ "$a" = ledger-append ] && [ -e "$(dirname "$0")/../../../ledger.fail" ]; then echo "FAIL: ledger-append: no space left (test hook)" >&2; exit 13; fi
+                  if [ "$a" = ledger-append ] && [ -e "$W/ledger.fail" ]; then
+                    n=$(( $(cat "$W/ledger.seen" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$W/ledger.seen"
+                    k=$(cat "$W/ledger.fail"); [ "$n" -gt "${k:-0}" ] && { echo "FAIL: ledger-append: no space left (test hook)" >&2; exit 13; }
+                  fi
                 done
+                if [ -e "$W/stop.at" ]; then
+                  for a in "$@"; do
+                    case "$a" in
+                      write|mkdir|install-from-commit|exchange|ledger-append|remove|symlink|install-archive|host-exec)
+                        n=$(( $(cat "$W/stop.seen" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$W/stop.seen"
+                        if [ "$n" = "$(cat "$W/stop.at")" ]; then echo "$a ${!#}" > "$W/stop.where"; echo "FAIL: stopped before $a ${!#} (test hook)" >&2; exit 13; fi
+                        break;;
+                      canon|read|show-from-commit|host-read|is-ancestor|checkout-state) break;;
+                    esac
+                  done
+                fi
+                ic=0; beside=0
+                for a in "$@"; do
+                  [ "$a" = install-from-commit ] && ic=1
+                  case "$a" in */temper-v2.prev) beside=1;; esac
+                done
+                if [ "$ic" = 1 ] && [ "$beside" = 1 ] && [ -e "$(dirname "$0")/../../../beside.kill" ]; then exec "$(dirname "$0")/root-io.real" --seam-term-after 3 "$@"; fi
                 "$(dirname "$0")/root-io.real" "$@"
                 rc=$?
                 prev=""; root=/; write=0
@@ -721,6 +790,31 @@ final class ProvisionFixture {
         return List.of("--seam-anchor", work.toString(), "--seam-uid", uid());
     }
 
+    /// v310: the first LIB move (the bootstrap) passes the same ci-ok gate as every later move, so every run carries a local ci-ok that REPLAYS the real capture
+    /// (src/test/resources/ci-ok/success.json, the ci-ok of 5032c7932) with the asked tip's sha in place of the captured one. One server per test JVM. A test that points
+    /// --ci-api at its own server passes it in `extra`, after this one: the later flag wins.
+    private static final String CAPTURE_SHA = "5032c79324538168ea2e67a8581c1f253656390c";
+    private static HttpServer ciOk;
+
+    static synchronized String ciOkBase() throws IOException {
+        if (ciOk == null) {
+            var capture = Files.readString(Path.of("src", "test", "resources", "ci-ok", "success.json"));
+            var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+
+            server.createContext("/", ex -> {
+                var m = Pattern.compile("/commits/([0-9a-f]{40})/check-runs").matcher(ex.getRequestURI().toString());
+                var bytes = capture.replace(CAPTURE_SHA, m.find() ? m.group(1) : "").getBytes(StandardCharsets.UTF_8);
+
+                ex.sendResponseHeaders(200, bytes.length);
+                ex.getResponseBody().write(bytes);
+                ex.close();
+            });
+            server.start();
+            ciOk = server;
+        }
+        return "http://127.0.0.1:" + ciOk.getAddress().getPort();
+    }
+
     Out provision(Path script, String... extra) throws IOException, InterruptedException {
         return provisionWithTip(script, tip(), extra);
     }
@@ -734,6 +828,7 @@ final class ProvisionFixture {
                                                     KEY_ARG, "--host", host, "--tip", tip, "--root", root.toString(), "--tools", tools.toString()));
 
         command.addAll(seam());
+        command.addAll(List.of("--ci-api", ciOkBase()));
         command.addAll(List.of(extra));
 
         return run(command, sudoUser == null ? Map.of() : Map.of("SUDO_USER", sudoUser));

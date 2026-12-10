@@ -43,15 +43,25 @@ class TemperInstallWritesCoverageTest {
         assertCovered("controller", before);
     }
 
+    /// #310 (CTO Q3): `terms` only checks; the provisioner is the one writer of LIB. A live terms run writes nothing (LIB/terms absent: REFUSE; the provisioner's: SKIP),
+    /// and the table's LIB row names exactly one installer.
     @Test
-    void everyPathALiveTermsInstallWritesIsInTheTable() throws Exception {
-        assertThat(InstallWrites.TABLE).as("<<the installers' one write table exists>>").exists();
-
+    void aLiveTermsRunWritesNothingAndLibHasOneWriter() throws Exception {
         var before = InstallWrites.snapshot(fx.root);
-        var out = fx.terms(fx.tip(), "--live");
+        var absent = fx.terms(fx.tip(), "--live");
 
-        assertThat(out.rc()).as("<<RUN-CRASH terms live rc>> %s", out.out()).isZero();
-        assertCovered("terms", before);
+        assertThat(absent.rc()).as("<<terms absent rc>> %s", absent.out()).isEqualTo(3);
+        assertThat(InstallWrites.written(before, InstallWrites.snapshot(fx.root))).as("<<terms absent writes nothing>>").isEmpty();
+
+        fx.placeTermsAsTheProvisioner(fx.tip());
+
+        var placed = InstallWrites.snapshot(fx.root);
+        var skip = fx.terms(fx.tip(), "--live");
+
+        assertThat(skip.rc()).as("<<terms placed rc>> %s", skip.out()).isZero();
+        assertThat(InstallWrites.written(placed, InstallWrites.snapshot(fx.root))).as("<<terms placed writes nothing>>").isEmpty();
+        assertThat(java.nio.file.Files.readAllLines(InstallWrites.TABLE)).as("<<LIB's one writer is the provisioner>>")
+                                                                          .contains("/usr/local/lib/temper-v2 tree provision", "/usr/local/lib/temper-v2.prev tree provision");
     }
 
     private void assertCovered(String sub, Map<String, String> before) throws Exception {

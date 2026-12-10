@@ -14,6 +14,11 @@ subprocess and never imports it.
                                               the tree of one commit, from git objects, never the working tree
   show-from-commit --src DIR --commit SHA [--subdir P] (--list | PATH)
                                               one file of the tree of one commit, or `MODE PATH` per file: read-only, never the working tree
+  is-ancestor --src DIR --ancestor SHA --descendant SHA
+                                              rc 0 when ANCESTOR is a strict ancestor of DESCENDANT, 10 ABSENT when it is not; read from the source's raw commit objects, each hashed here
+  checkout-state --src DIR --commit SHA [--subdir P]
+                                              rc 0 only when DIR's whole chain is root-only, its .git HEAD is the commit and its files under P (default ops/v2) are exactly the commit's
+  exchange BESIDE LIVE                        two sibling directories swapped atomically (renameat2 RENAME_EXCHANGE); only the pair temper-v2.prev / temper-v2 under /usr/local/lib. The same call again is the undo
   remove PATH                                 one regular file of the fixed list REMOVABLE (the sshd drop-in, oomd-dropins' three rows, seed-host's unit, drop-in and sysctl files), or the one symlink of
                                               the links of REMOVABLE_LINKS (W4, W9), unlinked (ABSENT when it is not there; a path off the list, a link where a
                                               file is listed, a file where a link is listed, a directory or a foreign owner is REFUSED)
@@ -1265,6 +1270,178 @@ def cmd_show(c, args):
     raise Done(ABSENT, "ABSENT: %s is not in commit %s" % (rest[0], opts["--commit"]))
 
 
+ANCESTRY_MAX = 4000  # [guess] commits one `is-ancestor` walk visits before it REFUSES; settled by the temper repo's depth between two gated tips
+
+
+def reaches(holder, ancestor, descendant, alt):
+    """True when `ancestor` is a strict ancestor of `descendant`: parents are read from the commits' own raw bytes (each object hashed here, like a tree), a breadth-first
+    walk from `descendant`. A missing object (a shallow source) or a walk past ANCESTRY_MAX commits is a REFUSE, never `no`: a negative answer is only given after the
+    whole history was read."""
+    for oid in (ancestor, descendant):
+        if read_objects(holder, alt, [oid])[oid][0] != b"commit":
+            refuse("%s is not a commit of the source" % oid)
+    seen, level = {descendant}, [descendant]
+    while level:
+        got = read_objects(holder, alt, level)
+        below = []
+        for oid in level:
+            kind, data = got[oid]
+            if kind != b"commit":
+                refuse("%s is not a commit" % oid)
+            for line in data.split(b"\n\n", 1)[0].split(b"\n"):
+                if not line.startswith(b"parent "):
+                    continue
+                parent = line[7:].decode("ascii", "replace")
+                if not re.fullmatch(r"[0-9a-f]{40}", parent):
+                    refuse("the commit %s names the parent %r" % (oid, parent))
+                if parent == ancestor:
+                    return True
+                if parent not in seen:
+                    seen.add(parent)
+                    below.append(parent)
+        if len(seen) > ANCESTRY_MAX:
+            refuse("the history of %s is longer than %d commits: ancestry is not decided" % (descendant, ANCESTRY_MAX))
+        level = below
+    return False
+
+
+def cmd_is_ancestor(c, args):
+    opts = {"--src": None, "--ancestor": None, "--descendant": None}
+    i = 0
+    while i < len(args):
+        if args[i] in opts and i + 1 < len(args):
+            opts[args[i]] = args[i + 1]
+            i += 2
+        else:
+            usage("is-ancestor --src DIR --ancestor FULLSHA --descendant FULLSHA")
+    if not all(opts.values()):
+        usage("is-ancestor needs --src, --ancestor and --descendant")
+    if not all(re.fullmatch(r"[0-9a-f]{40}", opts[k]) for k in ("--ancestor", "--descendant")):
+        usage("--ancestor and --descendant must be full lowercase 40-hex shas, not refs or abbreviations")
+    if not c.seam:
+        chain_check(c.chain, GIT, "tool")
+    if with_store(c.chain, opts["--src"], lambda holder, alt: reaches(holder, opts["--ancestor"], opts["--descendant"], alt)):
+        sys.stdout.write("%s is an ancestor of %s\n" % (opts["--ancestor"], opts["--descendant"]))
+        return OK
+    raise Done(ABSENT, "ABSENT: %s is not an ancestor of %s" % (opts["--ancestor"], opts["--descendant"]))
+
+
+def trusted_bytes(walker, path, what):
+    """the bytes of `path` after its whole chain passed the trust rule (root-owned, nothing group/other-writable, no link); None when it is absent."""
+    try:
+        chain_check(walker, path, what)
+    except Done as d:
+        if d.rc == REFUSE and d.message.endswith("does not exist"):
+            return None
+        raise
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def checkout_head(walker, git_dir):
+    """the commit HEAD of the checkout names: a detached sha, or the loose or packed ref a `ref:` line names."""
+    head = trusted_bytes(walker, git_dir + "/HEAD", "HEAD")
+    if head is None:
+        refuse("%s has no HEAD" % git_dir)
+    text = head.decode("utf-8", "replace").strip()
+    if not text.startswith("ref: "):
+        return text
+    ref = text[5:]
+    if not re.fullmatch(r"refs/[A-Za-z0-9._/-]+", ref) or ".." in ref:
+        refuse("HEAD names the ref %r" % ref)
+    loose = trusted_bytes(walker, git_dir + "/" + ref, "ref")
+    if loose is not None:
+        return loose.decode("utf-8", "replace").strip()
+    packed = trusted_bytes(walker, git_dir + "/packed-refs", "packed-refs") or b""
+    for line in packed.decode("utf-8", "replace").splitlines():
+        if line.endswith(" " + ref):
+            return line.split(" ", 1)[0]
+    refuse("the ref %s is neither loose nor packed" % ref)
+
+
+def cmd_checkout_state(c, args):
+    """checkout-state --src DIR --commit SHA [--subdir P]: OK only when DIR's whole chain is root-only, its HEAD IS the commit, and its working files under P are exactly the commit's
+    (bytes, executable bit, no other file): the checkout a root-run script is started from is the commit that is being acted on. Nothing is written and no git runs."""
+    opts = {"--src": None, "--commit": None, "--subdir": "ops/v2"}
+    i = 0
+    while i < len(args):
+        if args[i] in opts and i + 1 < len(args):
+            opts[args[i]] = args[i + 1]
+            i += 2
+        else:
+            usage("checkout-state --src DIR --commit FULLSHA [--subdir P]")
+    if not opts["--src"] or not opts["--commit"] or not re.fullmatch(r"[0-9a-f]{40}", opts["--commit"]):
+        usage("checkout-state needs --src and a full lowercase 40-hex --commit")
+    src = opts["--src"].rstrip("/")
+    chain_check(c.chain, src, "source")
+    git_dir = src + "/.git"
+    if not os.path.isdir(git_dir):
+        refuse("%s is not a checkout with a .git directory" % src)
+    head = checkout_head(c.chain, git_dir)
+    if head != opts["--commit"]:
+        refuse("the checkout %s is at %s, not %s" % (src, head, opts["--commit"]))
+    want = {rel: (mode, data) for rel, mode, data in commit_entries(c.chain, src, opts["--commit"], opts["--subdir"])}
+    base = src + "/" + opts["--subdir"].strip("/")
+    have = set()
+    for top, dirs, names in os.walk(base, followlinks=False):
+        for name in dirs + names:  # a symlink to a directory is listed in dirs, never in names: every entry is judged, and no tree holds a link (proven_entries refuses one)
+            if os.path.islink(top + "/" + name):
+                refuse("the checkout holds a symlink at %s; the commit holds none" % os.path.relpath(top + "/" + name, base))
+        for name in names:
+            have.add(os.path.relpath(top + "/" + name, base))
+    extra = sorted(have - set(want))
+    if extra:
+        refuse("the checkout holds %s, which the commit does not" % extra[0])
+    for rel, (mode, data) in sorted(want.items()):
+        got = trusted_bytes(c.chain, base + "/" + rel, "file")
+        if got is None:
+            refuse("the checkout lacks %s" % rel)
+        if got != data or bool(os.stat(base + "/" + rel).st_mode & 0o111) != bool(mode & 0o111):
+            refuse("the checkout's %s is not the commit's (bytes or executable bit)" % rel)
+    sys.stdout.write("clean: %s is %s\n" % (src, opts["--commit"]))
+    return OK
+
+
+# `exchange` swaps two directories that are siblings, atomically (renameat2 RENAME_EXCHANGE): after it each name holds what the other held, so a reader of the live name sees the
+# old tree or the new one, never a mixture, and the same call again is the undo. The pairs are fixed: BESIDE -> LIVE. LIB is built under LIB.prev, then exchanged (C-LIB-MOVE).
+EXCHANGES = {("usr", "local", "lib", "temper-v2.prev"): ("usr", "local", "lib", "temper-v2")}
+RENAME_EXCHANGE = 2
+
+
+def cmd_exchange(c, args):
+    if len(args) != 2:
+        usage("exchange BESIDE LIVE")
+    pair = (tuple(components(args[0], "path")), tuple(components(args[1], "path")))
+    if EXCHANGES.get(pair[0]) != pair[1]:
+        refuse("%s and %s are not a pair root-io exchanges" % (args[0], args[1]))
+    comps = target(c, args[0])
+    parent = open_parent(c, comps)
+    try:
+        for name, shown in ((comps[-1], args[0]), (target(c, args[1])[-1], args[1])):
+            try:
+                st = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                refuse("%s does not exist: nothing to exchange" % shown)
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != c.trusted_uid or st.st_mode & 0o022:
+                refuse("%s is not a directory owned by the trusted uid and not writable by group or other" % shown)
+        try:
+            import ctypes
+            renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+        except (OSError, AttributeError):
+            raise Done(FAIL, "FAIL: renameat2 is not available on this host: nothing exchanged")
+        renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        changing("exchanged %s and %s" % (args[0], args[1]))
+        if renameat2(parent, comps[-1].encode(), parent, target(c, args[1])[-1].encode(), RENAME_EXCHANGE) != 0:
+            err = ctypes.get_errno()
+            unchanged("exchanged %s and %s" % (args[0], args[1]))
+            raise Done(FAIL, "FAIL: cannot exchange %s and %s: %s" % (args[0], args[1], os.strerror(err)))
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+    sys.stdout.write("exchanged %s and %s\n" % (args[0], args[1]))
+    return OK
+
+
 def git_command(holder, alt, *verb):
     """THE one (argv, env) of every git call root-io makes. argv: git never reads repo-supplied code or config (hooks and fsmonitor off, no
     transport); env: the complete environment (nothing inherited), no system or global config, no replace refs, no prompt, no lazy fetch,
@@ -1322,7 +1499,12 @@ def parse_tree(data, oid):
 
 
 def commit_entries(walker, src, sha, subdir):
-    """[(relative path, mode, bytes)] of the tree of commit `sha`, none written. Nothing but the sha is trusted: root-io reads the commit,
+    """[(relative path, mode, bytes)] of the tree of commit `sha`, none written. Read by `with_store`, whose rules apply."""
+    return with_store(walker, src, lambda holder, alt: proven_entries(holder, alt, src, sha, subdir))
+
+
+def with_store(walker, src, use):
+    """`use(holder, alt)` over the source's objects: the one way root-io reads a source repo (commit trees and ancestry alike). Nothing but the sha is trusted: root-io reads the commit,
     its tree and every subtree and blob as raw objects and hashes each one itself, so the names, the modes and the bytes it returns are
     the ones the sha commits to. The source's objects directory is walked first under the one trust rule (root-owned chain, nothing group/
     other-writable: a directory temper can write is never handed to root's git). A source with objects/info/alternates is REFUSED before
@@ -1346,7 +1528,7 @@ def commit_entries(walker, src, sha, subdir):
         os.close(hfd)
         os.mkdir(holder + "/objects", 0o700)
         os.mkdir(holder + "/refs", 0o700)
-        return proven_entries(holder, alt, src, sha, subdir)
+        return use(holder, alt)
     finally:
         fd = os.open(holder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
@@ -1475,11 +1657,12 @@ def cmd_host_exec(c, args):
 
 
 COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install, "show-from-commit": cmd_show,
-            "host-read": cmd_host_read, "host-exec": cmd_host_exec, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive}
+            "host-read": cmd_host_read, "host-exec": cmd_host_exec, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive,
+            "is-ancestor": cmd_is_ancestor, "exchange": cmd_exchange, "checkout-state": cmd_checkout_state}
 
 
 # PLAN MODE (C-SWITCH-R3 3). The verbs that only read; every other verb of COMMANDS is a write under --plan (the default is the refusal).
-READ_VERBS = {"canon", "read", "show-from-commit", "host-read"}
+READ_VERBS = {"canon", "read", "show-from-commit", "host-read", "is-ancestor", "checkout-state"}
 # host-read runs any absolute tool, so under --plan it runs only an argv that EQUALS one entry of PLAN_READS, token for token (C-SWITCH-R7). An entry is a closed
 # template: a literal token matches itself, a slot matches one token by its own type (Rx: a whole-token regex; RootPath: one fixed path under --root). The length must be the
 # template's: no token before, inside or after it is ever skipped, and no suffix, prefix or substring test exists in the table. The tool itself is exact: in production its

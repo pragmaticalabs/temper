@@ -82,10 +82,6 @@ final class ProvisionSeedScenarios {
 
     // ---- C-SH-PLAN 4: the skip test ---------------------------------------------------------------------------------
 
-    private static String[] firstProvisionLine(ProvisionFixture f) throws IOException {
-        return Files.readString(f.root.resolve("etc/temper/ledger")).lines().filter(l -> l.split(" ")[1].equals("provision")).findFirst().orElseThrow().split(" ");
-    }
-
     private static int seedCalls(ProvisionFixture f) throws IOException {
         return (int) f.traceText().lines().filter(l -> l.equals("seed-host apply")).count();
     }
@@ -96,7 +92,7 @@ final class ProvisionSeedScenarios {
 
         assertThat(f.live(script).rc()).as("<<RUN-CRASH seedTerms setup>>").isZero();
 
-        var p = firstProvisionLine(f);
+        var p = lastProvisionLine(f);
         var ledger = f.root.resolve("etc/temper/ledger");
 
         Files.writeString(ledger, Files.readString(ledger) + "2026-02-02T00:00:00Z seed-host " + p[2] + " " + "f".repeat(32) + " " + p[4] + " " + p[5] + "\n");
@@ -113,7 +109,7 @@ final class ProvisionSeedScenarios {
 
         assertThat(f.live(script).rc()).as("<<RUN-CRASH seedLast setup>>").isZero();
 
-        var p = firstProvisionLine(f);
+        var p = lastProvisionLine(f);
         var ledger = f.root.resolve("etc/temper/ledger");
         var lines = Files.readAllLines(ledger);
 
@@ -132,7 +128,7 @@ final class ProvisionSeedScenarios {
 
         assertThat(f.live(script).rc()).as("<<RUN-CRASH seedUnseed setup>>").isZero();
 
-        var p = firstProvisionLine(f);
+        var p = lastProvisionLine(f);
         var ledger = f.root.resolve("etc/temper/ledger");
 
         Files.writeString(ledger, Files.readString(ledger) + "2026-02-02T00:00:00Z unseed " + p[2] + " " + p[3] + " " + p[4] + " " + p[5] + "\n");
@@ -227,7 +223,7 @@ final class ProvisionSeedScenarios {
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<s3Commit rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<s3Commit refused by S3>>").contains("S3");
+        assertThat(r.out()).as("<<s3Commit refused by S3>>").contains("S3").doesNotContain("preflight ok");  // #307 F2: the LIB move's checkout gate refuses this dirty tree too; S3 must be the refuser
     }
 
     /// A dry run reads only, and S3 is a read: it refuses a dry run too.

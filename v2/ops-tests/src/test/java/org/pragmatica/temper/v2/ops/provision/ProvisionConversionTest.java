@@ -230,6 +230,8 @@ class ProvisionConversionTest {
     void theMirrorListIsReadFromTheCommitNotTheWorkingTree() throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
+        // #307 F2: a fresh run's LIB move gates --src as a clean checkout, so the working-tree edit comes after it, on a run at the same tip (no LIB move)
+        assertThat(f.live(ProvisionFixture.SCRIPT).rc()).as("<<RUN-CRASH mirrors first>>").isZero();
         Files.writeString(f.src.resolve("ops/v2/provision/mirrors.txt"), "pragmaticalabs/pragmatica\nintruder/repo\n");
 
         assertThat(f.live(ProvisionFixture.SCRIPT).rc()).as("<<RUN-CRASH mirrors tree>>").isZero();

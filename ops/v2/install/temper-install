@@ -17,7 +17,7 @@ Subcommands (each lane owns the functions between its two marker lines and nothi
   temperd      the system user temperd, the temper2-pg container, temperd.service and its start (lane gap5a: INSTALL C4, C5, C6)
   pg-record    records keys.gen's generation as the one temper2-pg's role password was set at (lane gap5a; the last line of the rotation runbook below)
   controller   the temperd artifact (lane gap5b: INSTALL C2)
-  terms        the root-owned temper-terms (lane gap5b: INSTALL C3)
+  terms        CHECKS the root-owned temper-terms in LIB/terms against the commit (SKIP/REFUSE; written only by temper-provision, #310)
   tunnel       HOST HOSTKEY [--address A]: the template temper-tunnel@.service (installed DISABLED), the alias map and the pinned host key (lane tun: INSTALL T1)
 
 PG ROTATION RUNBOOK (C-V268-R1 F2, fail-closed). The postgres image applies the password only at initdb. After `temper-keys place --live` with a new tar the
@@ -389,8 +389,8 @@ def act_controller_link(ctx, s):
 
 
 
-# ---- C3: terms (temper-install terms --src SRC --tip TIP): LIB/terms/temper-terms from v2/temper-terms/src/main/python at TIP, by root-io from git
-# objects; root never runs the temper-owned copy.
+# ---- C3: terms (temper-install terms --src SRC --tip TIP): checks LIB/terms/temper-terms against v2/temper-terms/src/main/python at TIP (git objects); LIB is
+# written only by temper-provision's LIB move (#310). root never runs the temper-owned copy.
 TERMS_SUBDIR = "v2/temper-terms/src/main/python"
 TERMS_DEST = LIB + "/terms"
 
@@ -420,27 +420,19 @@ def terms_matches(ctx, files):
 
 
 def plan_terms(ctx, files):
+    """CHECKS only (CTO Q3 on #310): LIB, LIB/terms included, is written only by temper-provision (its gated LIB move); this verb never writes it. The commit's temper-terms
+    installed exactly (every file's bytes and mode, owned by the trusted uid, nothing else) -> SKIP; anything else -> REFUSE, nothing written."""
     if not exists(ctx, LIB):
-        raise Refuse("%s is absent: the provisioner installs it first" % LIB)
+        raise Refuse("%s is absent: temper-provision installs it (a LIB move)" % LIB)
     if not exists(ctx, TERMS_DEST):
-        return "DO", "install %s from the commit into %s (root-owned)" % (TERMS_SUBDIR, TERMS_DEST), "rm -r " + TERMS_DEST
+        raise Refuse("%s is absent: it arrives only with LIB's tree (temper-provision's LIB move); this verb never writes it" % TERMS_DEST)
     if not terms_matches(ctx, files):
-        # an install that was killed part way leaves a strict part of the commit's tree (an empty directory, some of its files): root-io completes it.
-        # Anything else (a differing byte, a name the commit does not hold) is foreign: no upgrade path.
-        paths = {p: d for p, (m, d) in files.items()}
-        try:
-            check_tree(ctx, TERMS_DEST, paths, {d for p in paths for d in parents_of(p)}, allow_missing=True)
-        except Refuse as e:
-            raise Refuse("%s exists and differs from the commit (%s); no upgrade path. Recovery: as root `rm -r %s`, then run this again" % (TERMS_DEST, e, TERMS_DEST))
-        return "DO", "complete the interrupted install of %s from the commit (root-owned)" % TERMS_DEST, "rm -r " + TERMS_DEST
+        raise Refuse("%s is not the commit's temper-terms (a foreign, missing or differing file): LIB is changed only by temper-provision's LIB move; this verb never writes it" % TERMS_DEST)
     return "SKIP", "%s holds the commit's temper-terms" % TERMS_DEST, ""
 
 
 def act_terms(ctx, files):
-    a = ctx.args
-    check(ctx, rio(ctx, "install-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", TERMS_SUBDIR, "--dest", TERMS_DEST), "install-from-commit")
-    if not terms_matches(ctx, files):
-        raise Failed("%s was installed but does not read back as the commit's tree" % TERMS_DEST)
+    raise Failed("terms is never DO: %s is written only by temper-provision" % TERMS_DEST)
 
 
 def controller_args(ap):
