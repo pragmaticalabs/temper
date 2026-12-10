@@ -125,7 +125,7 @@ public record UnitStarter(CommandRunner runner,
                      .flatMap(stopped -> misplaced(id, live));
     }
 
-    private static Result<UnitIdentity> misplaced(TicketId id, Loaded live) {
+    private Result<UnitIdentity> misplaced(TicketId id, Loaded live) {
         return UnitError.CgroupMisplaced.cgroupMisplaced(live.unit(),
                                                          "expected /" + agent.jobCgroup(id)
                                                         + ", the kernel says '" + live.controlGroup()
