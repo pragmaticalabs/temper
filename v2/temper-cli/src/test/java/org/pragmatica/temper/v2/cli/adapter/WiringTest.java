@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.cli.adapter;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,6 +81,29 @@ class WiringTest {
 
         assertThat(refusal.code()).isEqualTo(31);
         assertThat(refusal.message()).contains("mode 0644").contains("chmod 600").doesNotContain(KEY);
+    }
+
+    /// v302 F1: HttpRequest.Builder.header throws `invalid header value: "<the key>"` for a control character, uncaught, so the
+    /// stack trace would print the key. A key is printable ASCII without spaces (every temper-keys key is 64 such characters).
+    @Test
+    void aKeyOutsidePrintableAscii_isRefusedAsAuth_andTheMessageNeverHoldsIt() {
+        for (var bad : List.of(KEY + "\u0001", "s3cret\u007Fkey", "s3cret\tkey", "s3cret key", "s3cret\u00e9key")) {
+            ControllerFiles.write(home, "url=http://localhost:1\nkey=" + bad + "\n", "rw-------");
+
+            var refusal = refusalOf(homeOnly());
+
+            assertThat(refusal.code()).as(bad).isEqualTo(31);
+            assertThat(refusal.message()).as(bad).contains("printable ASCII").doesNotContain("s3cret");
+        }
+    }
+
+    /// v302 N2: the two records that hold the key print it nowhere, so a stray string conversion cannot leak it.
+    @Test
+    void theRecordsHoldingTheKey_neverPrintIt() {
+        assertThat(new ControllerFile("http://localhost:1", KEY).toString()).contains("http://localhost:1").doesNotContain(KEY);
+        assertThat(ControllerClient.controllerClient("http://localhost:1", KEY, Duration.ofSeconds(1)).toString())
+            .contains("http://localhost:1")
+            .doesNotContain(KEY);
     }
 
     @Test
