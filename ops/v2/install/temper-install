@@ -208,7 +208,7 @@ def sha_arg(value):
 
 
 def tip_arg(value):
-    if not TIP_ARG.match(value):
+    if not TIP_ARG.fullmatch(value):  # fullmatch, never match: `$` accepts a trailing newline
         raise argparse.ArgumentTypeError("40 lowercase hex")
     return value
 
@@ -628,7 +628,7 @@ def recorded_generation(ctx):
 
 def check_terra(ctx):
     """What temperd.service relies on (CTO 2026-12-10): `/bin/sh TERRA` as temperd. terra is a regular root-owned file nobody else can write, so is every directory above it and above the link, and
-    temperd can read it (the other-read bit: it is root:root) and search down to it. The exec bit is not asked: sh reads the script. root-io refuses a link at any component, so the
+    temperd can read it (the other-read bit: it is root:root) and search down to it; and the same holds for every other entry of the controller tree (check_tree). The exec bit is not asked: sh reads the script. root-io refuses a link at any component, so the
     path is read through the tree the link names; its walk already refuses a foreign owner and a group/other-writable component, and the answers are compared again here."""
     ok, named = host_read(ctx, "readlink", CONTROLLER)
     tree = "controller-" + ctx.args.tip
@@ -638,13 +638,28 @@ def check_terra(ctx):
     if read_bytes(ctx, terra) is None:  # a regular file only: a directory or a FIFO is not read; the walk also refuses a link at the tree or at any component
         raise Refuse("%s is missing: the controller is not installed" % terra)
     for path, search in ((terra, False), (SRV + "/" + tree + "/bin", True), (SRV + "/" + tree, True), (SRV, True), ("/srv", True), ("/", True)):
-        mode, uid = mode_of(ctx, path)
-        if uid != ctx.trusted_uid:
-            raise Refuse("%s: owner uid %d is not root" % (path, uid))
-        if mode & 0o022:
-            raise Refuse("%s is group/other-writable (mode %o)" % (path, mode))
-        if not mode & (0o001 if search else 0o004):
-            raise Refuse("%s is mode %o: not %s by temperd (it runs as that user, not root)" % (path, mode, "searchable" if search else "readable"))
+        check_entry(ctx, path, search)
+    check_tree(ctx, SRV + "/" + tree)
+
+
+def check_entry(ctx, path, search):
+    mode, uid = mode_of(ctx, path)
+    if uid != ctx.trusted_uid:
+        raise Refuse("%s: owner uid %d is not root" % (path, uid))
+    if mode & 0o022:
+        raise Refuse("%s is group/other-writable (mode %o)" % (path, mode))
+    if not mode & (0o001 if search else 0o004):
+        raise Refuse("%s is mode %o: not %s by temperd (it runs as that user, not root)" % (path, mode, "searchable" if search else "readable"))
+
+
+def check_tree(ctx, path):
+    """terra loads lib/*.jar and application/*: what runs is the WHOLE tree, so every entry of it is root-owned, writable by no one else, a regular file or a directory (root-io's `read --mode`
+    refuses a link, a FIFO or a device, and the walk a foreign owner), a file readable and a directory searchable by temperd. Honest limit: the owner compare is proven by a root-io wrapper only."""
+    r = rio(ctx, "read", "--list", path)
+    names = [] if r.returncode == 10 else check(ctx, r, "read --list " + path).stdout.decode("utf-8", "replace").split("\n")[:-1]
+    check_entry(ctx, path, r.returncode == 0)
+    for name in names:
+        check_tree(ctx, path + "/" + name)
 
 
 def plan_preflight(ctx):
