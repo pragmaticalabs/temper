@@ -632,7 +632,7 @@ def check_terra(ctx):
     path is read through the tree the link names; its walk already refuses a foreign owner and a group/other-writable component, and the answers are compared again here."""
     ok, named = host_read(ctx, "readlink", CONTROLLER)
     tree = "controller-" + ctx.args.tip
-    if not ok or named.decode("utf-8", "replace").rstrip("\n") != tree:  # exactly the bare name act_controller_link writes: no path, no other tree, no other link
+    if not ok or named != (tree + "\n").encode():  # exactly the bare name act_controller_link writes plus readlink's one newline: no path, no other tree, no other link, no extra byte
         raise Refuse("%s names %r, not %s: the controller of --tip is not the installed one" % (CONTROLLER, named.decode("utf-8", "replace").rstrip("\n")[:100], tree))
     terra = SRV + "/" + tree + "/bin/terra"
     if read_bytes(ctx, terra) is None:  # a regular file only: a directory or a FIFO is not read; the walk also refuses a link at the tree or at any component
