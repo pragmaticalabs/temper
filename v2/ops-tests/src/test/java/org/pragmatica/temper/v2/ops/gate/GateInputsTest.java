@@ -72,10 +72,11 @@ class GateInputsTest {
         assertThat(result.err()).contains("host-gates.rows").contains("differs from the ledger's last line");
     }
 
-    /// The control: cloudbb-15's installed rows, terms and ledger as provisioned on 2026-12-09 (6-field lines, no exceptions file) still pass.
-    @Test
-    void theC15LedgerOf2026_12_09_withNoExceptionsFile_stillPasses() throws Exception {
-        var c15 = Path.of("src", "test", "resources", "gate", "ledger-c15").toAbsolutePath();
+    /// The control: cloudbb-14's and cloudbb-15's installed rows, terms and ledger as provisioned on 2026-12-09 (6-field lines, no exceptions file) still pass.
+    @ParameterizedTest
+    @ValueSource(strings = {"ledger-c14", "ledger-c15"})
+    void theCloudLedgersOf2026_12_09_withNoExceptionsFile_stillPass(String copy) throws Exception {
+        var c15 = Path.of("src", "test", "resources", "gate", copy).toAbsolutePath();
 
         for (var name : INPUTS) {
             host.writeBytes("etc/temper/" + name, Files.readAllBytes(c15.resolve(name)));

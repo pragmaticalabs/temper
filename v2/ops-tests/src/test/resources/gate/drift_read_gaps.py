@@ -1432,11 +1432,12 @@ def reach_polkit_each_result_grants_or_not_in_both_forms():
 
 # ---- C-SWITCH-R10c1: ledger field 3 folds the exceptions file into the rows' md5 (one function, ledger_form.rows_digest) ----------------------
 C15 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ledger-c15")  # cloudbb-15's installed rows, terms and ledger, copied 2026-12-10 (provisioned 12-09 at 6545c85c8)
+C14 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ledger-c14")  # cloudbb-14's, copied 2026-12-10 (4 lines: seed-host, unseed, seed-host, provision at 6545c85c8)
 C15_REV = "f177101a30d71415c5e8d97e6253bcb6"
 
 
-def c15(name):
-    with open(os.path.join(C15, name), "rb") as f:
+def c15(name, host=None):
+    with open(os.path.join(host or C15, name), "rb") as f:
         return f.read()
 
 
@@ -1447,9 +1448,9 @@ def plant_installed(files):
     m.host_read = lambda p, kind="file": m.Got(m.READ, files[p], None, "") if p in files else m.Got(m.ABSENT, None, None, "absent")
 
 
-def c15_host(exceptions=None, field3=None):
-    rows, terms = c15("host-gates.rows"), c15("terms")
-    ledger = c15("ledger") if field3 is None else (
+def c15_host(exceptions=None, field3=None, host=None):
+    rows, terms = c15("host-gates.rows", host), c15("terms", host)
+    ledger = c15("ledger", host) if field3 is None else (
         "2026-12-10T00:00:00Z provision %s %s %s %s\n" % (field3, __import__("hashlib").md5(terms).hexdigest(), C15_REV, "6545c85c826c785b0f4e7bc40817e170be5897df")).encode()
     files = {m.INPUTS[0]: rows, m.INPUTS[1]: terms, m.LEDGER: ledger}
     if exceptions is not None:
@@ -1457,10 +1458,11 @@ def c15_host(exceptions=None, field3=None):
     plant_installed(files)
 
 
-def ledger_rules_the_c15_ledger_of_2026_12_09_still_matches_without_exceptions():
-    for exceptions in (None, b""):  # absent or empty: field 3 is the plain md5 of the rows, as every line written before the fold
-        c15_host(exceptions)
-        m.ledger_rules(m.Obs(), C15_REV, False)
+def ledger_rules_the_c14_and_c15_ledgers_of_2026_12_09_still_match_without_exceptions():
+    for host in (C14, C15):
+        for exceptions in (None, b""):  # absent or empty: field 3 is the plain md5 of the rows, as every line written before the fold
+            c15_host(exceptions, host=host)
+            m.ledger_rules(m.Obs(), C15_REV, False)
 
 
 TWO_ROWS = b"syslog group adm 4\ngeo group adm 4\n"
