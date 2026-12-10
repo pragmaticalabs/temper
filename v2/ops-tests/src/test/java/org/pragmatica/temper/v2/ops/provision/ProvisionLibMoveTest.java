@@ -786,7 +786,7 @@ class ProvisionLibMoveTest {
     @Test
     void aFreshHostsFirstLibArrivesByTheExchange() throws Exception {
         var f = ProvisionScenarios.fresh(work);
-        var tip = tip;
+        var tip = f.tip();
         var r = f.provisionWithTip(ProvisionFixture.SCRIPT, tip, move());
 
         assertThat(r.rc()).as("<<RUN-CRASH bootstrap>> %s", r.out()).isZero();
@@ -795,6 +795,9 @@ class ProvisionLibMoveTest {
         assertThat(Files.readString(f.root.resolve(BROKER))).as("<<bootstrap: LIB holds the tip's broker>>").isEqualTo(BROKER_A);
         assertThat(Files.isDirectory(f.root.resolve(LIB + ".prev"))).as("<<bootstrap: the empty LIB was exchanged to LIB.prev>>").isTrue();
         assertThat(tipOf(ledger(f).getLast())).as("<<bootstrap: the ledger names the tip>>").isEqualTo(tip);
+        assertThat(ledger(f).stream().map(l -> l.split(" ")[1]).toList()).as("<<bootstrap: its own line first (CTO pick (a)), then seed-host's, then the ledger step's>>")
+                                                                       .containsExactly("provision", "seed-host", "provision");
+        assertThat(tipOf(ledger(f).getFirst())).as("<<bootstrap: its own line names the tip>>").isEqualTo(tip);
     }
 
     private void ciRefused(String keyword) throws Exception {

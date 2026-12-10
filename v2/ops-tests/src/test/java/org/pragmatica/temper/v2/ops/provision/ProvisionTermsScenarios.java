@@ -136,7 +136,7 @@ final class ProvisionTermsScenarios {
         assertThat(r.rc()).as("<<R new tip rc>> %s", r.out()).isZero();
         assertThat(r.out()).as("<<R new tip: gate-files is the move, the ledger step SKIPs>>").containsPattern("plan gate-files\\s+DO\\s+move LIB")
                            .containsPattern("plan ledger\\s+SKIP");
-        assertThat(provisionLines(f)).as("<<R new tip: one more provision line>>").hasSize(2);
+        assertThat(provisionLines(f)).as("<<R new tip: one more provision line (a fresh run leaves two: the bootstrap's and the ledger step's)>>").hasSize(3);
         assertThat(provisionLines(f).getLast()).as("<<R new tip: the line names the new tip>>").endsWith(" " + tip);
     }
 
@@ -153,7 +153,7 @@ final class ProvisionTermsScenarios {
         assertThat(r.rc()).as("<<R drift rc>> %s", r.out()).isEqualTo(3);
         assertThat(r.out()).as("<<R drift: gate-files names it>>").containsPattern("plan gate-files\\s+REFUSE\\s+LIB has drifted");
         assertThat(f.snapshot()).as("<<R drift: root unchanged>>").isEqualTo(before);
-        assertThat(provisionLines(f)).as("<<R drift: no provision line>>").hasSize(1);
+        assertThat(provisionLines(f)).as("<<R drift: no provision line (the fresh run's two only)>>").hasSize(2);
     }
 
     static void theRequiredHostRegisterHoldsTheTermsRowOwnedByTemper(Path script, Path work) throws Exception {
@@ -326,7 +326,7 @@ final class ProvisionTermsScenarios {
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<R rewritten rc>> %s", r.out()).isZero();
-        assertThat(provisionLines(f)).as("<<R rewritten one line appended>>").hasSize(2);
+        assertThat(provisionLines(f)).as("<<R rewritten one line appended (after the fresh run's two)>>").hasSize(3);
         assertThat(lastProvisionField(f, 2)).as("<<R rewritten line carries the md5 of the rows as installed (rewritten)>>")
                                             .isEqualTo(ProvisionScenarios.md5(Files.readString(f.root.resolve("etc/temper/host-gates.rows"))));
         assertThat(lastProvisionField(f, 3)).as("<<R rewritten line carries the md5 of the terms as installed>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
@@ -346,7 +346,7 @@ final class ProvisionTermsScenarios {
 
         assertThat(r.rc()).as("<<R one step rc>> %s", r.out()).isZero();
         assertThat(Files.exists(allow)).as("<<R one step byte restored>>").isTrue();
-        assertThat(provisionLines(f)).as("<<R one step change appends one line>>").hasSize(2);
+        assertThat(provisionLines(f)).as("<<R one step change appends one line (after the fresh run's two)>>").hasSize(3);
     }
 
     /// A stop after seed-host and before the ledger append leaves no provision line (a fresh host): the rerun must append it, not refuse for ever.
@@ -356,18 +356,19 @@ final class ProvisionTermsScenarios {
         var f = ProvisionScenarios.fresh(work);
 
         f.failLedgerAppendWhileFlagged();
-        f.flag("ledger.fail");
+        f.flagWith("ledger.fail", "1");  // the bootstrap's LIB line (gate-files, CTO pick (a)) passes; the ledger step's append is the one stopped
 
         var stopped = f.live(script);
 
         assertThat(stopped.rc()).as("<<RUN-CRASH R stop the interrupted run fails>> %s", stopped.out()).isEqualTo(4);
-        assertThat(Files.readString(ledger(f))).as("<<RUN-CRASH R stop only seed-host's line so far>>").doesNotContain(" provision ");
+        assertThat(Files.readAllLines(ledger(f)).stream().map(l -> l.split(" ")[1]).toList()).as("<<RUN-CRASH R stop the bootstrap's line, then seed-host's, so far>>")
+                                                                                      .containsExactly("provision", "seed-host");
         f.unflag("ledger.fail");
 
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<R stop rerun rc>> %s", r.out()).isZero();
-        assertThat(provisionLines(f)).as("<<R stop rerun appends the line>>").hasSize(1);
+        assertThat(provisionLines(f)).as("<<R stop rerun appends the line after the bootstrap's>>").hasSize(2);
         assertThat(lastProvisionField(f, 3)).as("<<R stop rerun line carries the installed terms md5>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
     }
 
@@ -408,7 +409,7 @@ final class ProvisionTermsScenarios {
         var r = f.live(script);
 
         assertThat(r.rc()).as("<<R again rc>> %s", r.out()).isZero();
-        assertThat(provisionLines(f)).as("<<R again appends one line>>").hasSize(2);
+        assertThat(provisionLines(f)).as("<<R again appends one line (after the fresh run's two)>>").hasSize(3);
         assertThat(lastProvisionField(f, 2)).as("<<R again line carries the rewritten rows md5>>").isEqualTo(ProvisionScenarios.md5(Files.readString(rows)));
     }
 
@@ -418,7 +419,7 @@ final class ProvisionTermsScenarios {
 
         assertThat(f.live(script).rc()).as("<<RUN-CRASH R after seed first>>").isZero();
 
-        var provision = provisionLines(f).get(0).split(" ");
+        var provision = provisionLines(f).getLast().split(" ");
 
         Files.writeString(ledger(f), Files.readString(ledger(f)) + "2026-12-06T23:00:00Z seed-host " + provision[2] + " " + provision[3] + " r2 " + provision[5] + "\n");
 
@@ -452,7 +453,7 @@ final class ProvisionTermsScenarios {
 
         assertThat(r.rc()).as("<<R rows readback mismatch rc>> %s", r.out()).isEqualTo(4);
         assertThat(r.out()).as("<<R rows readback mismatch names the cause>>").contains("not what");
-        assertThat(provisionLines(f)).as("<<R rows readback mismatch appends no ledger line>>").isEmpty();
+        assertThat(provisionLines(f)).as("<<R rows readback mismatch: the ledger step appends no line (the bootstrap's LIB line only)>>").hasSize(1);
     }
 
     /// G1: a ledger-append that fails fails the run, nonzero, and the run does not print DONE.

@@ -44,8 +44,10 @@ absent run, a run of another sha, an unreachable API or an unreadable answer is 
 which keeps the old tree afterwards) and exchanged with LIB in ONE atomic step (root-io exchange), so LIB is the old tree or the new one, never a mixture; the ledger line that
 records the move is the very next write. A run stopped between the two finds LIB at --tip's tree under a ledger naming the old tip: the next run passes the same gate and only
 appends the line (catch-up); without the gate nothing is appended. There is no in-place install of LIB. BOOTSTRAP: only when LIB AND the ledger are both absent; the same gate
-without (2); LIB.prev is built, an empty LIB made, the two exchanged, and the run's ledger step writes the line. LIB or a ledger present with no provision line naming a tip is a
-half state: REFUSE (so a fresh run stopped after gate-files and before its ledger line is REFUSED until the owner removes LIB; recovery: as root `rm -r` LIB and LIB.prev).
+without (2); LIB.prev is built, an empty LIB made, the two exchanged, and the bootstrap's own provision line is the very next write, like every exchange's (CTO pick (a)):
+a fresh ledger reads [provision, seed-host, provision], and its readers read lines by their act, never by position. LIB or a ledger present with no provision line naming a tip
+is a half state: REFUSE (only a fresh run stopped inside gate-files, after the empty LIB is made and before the bootstrap's line, leaves one; recovery: as root `rm -r` LIB and
+LIB.prev, after which the next run is a bootstrap again).
 ROLLBACK (--rollback): ONE step: --tip must be the ledgered tip's immediate predecessor in the ledger and the ledgered tip must have been reached by a forward move (a second
 rollback without a forward move between is refused); no re-gate (both were gated when ledgered); LIB the ledgered tip's tree and LIB.prev --tip's, exactly; one exchange, then
 the ledger line naming --tip. Without --rollback, going back is refused (not a descendant). The script is to be run from the checkout of --tip
@@ -965,16 +967,16 @@ def act_gate(ctx, s):
     if kind == "move":
         build_beside(ctx)
     if kind != "catch-up":
-        if prev is None:  # the bootstrap: exchange needs two directories, so LIB is made empty first (a stop here leaves an empty LIB: a half state, REFUSED by the rerun)
+        if prev is None:  # the bootstrap: its line needs the ledger's directory; exchange needs two directories, so LIB is made empty (a stop after this: a half state)
+            check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", INPUT_DIR), "mkdir " + INPUT_DIR)
             check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", LIB), "mkdir " + LIB)
         check(ctx, rio(ctx, "exchange", LIB_BESIDE, LIB), "exchange")
     unlike = tree_unlike(ctx, ctx.args.tip, LIB)
     if unlike:
         raise Failed("after the exchange LIB is not the tree of %s (%s): undo with root-io exchange %s %s" % (ctx.args.tip, unlike, LIB_BESIDE, LIB))
-    if prev is None:  # the bootstrap's line is the run's own ledger step (fresh ledgers keep seed-host's line first, addendum (a)); a stop before it is a half state
-        return
     # the act's own ledger line, the very next write: the host's rows and terms as they are now (read back), this tip. A stop between the exchange and this line leaves LIB at
-    # the tip's tree under a ledger that names the old tip: the next run re-runs the gate (or the rollback's check) and appends it then (catch-up).
+    # the tip's tree under a ledger that names the old tip: the next run re-runs the gate (or the rollback's check) and appends it then (catch-up). The bootstrap writes its
+    # line here too (CTO pick (a)): its rows and terms are not installed yet, so both md5s are of nothing; a stop before it leaves LIB with no provision line, a half state.
     check(ctx, rio(ctx, "ledger-append", INPUT_DIR + "/ledger", *ledger_fields(ctx, s)), "ledger-append (the LIB move)")
 
 
@@ -1120,17 +1122,16 @@ def plan_ledger(ctx, s):
     """C-V247-R1 1 and addendum (a): the line describes the bytes INSTALLED, read back after seed-host (which may rewrite `<A>` in the rows) and the gate reads the
     LAST line. Appended iff this run changes a host byte (every step before this one, seed-host included) or no provision line, or the last
     one, does not describe the bytes read back (a run stopped before its append). It is the LAST host write of the run."""
-    inv = "truncate the ledger (line 1 is the host's first act)"
     raw = read_bytes(ctx, INPUT_DIR + "/ledger")
-    if raw is None:
-        return "DO", "append ledger line 1: provision, md5 of the installed rows, terms, rows revision, tip", inv
+    if raw is None:  # a fresh run: the bootstrap's LIB line (gate-files) is line 1, then seed-host's, then this one
+        return "DO", "append a provision line after the bootstrap's and seed-host's: md5 of the installed rows, terms, rows revision, tip", "truncate the ledger"
     lines = ledger_lines(ctx)
     if not lines or not raw.endswith(b"\n"):
         return "REFUSE", "the ledger is empty or its last line is torn", ""
     ours = [l.split()[1:] for l in lines if l.split()[1:2] == ["provision"]]
-    if lines[0].split()[1:2] not in (["provision"], ["seed-host"]):  # the host's first act: seed-host's line when it ran before the provisioner's first
+    if lines[0].split()[1:2] not in (["provision"], ["seed-host"]):  # line 1 read by act: provision (a fresh ledger since pick (a)) or seed-host (a ledger written before it)
         return "REFUSE", "ledger line 1 is not this provisioner's or seed-host's", ""
-    if ctx.lib_move and ctx.lib_move[1] is not None and not set(ctx.changing) - {"gate-files"}:
+    if ctx.lib_move and not set(ctx.changing) - {"gate-files"}:
         return "SKIP", "the LIB move appends its own line", ""
     if ctx.changing:
         return "DO", "append a provision line: %s changes the host" % ", ".join(ctx.changing), ""
@@ -1156,7 +1157,7 @@ def act_lines(ctx, *acts):
 
 def seed_done(ctx):
     """seed-host's own result is a ledger line it appended; no other appender's line counts (guess: its second field is `seed-host`). The ledger
-    step runs after seed-host, so on a fresh host seed-host's line is line 1."""
+    step runs after seed-host; a fresh ledger reads [provision (the bootstrap's LIB line), seed-host, provision], read here by act, never by position."""
     return bool(act_lines(ctx, "seed-host"))
 
 

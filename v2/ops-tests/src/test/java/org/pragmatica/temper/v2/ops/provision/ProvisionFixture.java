@@ -669,9 +669,31 @@ final class ProvisionFixture {
     }
 
     /// Test hook: root-io is wrapped so that, while the flag file `ledger.fail` exists in the work directory, `ledger-append` fails (rc 13) and writes nothing:
-    /// the disk-full or killed-before-the-append case. Taken per run, so a test can fail one run and let the next pass.
+    /// the disk-full or killed-before-the-append case. Taken per run, so a test can fail one run and let the next pass. The file may hold a number k: the first k
+    /// appends (counted in `ledger.seen` while the flag exists) pass, so a fresh run's bootstrap line (CTO pick (a)) can pass and the ledger step's fail.
     void failLedgerAppendWhileFlagged() {
         hooked = true;
+    }
+
+    /// Test hook (CTO pick (a), a stop at each write of a run): root-io is wrapped so that the `n`th call of a writing verb (counted over the run, 1-based) fails
+    /// (rc 13) before it runs, so the host is left exactly as a stop between two writes leaves it; `stop.where` names the verb and its last argument. The hook is
+    /// taken off by [#noStop], so the next run is the resume.
+    void stopBeforeWrite(int n) throws IOException {
+        hooked = true;
+        Files.writeString(work.resolve("stop.at"), Integer.toString(n));
+        Files.deleteIfExists(work.resolve("stop.seen"));
+        Files.deleteIfExists(work.resolve("stop.where"));
+    }
+
+    void noStop() throws IOException {
+        Files.deleteIfExists(work.resolve("stop.at"));
+    }
+
+    /// The verb and last argument the [#stopBeforeWrite] hook stopped before, or null when the run made fewer writes.
+    String stoppedBefore() throws IOException {
+        var where = work.resolve("stop.where");
+
+        return Files.exists(where) ? Files.readString(where).strip() : null;
     }
 
     /// The owner's login user as the provisioner sees it: the SUDO_USER of its environment ("owner" unless a test says otherwise; null = unset).
@@ -692,9 +714,24 @@ final class ProvisionFixture {
         Files.move(rootIo, real, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         Files.writeString(rootIo, """
                 #!/bin/bash
+                W="$(dirname "$0")/../../.."
                 for a in "$@"; do
-                  if [ "$a" = ledger-append ] && [ -e "$(dirname "$0")/../../../ledger.fail" ]; then echo "FAIL: ledger-append: no space left (test hook)" >&2; exit 13; fi
+                  if [ "$a" = ledger-append ] && [ -e "$W/ledger.fail" ]; then
+                    n=$(( $(cat "$W/ledger.seen" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$W/ledger.seen"
+                    k=$(cat "$W/ledger.fail"); [ "$n" -gt "${k:-0}" ] && { echo "FAIL: ledger-append: no space left (test hook)" >&2; exit 13; }
+                  fi
                 done
+                if [ -e "$W/stop.at" ]; then
+                  for a in "$@"; do
+                    case "$a" in
+                      write|mkdir|install-from-commit|exchange|ledger-append|remove|symlink|install-archive|host-exec)
+                        n=$(( $(cat "$W/stop.seen" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$W/stop.seen"
+                        if [ "$n" = "$(cat "$W/stop.at")" ]; then echo "$a ${!#}" > "$W/stop.where"; echo "FAIL: stopped before $a ${!#} (test hook)" >&2; exit 13; fi
+                        break;;
+                      canon|read|show-from-commit|host-read|is-ancestor|checkout-state) break;;
+                    esac
+                  done
+                fi
                 ic=0; beside=0
                 for a in "$@"; do
                   [ "$a" = install-from-commit ] && ic=1

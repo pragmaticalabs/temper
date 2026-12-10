@@ -123,10 +123,11 @@ final class ProvisionScenarios {
 
         var ledger = Files.readString(root.resolve("etc/temper/ledger")).lines().toList();
 
-        assertThat(ledger).as("<<result ledger holds seed-host's line, then the provisioner's (addendum a)>>").hasSize(2);
-        assertThat(ledger.get(0).split(" ")[1]).as("<<result ledger line 1 is seed-host's>>").isEqualTo("seed-host");
+        assertThat(ledger.stream().map(l -> l.split(" ")[1]).toList()).as("<<result ledger: the bootstrap's LIB line, seed-host's, the ledger step's (CTO pick (a))>>")
+                                                                 .containsExactly("provision", "seed-host", "provision");
+        assertThat(ledger.get(0).split(" ")[5]).as("<<result the bootstrap's line names the tip>>").isEqualTo(f.tip());
 
-        var fields = ledger.get(1).split(" ");
+        var fields = ledger.get(2).split(" ");
 
         assertThat(fields).as("<<result ledger line is the 6-field form>>").hasSize(6);
         assertThat(fields[0]).as("<<result ledger UTC>>").matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z");
@@ -395,7 +396,7 @@ final class ProvisionScenarios {
 
         var ledger = f.root.resolve("etc/temper/ledger");
 
-        Files.writeString(ledger, Files.readString(ledger).lines().filter(l -> l.split(" ")[1].equals("provision")).findFirst().orElseThrow() + "\n");
+        Files.writeString(ledger, Files.readString(ledger).lines().filter(l -> l.split(" ")[1].equals("provision")).reduce((x, y) -> y).orElseThrow() + "\n");
 
         var r = f.live(script);
 
@@ -410,7 +411,7 @@ final class ProvisionScenarios {
         assertThat(f.live(script).rc()).as("<<RUN-CRASH seed rule setup>>").isZero();
 
         var ledger = f.root.resolve("etc/temper/ledger");
-        var provision = Files.readString(ledger).lines().filter(l -> l.split(" ")[1].equals("provision")).findFirst().orElseThrow();
+        var provision = Files.readString(ledger).lines().filter(l -> l.split(" ")[1].equals("provision")).reduce((x, y) -> y).orElseThrow();
         var fields = provision.split(" ");
 
         Files.writeString(ledger, provision + "\n2026-02-02T00:00:00Z seed-host " + fields[2] + " " + fields[3] + " by-hand " + fields[5] + "\n");
@@ -622,10 +623,11 @@ final class ProvisionScenarios {
             var newRows = Files.readString(rows).replace("1001", "4242");
             var ledger = f.root.resolve("etc/temper/ledger");
             var ledgerLines = new ArrayList<>(Files.readAllLines(ledger));
-            var fields = ledgerLines.get(0).split(" ");
+            var last = ledgerLines.size() - 1;
+            var fields = ledgerLines.get(last).split(" ");
 
             fields[2] = md5(newRows);
-            ledgerLines.set(0, String.join(" ", fields));
+            ledgerLines.set(last, String.join(" ", fields));
             Files.writeString(rows, newRows);
             Files.write(ledger, ledgerLines);
         }
@@ -652,7 +654,7 @@ final class ProvisionScenarios {
 
         var ledger = f.root.resolve("etc/temper/ledger");
 
-        Files.writeString(ledger, Files.readString(ledger).lines().filter(l -> l.split(" ")[1].equals("provision")).findFirst().orElseThrow() + "\n2026-02-02T00:00:00Z backup-job ran\n");
+        Files.writeString(ledger, Files.readString(ledger).lines().filter(l -> l.split(" ")[1].equals("provision")).reduce((x, y) -> y).orElseThrow() + "\n2026-02-02T00:00:00Z backup-job ran\n");
 
         var r = f.live(script);
 

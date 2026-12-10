@@ -623,6 +623,22 @@ class DriftReadTest {
         assertThat(out.out() + out.err()).contains("ledger is not well formed (a line, or the ending newline)");
     }
 
+    /// #307 CTO pick (a): a fresh host's ledger is [provision (the bootstrap's LIB line, md5s of nothing), seed-host, provision]. drift-read reads the LAST line
+    /// by the one total reader: the shape reads exactly as the fixture's one-line ledger does, and line 1 describing nothing is never read as the inputs' md5s.
+    @Test
+    void d9_theFreshLedgerShape_provisionSeedHostProvision_readsAsItsLastLine() throws Exception {
+        var baseline = verdict(box.compare(), "D9");
+        var last = box.ledgerLine(DriftFixture.REV);
+        var bootstrap = "2026-12-01T00:00:00Z provision %s %s %s %s".formatted(DriftFixture.md5(""), DriftFixture.md5(""), DriftFixture.REV, DriftFixture.SHA);
+
+        box.mutate(() -> box.put("etc/temper/ledger", bootstrap + "\n" + last.replace(" first-act ", " seed-host ") + "\n" + last.replace(" first-act ", " provision ") + "\n"));
+        var out = box.compare();
+
+        assertThat(baseline).as("<<fresh shape: the fixture's own ledger is read>>").isNotEqualTo("unread").isNotEqualTo("MISSING");
+        assertThat(verdict(out, "D9")).as(out.out() + out.err()).isEqualTo(baseline);
+        assertThat(out.out() + out.err()).as("<<fresh shape: no ledger finding>>").doesNotContain("ledger is not well formed").doesNotContain("is not the ledger's last line");
+    }
+
     @Test
     void d9_aLedgerWhoseLastLineIsNotNewlineTerminated_isUnread_83_neverGreen() throws Exception {
         box.mutate(() -> box.put("etc/temper/ledger", box.ledgerLine(DriftFixture.REV)));
