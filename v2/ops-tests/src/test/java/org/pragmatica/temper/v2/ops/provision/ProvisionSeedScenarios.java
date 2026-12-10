@@ -399,6 +399,20 @@ final class ProvisionSeedScenarios {
         return Files.readString(f.root.resolve("etc/temper/exceptions"));
     }
 
+    private static String[] lastProvisionLine(ProvisionFixture f) throws IOException {
+        return Files.readString(f.root.resolve("etc/temper/ledger")).lines().filter(l -> l.split(" ")[1].equals("provision")).reduce((a, b) -> b).orElseThrow().split(" ");
+    }
+
+    /// Field 3 by C-SWITCH-R10c1, written apart from ledger_form.rows_digest: md5(installed rows + "\0temper-exceptions\0" + installed exceptions).
+    private static String foldedRowsDigest(ProvisionFixture f) throws Exception {
+        var out = new java.io.ByteArrayOutputStream();
+
+        out.write(Files.readAllBytes(f.root.resolve("etc/temper/host-gates.rows")));
+        out.write("\0temper-exceptions\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        out.write(Files.readAllBytes(f.root.resolve("etc/temper/exceptions")));
+        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("MD5").digest(out.toByteArray()));
+    }
+
     /// Without a row the grant is red on a dry run; with the flag, S3 judges the row on a dry run (nothing written) as on a live one, which writes exactly the
     /// row, root-only, and records the run in the ledger.
     static void aPolkitExceptionFromTheFlagIsJudgedAndWritten(Path script, Path work) throws Exception {
@@ -421,6 +435,7 @@ final class ProvisionSeedScenarios {
         assertThat(exceptionsOf(f)).as("<<pkx the file holds the row>>").isEqualTo(GEO_ROW + "\n");
         assertThat(Files.getPosixFilePermissions(f.root.resolve("etc/temper/exceptions"))).as("<<pkx root-only>>").isEqualTo(PosixFilePermissions.fromString("rw-------"));
         assertThat(Files.readString(f.root.resolve("etc/temper/ledger"))).as("<<pkx the run that wrote it is in the ledger>>").contains(" provision ");
+        assertThat(lastProvisionLine(f)[2]).as("<<pkx field 3 folds the exceptions file (C-SWITCH-R10c1)>>").isEqualTo(foldedRowsDigest(f));
 
         var again = f.live(script);
 

@@ -61,6 +61,24 @@ class SeedHostPlanTest {
         assertThat(calls.get(calls.size() - 1)).startsWith("ledger-append");
     }
 
+    /// C-SWITCH-R10c1: field 3 is ledger_form.rows_digest: with /etc/temper/exceptions holding bytes, md5(rows + "\0temper-exceptions\0" + exceptions).
+    @Test
+    void withAnExceptionsFile_theSeedHostLinesField3FoldsItIntoTheRowsMd5() throws Exception {
+        fx.plant("etc/temper/ledger", SeedHostFixture.ledgerLine("provision") + "\n");
+        fx.plant("etc/temper/exceptions", "syslog group adm 4\n");
+        fx.tighten();
+
+        var r = fx.apply();
+
+        assertThat(r.rc()).as(r.out()).isZero();
+        var lines = ledger();
+        var fields = lines.get(lines.size() - 1).split(" ");
+
+        assertThat(fields[1]).isEqualTo("seed-host");
+        assertThat(fields[2]).as("rows folded with the exceptions file")
+                             .isEqualTo(SeedHostFixture.md5(Files.readString(fx.root.resolve("etc/temper/host-gates.rows")) + "\0temper-exceptions\0" + "syslog group adm 4\n"));
+    }
+
     @Test
     void aRerunWithEqualInputsMakesNoWriteCallAndAppendsNothing() throws Exception {
         assertThat(fx.apply().rc()).isZero();

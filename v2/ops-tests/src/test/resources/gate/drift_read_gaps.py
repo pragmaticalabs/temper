@@ -1425,7 +1425,65 @@ def reach_polkit_each_result_grants_or_not_in_both_forms():
                 m.reach_polkit(e, plant_polkit({"b.rules": 'if (subject.user == "bob") { return %s; }' % form}))
                 eq(dict(e.table), {"u:bob": BOB_TO_ROOT} if grants else {}, form)
 
-CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron", "plant_admins", "plant_ledger", "six_field_line", "polkit_file_principals", "plant_exceptions", "plant_geo", "plant_shell", "rule", "plant_groups", "reached_by", "plant_geo_and_bob")}
+
+# ---- C-SWITCH-R10c1: ledger field 3 folds the exceptions file into the rows' md5 (one function, ledger_form.rows_digest) ----------------------
+C15 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ledger-c15")  # cloudbb-15's installed rows, terms and ledger, copied 2026-12-10 (provisioned 12-09 at 6545c85c8)
+C15_REV = "f177101a30d71415c5e8d97e6253bcb6"
+
+
+def c15(name):
+    with open(os.path.join(C15, name), "rb") as f:
+        return f.read()
+
+
+def plant_installed(files):
+    """The host holds exactly `files` ({host path: bytes}); every other path is absent. The ledger grammar is the repo's ledger_form.py (the `trusted` seam)."""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "ledger_form.py")).read()
+    m.trusted = lambda p: src if p == m.LEDGER_FORM else None
+    m.host_read = lambda p, kind="file": m.Got(m.READ, files[p], None, "") if p in files else m.Got(m.ABSENT, None, None, "absent")
+
+
+def c15_host(exceptions=None, field3=None):
+    rows, terms = c15("host-gates.rows"), c15("terms")
+    ledger = c15("ledger") if field3 is None else (
+        "2026-12-10T00:00:00Z provision %s %s %s %s\n" % (field3, __import__("hashlib").md5(terms).hexdigest(), C15_REV, "6545c85c826c785b0f4e7bc40817e170be5897df")).encode()
+    files = {m.INPUTS[0]: rows, m.INPUTS[1]: terms, m.LEDGER: ledger}
+    if exceptions is not None:
+        files[m.EXCEPTIONS] = exceptions
+    plant_installed(files)
+
+
+def ledger_rules_the_c15_ledger_of_2026_12_09_still_matches_without_exceptions():
+    for exceptions in (None, b""):  # absent or empty: field 3 is the plain md5 of the rows, as every line written before the fold
+        c15_host(exceptions)
+        m.ledger_rules(m.Obs(), C15_REV, False)
+
+
+TWO_ROWS = b"syslog group adm 4\ngeo group adm 4\n"
+
+
+def folded(rows, exceptions):
+    """field 3 by the ruling's own words, written apart from ledger_form: md5(rows + "\0temper-exceptions\0" + exceptions)."""
+    return __import__("hashlib").md5(rows + b"\0temper-exceptions\0" + exceptions).hexdigest()
+
+
+def ledger_rules_field_3_folds_the_exceptions_file_and_any_change_of_it_is_refused():
+    rows = c15("host-gates.rows")
+    c15_host(TWO_ROWS, folded(rows, TWO_ROWS))
+    m.ledger_rules(m.Obs(), C15_REV, False)  # the line describes rows and exceptions: no refusal
+    for what, now in (("a row added after the act", TWO_ROWS + b"bob group adm 4\n"), ("a row removed", b"syslog group adm 4\n"),
+                      ("the file emptied", b""), ("the file removed", None)):
+        c15_host(now, folded(rows, TWO_ROWS))
+        try:
+            m.ledger_rules(m.Obs(), C15_REV, False)
+        except m.Refused as e:
+            assert m.INPUTS[0] in str(e) and m.EXCEPTIONS in str(e), "%s: the refusal names neither the rows nor the exceptions file: %s" % (what, e)
+        else:
+            raise AssertionError("%s: not refused" % what)
+    c15_host(TWO_ROWS)  # the 12-09 line (plain md5 of the rows) on a host that now holds rows: refused
+    raises(m.Refused, m.ledger_rules, m.Obs(), C15_REV, False)
+
+CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron", "plant_admins", "plant_ledger", "six_field_line", "polkit_file_principals", "plant_exceptions", "plant_geo", "plant_shell", "rule", "plant_groups", "reached_by", "plant_geo_and_bob", "c15", "plant_installed", "c15_host", "folded")}
 
 if sys.argv[2] == "--list":
     print("\n".join(CHECKS))
