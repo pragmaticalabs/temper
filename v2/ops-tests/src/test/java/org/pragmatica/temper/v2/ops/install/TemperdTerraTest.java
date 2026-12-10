@@ -111,6 +111,69 @@ class TemperdTerraTest {
         refused(fx, "not searchable by temperd");
     }
 
+    /// T is 40 lowercase hex and nothing else: `$` would let a trailing newline through. Every subcommand that takes --tip uses the one argument type.
+    @ParameterizedTest(name = "{0} --tip <TIP>\\n")
+    @ValueSource(strings = {"controller", "terms", "temperd"})
+    void aTipWithATrailingNewlineIsAUsageErrorForEverySubcommand(String subcommand) throws Exception {
+        var fx = InstallFixture.forTemperd(work);
+        var tip = InstallFixture.TIP + "\n";
+        var out = switch (subcommand) {
+            case "controller" -> fx.controllerAs(tip, "/srv/temper/incoming/" + InstallFixture.TIP + "/x.zip", "0".repeat(64));
+            case "terms" -> fx.terms(tip);
+            default -> fx.temperdAsIs(false, tip);
+        };
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(2);
+        assertThat(out.out()).contains("40 lowercase hex");
+    }
+
+    private Path tree(InstallFixture fx) {
+        return fx.root.resolve("srv/temper/controller-" + InstallFixture.TIP);
+    }
+
+    /// What terra runs is the WHOLE controller tree (lib/*.jar, application/*), so nobody but root may change any entry of it (CTO 2026-12-10, F2). Real modes: root-io's walk refuses first.
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({"lib/a.jar,r--rw-r--", "lib/b.jar,r--r--rw-", "lib,r-xrwxr-x", "lib,r-xr-xrwx", "application,r-xrwxr-x", "application/blueprint.toml,r--rw-r--",
+                ".terra-distribution,r--r--rw-", "SHA256SUMS,r--rw-r--"})
+    void anEntryOfTheTreeThatGroupOrOthersCanWriteIsRefused(String entry, String perms) throws Exception {
+        var fx = InstallFixture.forTemperd(work);
+
+        chmod(tree(fx).resolve(entry), perms);
+        refused(fx, "group/other-writable");
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({"lib/a.jar,r--------", "lib/b.jar,r--r-----", "application/blueprint.toml,r--r-----", "SHA256SUMS,r--------"})
+    void aFileOfTheTreeTemperdCannotReadIsRefused(String entry, String perms) throws Exception {
+        var fx = InstallFixture.forTemperd(work);
+
+        chmod(tree(fx).resolve(entry), perms);
+        refused(fx, "not readable by temperd");
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource({"lib,r-xr-x---", "application,r-xr-x---"})
+    void aDirectoryOfTheTreeTemperdCannotSearchIsRefused(String entry, String perms) throws Exception {
+        var fx = InstallFixture.forTemperd(work);
+
+        chmod(tree(fx).resolve(entry), perms);
+        refused(fx, "not searchable by temperd");
+    }
+
+    /// no link anywhere inside the tree: terra would follow it out of the root-owned tree
+    @ParameterizedTest(name = "{0} -> {1}")
+    @CsvSource({"lib/c.jar,a.jar", "ext,lib", "application/x.toml,/etc/passwd"})
+    void aSymlinkInsideTheTreeIsRefused(String link, String target) throws Exception {
+        var fx = InstallFixture.forTemperd(work);
+        var at = tree(fx).resolve(link);
+        var parent = at.getParent();
+
+        chmod(parent, "rwxr-xr-x");
+        Files.createSymbolicLink(at, Path.of(target));
+        chmod(parent, "r-xr-xr-x");
+        refused(fx, "symlink");
+    }
+
     private static void relink(InstallFixture fx, String target) throws Exception {
         var link = fx.root.resolve("srv/temper/controller");
 
@@ -146,7 +209,7 @@ class TemperdTerraTest {
     }
 
     @ParameterizedTest(name = "--tip {0}")
-    @ValueSource(strings = {"x/../y", "0123456789ABCDEF0123456789ABCDEF01234567", "0123456789abcdef", ""})
+    @ValueSource(strings = {"x/../y", "0123456789ABCDEF0123456789ABCDEF01234567", "0123456789abcdef", "", InstallFixture.TIP + "\n"})
     void aTipThatIsNotFortyLowerCaseHexIsAUsageErrorBeforeAnyRead(String tip) throws Exception {
         var fx = InstallFixture.forTemperd(work);
         var out = fx.temperdAsIs(false, tip);
@@ -197,6 +260,14 @@ class TemperdTerraTest {
                 "/srv/temper other-writable,/srv/temper,0757,0,group/other-writable",
                 "/srv other-writable,/srv,0757,0,group/other-writable",
                 "/ group-writable,/,0775,0,group/other-writable",
+                "lib jar owned by another uid,/srv/temper/controller-0123456789abcdef0123456789abcdef01234567/lib/a.jar,0444,1,owner uid",
+                "application file owned by another uid,/srv/temper/controller-0123456789abcdef0123456789abcdef01234567/application/blueprint.toml,0444,1,owner uid",
+                "lib directory owned by another uid,/srv/temper/controller-0123456789abcdef0123456789abcdef01234567/lib,0555,1,owner uid",
+                "lib jar group-writable,/srv/temper/controller-0123456789abcdef0123456789abcdef01234567/lib/a.jar,0464,0,group/other-writable",
+                "lib jar other-writable,/srv/temper/controller-0123456789abcdef0123456789abcdef01234567/lib/a.jar,0446,0,group/other-writable",
+                "lib directory group-writable,/srv/temper/controller-0123456789abcdef0123456789abcdef01234567/lib,0575,0,group/other-writable",
+                "lib directory other-writable,/srv/temper/controller-0123456789abcdef0123456789abcdef01234567/lib,0557,0,group/other-writable",
+                "application file other-writable,/srv/temper/controller-0123456789abcdef0123456789abcdef01234567/application/blueprint.toml,0446,0,group/other-writable",
                 "a parent owned by another uid,/srv/temper,0755,1,owner uid"})
     void theScriptsOwnComparisonRefusesWhatRootIoReports(String name, String path, String mode, int uidOffset, String reason) throws Exception {
         var fx = InstallFixture.forTemperd(work);
