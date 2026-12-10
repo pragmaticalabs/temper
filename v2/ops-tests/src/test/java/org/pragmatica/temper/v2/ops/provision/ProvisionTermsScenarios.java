@@ -123,32 +123,37 @@ final class ProvisionTermsScenarios {
         assertThat(fields[3]).as("<<R terms byte md5 terms>>").isEqualTo(ProvisionScenarios.md5(ProvisionFixture.TERMS));
     }
 
-    static void aRerunAtANewTipThatChangesNoHostByteAppendsNoLedgerLine(Path script, Path work) throws Exception {
+    /// v310 (tip identity): a new tip is a LIB move even when nothing under LIB would change: it passes the gate, LIB is exchanged and the move's own line records the
+    /// tip; the ledger step then appends nothing more. (Before v310 this run appended no line: the decision was keyed on bytes, not on the tip.)
+    static void aNewTipThatChangesNoInstalledByteIsStillAMoveWithOneLedgerLine(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
-        assertThat(f.live(script).rc()).as("<<RUN-CRASH R no byte first>>").isZero();
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R new tip first>>").isZero();
 
-        var before = Files.readString(ledger(f));
-        var rootBefore = f.snapshot();
         var tip = newTipWith(f, "README-outside-ops", "not installed\n");
         var r = f.provisionWithTip(script, tip, "--live");
 
-        assertThat(r.rc()).as("<<R no byte rc>> %s", r.out()).isZero();
-        assertThat(Files.readString(ledger(f))).as("<<R no byte ledger unchanged>>").isEqualTo(before);
-        assertThat(f.snapshot()).as("<<R no byte root unchanged>>").isEqualTo(rootBefore);
-        assertThat(provisionLines(f)).as("<<R no byte one provision line>>").hasSize(1);
+        assertThat(r.rc()).as("<<R new tip rc>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<R new tip: gate-files is the move, the ledger step SKIPs>>").containsPattern("plan gate-files\\s+DO\\s+move LIB")
+                           .containsPattern("plan ledger\\s+SKIP");
+        assertThat(provisionLines(f)).as("<<R new tip: one more provision line>>").hasSize(2);
+        assertThat(provisionLines(f).getLast()).as("<<R new tip: the line names the new tip>>").endsWith(" " + tip);
     }
 
-    static void aRerunThatHealsAMissingInstalledFileAppendsOneLine(Path script, Path work) throws Exception {
+    /// v310: LIB at the ledgered tip must be that tip's tree exactly. A missing file is drift, a REFUSE: LIB is never healed in place.
+    static void aMissingInstalledLibFileAtTheLedgeredTipIsDriftAndRefused(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);
 
-        assertThat(f.live(script).rc()).as("<<RUN-CRASH R heal first>>").isZero();
+        assertThat(f.live(script).rc()).as("<<RUN-CRASH R drift first>>").isZero();
         Files.delete(f.root.resolve("usr/local/lib/temper-v2/gate/lib/drift-read"));
 
+        var before = f.snapshot();
         var r = f.live(script);
 
-        assertThat(r.rc()).as("<<R heal rc>> %s", r.out()).isZero();
-        assertThat(provisionLines(f)).as("<<R heal appends one provision line>>").hasSize(2);
+        assertThat(r.rc()).as("<<R drift rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<R drift: gate-files names it>>").containsPattern("plan gate-files\\s+REFUSE\\s+LIB has drifted");
+        assertThat(f.snapshot()).as("<<R drift: root unchanged>>").isEqualTo(before);
+        assertThat(provisionLines(f)).as("<<R drift: no provision line>>").hasSize(1);
     }
 
     static void theRequiredHostRegisterHoldsTheTermsRowOwnedByTemper(Path script, Path work) throws Exception {

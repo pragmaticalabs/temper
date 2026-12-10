@@ -24,7 +24,8 @@ class ProvisionTermsTreeTest {
         var r = f.live(ProvisionFixture.SCRIPT);
 
         assertThat(r.rc()).as("<<RUN-CRASH terms-tree fresh>> %s", r.out()).isZero();
-        assertThat(r.out()).as("<<terms-tree is DO on a fresh host>>").containsPattern("plan terms-tree\\s+DO");
+        assertThat(r.out()).as("<<terms-tree on a fresh host: LIB/terms arrives with the first LIB move (v310: never in place)>>")
+                           .containsPattern("plan terms-tree\\s+SKIP\\s+installed with the LIB move");
         assertThat(r.out().indexOf("plan terms-tree")).as("<<terms-tree is planned after gate-files and before seed-host>>").isGreaterThan(r.out().indexOf("plan gate-files"))
                                                       .isLessThan(r.out().indexOf("plan seed-host"));
         assertThat(Files.readString(f.root.resolve(PROGRAM))).as("<<terms-tree the program is the commit's>>").isEqualTo(STAND_IN);

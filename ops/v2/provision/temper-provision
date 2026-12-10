@@ -9,7 +9,7 @@ Every read of the host, every write and every commit read goes through root-io (
 no file operation is made here. The one exception is what git does AS uid temper for the mirror (C-B5-GAPS2: a temper-owned path is
 written only by uid temper, never by root).
 
-  temper-provision --src DIR --tip SHA --host NAME --q0 SIZE --digest SHA256 --login-key FILE [--tunnel-key FILE] [--through STAGE] [--move] [--admin NAME]... [--exception ACCOUNT:polkit:PATH:SHA256[:OPERATOR:REVIEWER:DATE] | ACCOUNT:group:NAME:GID]... [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
+  temper-provision --src DIR --tip SHA --host NAME --q0 SIZE --digest SHA256 --login-key FILE [--tunnel-key FILE] [--through STAGE] [--move] [--rollback] [--admin NAME]... [--exception ACCOUNT:polkit:PATH:SHA256[:OPERATOR:REVIEWER:DATE] | ACCOUNT:group:NAME:GID]... [--live] [--root DIR --tools DIR --seam-anchor DIR --seam-uid N]
 
   --src        a git checkout of temper: the commit --tip is read from its git objects, never its working tree
   --tip        the 40-lowercase-hex commit to provision from (required, also for a dry run; root never resolves a ref). The ledger records it
@@ -18,6 +18,7 @@ written only by uid temper, never by root).
                (C-S0-CODE (3)). temper.slice and the user-<T>.slice cap are written by seed-host only, never by this script (C-SH-PLAN 6)
   --through    the last seed-host stage to apply (passed through as given; absent: seed-host's bare apply, the cutover set)
   --ci-api BASE  the GitHub API base URL the LIB move's gate reads (default https://api.github.com); tests only, refused unless the test seam options are given
+  --rollback   LIB goes back to LIB.prev, the ledgered tip's predecessor (--tip names it); see LIB MOVES
   --move       passed through to seed-host: the apply is a move, so a provisional term is refused (C-SH-PLAN 15)
   --admin      a further admin account (repeatable; never inferred): with SUDO_USER, written to /etc/temper/admins (root:root 0600) before S3 when that file is absent or
                empty on a --live run. S3 admits exactly the names in it, root and temper (C-V276-R1 2)
@@ -34,13 +35,19 @@ written only by uid temper, never by root).
                the controller port only, no shell, no pty). Optional: a host provisioned without it is refused a later run with it (the key file differs)
   --root, --tools, --seam-anchor, --seam-uid   a fake root, its fake tools and root-io's test seam (tests only; refused with the real root "/")
 
-LIB MOVES (#307): a LIB that is not --tip's tree is REFUSED unless it moves. It moves only (1) from the tip of the ledger's last provision line, whose tree LIB must hold whole,
-(2) to a --tip that descends from it (root-io is-ancestor, from the source's own commit objects), (3) when GitHub's required check ci-ok of the commit --tip is completed with
-conclusion success (GET /repos/pragmaticalabs/temper/commits/<tip>/check-runs?check_name=ci-ok, the public API, no token, read by root itself: the newest run of that name; a failure, an
-absent run, a run of another sha, an unreachable API or an unreadable answer is a REFUSE). The new tree is built beside LIB (LIB.prev, which keeps the old tree afterwards) and exchanged
-with LIB in ONE atomic step (root-io exchange), so LIB is the old tree or the new one, never a mixture. The ledger line that records the move (its tip is the new one) is the very next
-write after the exchange; a run stopped between the two finds LIB at the tip's tree and a ledger that still names the old tip, and appends the line on the next run (LIB wins, the ledger catches up).
---src must be a clean checkout of --tip (root-io checkout-state: whole chain root-only, .git HEAD is --tip, ops/v2 files exactly the commit's) and the script is to be run from it (the installed LIB has the old root-io). Going back to the old tip is refused (it does not descend from the ledgered tip). Undo: root-io exchange LIB.prev LIB.
+LIB MOVES (#307, v310): LIB is decided by TIP IDENTITY, never by which files differ. The ledger's last provision line names the tip LIB holds. --tip IS that tip: LIB must be
+its tree exactly (file set, bytes and modes, LIB/terms included): SKIP, anything else is drift, a REFUSE. --tip is ANOTHER tip (adds, deletes, a terms-only change alike):
+the gate runs, (1) --src a clean checkout of --tip (root-io checkout-state: whole chain root-only, .git HEAD is --tip, ops/v2 files exactly the commit's, no symlink), (2) --tip
+descends from the ledgered tip (root-io is-ancestor, from the source's own commit objects), (3) GitHub's required check ci-ok of the commit --tip is completed with conclusion
+success (GET /repos/pragmaticalabs/temper/commits/<tip>/check-runs?check_name=ci-ok, the public API, no token, read by root itself: the newest run of that name; a failure, an
+absent run, a run of another sha, an unreachable API or an unreadable answer is a REFUSE). Then LIB must be the ledgered tip's tree: the new tree is built beside LIB (LIB.prev,
+which keeps the old tree afterwards) and exchanged with LIB in ONE atomic step (root-io exchange), so LIB is the old tree or the new one, never a mixture; the ledger line that
+records the move is the very next write. A run stopped between the two finds LIB at --tip's tree under a ledger naming the old tip: the next run passes the same gate and only
+appends the line (catch-up); without the gate nothing is appended. There is no in-place install of LIB. BOOTSTRAP (no provision line yet): the same gate without (2); LIB must be
+absent or empty; LIB.prev is built, an empty LIB made, the two exchanged, and the run's ledger step writes the line (a stop after the exchange: the rerun gates again).
+ROLLBACK (--rollback): --tip must be the ledgered tip's predecessor in the ledger (gated when it was ledgered: no ci-ok, no ancestry), LIB the ledgered tip's tree and LIB.prev
+--tip's, exactly; one exchange, then the ledger line naming --tip. Without --rollback, going back is refused (not a descendant). The script is to be run from the checkout of --tip
+(the installed LIB has the old root-io).
 
 Exit: 0 done (or dry plan with no REFUSE), 2 usage, 3 refused (nothing written by this run), 4 a step failed.
 S3 (bigbang-plan section 2): before any write, ONE predicate on every host: drift-read's `s3` mode (the reader of the AETHER class, loaded from the source of --tip)
@@ -125,7 +132,7 @@ class Ctx:
         self.uid_t = None
         self.acting = False  # set when the first write is about to be made: a refused read is a REFUSE before it, a FAIL after
         self.mirrors = []
-        self.lib_move = None  # the ledgered tip LIB moves from, once plan_gate has proven every condition of the move
+        self.lib_move = None  # (kind, ledgered tip or None): kind move, rollback or catch-up, set once plan_gate has proven every condition of that act
         self.changing = []  # the steps planned DO so far: the ledger line is appended iff the act changes a host byte (C-B5-LEDGER-VALUES-R addendum)
 
     def p(self, path):
@@ -798,22 +805,19 @@ def act_mirror(ctx, s):
 
 
 def plan_gate(ctx, s):
-    sts = []
-    for rel, mode in sorted(s["files"].items()):
-        path = LIB + "/" + rel
-        have = read_bytes(ctx, path)
-        if have is None:
-            sts.append(("DO", path))
-        elif mode_of(ctx, path) == (mode, ctx.trusted_uid) and have == source_bytes(ctx, rel):
-            sts.append(("SKIP", path))
-        else:
-            sts.append(("REFUSE", "%s exists and differs (bytes, mode or owner)" % path))
-    st, d = all_states(sts)
-    if st == "REFUSE":
-        return plan_lib_move(ctx, d)
-    if st != "DO":
-        return st, d or "temper-v2 tree", ""
-    return "DO", "install the commit's ops/v2 tree (gate, lib, provision) under " + LIB, "rm -r " + LIB
+    """LIB is decided by TIP IDENTITY, never by which files differ (v310 F2): the ledger's last provision line names the tip LIB holds. The same tip: LIB must be that tip's
+    tree exactly (file set and bytes, LIB/terms included), so SKIP, and anything else is drift, a REFUSE. Another tip: the gated move (plan_lib_move), adds, deletes and a
+    terms-only change alike. There is no in-place install of LIB: it changes only by the exchange."""
+    a = ctx.args
+    prev = ledgered_tip(ctx)
+    if a.rollback:
+        return plan_rollback(ctx, prev)
+    if prev != a.tip:
+        return plan_lib_move(ctx, prev)
+    unlike = tree_unlike(ctx, a.tip, LIB)
+    if unlike:
+        return "REFUSE", "LIB has drifted from the ledgered tip %s: %s" % (a.tip, unlike), ""
+    return "SKIP", "LIB is the tree of the ledgered tip %s" % a.tip, ""
 
 
 def commit_tree(ctx, commit):
@@ -873,57 +877,103 @@ def ci_ok_refusal(ctx):
     return None
 
 
-def plan_lib_move(ctx, why):
-    """LIB differs from --tip's tree (`why`). It moves only when every condition of the module doc's LIB MOVES holds; anything else keeps the REFUSE."""
+def plan_lib_move(ctx, prev):
+    """--tip is not the ledgered tip `prev` (None: no provision line yet, the bootstrap). The gate runs whatever LIB holds: --src a clean checkout of --tip, --tip a descendant
+    of `prev` (no ancestry for the bootstrap: there is no previous tip), ci-ok of --tip a success. Then LIB decides the act: `prev`'s tree (or, for the bootstrap, no LIB or an
+    empty one) -> the move; --tip's tree already -> catch-up of a move stopped after its exchange (its ledger line only); anything else -> REFUSE."""
     a = ctx.args
 
     def no(reason):
-        return "REFUSE", "%s; no move: %s" % (why, reason), ""
+        return "REFUSE", "LIB is not moved from %s to %s: %s" % (prev or "nothing", a.tip, reason), ""
 
-    prev = ledgered_tip(ctx)
     if prev is None:
-        return no("the ledger has no provision line with a tip: no record of the previous tip")
-    if prev == a.tip:
-        return no("the ledger's last provision line is this tip, and LIB is not its tree")
-    unlike = tree_unlike(ctx, prev, LIB)
-    if unlike:
-        return no("LIB is not the ledgered tip %s: %s" % (prev, unlike))
+        at = "nothing" if not listdir(ctx, LIB) else "tip" if tree_unlike(ctx, a.tip, LIB) is None else None
+        if at is None:
+            return no("LIB exists and no provision line of the ledger names its tip")
+    else:
+        at = "prev" if tree_unlike(ctx, prev, LIB) is None else "tip" if tree_unlike(ctx, a.tip, LIB) is None else None
+        if at is None:
+            return no("LIB is neither the tree of the ledgered tip %s nor of %s" % (prev, a.tip))
     r = rio(ctx, "checkout-state", "--src", a.src, "--commit", a.tip)
     if r.returncode != 0:
         return no("--src is not a clean checkout of the tip (%s)" % said(r))
-    r = rio(ctx, "is-ancestor", "--src", a.src, "--ancestor", prev, "--descendant", a.tip)
-    if r.returncode == 10:
-        return no("%s does not descend from the ledgered tip %s" % (a.tip, prev))
-    check(ctx, r, "is-ancestor")
+    if prev is not None:
+        r = rio(ctx, "is-ancestor", "--src", a.src, "--ancestor", prev, "--descendant", a.tip)
+        if r.returncode == 10:
+            return no("%s does not descend from the ledgered tip %s" % (a.tip, prev))
+        check(ctx, r, "is-ancestor")
     bad = ci_ok_refusal(ctx)
     if bad:
         return no(bad)
-    ctx.lib_move = prev
-    return "DO", "move LIB from %s to %s (a gated descendant): build %s, then exchange it with LIB" % (prev, a.tip, LIB_BESIDE), \
+    if at == "tip":
+        if prev is None:  # the bootstrap's own line is the run's ledger step (plan_ledger: no provision line yet -> DO)
+            return "SKIP", "LIB is the tree of %s, gated again (a first move stopped after its exchange); the ledger step records it" % a.tip, ""
+        ctx.lib_move = ("catch-up", prev)
+        return "DO", "append the move's ledger line: LIB is the tree of %s already (a move stopped after its exchange), gated again" % a.tip, ""
+    ctx.lib_move = ("move", prev)
+    return "DO", "move LIB from %s to %s (gated): build %s, then exchange it with LIB" % (prev or "nothing", a.tip, LIB_BESIDE), \
            "root-io exchange %s %s (the old tree is kept at %s until the next move)" % (LIB_BESIDE, LIB, LIB_BESIDE)
 
 
+def predecessor(ctx, prev):
+    """the tip before `prev` in the ledger: the newest provision line's tip that is not `prev` and comes before the last lines naming `prev`; None when there is none."""
+    tips = [l[-1] for l in act_lines(ctx, "provision") if len(l) == 6 and TIP.match(l[-1])]
+    while tips and tips[-1] == prev:
+        tips.pop()
+    return tips[-1] if tips else None
+
+
+def plan_rollback(ctx, prev):
+    """--rollback (v310): LIB goes back to LIB.prev, an explicit act that the ledger records. Its gate is the ledger itself: --tip must be the ledgered tip's predecessor
+    (gated when it was ledgered, so no ci-ok and no ancestry again), LIB must be the ledgered tip's tree and LIB.prev --tip's, exactly. A run stopped after the exchange (LIB is
+    --tip's tree, LIB.prev the ledgered tip's) appends the line on the next --rollback run."""
+    a = ctx.args
+
+    def no(reason):
+        return "REFUSE", "no rollback to %s: %s" % (a.tip, reason), ""
+
+    if prev is None:
+        return no("the ledger has no provision line with a tip")
+    back = predecessor(ctx, prev)
+    if back != a.tip:
+        return no("the ledgered tip %s's predecessor is %s, not this tip" % (prev, back))
+    if tree_unlike(ctx, prev, LIB) is None and tree_unlike(ctx, a.tip, LIB_BESIDE) is None:
+        ctx.lib_move = ("rollback", prev)
+        return "DO", "roll LIB back from %s to %s: exchange %s with LIB, then the ledger line" % (prev, a.tip, LIB_BESIDE), \
+               "root-io exchange %s %s" % (LIB_BESIDE, LIB)
+    if tree_unlike(ctx, a.tip, LIB) is None and tree_unlike(ctx, prev, LIB_BESIDE) is None:
+        ctx.lib_move = ("catch-up", prev)
+        return "DO", "append the rollback's ledger line: LIB is the tree of %s already (a rollback stopped after its exchange)" % a.tip, ""
+    return no("LIB is not the tree of %s with %s beside it holding %s's" % (prev, LIB_BESIDE, a.tip))
+
+
 def act_gate(ctx, s):
-    if ctx.lib_move:
-        return move_lib(ctx, s)
-    check(ctx, rio(ctx, "install-from-commit", "--src", ctx.args.src, "--commit", ctx.args.tip, "--subdir", "ops/v2", "--dest", LIB), "install-from-commit")
+    """gate-files is DO only with a proven move, rollback or catch-up (plan_gate): LIB is never written in place."""
+    kind, prev = ctx.lib_move
+    if kind == "move":
+        build_beside(ctx)
+    if kind != "catch-up":
+        if prev is None:  # the bootstrap: exchange needs two directories, so LIB is made empty first (a stop here leaves an empty LIB, which the rerun's bootstrap accepts)
+            check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", LIB), "mkdir " + LIB)
+        check(ctx, rio(ctx, "exchange", LIB_BESIDE, LIB), "exchange")
+    unlike = tree_unlike(ctx, ctx.args.tip, LIB)
+    if unlike:
+        raise Failed("after the exchange LIB is not the tree of %s (%s): undo with root-io exchange %s %s" % (ctx.args.tip, unlike, LIB_BESIDE, LIB))
+    if prev is None:
+        return
+    # the act's own ledger line, the very next write: the host's rows and terms as they are now (read back), this tip. A stop between the exchange and this line leaves LIB at
+    # the tip's tree under a ledger that names the old tip: the next run re-runs the gate (or the rollback's check) and appends it then (catch-up).
+    check(ctx, rio(ctx, "ledger-append", INPUT_DIR + "/ledger", *ledger_fields(ctx, s)), "ledger-append (the LIB move)")
 
 
-def move_lib(ctx, s):
-    """Built beside LIB (a stop before the exchange leaves LIB whole, and a rerun syncs LIB.prev again), proven by readback, then ONE atomic exchange, then proven again."""
+def build_beside(ctx):
+    """--tip's tree built at LIB.prev and proven by readback before the exchange: a stop here leaves LIB whole, and a rerun syncs LIB.prev again."""
     a = ctx.args
     for subdir, dest in (("ops/v2", LIB_BESIDE), (TERMS_SUBDIR, LIB_BESIDE + "/terms")):  # the first install prunes what the commit's ops/v2 does not hold, terms included
         check(ctx, rio(ctx, "install-from-commit", "--src", a.src, "--commit", a.tip, "--subdir", subdir, "--dest", dest), "install-from-commit " + dest)
     unlike = tree_unlike(ctx, a.tip, LIB_BESIDE)
     if unlike:
         raise Failed("%s is not the tree of %s (%s): LIB was not touched" % (LIB_BESIDE, a.tip, unlike))
-    check(ctx, rio(ctx, "exchange", LIB_BESIDE, LIB), "exchange")
-    unlike = tree_unlike(ctx, a.tip, LIB)
-    if unlike:
-        raise Failed("after the exchange LIB is not the tree of %s (%s): undo with root-io exchange %s %s" % (a.tip, unlike, LIB_BESIDE, LIB))
-    # the move's own ledger line, the very next write: the host's rows and terms as they are now (read back), this tip. A stop between the exchange and this line is
-    # recovered by plan_ledger (LIB is the tip's tree, the last provision line names the old tip): LIB, the bytes, are what wins and the ledger catches up on the next run.
-    check(ctx, rio(ctx, "ledger-append", INPUT_DIR + "/ledger", *ledger_fields(ctx, s)), "ledger-append (the move)")
 
 
 def terms_tree(ctx, commit=None):
@@ -940,14 +990,14 @@ def terms_tree(ctx, commit=None):
 
 
 def plan_terms_tree(ctx, s):
-    """C-V2-LAYOUT: seed-host (the next step) runs LIB/terms/temper-terms, which `temper-install terms` installs only once LIB exists. The same predicate as its plan_terms:
-    every file of the commit's tree installed with its bytes and mode (the git mode), owned by the trusted uid, and nothing else in LIB/terms -> SKIP, so a later
-    `temper-install terms --live` at this tip reads SKIP; absent -> DO; anything else is foreign -> REFUSE."""
+    """C-V2-LAYOUT: seed-host (the next step) runs LIB/terms/temper-terms. LIB/terms is part of LIB's tree: it arrives only with a LIB move (or rollback) and is never installed
+    in place (v310 F2). With a move: SKIP (the move's readback proves it). Otherwise the same predicate as temper-install's plan_terms: every file of the commit's tree with its
+    bytes and mode (the git mode), owned by the trusted uid, and nothing else in LIB/terms -> SKIP; absent or anything else -> REFUSE."""
     if ctx.lib_move:
         return "SKIP", "installed with the LIB move (its readback proves %s)" % TERMS_DEST, ""
     files = s["tfiles"]
     if not exists(ctx, TERMS_DEST):
-        return "DO", "install %s from the commit into %s (root-owned)" % (TERMS_SUBDIR, TERMS_DEST), "rm -r " + TERMS_DEST
+        return "REFUSE", "%s is absent: it arrives only with LIB's tree (a LIB move), never in place" % TERMS_DEST, ""
     if set(listdir(ctx, TERMS_DEST)) != {p.split("/")[0] for p in files}:
         return "REFUSE", "%s holds names the commit's temper-terms tree does not" % TERMS_DEST, ""
     for path, (mode, data) in sorted(files.items()):
@@ -958,7 +1008,7 @@ def plan_terms_tree(ctx, s):
 
 
 def act_terms_tree(ctx, s):
-    check(ctx, rio(ctx, "install-from-commit", "--src", ctx.args.src, "--commit", ctx.args.tip, "--subdir", TERMS_SUBDIR, "--dest", TERMS_DEST), "install-from-commit terms")
+    raise Failed("terms-tree is never DO: LIB/terms is written only by a LIB move")
 
 
 def plan_sudoers(ctx, s):
@@ -1068,15 +1118,12 @@ def plan_ledger(ctx, s):
     ours = [l.split()[1:] for l in lines if l.split()[1:2] == ["provision"]]
     if lines[0].split()[1:2] not in (["provision"], ["seed-host"]):  # the host's first act: seed-host's line when it ran before the provisioner's first
         return "REFUSE", "ledger line 1 is not this provisioner's or seed-host's", ""
-    if ctx.lib_move and not set(ctx.changing) - {"gate-files"}:
+    if ctx.lib_move and ctx.lib_move[1] is not None and not set(ctx.changing) - {"gate-files"}:
         return "SKIP", "the LIB move appends its own line", ""
     if ctx.changing:
         return "DO", "append a provision line: %s changes the host" % ", ".join(ctx.changing), ""
     if ctx.uid_t is None:
         return "REFUSE", "the ledger exists but uid %s does not" % TEMPER, ""
-    stale = ours[-1][-1] if ours and TIP.match(ours[-1][-1]) and ours[-1][-1] != ctx.args.tip else None
-    if stale and commit_tree(ctx, stale) != commit_tree(ctx, ctx.args.tip):  # a LIB move stopped after its exchange: LIB is the tip's tree, the last line still names the old tip
-        return "DO", "append a provision line: LIB is the tree of %s, the last provision line names %s" % (ctx.args.tip, stale), ""
     if lines[-1].split()[1:2] != ["provision"]:  # also the ledger that holds no provision line: the gate reads the last line
         return "DO", "append a provision line: the last line is not this provisioner's", ""
     if ours[-1][1:3] != list(installed_digests(ctx)):
@@ -1175,6 +1222,7 @@ def parse(argv):
     ap.add_argument("--through", default=None)
     ap.add_argument("--move", action="store_true")
     ap.add_argument("--ci-api", default=None)
+    ap.add_argument("--rollback", action="store_true")
     ap.add_argument("--admin", action="append", default=None)
     ap.add_argument("--exception", action="append", default=None)
     ap.add_argument("--live", action="store_true")

@@ -116,7 +116,7 @@ class ProvisionMutantTest {
                 edit("sudoers installed before visudo", "    ctx.run(\"visudo\", \"--check\", \"--file\", ctx.p(copy))\n    put_file(ctx, SUDOERS, SUDOERS_LINE.encode(), 0o440)\n",
                      "    put_file(ctx, SUDOERS, SUDOERS_LINE.encode(), 0o440)\n    ctx.run(\"visudo\", \"--check\", \"--file\", ctx.p(copy))\n",
                      ProvisionScenarios::visudoGuardsTheLine, "a rejected sudoers copy leaves no final file"),
-                edit("the gate step never reports SKIP", "    if st != \"DO\":\n        return st, d or \"temper-v2 tree\", \"\"", "    if st == \"REFUSE\":\n        return st, d, \"\"",
+                edit("the gate step never reports SKIP", "    return \"SKIP\", \"LIB is the tree of the ledgered tip %s\" % a.tip, \"\"", "    return \"DO\", \"LIB is the tree of the ledgered tip %s\" % a.tip, \"\"",
                      ProvisionScenarios::secondRunSkips, "secondRunSkips acts nothing"),
                 edit("the ledger's first two md5s swapped", "[\"provision\", *installed_digests(ctx), rows_revision(s)", "[\"provision\", *installed_digests(ctx)[::-1], rows_revision(s)",
                      ProvisionScenarios::result, "result ledger md5 rows (the substituted bytes as installed)"),
@@ -199,8 +199,8 @@ class ProvisionMutantTest {
                      ProvisionTermsScenarios::aOneStepChangeAppendsOneLine, "R one step change appends one line"),
                 edit("md-P11 a full SKIP rerun appends a line", "    return \"SKIP\", \"no host byte changes: no ledger line\", \"\"", "    return \"DO\", \"append\", \"\"",
                      ProvisionTermsScenarios::aRerunWhoseEveryStepIsSkippedAppendsNoLedgerLine, "R skip rerun ledger step"),
-                edit("md-P12 the tip counts as a host byte", "    if ours[-1][1:3] != list(installed_digests(ctx)):", "    if ours[-1][1:] != ledger_fields(ctx, s)[1:]:",
-                     ProvisionTermsScenarios::aRerunAtANewTipThatChangesNoHostByteAppendsNoLedgerLine, "R no byte ledger unchanged"),
+                // md-P12 ("the tip counts as a host byte") retired in v310: the ledger step compares the last line only at the ledgered tip (any other tip is a gated move that
+                // writes its own line), where the tip and the rows revision are equal by construction, so the mutant is equivalent.
                 edit("md-P13 the last provision line is not compared", "    if ours[-1][1:3] != list(installed_digests(ctx)):", "    if False:",
                      ProvisionTermsScenarios::aRowsRewriteAfterTheLastLineIsRecordedByTheRerun, "R again appends one line"),
                 edit("md-P14 the rows revision is not the unsubstituted rows' md5", "    return md5(s[\"rows\"])\n", "    return md5(s[\"rows\"] + b\"\\n\")\n", ProvisionScenarios::result,

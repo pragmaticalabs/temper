@@ -50,13 +50,13 @@ class ProvisionTermsTest {
     }
 
     @Test
-    void aRerunAtANewTipThatChangesNoHostByteAppendsNoLedgerLine() throws Exception {
-        ProvisionTermsScenarios.aRerunAtANewTipThatChangesNoHostByteAppendsNoLedgerLine(ProvisionFixture.SCRIPT, work);
+    void aNewTipThatChangesNoInstalledByteIsStillAMoveWithOneLedgerLine() throws Exception {
+        ProvisionTermsScenarios.aNewTipThatChangesNoInstalledByteIsStillAMoveWithOneLedgerLine(ProvisionFixture.SCRIPT, work);
     }
 
     @Test
-    void aRerunThatHealsAMissingInstalledFileAppendsOneLine() throws Exception {
-        ProvisionTermsScenarios.aRerunThatHealsAMissingInstalledFileAppendsOneLine(ProvisionFixture.SCRIPT, work);
+    void aMissingInstalledLibFileAtTheLedgeredTipIsDriftAndRefused() throws Exception {
+        ProvisionTermsScenarios.aMissingInstalledLibFileAtTheLedgeredTipIsDriftAndRefused(ProvisionFixture.SCRIPT, work);
     }
 
     @Test

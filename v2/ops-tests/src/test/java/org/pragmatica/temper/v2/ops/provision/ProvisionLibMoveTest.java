@@ -213,7 +213,7 @@ class ProvisionLibMoveTest {
         var f = h.f();
 
         Files.delete(f.root.resolve("etc/temper/ledger"));
-        refused(f, h.b(), "no record of the previous tip");
+        refused(f, h.b(), "LIB exists and no provision line of the ledger names its tip");
     }
 
     @Test
@@ -230,7 +230,7 @@ class ProvisionLibMoveTest {
         var ledgerPath = f.root.resolve("etc/temper/ledger");
 
         Files.writeString(ledgerPath, Files.readString(ledgerPath).replace(h.a(), h.b()));
-        refused(f, d, "LIB is not the ledgered tip " + h.b());
+        refused(f, d, "LIB is neither the tree of the ledgered tip " + h.b());
     }
 
     @Test
@@ -240,7 +240,7 @@ class ProvisionLibMoveTest {
 
         f.plant(BROKER, "#!/bin/sh\n# not ours\n");
         f.chmod(BROKER, "rwxr-xr-x");
-        refused(f, h.b(), "LIB is not the ledgered tip " + h.a());
+        refused(f, h.b(), "LIB is neither the tree of the ledgered tip " + h.a());
     }
 
     @Test
@@ -250,7 +250,7 @@ class ProvisionLibMoveTest {
 
         f.plant(BROKER, "#!/bin/sh\n# not ours\n");
         f.chmod(BROKER, "rwxr-xr-x");
-        refused(f, h.a(), "the ledger's last provision line is this tip");
+        refused(f, h.a(), "LIB has drifted from the ledgered tip " + h.a());
     }
 
     @Test
@@ -300,7 +300,8 @@ class ProvisionLibMoveTest {
         var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), "--live");
 
         assertThat(r.rc()).as("<<RUN-CRASH lib-move ledger after the stop>> %s", r.out()).isZero();
-        assertThat(r.out()).as("<<lib-move the next run plans the ledger line for the moved LIB>>").containsPattern("plan gate-files\\s+SKIP").containsPattern("plan ledger\\s+DO");
+        assertThat(r.out()).as("<<lib-move the next run gates again and appends the move's line>>").containsPattern("plan gate-files\\s+DO\\s+append the move's ledger line")
+                           .containsPattern("plan ledger\\s+SKIP");
         assertThat(ledger(f)).as("<<lib-move the ledger gains the move's line>>").hasSize(lines.size() + 1);
         assertThat(tipOf(ledger(f).getLast())).as("<<lib-move the line names B>>").isEqualTo(h.b());
     }
@@ -548,6 +549,214 @@ class ProvisionLibMoveTest {
         assertThat(r.rc()).as("<<RUN-CRASH seed-host line after the provision line>> %s", r.out()).isZero();
         assertThat(Files.readString(f.root.resolve(BROKER))).as("<<the move started from the provision line's tip>>").isEqualTo(BROKER_B);
         assertThat(tipOf(ledger(f).getLast())).as("<<the move's line names B>>").isEqualTo(h.b());
+    }
+
+    // ---- v310 F2/F3: the decision is keyed on TIP IDENTITY, never on which files differ -------------------------------------------------------------------------------------
+
+    private static String commit(ProvisionFixture f, String message) throws Exception {
+        f.srcGit("add", "-A", ".");
+        f.srcGit("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", message);
+
+        return f.tip();
+    }
+
+    /// C = A plus one file, nothing changed: before v310 no file differed, so LIB was installed in place with no gate at all.
+    private static String addOnly(Host h) throws Exception {
+        h.f().srcGit("checkout", "-q", h.a());
+        Files.writeString(h.f().src.resolve("ops/v2/gate/lib/added-only"), "# a file A lacks, nothing else changed\n");
+
+        return commit(h.f(), "C adds only");
+    }
+
+    @Test
+    void aTipThatOnlyAddsAFileIsGatedByCiOk() throws Exception {
+        var h = provisionedAtA();
+        var c = addOnly(h);
+
+        conclusion = "failure";
+        refused(h.f(), c, "is completed/failure, not completed/success");
+    }
+
+    @Test
+    void aTipThatOnlyAddsAFileMovesByTheExchangeAndIsLedgered() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+        var c = addOnly(h);
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, c, move());
+
+        assertThat(r.rc()).as("<<RUN-CRASH add-only move>> %s", r.out()).isZero();
+        assertThat(asked).as("<<add-only: ci-ok of C was asked>>").anyMatch(q -> q.contains("/commits/" + c + "/"));
+        assertThat(Files.exists(f.root.resolve(LIB + "/gate/lib/added-only"))).as("<<add-only: LIB holds the added file>>").isTrue();
+        assertThat(Files.exists(f.root.resolve(LIB + ".prev/gate/lib/added-only"))).as("<<add-only: A's tree, without it, was exchanged to LIB.prev>>").isFalse();
+        assertThat(Files.readString(f.root.resolve(LIB + ".prev/gate/temper-gate"))).as("<<add-only: LIB.prev is A's tree>>").isEqualTo(BROKER_A);
+        assertThat(tipOf(ledger(f).getLast())).as("<<add-only: the ledger names C>>").isEqualTo(c);
+    }
+
+    /// B (the ledgered tip after a move) holds release/temper-release; C is B without it.
+    private Host deleteOnly() throws Exception {
+        var h = provisionedAtA();
+
+        assertThat(h.f().provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move()).rc()).as("<<RUN-CRASH delete-only setup: A to B>>").isZero();
+        Files.delete(h.f().src.resolve("ops/v2/release/temper-release"));
+
+        return new Host(h.f(), h.b(), commit(h.f(), "C deletes only"));
+    }
+
+    @Test
+    void aTipThatOnlyDeletesAFileMovesAndLibLosesTheFile() throws Exception {
+        var h = deleteOnly();
+        var f = h.f();
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move());
+
+        assertThat(r.rc()).as("<<RUN-CRASH delete-only move>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<delete-only: gate-files is the move>>").containsPattern("plan gate-files\\s+DO\\s+move LIB from " + h.a() + " to " + h.b());
+        assertThat(Files.exists(f.root.resolve(LIB + "/release/temper-release"))).as("<<delete-only: LIB no longer holds the deleted file>>").isFalse();
+        assertThat(tipOf(ledger(f).getLast())).as("<<delete-only: the ledger names C>>").isEqualTo(h.b());
+    }
+
+    @Test
+    void aTipThatOnlyDeletesAFileIsGatedAndARefusalAppendsNoLedgerLine() throws Exception {
+        var h = deleteOnly();
+        var lines = ledger(h.f());
+
+        conclusion = "failure";
+        refused(h.f(), h.b(), "is completed/failure, not completed/success");
+        assertThat(ledger(h.f())).as("<<delete-only refused: no ledger line>>").isEqualTo(lines);
+    }
+
+    @Test
+    void anOrphanCarryingTheLedgeredFilesAndMoreIsRefused() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        f.srcGit("checkout", "-q", h.a());
+        f.srcGit("checkout", "-q", "--orphan", "orphan");
+        Files.writeString(f.src.resolve("ops/v2/gate/lib/orphan-added"), "# extra file on a commit with no parent\n");
+
+        var orphan = commit(f, "orphan: A's files and one more");
+
+        refused(f, orphan, "does not descend from the ledgered tip " + h.a());
+    }
+
+    @Test
+    void aTipThatChangesOnlyTheTermsProgramMoves() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        f.srcGit("checkout", "-q", h.a());
+        Files.writeString(f.src.resolve(ProvisionFixture.TERMS_PROGRAM), TERMS_PROGRAM_B);
+
+        var c = commit(f, "C changes only temper-terms");
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, c, move());
+
+        assertThat(r.rc()).as("<<RUN-CRASH terms-only move>> %s", r.out()).isZero();
+        assertThat(Files.readString(f.root.resolve(TERMS_INSTALLED))).as("<<terms-only: LIB/terms holds C's program>>").isEqualTo(TERMS_PROGRAM_B);
+        assertThat(tipOf(ledger(f).getLast())).as("<<terms-only: the ledger names C>>").isEqualTo(c);
+    }
+
+    @Test
+    void aFileAddedToLibAtTheLedgeredTipIsDrift() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        f.plant(LIB + "/gate/lib/planted", "# not the tip's\n");
+        f.chmod(LIB + "/gate/lib/planted", "rw-r--r--");
+        refused(f, h.a(), "LIB has drifted from the ledgered tip " + h.a());
+    }
+
+    @Test
+    void aFileRemovedFromLibAtTheLedgeredTipIsDriftNeverReinstalledInPlace() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        Files.delete(f.root.resolve(LIB + "/gate/lib/drift-read"));
+        refused(f, h.a(), "LIB has drifted from the ledgered tip " + h.a());
+    }
+
+    /// v310: going back is an explicit, ledgered act. --rollback to the ledgered tip's predecessor exchanges LIB.prev back and appends the line naming it.
+    @Test
+    void aRollbackToThePredecessorExchangesBackAndIsLedgered() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        assertThat(f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move()).rc()).as("<<RUN-CRASH rollback setup>>").isZero();
+
+        var lines = ledger(f);
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.a(), "--live", "--rollback");
+
+        assertThat(r.rc()).as("<<RUN-CRASH rollback>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<rollback: gate-files plans the rollback>>").containsPattern("plan gate-files\\s+DO\\s+roll LIB back from " + h.b() + " to " + h.a());
+        assertThat(Files.readString(f.root.resolve(BROKER))).as("<<rollback: LIB is A's tree>>").isEqualTo(BROKER_A);
+        assertThat(Files.readString(f.root.resolve(LIB + ".prev/gate/temper-gate"))).as("<<rollback: LIB.prev holds B's tree>>").isEqualTo(BROKER_B);
+        assertThat(ledger(f)).as("<<rollback: one ledger line>>").hasSize(lines.size() + 1);
+        assertThat(tipOf(ledger(f).getLast())).as("<<rollback: the line names A>>").isEqualTo(h.a());
+
+        var again = f.provisionWithTip(ProvisionFixture.SCRIPT, h.a(), "--live");
+
+        assertThat(again.rc()).as("<<rollback rerun at A>> %s", again.out()).isZero();
+        assertThat(again.out()).as("<<rollback rerun: the ledgered tip, SKIP>>").containsPattern("plan gate-files\\s+SKIP");
+    }
+
+    @Test
+    void aRollbackToATipThatIsNotThePredecessorIsRefused() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        assertThat(f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move()).rc()).as("<<RUN-CRASH rollback-other setup>>").isZero();
+
+        var d = commitMore(f, "D");
+        var before = f.snapshot();
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, d, "--live", "--rollback");
+
+        assertThat(r.rc()).as("<<rollback to another tip rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<rollback to another tip: named>>").contains("predecessor is " + h.a() + ", not this tip");
+        assertThat(f.snapshot()).as("<<rollback to another tip: root unchanged>>").isEqualTo(before);
+    }
+
+    /// v310: the catch-up after a stop between the exchange and the ledger line passes the gate again: a red ci-ok then is a REFUSE and no line.
+    @Test
+    void aCatchUpAfterAStopRunsTheGateAgainAndARedCiOkAppendsNothing() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+        var lines = ledger(f);
+
+        f.failLedgerAppendWhileFlagged();
+        Files.writeString(work.resolve("ledger.fail"), "");
+        assertThat(f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move()).rc()).as("<<catch-up setup: stopped at the ledger>>").isEqualTo(4);
+        Files.delete(work.resolve("ledger.fail"));
+        assertThat(Files.readString(f.root.resolve(BROKER))).as("<<catch-up setup: LIB is B>>").isEqualTo(BROKER_B);
+
+        conclusion = "failure";
+        refused(f, h.b(), "is completed/failure, not completed/success");
+        assertThat(ledger(f)).as("<<catch-up refused: the ledger still names A>>").isEqualTo(lines);
+    }
+
+    /// v310 bootstrap: a host with no LIB and no provision line gets its first LIB by the same gate (no ancestry: there is no previous tip).
+    @Test
+    void aFreshHostsFirstLibIsGatedByCiOk() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+        var before = f.snapshot();
+
+        conclusion = "failure";
+
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, f.tip(), move());
+
+        assertThat(r.rc()).as("<<bootstrap red ci-ok rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<bootstrap red ci-ok: gate-files names it>>").containsPattern("plan gate-files\\s+REFUSE").contains("not moved from nothing");
+        assertThat(f.snapshot()).as("<<bootstrap red ci-ok: root unchanged>>").isEqualTo(before);
+    }
+
+    @Test
+    void aFreshHostsFirstLibArrivesByTheExchange() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, f.tip(), move());
+
+        assertThat(r.rc()).as("<<RUN-CRASH bootstrap>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<bootstrap: gate-files is the move from nothing>>").containsPattern("plan gate-files\\s+DO\\s+move LIB from nothing to " + f.tip());
+        assertThat(asked).as("<<bootstrap: ci-ok of the tip was asked>>").anyMatch(q -> q.contains("/commits/" + f.tip() + "/"));
+        assertThat(Files.readString(f.root.resolve(BROKER))).as("<<bootstrap: LIB holds the tip's broker>>").isEqualTo(BROKER_A);
+        assertThat(Files.isDirectory(f.root.resolve(LIB + ".prev"))).as("<<bootstrap: the empty LIB was exchanged to LIB.prev>>").isTrue();
+        assertThat(tipOf(ledger(f).getLast())).as("<<bootstrap: the ledger names the tip>>").isEqualTo(f.tip());
     }
 
     private void ciRefused(String keyword) throws Exception {

@@ -1,6 +1,8 @@
 package org.pragmatica.temper.v2.ops.provision;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,8 +12,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import com.sun.net.httpserver.HttpServer;
 import org.pragmatica.temper.v2.ops.HermeticProcess;
 
 
@@ -743,6 +747,31 @@ final class ProvisionFixture {
         return List.of("--seam-anchor", work.toString(), "--seam-uid", uid());
     }
 
+    /// v310: the first LIB move (the bootstrap) passes the same ci-ok gate as every later move, so every run carries a local ci-ok that REPLAYS the real capture
+    /// (src/test/resources/ci-ok/success.json, the ci-ok of 5032c7932) with the asked tip's sha in place of the captured one. One server per test JVM. A test that points
+    /// --ci-api at its own server passes it in `extra`, after this one: the later flag wins.
+    private static final String CAPTURE_SHA = "5032c79324538168ea2e67a8581c1f253656390c";
+    private static HttpServer ciOk;
+
+    static synchronized String ciOkBase() throws IOException {
+        if (ciOk == null) {
+            var capture = Files.readString(Path.of("src", "test", "resources", "ci-ok", "success.json"));
+            var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+
+            server.createContext("/", ex -> {
+                var m = Pattern.compile("/commits/([0-9a-f]{40})/check-runs").matcher(ex.getRequestURI().toString());
+                var bytes = capture.replace(CAPTURE_SHA, m.find() ? m.group(1) : "").getBytes(StandardCharsets.UTF_8);
+
+                ex.sendResponseHeaders(200, bytes.length);
+                ex.getResponseBody().write(bytes);
+                ex.close();
+            });
+            server.start();
+            ciOk = server;
+        }
+        return "http://127.0.0.1:" + ciOk.getAddress().getPort();
+    }
+
     Out provision(Path script, String... extra) throws IOException, InterruptedException {
         return provisionWithTip(script, tip(), extra);
     }
@@ -756,6 +785,7 @@ final class ProvisionFixture {
                                                     KEY_ARG, "--host", host, "--tip", tip, "--root", root.toString(), "--tools", tools.toString()));
 
         command.addAll(seam());
+        command.addAll(List.of("--ci-api", ciOkBase()));
         command.addAll(List.of(extra));
 
         return run(command, sudoUser == null ? Map.of() : Map.of("SUDO_USER", sudoUser));
