@@ -82,10 +82,6 @@ final class ProvisionSeedScenarios {
 
     // ---- C-SH-PLAN 4: the skip test ---------------------------------------------------------------------------------
 
-    private static String[] lastProvisionLine(ProvisionFixture f) throws IOException {
-        return Files.readString(f.root.resolve("etc/temper/ledger")).lines().filter(l -> l.split(" ")[1].equals("provision")).reduce((x, y) -> y).orElseThrow().split(" ");
-    }
-
     private static int seedCalls(ProvisionFixture f) throws IOException {
         return (int) f.traceText().lines().filter(l -> l.equals("seed-host apply")).count();
     }
