@@ -1298,7 +1298,131 @@ def polkit_file_gnome_initial_setup_is_unread():
         raises(m.Unread, m.polkit_file, "20-gnome-initial-setup.rules", f.read().decode("utf-8"))
 
 
-CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron", "plant_admins", "plant_ledger", "six_field_line", "polkit_file_principals", "plant_exceptions", "plant_geo", "plant_shell", "rule", "plant_groups")}
+
+# ---- v303 B1: an exception row exempts only the account itself from being reported; its edge stays, so whoever acts AS it is red ----------------
+NOLOGIN = "/usr/sbin/nologin"
+
+
+def reached_by(e, who):
+    """The closure_red lines that name `who` as the reporting principal (aether's own lines name no principal)."""
+    return [l for l in m.closure_red(e, {"root"}, frozenset()) if (l.startswith("aether: principal %s: " % who) if who != m.AETHER else not l.startswith("aether: principal "))]
+
+
+def plant_geo_and_bob(extra=None):
+    plant_shell({"geo": NOLOGIN, "bob": "/bin/bash"})
+    v = plant_geo(extra)
+    v.users["bob"] = (6, 6)
+    v.principal = lambda t: t
+    return v
+
+
+def reach_polkit_an_exempted_account_is_not_reported_and_holds_no_other_privilege():
+    v = plant_geo_and_bob()
+    e = m.Edges()
+    honoured, _ = m.reach_polkit(e, v, frozenset([GEO_ROW]))
+    o = m.Obs()
+    m.exception_red(o, e, v, frozenset([GEO_ROW]), honoured)
+    eq(o.rules, [], "the honoured file's own grant is no other privilege")
+    eq(m.closure_red(e, {"root"}, frozenset()), [], "the exempted account itself is not reported")
+
+
+def closure_red_a_sudo_runas_to_an_account_a_polkit_row_exempts_is_red():
+    v = plant_geo_and_bob()
+    m.sudo_rules = lambda n: [("geo", "(geo) ALL")] if n == "bob" else []
+    e = m.Edges()
+    m.reach_sudo(m.Obs(), e, v, NS(), {}, frozenset())
+    m.reach_polkit(e, v, frozenset([GEO_ROW]))
+    got = reached_by(e, "bob")
+    assert got and all("bob -> geo -> root" in l for l in got), "bob acts as geo, which a row exempts: %r" % got
+
+
+def closure_red_a_unit_edge_into_an_account_a_polkit_row_exempts_is_red():
+    v = plant_geo_and_bob()
+    e = m.Edges()
+    e.add(m.node("u", m.AETHER), m.node("u", "geo"), "unit g.service: path /x: component /x writable by aether, so aether runs as geo")
+    m.reach_polkit(e, v, frozenset([GEO_ROW]))
+    got = reached_by(e, m.AETHER)
+    assert got and all("aether -> geo -> root" in l for l in got), "aether runs as geo, which a row exempts: %r" % got
+
+
+def closure_red_a_sudo_runas_to_an_account_an_attested_row_exempts_is_red():
+    v = plant_geo_and_bob({"u.rules": UNPARSED})
+    m.sudo_rules = lambda n: [("geo", "(geo) ALL")] if n == "bob" else []
+    e = m.Edges()
+    m.reach_sudo(m.Obs(), e, v, NS(), {}, frozenset())
+    m.reach_polkit(e, v, frozenset([GEO_ROW, ATTESTED_ROW]))
+    o = m.Obs()
+    m.exception_red(o, e, v, frozenset([GEO_ROW, ATTESTED_ROW]), frozenset([GEO_ROW, ATTESTED_ROW]))
+    eq(o.rules, [], "the attested grant is the row's own")
+    got = reached_by(e, "bob")
+    assert got and all("bob -> geo -> root" in l for l in got), "bob acts as geo: %r" % got
+    e = m.Edges()  # the attested file alone: its account's grant is in the closure too (the operator's reading, pinned by the sha256)
+    v = plant_geo_and_bob({"u.rules": UNPARSED})
+    m.sudo_rules = lambda n: [("geo", "(geo) ALL")] if n == "bob" else []
+    m.host_read = (lambda read: lambda p, k="file": m.Got(m.READ, [n for n in read(p, k).data if n != "g.rules"], None, "") if k == "list" else read(p, k))(m.host_read)
+    m.reach_sudo(m.Obs(), e, v, NS(), {}, frozenset())
+    m.reach_polkit(e, v, frozenset([ATTESTED_ROW]))
+    got = reached_by(e, "bob")
+    assert got and all("bob -> geo -> root" in l for l in got), "bob acts as geo, granted only by the attested file: %r" % got
+
+
+def closure_red_a_sudo_runas_to_an_account_a_group_row_exempts_is_red():
+    row = ("syslog", "group", "adm", "4", None)
+    v = plant_groups("adm:x:4:syslog\nsyslog:x:110:\n")
+    m.sudo_rules = lambda n: [("syslog", "(syslog) ALL")] if n == "siy" else []
+    e = m.Edges()
+    honoured = m.reach_groups(e, v, None, {4: "adm"}, {m.AETHER}, frozenset([row]))
+    m.reach_sudo(m.Obs(), e, v, NS(), {4: "adm"}, frozenset())
+    o = m.Obs()
+    m.exception_red(o, e, v, frozenset([row]), honoured)
+    eq(o.rules, [], "the honoured membership is no other privilege")
+    lines = m.closure_red(e, {"root"}, {m.node("g", "adm")})
+    eq([l for l in lines if l.startswith("aether: principal syslog: ")], [], "the exempted account itself is not reported")
+    got = [l for l in lines if l.startswith("aether: principal siy: ")]
+    assert got and all("siy -> syslog -> group adm" in l for l in got), "siy acts as syslog, whose adm membership a row exempts: %r" % got
+
+
+# ---- v303 B2: the reader reads the file's bytes, not a substitute: bytes that are not strict UTF-8 are Unread --------------------------------
+GOOD_BYTES = GOOD.encode()
+
+
+def reach_polkit_bytes_that_are_not_strict_utf8_are_unread():
+    for bad in (b"\xc0\x8a", b"\xe0\x80\x8a", b"\xf0\x82\x80\xa8", b"\xff"):  # overlong LF (2 and 3 bytes), overlong U+2028 (duktape takes each as a line end), a stray byte
+        for text in (GOOD_BYTES + b"// note " + bad + b" return polkit.Result.YES;\n",  # in a comment: duktape ends the comment there and runs the YES
+                     rule('if (subject.user == "bo%sb") { return polkit.Result.YES; }').encode().replace(b"%s", bad)):  # in a string
+            files = {"b.rules": text}
+
+            def read(p, k="file", files=files):
+                if k == "list":
+                    return m.Got(m.READ, sorted(files) if p == m.POLKIT_RULE_DIRS[0] else [], None, "")
+                return m.Got(m.READ, files[p.rsplit("/", 1)[1]], None, "")
+            m.host_read = read
+            v = NS(users={"root": (0, 0), "bob": (5, 5)}, canon=lambda n: n, canonical=lambda uid: "root", members=lambda n: [])
+            raises(m.Unread, m.reach_polkit, m.Edges(), v)
+
+
+def reach_polkit_an_attested_row_covers_bytes_that_are_not_strict_utf8_only_by_its_sha256():
+    data = GOOD_BYTES + b"// \xc0\x8a\n"
+    sha = __import__("hashlib").sha256(data).hexdigest()
+    row = ("geo", "polkit", "/etc/polkit-1/rules.d/b.rules", sha, ("siy", "cto", "2026-12-10"))
+    m.host_read = lambda p, k="file": m.Got(m.READ, ["b.rules"] if p == m.POLKIT_RULE_DIRS[0] else [], None, "") if k == "list" else m.Got(m.READ, data, None, "")
+    v = NS(users={"root": (0, 0), "geo": (5, 5)}, canon=lambda n: n, canonical=lambda uid: "root", members=lambda n: [])
+    raises(m.Unread, m.reach_polkit, m.Edges(), v, frozenset([row[:4] + (None,)]))
+    eq(m.reach_polkit(m.Edges(), v, frozenset([row])), (frozenset([row]), frozenset([row])))
+
+
+# ---- v303 B3: what a result MEANS: YES, AUTH_SELF and AUTH_SELF_KEEP grant; NO, AUTH_ADMIN, AUTH_ADMIN_KEEP and NOT_HANDLED do not ------------
+def reach_polkit_each_result_grants_or_not_in_both_forms():
+    granting = {"YES": "yes", "AUTH_SELF": "auth_self", "AUTH_SELF_KEEP": "auth_self_keep"}
+    denying = {"NO": "no", "AUTH_ADMIN": "auth_admin", "AUTH_ADMIN_KEEP": "auth_admin_keep", "NOT_HANDLED": "not_handled"}
+    for table, grants in ((granting, True), (denying, False)):
+        for result, string in table.items():
+            for form in ("polkit.Result." + result, '"%s"' % string, "'%s'" % string):
+                e = m.Edges()
+                m.reach_polkit(e, plant_polkit({"b.rules": 'if (subject.user == "bob") { return %s; }' % form}))
+                eq(dict(e.table), {"u:bob": BOB_TO_ROOT} if grants else {}, form)
+
+CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron", "plant_admins", "plant_ledger", "six_field_line", "polkit_file_principals", "plant_exceptions", "plant_geo", "plant_shell", "rule", "plant_groups", "reached_by", "plant_geo_and_bob")}
 
 if sys.argv[2] == "--list":
     print("\n".join(CHECKS))

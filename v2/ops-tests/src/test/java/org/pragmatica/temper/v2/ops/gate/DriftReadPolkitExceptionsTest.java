@@ -306,6 +306,50 @@ class DriftReadPolkitExceptionsTest {
         red(box.run("s3"), "principal saned: polkit rule " + DESKTOP + " grants it root (group lpadmin)");
     }
 
+    // ---- v303 B1: a row exempts only the account itself; whoever acts AS it still reaches root (its edge stays in the closure) -----------
+
+    /// saned may run commands as geoclue, whose GeoClue2 grant a row exempts: saned reaches root through geoclue.
+    @Test
+    void aSudoRunasToAPolkitRowsAccount_isRed() throws Exception {
+        box.answer("sudoU.saned", "User saned may run the following commands on h:\n    (geoclue) NOPASSWD: ALL\n");
+
+        red(box.run("s3"), "principal saned: sudo runas (geoclue)", "saned -> geoclue -> root");
+    }
+
+    /// saned may run commands as syslog, whose membership of adm a group row exempts: saned reaches adm through syslog.
+    @Test
+    void aSudoRunasToAGroupRowsAccount_isRed() throws Exception {
+        box.answer("sudoU.saned", "User saned may run the following commands on h:\n    (syslog) NOPASSWD: ALL\n");
+
+        red(box.run("s3"), "principal saned: sudo runas (syslog)", "saned -> syslog -> group adm");
+    }
+
+    /// The attested row's account is the operator's reading of the file: it stands in the closure like a parsed grant, so acting as it is red.
+    @Test
+    void aSudoRunasToTheAttestedRowsAccount_isRed() throws Exception {
+        box.answer("sudoU.saned", "User saned may run the following commands on h:\n    (gnome-initial-setup) NOPASSWD: ALL\n");
+
+        red(box.run("s3"), "principal saned: sudo runas (gnome-initial-setup)", "saned -> gnome-initial-setup -> root");
+    }
+
+    // ---- v303 B2: bytes that are not strict UTF-8 are Unread (duktape takes an overlong C0 8A as a line end: the comment ends, the YES runs) ---
+
+    @ParameterizedTest
+    @ValueSource(strings = {"// note \u00c0\u008a return polkit.Result.YES;\n", "if (subject.user == \"geo\u00c0\u008aclue\") { return polkit.Result.YES; }\n"})
+    void aRuleFileWithAnOverlongLineEnd_isUnread_neverGreen(String latin1) throws Exception {
+        var head = "polkit.addRule(function(action, subject) {\n    if (subject.user == \"geoclue\") { return polkit.Result.NO; }\n";
+        var bytes = (head + latin1 + "});\n").getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+
+        box.mutate(() -> {
+            var file = box.root.resolve("etc/polkit-1/rules.d/60-x.rules");
+
+            Files.createDirectories(file.getParent());
+            Files.write(file, bytes);
+        });
+
+        unread(box.run("s3"), "60-x.rules");
+    }
+
     // ---- RED: the exception file is writable by someone other than root -------------------------------------------------------------------
 
     @ParameterizedTest
