@@ -19,9 +19,9 @@ import static org.pragmatica.lang.Result.success;
 /// `temper.slice/temper-job-7.service`); the agent names a job's cgroups from its job book, so nothing is matched by a label
 /// (D714).
 public record Cgroups(HostFiles files) {
+    /// The queue's slice: the total `Q` is its `memory.max` and the residue its pinned bytes. The agent's own unit is not named here: it is
+    /// where the kernel says it is (`AgentCgroup`), and the agent refuses to start outside this slice.
     public static final String QUEUE = "temper.slice";
-    /// The agent unit: its pinned bytes are `A`, not residue (`Headroom`).
-    public static final String AGENT = QUEUE + "/temper-agent.service";
     public static final String LOGIN = "user.slice";
     public static final String STANDING = "system.slice";
 

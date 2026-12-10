@@ -1,6 +1,5 @@
 package org.pragmatica.temper.v2.agent.book;
 
-import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 
 
@@ -25,16 +24,6 @@ public sealed interface BookPaths {
     /// both succeeded, and never synced itself (a lost marker is safe: the next seal re-forces and re-marks; a present one follows
     /// the directory sync). The ticket is sealed, and leaves the book, only when this is there.
     String DURABLE = "record.durable";
-
-    /// A running job's cgroup, named from the book and never matched by a label (D714); the unit is `temper-job-<id>` (D456).
-    static String jobCgroup(TicketId id) {
-        return Cgroups.QUEUE + "/temper-job-" + id.value() + ".service";
-    }
-
-    /// An isolated job's slice, the second member of the run's own subtree (AD5a `own(r)`). MARKED GUESS (G2): the path.
-    static String isoCgroup(TicketId id) {
-        return Cgroups.QUEUE + "/temper-iso-" + id.value() + ".slice";
-    }
 
     record unused() implements BookPaths {}
 }

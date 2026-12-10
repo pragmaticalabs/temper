@@ -9,6 +9,7 @@ import org.pragmatica.temper.v2.agent.book.BookPaths;
 import org.pragmatica.temper.v2.agent.book.UnitIdentities;
 import org.pragmatica.temper.v2.agent.book.UnitIdentity;
 import org.pragmatica.temper.v2.agent.book.UnitStop;
+import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.seam.CommandRunner;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.Loaded;
 import org.pragmatica.temper.v2.agent.unit.UnitStatus.NotLoaded;
@@ -24,7 +25,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// Starts a job unit and proves what it started. `systemd-run` returns once the unit is queued, so the argument vector is a
 /// request, not proof: right after it the unit is read ONCE, its identity (name, `FragmentPath`, `InvocationID`) is written to
 /// `unit.json` (write-once; a ticket that already has one is not started again and nothing is run), and its `ControlGroup` as
-/// the kernel reports it must be `BookPaths.jobCgroup` exactly (C-S4-SPLIT Q1). A unit anywhere else (`user.slice`,
+/// the kernel reports it must be `AgentCgroup.jobCgroup` exactly (beside the agent's own unit) (C-S4-SPLIT Q1). A unit anywhere else (`user.slice`,
 /// `system.slice`, another ticket's cgroup) is stopped through the identity-checked stop, which finds the identity just recorded,
 /// and the job fails with `CgroupMisplaced`; when that stop fails too, the stop's failure is the one reported, never a unit left
 /// running unreported.
@@ -39,17 +40,20 @@ public record UnitStarter(CommandRunner runner,
                           UnitManager manager,
                           UnitArgv argv,
                           UnitIdentities identities,
-                          UnitStop stop) {
+                          UnitStop stop,
+                          AgentCgroup agent) {
     public UnitStarter(CommandRunner runner,
                        UnitManager manager,
                        UnitArgv argv,
                        UnitIdentities identities,
-                       UnitStop stop) {
+                       UnitStop stop,
+                       AgentCgroup agent) {
         this.runner = runner;
         this.manager = manager;
         this.argv = argv;
         this.identities = identities;
         this.stop = stop;
+        this.agent = agent;
         Components.nonNull(this);
     }
 
@@ -57,8 +61,9 @@ public record UnitStarter(CommandRunner runner,
                                           UnitManager manager,
                                           UnitArgv argv,
                                           UnitIdentities identities,
-                                          UnitStop stop) {
-        return new UnitStarter(runner, manager, argv, identities, stop);
+                                          UnitStop stop,
+                                          AgentCgroup agent) {
+        return new UnitStarter(runner, manager, argv, identities, stop, agent);
     }
 
     /// The identity of the unit of ticket `id` started with the budget, spec and source bundle (none: a sha source) the ticket's `accept.json` holds, recorded.
@@ -114,7 +119,7 @@ public record UnitStarter(CommandRunner runner,
     }
 
     private Result<UnitIdentity> placed(TicketId id, Loaded live, UnitIdentity identity) {
-        return ("/" + BookPaths.jobCgroup(id)).equals(live.controlGroup())
+        return ("/" + agent.jobCgroup(id)).equals(live.controlGroup())
                ? success(identity)
                : stop.stop(id)
                      .flatMap(stopped -> misplaced(id, live));
@@ -122,7 +127,7 @@ public record UnitStarter(CommandRunner runner,
 
     private static Result<UnitIdentity> misplaced(TicketId id, Loaded live) {
         return UnitError.CgroupMisplaced.cgroupMisplaced(live.unit(),
-                                                         "expected /" + BookPaths.jobCgroup(id)
+                                                         "expected /" + agent.jobCgroup(id)
                                                         + ", the kernel says '" + live.controlGroup()
                                                         + "'")
                                         .result();

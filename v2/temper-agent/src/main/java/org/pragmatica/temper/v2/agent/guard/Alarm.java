@@ -10,7 +10,9 @@ public enum Alarm implements WireName {
     ARC_UNCAPPED("arc-uncapped"),
     RESERVE_LOW("reserve-low"),
     KEY_REJECTED("key-rejected"),
-    UPLOAD_REFUSED("upload-refused");
+    UPLOAD_REFUSED("upload-refused"),
+    /// A cgroup file the headroom is measured from could not be read: the poll is sent with no capacity (`Capacity.Unknown`). MARKED GUESS: the spelling.
+    HEADROOM_UNKNOWN("headroom-unknown");
     private final String text;
     Alarm(String text) {
         this.text = text;

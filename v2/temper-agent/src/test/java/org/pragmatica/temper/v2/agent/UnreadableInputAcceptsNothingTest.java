@@ -62,14 +62,14 @@ class UnreadableInputAcceptsNothingTest {
 
     @Test
     void aRunningJobWhoseCgroupCannotBeReadFailsTheDecision(@TempDir Path root) {
-        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_CURRENT.in(BookPaths.jobCgroup(FakeTickets.id("g00000000001"))).unwrap());
+        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_CURRENT.in(BookFixture.AGENT_CG.jobCgroup(FakeTickets.id("g00000000001"))).unwrap());
 
         assertThat(fails(host, FakeTickets.empty().granted("g00000000001", GIB))).isTrue();
     }
 
     @Test
     void aRunningJobWhoseMemoryStatCannotBeReadFailsTheDecision(@TempDir Path root) {
-        var cgroup = BookPaths.jobCgroup(FakeTickets.id("g00000000001"));
+        var cgroup = BookFixture.AGENT_CG.jobCgroup(FakeTickets.id("g00000000001"));
         var host = BookFixture.host(root).file(HostPath.CGROUP_MEMORY_CURRENT.in(cgroup).unwrap(), "1\n").unreadable(HostPath.CGROUP_MEMORY_STAT.in(cgroup).unwrap());
 
         assertThat(fails(host, FakeTickets.empty().granted("g00000000001", GIB))).isTrue();
@@ -77,7 +77,7 @@ class UnreadableInputAcceptsNothingTest {
 
     @Test
     void aRunningJobWithOneCgroupFileAbsentAndTheOtherUnreadableFailsTheDecision(@TempDir Path root) {
-        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_STAT.in(BookPaths.jobCgroup(FakeTickets.id("g00000000001"))).unwrap());
+        var host = BookFixture.host(root).unreadable(HostPath.CGROUP_MEMORY_STAT.in(BookFixture.AGENT_CG.jobCgroup(FakeTickets.id("g00000000001"))).unwrap());
 
         assertThat(fails(host, FakeTickets.empty().granted("g00000000001", GIB))).isTrue();
     }
@@ -86,6 +86,6 @@ class UnreadableInputAcceptsNothingTest {
     void aNegativeAgentTermIsRefusedAtConstruction(@TempDir Path root) {
         var host = BookFixture.host(root, 10 * GIB, 16 * GIB, Map.of());
 
-        assertThat(Admission.admission(host.files(), BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT, -1).isFailure()).isTrue();
+        assertThat(Admission.admission(host.files(), BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT_CG, -1).isFailure()).isTrue();
     }
 }

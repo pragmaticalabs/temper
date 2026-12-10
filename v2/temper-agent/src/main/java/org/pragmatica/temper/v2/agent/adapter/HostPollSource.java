@@ -8,8 +8,8 @@ import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.agent.book.Admission;
 import org.pragmatica.temper.v2.agent.book.BookEntry;
+import org.pragmatica.temper.v2.agent.book.Capacity;
 import org.pragmatica.temper.v2.agent.book.JobBook;
-import org.pragmatica.temper.v2.agent.book.Standing;
 import org.pragmatica.temper.v2.agent.book.TicketBytes;
 import org.pragmatica.temper.v2.agent.book.TicketStore;
 import org.pragmatica.temper.v2.agent.drift.DriftReading;
@@ -17,6 +17,7 @@ import org.pragmatica.temper.v2.agent.entry.PollSource;
 import org.pragmatica.temper.v2.agent.guard.Alarm;
 import org.pragmatica.temper.v2.agent.guard.GuardReading;
 import org.pragmatica.temper.v2.agent.guard.Guards;
+import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.memory.Headroom;
 import org.pragmatica.temper.v2.agent.seam.DiskProbe;
@@ -42,7 +43,7 @@ import org.pragmatica.temper.v2.protocol.wire.WireName;
 public record HostPollSource(HostFiles files,
                              TicketStore tickets,
                              TicketBytes bytes,
-                             String agentCgroup,
+                             AgentCgroup agentCgroup,
                              DiskProbe disk,
                              TermsSource terms,
                              Refusals refusals,
@@ -55,7 +56,7 @@ public record HostPollSource(HostFiles files,
     public HostPollSource(HostFiles files,
                           TicketStore tickets,
                           TicketBytes bytes,
-                          String agentCgroup,
+                          AgentCgroup agentCgroup,
                           DiskProbe disk,
                           TermsSource terms,
                           Refusals refusals,
@@ -80,7 +81,7 @@ public record HostPollSource(HostFiles files,
     public static HostPollSource hostPollSource(HostFiles files,
                                                 TicketStore tickets,
                                                 TicketBytes bytes,
-                                                String agentCgroup,
+                                                AgentCgroup agentCgroup,
                                                 DiskProbe disk,
                                                 TermsSource terms,
                                                 Refusals refusals,
@@ -138,59 +139,103 @@ public record HostPollSource(HostFiles files,
                                    tickets,
                                    agentCgroup,
                                    read.a())
-                        .flatMap(admission -> Result.all(admission.standing(),
-                                                         JobBook.jobBook(tickets),
-                                                         Cgroups.cgroups(files).partitions(),
+                        .flatMap(admission -> Result.all(JobBook.jobBook(tickets),
                                                          SealedHashes.sealedHashes(bytes))
-                                                    .map((standing, book, partitions, sealed) -> body(epoch,
-                                                                                                      read,
-                                                                                                      guards,
-                                                                                                      drifted,
-                                                                                                      standing,
-                                                                                                      book,
-                                                                                                      partitions,
-                                                                                                      sealed)));
+                                                    .map((book, sealed) -> body(epoch,
+                                                                                read,
+                                                                                guards,
+                                                                                drifted,
+                                                                                Capacity.read(admission,
+                                                                                              Cgroups.cgroups(files)),
+                                                                                book,
+                                                                                sealed)));
     }
 
+    /// Capacity that cannot be read still sends the poll (liveness is not capacity): `h = 0`, `free = 0`, no residue and empty partitions, and the
+    /// alarm `headroom-unknown` with the failure's text. The controller lists the host and places nothing on it; the next poll reads again.
     private PollBody body(long epoch,
                           AgentTerms read,
                           GuardReading guards,
                           DriftReading drifted,
-                          Standing standing,
+                          Capacity capacity,
                           JobBook book,
-                          Partitions partitions,
                           List<Sealed> sealed) {
-        var h = reportedH(guards, drifted, standing);
+        var h = reportedH(guards, drifted, capacity);
 
         return new PollBody(epoch,
                             AGENT_VERSION,
                             read.sha256(),
                             h,
-                            Headroom.free(h, standing.book()),
-                            standing.residue(),
+                            free(capacity, h),
+                            residue(capacity),
                             guards.diskFree(),
                             guards.reserveUsed(),
-                            partitions,
+                            partitions(capacity),
                             accepted(book),
                             held(book),
                             refusals.listed(),
                             unknowns.listed(),
                             sealed,
-                            Stream.concat(alarmTexts(guards, drifted).stream(),
-                                          failures.listed().stream()).toList());
+                            Stream.concat(alarmTexts(guards, drifted, capacity).stream(),
+                                          failures.listed().stream())
+                                  .toList());
     }
 
-    private static List<String> alarmTexts(GuardReading guards, DriftReading drifted) {
-        return Stream.<WireName> concat(guards.alarms().stream(),
-                                        drifted.alarms().stream())
-                     .map(WireName::text)
+    private static long free(Capacity capacity, long h) {
+        return switch (capacity) {
+            case Capacity.Known known -> Headroom.free(h,
+                                                       known.standing().book());
+            case Capacity.Unknown _ -> 0;
+        };
+    }
+
+    private static long residue(Capacity capacity) {
+        return switch (capacity) {
+            case Capacity.Known known -> known.standing().residue();
+            case Capacity.Unknown _ -> 0;
+        };
+    }
+
+    private static Partitions partitions(Capacity capacity) {
+        return switch (capacity) {
+            case Capacity.Known known -> known.partitions();
+            case Capacity.Unknown _ -> Partitions.partitions(0, 0, 0);
+        };
+    }
+
+    private static List<String> alarmTexts(GuardReading guards, DriftReading drifted, Capacity capacity) {
+        return Stream.concat(Stream.<WireName> concat(guards.alarms().stream(),
+                                                      drifted.alarms().stream())
+                                   .map(WireName::text),
+                             unreadAlarms(capacity))
                      .toList();
     }
 
-    private static long reportedH(GuardReading guards, DriftReading drifted, Standing standing) {
-        return guards.headroomZero() || drifted.headroomZero()
-               ? 0
-               : Math.max(0, standing.h());
+    private static Stream<String> unreadAlarms(Capacity capacity) {
+        return switch (capacity) {
+            case Capacity.Known _ -> Stream.empty();
+            case Capacity.Unknown unknown -> Stream.of(Alarm.HEADROOM_UNKNOWN.text(),
+                                                       oneLine("headroom read failed: " + unknown.cause().message()));
+        };
+    }
+
+    /// One journal line, at most `Failures.WIDTH` characters: the controller writes an alarm name to its journal as it is.
+    private static String oneLine(String text) {
+        var flat = text.replace('\n', ' ').replace('\r', ' ');
+
+        return flat.length() <= Failures.WIDTH
+               ? flat
+               : String.valueOf(flat.toCharArray(), 0, Failures.WIDTH);
+    }
+
+    private static long reportedH(GuardReading guards, DriftReading drifted, Capacity capacity) {
+        return switch (capacity) {
+            case Capacity.Known known -> guards.headroomZero() || drifted.headroomZero()
+                                         ? 0
+                                         : Math.max(0,
+                                                    known.standing().h());
+            case Capacity.Unknown _ -> 0;
+        };
     }
 
     private static List<TicketId> held(JobBook book) {

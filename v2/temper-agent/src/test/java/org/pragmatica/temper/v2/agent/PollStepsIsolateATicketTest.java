@@ -75,7 +75,7 @@ class PollStepsIsolateATicketTest {
     void accept_aFailingWriteOfOneOffer_isThatOffersRefusal_andTheNextOfferIsAccepted(@TempDir Path root) {
         var writer = new FailingAcceptWriter(A);
         var refusals = Refusals.refusals();
-        var book = HostBook.hostBook(WiredFixture.quiet(root).files(), BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT, WiredFixture.PLENTY,
+        var book = HostBook.hostBook(WiredFixture.quiet(root).files(), BookStores.jsonStore(FakeTickets.empty()), BookFixture.AGENT_CG, WiredFixture.PLENTY,
                                      WiredFixture.terms(), writer, refusals, Unknowns.unknowns(), alarm -> {});
         var calls = new EntryFixtures.Calls();
         var reply = new PollReply.Answered(EntryFixtures.answer(Option.none(), List.of(BookFixture.offer(A.value(), BookFixture.GIB), BookFixture.offer(B.value(), BookFixture.GIB)), List.of(), List.of()));

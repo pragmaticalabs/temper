@@ -78,7 +78,7 @@ class UnreadableHostInputIsNotAbsentTest {
 
     @Test
     void aRunningJobsMemoryCurrentThatCannotBeReadIsUnreadableNeverAbsent(@TempDir Path root) throws IOException {
-        var path = HostPath.CGROUP_MEMORY_CURRENT.in(BookPaths.jobCgroup(TicketId.fromWire("g00000000001"))).unwrap();
+        var path = HostPath.CGROUP_MEMORY_CURRENT.in(BookFixture.AGENT_CG.jobCgroup(TicketId.fromWire("g00000000001"))).unwrap();
         var host = BookFixture.host(root, BookFixture.DEFAULT_QUEUE_MAX, BookFixture.DEFAULT_MEM_TOTAL, Map.of("g00000000001", GIB));
         var shown = deniedMessage(onDisk(root, path), host, FakeTickets.empty().granted("g00000000001", GIB));
 

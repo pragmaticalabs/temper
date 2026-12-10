@@ -12,6 +12,7 @@ import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.agent.memory.AgentCgroup;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
@@ -22,6 +23,8 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 final class BookFixture {
     static final long GIB = 1L << 30;
     static final String AGENT = "temper.slice/temper-agent.service";
+    /// The agent as the kernel would say it for a unit placed directly in the queue's slice (`/proc/self/cgroup`): its jobs sit beside it.
+    static final AgentCgroup AGENT_CG = AgentCgroup.agentCgroup("/" + AGENT).unwrap();
     static final long A = GIB;
     static final long HOLDER = GIB;
     static final long SEQ = 7;
@@ -48,7 +51,7 @@ final class BookFixture {
                            .memoryMax(Cgroups.QUEUE, queueMax)
                            .cgroup(Cgroups.QUEUE, HOLDER + AGENT_PINNED + jobs, zeros())
                            .cgroup(AGENT, AGENT_PINNED, zeros());
-        runningPinned.forEach((id, pinned) -> host.cgroup(BookPaths.jobCgroup(FakeTickets.id(id)), pinned, zeros()));
+        runningPinned.forEach((id, pinned) -> host.cgroup(BookFixture.AGENT_CG.jobCgroup(FakeTickets.id(id)), pinned, zeros()));
         return host;
     }
 
@@ -63,7 +66,7 @@ final class BookFixture {
     }
 
     static Admission admission(FakeHost host, FakeTickets tickets) {
-        return Admission.admission(host.files(), BookStores.jsonStore(tickets), AGENT, A).unwrap();
+        return Admission.admission(host.files(), BookStores.jsonStore(tickets), AGENT_CG, A).unwrap();
     }
 
     static Offer offer(String id, long budget) {

@@ -22,6 +22,7 @@ import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 /// | `host-stale(<h>)` | h is `STALE` (IB5) |
 /// | the agent's local alarms (`foreign-unit`, `container-leaked`, `partition-drift`, `arc-uncapped`, `reserve-low`, `upload-refused`, `v1-present`, and any other it reports), `<name>(<h>)` | h's latest poll lists it, h live |
 /// | `window-unreadable(<h>)` | the agent's latest poll lists it (an unreadable kill window); the host is also refused offers, see `HostSilence.offerable` |
+/// | `headroom-unknown(<h>)` | the agent's latest poll lists it (a headroom read failed); the host is listed with no capacity and refused offers, see `HostSilence.offerable` |
 /// | `revoked-held(<id>)` | the answer to h's latest poll revoked an id that poll held (§5.1), h live |
 /// | `upload-refused(<id>)` | a `PUT records` of the ticket was refused (IB4: not the sealed hash, or no statement of it) and the ticket is not `INGESTED` |
 /// | `slot-unfilled(<h>)` | h is ACTIVE with a free slot, the rule that grants (`Admission.offers`, run now for h over its last report) would offer it a ticket, and more than 30 s have passed since `max(the host's latest slot release (`Report.releasedAt`), its latest poll held by a reservation (`Report.reservedAt`), the earliest `eligible_since` of the tickets it would offer)`: a free slot and an eligible waiter the polls did not join, however often h polls (C-QUEUE-CONVOY, G-S4) |
@@ -37,6 +38,10 @@ public sealed interface Alarms {
     /// The name an agent lists in `local_alarms[]` when its OOM-window read failed (C-S2-ALARM-INTEG, MARKED GUESS: the protocol
     /// has no dedicated field and S2 names no alarm for it, so the name is the controller's).
     String WINDOW_UNREADABLE = "window-unreadable";
+    /// The name an agent lists in `local_alarms[]` when it could not read its headroom (a cgroup file it measures is unreadable): the poll still
+    /// arrives (liveness), with `h = 0` and `free = 0`, and the host offers nothing until a poll that lists no such alarm (`Host.headroomUnknown`).
+    /// MARKED GUESS: no dedicated protocol field, the name is the controller's as `window-unreadable`'s is; a field would settle it.
+    String HEADROOM_UNKNOWN = "headroom-unknown";
     String V1_PRESENT = "v1-present";
     /// The agent's local alarm of that name has a host as its subject; the controller's own is about the ticket (RP-B).
     String UPLOAD_REFUSED = "upload-refused";
