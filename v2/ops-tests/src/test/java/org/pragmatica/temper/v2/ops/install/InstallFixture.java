@@ -184,19 +184,40 @@ final class InstallFixture {
         Files.setPosixFilePermissions(rio, PosixFilePermissions.fromString("rwxr-xr-x"));
     }
 
-    /// A host on which the controller is already installed (`temper-install temperd` needs `/srv/temper/controller/bin/terra` and the installed `temper2-pg.names` under LIB). The controller and terms tests start
-    /// from a host WITHOUT `srv/temper/controller`: their link step refuses a directory there.
+    /// A host on which the controller is already installed, BY `temper-install controller --live` from a release zip as the build makes it (no unix modes in
+    /// the zip): `/srv/temper/controller` is the link to `controller-<TIP>`, whose files root-io wrote (`bin/terra` 0444, directories 0555). `temper-install temperd`
+    /// also needs the installed `temper2-pg.names` under LIB. The controller and terms tests start from a host WITHOUT `srv/temper/controller`: their link step refuses a directory there.
     static InstallFixture forTemperd(Path work) throws Exception {
         var fx = new InstallFixture(work);
-        var terra = fx.root.resolve("srv/temper/controller/bin/terra");
 
         Files.createDirectories(fx.root.resolve(NAMES_FILE).getParent());
         Files.copy(NAMES, fx.root.resolve(NAMES_FILE));
-        Files.createDirectories(terra.getParent());
-        Files.writeString(terra, "#!/bin/sh\n");
-        Files.setPosixFilePermissions(terra, PosixFilePermissions.fromString("rwxr-xr-x"));
         fx.tighten();
+
+        var release = release(files());
+        var out = fx.controller(fx.publish(release.zip(), release.sha()), release.sha(), "--live");
+
+        if (out.rc() != 0) {
+            throw new AssertionError("the fixture's controller install: " + out.out());
+        }
+
         return fx;
+    }
+
+    /// `bin/terra` of the controller tree `temper-install controller` installed.
+    Path terra() {
+        return root.resolve("srv/temper/controller-" + TIP + "/bin/terra");
+    }
+
+    /// `temper-install temperd` exactly as the host would run it: no `tighten`, so a mode a test set stays the mode the script meets.
+    Out temperdAsIs(boolean live) throws Exception {
+        var args = new ArrayList<String>(List.of("temperd", "--java-home", JAVA_HOME));
+
+        if (live) {
+            args.add("--live");
+        }
+
+        return run(args);
     }
 
     private void secret(String rel, String content, String perms) throws IOException {
@@ -267,6 +288,9 @@ final class InstallFixture {
                 """);
         tool("test", """
                 [ -x "$ROOT$2" ]
+                """);
+        tool("readlink", """
+                readlink "$ROOT$1"
                 """);
         tool("ss", """
                 echo "ss $*" >> "$TRACE"; echo "State Recv-Q Send-Q Local Peer"; [ -e "$S/listening" ] && cat "$S/listening"; exit 0
@@ -350,7 +374,7 @@ final class InstallFixture {
     void tighten() throws IOException {
         try (Stream<Path> s = Files.walk(work)) {
             for (var p : (Iterable<Path>) s::iterator) {
-                if (Files.isSymbolicLink(p)) {
+                if (Files.isSymbolicLink(p) || p.toString().contains("/srv/temper/controller-")) {  // an installed tree keeps the modes root-io gave it
                     continue;
                 }
 
