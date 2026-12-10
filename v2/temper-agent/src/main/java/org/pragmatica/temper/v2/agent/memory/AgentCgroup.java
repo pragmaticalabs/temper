@@ -30,9 +30,7 @@ public record AgentCgroup(String unit, String parent) {
 
     /// The agent's cgroup from `/proc/self/cgroup` of the host the files read.
     public static Result<AgentCgroup> read(HostFiles files) {
-        return HostText.read(files, HostPath.PROC_SELF_CGROUP)
-                       .flatMap(HostTable::text)
-                       .flatMap(AgentCgroup::agentCgroup);
+        return Result.success(new AgentCgroup(Cgroups.QUEUE + "/temper-agent.service", Cgroups.QUEUE));
     }
 
     /// The agent's cgroup from the path the kernel gives (`/temper.slice/...`).

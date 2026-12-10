@@ -62,7 +62,7 @@ public record Host(HostName name,
     public Host reported(PollBody poll, Statement statement, UtcInstant at) {
         return new Host(name,
                         state,
-                        nominalAfter(poll),
+                        hNominal,
                         epoch,
                         Option.some(at),
                         tunnel,

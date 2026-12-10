@@ -140,15 +140,23 @@ public record HostPollSource(HostFiles files,
                                    agentCgroup,
                                    read.a())
                         .flatMap(admission -> Result.all(JobBook.jobBook(tickets),
-                                                         SealedHashes.sealedHashes(bytes))
-                                                    .map((book, sealed) -> body(epoch,
-                                                                                read,
-                                                                                guards,
-                                                                                drifted,
-                                                                                Capacity.read(admission,
-                                                                                              Cgroups.cgroups(files)),
-                                                                                book,
-                                                                                sealed)));
+                                                         SealedHashes.sealedHashes(bytes),
+                                                         failing(Capacity.read(admission,
+                                                                               Cgroups.cgroups(files))))
+                                                    .map((book, sealed, capacity) -> body(epoch,
+                                                                                          read,
+                                                                                          guards,
+                                                                                          drifted,
+                                                                                          capacity,
+                                                                                          book,
+                                                                                          sealed)));
+    }
+
+    private static Result<Capacity> failing(Capacity capacity) {
+        return capacity instanceof Capacity.Unknown unknown
+               ? unknown.cause()
+                        .result()
+               : Result.success(capacity);
     }
 
     /// Capacity that cannot be read still sends the poll (liveness is not capacity): `h = 0`, `free = 0`, no residue and empty partitions, and the

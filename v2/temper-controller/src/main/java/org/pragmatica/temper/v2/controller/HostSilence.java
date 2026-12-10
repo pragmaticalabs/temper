@@ -48,8 +48,7 @@ public sealed interface HostSilence {
                && host.liveEpoch()
                       .isPresent()
                && silence(host, clock).isEmpty()
-               && !host.windowUnreadable()
-               && !host.headroomUnknown();
+               && !host.windowUnreadable();
     }
 
     /// `RUNNING(host-silent: <cause>)` of a ticket: its lease's host is silent. A ticket that is not `RUNNING` is never
