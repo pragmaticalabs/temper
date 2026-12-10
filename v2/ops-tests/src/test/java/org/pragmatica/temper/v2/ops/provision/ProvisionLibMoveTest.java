@@ -174,10 +174,16 @@ class ProvisionLibMoveTest {
     }
 
     @Test
-    void aRecordWithARedOrSkippedJobIsRefused() throws Exception {
+    void aRecordWithARedJobIsRefused() throws Exception {
         var first = requiredJobs().getFirst();
 
         recordRefused(r -> r.replace("job " + first + " success", "job " + first + " failure"), first + " is [failure]");
+    }
+
+    @Test
+    void aRecordWithASkippedJobIsRefused() throws Exception {
+        var first = requiredJobs().getFirst();
+
         recordRefused(r -> r.replace("job " + first + " success", "job " + first + " skipped"), first + " is [skipped]");
     }
 
