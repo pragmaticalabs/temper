@@ -24,7 +24,7 @@ class IdentityRecordedAtStartTest {
     private static UnitStarter starter(StopFixture host, UnitIdentitiesOf identities) {
         var argv = UnitArgv.unitArgv(UnitFixture.UID, UnitFixture.SCRIPT).unwrap();
 
-        return UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, identities.value(), IdentityStop.identityStop(host, StopFixture.MANAGER, identities.value()));
+        return UnitStarter.unitStarter(host, StopFixture.MANAGER, argv, identities.value(), IdentityStop.identityStop(host, StopFixture.MANAGER, identities.value()), BookFixture.AGENT_CG);
     }
 
     private interface UnitIdentitiesOf {
