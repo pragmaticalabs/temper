@@ -72,9 +72,9 @@ public record ControllerFile(String url, String key) {
                                try (var in = Files.newInputStream(path,
                                                                   StandardOpenOption.READ,
                                                                   LinkOption.NOFOLLOW_LINKS)) {
-                                   return new String(in.readAllBytes(),
-                                                     StandardCharsets.UTF_8);
-                               }
+                               return new String(in.readAllBytes(),
+                                                 StandardCharsets.UTF_8);
+                           }
                            })
                      .map(ControllerFile::lines)
                      .flatMap(lines -> fromLines(lines, path));
