@@ -34,6 +34,8 @@ class InstallTermsTest {
 
     @Test
     void aDryRunNamesTheStepAndWritesNothing() throws Exception {
+        fx.placeTermsAsTheProvisioner(fx.tip());
+
         var before = fx.snapshot();
         var out = fx.terms(fx.tip());
 
@@ -42,29 +44,35 @@ class InstallTermsTest {
         assertThat(fx.snapshot()).isEqualTo(before);
     }
 
+    /// #310 (CTO Q3): the provisioner is the only writer of LIB. A live run with LIB/terms absent is refused and writes nothing (before: it installed it in place).
     @Test
-    void aLiveRunInstallsTheCommitsBytesRootOwnedUnderLibTerms() throws Exception {
+    void aLiveRunWithLibTermsAbsentIsRefusedAndWritesNothing() throws Exception {
+        var before = fx.snapshot();
         var out = fx.terms(fx.tip(), "--live");
 
-        assertThat(out.rc()).as(out.out()).isEqualTo(0);
-        assertThat(terms).hasContent(InstallFixture.TERMS_BODY);
-        assertThat(fx.mode(terms)).isEqualTo("rwxr-xr-x");
-        assertThat(Files.getAttribute(terms, "unix:uid").toString()).as("<<owned by the trusted user, never by temper>>").isEqualTo(fx.uid);
-        assertThat(fx.snapshot().stream().filter(s -> s.contains("temper-terms")).toList()).as("<<the one place>>").hasSize(1);
+        assertThat(out.rc()).as("<<terms absent: REFUSED, never installed in place>> " + out.out()).isEqualTo(REFUSED);
+        assertThat(out.out()).contains("temper-provision");
+        assertThat(terms).doesNotExist();
+        assertThat(fx.snapshot()).isEqualTo(before);
     }
 
     @Test
-    void theInstalledBytesAreTheCommitsNotTheWorkingTrees() throws Exception {
+    void theCheckReadsTheCommitNotTheWorkingTree() throws Exception {
         var tip = fx.tip();
 
+        fx.placeTermsAsTheProvisioner(tip);
         Files.writeString(fx.src.resolve(InstallFixture.TERMS_SUBDIR + "/temper-terms"), "#!/bin/sh\necho working tree, not committed\n");
-        assertThat(fx.terms(tip, "--live").rc()).isEqualTo(0);
+
+        var out = fx.terms(tip, "--live");
+
+        assertThat(out.rc()).as(out.out()).isEqualTo(0);
+        assertThat(out.out()).contains("skip terms");
         assertThat(terms).hasContent(InstallFixture.TERMS_BODY);
     }
 
     @Test
-    void aSecondRunSkips() throws Exception {
-        assertThat(fx.terms(fx.tip(), "--live").rc()).isEqualTo(0);
+    void theProvisionersTermsSkip() throws Exception {
+        fx.placeTermsAsTheProvisioner(fx.tip());
 
         var before = fx.snapshot();
         var out = fx.terms(fx.tip(), "--live");
@@ -76,13 +84,14 @@ class InstallTermsTest {
 
     @Test
     void anInstalledTermsThatDiffersFromTheCommitIsRefusedAndKept() throws Exception {
-        assertThat(fx.terms(fx.tip(), "--live").rc()).isEqualTo(0);
+        fx.placeTermsAsTheProvisioner(fx.tip());
 
         var next = fx.commitTerms("#!/usr/bin/python3 -IS\n# another temper-terms\n");
         var before = fx.snapshot();
         var out = fx.terms(next, "--live");
 
-        assertThat(out.rc()).as("<<REFUSED: no upgrade path, the provisioner's rule>> " + out.out()).isEqualTo(REFUSED);
+        assertThat(out.rc()).as("<<REFUSED: LIB changes only by the provisioner's move>> " + out.out()).isEqualTo(REFUSED);
+        assertThat(out.out()).contains("temper-provision");
         assertThat(fx.snapshot()).isEqualTo(before);
     }
 
@@ -132,75 +141,46 @@ class InstallTermsTest {
         assertThat(fx.snapshot()).isEqualTo(before);
     }
 
-    // ---- C-V269-R1 F3: an interrupted install is completed by the rerun or refused with the recovery named; never a wedge --------------------------------
+    // ---- #310 (CTO Q3): a partial or foreign LIB/terms is never completed or rewritten here: REFUSE, nothing written ---------------------------------------------
 
     private Path libTerms() {
         return fx.root.resolve(InstallFixture.LIB + "/terms");
     }
 
-    @Test
-    void anEmptyLibTermsLeftByAKilledInstallIsCompletedByTheRerun() throws Exception {
-        InstallFixture.dir(libTerms());  // the kill came after root-io made the directory, before it wrote the first file
+    private void refusedUnchanged(String tip) throws Exception {
+        var before = fx.snapshot();
+        var out = fx.terms(tip, "--live");
 
-        var out = fx.terms(fx.tip(), "--live");
-
-        assertThat(out.rc()).as("<<the rerun completes it>> " + out.out()).isEqualTo(0);
-        assertThat(terms).hasContent(InstallFixture.TERMS_BODY);
-        assertThat(fx.terms(fx.tip(), "--live").out()).as("<<and the next run skips>>").contains("skip terms");
+        assertThat(out.rc()).as("<<REFUSED, never completed in place>> " + out.out()).isEqualTo(REFUSED);
+        assertThat(out.out()).contains("temper-provision");
+        assertThat(fx.snapshot()).isEqualTo(before);
     }
 
     @Test
-    void aLibTermsHoldingPartOfTheCommitIsCompletedByTheRerun() throws Exception {
+    void anEmptyLibTermsIsRefusedNeverCompleted() throws Exception {
+        InstallFixture.dir(libTerms());
+        refusedUnchanged(fx.tip());
+    }
+
+    @Test
+    void aLibTermsHoldingPartOfTheCommitIsRefusedNeverCompleted() throws Exception {
         Files.writeString(fx.src.resolve(InstallFixture.TERMS_SUBDIR + "/second.py"), "# second\n");
         fx.git("add", ".");
         fx.git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "two files");
 
         var tip = fx.tip();
 
-        assertThat(fx.terms(tip, "--live").rc()).isEqualTo(0);
-        Files.delete(libTerms().resolve("second.py"));  // the kill came between the two files
-
-        var out = fx.terms(tip, "--live");
-
-        assertThat(out.rc()).as(out.out()).isEqualTo(0);
-        assertThat(libTerms().resolve("second.py")).hasContent("# second\n");
+        fx.placeTermsAsTheProvisioner(tip);
+        Files.delete(libTerms().resolve("second.py"));
+        refusedUnchanged(tip);
+        assertThat(libTerms().resolve("second.py")).doesNotExist();
     }
 
     @Test
-    void aLibTermsHoldingAFileTheCommitDoesNotHoldIsRefusedNamingTheRecovery() throws Exception {
-        InstallFixture.dir(libTerms());
+    void aLibTermsHoldingAFileTheCommitDoesNotHoldIsRefused() throws Exception {
+        fx.placeTermsAsTheProvisioner(fx.tip());
         Files.writeString(libTerms().resolve("foreign"), "x");
         Files.setPosixFilePermissions(libTerms().resolve("foreign"), java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
-
-        var before = fx.snapshot();
-        var out = fx.terms(fx.tip(), "--live");
-
-        assertThat(out.rc()).as(out.out()).isEqualTo(REFUSED);
-        assertThat(out.out()).as("<<the recovery is named>>").contains("foreign", "rm -r", InstallFixture.LIB + "/terms");
-        assertThat(fx.snapshot()).isEqualTo(before);
-    }
-
-    @Test
-    void aLibTermsWhoseFileDiffersIsRefusedNamingTheRecovery() throws Exception {
-        assertThat(fx.terms(fx.tip(), "--live").rc()).isEqualTo(0);
-
-        var next = fx.commitTerms("#!/usr/bin/python3 -IS\n# another temper-terms\n");
-        var out = fx.terms(next, "--live");
-
-        assertThat(out.rc()).isEqualTo(REFUSED);
-        assertThat(out.out()).contains("rm -r", InstallFixture.LIB + "/terms");
-    }
-
-    @Test
-    void anInstallThatDoesNotReadBackIsAFailure() throws Exception {
-        fx.wrapRootIo("""
-                for a in "$@"; do [ "$a" = install-from-commit ] && { echo "installed 0 files (test hook)"; exit 0; }; done
-                exec "$(dirname "$0")/root-io.real" "$@"
-                """);
-
-        var out = fx.terms(fx.tip(), "--live");
-
-        assertThat(out.rc()).as(out.out()).isEqualTo(4);
-        assertThat(out.out()).contains("does not read back");
+        refusedUnchanged(fx.tip());
     }
 }

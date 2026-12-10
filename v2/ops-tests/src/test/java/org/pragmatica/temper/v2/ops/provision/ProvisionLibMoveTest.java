@@ -213,7 +213,7 @@ class ProvisionLibMoveTest {
         var f = h.f();
 
         Files.delete(f.root.resolve("etc/temper/ledger"));
-        refused(f, h.b(), "LIB exists and no provision line of the ledger names its tip");
+        refused(f, h.b(), "a half state (LIB present, ledger absent");
     }
 
     @Test
@@ -731,6 +731,43 @@ class ProvisionLibMoveTest {
         assertThat(ledger(f)).as("<<catch-up refused: the ledger still names A>>").isEqualTo(lines);
     }
 
+    /// CTO Q1: the bootstrap needs LIB AND the ledger absent. A ledger with no provision line counts as present: with LIB absent it is a half state, REFUSE.
+    @Test
+    void aLedgerWithNoProvisionLineAndNoLibIsAHalfStateAndRefused() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+        var path = f.root.resolve("etc/temper/ledger");
+
+        Files.writeString(path, Files.readString(path).replace(" provision ", " seed-host "));
+        ProvisionFixture.deleteTree(f.root.resolve(LIB));
+        refused(f, h.b(), "a half state (LIB absent, ledger present");
+    }
+
+    /// CTO Q2: one step only. A -> B -> C, back to B; a second --rollback (to A) without a forward move between is refused.
+    @Test
+    void aSecondRollbackWithoutAForwardMoveBetweenIsRefused() throws Exception {
+        var h = provisionedAtA();
+        var f = h.f();
+
+        assertThat(f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), move()).rc()).as("<<RUN-CRASH two-step: A to B>>").isZero();
+
+        var c = commitMore(f, "C");
+
+        assertThat(f.provisionWithTip(ProvisionFixture.SCRIPT, c, move()).rc()).as("<<RUN-CRASH two-step: B to C>>").isZero();
+
+        var back = f.provisionWithTip(ProvisionFixture.SCRIPT, h.b(), "--live", "--rollback");
+
+        assertThat(back.rc()).as("<<RUN-CRASH two-step: rollback to B>> %s", back.out()).isZero();
+        assertThat(tipOf(ledger(f).getLast())).as("<<two-step: the first rollback is ledgered>>").isEqualTo(h.b());
+
+        var before = f.snapshot();
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, h.a(), "--live", "--rollback");
+
+        assertThat(r.rc()).as("<<two-step: second rollback rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<two-step: named>>").contains("was reached by a rollback: one step only");
+        assertThat(f.snapshot()).as("<<two-step: root unchanged>>").isEqualTo(before);
+    }
+
     /// v310 bootstrap: a host with no LIB and no provision line gets its first LIB by the same gate (no ancestry: there is no previous tip).
     @Test
     void aFreshHostsFirstLibIsGatedByCiOk() throws Exception {
@@ -749,14 +786,15 @@ class ProvisionLibMoveTest {
     @Test
     void aFreshHostsFirstLibArrivesByTheExchange() throws Exception {
         var f = ProvisionScenarios.fresh(work);
-        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, f.tip(), move());
+        var tip = tip;
+        var r = f.provisionWithTip(ProvisionFixture.SCRIPT, tip, move());
 
         assertThat(r.rc()).as("<<RUN-CRASH bootstrap>> %s", r.out()).isZero();
-        assertThat(r.out()).as("<<bootstrap: gate-files is the move from nothing>>").containsPattern("plan gate-files\\s+DO\\s+move LIB from nothing to " + f.tip());
-        assertThat(asked).as("<<bootstrap: ci-ok of the tip was asked>>").anyMatch(q -> q.contains("/commits/" + f.tip() + "/"));
+        assertThat(r.out()).as("<<bootstrap: gate-files is the move from nothing>>").containsPattern("plan gate-files\\s+DO\\s+move LIB from nothing to " + tip);
+        assertThat(asked).as("<<bootstrap: ci-ok of the tip was asked>>").anyMatch(q -> q.contains("/commits/" + tip + "/"));
         assertThat(Files.readString(f.root.resolve(BROKER))).as("<<bootstrap: LIB holds the tip's broker>>").isEqualTo(BROKER_A);
         assertThat(Files.isDirectory(f.root.resolve(LIB + ".prev"))).as("<<bootstrap: the empty LIB was exchanged to LIB.prev>>").isTrue();
-        assertThat(tipOf(ledger(f).getLast())).as("<<bootstrap: the ledger names the tip>>").isEqualTo(f.tip());
+        assertThat(tipOf(ledger(f).getLast())).as("<<bootstrap: the ledger names the tip>>").isEqualTo(tip);
     }
 
     private void ciRefused(String keyword) throws Exception {

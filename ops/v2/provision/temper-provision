@@ -43,10 +43,12 @@ success (GET /repos/pragmaticalabs/temper/commits/<tip>/check-runs?check_name=ci
 absent run, a run of another sha, an unreachable API or an unreadable answer is a REFUSE). Then LIB must be the ledgered tip's tree: the new tree is built beside LIB (LIB.prev,
 which keeps the old tree afterwards) and exchanged with LIB in ONE atomic step (root-io exchange), so LIB is the old tree or the new one, never a mixture; the ledger line that
 records the move is the very next write. A run stopped between the two finds LIB at --tip's tree under a ledger naming the old tip: the next run passes the same gate and only
-appends the line (catch-up); without the gate nothing is appended. There is no in-place install of LIB. BOOTSTRAP (no provision line yet): the same gate without (2); LIB must be
-absent or empty; LIB.prev is built, an empty LIB made, the two exchanged, and the run's ledger step writes the line (a stop after the exchange: the rerun gates again).
-ROLLBACK (--rollback): --tip must be the ledgered tip's predecessor in the ledger (gated when it was ledgered: no ci-ok, no ancestry), LIB the ledgered tip's tree and LIB.prev
---tip's, exactly; one exchange, then the ledger line naming --tip. Without --rollback, going back is refused (not a descendant). The script is to be run from the checkout of --tip
+appends the line (catch-up); without the gate nothing is appended. There is no in-place install of LIB. BOOTSTRAP: only when LIB AND the ledger are both absent; the same gate
+without (2); LIB.prev is built, an empty LIB made, the two exchanged, and the run's ledger step writes the line. LIB or a ledger present with no provision line naming a tip is a
+half state: REFUSE (so a fresh run stopped after gate-files and before its ledger line is REFUSED until the owner removes LIB; recovery: as root `rm -r` LIB and LIB.prev).
+ROLLBACK (--rollback): ONE step: --tip must be the ledgered tip's immediate predecessor in the ledger and the ledgered tip must have been reached by a forward move (a second
+rollback without a forward move between is refused); no re-gate (both were gated when ledgered); LIB the ledgered tip's tree and LIB.prev --tip's, exactly; one exchange, then
+the ledger line naming --tip. Without --rollback, going back is refused (not a descendant). The script is to be run from the checkout of --tip
 (the installed LIB has the old root-io).
 
 Exit: 0 done (or dry plan with no REFUSE), 2 usage, 3 refused (nothing written by this run), 4 a step failed.
@@ -878,18 +880,20 @@ def ci_ok_refusal(ctx):
 
 
 def plan_lib_move(ctx, prev):
-    """--tip is not the ledgered tip `prev` (None: no provision line yet, the bootstrap). The gate runs whatever LIB holds: --src a clean checkout of --tip, --tip a descendant
-    of `prev` (no ancestry for the bootstrap: there is no previous tip), ci-ok of --tip a success. Then LIB decides the act: `prev`'s tree (or, for the bootstrap, no LIB or an
-    empty one) -> the move; --tip's tree already -> catch-up of a move stopped after its exchange (its ledger line only); anything else -> REFUSE."""
+    """--tip is not the ledgered tip `prev` (None: no provision line). The gate runs whatever LIB holds: --src a clean checkout of --tip, --tip a descendant of `prev` (no
+    ancestry for the bootstrap: there is no previous tip), ci-ok of --tip a success. Then LIB decides the act: `prev`'s tree -> the move; --tip's tree already -> catch-up of a
+    move stopped after its exchange (its ledger line only); anything else -> REFUSE. The bootstrap (CTO Q1): ONLY when LIB and the ledger are both absent; either one present
+    without a provision line naming a tip is a half state, a REFUSE."""
     a = ctx.args
 
     def no(reason):
         return "REFUSE", "LIB is not moved from %s to %s: %s" % (prev or "nothing", a.tip, reason), ""
 
     if prev is None:
-        at = "nothing" if not listdir(ctx, LIB) else "tip" if tree_unlike(ctx, a.tip, LIB) is None else None
-        if at is None:
-            return no("LIB exists and no provision line of the ledger names its tip")
+        lib, ledger = exists(ctx, LIB), read_bytes(ctx, INPUT_DIR + "/ledger") is not None
+        if lib or ledger:
+            return no("a half state (LIB %s, ledger %s, no provision line names a tip): the bootstrap needs both absent" % ("present" if lib else "absent", "present" if ledger else "absent"))
+        at = "nothing"
     else:
         at = "prev" if tree_unlike(ctx, prev, LIB) is None else "tip" if tree_unlike(ctx, a.tip, LIB) is None else None
         if at is None:
@@ -906,8 +910,6 @@ def plan_lib_move(ctx, prev):
     if bad:
         return no(bad)
     if at == "tip":
-        if prev is None:  # the bootstrap's own line is the run's ledger step (plan_ledger: no provision line yet -> DO)
-            return "SKIP", "LIB is the tree of %s, gated again (a first move stopped after its exchange); the ledger step records it" % a.tip, ""
         ctx.lib_move = ("catch-up", prev)
         return "DO", "append the move's ledger line: LIB is the tree of %s already (a move stopped after its exchange), gated again" % a.tip, ""
     ctx.lib_move = ("move", prev)
@@ -915,12 +917,20 @@ def plan_lib_move(ctx, prev):
            "root-io exchange %s %s (the old tree is kept at %s until the next move)" % (LIB_BESIDE, LIB, LIB_BESIDE)
 
 
-def predecessor(ctx, prev):
-    """the tip before `prev` in the ledger: the newest provision line's tip that is not `prev` and comes before the last lines naming `prev`; None when there is none."""
-    tips = [l[-1] for l in act_lines(ctx, "provision") if len(l) == 6 and TIP.match(l[-1])]
-    while tips and tips[-1] == prev:
-        tips.pop()
-    return tips[-1] if tips else None
+def predecessor(ctx):
+    """(the ledgered tip's immediate predecessor, None) or (None, why there is none to roll back to). The provision lines' tips with adjacent repeats collapsed (a rerun at the
+    same tip) are the host's history of LIB. A forward move only ever reaches a descendant, so a ledgered tip that appears earlier in that history was reached by a rollback:
+    a second rollback without a forward move to a new tip between is refused (CTO Q2: one step only). [guess] A forward move back to a tip once rolled away from also fails
+    closed (the ledger has no act for a rollback, so the two read alike)."""
+    seq = []
+    for l in act_lines(ctx, "provision"):
+        if len(l) == 6 and TIP.match(l[-1]) and (not seq or seq[-1] != l[-1]):
+            seq.append(l[-1])
+    if len(seq) < 2:
+        return None, "the ledger names no tip before the ledgered one"
+    if seq[-1] in seq[:-1]:
+        return None, "the ledgered tip %s was reached by a rollback: one step only, a forward move must come first" % seq[-1]
+    return seq[-2], None
 
 
 def plan_rollback(ctx, prev):
@@ -934,7 +944,9 @@ def plan_rollback(ctx, prev):
 
     if prev is None:
         return no("the ledger has no provision line with a tip")
-    back = predecessor(ctx, prev)
+    back, why = predecessor(ctx)
+    if why:
+        return no(why)
     if back != a.tip:
         return no("the ledgered tip %s's predecessor is %s, not this tip" % (prev, back))
     if tree_unlike(ctx, prev, LIB) is None and tree_unlike(ctx, a.tip, LIB_BESIDE) is None:
@@ -953,13 +965,13 @@ def act_gate(ctx, s):
     if kind == "move":
         build_beside(ctx)
     if kind != "catch-up":
-        if prev is None:  # the bootstrap: exchange needs two directories, so LIB is made empty first (a stop here leaves an empty LIB, which the rerun's bootstrap accepts)
+        if prev is None:  # the bootstrap: exchange needs two directories, so LIB is made empty first (a stop here leaves an empty LIB: a half state, REFUSED by the rerun)
             check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", LIB), "mkdir " + LIB)
         check(ctx, rio(ctx, "exchange", LIB_BESIDE, LIB), "exchange")
     unlike = tree_unlike(ctx, ctx.args.tip, LIB)
     if unlike:
         raise Failed("after the exchange LIB is not the tree of %s (%s): undo with root-io exchange %s %s" % (ctx.args.tip, unlike, LIB_BESIDE, LIB))
-    if prev is None:
+    if prev is None:  # the bootstrap's line is the run's own ledger step (fresh ledgers keep seed-host's line first, addendum (a)); a stop before it is a half state
         return
     # the act's own ledger line, the very next write: the host's rows and terms as they are now (read back), this tip. A stop between the exchange and this line leaves LIB at
     # the tip's tree under a ledger that names the old tip: the next run re-runs the gate (or the rollback's check) and appends it then (catch-up).

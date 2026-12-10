@@ -513,6 +513,17 @@ final class InstallFixture {
         return run(args);
     }
 
+    /// LIB/terms as temper-provision's LIB move leaves it (#310: the provisioner is the only writer of LIB; `temper-install terms` only checks): root-io's own
+    /// install-from-commit of the commit's temper-terms tree, run directly with this fixture's seam.
+    void placeTermsAsTheProvisioner(String commit) throws Exception {
+        var out = exec(List.of(work.resolve("ops/v2/lib/root-io").toString(), "--root", root.toString(), "--seam-anchor", work.toString(), "--seam-uid", uid,
+                               "install-from-commit", "--src", src.toString(), "--commit", commit, "--subdir", TERMS_SUBDIR, "--dest", "/" + LIB + "/terms"));
+
+        if (out.rc() != 0) {
+            throw new IllegalStateException("placing LIB/terms failed: " + out.out());
+        }
+    }
+
     Out run(List<String> args) throws Exception {
         var command = new ArrayList<String>(List.of(work.resolve("ops/v2/install/temper-install").toString()));
 
