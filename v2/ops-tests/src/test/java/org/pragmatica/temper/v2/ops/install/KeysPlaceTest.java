@@ -173,6 +173,20 @@ class KeysPlaceTest {
     }
 
     @Test
+    void aTunnelKeyThatIsNotTheControllersTunnelKeyIsRefused() throws Exception {
+        ready();
+
+        var members = KeysFixture.members(keys, KeysFixture.CONTROLLER_FILES);
+
+        members.put("tunnel.env", ("TEMPER_TUNNEL_KEY=" + "ef".repeat(32) + "\n").getBytes());
+
+        var out = fx.place(KeysFixture.tarOf(members), "--live", TIP);
+
+        assertThat(out.rc()).as("<<the tunnel would be refused at its first post>>" + out.text()).isEqualTo(1);
+        assertNothingPlaced();
+    }
+
+    @Test
     void aPasswordThatIsNotTheOneInTheJdbcUrlIsRefused() throws Exception {
         ready();
 

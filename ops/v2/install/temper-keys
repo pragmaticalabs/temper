@@ -191,11 +191,11 @@ def judge(members, which, names):
     own = [name for name, key in hosts.items() if key == found["agent.env"]["agent"]]
     if not own:
         raise Refuse("agent.env's key is none of the controller's host keys")
-    return own[0].lower().replace("_", "-")
     if found["tunnel.env"]["tunnel"] != env["tunnel"]:
         raise Refuse("tunnel.env's key is not the controller's tunnel key")
     if found["temper2-pg.pw"]["password"] != env["password"]:
         raise Refuse("temper2-pg.pw is not the password in the JDBC URL of temperd.env")
+    return own[0].lower().replace("_", "-")
 
 
 # ---- the table, checked on a host (I3) ---------------------------------------------------------------------------------------
