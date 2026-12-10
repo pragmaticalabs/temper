@@ -160,11 +160,12 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     }
 
     private static Promise<String> upload(Agents slice, String id, RequestContext request) {
-        return slice.upload(RecordRequest.recordRequest(hostOf(request),
-                                                        id,
-                                                        new String(request.body(),
-                                                                   StandardCharsets.UTF_8)))
-                    .flatMap(AgentsRoutes::stored);
+        return hostOf(request).fold(() -> Refused.refused(HttpStatus.FORBIDDEN, NOT_A_HOST).<String> promise(),
+                                    host -> slice.upload(RecordRequest.recordRequest(host,
+                                                                                     id,
+                                                                                     new String(request.body(),
+                                                                                                StandardCharsets.UTF_8)))
+                                                 .flatMap(AgentsRoutes::stored));
     }
 
     private static Promise<String> stored(RecordReply reply) {
