@@ -7,6 +7,17 @@ loader = importlib.machinery.SourceFileLoader("drift_read", sys.argv[1])
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("drift_read", loader))
 loader.exec_module(m)
 
+_real_host_read = m.host_read
+
+
+def _guarded_host_read(path, *a, **k):
+    # a check plants every host read it makes; the test host's own exceptions list (root:root 0600 on bigboy, absent in CI) must never be opened
+    assert path != "/etc/temper/exceptions", "the check opened the real %s: plant it (plant_exceptions) or stub m.read_exceptions" % path
+    return _real_host_read(path, *a, **k)
+
+
+m.host_read = _guarded_host_read
+
 
 def R(rc=0, out="", err=""):
     return NS(returncode=rc, stdout=out, stderr=err)
@@ -802,6 +813,7 @@ def timer_findings_keeps_the_cron_findings_when_there_is_no_atq_and_no_at_spool(
 
 def read_aether_a_view_that_cannot_be_built_is_unread_and_no_step_runs():
     m.read_admins = lambda o: frozenset()
+    m.read_exceptions = lambda o: frozenset()
     m.find_account = lambda: ACCOUNT
     m.View = lambda account, privileged=None: (_ for _ in ()).throw(m.Unread("boom"))
     o = m.read_aether({"take": False, "subject": NS(user="u", uid=7), "taken_as": "t"})
@@ -836,6 +848,7 @@ def reach_units_a_unit_without_a_user_runs_as_uid_0_whatever_the_name_of_it():
 
 def read_aether_a_signed_id_in_the_passwd_line_of_aether_is_read_and_a_malformed_one_is_unread():
     m.read_admins = lambda o: frozenset()
+    m.read_exceptions = lambda o: frozenset()
     m.find_account = lambda: ["aether", "x", "+2002", "2002", "", "/h", "/s"]
     m.View = lambda account, privileged=None: (_ for _ in ()).throw(m.Unread("reached the view"))
     o = m.read_aether({"take": False, "subject": NS(user="u", uid=7), "taken_as": "t"})
@@ -1048,6 +1061,7 @@ def read_aether_reads_the_list_and_builds_the_view_even_where_no_account_of_aeth
         return frozenset()
     seen = []
     m.read_admins = listed
+    m.read_exceptions = lambda o: frozenset()
     m.find_account = lambda: None
     m.View = lambda account, privileged=None: seen.append(account) or (_ for _ in ()).throw(m.Unread("boom"))
     o = m.read_aether({"take": False, "subject": NS(user="u", uid=7), "taken_as": "t"})
