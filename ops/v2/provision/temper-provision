@@ -671,8 +671,6 @@ def plan_toolchain(ctx, s):
     git = git_installed(ctx)
     if not absent and git is not None:
         return "SKIP", "%s resolve below %s; git %s" % (", ".join("%s (%s)" % (TOOLCHAIN_BIN[r[0]], r[1]) for r in rows), TOOLS_ROOT, git), ""
-    if absent and not os.path.exists(ctx.tool("curl")):
-        return "REFUSE", "curl is not at %s: the toolchain tarballs cannot be fetched" % ctx.tool("curl"), ""
     parts = ["fetch and install " + r[1] for r in absent] + ([] if git is not None else ["apt-get install -y git"])
     return "DO", "; ".join(parts) + " (git: by package name, version recorded here, not pinned)", "rm -r " + " ".join("%s/%s" % (TOOLS_ROOT, r[1]) for r in absent) + " (only if absent before)"
 
@@ -696,8 +694,9 @@ def act_toolchain(ctx, s):
         check(ctx, rio(ctx, "install-tarball", "--digest", digest, "%s/%s" % (TOOLS_ROOT, name), data=fetch(ctx, url)), "install-tarball " + name)
     # the postcondition (#330): every command the job calls resolves at the toolchain paths; a run that cannot show it ends here, never at a job's `command not found`
     left, refused = toolchain_gaps(ctx, rows)
-    if left or refused or git_installed(ctx) is None:
-        raise Failed("toolchain postcondition: %s" % ("; ".join(refused) or ", ".join("%s/%s" % (TOOLS_ROOT, r[1]) for r in left) or "git is not installed"))
+    if left or refused:
+        raise Failed("toolchain postcondition: %s" % ("; ".join(refused) or ", ".join("%s/%s" % (TOOLS_ROOT, r[1]) for r in left)))
+    ctx.run("git", "--version")  # git resolves and runs (the tool table's /usr/bin/git): a missing one is a FAILED here, never a job's `git: command not found`
 
 
 def plan_allow(ctx, s):

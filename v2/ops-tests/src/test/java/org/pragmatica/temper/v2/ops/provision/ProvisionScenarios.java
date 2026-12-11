@@ -16,11 +16,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// and against a mutant of it (must throw: `ProvisionMutantTest`). A scenario that no mutant can turn red proves nothing.
 final class ProvisionScenarios {
     /// The steps in the order the script runs them.
-    static final List<String> STEPS = List.of("packages", "allow-lists", "user-temper", "linger", "user-tpc", "login-key", "mirror", "gate-files",
+    static final List<String> STEPS = List.of("packages", "toolchain", "allow-lists", "user-temper", "linger", "user-tpc", "login-key", "mirror", "gate-files",
                                               "terms-tree", "sudoers", "etc-temper", "seed-host", "ledger");
     /// `a` must run before `b`, with the reason. Every step is named in at least one pair, so moving any step past its partner is a violation.
     static final List<String[]> BEFORE = List.of(
             new String[] {"packages", "user-temper", "newuidmap and newgidmap exist before the first subuid user"},
+            new String[] {"packages", "toolchain", "one apt-get at a time: the toolchain's git install reads the package database the packages step has just changed"},
+            new String[] {"toolchain", "mirror", "the mirror step runs git, which the toolchain step installs"},
             new String[] {"allow-lists", "user-temper", "temper never has a window in which it may schedule"},
             new String[] {"user-temper", "linger", "linger names a user that exists"},
             new String[] {"user-temper", "user-tpc", "temper's uid is allocated first, so <T> is the same on every rebuilt host"},

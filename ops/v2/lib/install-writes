@@ -5,6 +5,8 @@
 /etc/temper tree provision,seed-host,temper-install
 /usr/local/lib/temper-v2 tree provision
 /usr/local/lib/temper-v2.prev tree provision
+# #330: the pinned Maven and JDK tarballs (ops/v2/provision/toolchain), made by root-io install-tarball and nowhere else
+/usr/local/lib/temper-tools tree provision
 /home/temper top provision
 /home/temper/.temper/mirror tree provision
 # the next row is a literal of ops/v2/provision/docker-root (the one definition); InstallWritesCoverageTest.theDataRootRowEqualsTheOneDefinition is red when they differ
