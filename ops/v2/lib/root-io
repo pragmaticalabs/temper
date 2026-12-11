@@ -744,7 +744,7 @@ def group_gid(c, name):
 # `mkdir --owner` takes exactly these names: the owner of the rootless docker's data root, which uid temper's dockerd must write and root cannot leave root-owned.
 OWNERS = ("temper",)
 # `mkdir --owner` makes exactly one directory directly below /var/lib, never setuid/setgid/sticky: the boundary here, not the caller, bounds what a root-made temper-owned directory can be.
-# seed-host spells the same form as DOCKER_ROOT_FORM (the two scripts never import each other); SeedHostRootIoFormAgreementTest feeds both the same inputs.
+# seed-host spells the same form as DOCKER_ROOT_FORM (the two scripts never import each other); DockerRootForms (ops-tests) is the one input table RootIoOwnerTest and SeedHostDockerRootTest both assert, so the spellings cannot drift apart.
 OWNED_DIR_FORM = re.compile(r"/var/lib/[a-z0-9][a-z0-9._-]*")  # fullmatch: no trailing `/`, no `.`/`..` first (the first char is alphanumeric), no space, no `%`
 
 
