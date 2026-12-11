@@ -95,6 +95,26 @@ class HostReadGateTest {
         return found;
     }
 
+    /// R-DRIFT-1: a whole-file read sized by the file's reported size returns the first byte of a /proc/sys file (size 0, end-of-file at
+    /// any offset after 0). The agent reads a whole file in ONE place, `HostAdapters`' streaming reader: no JDK whole-file helper anywhere,
+    /// and one file open for reading.
+    private static final Pattern SIZED_READ = Pattern.compile("\\bFiles\\s*\\.\\s*(readString|readAllBytes|readAllLines|lines|newBufferedReader)\\s*\\(");
+    private static final Pattern FILE_OPEN = Pattern.compile("\\bFiles\\s*\\.\\s*newInputStream\\s*\\(");
+
+    @Test
+    void theAgentReadsAWholeFileOnlyThroughTheOneStreamingReader() throws IOException {
+        assertThat(hits(SIZED_READ, sources(MAIN), List.of())).isEmpty();
+        assertThat(hits(FILE_OPEN, sources(MAIN), List.of())).hasSize(1).first().asString().contains("HostAdapters.java");
+    }
+
+    @Test
+    void theSizedReadPatternMatchesTheJdkWholeFileHelpers() {
+        assertThat(SIZED_READ.matcher("() -> Files.readString(file))").find()).isTrue();
+        assertThat(SIZED_READ.matcher("Files . readAllBytes(file)").find()).isTrue();
+        assertThat(SIZED_READ.matcher("as `Files.readString` made it").find()).isFalse();
+        assertThat(FILE_OPEN.matcher("Files.newInputStream(file, options)").find()).isTrue();
+    }
+
     @Test
     void theGateSeesTheSourcesItGuards() throws IOException {
         assertThat(sources(MAIN)).hasSizeGreaterThanOrEqualTo(19);
