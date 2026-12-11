@@ -297,7 +297,9 @@ final class SeedHostFixture {
                 done
                 sub=${args[$i]}; rest=("${args[@]:$((i+1))}")
                 echo "$sub ${rest[*]}" >> "$WORK/rio.log"
-                exec "$D/root-io.real" --seam-owner "$(id -u)" "$@"  # a test cannot name uid temper: the seam makes the listed owner this user
+                # a test cannot name uid temper: where root-io has the owner seam, the listed owner is this user (a root-io without it is run as it is)
+                own=(); grep -q -e '--seam-owner' "$D/root-io.real" && own=(--seam-owner "$(id -u)")
+                exec "$D/root-io.real" "${own[@]}" "$@"
                 """;
     }
 
