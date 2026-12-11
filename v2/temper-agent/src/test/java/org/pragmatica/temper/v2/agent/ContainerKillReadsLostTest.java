@@ -260,6 +260,7 @@ class ContainerKillReadsLostTest {
                                                Summary.empty(),
                                                Option.none(),
                                                Option.none(),
+                                               Option.none(),
                                                Option.none()).unwrap();
 
         return VerdictRules.verdict(record).unwrap().text();

@@ -27,7 +27,7 @@ import static org.pragmatica.lang.Option.some;
 ///
 /// `archive` is the pointer to the agent's archive, written before the record's hash is taken (delta-log-laneclose §1.1); a refused
 /// record has none (nothing ran). `findingsAbsent` says the three findings components are not the run's (C-SEAL-FINDINGS; MARKED GUESS: the wire name `findings_absent`); it is none when they
-/// were read.
+/// were read. `windowUnreadable` is the cause of the failed end read of the window when `window = unreadable` (#329: a failed job's cgroup is gone); none for any other window.
 public record TicketRecord(TicketId id,
                            Option<Spec> spec,
                            String host,
@@ -48,7 +48,8 @@ public record TicketRecord(TicketId id,
                            Summary summary,
                            Option<MutateBlock> mutate,
                            Option<ArchiveRef> archive,
-                           Option<FindingsAbsent> findingsAbsent) {
+                           Option<FindingsAbsent> findingsAbsent,
+                           Option<String> windowUnreadable) {
     private static final Fn1<Cause, Exit> EXIT_AND_RC_DISAGREE = Causes.forOneValue("The exit and the build's return code disagree: %s");
 
     /// Every way in is checked by the type itself: the canonical constructor refuses what `ticketRecord` refuses (no exit, or
@@ -74,7 +75,8 @@ public record TicketRecord(TicketId id,
                         Summary summary,
                         Option<MutateBlock> mutate,
                         Option<ArchiveRef> archive,
-                        Option<FindingsAbsent> findingsAbsent) {
+                        Option<FindingsAbsent> findingsAbsent,
+                        Option<String> windowUnreadable) {
         exit = checked(exit, rc).unwrap();
         this.id = id;
         this.spec = spec;
@@ -97,6 +99,7 @@ public record TicketRecord(TicketId id,
         this.mutate = mutate;
         this.archive = archive;
         this.findingsAbsent = findingsAbsent;
+        this.windowUnreadable = windowUnreadable;
         Components.nonNull(this);
     }
 
@@ -120,7 +123,8 @@ public record TicketRecord(TicketId id,
                                                     Summary summary,
                                                     Option<MutateBlock> mutate,
                                                     Option<ArchiveRef> archive,
-                                                    Option<FindingsAbsent> findingsAbsent) {
+                                                    Option<FindingsAbsent> findingsAbsent,
+                                                    Option<String> windowUnreadable) {
         return checked(exit, rc).map(agreed -> new TicketRecord(id,
                                                                 spec,
                                                                 host,
@@ -141,7 +145,8 @@ public record TicketRecord(TicketId id,
                                                                 summary,
                                                                 mutate,
                                                                 archive,
-                                                                findingsAbsent));
+                                                                findingsAbsent,
+                                                                windowUnreadable));
     }
 
     /// A submit that VR4 refused is a record like any other (VR7: every exit seals): `exit = refused(reason)`, no spec, no
@@ -168,6 +173,7 @@ public record TicketRecord(TicketId id,
                                 Counts.none(),
                                 ManifestResult.unspecified(),
                                 Summary.empty(),
+                                none(),
                                 none(),
                                 none(),
                                 none());

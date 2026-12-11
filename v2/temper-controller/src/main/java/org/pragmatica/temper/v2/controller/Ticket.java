@@ -68,10 +68,14 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
                : this;
     }
 
-    /// The id in that epoch's `unknown[]`: `RUNNING -> SEALED(LOST: agent-unknown)` (IB2).
+    /// The id in that epoch's `unknown[]`: `RUNNING -> SEALED(LOST: agent-unknown)` (IB2); a row whose cancel was requested (`cancel_requested`) is `SEALED(CANCELLED)`: the agent that
+    /// dropped the job at the cancel has nothing left to seal, and the cancel is what ended it (#329).
     public Ticket unknownTo(HostName host, long epoch, UtcInstant at) {
         return isRunningOn(host, epoch)
-               ? withState(Sealed.sealed(Verdict.Lost.lost(LostReason.AGENT_UNKNOWN), at))
+               ? withState(Sealed.sealed(cancelRequested()
+                                         ? Verdict.Cancelled.cancelled()
+                                         : Verdict.Lost.lost(LostReason.AGENT_UNKNOWN),
+                                         at))
                : this;
     }
 

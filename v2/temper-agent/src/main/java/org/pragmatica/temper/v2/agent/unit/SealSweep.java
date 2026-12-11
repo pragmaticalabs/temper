@@ -1,7 +1,9 @@
 package org.pragmatica.temper.v2.agent.unit;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import org.pragmatica.lang.Cause;
@@ -53,7 +55,8 @@ public record SealSweep(TicketStore tickets,
                         String agentVersion,
                         Clock clock,
                         Preparations preparations,
-                        Consumer<TicketAlarm> alarms) {
+                        Consumer<TicketAlarm> alarms,
+                        Map<TicketId, Instant> firstSeen) {
     public SealSweep(TicketStore tickets,
                      UnitIdentities identities,
                      CommandRunner runner,
@@ -63,7 +66,8 @@ public record SealSweep(TicketStore tickets,
                      String agentVersion,
                      Clock clock,
                      Preparations preparations,
-                     Consumer<TicketAlarm> alarms) {
+                     Consumer<TicketAlarm> alarms,
+                     Map<TicketId, Instant> firstSeen) {
         this.tickets = tickets;
         this.identities = identities;
         this.runner = runner;
@@ -74,6 +78,7 @@ public record SealSweep(TicketStore tickets,
         this.clock = clock;
         this.preparations = preparations;
         this.alarms = alarms;
+        this.firstSeen = firstSeen;
         Components.nonNull(this);
     }
 
@@ -86,7 +91,8 @@ public record SealSweep(TicketStore tickets,
                                       String agentVersion,
                                       Clock clock,
                                       Preparations preparations,
-                                      Consumer<TicketAlarm> alarms) {
+                                      Consumer<TicketAlarm> alarms,
+                                      Map<TicketId, Instant> firstSeen) {
         return new SealSweep(tickets,
                              identities,
                              runner,
@@ -96,7 +102,8 @@ public record SealSweep(TicketStore tickets,
                              agentVersion,
                              clock,
                              preparations,
-                             alarms);
+                             alarms,
+                             firstSeen);
     }
 
     /// One pass: every started ticket's unit is read, and an ended one is sealed, each ticket on its own. A failure is the ticket's alarm and
@@ -128,7 +135,29 @@ public record SealSweep(TicketStore tickets,
                      .flatMap((found, granted) -> granted.map(at -> found.isPresent()
                                                                     ? read(id, epoch)
                                                                     : unstarted(id, epoch, at))
-                                                         .or(success(unit())));
+                                                         .or(() -> accepted(id, epoch)));
+    }
+
+    /// A ticket with an `accept.json` and no `grant.json` (the grant fails on every poll, or has not been written yet) is sealed LOST(`start-failed`) once its run deadline has passed
+    /// since this sweep first saw it (#329): the ticket has no grant to count the deadline from, and the controller holds its row RUNNING from the CAS on, so nothing else moves it to a terminal
+    /// state. `firstSeen` is in memory: a restart of the agent restarts the count (later, never lost). A ticket with neither file is not in the book and is not read.
+    private Result<Unit> accepted(TicketId id, long epoch) {
+        return tickets.accept(id)
+                      .flatMap(accept -> accept.map(held -> waited(id, epoch, held))
+                                               .or(() -> success(unit())));
+    }
+
+    private Result<Unit> waited(TicketId id, long epoch, AcceptRecord accept) {
+        return overdue(Option.some(accept),
+                       firstSeen.computeIfAbsent(id, key -> clock.instant()))
+               ? sealUnstarted(id, epoch, accept.spec()).map(done -> forgetSeen(id))
+               : success(unit());
+    }
+
+    private Unit forgetSeen(TicketId id) {
+        firstSeen.remove(id);
+
+        return unit();
     }
 
     /// A granted ticket with no `unit.json` never had its unit started. One whose workspace could not be prepared (`Preparations`: a `SourceError`, or the
@@ -143,7 +172,8 @@ public record SealSweep(TicketStore tickets,
                                                           epoch,
                                                           accept.flatMap(AcceptRecord::spec),
                                                           failed.cause());
-            case PrepareState.NotBegun _, PrepareState.Pending _, PrepareState.Ready _ -> overdue(accept, grantedAt)
+            case PrepareState.NotBegun _, PrepareState.Pending _, PrepareState.Ready _ -> overdue(accept,
+                                                                                                  grantedAt.value())
                                                                                           ? sealUnstarted(id,
                                                                                                           epoch,
                                                                                                           accept.flatMap(AcceptRecord::spec))
@@ -170,12 +200,11 @@ public record SealSweep(TicketStore tickets,
                           done -> success(unit()));
     }
 
-    private boolean overdue(Option<AcceptRecord> accept, UtcInstant grantedAt) {
+    private boolean overdue(Option<AcceptRecord> accept, Instant since) {
         return accept.flatMap(AcceptRecord::spec)
                      .flatMap(Spec::runDeadlineSeconds)
-                     .map(seconds -> grantedAt.value()
-                                              .plusSeconds(seconds)
-                                              .isBefore(clock.instant()))
+                     .map(seconds -> since.plusSeconds(seconds)
+                                          .isBefore(clock.instant()))
                      .or(false);
     }
 

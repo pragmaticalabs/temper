@@ -297,26 +297,16 @@ public record Sealer(CommandRunner runner,
     }
 
     /// #329, FER (degrade forward): a failed job's unit stays loaded but its own cgroup is gone, so the end read of the window fails on every poll and the ticket
-    /// never leaves RUNNING. For an exit that is not `exited(0)` the failed read is absorbed as `unreadable` (`Window.unreadable`): the record is terminal and carries the exit
-    /// it was given, and the window claims nothing (never a made-up zero: `VerdictRules` reads `oom` with an `unreadable` window as lost, never as the run's own limit). What this earns:
-    /// a record for every ended job whatever its counters did; what it costs: the cause of the failed read is not in the record. A run that exited 0 keeps the failure, because
-    /// its PASS must not rest on counters nobody read. Pinned by `FailedJobSealsTerminalTest`.
+    /// never leaves RUNNING. The failed read is absorbed as `unreadable` (`Window.unreadable`), for every exit: the record is terminal, carries the exit it was given and
+    /// the cause of the read (`windowUnreadable`), and the window claims nothing (never a made-up zero: `VerdictRules` reads `oom` with an `unreadable` window as lost, never
+    /// as the run's own limit, and a run that exited by itself keeps its own outcome whatever the window says, `WindowTable`). What this earns: a record for every ended job whatever
+    /// its counters did. Pinned by `TicketTerminalTableTest`.
     private Result<Window> read(SealJob job, Exit exit) {
         return window.atSeal(job.builder().id(),
                              job.isolated(),
                              exit)
-                     .fold(cause -> unreadable(cause, exit),
+                     .fold(cause -> success(Window.unreadable(cause)),
                            closed -> success(closed));
-    }
-
-    private static Result<Window> unreadable(Cause cause, Exit exit) {
-        return passes(exit)
-               ? cause.result()
-               : success(Window.unreadable());
-    }
-
-    private static boolean passes(Exit exit) {
-        return exit instanceof Exit.Exited exited && exited.rc() == 0;
     }
 
     private static Option<UtcInstant> startedAt(UnitStatus status) {
