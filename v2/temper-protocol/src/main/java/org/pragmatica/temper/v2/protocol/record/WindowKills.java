@@ -13,7 +13,7 @@ import static org.pragmatica.lang.Option.some;
 
 /// The kill attribution of one run's window, computed by the agent by AD5a's table (the counter deltas it read are the
 /// record's `WindowDeltas`). `lostReason()` is VR1 rule 3's set: the explanations that leave the run's own limit out, each
-/// of which turns a run that would not pass into `LOST`. `none`, `own` and `other` leave the run's own outcome.
+/// of which turns a run that would not pass into `LOST`. `none`, `own` and `other` leave the run's own outcome. `unreadable` is a window whose own counters could not be read at the seal (the run's cgroup is gone): no explanation is claimed, and a run that exited by itself keeps its own outcome.
 public enum WindowKills implements WireName {
     NONE("none"),
     OWN("own"),
@@ -22,7 +22,8 @@ public enum WindowKills implements WireName {
     HOST_OOM("host-oom"),
     OOMD("oomd"),
     STANDING_OOM("standing-oom"),
-    QUEUE_OOM("queue-oom");
+    QUEUE_OOM("queue-oom"),
+    UNREADABLE("unreadable");
     private static final Fn1<Cause, String> UNKNOWN = Causes.forOneValue("Unknown window value: %s");
     private final String text;
     WindowKills(String text) {
@@ -43,7 +44,7 @@ public enum WindowKills implements WireName {
             case OOMD -> some(LostReason.OOMD);
             case STANDING_OOM -> some(LostReason.STANDING_OOM);
             case QUEUE_OOM -> some(LostReason.QUEUE_OOM);
-            case NONE, OWN, OTHER -> none();
+            case NONE, OWN, OTHER, UNREADABLE -> none();
         };
     }
 }
