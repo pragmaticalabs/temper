@@ -15,15 +15,15 @@ import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.AGENT_KEY;
 /// ticket is admitted while the host is `ACTIVE`, then the only host is drained. The ticket stays `WAITING` (the controller does
 /// not cancel, seal or fail it), no offer is made at the host's polls, and nothing answers an error. Undraining the host makes the
 /// very same ticket offerable again, so the refusal to offer is the drain's and not a lost row.
-/// The key named `agent` of the harness makes the host `agent`.
+/// The key named `agent-host` of the harness makes the host `agent-host` (a key named `agent` is refused at the poll, CTO 2026-12-10).
 class DrainedAfterSubmitNoActHttpTest extends SubmitTestBase {
     @Test
     void ticket_stays_nothingIsOffered_andNoErrorIsAnswered() throws Exception {
-        host("agent", "ACTIVE", 8, "now()");
+        host("agent-host", "ACTIVE", 8, "now()");
         var submitted = submit(raw(4));
         var id = idOf(submitted);
 
-        harness.executeInSchema("UPDATE hosts SET state = 'DRAINING' WHERE name = 'agent'");
+        harness.executeInSchema("UPDATE hosts SET state = 'DRAINING' WHERE name = 'agent-host'");
         var drained = poll();
 
         assertThat(submitted.statusCode()).as(submitted.body()).isEqualTo(200);
@@ -32,7 +32,7 @@ class DrainedAfterSubmitNoActHttpTest extends SubmitTestBase {
         assertThat(harness.queryString("SELECT state FROM tickets WHERE id = '" + id + "'")).isEqualTo("WAITING");
         assertThat(tickets()).isEqualTo(1);
 
-        harness.executeInSchema("UPDATE hosts SET state = 'ACTIVE' WHERE name = 'agent'");
+        harness.executeInSchema("UPDATE hosts SET state = 'ACTIVE' WHERE name = 'agent-host'");
         assertThat(answer(poll()).offers()).extracting(offer -> offer.id().value()).containsExactly(id);
     }
 

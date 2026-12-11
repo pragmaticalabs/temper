@@ -32,7 +32,7 @@ class KeysPlaceTest {
     }
 
     private void assertNothingPlaced() throws Exception {
-        assertThat(fx.root.resolve("etc/temper")).as("<<the host is untouched>>").doesNotExist();
+        assertThat(fx.noKeyFiles()).as("<<the host is untouched>>").isTrue();
         assertThat(fx.rioLog()).as("<<no write reached root-io>>").doesNotContain("write ").doesNotContain("mkdir ");
     }
 
@@ -77,10 +77,10 @@ class KeysPlaceTest {
     void theAgentTarPlacesAgentEnvOnly() throws Exception {
         ready();
 
-        var out = fx.place(Files.readAllBytes(keys.resolve("agent.tar")), "--live", TIP);
+        var out = fx.place(fx.agentTar(keys), "--live", TIP);
 
         assertThat(out.rc()).as(out.text()).isZero();
-        assertThat(Files.readAllBytes(fx.etc("agent.env"))).isEqualTo(Files.readAllBytes(keys.resolve("agent.env")));
+        assertThat(Files.readString(fx.etc("agent.env"))).as("<<the cloud host's own key>>").isEqualTo("TEMPER_AGENT_KEY=" + KeysFixture.hostKey(keys, KeysFixture.CLOUD_HOST) + "\n");
         assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(fx.etc("agent.env")))).isEqualTo("rw-r-----");
         for (var name : List.of("temperd.env", "temper2-pg.pw", "tunnel.env", "tunnel-key")) {
             assertThat(fx.etc(name)).as("<<a cloud host gets agent.env only: " + name + ">>").doesNotExist();
@@ -159,7 +159,7 @@ class KeysPlaceTest {
     }
 
     @Test
-    void anAgentKeyThatIsNotTheControllersAgentKeyIsRefused() throws Exception {
+    void anAgentKeyThatIsNoneOfTheControllersHostKeysIsRefused() throws Exception {
         ready();
 
         var members = KeysFixture.members(keys, KeysFixture.CONTROLLER_FILES);
@@ -169,6 +169,20 @@ class KeysPlaceTest {
         var out = fx.place(KeysFixture.tarOf(members), "--live", TIP);
 
         assertThat(out.rc()).as("<<the agent would be locked out at the first poll>>" + out.text()).isEqualTo(1);
+        assertNothingPlaced();
+    }
+
+    @Test
+    void aTunnelKeyThatIsNotTheControllersTunnelKeyIsRefused() throws Exception {
+        ready();
+
+        var members = KeysFixture.members(keys, KeysFixture.CONTROLLER_FILES);
+
+        members.put("tunnel.env", ("TEMPER_TUNNEL_KEY=" + "ef".repeat(32) + "\n").getBytes());
+
+        var out = fx.place(KeysFixture.tarOf(members), "--live", TIP);
+
+        assertThat(out.rc()).as("<<the tunnel would be refused at its first post>>" + out.text()).isEqualTo(1);
         assertNothingPlaced();
     }
 
@@ -283,9 +297,10 @@ class KeysPlaceTest {
     void aFakeRootWithoutTheSeamIsRefused() throws Exception {
         ready();
 
-        var out = fx.run(KeysFixture.bigboyTar(keys), "place", "--root", fx.root.toString());
+        var out = fx.run(KeysFixture.bigboyTar(keys), "place", "--host", KeysFixture.CONTROLLER_HOST, "--root", fx.root.toString());
 
-        assertThat(out.rc()).as("<<--root is for tests and comes with the seam>>" + out.text()).isNotZero();
+        // rc 1 is the refusal; rc 2 would be a usage error that never reached the seam check
+        assertThat(out.rc()).as("<<--root is for tests and comes with the seam>>" + out.text()).isEqualTo(1);
         assertNothingPlaced();
     }
 
@@ -294,7 +309,7 @@ class KeysPlaceTest {
         assumeFalse("root".equals(System.getProperty("user.name")), "the real root would be written");
         ready();
 
-        var out = fx.run(KeysFixture.bigboyTar(keys), "place", "--live", TIP);
+        var out = fx.run(KeysFixture.bigboyTar(keys), "place", "--host", KeysFixture.CONTROLLER_HOST, "--live", TIP);
 
         assertThat(out.rc()).as(out.text()).isEqualTo(1);
         assertThat(out.err()).containsIgnoringCase("root");

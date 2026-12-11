@@ -31,7 +31,7 @@ class KeysTarTest {
 
         assertThat(out.rc()).as(why + ": " + out.text()).isEqualTo(1);
         assertThat(out.err()).as(why + ": <<a REFUSE sentence, not a traceback>>").startsWith("REFUSE: ").contains(message).doesNotContain("Traceback");
-        assertThat(fx.root.resolve("etc/temper")).as(why + ": <<the host is untouched>>").doesNotExist();
+        assertThat(fx.noKeyFiles()).as(why + ": <<the host is untouched>>").isTrue();
         assertThat(fx.rioLog()).as(why).doesNotContain(" write ");
     }
 

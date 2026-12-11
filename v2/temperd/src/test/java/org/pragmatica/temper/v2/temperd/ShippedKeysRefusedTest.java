@@ -17,14 +17,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 
 /// C-S3-KEYS (CTO): the controller serves no request with a placeholder or empty credential. The enforcer is the launch itself:
-/// the shipped `terra.toml` declares the four keys (agent, tunnel, submit, admin) with their roles and carries NO key value, so
+/// the shipped `terra.toml` declares the three built-in keys (tunnel, submit, admin) with their roles, and no shared `agent` key (CTO 2026-12-10: agent keys are per host, environment-only) and carries NO key value, so
 /// Terra's launcher (frozen 96f7df9ae661, `LaunchHttp.apiKeys`) refuses to start a plan whose key is unset or blank, and no server
 /// exists to answer a route. Failure input: the shipped file with no environment override. (Not covered, MARKED GUESS: an operator
 /// who types a placeholder-looking value into the environment or the file; the launcher takes any non-blank text, and the frozen
 /// launcher is not changed here.)
 class ShippedKeysRefusedTest {
     private static final Path SHIPPED = Path.of("src/main/terra");
-    private static final List<String> NAMES = List.of("agent", "tunnel", "submit", "admin");
+    private static final List<String> NAMES = List.of("tunnel", "submit", "admin");
     private static final Pattern SECTION = Pattern.compile("(?m)^\\[api_keys\\.(\\w+)\\]$");
     private static final String REFUSAL = "Invalid API-key configuration for entry ";
 
@@ -58,11 +58,10 @@ class ShippedKeysRefusedTest {
     }
 
     @Test
-    void check_shippedFile_reportsAllFourKeysAsDeploymentInputs() {
+    void check_shippedFile_reportsTheThreeBuiltInKeysAsDeploymentInputs_noSharedAgentKey() {
         var plan = TerraLaunchPlan.check(directory).await(timeSpan(15).seconds()).unwrap();
 
-        assertThat(plan.unsuppliedInputs()).containsExactlyInAnyOrder("api_keys.agent.key",
-                                                                      "api_keys.tunnel.key",
+        assertThat(plan.unsuppliedInputs()).containsExactlyInAnyOrder("api_keys.tunnel.key",
                                                                       "api_keys.submit.key",
                                                                       "api_keys.admin.key");
     }
@@ -97,11 +96,11 @@ class ShippedKeysRefusedTest {
     }
 
     @Test
-    void launch_allFourKeysSupplied_isNotRefused() throws IOException {
+    void launch_allThreeKeysSupplied_isNotRefused() throws IOException {
         withKeys("test-%s-key-0123456789abcdef0123", "");
         var plan = TerraLaunchPlan.load(directory).await(timeSpan(15).seconds());
 
-        assertThat(plan.isSuccess()).as("the launch with four real keys: %s", plan).isTrue();
+        assertThat(plan.isSuccess()).as("the launch with three real keys: %s", plan).isTrue();
     }
 
     /// The shipped `terra.toml` with a key line under each section: `pattern` formatted with the entry name, blank for `blank`.

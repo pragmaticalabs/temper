@@ -152,17 +152,102 @@ final class KeysFixture {
                        Integer.toString(gid));
     }
 
-    /// `temper-keys gen DIR` with the fake ssh-keygen.
+    /// The controller host every generated set is made for (its own agent key goes into bigboy.tar).
+    static final String CONTROLLER_HOST = "bigboy";
+    /// The cloud host a test mints when it needs an agent-only tar.
+    static final String CLOUD_HOST = "cloudbb-14";
+
+    /// `temper-keys gen DIR --host bigboy` with the fake ssh-keygen.
     Out gen(Path dir) throws IOException, InterruptedException {
-        return run(null, "gen", dir.toString(), "--ssh-keygen", bin.resolve("ssh-keygen").toString());
+        return run(null, "gen", dir.toString(), "--host", CONTROLLER_HOST, "--ssh-keygen", bin.resolve("ssh-keygen").toString());
     }
 
+    /// `temper-keys host DIR NAME`: one more host's agent key into the set in DIR.
+    Out host(Path dir, String name) throws IOException, InterruptedException {
+        return run(null, "host", dir.toString(), name);
+    }
+
+    /// The agent-only tar of [#CLOUD_HOST] (minted into DIR on the first call): what a cloud host is placed.
+    byte[] agentTar(Path dir) throws IOException, InterruptedException {
+        var tar = dir.resolve("agent-" + CLOUD_HOST + ".tar");
+
+        if (!Files.exists(tar)) {
+            var out = host(dir, CLOUD_HOST);
+
+            if (out.rc() != 0) {
+                throw new AssertionError("host failed: rc " + out.rc() + " " + out.text());
+            }
+        }
+        return Files.readAllBytes(tar);
+    }
+
+    /// The key of host `name`'s entry in DIR/temperd.env (`-` written `_`, upper case).
+    static String hostKey(Path dir, String name) throws IOException {
+        var prefix = "TERRA_API_KEYS__" + name.toUpperCase(java.util.Locale.ROOT).replace('-', '_') + "__KEY=";
+
+        return Files.readAllLines(dir.resolve("temperd.env")).stream().filter(l -> l.startsWith(prefix)).map(l -> l.substring(prefix.length()))
+                    .findFirst().orElseThrow(() -> new AssertionError("no entry " + prefix + " in temperd.env"));
+    }
+
+    /// The host this fake machine is, by its provisioner-installed /etc/temper/terms (`host = "NAME"`); null: the host each place names (a healthy host).
+    String machine;
+
+    /// `place`: with no `--host` in `extra`, the tar's own host is named (agent.host of an agent tar, else the controller host). Before the run the fake
+    /// /etc/temper/terms names [#machine], or that same host when [#machine] is null: what the provisioner left on the right machine.
     Out place(byte[] tar, String... extra) throws IOException, InterruptedException {
         var args = new ArrayList<String>(List.of("place"));
+        var named = List.of(extra).contains("--host");
+        var host = named ? extra[List.of(extra).indexOf("--host") + 1] : hostOfTar(tar);
 
         args.addAll(rootOptions());
         args.addAll(List.of(extra));
+        if (!named) {
+            args.addAll(List.of("--host", host));
+        }
+        terms(machine == null ? host : machine);
         return run(tar, args.toArray(String[]::new));
+    }
+
+    /// The provisioner's terms file of the fake machine, naming `host` (only its `host` line is read by place).
+    void terms(String host) throws IOException {
+        var dir = root.resolve("etc/temper");
+
+        if (!Files.isDirectory(dir)) {
+            dir(dir);
+        }
+        write(dir.resolve("terms"), "schema = 1\nhost = \"" + host + "\"\ncontroller = false\n", "rw-r--r--");
+    }
+
+    /// agent.host of an agent tar (its one non-secret line), else the controller host.
+    static String hostOfTar(byte[] tar) {
+        for (var at = 0; at + 512 <= tar.length; ) {
+            var name = new String(tar, at, 100, StandardCharsets.UTF_8).replace("\0", "");
+            var size = sizeOf(tar, at);
+
+            if (name.isEmpty()) {
+                break;
+            }
+            if (name.equals("agent.host") && at + 512 + size <= tar.length) {
+                return new String(tar, at + 512, size, StandardCharsets.UTF_8).strip();
+            }
+            at += 512 + (size + 511) / 512 * 512;
+        }
+        return CONTROLLER_HOST;
+    }
+
+    private static int sizeOf(byte[] tar, int at) {
+        var text = new String(tar, at + 124, 12, StandardCharsets.UTF_8).replace("\0", "").trim();
+
+        try {
+            return text.isEmpty() ? 0 : Integer.parseInt(text, 8);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /// The key files and the stamp: none of them exists under the fake /etc/temper (the terms file is the provisioner's, not place's).
+    boolean noKeyFiles() {
+        return java.util.stream.Stream.concat(CONTROLLER_FILES.stream(), java.util.stream.Stream.of("keys.gen")).noneMatch(n -> Files.exists(etc(n)));
     }
 
     Out check(String set, String... extra) throws IOException, InterruptedException {
@@ -230,14 +315,14 @@ final class KeysFixture {
         return dir;
     }
 
-    /// Every secret value of a generated dir (never printed by a script): the four API keys, the DB password and the private key's body lines.
+    /// Every secret value of a generated dir (never printed by a script): every API key (the `__ROLES` values are not secret), the DB password and the private key's body lines.
     static List<String> secrets(Path dir) throws IOException {
         var found = new ArrayList<String>();
 
         for (var line : Files.readAllLines(dir.resolve("temperd.env"))) {
             var at = line.indexOf('=');
 
-            if (line.startsWith("TERRA_API_KEYS__")) {
+            if (line.startsWith("TERRA_API_KEYS__") && line.substring(0, at).endsWith("__KEY")) {
                 found.add(line.substring(at + 1));
             }
         }

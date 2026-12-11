@@ -157,7 +157,7 @@ class KeysSwitchTest {
     @Test
     void anAgentOnlyPlaceStampsTheAgentSetAndAControllerHostRefusesItAsAControllerSet() throws Exception {
         rotating();
-        assertThat(fx.place(java.nio.file.Files.readAllBytes(second.resolve("agent.tar")), "--live", TIP).rc()).isZero();
+        assertThat(fx.place(fx.agentTar(second), "--live", TIP).rc()).isZero();
 
         assertThat(fx.check("agent").rc()).as("<<agent.env is whole>>").isZero();
 

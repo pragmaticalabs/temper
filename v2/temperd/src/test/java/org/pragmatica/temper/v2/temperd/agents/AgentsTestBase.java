@@ -97,7 +97,7 @@ abstract class AgentsTestBase {
                 key = "%s"
                 roles = ["submit"]
                 authorization_role = "VIEWER"
-                """.formatted(shippedBodyCap(), HOST_A, KEY_A, HOST_B, KEY_B, SUBMIT_KEY) + extraHostKeys());
+                """.formatted(shippedBodyCap(), HOST_A, KEY_A, HOST_B, KEY_B, SUBMIT_KEY) + extraHostKeys() + moreKeys());
         Files.writeString(directory.resolve("resources.toml"), "[database]\njdbc_url = \"" + jdbcUrl + "\"\n");
         server = TerraLaunchPlan.load(directory).await(timeSpan(15).seconds()).unwrap()
                                 .start().await(timeSpan(60).seconds()).unwrap();
@@ -140,6 +140,20 @@ abstract class AgentsTestBase {
                         .mapToObj(index -> "\n[api_keys." + extraHost(index) + "]\nkey = \"" + keyOf(extraHost(index))
                                            + "\"\nroles = [\"agent\"]\nauthorization_role = \"VIEWER\"\n")
                         .collect(Collectors.joining());
+    }
+
+    /// Further `[api_keys.*]` sections of a test's own (none here): a key named as a test needs it, its value [keyOf] the name.
+    String moreKeys() {
+        return "";
+    }
+
+    /// One `[api_keys.<name>]` section whose key is [keyOf] `name`, with `roles` as given (empty: no `roles` line, Terra's default).
+    static String keySection(String name, String roles) {
+        return "\n[api_keys." + name + "]\nkey = \"" + keyOf(name) + "\"\n"
+               + (roles.isEmpty()
+                  ? ""
+                  : "roles = [\"" + roles + "\"]\n")
+               + "authorization_role = \"VIEWER\"\n";
     }
 
     /// A plain `build` spec, as the controller core's fixtures make one.

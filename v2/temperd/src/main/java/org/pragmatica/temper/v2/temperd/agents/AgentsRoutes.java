@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.temperd.agents;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
 
 import org.pragmatica.aether.http.adapter.ErrorMapper;
 import org.pragmatica.aether.http.adapter.RequestSecurity;
@@ -39,6 +40,9 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     static final String AGENT_ROLE = "agent";
     static final String SUBMIT_ROLE = "submit";
     static final String KEY_PREFIX = "api-key:";
+    /// The built-in key names: none of them is a host's key, whatever its roles (CTO 2026-12-10).
+    static final Set<String> RESERVED_KEY_NAMES = Set.of("agent", "tunnel", "submit", "admin");
+    static final String NOT_A_HOST = "the key names no host: a poll needs the host's own agent key";
     /// The answer is the protocol's JSON, already written: a BINARY content type sends the text as it is.
     static final ContentType JSON_TEXT = ContentType.contentType("application/json", ContentCategory.BINARY);
     /// A blob is sent as it is stored.
@@ -156,11 +160,12 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     }
 
     private static Promise<String> upload(Agents slice, String id, RequestContext request) {
-        return slice.upload(RecordRequest.recordRequest(hostOf(request),
-                                                        id,
-                                                        new String(request.body(),
-                                                                   StandardCharsets.UTF_8)))
-                    .flatMap(AgentsRoutes::stored);
+        return hostOf(request).fold(() -> Refused.refused(HttpStatus.FORBIDDEN, NOT_A_HOST).<String> promise(),
+                                    host -> slice.upload(RecordRequest.recordRequest(host,
+                                                                                     id,
+                                                                                     new String(request.body(),
+                                                                                                StandardCharsets.UTF_8)))
+                                                 .flatMap(AgentsRoutes::stored));
     }
 
     private static Promise<String> stored(RecordReply reply) {
@@ -183,18 +188,22 @@ public record AgentsRoutes() implements SliceRouterFactory<Agents> {
     }
 
     private static Promise<String> poll(Agents slice, RequestContext request) {
-        return slice.poll(PollRequest.pollRequest(hostOf(request),
-                                                  new String(request.body(),
-                                                             StandardCharsets.UTF_8)))
-                    .flatMap(AgentsRoutes::answered);
+        return hostOf(request).fold(() -> PollRefused.pollRefused(HttpStatus.FORBIDDEN, NOT_A_HOST).promise(),
+                                    host -> slice.poll(PollRequest.pollRequest(host,
+                                                                               new String(request.body(),
+                                                                                          StandardCharsets.UTF_8)))
+                                                 .flatMap(AgentsRoutes::answered));
     }
 
-    /// MARKED GUESS: the agent key's name is the host's name (`[api_keys.<host>]`).
-    private static String hostOf(RequestContext request) {
+    /// The host is the agent key's name (CTO 2026-12-10, per-host keys minted by `temper-keys host`): the key name is the
+    /// environment-safe form of the host id, `_` for `-` (TERRA_API_KEYS__CLOUDBB_14__KEY names `cloudbb-14`; a host id has no
+    /// `_`, so the mapping is one-to-one). A built-in key name (the retired shared `agent`, `tunnel`, `submit`, `admin`) names no host.
+    private static Option<String> hostOf(RequestContext request) {
         return Option.option(RequestSecurity.securityOf(request).principal().value())
                      .filter(principal -> principal.startsWith(KEY_PREFIX))
                      .map(principal -> principal.substring(KEY_PREFIX.length()))
-                     .or("");
+                     .filter(name -> !RESERVED_KEY_NAMES.contains(name))
+                     .map(name -> name.replace('_', '-'));
     }
 
     private static Promise<String> answered(PollReply reply) {

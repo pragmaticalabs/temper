@@ -17,7 +17,7 @@ class KeysGenTest {
     @TempDir
     Path tmp;
 
-    private static final List<String> FILES = List.of("agent.env", "agent.tar", "bigboy.tar", "temper2-pg.pw", "temperd.env", "tunnel-key", "tunnel-key.pub", "tunnel.env");
+    private static final List<String> FILES = List.of("agent.env", "bigboy.tar", "temper2-pg.pw", "temperd.env", "tunnel-key", "tunnel-key.pub", "tunnel.env");
 
     @Test
     void genMakesTheDirectoryMode0700WithEveryFileAndNothingElse() throws Exception {
@@ -37,24 +37,27 @@ class KeysGenTest {
         var fx = new KeysFixture(tmp);
         var dir = fx.generated();
 
-        for (var name : List.of("agent.env", "agent.tar", "bigboy.tar", "temper2-pg.pw", "temperd.env", "tunnel-key", "tunnel.env")) {
+        for (var name : List.of("agent.env", "bigboy.tar", "temper2-pg.pw", "temperd.env", "tunnel-key", "tunnel.env")) {
             assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(dir.resolve(name)))).as(name).isEqualTo("rw-------");
         }
     }
 
     @Test
-    void theFourApiKeysAndThePasswordAreDistinctRandomValuesOfTheFixedAlphabet() throws Exception {
+    void theBuiltInKeysTheControllerHostsKeyAndThePasswordAreDistinctRandomValuesOfTheFixedAlphabet_noSharedAgentKey() throws Exception {
         var fx = new KeysFixture(tmp);
         var dir = fx.generated();
         var env = Files.readAllLines(dir.resolve("temperd.env"));
-        var keys = env.stream().filter(l -> l.startsWith("TERRA_API_KEYS__")).map(l -> l.substring(l.indexOf('=') + 1)).toList();
+        var keys = env.stream().filter(l -> l.startsWith("TERRA_API_KEYS__") && l.contains("__KEY=")).map(l -> l.substring(l.indexOf('=') + 1)).toList();
         var password = Files.readString(dir.resolve("temper2-pg.pw")).strip();
 
         assertThat(env.stream().filter(l -> l.startsWith("TERRA_API_KEYS__")).map(l -> l.substring(0, l.indexOf('='))).toList())
-            .containsExactly("TERRA_API_KEYS__AGENT__KEY", "TERRA_API_KEYS__TUNNEL__KEY", "TERRA_API_KEYS__SUBMIT__KEY", "TERRA_API_KEYS__ADMIN__KEY");
+            .containsExactly("TERRA_API_KEYS__TUNNEL__KEY", "TERRA_API_KEYS__SUBMIT__KEY", "TERRA_API_KEYS__ADMIN__KEY", "TERRA_API_KEYS__BIGBOY__KEY",
+                             "TERRA_API_KEYS__BIGBOY__ROLES");
+        assertThat(env).contains("TERRA_API_KEYS__BIGBOY__ROLES=agent");
         assertThat(keys).allMatch(k -> k.matches("[0-9a-f]{64}"));
         assertThat(password).matches("[0-9a-f]{48}");
         assertThat(new HashSet<>(keys)).as("<<four different keys>>").hasSize(4);
+        assertThat(keys).hasSize(4);
         assertThat(keys).doesNotContain(password);
     }
 
@@ -65,7 +68,7 @@ class KeysGenTest {
         var env = Files.readAllLines(dir.resolve("temperd.env")).stream().collect(Collectors.toMap(l -> l.substring(0, l.indexOf('=')), l -> l.substring(l.indexOf('=') + 1)));
         var password = Files.readString(dir.resolve("temper2-pg.pw")).strip();
 
-        assertThat(Files.readString(dir.resolve("agent.env"))).isEqualTo("TEMPER_AGENT_KEY=" + env.get("TERRA_API_KEYS__AGENT__KEY") + "\n");
+        assertThat(Files.readString(dir.resolve("agent.env"))).isEqualTo("TEMPER_AGENT_KEY=" + env.get("TERRA_API_KEYS__BIGBOY__KEY") + "\n");
         assertThat(Files.readString(dir.resolve("tunnel.env"))).isEqualTo("TEMPER_TUNNEL_KEY=" + env.get("TERRA_API_KEYS__TUNNEL__KEY") + "\n");
         assertThat(env.get("TERRA_DATABASE__JDBC_URL")).isEqualTo("jdbc:postgresql://127.0.0.1:55442/temper?user=temper&password=" + password);
         assertThat(Files.readString(dir.resolve("tunnel-key"))).startsWith("-----BEGIN OPENSSH PRIVATE KEY-----\n").endsWith("-----END OPENSSH PRIVATE KEY-----\n");
@@ -86,12 +89,23 @@ class KeysGenTest {
     }
 
     @Test
-    void bigboyTarHoldsTheFiveFilesAndAgentTarHoldsAgentEnvOnly() throws Exception {
+    void bigboyTarHoldsTheFiveFilesAndNoSharedAgentTarIsMade() throws Exception {
         var fx = new KeysFixture(tmp);
         var dir = fx.generated();
 
         assertThat(names(dir.resolve("bigboy.tar"))).containsExactlyInAnyOrderElementsOf(KeysFixture.CONTROLLER_FILES);
-        assertThat(names(dir.resolve("agent.tar"))).containsExactly("agent.env");
+        assertThat(dir.resolve("agent.tar")).as("<<one key for every agent is retired (CTO 2026-12-10)>>").doesNotExist();
+    }
+
+    @Test
+    void genWithoutAControllerHostOrWithAReservedOneIsRefusedAndNoDirectoryIsLeft() throws Exception {
+        var fx = new KeysFixture(tmp);
+        var dir = fx.work.resolve("keys");
+
+        assertThat(fx.run(null, "gen", dir.toString(), "--ssh-keygen", fx.bin.resolve("ssh-keygen").toString()).rc()).as("<<no --host>>").isEqualTo(2);
+        assertThat(fx.run(null, "gen", dir.toString(), "--host", "agent", "--ssh-keygen", fx.bin.resolve("ssh-keygen").toString()).rc())
+            .as("<<the retired shared name>>").isEqualTo(1);
+        assertThat(dir).doesNotExist();
     }
 
     @Test
@@ -172,7 +186,7 @@ class KeysGenTest {
 
         var fx = new KeysFixture(tmp);
         var dir = fx.work.resolve("keys");
-        var out = fx.run(null, "gen", dir.toString());
+        var out = fx.run(null, "gen", dir.toString(), "--host", KeysFixture.CONTROLLER_HOST);
 
         assertThat(out.rc()).as(out.text()).isZero();
         assertThat(Files.readString(dir.resolve("tunnel-key"))).startsWith("-----BEGIN OPENSSH PRIVATE KEY-----\n");
