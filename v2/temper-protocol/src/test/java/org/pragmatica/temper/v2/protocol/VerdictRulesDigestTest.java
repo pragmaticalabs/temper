@@ -38,7 +38,7 @@ class VerdictRulesDigestTest {
                                                          4,
                                                          "fa83ce03d9afe7b587df2c2ec688b1c93cf12305f8803a51f38b3742e71cf219",
                                                          5,
-                                                         "PIN-ME");
+                                                         "d81a160641214363adf06c4373b307d6214e4df1fe2c670f445d13314297146c");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
