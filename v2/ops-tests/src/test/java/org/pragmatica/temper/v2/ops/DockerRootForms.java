@@ -34,6 +34,8 @@ public final class DockerRootForms {
                        refuse("/var/lib//a"),
                        refuse("//var/lib/a"),
                        refuse("/etc/x"),
+                       refuse("/etc/sudoers.d/evil"),
+                       refuse("/etc/systemd/system/x.d"),
                        refuse("/var/libx/a"),
                        refuse("var/lib/a"),
                        refuse("/var/lib/a b"),

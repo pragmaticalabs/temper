@@ -11,9 +11,9 @@ subprocess and never imports it.
                                               name is REFUSED with nothing written. --mode is required and --append is not allowed with it (both USAGE)
   mkdir [--mode OCT] [-p] PATH                a directory, its mode exact whatever the umask
   mkdir --mode OCT --owner NAME PATH          the same for a directory that is NEW, and its owner is set to NAME (fchown on the directory's fd, after the mode). NAME is on the
-                                              fixed list OWNERS (`temper`); any other name is REFUSED with nothing created. Needs --mode, does not combine with -p, and an
+                                              fixed list OWNERS (`temper`); any other name is REFUSED with nothing created. Needs --mode, does not combine with -p, and
                                               PATH must be exactly one directory directly below /var/lib and MODE has no 07000 bit (both REFUSED, nothing made); an
-                                              existing PATH is a FAIL (the walk refuses a directory the owner does not trust: a temper-owned one is read AS temper, never here)
+                                              existing PATH is a FAIL (the walk refuses a directory the owner does not trust: a temper-owned one is read AS temper, never here; the final mkdir's own EEXIST is the only existence check, an existing directory is never opened for chmod or chown)
   install-from-commit --src DIR --commit SHA --dest PATH [--subdir P]
                                               the tree of one commit, from git objects, never the working tree
   show-from-commit --src DIR --commit SHA [--subdir P] (--list | PATH)
@@ -59,10 +59,10 @@ component owned by uid 0 and not group/other-writable, no check-then-open. root-
 path, never found by PATH or env), to the source of install-from-commit and to every --trust path, then to the operation. The environment
 is never read: this file is run with -I, children get a fixed environment.
 
-TEST SEAM (--seam-anchor DIR --seam-uid N [--seam-swap NAME=TARGET] [--seam-term-after K] [--seam-gid G] [--seam-owner U]), for tests that cannot be uid 0: walks start
+TEST SEAM (--seam-anchor DIR --seam-uid N [--seam-swap NAME=TARGET] [--seam-term-after K] [--seam-gid G] [--seam-owner U] [--seam-mkdir-race NAME]), for tests that cannot be uid 0: walks start
 at DIR instead of `/`, N counts as the trusted owner, the swap hook replaces the first component NAME (or the first directory NAME that
 install's prune or wipe is about to open) by a symlink to TARGET just before it is opened, and the term hook sends root-io SIGTERM right
-after its K-th host change is noted and before it is made. Refused with the real root `/`, and when the effective uid is 0. It
+after its K-th host change is noted and before it is made, and the mkdir-race hook makes the directory NAME just before mkdir NAME runs. Refused with the real root `/`, and when the effective uid is 0. It
 bypasses: the chain `/` -> DIR, the uid-0 requirement, the check of /usr/bin/git. Nothing else.
 """
 import sys
@@ -337,8 +337,8 @@ def classify(e, parent, name, label):
 class Walker:
     """Walks from the anchor by dirfd. `swap` is the test hook; `uid` is the owner that counts as root."""
 
-    def __init__(self, anchor, uid, swap=None):
-        self.anchor, self.uid, self.swap = anchor, uid, swap
+    def __init__(self, anchor, uid, swap=None, race=None):
+        self.anchor, self.uid, self.swap, self.race = anchor, uid, swap, race
 
     def check(self, st, label):
         if st.st_uid != self.uid:
@@ -351,6 +351,15 @@ class Walker:
             self.swap[2] = True
             os.rename(name, name + ".swapped", src_dir_fd=parent, dst_dir_fd=parent)
             os.symlink(self.swap[1], name, dir_fd=parent)
+
+    def before_mkdir(self, parent, name):
+        """the test seam's --seam-mkdir-race: a directory NAME (with a file inside) appears just before the mkdir of NAME, the window a check-then-make would have"""
+        if self.race == name:
+            self.race = None
+            os.mkdir(name, 0o755, dir_fd=parent)
+            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            os.close(os.open("victim", os.O_WRONLY | os.O_CREAT, 0o644, dir_fd=fd))
+            os.close(fd)
 
     def open_at(self, parent, name, label, flags, directory):
         self.hook(parent, name)
@@ -436,9 +445,9 @@ def parse_mode(text):
 
 def parse_global(argv):
     c = Ctx()
-    c.root, c.trust, c.anchor, c.uid, c.swap, c.term, c.gid, c.owner = "/", [], None, None, None, 0, None, None
+    c.root, c.trust, c.anchor, c.uid, c.swap, c.term, c.gid, c.owner, c.race = "/", [], None, None, None, 0, None, None, None
     i = 0
-    wants = {"--root", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap", "--seam-term-after", "--seam-gid", "--seam-owner"}
+    wants = {"--root", "--trust", "--seam-anchor", "--seam-uid", "--seam-swap", "--seam-term-after", "--seam-gid", "--seam-owner", "--seam-mkdir-race"}
     c.plan = False
     while i < len(argv) and argv[i].startswith("--") and (argv[i] in wants or argv[i] == "--plan"):
         if argv[i] == "--plan":
@@ -468,6 +477,10 @@ def parse_global(argv):
             if not re.fullmatch("[0-9]+", val):
                 usage("--seam-gid wants a non-negative integer")
             c.gid = int(val)
+        elif key == "--seam-mkdir-race":
+            if "/" in val or not val:
+                usage("--seam-mkdir-race wants one directory name")
+            c.race = val
         elif key == "--seam-owner":
             if not re.fullmatch("[0-9]+", val):
                 usage("--seam-owner wants a non-negative integer")
@@ -479,8 +492,8 @@ def parse_global(argv):
             c.swap = [name, target, False]
     if (c.anchor is None) != (c.uid is None):
         usage("--seam-anchor and --seam-uid go together")
-    if (c.swap or c.term or c.gid is not None or c.owner is not None) and c.anchor is None:
-        usage("--seam-swap, --seam-term-after, --seam-gid and --seam-owner need the seam")
+    if (c.swap or c.term or c.gid is not None or c.owner is not None or c.race) and c.anchor is None:
+        usage("--seam-swap, --seam-term-after, --seam-gid, --seam-owner and --seam-mkdir-race need the seam")
     TERM_AFTER[0] = c.term
     c.rest = argv[i:]
     if not c.rest:
@@ -516,7 +529,7 @@ def establish(c):
     chain_check(walker, own, "root-io")
     for t in c.trust:
         chain_check(walker, t, "trusted path")
-    c.walker = Walker(c.anchor, c.trusted_uid, c.swap)
+    c.walker = Walker(c.anchor, c.trusted_uid, c.swap, c.race)
     c.chain = walker
 
 
@@ -526,8 +539,10 @@ def fixed_env():
 
 # ---- operations on a directory fd: the only places that create ------------------------------------------------------------------
 
-def ensure_dirs(c, comps, final_mode, parents):
-    """Open `comps` from the anchor, creating missing directories (0755; the last one `final_mode`). Returns the last fd."""
+def ensure_dirs(c, comps, final_mode, parents, exclusive=False):
+    """Open `comps` from the anchor, creating missing directories (0755; the last one `final_mode`). Returns the last fd. `exclusive` (mkdir --owner): the last
+    directory is made by this call or the call is a FAIL: the final mkdir's own EEXIST is the only existence check, and an existing last directory is never
+    opened for chmod or chown (a check before the mkdir would be a window)."""
     fd = c.walker.open_root()
     label = c.anchor.rstrip("/")
     try:
@@ -536,6 +551,9 @@ def ensure_dirs(c, comps, final_mode, parents):
             last = i == len(comps) - 1
             try:
                 nxt = c.walker.open_at(fd, name, label, 0, True)
+                if last and exclusive:
+                    os.close(nxt)
+                    raise Done(FAIL, "FAIL: %s exists: mkdir --owner creates a new directory only" % label)
                 if last and final_mode is not None and stat.S_IMODE(os.fstat(nxt).st_mode) != final_mode:
                     changing("mode of %s" % label)
                     os.fchmod(nxt, final_mode)
@@ -545,10 +563,12 @@ def ensure_dirs(c, comps, final_mode, parents):
                 if not parents and not last:
                     raise Done(FAIL, "FAIL: missing directory %s" % label)
                 changing("new directory %s" % label)
+                c.walker.before_mkdir(fd, name)
                 try:
                     os.mkdir(name, 0o700, dir_fd=fd)
                 except FileExistsError:
-                    pass
+                    if last and exclusive:
+                        raise Done(FAIL, "FAIL: %s exists: mkdir --owner creates a new directory only" % label)
                 nxt = c.walker.open_at(fd, name, label, 0, True)
                 os.fchmod(nxt, final_mode if last and final_mode is not None else 0o755)
             os.close(fd)
@@ -973,9 +993,7 @@ def cmd_mkdir(c, args):
     uid = None if owner is None else owner_uid(c, owner)  # before any walk
     comps = target(c, rest[0])
     try:
-        if uid is not None and exists_dir(c, comps):
-            raise Done(FAIL, "FAIL: %s exists: mkdir --owner creates a new directory only" % rest[0])
-        fd = ensure_dirs(c, comps, mode, parents)
+        fd = ensure_dirs(c, comps, mode, parents, uid is not None)
         try:
             if uid is not None:
                 changing("owner of %s" % rest[0])
@@ -985,18 +1003,6 @@ def cmd_mkdir(c, args):
     except Unread as e:
         raise Done(FAIL, "FAIL: %s" % e)
     return OK
-
-
-def exists_dir(c, comps):
-    """True when the parent chain opens and the last name is there (any kind): the walk below refuses what it does not trust, this only names the case"""
-    parent = open_parent(c, comps)
-    try:
-        os.stat(comps[-1], dir_fd=parent, follow_symlinks=False)
-        return True
-    except FileNotFoundError:
-        return False
-    finally:
-        os.close(parent)
 
 
 def open_dir_at(walker, fd, name):

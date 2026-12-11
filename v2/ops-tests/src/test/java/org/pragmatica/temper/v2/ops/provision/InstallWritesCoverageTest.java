@@ -99,4 +99,11 @@ class InstallWritesCoverageTest {
         }
         return "<unresolved " + name + ">";
     }
+
+    /// install-writes holds the data root as a literal row (shipped data, read by the gate's drift-read, which has no `<docker-root>` token): THIS test is the enforcer
+    /// that the row equals ops/v2/provision/docker-root, the one definition.
+    @Test
+    void theDataRootRowEqualsTheOneDefinition() throws Exception {
+        assertThat(InstallWrites.rowsOf("seed-host")).as("<<install-writes names the data root of provision/docker-root>>").contains(SeedHostFixture.dockerRoot());
+    }
 }

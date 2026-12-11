@@ -142,4 +142,14 @@ class RootIoOwnerTest {
         assertThat(out.rc()).as(out.err()).isNotEqualTo(OK);
         assertThat(Files.exists(target())).isFalse();
     }
+
+    @Test
+    void aDirectoryMadeBetweenTheWalkAndTheMkdirIsAFailAndLeftUnchanged() throws Exception {
+        var out = fx.call().seamOwner(myUid()).mkdirRace("temper-docker").run("mkdir", "--mode", "700", "--owner", "temper", PATH);
+
+        assertThat(out.rc()).as("<<the final mkdir's EEXIST is the FAIL: " + out.err() + ">>").isEqualTo(FAIL);
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(target()))).as("<<mode untouched: never chmod a directory not just made>>").isEqualTo("rwxr-xr-x");
+        assertThat(Files.exists(target().resolve("victim"))).as("<<content untouched>>").isTrue();
+        assertThat(Files.getAttribute(target(), "unix:uid")).as("<<owner untouched>>").isEqualTo(myUid());
+    }
 }

@@ -158,6 +158,12 @@ final class RootIoFixture {
             return this;
         }
 
+        /// The test seam makes the directory `name` (0755, a file inside) just before the mkdir of `name` runs: the window a check-then-make would have.
+        Call mkdirRace(String name) {
+            seam.addAll(List.of("--seam-mkdir-race", name));
+            return this;
+        }
+
         /// The test seam delivers SIGTERM to root-io itself right after the `n`th host change is noted and before it is made: a
         /// signal at a place the test chooses, no sleeping, no racing.
         Call termAfter(int n) {

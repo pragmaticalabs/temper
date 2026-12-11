@@ -102,6 +102,32 @@ class SeedHostDockerRootTest {
         assertThat(renderedDataRoot()).as("<<the migration: the home-path unit is rewritten to the one definition>>").isEqualTo(SeedHostFixture.dockerRoot());
     }
 
+    private void assertNearLegacyUnitIsRefused(String extra, boolean append) throws Exception {
+        assertThat(fx.apply().rc()).isZero();
+        fx.reboot();
+
+        var unit = fx.root.resolve(UNIT);
+        var legacy = Files.readString(unit).replace(SeedHostFixture.dockerRoot(), "%h/.local/share/docker");
+
+        Files.setPosixFilePermissions(unit, PosixFilePermissions.fromString("rw-r--r--"));
+        Files.writeString(unit, append ? legacy + extra : legacy.replace("--data-root %h/.local/share/docker", "--data-root %h/.local/share/docker" + extra));
+        fx.tighten();
+
+        var before = fx.snapshot();
+
+        fx.assertRefused(fx.apply(), before);
+    }
+
+    @Test
+    void aLegacyUnitWithOneExtraFlagIsRefusedNotRestored() throws Exception {
+        assertNearLegacyUnitIsRefused(" --debug", false);
+    }
+
+    @Test
+    void aLegacyUnitWithAnAppendedLineIsRefusedNotRestored() throws Exception {
+        assertNearLegacyUnitIsRefused("Environment=X=1\n", true);
+    }
+
     @Test
     void aMalformedDefinitionIsRefusedAndNothingIsWritten() throws Exception {
         fx.plant(LIB_FILE, "%h/.local/share/docker\n");
