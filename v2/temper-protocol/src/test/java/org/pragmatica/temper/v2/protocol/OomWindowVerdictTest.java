@@ -60,7 +60,7 @@ class OomWindowVerdictTest {
         for (var window : WindowKills.values()) {
             var expected = switch (window) {
                 case OWN -> "FAILED(oom)";
-                case NONE, OTHER -> "LOST(host-oom)";
+                case NONE, OTHER, UNREADABLE -> "LOST(host-oom)";
                 default -> LOST_TEXT.get(window);
             };
 
