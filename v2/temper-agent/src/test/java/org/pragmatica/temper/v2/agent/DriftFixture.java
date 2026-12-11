@@ -65,12 +65,12 @@ final class DriftFixture {
     }
 
     Result<DriftReading> read() {
-        return Drift.read(host.files(), TreeAdapters.rootedTree(dir), commands, terms());
+        return Drift.read(host.files(), TreeAdapters.rootedTree(dir), commands, terms(), TEMPER_ROOT.strip());
     }
 
     /// The read through a tree the test altered (a cgroup listed and then gone), over the same fake files.
     Result<DriftReading> readThrough(HostTree tree) {
-        return Drift.read(host.files(), tree, commands, terms());
+        return Drift.read(host.files(), tree, commands, terms(), TEMPER_ROOT.strip());
     }
 
     /// The real tree over the fake files, for a test that alters it.

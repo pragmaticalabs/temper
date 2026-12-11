@@ -46,6 +46,8 @@ final class SeedHostFixture {
     static final String UID_T = "1001";
     static final String HOME = "/home/temper";
     /// the wrapper the installer puts in LIB: seed-host only checks it
+    /// the data root's one definition in the tree (ops/v2/provision/docker-root)
+    static final Path DOCKER_ROOT_SOURCE = Path.of("..", "..", "ops", "v2", "provision", "docker-root").toAbsolutePath().normalize();
     static final String WRAPPER = "usr/local/lib/temper-v2/lib/dockerd-narrow";
 
     record Out(int rc, String out) {}
@@ -84,6 +86,8 @@ final class SeedHostFixture {
         plant(WRAPPER, "#!/bin/sh\nexec dockerd \"$@\"\n");
         // the installed ledger grammar (LIB/gate/lib/ledger_form.py, the real file): seed-host folds the exceptions file into ledger field 3 with its rows_digest (C-SWITCH-R10c1)
         plant("usr/local/lib/temper-v2/gate/lib/ledger_form.py", Files.readString(Path.of("..", "..", "ops", "v2", "gate", "lib", "ledger_form.py").toAbsolutePath().normalize()));
+        // the installed data-root definition (LIB/provision/docker-root, the real file): the one place seed-host takes the rootless docker's data root from
+        plant("usr/local/lib/temper-v2/provision/docker-root", Files.readString(DOCKER_ROOT_SOURCE));
         Files.setPosixFilePermissions(root.resolve(WRAPPER), PosixFilePermissions.fromString("rwxr-xr-x"));
         writeTools();
         writeTerms();
@@ -293,7 +297,7 @@ final class SeedHostFixture {
                 done
                 sub=${args[$i]}; rest=("${args[@]:$((i+1))}")
                 echo "$sub ${rest[*]}" >> "$WORK/rio.log"
-                exec "$D/root-io.real" "$@"
+                exec "$D/root-io.real" --seam-owner "$(id -u)" "$@"  # a test cannot name uid temper: the seam makes the listed owner this user
                 """;
     }
 
@@ -334,7 +338,7 @@ final class SeedHostFixture {
         org.assertj.core.api.Assertions.assertThat(writingDrops(0)).as("a refused run runs only read-only commands as temper").isEmpty();
     }
 
-    /// `seed-host table [--through S]`: the one write table, `id stage kind path` per line (`<T>` and `<home>` unexpanded).
+    /// `seed-host table [--through S]`: the one write table, `id stage kind path` per line (`<T>`, `<home>` and `<docker-root>` unexpanded).
     List<String[]> table(String... extra) throws IOException, InterruptedException {
         var command = new ArrayList<String>(List.of(install(SCRIPT).toString(), "table"));
 
@@ -368,11 +372,20 @@ final class SeedHostFixture {
 
     /// the physical path of a table path: `<T>` the fixture's uid, `<home>` its home, below the fake root
     Path physical(String logical) {
-        return root.resolve(logical.replace("<T>", UID_T).replace("<home>", HOME).substring(1));
+        return root.resolve(logical.replace("<T>", UID_T).replace("<home>", HOME).replace("<docker-root>", dockerRoot()).substring(1));
+    }
+
+    /// the data root's one definition, as the fixture's LIB holds it
+    static String dockerRoot() {
+        try {
+            return Files.readString(DOCKER_ROOT_SOURCE).strip();
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 
     String logical(String tablePath) {
-        return tablePath.replace("<T>", UID_T).replace("<home>", HOME);
+        return tablePath.replace("<T>", UID_T).replace("<home>", HOME).replace("<docker-root>", dockerRoot());
     }
 
     /// the expanded logical paths of table rows, one per row

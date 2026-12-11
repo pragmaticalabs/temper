@@ -75,6 +75,7 @@ RANGE_KEY = "net.ipv4.ip_local_port_range"
 PORTS_CONF = "/etc/sysctl.d/90-temper-ports.conf"
 LEDGER_FORM = "/usr/local/lib/temper-v2/gate/lib/ledger_form.py"  # LIB code (ops/v2/gate/lib/ledger_form.py): its rows_digest is field 3 (C-SWITCH-R10c1); read, never written
 WRAPPER = "/usr/local/lib/temper-v2/lib/dockerd-narrow"  # LIB code (ops/v2/lib/dockerd-narrow), installed by the installer: referenced here, never written or removed
+DOCKER_ROOT_FILE = "/usr/local/lib/temper-v2/provision/docker-root"  # LIB data (ops/v2/provision/docker-root): the ONE definition of the rootless docker's data root; the agent's drift check packs the same file
 DOCKER_DROPIN = "/etc/systemd/user/temper-docker.service.d/dockerd.conf"
 SYSTEM = "/etc/systemd/system"
 # the terms a cap or a check reads
@@ -91,7 +92,7 @@ class Failed(Exception):
 
 class Row:
     """One entry of the write table. `kind`: file (root, 0644, written by root-io write), dir (root, `mode`), link (root-io symlink to `arg`), tdir (uid temper's,
-    created AS temper, 0700), ledger (root-io ledger-append). `derived`: a file whose bytes come from the terms or --q0: different bytes under root and 0644 are
+    created AS temper, 0700), odir (a NEW directory outside uid temper's home that uid temper owns: root-io mkdir --owner temper, 0700; read AS temper), ledger (root-io ledger-append). `derived`: a file whose bytes come from the terms or --q0: different bytes under root and 0644 are
     restored, never refused."""
 
     def __init__(self, id, stage, kind, path, mode=0o644, derived=False, arg=None):
@@ -102,9 +103,9 @@ class Row:
 ROWS = [
     Row("w1", "S2", "file", SYSTEM + "/temper.slice", derived=True, arg="queue-slice"),
     Row("w2", "S2", "file", SYSTEM + "/user@<T>.service.d/90-temper.conf", arg="user-manager"),
-    Row("w3", "S2", "file", "/etc/systemd/user/temper-docker.service", arg="docker-unit"),
+    Row("w3", "S2", "file", "/etc/systemd/user/temper-docker.service", derived=True, arg="docker-unit"),  # derived: its --data-root comes from docker-root, so a unit an older seed-host wrote (the home path) is restored, not refused
     Row("w4", "S2", "link", "/etc/systemd/user/default.target.wants/temper-docker.service", arg="../temper-docker.service"),
-    Row("w5", "S2", "tdir", "<home>/.local/share/docker", mode=0o700),
+    Row("w5", "S2", "odir", "<docker-root>", mode=0o700),
     Row("w6", "S2", "tdir", "<home>/.temper/out", mode=0o700),
     Row("w7", "S2", "dir", "/srv/temper", mode=0o755),
     Row("w8", "S2", "dir", "/srv/temper/m2-seed-empty", mode=0o555),
@@ -125,7 +126,7 @@ def selected(through):
     return [r for r in ROWS if STAGES.index(r.stage) <= STAGES.index(through)]
 
 
-def content(row, v):
+def content(ctx, row, v):
     """the bytes of a file row, from the numbers `v` (Q, L, S, S_min, t_L)"""
     if row.arg == "queue-slice":
         return "[Unit]\nDescription=temper party\n\n[Slice]\nMemoryMax=%d\nMemorySwapMax=0\n" % v["Q"]
@@ -133,9 +134,9 @@ def content(row, v):
         return "[Service]\nSlice=temper.slice\nDelegate=yes\nOOMScoreAdjust=-950\nManagedOOMMemoryPressure=auto\n"
     if row.arg == "docker-unit":
         return ("[Unit]\nDescription=temper rootless docker\nConditionUser=temper\n\n[Service]\n"
-                "ExecStart=/usr/bin/dockerd-rootless.sh --data-root %h/.local/share/docker --exec-opt native.cgroupdriver=systemd --bip=10.212.0.1/24 "
+                "ExecStart=/usr/bin/dockerd-rootless.sh --data-root %s --exec-opt native.cgroupdriver=systemd --bip=10.212.0.1/24 "
                 "--default-address-pool base=10.213.0.0/16,size=24\nOOMScoreAdjust=-950\nEnvironment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns\n\n"
-                "[Install]\nWantedBy=default.target\n")
+                "[Install]\nWantedBy=default.target\n") % docker_root(ctx)
     if row.arg == "host-ports":
         return "%s = %d %d\n" % (RANGE_KEY, HOST_RANGE[0], HOST_RANGE[1])
     if row.arg == "docker-dropin":
@@ -164,7 +165,7 @@ class Ctx:
         self.refusals = []
         self.waits = []
         self.rio_opts = (["--plan"] if self.plan else []) + ["--root", args.root] + (["--seam-anchor", args.seam_anchor, "--seam-uid", args.seam_uid] if self.seam else [])
-        self.uid_t = self.home = None
+        self.uid_t = self.home = self.docker_root = None
         self.landed = []  # the ids of the rows written so far
         self.acting = False  # set when the first write is about to be made: a refused read is a REFUSE before it, a FAIL after it
 
@@ -199,7 +200,8 @@ class Ctx:
         return r
 
     def path(self, row):
-        return row.path.replace("<T>", self.uid_t or "<T>").replace("<home>", self.home or "<home>")
+        path = row.path.replace("<T>", self.uid_t or "<T>").replace("<home>", self.home or "<home>")
+        return docker_root(self) if path == "<docker-root>" else path
 
 
 def real_root(root):
@@ -287,7 +289,7 @@ def land(ctx, row, v=None, rio_fields=None):
     ctx.landed.append(row.id)
     if row.kind == "file":
         make_parent(ctx, path)
-        check(ctx, rio(ctx, "write", "--mode", "%04o" % row.mode, path, data=content(row, v).encode()), "write " + path)
+        check(ctx, rio(ctx, "write", "--mode", "%04o" % row.mode, path, data=content(ctx, row, v).encode()), "write " + path)
     elif row.kind == "dir":
         check(ctx, rio(ctx, "mkdir", "-p", "--mode", "%04o" % row.mode, path), "mkdir " + path)
     elif row.kind == "link":
@@ -295,6 +297,8 @@ def land(ctx, row, v=None, rio_fields=None):
         check(ctx, rio(ctx, "symlink", row.arg, path), "symlink " + path)
     elif row.kind == "tdir":
         as_temper(ctx, "mkdir", "-p", "-m", "%04o" % row.mode, ctx.p(path))
+    elif row.kind == "odir":
+        check(ctx, rio(ctx, "mkdir", "--mode", "%04o" % row.mode, "--owner", TEMPER, path), "mkdir --owner " + path)
     elif row.kind == "ledger":
         check(ctx, rio(ctx, "ledger-append", path, *rio_fields), "ledger-append")
     else:
@@ -510,13 +514,30 @@ def tdir_state(ctx, row):
     return "DO"
 
 
+def odir_state(ctx, row):
+    """AS temper (root-io's walk refuses a directory uid temper owns): a directory uid temper owns -> SKIP; absent -> DO; a link, a file, or a directory that is not uid temper's
+    (a mkdir that stopped before its chown) is foreign -> REFUSE"""
+    path = ctx.p(ctx.path(row))
+    if as_temper(ctx, "test", "-L", path, ok=(0, 1)).returncode == 0:
+        raise Refuse("%s is a link" % path)
+    if as_temper(ctx, "test", "-e", path, ok=(0, 1)).returncode != 0:
+        return "DO"
+    if as_temper(ctx, "test", "-d", path, ok=(0, 1)).returncode != 0:
+        raise Refuse("%s exists and is not a directory" % path)
+    if as_temper(ctx, "test", "-O", path, ok=(0, 1)).returncode != 0:
+        raise Refuse("%s exists and is not owned by uid temper" % path)
+    return "SKIP"
+
+
 def state(ctx, row, v):
     if row.kind == "file":
-        return file_state(ctx, row, content(row, v).encode())
+        return file_state(ctx, row, content(ctx, row, v).encode())
     if row.kind == "dir":
         return dir_state(ctx, row)
     if row.kind == "link":
         return link_state(ctx, row)
+    if row.kind == "odir":
+        return odir_state(ctx, row)
     return tdir_state(ctx, row)
 
 
@@ -647,6 +668,24 @@ def commit_file(ctx, path):
     return check(ctx, r, "commit file " + path).stdout
 
 
+DOCKER_ROOT_FORM = re.compile(r"/var/lib/[a-z0-9][a-z0-9._-]*")  # fullmatch: one directory below /var/lib; no space, no `%` (a unit specifier), no `..`: it is spelled into ExecStart and made as a directory
+
+
+def docker_root(ctx):
+    """the rootless docker's data root: the ONE definition is ops/v2/provision/docker-root (one line), read from LIB by apply and unseed and from the commit by plan;
+    the agent's drift check packs the same file. A malformed value is a REFUSE, never a guess."""
+    if ctx.docker_root is None:
+        raw = commit_file(ctx, "provision/docker-root") if ctx.plan else read_bytes(ctx, DOCKER_ROOT_FILE)
+        if raw is None:
+            raise Refuse("%s is absent: the installer has not installed LIB" % DOCKER_ROOT_FILE)
+        text = raw.decode("utf-8", "replace")
+        value = text[:-1] if text.endswith("\n") else text
+        if DOCKER_ROOT_FORM.fullmatch(value) is None:
+            raise Refuse("the docker data root %r (ops/v2/provision/docker-root) is not one line naming one directory below /var/lib" % text)
+        ctx.docker_root = value
+    return ctx.docker_root
+
+
 def attempt(ctx, fn, *args, waits=False):
     """plan mode: the result of fn, or None after the REFUSE it raised was recorded (as a wait line when `waits` and the host is not provisioned): the next read still runs"""
     try:
@@ -658,7 +697,7 @@ def attempt(ctx, fn, *args, waits=False):
 
 def plan_row(ctx, row, v):
     """(state word, path) of one row: DO, SKIP, REFUSE, or ?? when what the state needs does not exist yet"""
-    if ("<T>" in row.path or "<home>" in row.path) and ctx.uid_t is None:
+    if ("<T>" in row.path or "<home>" in row.path or row.kind == "odir") and ctx.uid_t is None:
         return "??", row.path
     if v is None and row.derived and read_bytes(ctx, ctx.path(row)) is not None:
         return "??", ctx.path(row)
@@ -753,7 +792,7 @@ def unseed_state(ctx, row):
     if have is None:
         return "SKIP"
     mode, uid = mode_of(ctx, path)
-    want = content(row, {"Q": 0, "L": 0, "S": 0, "S_min": 0, "t_L": 0}).encode()
+    want = content(ctx, row, {"Q": 0, "L": 0, "S": 0, "S_min": 0, "t_L": 0}).encode()
     if uid != ctx.trusted_uid or mode != row.mode or (shape(have) != shape(want) if row.derived else have != want):
         raise Refuse("%s is not what seed-host writes (bytes, mode or owner)" % path)
     return "DO"

@@ -80,7 +80,7 @@ class InstallWritesCoverageTest {
 
             out.append(p.startsWith("\"") ? p.substring(1, p.length() - 1) : constant(text, p));
         }
-        return out.toString().replace("<home>", "/home/temper");
+        return out.toString().replace("<home>", "/home/temper").replace("<docker-root>", SeedHostFixture.dockerRoot());
     }
 
     /// `NAME = expr` or a tuple assignment `A, NAME, C = a, expr, c` (seed-host's round 2 binds LEDGER that way); tuple values carry no commas of their own

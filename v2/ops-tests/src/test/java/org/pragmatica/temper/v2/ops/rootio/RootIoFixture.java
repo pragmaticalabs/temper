@@ -194,6 +194,12 @@ final class RootIoFixture {
             return this;
         }
 
+        /// The uid the test seam lets the user `temper` stand for (`--seam-owner`): a test cannot create the host's user.
+        Call seamOwner(int uid) {
+            seam.addAll(List.of("--seam-owner", Integer.toString(uid)));
+            return this;
+        }
+
         Out run(String... sub) throws IOException, InterruptedException {
             var command = new ArrayList<String>();
 
