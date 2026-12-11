@@ -103,7 +103,7 @@ class Row:
 ROWS = [
     Row("w1", "S2", "file", SYSTEM + "/temper.slice", derived=True, arg="queue-slice"),
     Row("w2", "S2", "file", SYSTEM + "/user@<T>.service.d/90-temper.conf", arg="user-manager"),
-    Row("w3", "S2", "file", "/etc/systemd/user/temper-docker.service", derived=True, arg="docker-unit"),  # derived: its --data-root comes from docker-root, so a unit an older seed-host wrote (the home path) is restored, not refused
+    Row("w3", "S2", "file", "/etc/systemd/user/temper-docker.service", arg="docker-unit"),
     Row("w4", "S2", "link", "/etc/systemd/user/default.target.wants/temper-docker.service", arg="../temper-docker.service"),
     Row("w5", "S2", "odir", "<docker-root>", mode=0o700),
     Row("w6", "S2", "tdir", "<home>/.temper/out", mode=0o700),
@@ -126,6 +126,21 @@ def selected(through):
     return [r for r in ROWS if STAGES.index(r.stage) <= STAGES.index(through)]
 
 
+LEGACY_DATA_ROOT = "%h/.local/share/docker"  # what seed-host #284 rendered into the unit before D1: the one foreign-looking unit that is known to be ours
+
+
+def docker_unit(data_root):
+    return ("[Unit]\nDescription=temper rootless docker\nConditionUser=temper\n\n[Service]\n"
+            "ExecStart=/usr/bin/dockerd-rootless.sh --data-root %s --exec-opt native.cgroupdriver=systemd --bip=10.212.0.1/24 "
+            "--default-address-pool base=10.213.0.0/16,size=24\nOOMScoreAdjust=-950\nEnvironment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns\n\n"
+            "[Install]\nWantedBy=default.target\n") % data_root
+
+
+def restorable(row):
+    """bytes of a row that an older seed-host wrote: restored by apply and taken back by unseed like the current ones (D1 migration), never any other foreign bytes"""
+    return (docker_unit(LEGACY_DATA_ROOT).encode(),) if row.arg == "docker-unit" else ()
+
+
 def content(ctx, row, v):
     """the bytes of a file row, from the numbers `v` (Q, L, S, S_min, t_L)"""
     if row.arg == "queue-slice":
@@ -133,10 +148,7 @@ def content(ctx, row, v):
     if row.arg == "user-manager":
         return "[Service]\nSlice=temper.slice\nDelegate=yes\nOOMScoreAdjust=-950\nManagedOOMMemoryPressure=auto\n"
     if row.arg == "docker-unit":
-        return ("[Unit]\nDescription=temper rootless docker\nConditionUser=temper\n\n[Service]\n"
-                "ExecStart=/usr/bin/dockerd-rootless.sh --data-root %s --exec-opt native.cgroupdriver=systemd --bip=10.212.0.1/24 "
-                "--default-address-pool base=10.213.0.0/16,size=24\nOOMScoreAdjust=-950\nEnvironment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET=slirp4netns\n\n"
-                "[Install]\nWantedBy=default.target\n") % docker_root(ctx)
+        return docker_unit(docker_root(ctx))
     if row.arg == "host-ports":
         return "%s = %d %d\n" % (RANGE_KEY, HOST_RANGE[0], HOST_RANGE[1])
     if row.arg == "docker-dropin":
@@ -468,7 +480,7 @@ def file_state(ctx, row, want):
         raise Refuse("%s exists with mode %o" % (path, mode))
     if have == want:
         return "SKIP"
-    if row.derived:
+    if row.derived or have in restorable(row):
         return "DO"
     raise Refuse("%s exists and differs" % path)
 
@@ -793,7 +805,7 @@ def unseed_state(ctx, row):
         return "SKIP"
     mode, uid = mode_of(ctx, path)
     want = content(ctx, row, {"Q": 0, "L": 0, "S": 0, "S_min": 0, "t_L": 0}).encode()
-    if uid != ctx.trusted_uid or mode != row.mode or (shape(have) != shape(want) if row.derived else have != want):
+    if uid != ctx.trusted_uid or mode != row.mode or (shape(have) != shape(want) if row.derived else have != want and have not in restorable(row)):
         raise Refuse("%s is not what seed-host writes (bytes, mode or owner)" % path)
     return "DO"
 

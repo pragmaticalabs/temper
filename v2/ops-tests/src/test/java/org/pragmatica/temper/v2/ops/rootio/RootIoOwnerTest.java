@@ -30,6 +30,7 @@ class RootIoOwnerTest {
     @BeforeEach
     void fixture() throws Exception {
         fx = new RootIoFixture(tmp);
+        RootIoFixture.dir(fx.root.resolve("var"), "rwxr-xr-x");
         RootIoFixture.dir(fx.root.resolve("var/lib"), "rwxr-xr-x");
     }
 

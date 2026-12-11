@@ -74,6 +74,7 @@ class SeedHostDockerRootTest {
     void aSecondApplyMakesNoWriteCall() throws Exception {
         assertThat(fx.apply().rc()).isZero();
         fx.reboot();
+        fx.resetLogs();
         assertThat(fx.apply().rc()).isZero();
 
         assertThat(fx.writeCalls(0)).as("<<the second run wrote nothing>>").isEmpty();
