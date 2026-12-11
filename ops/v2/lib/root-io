@@ -542,19 +542,29 @@ def fixed_env():
 
 def ensure_dirs(c, comps, final_mode, parents, exclusive=False):
     """Open `comps` from the anchor, creating missing directories (0755; the last one `final_mode`). Returns the last fd. `exclusive` (mkdir --owner): the last
-    directory is made by this call or the call is a FAIL: the final mkdir's own EEXIST is the only existence check, and an existing last directory is never
-    opened for chmod or chown (a check before the mkdir would be a window)."""
+    directory is made by this call or the call is a FAIL: the last directory is never opened before the mkdir, the mkdir's own EEXIST is the only existence
+    check (whatever stands there, of any owner or mode, is a FAIL and left unchanged), and only the directory this mkdir made is opened for chmod or chown."""
     fd = c.walker.open_root()
     label = c.anchor.rstrip("/")
     try:
         for i, name in enumerate(comps):
             label = label + "/" + name
             last = i == len(comps) - 1
+            if last and exclusive:
+                what = changing("new directory %s" % label)
+                c.walker.before_mkdir(fd, name)
+                try:
+                    os.mkdir(name, 0o700, dir_fd=fd)
+                except FileExistsError:
+                    unchanged(what)
+                    raise Done(FAIL, "FAIL: %s exists: mkdir --owner creates a new directory only" % label)
+                nxt = c.walker.open_at(fd, name, label, 0, True)
+                os.fchmod(nxt, final_mode)
+                os.close(fd)
+                fd = nxt
+                continue
             try:
                 nxt = c.walker.open_at(fd, name, label, 0, True)
-                if last and exclusive:
-                    os.close(nxt)
-                    raise Done(FAIL, "FAIL: %s exists: mkdir --owner creates a new directory only" % label)
                 if last and final_mode is not None and stat.S_IMODE(os.fstat(nxt).st_mode) != final_mode:
                     changing("mode of %s" % label)
                     os.fchmod(nxt, final_mode)
@@ -568,8 +578,7 @@ def ensure_dirs(c, comps, final_mode, parents, exclusive=False):
                 try:
                     os.mkdir(name, 0o700, dir_fd=fd)
                 except FileExistsError:
-                    if last and exclusive:
-                        raise Done(FAIL, "FAIL: %s exists: mkdir --owner creates a new directory only" % label)
+                    pass
                 nxt = c.walker.open_at(fd, name, label, 0, True)
                 os.fchmod(nxt, final_mode if last and final_mode is not None else 0o755)
             os.close(fd)

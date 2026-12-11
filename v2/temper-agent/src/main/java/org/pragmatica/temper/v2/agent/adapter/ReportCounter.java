@@ -2,7 +2,6 @@ package org.pragmatica.temper.v2.agent.adapter;
 
 import java.io.InputStream;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
@@ -133,11 +132,9 @@ public sealed interface ReportCounter {
                : String.join("/", kept);
     }
 
-    /// The one open of a report file: the report readers (the tally here, the reported classes) are the adapter the access gate
-    /// names for report reads.
+    /// The one open of a report file, through the host adapter: the report readers (the tally here, the reported classes) share it.
     static Result<InputStream> opened(Path report) {
-        return Result.lift(thrown -> failed(report, thrown),
-                           () -> Files.newInputStream(report, LinkOption.NOFOLLOW_LINKS));
+        return HostAdapters.openedNoFollow(report, thrown -> failed(report, thrown));
     }
 
     private static Result<Tally> closing(InputStream stream, Result<Tally> scanned, Path report) {

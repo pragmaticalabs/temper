@@ -143,6 +143,30 @@ class RootIoOwnerTest {
         assertThat(Files.exists(target())).isFalse();
     }
 
+    /// The last directory is never opened before the mkdir: an existing one the walk would REFUSE (group-writable) is the mkdir's EEXIST, a FAIL, and unchanged.
+    @Test
+    void anExistingGroupWritableDirectoryIsAFailNotARefusalAndLeftAsItIs() throws Exception {
+        RootIoFixture.dir(target(), "rwxrwxr-x");
+
+        var out = fx.call().seamOwner(myUid()).run("mkdir", "--mode", "700", "--owner", "temper", PATH);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(target()))).as("<<mode untouched>>").isEqualTo("rwxrwxr-x");
+    }
+
+    @Test
+    void aSymlinkAtTheTargetIsAFailAndNeitherItNorItsTargetChanges() throws Exception {
+        var elsewhere = RootIoFixture.dir(fx.root.resolve("elsewhere"), "rwxr-xr-x");
+
+        Files.createSymbolicLink(target(), elsewhere);
+
+        var out = fx.call().seamOwner(myUid()).run("mkdir", "--mode", "700", "--owner", "temper", PATH);
+
+        assertThat(out.rc()).as(out.err()).isEqualTo(FAIL);
+        assertThat(Files.readSymbolicLink(target())).isEqualTo(elsewhere);
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(elsewhere))).as("<<link target untouched>>").isEqualTo("rwxr-xr-x");
+    }
+
     @Test
     void aDirectoryMadeBetweenTheWalkAndTheMkdirIsAFailAndLeftUnchanged() throws Exception {
         var out = fx.call().seamOwner(myUid()).mkdirRace("temper-docker").run("mkdir", "--mode", "700", "--owner", "temper", PATH);

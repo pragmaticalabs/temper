@@ -291,28 +291,13 @@ class HostReadGateTest {
     }
 
     /// A read of a resource packed in the agent's own jar (`X.class.getResourceAsStream(..).readAllBytes()`) is classpath, not host:
-    /// that span is blanked (newlines kept, so line numbers hold) before the access pattern runs. Every other read in a non-seam file
-    /// is a hit, whatever the file is called; only `HostAdapters` (the seam's adapter) is exempt as a file.
-    private static final Pattern CLASSPATH_READ = Pattern.compile("\\.\\s*class\\s*\\.\\s*getResourceAsStream\\s*\\([^)]*\\)\\s*\\.\\s*readAllBytes\\s*\\(\\s*\\)");
-    /// The one raw read outside the seam, exempt by CALL SITE (file name + the call's text), not by file: `ReportCounter` opens a
-    /// test report under a ticket's workspace (build output the agent counts, not host text; `HostFiles` answers for named host paths and cannot
-    /// open an arbitrary report). A second read in that file is a hit.
-    private static final List<String> CALL_SITES = List.of("ReportCounter.java|Files.newInputStream(report, LinkOption.NOFOLLOW_LINKS)");
+    /// that span is blanked (newlines kept, so line numbers hold) before the access pattern runs. The resource name holds no
+    /// parenthesis and no newline, so no call (and no comment spanning lines) can sit inside the blanked span. Every other read in a
+    /// non-seam file is a hit, whatever the file is called; only `HostAdapters` (the seam's adapter) is exempt as a file, and no call site is.
+    private static final Pattern CLASSPATH_READ = Pattern.compile("\\.\\s*class\\s*\\.\\s*getResourceAsStream\\s*\\([^()\\n]*\\)\\s*\\.\\s*readAllBytes\\s*\\(\\s*\\)");
 
     private static String blankedClasspathReads(String text) {
         return CLASSPATH_READ.matcher(text).replaceAll(found -> found.group().replaceAll("[^\\n]", " "));
-    }
-
-    /// The line with every exempt call of this file taken out: what is left is tested, so a second read on the same line is a hit.
-    private static String withoutExemptCalls(Path file, String line) {
-        var rest = line;
-
-        for (var site : CALL_SITES) {
-            var parts = site.split("\\|", 2);
-
-            rest = parts[0].equals(file.getFileName().toString()) ? rest.replace(parts[1], "") : rest;
-        }
-        return rest;
     }
 
     private static List<String> accessHitsIn(Path file) throws IOException {
@@ -320,7 +305,7 @@ class HostReadGateTest {
         var found = new ArrayList<String>();
 
         for (var i = 0; i < lines.length; i++) {
-            if (ACCESS.matcher(withoutExemptCalls(file, lines[i])).find()) {
+            if (ACCESS.matcher(lines[i]).find()) {
                 found.add(file + ":" + (i + 1));
             }
         }
@@ -411,13 +396,33 @@ class HostReadGateTest {
     }
 
     @Test
-    void theReportCounterOpenIsExemptByItsCallSiteAndAnyOtherReadInThatFileIsRed(@TempDir Path root) throws IOException {
+    void aReadBeforeAOneLineClasspathResourceReadOnTheSameLineIsStillRed(@TempDir Path root) throws IOException {
+        source(root, "DockerRoot",
+               "Object a() { return Files.readString(Path.of(\"/etc/passwd\")) + new String(X.class.getResourceAsStream(\"docker-root\").readAllBytes()); }");
+
+        assertThat(accessHits(root)).hasSize(1);
+    }
+
+    @Test
+    void aCommentInsideTheResourceCallHidesNoHostRead(@TempDir Path root) throws IOException {
+        source(root, "DockerRoot",
+               "Object a() { return // X.class.getResourceAsStream(",
+               " Files.readAllBytes(Path.of(\"/etc/passwd\"",
+               " // ).readAllBytes()",
+               " )); }",
+               "Object b() { return X.class.getResourceAsStream(/* */ Files.readAllBytes(Path.of(\"/etc/passwd\")) /* */).readAllBytes(); }");
+
+        // the passwd reads (lines 4 and 6) are hits; the unblanked resource call in the comment (line 3) is a hit too, never a cover
+        assertThat(accessHits(root)).anyMatch(hit -> hit.endsWith("DockerRoot.java:4")).anyMatch(hit -> hit.endsWith("DockerRoot.java:6"));
+    }
+
+    @Test
+    void noCallSiteIsExemptSoTheOldReportCounterOpenIsRed(@TempDir Path root) throws IOException {
         source(root, "ReportCounter",
                "Object a() { return Files.newInputStream(report, LinkOption.NOFOLLOW_LINKS); }",
-               "Object b() { return Files.readAllLines(Path.of(\"/etc/passwd\")); }",
-               "Object c() { return Files.newInputStream(Path.of(\"/etc/passwd\")); }");
+               "Object b() { var report = Path.of(\"/etc/passwd\"); return Files.newInputStream(report, LinkOption.NOFOLLOW_LINKS); }");
 
-        assertThat(accessHits(root)).hasSize(2).allMatch(hit -> !hit.endsWith("ReportCounter.java:2"));
+        assertThat(accessHits(root)).hasSize(2);
     }
 
     @Test
