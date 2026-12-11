@@ -291,9 +291,10 @@ class HostReadGateTest {
     }
 
     /// `ReportCounter` opens test reports (build output in a ticket's workspace, not host text) and closes what it opens; the
-    /// parse patterns still apply to it.
+    /// parse patterns still apply to it. `DockerRoot` reads the `docker-root` resource packed in the agent's own jar (the one
+    /// definition of the docker data root, issue #314), not host text.
     private static List<String> accessHits(Path dir) throws IOException {
-        return hits(ACCESS, outsideTheSeam(sources(dir)), List.of("HostAdapters.java", "ReportCounter.java"));
+        return hits(ACCESS, outsideTheSeam(sources(dir)), List.of("HostAdapters.java", "ReportCounter.java", "DockerRoot.java"));
     }
 
     @Test
