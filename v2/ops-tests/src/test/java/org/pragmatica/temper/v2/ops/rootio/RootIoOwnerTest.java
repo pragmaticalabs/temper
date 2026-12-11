@@ -3,12 +3,18 @@ package org.pragmatica.temper.v2.ops.rootio;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.pragmatica.temper.v2.ops.DockerRootForms;
+import org.pragmatica.temper.v2.ops.DockerRootForms.Form;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -91,6 +97,49 @@ class RootIoOwnerTest {
         var out = fx.call().seamOwner(myUid()).run("--plan", "mkdir", "--mode", "700", "--owner", "temper", PATH);
 
         assertThat(out.rc()).as(out.err()).isEqualTo(REFUSE);
+        assertThat(Files.exists(target())).isFalse();
+    }
+
+    static Stream<Form> forms() {
+        return DockerRootForms.all().stream();
+    }
+
+    private List<String> everythingUnderTheRoot() throws Exception {
+        try (var all = Files.walk(fx.root)) {
+            return all.map(p -> fx.root.relativize(p) + " " + p.toFile().length() + " " + p.toFile().lastModified()).sorted().collect(Collectors.toList());
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("forms")
+    void thePathFormIsTheSameOneSeedHostAcceptsAndARefusalLeavesNothingOnDisk(Form form) throws Exception {
+        var before = everythingUnderTheRoot();
+        var out = fx.call().seamOwner(myUid()).run("mkdir", "--mode", "700", "--owner", "temper", form.input());
+
+        if (form.accepted()) {
+            assertThat(out.rc()).as(form + ": " + out.err()).isEqualTo(OK);
+        } else {
+            assertThat(out.rc()).as(form + ": " + out.err()).isEqualTo(REFUSE);
+            assertThat(everythingUnderTheRoot()).as("<<" + form + ": nothing on disk>>").isEqualTo(before);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"4700", "2700", "1700", "7700", "4000", "6755"})
+    void aModeWithSetuidSetgidOrStickyIsRefusedWithAnOwnerAndNothingIsMade(String mode) throws Exception {
+        var before = everythingUnderTheRoot();
+        var out = fx.call().seamOwner(myUid()).run("mkdir", "--mode", mode, "--owner", "temper", PATH);
+
+        assertThat(out.rc()).as(mode + ": " + out.err()).isEqualTo(REFUSE);
+        assertThat(Files.exists(target())).as("<<no directory>>").isFalse();
+        assertThat(everythingUnderTheRoot()).as("<<nothing on disk>>").isEqualTo(before);
+    }
+
+    @Test
+    void aGroupOrOtherWritableModeStaysRefusedWithAnOwner() throws Exception {
+        var out = fx.call().seamOwner(myUid()).run("mkdir", "--mode", "770", "--owner", "temper", PATH);
+
+        assertThat(out.rc()).as(out.err()).isNotEqualTo(OK);
         assertThat(Files.exists(target())).isFalse();
     }
 }

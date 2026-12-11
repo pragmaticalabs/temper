@@ -3,11 +3,16 @@ package org.pragmatica.temper.v2.ops.provision;
 import java.nio.file.Files;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.pragmatica.temper.v2.ops.DockerRootForms;
+import org.pragmatica.temper.v2.ops.DockerRootForms.Form;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -105,5 +110,25 @@ class SeedHostDockerRootTest {
         var before = fx.snapshot();
 
         fx.assertRefused(fx.apply(), before);
+    }
+
+    static Stream<Form> forms() {
+        return DockerRootForms.all().stream();
+    }
+
+    @ParameterizedTest
+    @MethodSource("forms")
+    void theDataRootFormIsTheSameOneRootIoMkdirOwnerAcceptsAndARefusalWritesNothing(Form form) throws Exception {
+        fx.plant(LIB_FILE, form.input() + "\n");
+        fx.tighten();
+
+        var before = fx.snapshot();
+        var out = fx.apply();
+
+        if (form.accepted()) {
+            assertThat(out.rc()).as(form + ": " + out.out()).isZero();
+        } else {
+            fx.assertRefused(out, before);
+        }
     }
 }

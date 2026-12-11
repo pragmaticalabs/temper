@@ -12,6 +12,7 @@ subprocess and never imports it.
   mkdir [--mode OCT] [-p] PATH                a directory, its mode exact whatever the umask
   mkdir --mode OCT --owner NAME PATH          the same for a directory that is NEW, and its owner is set to NAME (fchown on the directory's fd, after the mode). NAME is on the
                                               fixed list OWNERS (`temper`); any other name is REFUSED with nothing created. Needs --mode, does not combine with -p, and an
+                                              PATH must be exactly one directory directly below /var/lib and MODE has no 07000 bit (both REFUSED, nothing made); an
                                               existing PATH is a FAIL (the walk refuses a directory the owner does not trust: a temper-owned one is read AS temper, never here)
   install-from-commit --src DIR --commit SHA --dest PATH [--subdir P]
                                               the tree of one commit, from git objects, never the working tree
@@ -742,6 +743,9 @@ def group_gid(c, name):
 
 # `mkdir --owner` takes exactly these names: the owner of the rootless docker's data root, which uid temper's dockerd must write and root cannot leave root-owned.
 OWNERS = ("temper",)
+# `mkdir --owner` makes exactly one directory directly below /var/lib, never setuid/setgid/sticky: the boundary here, not the caller, bounds what a root-made temper-owned directory can be.
+# seed-host spells the same form as DOCKER_ROOT_FORM (the two scripts never import each other); SeedHostRootIoFormAgreementTest feeds both the same inputs.
+OWNED_DIR_FORM = re.compile(r"/var/lib/[a-z0-9][a-z0-9._-]*")  # fullmatch: no trailing `/`, no `.`/`..` first (the first char is alphanumeric), no space, no `%`
 
 
 def owner_uid(c, name):
@@ -962,6 +966,10 @@ def cmd_mkdir(c, args):
         usage("mkdir [--mode OCT] [-p] PATH   |   mkdir --mode OCT --owner NAME PATH")
     if owner is not None and (mode is None or parents):
         usage("mkdir --owner needs --mode and does not combine with -p")
+    if owner is not None and mode & 0o7000:
+        refuse("mkdir --owner: mode %04o has setuid/setgid/sticky bits" % mode)
+    if owner is not None and OWNED_DIR_FORM.fullmatch(rest[0]) is None:
+        refuse("mkdir --owner: %r is not exactly one directory directly below /var/lib" % rest[0])
     uid = None if owner is None else owner_uid(c, owner)  # before any walk
     comps = target(c, rest[0])
     try:
