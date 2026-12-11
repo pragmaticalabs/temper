@@ -8,7 +8,7 @@
 # the effective-POM step (below), the final status. The one rule job.sh keeps is its own refusal (repo-local-in-config, a job-level refusal the record carries): it is checked in `run`, because the unit
 # the agent starts (C-S4H-WIRING) runs only `--phase run` in a workspace the agent prepared in Java; `prepare` is not called by it.
 # Exit: 0 done, 2 usage (incl. a --sha that is not 40 lowercase hex, before any git call), 3 refused (<out>/refused),
-# 4 source failed (<out>/source-failed = fetch-failed), 5 gate failed, 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
+# 4 source failed (<out>/source-failed = fetch-failed), 5 gate failed, 7 toolchain missing (<out>/toolchain-missing names the commands), 6 a run's mvn exited non-zero (after every run and the final status are recorded; the
 # unit's exit is read from the unit alone, so a failed run must not read as exited 0).
 # The effective-POM step (C-S4H-GC-POM item 2): the agent never runs source-supplied code, so the `mvn help:effective-pom` the manifest is computed from runs here, in the confined unit, as ONE mvn call
 # made of the `--pom-arg` tokens (the planner's step, ${ws} already replaced; the tokens carry their own repository, so the call has no MAVEN_ARGS of the spec). It writes the file named by its -Doutput=
@@ -17,6 +17,8 @@
 # the unit's cgroup directory read from TEMPER_PROC_CGROUP (default /proc/self/cgroup) under TEMPER_CGROUP_ROOT (default /sys/fs/cgroup), the budget and the driver's need, `pl` empty, argv `mvn -B <mvn args>`, the fixed definitions path
 # .temper/mutants.json, <out>/mutate.log) and EXECS `temper-agent mutate <job.json>` (TEMPER_MUTATE_CMD overrides the command, `java -Xmx256m -jar <beside job.sh>/agent.jar mutate`; MARKED GUESS: -Xmx), so the unit's main process
 # is the driver and its exit is the unit's. No gate, no effective-POM step and no mvn of its own: the driver runs every build, from its own cgroup, and its Gate owns the preflight. Exit 2 when the unit has no cgroup v2 path.
+# Toolchain preflight (#330): every external command the run phase calls must resolve on the unit's PATH (the provisioner installed it, `Toolchain`/UnitArgv put it there) before any stage runs; one that does not ends the job with
+# exit 7 and its name(s), one per line, in <out>/toolchain-missing: a named cause, never `mvn: command not found` buried in gate.log. The agent reads exit 7 as a failed job (rc 7), the file names the command.
 # Output files: marker (the run's launch epoch in ns), trace, source-head, source-dirty, source-status, gate (ran|skipped|none), refused, pom-exit, pom.log, tree-changed (true|false), runs/<i>/exit, runs/<i>/reports/<ws path> (the reports of run i, kept before run i+1; the last run's stay in the workspace).
 set -u
 for v in $(compgen -e | grep '^GIT_'); do unset "$v"; done
@@ -97,6 +99,9 @@ fi
 rm -f "$out/pom-exit"
 # The run's launch marker (C-V213-R1): the epoch in nanoseconds, as text, before anything of the run; the agent counts only reports written after it. runs/ always exists once the run phase began.
 mkdir -p "$out/runs"; date +%s%N > "$out/marker"
+missing=
+for c in mvn java git sed grep find mv mkdir rm dirname date head; do command -v "$c" > /dev/null 2>&1 || missing="$missing$c"$'\n'; done
+if [ -n "$missing" ]; then printf '%s' "$missing" > "$out/toolchain-missing"; echo "job.sh: toolchain missing: $(printf '%s' "$missing" | tr '\n' ' ')" >&2; exit 7; fi
 step config-check
 if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/maven.config"; then
   echo repo-local-in-config > "$out/refused"; exit 3

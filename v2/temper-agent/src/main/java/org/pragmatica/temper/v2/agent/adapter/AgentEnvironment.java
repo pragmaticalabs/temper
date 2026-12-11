@@ -55,7 +55,8 @@ public sealed interface AgentEnvironment {
     static Result<UnitArgv> unitArgv(Map<String, String> env) {
         return Result.all(present(env, UID).toResult(ConfigError.General.MISSING_UID),
                           present(env, JOB_SCRIPT).toResult(ConfigError.General.MISSING_JOB_SCRIPT))
-                     .flatMap(UnitArgv::unitArgv);
+                     .flatMap(UnitArgv::unitArgv)
+                     .map(plain -> plain.withToolchain(ToolchainFile.ENVIRONMENT));
     }
 
     /// The state directory: `TEMPER_AGENT_DIR`, or `.temper` under `HOME` (design 5.1: `~/.temper`).

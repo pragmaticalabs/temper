@@ -1,0 +1,8 @@
+# The job toolchain, defined ONCE (#330). temper-provision installs each tarball below under `root` (root-owned, versioned, outside LIB); the agent
+# packs this file as a resource and builds the job unit's PATH and JAVA_HOME from it. One line per tool: KIND NAME URL ALGO:DIGEST. NAME is the
+# directory the tarball unpacks to (its single top directory) and the directory below `root` it lives in. git is not here: apt, by package name.
+# maven 3.9.12: the v1 baseline (~aether/tools/maven) that built green; digest from archive.apache.org/dist/maven/maven-3/3.9.12/binaries/*.sha512.
+# java: Azul Zulu 25 JDK, the build CI's setup-java (zulu 25) provides; sha256 from Azul's metadata API (api.azul.com/metadata/v1/zulu/packages/9dbb7d73-40b2-4761-b9af-766d6a0ed214).
+root /usr/local/lib/temper-tools
+maven apache-maven-3.9.12 https://archive.apache.org/dist/maven/maven-3/3.9.12/binaries/apache-maven-3.9.12-bin.tar.gz sha512:0a1be79f02466533fc1a80abbef8796e4f737c46c6574ede5658b110899942a94db634477dfd3745501c80aef9aac0d4f841d38574373f7e2d24cce89d694f70
+java zulu25.38.201-ca-jdk25.0.5.1-linux_x64 https://cdn.azul.com/zulu/bin/zulu25.38.201-ca-jdk25.0.5.1-linux_x64.tar.gz sha256:fc7a3d9396b443134666b9cf7cd946b532dc1781f5350c725849ac50d16a7198
