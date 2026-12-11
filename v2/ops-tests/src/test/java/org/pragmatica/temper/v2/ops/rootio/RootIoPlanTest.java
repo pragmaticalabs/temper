@@ -43,6 +43,7 @@ class RootIoPlanTest {
                          List.of("symlink", "target", "/etc/temper/l"),
                          List.of("ledger-append", "/etc/temper/ledger", "seed-host", "a".repeat(32), "b".repeat(32), "c".repeat(32), "d".repeat(40)),
                          List.of("install-archive", "--sha256", "0".repeat(64), "/srv/temper/controller-" + "a".repeat(40)),
+                         List.of("install-tarball", "--digest", "sha256:" + "0".repeat(64), "/usr/local/lib/temper-tools/apache-maven-3.9.12"),
                          List.of("install-from-commit", "--src", "/nowhere", "--commit", "a".repeat(40), "--dest", "/usr/local/lib/temper-v2"),
                          List.of("exchange", "/usr/local/lib/temper-v2.prev", "/usr/local/lib/temper-v2"),
                          List.of("host-exec", "--", "/usr/bin/systemctl", "daemon-reload"));

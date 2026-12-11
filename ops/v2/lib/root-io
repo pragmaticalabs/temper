@@ -35,6 +35,11 @@ subprocess and never imports it.
                                               (an absolute name, `..`, `.`, an empty component, a backslash, a symlink, a device, a FIFO or a socket is REFUSED, the
                                               archive whole). Built under a temporary name beside DEST and renamed into place, so DEST is whole or absent; files
                                               and directories end a-w (an executable stays executable, no setuid), owned by the user root-io runs as
+  install-tarball --digest ALGO:HEX DEST     the .tar.gz on stdin (#330), unpacked into the NEW directory DEST, which is /usr/local/lib/temper-tools/<apache-maven-X|zulu...> and nothing else. REFUSED
+                                              unless the archive's digest is HEX (sha256: 64 or sha512: 128 lowercase hex digits) before anything is unpacked, unless DEST does not exist, and unless
+                                              every entry is under the archive's one top directory (named like DEST) and is a directory, a regular file or a RELATIVE symlink that stays inside
+                                              the tree (a hard link, device, FIFO, absolute or escaping link, `..`, a backslash is REFUSED, the archive whole). Built beside DEST and renamed into place
+                                              (whole or absent); files and directories end a-w (an executable stays executable, no setuid)
   ledger-append [--utc STAMP] LEDGER FIELD...  one line `<UTC> FIELD...` (single spaces, UTC from root-io's clock unless --utc) appended to the change
                                               ledger; the line and the ledger's last line must fit the ledger grammar or nothing is written (REFUSE)
   host-read -- /abs/cmd ARGS                  a host command's answer: rc 0 READ, its absent code from the table here ABSENT, else UNREADABLE
@@ -42,7 +47,7 @@ subprocess and never imports it.
                                               ONE runner of temper-install; C-STK-R1: each slot a literal or a member of a named set PINS); anything else is REFUSED, nothing run
 
 PLAN MODE (--plan, C-SWITCH-R3 3): every verb that writes is REFUSED (rc 12, nothing changed, no ledger line) and host-read runs only an argv that equals, whole, one exact template of PLAN_READS (C-SWITCH-R7). The
-verbs: canon read show-from-commit host-read READ; write mkdir install-from-commit host-exec ledger-append remove symlink install-archive WRITE (host-exec is a runner of acts, so it is
+verbs: canon read show-from-commit host-read READ; write mkdir install-from-commit host-exec ledger-append remove symlink install-archive install-tarball WRITE (host-exec is a runner of acts, so it is
 WRITE whatever the template). A verb in neither list is WRITE: a new verb is refused under --plan until it is classified. The switch is here, in the one writer: a caller
 that forgets it on one path (or runs a tool itself) is the caller's bug, and a caller that passes it on every call cannot write through root-io.
 
@@ -498,7 +503,7 @@ def parse_global(argv):
     TERM_AFTER[0] = c.term
     c.rest = argv[i:]
     if not c.rest:
-        usage("no subcommand (canon read write mkdir install-from-commit show-from-commit host-read host-exec ledger-append remove symlink install-archive)")
+        usage("no subcommand (canon read write mkdir install-from-commit show-from-commit host-read host-exec ledger-append remove symlink install-archive install-tarball)")
     return c
 
 
@@ -1309,6 +1314,178 @@ def cmd_install_archive(c, args):
     return OK
 
 
+# `install-tarball` makes exactly one kind of directory (#330): /usr/local/lib/temper-tools/<NAME>, a pinned Maven or JDK, from a .tar.gz whose digest the caller states. The
+# tarball is the vendor's own (Apache, Azul), so it holds symlinks (the JDK's legal/ links): each must be RELATIVE and stay inside the tree.
+TOOLS_PARENT = ("usr", "local", "lib", "temper-tools")
+TOOLS_NAME = re.compile(r"(apache-maven-[0-9][0-9.]*|zulu[0-9][A-Za-z0-9._-]*)")
+DIGEST_ARG = re.compile(r"(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})")
+# The caps: the real files are zulu25.38.201 (666 entries, 0.33 GiB unpacked) and apache-maven-3.9.12 (109 entries, 9 MB); 4x / 3x headroom. [guess] the headroom; each is one constant.
+TARBALL_MAX_ENTRIES = 4096
+TARBALL_MAX_BYTES = 1 << 30
+TARBALL_MAX_COMPRESSED = 512 << 20
+
+
+def tarball_plan(data, name):
+    """The entries of the tar.gz `data` below its ONE top directory `name`, as [(member, parts, kind)] with kind `dir`, `file` or `link`, every one checked: REFUSED, the archive whole, for an entry
+    that is not a directory, a regular file or a relative symlink that stays inside the tree (a hard link, a device, a FIFO, an absolute or escaping link is REFUSED), for a name that is not plain
+    and relative, for an entry outside `name/`, for an entry below a link, for a name used twice, for more entries or bytes than the caps (from the declared sizes), and for an archive that cannot be read."""
+    import io
+    import posixpath
+    import tarfile
+    import zlib
+    if len(data) > TARBALL_MAX_COMPRESSED:
+        refuse("the archive is %d bytes, more than the %d install-tarball accepts" % (len(data), TARBALL_MAX_COMPRESSED))
+    try:
+        tf = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
+        members = tf.getmembers()
+    except (tarfile.TarError, EOFError, OSError, ValueError, zlib.error) as e:
+        raise Done(REFUSE, "REFUSE: the archive is not a readable tar.gz: %s: %s" % (type(e).__qualname__, e))
+    if len(members) > TARBALL_MAX_ENTRIES:
+        refuse("the archive holds %d entries, more than the %d install-tarball accepts" % (len(members), TARBALL_MAX_ENTRIES))
+    if sum(m.size for m in members if m.isreg()) > TARBALL_MAX_BYTES:
+        refuse("the archive unpacks to more than the %d bytes install-tarball accepts" % TARBALL_MAX_BYTES)
+    seen, links, plan = {}, set(), []
+    for m in members:
+        raw = m.name
+        parts = (raw[:-1] if raw.endswith("/") else raw).split("/")
+        if raw.startswith("/") or "\\" in raw or LINE_BREAK.search(raw) or any(p in ("", ".", "..") for p in parts):
+            refuse("the archive entry %r is not a plain relative name" % raw)
+        if parts[0] != name:
+            refuse("the archive entry %r is outside its one top directory %s/" % (raw, name))
+        kind = "dir" if m.isdir() else "file" if m.isreg() else "link" if m.issym() else None
+        if kind is None:
+            refuse("the archive entry %r is not a directory, a regular file or a symlink (hard links, devices and FIFOs are refused)" % raw)
+        path = "/".join(parts)
+        if path in seen and not (kind == "dir" and seen[path] == "dir"):
+            refuse("the archive names %r twice" % path)
+        for j in range(1, len(parts)):
+            above = "/".join(parts[:j])
+            if above in links or seen.get(above) in ("file", "link"):
+                refuse("the archive entry %r lies below the non-directory %r" % (raw, above))
+        if kind == "link":
+            target = m.linkname
+            if not target or target.startswith("/") or "\\" in target or LINE_BREAK.search(target):
+                refuse("the symlink %r points at %r: only a relative target is accepted" % (raw, target))
+            landed = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+            if landed != name and not landed.startswith(name + "/"):
+                refuse("the symlink %r points at %r, outside the tree" % (raw, target))
+            links.add(path)
+        seen[path] = kind
+        plan.append((m, parts, kind))
+    if not plan:
+        refuse("the archive holds no entry")
+    return tf, plan
+
+
+def unpack_tarball(c, tf, plan, root_fd, base):
+    """The entries below the directory `root_fd` (nothing exists there yet; the top directory is the directory itself); then every directory a-w, deepest first."""
+    dir_paths = set()
+    for m, parts, kind in plan:
+        rel = parts[1:]
+        if not rel:
+            continue
+        dir_parts = rel if kind == "dir" else rel[:-1]
+        for j in range(1, len(dir_parts) + 1):
+            dir_paths.add(tuple(dir_parts[:j]))
+        dfd = open_rel(c, root_fd, base, dir_parts, True)
+        try:
+            if kind == "dir":
+                continue
+            if kind == "link":
+                os.symlink(m.linkname, rel[-1], dir_fd=dfd)
+                continue
+            fd = os.open(rel[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dfd)
+            try:
+                src = tf.extractfile(m)
+                while True:
+                    chunk = src.read(1 << 20)
+                    if not chunk:
+                        break
+                    view = memoryview(chunk)
+                    while view:
+                        view = view[os.write(fd, view):]
+                os.fchmod(fd, 0o555 if m.mode & 0o111 else 0o444)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(dfd)
+    for parts in sorted(dir_paths, key=len, reverse=True):
+        dfd = open_rel(c, root_fd, base, list(parts), False)
+        try:
+            os.fchmod(dfd, 0o555)
+        finally:
+            os.close(dfd)
+
+
+def cmd_install_tarball(c, args):
+    digest, rest, i = None, [], 0
+    while i < len(args):
+        if args[i] == "--digest" and i + 1 < len(args) and digest is None:
+            digest = args[i + 1]
+            i += 2
+        else:
+            rest.append(args[i])
+            i += 1
+    if digest is None or len(rest) != 1:
+        usage("install-tarball --digest sha256:HEX|sha512:HEX DEST   (the tar.gz on stdin)")
+    if not DIGEST_ARG.fullmatch(digest):
+        usage("--digest must be sha256: with 64 or sha512: with 128 lowercase hex digits")
+    comps = file_target(c, rest[0])
+    logical = components(rest[0], "path")
+    if not (len(logical) == 5 and tuple(logical[:4]) == TOOLS_PARENT and TOOLS_NAME.fullmatch(logical[4])):  # before any walk or read of stdin
+        refuse("%s is not /usr/local/lib/temper-tools/<apache-maven-X|zulu...>, the one directory install-tarball makes" % rest[0])
+    import hashlib  # lazily: only this verb needs it
+    algo, want = digest.split(":")
+    data = sys.stdin.buffer.read()
+    got = hashlib.new(algo, data).hexdigest()
+    if got != want:
+        refuse("the %s of the archive is %s, not %s" % (algo, got, want))
+    tf, plan = tarball_plan(data, logical[4])
+    parent = open_parent(c, comps)
+    tmp = ".root-io.%d.dir" % os.getpid()
+    base = rest[0].rsplit("/", 1)[0] + "/" + tmp
+    made = None
+    try:
+        try:
+            os.stat(comps[-1], dir_fd=parent, follow_symlinks=False)
+            refuse("%s exists: install-tarball never replaces or writes into it" % rest[0])
+        except FileNotFoundError:
+            pass
+        what = changing("new directory %s" % base)
+        try:
+            os.mkdir(tmp, 0o700, dir_fd=parent)
+        except FileExistsError:
+            unchanged(what)
+            refuse("%s already exists (left by an earlier killed run?); root-io never writes through or over it" % base)
+        made = tmp
+        root_fd = c.walker.open_at(parent, tmp, base, 0, True)
+        try:
+            os.fchmod(root_fd, 0o755)
+            unpack_tarball(c, tf, plan, root_fd, base)
+            changing("installed %s" % rest[0])
+            os.rename(tmp, comps[-1], src_dir_fd=parent, dst_dir_fd=parent)
+            made = None
+            os.fchmod(root_fd, 0o555)
+            os.fsync(parent)
+        except BaseException:
+            if made is not None:
+                try:
+                    wipe_writable(c.walker, root_fd)
+                    os.rmdir(tmp, dir_fd=parent)
+                except OSError:
+                    pass
+            raise
+        finally:
+            os.close(root_fd)
+    except OSError as e:
+        raise Done(FAIL, "FAIL: cannot install %s: %s" % (rest[0], e.strerror))
+    finally:
+        os.close(parent)
+    sys.stdout.write("installed %d entries into %s\n" % (len(plan), rest[0]))
+    return OK
+
+
 def cmd_show(c, args):
     opts = {"--src": None, "--commit": None, "--subdir": None}
     listing, rest, i = False, [], 0
@@ -1732,7 +1909,7 @@ def cmd_host_exec(c, args):
 
 
 COMMANDS = {"canon": cmd_canon, "read": cmd_read, "write": cmd_write, "mkdir": cmd_mkdir, "install-from-commit": cmd_install, "show-from-commit": cmd_show,
-            "host-read": cmd_host_read, "host-exec": cmd_host_exec, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive,
+            "host-read": cmd_host_read, "host-exec": cmd_host_exec, "ledger-append": cmd_ledger_append, "remove": cmd_remove, "symlink": cmd_symlink, "install-archive": cmd_install_archive, "install-tarball": cmd_install_tarball,
             "is-ancestor": cmd_is_ancestor, "exchange": cmd_exchange, "checkout-state": cmd_checkout_state}
 
 

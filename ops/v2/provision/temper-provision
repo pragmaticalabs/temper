@@ -97,6 +97,8 @@ DROPIN_TEXT = "Match User %s\nAuthorizedKeysFile %s/%%u\n%s" % (TEMPER, KEY_DIR,
 # The tunnel key's line: a transport only. `restrict` drops pty, agent, X11 and rc; `port-forwarding` re-enables forwards, so `permitlisten` limits -R to the
 # controller port (-L, -D and -W are refused by the drop-in's AllowTcpForwarding remote); any command runs nologin, which `ssh -N` never asks for.
 CONTROLLER = "127.0.0.1:8443"
+TOOLS_ROOT = "/usr/local/lib/temper-tools"  # the root of ops/v2/provision/toolchain (#330): root-io's install-tarball makes directories below it and nowhere else
+TOOLCHAIN_BIN = {"maven": "mvn", "java": "java"}  # the command each toolchain kind provides: its postcondition resolves it at <root>/<name>/bin/<command>
 TUNNEL_OPTIONS = 'restrict,port-forwarding,permitlisten="%s",command="/usr/sbin/nologin"' % CONTROLLER
 HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # the ledger id grammar (C-LEDGER-FORM)
 TERMS_PATH = INPUT_DIR + "/terms"
@@ -109,7 +111,7 @@ FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 REAL_TOOLS = {"getent": "/usr/bin/getent", "apt-get": "/usr/bin/apt-get", "dpkg-query": "/usr/bin/dpkg-query",
               "useradd": "/usr/sbin/useradd", "usermod": "/usr/sbin/usermod", "loginctl": "/usr/bin/loginctl",
               "visudo": "/usr/sbin/visudo", "systemctl": "/usr/bin/systemctl", "sshd": "/usr/sbin/sshd", "setpriv": "/usr/bin/setpriv",
-              "git": "/usr/bin/git", "mv": "/usr/bin/mv", "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test", "find": "/usr/bin/find", "python3": "/usr/bin/python3"}
+              "git": "/usr/bin/git", "curl": "/usr/bin/curl", "mv": "/usr/bin/mv", "mkdir": "/usr/bin/mkdir", "test": "/usr/bin/test", "find": "/usr/bin/find", "python3": "/usr/bin/python3"}
 # the real flags each tool must advertise (`<tool> --help`), checked before any write. apt-get is checked for its `install` command: apt 2.8 lists no options in --help, so `-y` is not there to be found
 FLAGS = {"useradd": ("--create-home", "--shell", "--comment", "--password", "--system", "--no-create-home"),
          "usermod": ("--add-subuids", "--add-subgids"), "visudo": ("--check", "--file"),
@@ -620,6 +622,82 @@ def plan_packages(ctx, s):
 
 def act_packages(ctx, s):
     ctx.run("apt-get", "install", "-y", "--allow-downgrades", *PACKAGES, *docker_pins())
+
+
+def toolchain_rows(ctx):
+    """[(kind, name, url, digest)] of the commit's provision/toolchain (the ONE definition: the agent builds the job unit's PATH and JAVA_HOME from the same file); its `root` must be TOOLS_ROOT, which root-io pins."""
+    root, rows = None, []
+    for line in source_bytes(ctx, "provision/toolchain").decode("utf-8", "replace").splitlines():
+        f = line.split("#", 1)[0].split()
+        if not f:
+            continue
+        if f[0] == "root" and len(f) == 2:
+            root = f[1]
+        elif f[0] in TOOLCHAIN_BIN and len(f) == 4 and "/" not in f[1] and f[3].split(":")[0] in ("sha256", "sha512"):
+            rows.append(tuple(f))
+        else:
+            raise Refuse("provision/toolchain: not `root DIR` or `maven|java NAME URL sha256|sha512:HEX`: %r" % line)
+    if root != TOOLS_ROOT or sorted(r[0] for r in rows) != sorted(TOOLCHAIN_BIN):
+        raise Refuse("provision/toolchain must name root %s and exactly one maven and one java line" % TOOLS_ROOT)
+    return rows
+
+
+def toolchain_gaps(ctx, rows):
+    """([rows whose directory is absent], [REFUSE texts]): a tool resolves when <root>/<name>/bin/<command> is an executable file; a directory that is present without it is foreign (root-io never replaces one)."""
+    absent, refused = [], []
+    for kind, name, url, digest in rows:
+        dest, cmd = "%s/%s" % (TOOLS_ROOT, name), "%s/%s/bin/%s" % (TOOLS_ROOT, name, TOOLCHAIN_BIN[kind])
+        if exists(ctx, cmd):
+            if not mode_of(ctx, cmd)[0] & 0o111:
+                refused.append("%s is not executable" % cmd)
+        elif exists(ctx, dest):
+            refused.append("%s exists and holds no %s" % (dest, cmd))
+        else:
+            absent.append((kind, name, url, digest))
+    return absent, refused
+
+
+def git_installed(ctx):
+    """the installed git package's version, None when it is not installed (recorded in the plan output, never pinned: superseded versions vanish from the archive)."""
+    row = package_row(ctx, "git")
+    return row[1] if row is not None and row[0] == b"ii" else None
+
+
+def plan_toolchain(ctx, s):
+    rows = toolchain_rows(ctx)
+    absent, refused = toolchain_gaps(ctx, rows)
+    if refused:
+        return "REFUSE", "; ".join(refused), ""
+    git = git_installed(ctx)
+    if not absent and git is not None:
+        return "SKIP", "%s resolve below %s; git %s" % (", ".join("%s (%s)" % (TOOLCHAIN_BIN[r[0]], r[1]) for r in rows), TOOLS_ROOT, git), ""
+    if absent and not os.path.exists(ctx.tool("curl")):
+        return "REFUSE", "curl is not at %s: the toolchain tarballs cannot be fetched" % ctx.tool("curl"), ""
+    parts = ["fetch and install " + r[1] for r in absent] + ([] if git is not None else ["apt-get install -y git"])
+    return "DO", "; ".join(parts) + " (git: by package name, version recorded here, not pinned)", "rm -r " + " ".join("%s/%s" % (TOOLS_ROOT, r[1]) for r in absent) + " (only if absent before)"
+
+
+def fetch(ctx, url):
+    r = subprocess.run([ctx.tool("curl"), "--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--proto-redir", "=https", "--max-time", "900", "--", url],
+                       env={"PATH": FIXED_PATH, "LC_ALL": "C"}, stdin=subprocess.DEVNULL, capture_output=True, check=False)
+    if r.returncode != 0:
+        raise Failed("curl %s: rc %d: %s" % (url, r.returncode, r.stderr.decode("utf-8", "replace").strip()[:200]))
+    return r.stdout
+
+
+def act_toolchain(ctx, s):
+    rows = toolchain_rows(ctx)
+    absent, _ = toolchain_gaps(ctx, rows)
+    if git_installed(ctx) is None:
+        ctx.run("apt-get", "install", "-y", "git")
+    if absent:
+        check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", TOOLS_ROOT), "mkdir " + TOOLS_ROOT)
+    for kind, name, url, digest in absent:
+        check(ctx, rio(ctx, "install-tarball", "--digest", digest, "%s/%s" % (TOOLS_ROOT, name), data=fetch(ctx, url)), "install-tarball " + name)
+    # the postcondition (#330): every command the job calls resolves at the toolchain paths; a run that cannot show it ends here, never at a job's `command not found`
+    left, refused = toolchain_gaps(ctx, rows)
+    if left or refused or git_installed(ctx) is None:
+        raise Failed("toolchain postcondition: %s" % ("; ".join(refused) or ", ".join("%s/%s" % (TOOLS_ROOT, r[1]) for r in left) or "git is not installed"))
 
 
 def plan_allow(ctx, s):
@@ -1224,6 +1302,7 @@ def act_seed(ctx, s):
 
 STEPS = [
     ("packages", plan_packages, act_packages),
+    ("toolchain", plan_toolchain, act_toolchain),
     ("allow-lists", plan_allow, act_allow),
     ("user-temper", plan_user_temper, act_user_temper),
     ("linger", plan_linger, act_linger),

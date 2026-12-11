@@ -17,6 +17,8 @@ import java.util.stream.Stream;
 
 import com.sun.net.httpserver.HttpServer;
 import org.pragmatica.temper.v2.ops.HermeticProcess;
+import org.pragmatica.temper.v2.ops.TarFixture;
+import org.pragmatica.temper.v2.ops.TarFixture.E;
 
 
 /// A fake root for `temper-provision`: `root/` is the host's `/`, `tools/` holds fake `getent`, `useradd`, `apt-get` and the rest
@@ -102,6 +104,7 @@ final class ProvisionFixture {
         Files.createDirectories(src.resolve("ops/v2/provision/terms"));
         Files.writeString(src.resolve("ops/v2/provision/terms/" + HOST + ".toml"), TERMS);
         Files.writeString(src.resolve("ops/v2/provision/mirrors.txt"), "pragmaticalabs/pragmatica\npragmaticalabs/temper\n");
+        writeToolchain();
         writeSeedHost();
         Files.createDirectories(src.resolve("v2/temper-terms/src/main/python"));  // the tree `temper-install terms` installs under LIB/terms; the provisioner installs it before seed-host
         Files.writeString(src.resolve(TERMS_PROGRAM), "#!/usr/bin/python3 -I\n# temper-terms, stand-in\n");
@@ -118,6 +121,27 @@ final class ProvisionFixture {
         git("config", "gc.autoDetach", "false");
         git("add", ".");
         git("-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "fixture");
+    }
+
+    static final String MAVEN = "apache-maven-9.9.9";
+    static final String JDK = "zulu25.9.9-ca-jdk25.9.9-linux_x64";
+
+    /// The commit's toolchain definition (#330): the real file's shape, the two tools at fixture names, each a tiny tarball (`bin/mvn`, `bin/java`, one relative link) whose digest the
+    /// definition carries; the fake `curl` serves them from <work>/tarballs. Digest algorithms as in the real file: sha512 for maven, sha256 for java.
+    private void writeToolchain() throws IOException, InterruptedException {
+        try {
+            var maven = TarFixture.tarGz(E.exec(MAVEN + "/bin/mvn", "#!/bin/sh\n"), E.file(MAVEN + "/lib/a.jar", "J"), E.link(MAVEN + "/lib/b.jar", "a.jar"));
+            var jdk = TarFixture.tarGz(E.exec(JDK + "/bin/java", "#!/bin/sh\n"), E.file(JDK + "/legal/x", "L"), E.link(JDK + "/legal/y", "x"));
+
+            Files.createDirectories(work.resolve("tarballs"));
+            Files.write(work.resolve("tarballs/" + MAVEN + "-bin.tar.gz"), maven);
+            Files.write(work.resolve("tarballs/" + JDK + ".tar.gz"), jdk);
+            Files.writeString(src.resolve("ops/v2/provision/toolchain"), "# fixture toolchain\nroot /usr/local/lib/temper-tools\n"
+                                                                         + "maven " + MAVEN + " https://example.invalid/" + MAVEN + "-bin.tar.gz " + TarFixture.digest("SHA-512", maven) + "\n"
+                                                                         + "java " + JDK + " https://example.invalid/" + JDK + ".tar.gz " + TarFixture.digest("SHA-256", jdk) + "\n");
+        } catch (Exception e) {
+            throw new IOException(e);
+        }
     }
 
     String tip() throws IOException, InterruptedException {
@@ -245,6 +269,12 @@ final class ProvisionFixture {
                 echo "sudo $* PATH=$PATH" >> "$WORK/sudo-calls.log"
                 if [ -e "$WORK/sudo.$3" ]; then command -p cat "$WORK/sudo.$3"; exit 0; fi  # the reader runs tools with PATH = the tool dir alone
                 echo "User $3 is not allowed to run sudo on fixture." ; exit 1
+                """);
+        // the toolchain step's download: the tarball named like the URL's last segment, from <work>/tarballs; `curl.fail` makes it fail like a dead network
+        tool("curl", """
+                echo "curl ${!#}" >> "$TRACE"
+                [ -e "$WORK/curl.fail" ] && { echo "curl: (6) Could not resolve host" >&2; exit 6; }
+                exec /bin/cat "$WORK/tarballs/$(basename "${!#}")"
                 """);
         tool("test", "exec /usr/bin/test \"$@\"\n");
         // `find /var/spool/cron -mindepth 2 -maxdepth 2 -path /var/spool/cron/crontabs/* -type f -printf '%u\t%f\0'`: the owner is the file's name unless
