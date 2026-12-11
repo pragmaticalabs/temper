@@ -143,7 +143,7 @@ public sealed interface VerdictRules {
     }
 
     /// Rule 3, clauses in this order: the exit's own `lost(r)`; a run that would not pass inside a kill window the run's limit
-    /// does not explain; `oom` with no window of the run's own; a stop no cancel asked for (C-V1).
+    /// does not explain; `oom` with no window of the run's own (`unreadable` proves none); a stop no cancel asked for (C-V1).
     private static Option<Verdict> lost(TicketRecord record) {
         return lostExit(record).orElse(() -> lostInWindow(record))
                        .orElse(() -> lostOomWithoutOwnWindow(record))
@@ -170,7 +170,7 @@ public sealed interface VerdictRules {
     }
 
     private static boolean isNoneOrOther(WindowKills window) {
-        return window == WindowKills.NONE || window == WindowKills.OTHER;
+        return window == WindowKills.NONE || window == WindowKills.OTHER || window == WindowKills.UNREADABLE;
     }
 
     private static Option<Verdict> lostSignal(TicketRecord record) {
