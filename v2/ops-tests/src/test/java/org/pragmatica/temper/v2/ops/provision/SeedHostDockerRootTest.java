@@ -105,6 +105,7 @@ class SeedHostDockerRootTest {
     private void assertNearLegacyUnitIsRefused(String extra, boolean append) throws Exception {
         assertThat(fx.apply().rc()).isZero();
         fx.reboot();
+        fx.resetLogs();
 
         var unit = fx.root.resolve(UNIT);
         var legacy = Files.readString(unit).replace(SeedHostFixture.dockerRoot(), "%h/.local/share/docker");

@@ -358,6 +358,7 @@ class Walker:
             self.race = None
             os.mkdir(name, 0o755, dir_fd=parent)
             fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            os.fchmod(fd, 0o755)  # exact whatever the umask
             os.close(os.open("victim", os.O_WRONLY | os.O_CREAT, 0o644, dir_fd=fd))
             os.close(fd)
 
