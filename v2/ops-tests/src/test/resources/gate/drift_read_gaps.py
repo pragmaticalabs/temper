@@ -1503,7 +1503,7 @@ def ledger_rules_field_3_folds_the_exceptions_file_and_any_change_of_it_is_refus
     c15_host(TWO_ROWS)  # the 12-09 line (plain md5 of the rows) on a host that now holds rows: refused
     raises(m.Refused, m.ledger_rules, m.Obs(), C15_REV, False)
 
-CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron", "plant_admins", "plant_ledger", "six_field_line", "polkit_file_principals", "plant_exceptions", "plant_geo", "plant_shell", "rule", "plant_groups", "reached_by", "plant_geo_and_bob", "c15", "plant_installed", "c15_host", "folded")}
+CHECKS = {k: v for k, v in sorted(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == "__main__" and k not in ("R", "plant_run", "raises", "eq", "plant_empty_cron", "plant_pid_ns", "plant_view", "plant_polkit", "plant_cron", "plant_admins", "plant_ledger", "six_field_line", "polkit_file_principals", "plant_exceptions", "_guarded_host_read", "plant_geo", "plant_shell", "rule", "plant_groups", "reached_by", "plant_geo_and_bob", "c15", "plant_installed", "c15_host", "folded")}
 
 if sys.argv[2] == "--list":
     print("\n".join(CHECKS))
