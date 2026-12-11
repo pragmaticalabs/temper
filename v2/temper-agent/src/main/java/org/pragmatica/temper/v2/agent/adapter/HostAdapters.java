@@ -102,9 +102,10 @@ public sealed interface HostAdapters {
                                         .redirectOutput(file.toFile())
                                         .start())
                      .flatMap(process -> exitWithin(process, argv, limit))
-                     .flatMap(exit -> Result.lift(notRun(argv),
-                                                  () -> Files.readString(file))
-                                            .map(text -> CommandOutput.commandOutput(exit, text)));
+                     .flatMap(exit -> streamed(file,
+                                               notRun(argv)).flatMap(content -> decoded(content,
+                                                                                        notRun(argv)))
+                                              .map(text -> CommandOutput.commandOutput(exit, text)));
     }
 
     /// The process under the environment given: the child's variables are set on the builder, nowhere else.
@@ -175,20 +176,15 @@ public sealed interface HostAdapters {
     }
 
     private static Result<String> decodedNoFollow(Path file, Fn1<HostError, Throwable> failure) {
-        return Result.lift(failure,
-                           (ThrowingFn0<InputStream>)() -> Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS))
-                     .flatMap(in -> closed(in,
-                                           Result.lift(failure,
-                                                       (ThrowingFn0<String>)() -> StandardCharsets.UTF_8.newDecoder()
-                                                                                                        .decode(ByteBuffer.wrap(in.readAllBytes()))
-                                                                                                        .toString()),
-                                           failure));
+        return streamed(file, failure, LinkOption.NOFOLLOW_LINKS).flatMap(content -> decoded(content, failure));
     }
 
-    /// The stream is closed on every way out of its read; a read that failed is the failure returned, a close that failed after a good read is.
-    private static Result<String> closed(InputStream in, Result<String> read, Fn1<HostError, Throwable> failure) {
-        return Result.lift(failure, in::close).fold(closeFailure -> read.flatMap(_ -> closeFailure.<String> result()),
-                                                    _ -> read);
+    /// The text of the bytes, strict UTF-8 (a malformed byte is the read's failure, as `Files.readString` made it).
+    private static Result<String> decoded(byte[] content, Fn1<? extends Cause, ? super Throwable> failure) {
+        return Result.lift(failure,
+                           (ThrowingFn0<String>)() -> StandardCharsets.UTF_8.newDecoder()
+                                                                            .decode(ByteBuffer.wrap(content))
+                                                                            .toString());
     }
 
     private static Result<Option<String>> find(Path root, String path) {
@@ -233,10 +229,11 @@ public sealed interface HostAdapters {
     /// which is `none`. Every other `IOException` (`AccessDeniedException` under a directory that cannot be entered, a
     /// directory read as a file, an I/O error) stays `Unreadable`. `HostReadThreeWayTest` pins both sides.
     private static Result<Option<String>> readIfPresent(Path file, String path) {
-        return Result.lift(readFailure(path),
-                           () -> Files.readString(file))
-                     .fold(HostAdapters::absentIsAnAnswer,
-                           text -> success(some(text)));
+        return streamed(file,
+                        readFailure(path)).flatMap(content -> decoded(content,
+                                                                      readFailure(path)))
+                       .fold(HostAdapters::absentIsAnAnswer,
+                             text -> success(some(text)));
     }
 
     /// The attributes of a path, by a read that can fail (never a file-existence probe, which answers `false` for a path it cannot
@@ -251,16 +248,14 @@ public sealed interface HostAdapters {
     /// the bytes, not a decoded text) and for the agent's own sealed record read back to be forced again. It sits here, beside
     /// `attributes`, because `Files.read*` is refused anywhere else outside the seam (the access gate names this adapter file).
     static Result<byte[]> bytes(Path file, Fn1<Cause, Throwable> failure) {
-        return Result.lift(failure, () -> Files.readAllBytes(file));
+        return streamed(file, failure);
     }
 
     /// The bytes of a file as written, by an open that does not follow a link in its last name, with the caller's own failure: for the
     /// archive's `reports.xml`, whose entries are the report files the run wrote (a link is never read). It sits here beside `bytes`
     /// because a stream's `readAllBytes` is refused anywhere else outside the seam (the access gate names this adapter file).
     static Result<byte[]> bytesNoFollow(Path file, Fn1<Cause, Throwable> failure) {
-        return openedNoFollow(file, failure).flatMap(input -> closedAfter(input,
-                                                                          Result.lift(failure, input::readAllBytes),
-                                                                          failure));
+        return streamed(file, failure, LinkOption.NOFOLLOW_LINKS);
     }
 
     /// The bytes of a file appended to the target stream, by an open that does not follow a link in its last name: the file streams
@@ -276,12 +271,33 @@ public sealed interface HostAdapters {
     /// A file opened without following a link at the leaf: the host reads above, and the test reports `ReportCounter` counts (build output under a
     /// ticket's workspace, not host text), so no read outside this adapter needs an exemption from the host-read gate.
     static Result<InputStream> openedNoFollow(Path file, Fn1<Cause, Throwable> failure) {
-        return Result.lift(failure,
-                           (ThrowingFn0<InputStream>)() -> Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS));
+        return opened(file, failure, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    /// THE whole-file read of the agent (R-DRIFT-1): one open, streamed to its end. A read sized by the file's reported size (the JDK's
+    /// whole-file helpers) is never made: a /proc/sys file reports size 0 and its sysctl handler (proc_dointvec) answers end-of-file at any
+    /// offset after 0, so such a read returned the first byte only on JDK 25 (`6` of `67584`, bigboy 2026-12-11) and the drift read failed
+    /// at every poll. A stream asks for a full buffer at offset 0. `SysctlFileReadsWholeTest` reads a real /proc/sys file; the access gate
+    /// (`HostReadGateTest`) keeps this the one file read of the agent.
+    private static Result<byte[]> streamed(Path file,
+                                           Fn1<? extends Cause, ? super Throwable> failure,
+                                           LinkOption... options) {
+        return opened(file, failure, options).flatMap(input -> closedAfter(input,
+                                                                           Result.lift(failure, input::readAllBytes),
+                                                                           failure));
+    }
+
+    /// The one open of a file for reading.
+    private static Result<InputStream> opened(Path file,
+                                              Fn1<? extends Cause, ? super Throwable> failure,
+                                              LinkOption... options) {
+        return Result.lift(failure, (ThrowingFn0<InputStream>)() -> Files.newInputStream(file, options));
     }
 
     /// The stream is closed on every way out of its read; a read that failed is the failure returned, a close that failed after a good read is.
-    private static <T> Result<T> closedAfter(InputStream input, Result<T> read, Fn1<Cause, Throwable> failure) {
+    private static <T> Result<T> closedAfter(InputStream input,
+                                             Result<T> read,
+                                             Fn1<? extends Cause, ? super Throwable> failure) {
         return Result.lift(failure, input::close).fold(closeFailure -> read.flatMap(_ -> closeFailure.<T> result()),
                                                        _ -> read);
     }

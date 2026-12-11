@@ -11,6 +11,7 @@ import org.pragmatica.temper.v2.agent.adapter.AgentSeams;
 import org.pragmatica.temper.v2.agent.adapter.DriftSource;
 import org.pragmatica.temper.v2.agent.adapter.HostDrift;
 import org.pragmatica.temper.v2.agent.adapter.HostPollSource;
+import org.pragmatica.temper.v2.agent.adapter.LoggedDrift;
 import org.pragmatica.temper.v2.agent.adapter.Refusals;
 import org.pragmatica.temper.v2.agent.memory.Cgroups;
 import org.pragmatica.temper.v2.agent.seam.HostPath;
@@ -107,6 +108,7 @@ class DriftIsReadAtEveryPollTest {
 
         DriftSource wired = ((HostPollSource) loop.source()).drift();
 
-        assertThat(wired).isInstanceOf(HostDrift.class);
+        assertThat(wired).as("<<the drift read is journaled when it fails (R-DRIFT-1, #314)>>").isInstanceOf(LoggedDrift.class);
+        assertThat(((LoggedDrift) wired).source()).isInstanceOf(HostDrift.class);
     }
 }
