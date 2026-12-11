@@ -273,7 +273,9 @@ public sealed interface HostAdapters {
                                                                           failure));
     }
 
-    private static Result<InputStream> openedNoFollow(Path file, Fn1<Cause, Throwable> failure) {
+    /// A file opened without following a link at the leaf: the host reads above, and the test reports `ReportCounter` counts (build output under a
+    /// ticket's workspace, not host text), so no read outside this adapter needs an exemption from the host-read gate.
+    static Result<InputStream> openedNoFollow(Path file, Fn1<Cause, Throwable> failure) {
         return Result.lift(failure,
                            (ThrowingFn0<InputStream>)() -> Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS));
     }

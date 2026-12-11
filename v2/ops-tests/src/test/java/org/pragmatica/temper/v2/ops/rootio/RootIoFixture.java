@@ -158,6 +158,12 @@ final class RootIoFixture {
             return this;
         }
 
+        /// The test seam makes the directory `name` (0755, a file inside) just before the mkdir of `name` runs: the window a check-then-make would have.
+        Call mkdirRace(String name) {
+            seam.addAll(List.of("--seam-mkdir-race", name));
+            return this;
+        }
+
         /// The test seam delivers SIGTERM to root-io itself right after the `n`th host change is noted and before it is made: a
         /// signal at a place the test chooses, no sleeping, no racing.
         Call termAfter(int n) {
@@ -191,6 +197,12 @@ final class RootIoFixture {
         /// The gid the test seam lets the group `temper` stand for (`--seam-gid`): a test cannot create the host's group.
         Call seamGid(int gid) {
             seam.addAll(List.of("--seam-gid", Integer.toString(gid)));
+            return this;
+        }
+
+        /// The uid the test seam lets the user `temper` stand for (`--seam-owner`): a test cannot create the host's user.
+        Call seamOwner(int uid) {
+            seam.addAll(List.of("--seam-owner", Integer.toString(uid)));
             return this;
         }
 

@@ -290,10 +290,37 @@ class HostReadGateTest {
         assertThat(hits(PARSE, outsideTheManifest(sources(MAIN)), PARSER_HOMES)).isEmpty();
     }
 
-    /// `ReportCounter` opens test reports (build output in a ticket's workspace, not host text) and closes what it opens; the
-    /// parse patterns still apply to it.
+    /// A read of a resource packed in the agent's own jar (`X.class.getResourceAsStream(..).readAllBytes()`) is classpath, not host:
+    /// that span is blanked (newlines kept, so line numbers hold) before the access pattern runs. The resource name holds no
+    /// parenthesis and no newline, so no call (and no comment spanning lines) can sit inside the blanked span. Every other read in a
+    /// non-seam file is a hit, whatever the file is called; only `HostAdapters` (the seam's adapter) is exempt as a file, and no call site is.
+    private static final Pattern CLASSPATH_READ = Pattern.compile("\\.\\s*class\\s*\\.\\s*getResourceAsStream\\s*\\([^()\\n]*\\)\\s*\\.\\s*readAllBytes\\s*\\(\\s*\\)");
+
+    private static String blankedClasspathReads(String text) {
+        return CLASSPATH_READ.matcher(text).replaceAll(found -> found.group().replaceAll("[^\\n]", " "));
+    }
+
+    private static List<String> accessHitsIn(Path file) throws IOException {
+        var lines = blankedClasspathReads(Files.readString(file)).split("\n", -1);
+        var found = new ArrayList<String>();
+
+        for (var i = 0; i < lines.length; i++) {
+            if (ACCESS.matcher(lines[i]).find()) {
+                found.add(file + ":" + (i + 1));
+            }
+        }
+        return found;
+    }
+
     private static List<String> accessHits(Path dir) throws IOException {
-        return hits(ACCESS, outsideTheSeam(sources(dir)), List.of("HostAdapters.java", "ReportCounter.java"));
+        var found = new ArrayList<String>();
+
+        for (var file : outsideTheSeam(sources(dir))) {
+            if (!file.getFileName().toString().equals("HostAdapters.java")) {
+                found.addAll(accessHitsIn(file));
+            }
+        }
+        return found;
     }
 
     @Test
@@ -336,6 +363,66 @@ class HostReadGateTest {
         guardClass(root, "ValueRead", "JsonMapper.builder().build().readValue(text, Ticket.class)");
 
         assertThat(accessHits(root)).isEmpty();
+    }
+
+    private static final String RESOURCE_READ = "new String(DockerRoot.class.getResourceAsStream(\"docker-root\")\n.readAllBytes(), UTF_8)";
+
+    private static void source(Path root, String name, String... lines) throws IOException {
+        Files.writeString(Files.createDirectories(root.resolve("adapter")).resolve(name + ".java"),
+                          "class " + name + " {\n" + String.join("\n", lines) + "\n}\n");
+    }
+
+    @Test
+    void aClasspathResourceReadAloneIsNotAHostRead(@TempDir Path root) throws IOException {
+        source(root, "DockerRoot", "Object a() { return " + RESOURCE_READ + "; }");
+
+        assertThat(accessHits(root)).isEmpty();
+    }
+
+    @Test
+    void aHostFileReadBesideAClasspathResourceReadIsRedWhateverTheFileIsCalled(@TempDir Path root) throws IOException {
+        source(root, "DockerRoot",
+               "Object a() { return " + RESOURCE_READ + "; }",
+               "Object b() { return Files.readAllLines(Path.of(\"/etc/passwd\")); }");
+
+        assertThat(accessHits(root)).hasSize(1).first().asString().endsWith("DockerRoot.java:4");
+    }
+
+    @Test
+    void aReadOnTheSameLineAsAClasspathResourceReadIsStillRed(@TempDir Path root) throws IOException {
+        source(root, "DockerRoot", "Object a() { return " + RESOURCE_READ + " + Files.readString(Path.of(\"/etc/passwd\")); }");
+
+        assertThat(accessHits(root)).hasSize(1);
+    }
+
+    @Test
+    void aReadBeforeAOneLineClasspathResourceReadOnTheSameLineIsStillRed(@TempDir Path root) throws IOException {
+        source(root, "DockerRoot",
+               "Object a() { return Files.readString(Path.of(\"/etc/passwd\")) + new String(X.class.getResourceAsStream(\"docker-root\").readAllBytes()); }");
+
+        assertThat(accessHits(root)).hasSize(1);
+    }
+
+    @Test
+    void aCommentInsideTheResourceCallHidesNoHostRead(@TempDir Path root) throws IOException {
+        source(root, "DockerRoot",
+               "Object a() { return // X.class.getResourceAsStream(",
+               " Files.readAllBytes(Path.of(\"/etc/passwd\"",
+               " // ).readAllBytes()",
+               " )); }",
+               "Object b() { return X.class.getResourceAsStream(/* */ Files.readAllBytes(Path.of(\"/etc/passwd\")) /* */).readAllBytes(); }");
+
+        // the passwd reads (lines 4 and 6) are hits; the unblanked resource call in the comment (line 3) is a hit too, never a cover
+        assertThat(accessHits(root)).anyMatch(hit -> hit.endsWith("DockerRoot.java:4")).anyMatch(hit -> hit.endsWith("DockerRoot.java:6"));
+    }
+
+    @Test
+    void noCallSiteIsExemptSoTheOldReportCounterOpenIsRed(@TempDir Path root) throws IOException {
+        source(root, "ReportCounter",
+               "Object a() { return Files.newInputStream(report, LinkOption.NOFOLLOW_LINKS); }",
+               "Object b() { var report = Path.of(\"/etc/passwd\"); return Files.newInputStream(report, LinkOption.NOFOLLOW_LINKS); }");
+
+        assertThat(accessHits(root)).hasSize(2);
     }
 
     @Test

@@ -49,6 +49,20 @@
     <build>
         <!-- The unit's ExecStart runs %h/.temper/agent/agent.jar: the build's runnable jar carries that name. -->
         <finalName>agent</finalName>
+        <!-- The rootless docker's data root has ONE definition, ops/v2/provision/docker-root (seed-host renders the unit from it): the drift check packs it
+             beside DockerRoot. Naming <resources> replaces the default, so src/main/resources is listed again. -->
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <resource>
+                <directory>../../ops/v2/provision</directory>
+                <includes>
+                    <include>docker-root</include>
+                </includes>
+                <targetPath>org/pragmatica/temper/v2/agent/adapter</targetPath>
+            </resource>
+        </resources>
         <plugins>
             <!-- The test jar carries `SealedRealRun`: the end-to-end test of `temper show` (module e2e-tests) reads the record the PRODUCTION seal made from a real run's reports (C-V279-R2 item 1). -->
             <plugin>

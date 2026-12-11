@@ -7,7 +7,8 @@
 /usr/local/lib/temper-v2.prev tree provision
 /home/temper top provision
 /home/temper/.temper/mirror tree provision
-/home/temper/.local/share/docker top seed-host
+# the next row is a literal of ops/v2/provision/docker-root (the one definition); InstallWritesCoverageTest.theDataRootRowEqualsTheOneDefinition is red when they differ
+/var/lib/temper-docker top seed-host
 /home/temper/.temper/out top seed-host
 /etc/passwd top provision
 /etc/group top provision

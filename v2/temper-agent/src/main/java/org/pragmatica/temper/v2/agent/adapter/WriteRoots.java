@@ -2,7 +2,6 @@ package org.pragmatica.temper.v2.agent.adapter;
 
 import java.util.List;
 
-import org.pragmatica.temper.v2.agent.drift.Rootless;
 import org.pragmatica.temper.v2.agent.unit.UnitArgv;
 
 
@@ -15,7 +14,7 @@ public sealed interface WriteRoots {
 
     /// The roots for the agent whose state dir is `stateDir`.
     static List<String> roots(String stateDir) {
-        return List.of(stateDir, Rootless.ROOT_DIR, JOB_TEMP);
+        return List.of(stateDir, DockerRoot.PATH, JOB_TEMP);
     }
 
     record unused() implements WriteRoots {}

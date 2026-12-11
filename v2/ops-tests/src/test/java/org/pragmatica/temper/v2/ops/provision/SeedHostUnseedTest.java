@@ -21,7 +21,7 @@ class SeedHostUnseedTest {
                                                       "etc/systemd/system/system.slice.d/90-temper.conf", "etc/systemd/system/user-1001.slice.d/90-temper.conf",
                                                       "etc/sysctl.d/90-temper-ports.conf", "etc/systemd/user/temper-docker.service.d/dockerd.conf");
     private static final List<String> LINKS = List.of("etc/systemd/user/default.target.wants/temper-docker.service", "srv/temper/m2-seed");
-    private static final List<String> DIRS = List.of("home/temper/.local/share/docker", "home/temper/.temper/out", "srv/temper", "srv/temper/m2-seed-empty");
+    private static final List<String> DIRS = List.of("var/lib/temper-docker", "home/temper/.temper/out", "srv/temper", "srv/temper/m2-seed-empty");
 
     @TempDir
     Path work;

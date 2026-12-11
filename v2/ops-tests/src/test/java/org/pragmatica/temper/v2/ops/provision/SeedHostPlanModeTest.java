@@ -44,6 +44,7 @@ class SeedHostPlanModeTest {
         Files.createDirectories(repo.resolve("ops/v2/provision/terms"));
         Files.writeString(repo.resolve("ops/v2/gate/rows/host-gates.rows"), ROWS);
         Files.writeString(repo.resolve("ops/v2/provision/terms/" + HOST + ".toml"), SeedHostFixture.termsText(java.util.Map.of()));
+        Files.writeString(repo.resolve("ops/v2/provision/docker-root"), Files.readString(SeedHostFixture.DOCKER_ROOT_SOURCE));
         git("add", "-A");
         git("commit", "-q", "-m", "c1");
         commit = git("rev-parse", "HEAD");

@@ -59,8 +59,8 @@ class SeedHostWriteTableTest {
         for (var row : fx.table()) {
             assertThat(row).hasSize(4);
             assertThat(row[1]).isIn("S2", "S3");
-            assertThat(row[2]).isIn("file", "dir", "link", "tdir", "ledger");
-            assertThat(row[3]).matches("(/|<home>/).*").doesNotContain("..");
+            assertThat(row[2]).isIn("file", "dir", "link", "tdir", "odir", "ledger");
+            assertThat(row[3]).matches("(/|<home>/|<docker-root>).*").doesNotContain("..");
         }
     }
 
@@ -119,7 +119,7 @@ class SeedHostWriteTableTest {
 
             rows.add(rel);
 
-            if (!List.of("dir", "tdir").contains(r[2])) {
+            if (!List.of("dir", "tdir", "odir").contains(r[2])) {
                 leaves.add(rel);
             }
         }

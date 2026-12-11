@@ -27,6 +27,6 @@ public record HostDrift(HostFiles files, HostTree tree, CommandRunner runner, Dr
     @Override
     public Result<DriftReading> read() {
         return terms.drift()
-                    .flatMap(read -> Drift.read(files, tree, runner, read));
+                    .flatMap(read -> Drift.read(files, tree, runner, read, DockerRoot.PATH));
     }
 }

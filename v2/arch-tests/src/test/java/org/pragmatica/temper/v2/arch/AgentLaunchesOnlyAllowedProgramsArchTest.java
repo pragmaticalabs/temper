@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /// - `journalctl`: `window/WindowReader.java:170`, the kernel journal read of the run window (CTO C-S4H-GC-POM-2: allowed);
 /// - `getent`: `seam/HostRecords.java:32`, the passwd record read (allowed);
 /// - `id`: `seam/HostRecords.java:52`, `id -Gn` for the group read (allowed);
-/// - `docker`: `drift/Rootless.java:23`, `docker info` of the rootless daemon (allowed);
+/// - `docker`: `drift/Rootless.java:24`, `docker info` of the rootless daemon (allowed);
 /// - `crontab`: `drift/EntryPoints.java:25`, `crontab -l` of the drift read (allowed).
 /// The scan is `ProgramHeads` (a tripwire on the places that name a program, not a proof); its own failure input is `ProgramHeadsTest`. The mutation driver (`agent.mutate`, its own program `MutateMain`) is outside the agent process.
 @AnalyzeClasses(packages = "org.pragmatica.temper.v2.agent", importOptions = ImportOption.DoNotIncludeTests.class)

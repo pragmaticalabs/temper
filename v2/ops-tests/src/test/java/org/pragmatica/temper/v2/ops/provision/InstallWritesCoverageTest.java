@@ -80,7 +80,7 @@ class InstallWritesCoverageTest {
 
             out.append(p.startsWith("\"") ? p.substring(1, p.length() - 1) : constant(text, p));
         }
-        return out.toString().replace("<home>", "/home/temper");
+        return out.toString().replace("<home>", "/home/temper").replace("<docker-root>", SeedHostFixture.dockerRoot());
     }
 
     /// `NAME = expr` or a tuple assignment `A, NAME, C = a, expr, c` (seed-host's round 2 binds LEDGER that way); tuple values carry no commas of their own
@@ -98,5 +98,12 @@ class InstallWritesCoverageTest {
             }
         }
         return "<unresolved " + name + ">";
+    }
+
+    /// install-writes holds the data root as a literal row (shipped data, read by the gate's drift-read, which has no `<docker-root>` token): THIS test is the enforcer
+    /// that the row equals ops/v2/provision/docker-root, the one definition.
+    @Test
+    void theDataRootRowEqualsTheOneDefinition() throws Exception {
+        assertThat(InstallWrites.rowsOf("seed-host")).as("<<install-writes names the data root of provision/docker-root>>").contains(SeedHostFixture.dockerRoot());
     }
 }
