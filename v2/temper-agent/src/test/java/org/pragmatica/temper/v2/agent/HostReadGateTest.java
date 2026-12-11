@@ -290,11 +290,52 @@ class HostReadGateTest {
         assertThat(hits(PARSE, outsideTheManifest(sources(MAIN)), PARSER_HOMES)).isEmpty();
     }
 
-    /// `ReportCounter` opens test reports (build output in a ticket's workspace, not host text) and closes what it opens; the
-    /// parse patterns still apply to it. `DockerRoot` reads the `docker-root` resource packed in the agent's own jar (the one
-    /// definition of the docker data root, issue #314), not host text.
+    /// A read of a resource packed in the agent's own jar (`X.class.getResourceAsStream(..).readAllBytes()`) is classpath, not host:
+    /// that span is blanked (newlines kept, so line numbers hold) before the access pattern runs. Every other read in a non-seam file
+    /// is a hit, whatever the file is called; only `HostAdapters` (the seam's adapter) is exempt as a file.
+    private static final Pattern CLASSPATH_READ = Pattern.compile("\\.\\s*class\\s*\\.\\s*getResourceAsStream\\s*\\([^)]*\\)\\s*\\.\\s*readAllBytes\\s*\\(\\s*\\)");
+    /// The one raw read outside the seam, exempt by CALL SITE (file name + the call's text), not by file: `ReportCounter` opens a
+    /// test report under a ticket's workspace (build output the agent counts, not host text; `HostFiles` answers for named host paths and cannot
+    /// open an arbitrary report). A second read in that file is a hit.
+    private static final List<String> CALL_SITES = List.of("ReportCounter.java|Files.newInputStream(report, LinkOption.NOFOLLOW_LINKS)");
+
+    private static String blankedClasspathReads(String text) {
+        return CLASSPATH_READ.matcher(text).replaceAll(found -> found.group().replaceAll("[^\\n]", " "));
+    }
+
+    /// The line with every exempt call of this file taken out: what is left is tested, so a second read on the same line is a hit.
+    private static String withoutExemptCalls(Path file, String line) {
+        var rest = line;
+
+        for (var site : CALL_SITES) {
+            var parts = site.split("\\|", 2);
+
+            rest = parts[0].equals(file.getFileName().toString()) ? rest.replace(parts[1], "") : rest;
+        }
+        return rest;
+    }
+
+    private static List<String> accessHitsIn(Path file) throws IOException {
+        var lines = blankedClasspathReads(Files.readString(file)).split("\n", -1);
+        var found = new ArrayList<String>();
+
+        for (var i = 0; i < lines.length; i++) {
+            if (ACCESS.matcher(withoutExemptCalls(file, lines[i])).find()) {
+                found.add(file + ":" + (i + 1));
+            }
+        }
+        return found;
+    }
+
     private static List<String> accessHits(Path dir) throws IOException {
-        return hits(ACCESS, outsideTheSeam(sources(dir)), List.of("HostAdapters.java", "ReportCounter.java", "DockerRoot.java"));
+        var found = new ArrayList<String>();
+
+        for (var file : outsideTheSeam(sources(dir))) {
+            if (!file.getFileName().toString().equals("HostAdapters.java")) {
+                found.addAll(accessHitsIn(file));
+            }
+        }
+        return found;
     }
 
     @Test
@@ -337,6 +378,46 @@ class HostReadGateTest {
         guardClass(root, "ValueRead", "JsonMapper.builder().build().readValue(text, Ticket.class)");
 
         assertThat(accessHits(root)).isEmpty();
+    }
+
+    private static final String RESOURCE_READ = "new String(DockerRoot.class.getResourceAsStream(\"docker-root\")\n.readAllBytes(), UTF_8)";
+
+    private static void source(Path root, String name, String... lines) throws IOException {
+        Files.writeString(Files.createDirectories(root.resolve("adapter")).resolve(name + ".java"),
+                          "class " + name + " {\n" + String.join("\n", lines) + "\n}\n");
+    }
+
+    @Test
+    void aClasspathResourceReadAloneIsNotAHostRead(@TempDir Path root) throws IOException {
+        source(root, "DockerRoot", "Object a() { return " + RESOURCE_READ + "; }");
+
+        assertThat(accessHits(root)).isEmpty();
+    }
+
+    @Test
+    void aHostFileReadBesideAClasspathResourceReadIsRedWhateverTheFileIsCalled(@TempDir Path root) throws IOException {
+        source(root, "DockerRoot",
+               "Object a() { return " + RESOURCE_READ + "; }",
+               "Object b() { return Files.readAllLines(Path.of(\"/etc/passwd\")); }");
+
+        assertThat(accessHits(root)).hasSize(1).first().asString().endsWith("DockerRoot.java:4");
+    }
+
+    @Test
+    void aReadOnTheSameLineAsAClasspathResourceReadIsStillRed(@TempDir Path root) throws IOException {
+        source(root, "DockerRoot", "Object a() { return " + RESOURCE_READ + " + Files.readString(Path.of(\"/etc/passwd\")); }");
+
+        assertThat(accessHits(root)).hasSize(1);
+    }
+
+    @Test
+    void theReportCounterOpenIsExemptByItsCallSiteAndAnyOtherReadInThatFileIsRed(@TempDir Path root) throws IOException {
+        source(root, "ReportCounter",
+               "Object a() { return Files.newInputStream(report, LinkOption.NOFOLLOW_LINKS); }",
+               "Object b() { return Files.readAllLines(Path.of(\"/etc/passwd\")); }",
+               "Object c() { return Files.newInputStream(Path.of(\"/etc/passwd\")); }");
+
+        assertThat(accessHits(root)).hasSize(2).allMatch(hit -> !hit.endsWith("ReportCounter.java:2"));
     }
 
     @Test

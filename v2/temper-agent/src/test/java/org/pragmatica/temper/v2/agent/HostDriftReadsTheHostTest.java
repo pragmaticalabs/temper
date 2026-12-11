@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.adapter.DockerRoot;
 import org.pragmatica.temper.v2.agent.adapter.HostDrift;
 import org.pragmatica.temper.v2.agent.drift.DriftTerms;
 
@@ -40,5 +41,21 @@ class HostDriftReadsTheHostTest {
         var failing = source(DriftFixture.clean(dir), Causes.cause("the terms file is absent").result());
 
         assertThat(failing.read().isFailure()).isTrue();
+    }
+
+    @Test
+    void aDaemonOnTheAgentsPackedDockerRoot_isNotADifference(@TempDir Path dir) {
+        var fixture = DriftFixture.clean(dir);
+
+        fixture.commands.on(DriftFixture.DOCKER_ROOT, 0, DockerRoot.PATH + "\n");
+        assertThat(source(fixture, Result.success(DriftFixture.terms())).read().unwrap().headroomZero()).isFalse();
+    }
+
+    @Test
+    void aDaemonOnAnyOtherRoot_isADifference_soHostDriftComparesAgainstDockerRootPath(@TempDir Path dir) {
+        var fixture = DriftFixture.clean(dir);
+
+        fixture.commands.on(DriftFixture.DOCKER_ROOT, 0, DockerRoot.PATH + "-old\n");
+        assertThat(source(fixture, Result.success(DriftFixture.terms())).read().unwrap().headroomZero()).isTrue();
     }
 }
