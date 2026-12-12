@@ -127,10 +127,9 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
                      .toList();
     }
 
-    /// The arguments of `job.sh --phase run` (the agent prepared the workspace in Java, so `job.sh` runs only the run phase: the gate, the Maven runs, the final status), when the
-    /// vector knows the layout: the ticket's workspace, out directory, head and mirror; the forced Maven repository (`MavenArgs`); `--bundle` only for a bundle source, which is
-    /// what turns the gate on (a sha source has none: `gate=none`); the repeat count; the effective-POM step (`--pom-arg`, one token each: the planner's step, whose program `mvn` is the unit's own, run by `job.sh` in the unit so the
-    /// agent never runs the build tool; none when the spec reaches no test phase); and, after `--`, the Maven arguments of the spec. No `--no-gate`: nothing in a spec carries it yet.
+    /// The arguments of `job.sh --phase run` (the agent prepared the workspace in Java, so `job.sh` runs only the run phase: the Maven runs, the final status), when the
+    /// vector knows the layout: the ticket's workspace, out directory, head and mirror; the forced Maven repository (`MavenArgs`); `--bundle` only for a bundle source (a sha source has none); the repeat count; the effective-POM step (`--pom-arg`, one token each: the planner's step, whose program `mvn` is the unit's own, run by `job.sh` in the unit so the
+    /// agent never runs the build tool; none when the spec reaches no test phase); and, after `--`, the Maven arguments of the spec. A job has no gate (CTO 2026-12-12): it runs exactly the goals its spec names.
     private Stream<String> runPhase(TicketId id, Spec spec, Option<String> bundle, long budget) {
         return layout.stream()
                      .flatMap(where -> Stream.of(Stream.of("--phase", "run"),

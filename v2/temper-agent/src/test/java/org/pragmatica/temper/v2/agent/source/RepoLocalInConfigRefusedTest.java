@@ -27,7 +27,7 @@ class RepoLocalInConfigRefusedTest {
     void aConfigWithoutItIsNotRefused() throws Exception {
         var fx = new JobFixture(root, Map.of(".mvn/maven.config", "-B\n")).bundled();
 
-        var done = fx.job("--bundle", fx.bundle.toString(), "--no-gate", "--", "test");
+        var done = fx.job("--bundle", fx.bundle.toString(), "--", "test");
 
         assertThat(done.exit()).as(done.output()).isZero();
         assertThat(fx.file("refused")).isEmpty();

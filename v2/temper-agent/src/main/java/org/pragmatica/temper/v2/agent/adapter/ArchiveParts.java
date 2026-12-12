@@ -40,12 +40,11 @@ import static org.pragmatica.lang.Unit.unit;
 /// guards are the agent's (`ReportCounter`: regular files, no link followed, written after the launch marker), so the archive holds exactly the files the record's counts came from, and
 /// the seal is the one place that knows the run has ended.
 ///
-/// `log-tail.txt` is the build log in the order it was written: the gate's log, then each run's `mvn.log` by run number. It is the WHOLE log, streamed, never cut here: the cut to the last
+/// `log-tail.txt` is the build log in the order it was written: each run's `mvn.log` by run number. It is the WHOLE log, streamed, never cut here: the cut to the last
 /// `ArchiveTars.LOG_LIMIT` bytes is `ArchiveTars`', so the `cuts` the record names are exact. `reports.xml` is one `<reports>` document with a `<report path="...">` per report file
 /// of the run (the `TEST-*.xml` of surefire and failsafe in the workspace and in the runs `job.sh` kept), the XML declaration of each dropped so the whole is well formed MARKED GUESS: the member's format is the design's
 /// "the report XML" and names nothing more. A unit that never ran (no launch marker) leaves no reports part; a part that cannot be written is a failure, never an empty part.
 public sealed interface ArchiveParts {
-    String GATE_LOG = "gate.log";
     String BUILD_LOG = "mvn.log";
     String ROOT = "reports";
     String ENTRY = "report";
@@ -99,17 +98,16 @@ public sealed interface ArchiveParts {
         return written.flatMap(_ -> closed);
     }
 
-    /// The gate's log, then each run's log by number: regular files only, a link is not followed (the unit wrote them).
+    /// Each run's log by number: regular files only, a link is not followed (the unit wrote them).
     private static Result<List<Path>> logs(Path run) {
         var runs = run.resolve(ReportFindings.RUNS);
 
         return directory(runs).flatMap(there -> there
                                                 ? numbered(runs)
                                                 : success(List.<Path> of()))
-                        .map(directories -> Stream.concat(Stream.of(run.resolve(GATE_LOG)),
-                                                          directories.stream()
-                                                                     .map(directory -> directory.resolve(BUILD_LOG)))
-                                                  .toList())
+                        .map(directories -> directories.stream()
+                                                       .map(directory -> directory.resolve(BUILD_LOG))
+                                                       .toList())
                         .flatMap(ArchiveParts::regularFiles);
     }
 

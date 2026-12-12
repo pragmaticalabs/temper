@@ -10,7 +10,7 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /// C-S4H-GC-POM item 2: the effective POM is produced by the confined unit, not by the agent. The run phase of `job.sh` runs the step the agent handed it as `--pom-arg` tokens (one `mvn` call, with no
-/// `MAVEN_ARGS` of the spec), after the gate and before the runs, and records its exit in `<out>/pom-exit`. The agent only reads the file the step wrote.
+/// `MAVEN_ARGS` of the spec), before the runs, and records its exit in `<out>/pom-exit`. The agent only reads the file the step wrote.
 class EffectivePomInTheRunPhaseTest {
     private static final String GOAL = "org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom";
 
@@ -32,17 +32,16 @@ class EffectivePomInTheRunPhaseTest {
     }
 
     @Test
-    void theRunPhaseRunsTheEffectivePomStepOnceAfterTheGateAndBeforeTheRuns() throws Exception {
+    void theRunPhaseRunsTheEffectivePomStepOnceBeforeTheRuns() throws Exception {
         var fx = new JobFixture(root, Map.of()).bundled();
 
         var done = fx.job(with(pomStep(fx), "--bundle", fx.bundle.toString(), "--runs", "2", "--", "test"));
 
         assertThat(done.exit()).as(done.output()).isZero();
-        assertThat(fx.calls()).as("gate, the pom step, two runs").hasSize(4);
-        assertThat(fx.calls().get(0)).contains("license:check");
-        assertThat(fx.calls().get(1)).as("the pom step carries no MAVEN_ARGS of the spec").contains("MAVEN_ARGS= ARGS=-B " + GOAL + " -Doutput=");
-        assertThat(fx.calls().get(2)).contains("ARGS=-B test");
-        assertThat(fx.file("trace")).contains("gate\npom\nrun\nrun\n");
+        assertThat(fx.calls()).as("the pom step, two runs").hasSize(3);
+        assertThat(fx.calls().get(0)).as("the pom step carries no MAVEN_ARGS of the spec").contains("MAVEN_ARGS= ARGS=-B " + GOAL + " -Doutput=");
+        assertThat(fx.calls().get(1)).contains("ARGS=-B test");
+        assertThat(fx.file("trace")).contains("pom\nrun\nrun\n");
         assertThat(fx.file("pom-exit")).isEqualTo("0\n");
         assertThat(Files.readString(fx.ws.resolve(".home/.temper/effective-pom-t1.xml"))).isEqualTo("<projects/>\n");
     }
