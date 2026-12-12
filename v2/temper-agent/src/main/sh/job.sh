@@ -100,7 +100,7 @@ rm -f "$out/pom-exit"
 # The run's launch marker (C-V213-R1): the epoch in nanoseconds, as text, before anything of the run; the agent counts only reports written after it. runs/ always exists once the run phase began.
 mkdir -p "$out/runs"; date +%s%N > "$out/marker"
 missing=
-for c in mvn java git sed grep find mv mkdir rm dirname date head; do command -v "$c" > /dev/null 2>&1 || missing="$missing$c"$'\n'; done
+for c in mvn java git sed grep find mv mkdir rm dirname date head tr; do command -v "$c" > /dev/null 2>&1 || missing="$missing$c"$'\n'; done
 if [ -n "$missing" ]; then printf '%s' "$missing" > "$out/toolchain-missing"; echo "job.sh: toolchain missing: $(printf '%s' "$missing" | tr '\n' ' ')" >&2; exit 7; fi
 step config-check
 if [ -f "$ws/.mvn/maven.config" ] && grep -q 'maven\.repo\.local' "$ws/.mvn/maven.config"; then

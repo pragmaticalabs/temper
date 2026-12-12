@@ -98,6 +98,8 @@ DROPIN_TEXT = "Match User %s\nAuthorizedKeysFile %s/%%u\n%s" % (TEMPER, KEY_DIR,
 # controller port (-L, -D and -W are refused by the drop-in's AllowTcpForwarding remote); any command runs nologin, which `ssh -N` never asks for.
 CONTROLLER = "127.0.0.1:8443"
 TOOLS_ROOT = "/usr/local/lib/temper-tools"  # the root of ops/v2/provision/toolchain (#330): root-io's install-tarball makes directories below it and nowhere else
+TOOLCHAIN_CLASSES = ("provisioned", "essential")  # the class of every command the job calls: provisioned = installed here (mvn, java, git); essential = a Debian essential package, installed by no step
+TOOLCHAIN_STANDARD_PATH = "/usr/local/bin:/usr/bin:/bin"  # the standard locations behind the toolchain's bin directories on the job unit's PATH (agent unit.Toolchain.STANDARD)
 TOOLCHAIN_BIN = {"maven": "mvn", "java": "java"}  # the command each toolchain kind provides: its postcondition resolves it at <root>/<name>/bin/<command>
 TUNNEL_OPTIONS = 'restrict,port-forwarding,permitlisten="%s",command="/usr/sbin/nologin"' % CONTROLLER
 HOST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # the ledger id grammar (C-LEDGER-FORM)
@@ -625,7 +627,8 @@ def act_packages(ctx, s):
 
 
 def toolchain_rows(ctx):
-    """[(kind, name, url, digest)] of the commit's provision/toolchain (the ONE definition: the agent builds the job unit's PATH and JAVA_HOME from the same file); its `root` must be TOOLS_ROOT, which root-io pins."""
+    """[(kind, name, url, digest)] of the commit's provision/toolchain (the ONE definition: the agent builds the job unit's PATH and JAVA_HOME from the same file); its `root` must be TOOLS_ROOT, which root-io pins.
+    The `provisioned` and `essential` lines (the commands, by class) are read by toolchain_commands."""
     root, rows = None, []
     for line in source_bytes(ctx, "provision/toolchain").decode("utf-8", "replace").splitlines():
         f = line.split("#", 1)[0].split()
@@ -633,6 +636,8 @@ def toolchain_rows(ctx):
             continue
         if f[0] == "root" and len(f) == 2:
             root = f[1]
+        elif f[0] in TOOLCHAIN_CLASSES and len(f) >= 2:
+            continue
         elif f[0] in TOOLCHAIN_BIN and len(f) == 4 and "/" not in f[1] and f[3].split(":")[0] in ("sha256", "sha512"):
             rows.append(tuple(f))
         else:
@@ -640,6 +645,18 @@ def toolchain_rows(ctx):
     if root != TOOLS_ROOT or sorted(r[0] for r in rows) != sorted(TOOLCHAIN_BIN):
         raise Refuse("provision/toolchain must name root %s and exactly one maven and one java line" % TOOLS_ROOT)
     return rows
+
+
+def toolchain_commands(ctx):
+    """{class: [commands]} of the commit's provision/toolchain: the commands the job calls, by class (`provisioned`, `essential`)."""
+    found = {c: [] for c in TOOLCHAIN_CLASSES}
+    for line in source_bytes(ctx, "provision/toolchain").decode("utf-8", "replace").splitlines():
+        f = line.split("#", 1)[0].split()
+        if f and f[0] in found:
+            found[f[0]] += f[1:]
+    if not all(found[c] for c in TOOLCHAIN_CLASSES) or set(found["provisioned"]) & set(found["essential"]) or not {"mvn", "java", "git"} <= set(found["provisioned"]):
+        raise Refuse("provision/toolchain must list `provisioned` (at least mvn java git) and `essential` commands, no command in both classes")
+    return found
 
 
 def toolchain_gaps(ctx, rows):
@@ -665,6 +682,7 @@ def git_installed(ctx):
 
 def plan_toolchain(ctx, s):
     rows = toolchain_rows(ctx)
+    toolchain_commands(ctx)  # a definition without its command classes is refused here, before any write
     absent, refused = toolchain_gaps(ctx, rows)
     if refused:
         return "REFUSE", "; ".join(refused), ""
@@ -692,11 +710,39 @@ def act_toolchain(ctx, s):
         check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", TOOLS_ROOT), "mkdir " + TOOLS_ROOT)
     for kind, name, url, digest in absent:
         check(ctx, rio(ctx, "install-tarball", "--digest", digest, "%s/%s" % (TOOLS_ROOT, name), data=fetch(ctx, url)), "install-tarball " + name)
-    # the postcondition (#330): every command the job calls resolves at the toolchain paths; a run that cannot show it ends here, never at a job's `command not found`
+    # the postcondition (#330): every command the job calls resolves and the installed tools are the definition's; a run that cannot show it ends here, never at a job's `command not found`
     left, refused = toolchain_gaps(ctx, rows)
     if left or refused:
         raise Failed("toolchain postcondition: %s" % ("; ".join(refused) or ", ".join("%s/%s" % (TOOLS_ROOT, r[1]) for r in left)))
-    ctx.run("git", "--version")  # git resolves and runs (the tool table's /usr/bin/git): a missing one is a FAILED here, never a job's `git: command not found`
+    toolchain_versions(ctx, rows)
+    unresolved = toolchain_unresolved(ctx, toolchain_commands(ctx)["essential"])
+    if unresolved:
+        raise Failed("toolchain postcondition: essential commands do not resolve on %s: %s (installed by no step: a Debian essential package)" % (TOOLCHAIN_STANDARD_PATH, ", ".join(unresolved)))
+    print("toolchain git: " + ctx.run("git", "--version").stdout.strip())  # git resolves and runs (the tool table's /usr/bin/git); its version is recorded here, not compared (apt installs it by name)
+
+
+def toolchain_versions(ctx, rows):
+    """`mvn -v` and `java -version`, run with the job unit's JAVA_HOME and PATH, report the definition's versions: Maven's the whole number, the JDK's its first three components [guess: Azul's 4th
+    component, jdk25.0.5.1, may not show in `java -version`; the first live run settles it]. A tool that is present, executable and not the one the definition names (or that does not run) FAILS here."""
+    by = {r[0]: r[1] for r in rows}
+    home = ctx.p("%s/%s" % (TOOLS_ROOT, by["java"]))
+    env = {"JAVA_HOME": home, "PATH": "%s/bin:%s/bin:%s" % (home, ctx.p("%s/%s" % (TOOLS_ROOT, by["maven"])), TOOLCHAIN_STANDARD_PATH), "LC_ALL": "C"}
+    for what, name, argv, shown, wanted, size in (("mvn -v", by["maven"], [ctx.p("%s/%s/bin/mvn" % (TOOLS_ROOT, by["maven"])), "-v"], r"Apache Maven (\d+(?:\.\d+)*)", r"-(\d+(?:\.\d+)*)$", None),
+                                                  ("java -version", by["java"], [home + "/bin/java", "-version"], r'version "(\d+(?:\.\d+)*)', r"jdk(\d+(?:\.\d+)*)", 3)):
+        try:
+            r = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise Failed("toolchain postcondition: %s (%s) did not run: %s" % (what, name, e))
+        want, got = re.search(wanted, name), re.search(shown, r.stdout + r.stderr)
+        if r.returncode != 0 or want is None or got is None or want.group(1).split(".")[:size] != got.group(1).split(".")[:size]:
+            raise Failed("toolchain postcondition: %s is not %s: rc %d, said %s" % (what, name, r.returncode, (r.stdout + r.stderr).strip()[:120] or "nothing"))
+
+
+def toolchain_unresolved(ctx, commands):
+    """the essential commands that `command -v` does not find on the job unit's standard PATH (the fake root changes nothing: the host's own tools are the ones resolved)."""
+    r = subprocess.run(["/bin/sh", "-c", 'for c in "$@"; do command -v "$c" > /dev/null 2>&1 || echo "$c"; done', "sh"] + commands, env={"PATH": TOOLCHAIN_STANDARD_PATH, "LC_ALL": "C"},
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+    return r.stdout.split()
 
 
 def plan_allow(ctx, s):
