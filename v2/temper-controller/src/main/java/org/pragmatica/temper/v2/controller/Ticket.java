@@ -54,6 +54,26 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
                           .unsealedLapsed(clock);
     }
 
+    /// STUB (red base of the OVERDUE round): the read path still seals.
+    public Ticket viewed(ReadClock clock) {
+        return lapsed(clock);
+    }
+
+    /// STUB: not yet derived.
+    public boolean overdue(ReadClock clock) {
+        return false;
+    }
+
+    /// STUB: the old order, lapse then cancel.
+    public Result<Ticket> lapsedThenCancelledByRole(ReadClock clock) {
+        return lapsed(clock).cancelledByRole(clock.now());
+    }
+
+    /// STUB: the old order, lapse then cancel.
+    public Result<Ticket> lapsedThenCancelledBy(String ticketLane, String requestLane, ReadClock clock) {
+        return lapsed(clock).cancelledBy(ticketLane, requestLane, clock.now());
+    }
+
     /// `WAITING -> OFFERED(h, epoch, seq)`, `seq` the next of this ticket.
     public Ticket offeredTo(HostName host, long epoch, UtcInstant at) {
         return state instanceof Waiting

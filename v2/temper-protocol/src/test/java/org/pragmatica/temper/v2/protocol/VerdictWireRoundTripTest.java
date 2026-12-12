@@ -24,7 +24,8 @@ class VerdictWireRoundTripTest {
                                                  Verdict.Passed.passed(),
                                                  Verdict.Running.running("agent-silent"),
                                                  Verdict.Running.running("tunnel-down"),
-                                                 Verdict.Running.running("")));
+                                                 Verdict.Running.running(""),
+                                                 Verdict.Overdue.overdue()));
         Stream.of(RefusalReason.values()).map(Verdict.Refused::refused).forEach(all::add);
         Stream.of(LostReason.values()).map(Verdict.Lost::lost).forEach(all::add);
         Stream.of(FailureKind.values()).map(Verdict.Failed::failed).forEach(all::add);

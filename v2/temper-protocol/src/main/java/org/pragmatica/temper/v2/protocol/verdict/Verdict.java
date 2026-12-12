@@ -152,6 +152,20 @@ public sealed interface Verdict {
         }
     }
 
+    /// `OVERDUE(host-silent)` (#329, CTO ruling): a RUNNING row past its backstop bound that no transaction has yet written `LOST(host-unsealed)`. It is derived on read, never
+    /// stored, and not a terminal state of the ticket: a late upload from its host still ends it `INGESTED`, and the next transaction that touches the row writes the `LOST`.
+    /// A waiter ends its wait on it and reports it by name.
+    record Overdue() implements Verdict {
+        public static Overdue overdue() {
+            return new Overdue();
+        }
+
+        @Override
+        public String text() {
+            return "OVERDUE(host-silent)";
+        }
+    }
+
     /// The one reader of a verdict's wire form; a name this protocol does not serve is a failure (CLI exit 32).
     static Result<Verdict> verdict(String text) {
         var matcher = WIRE.matcher(text);
@@ -187,6 +201,9 @@ public sealed interface Verdict {
             case "LOST" -> LostReason.lostReason(argument).map(Lost::lost);
             case "FAILED" -> FailureKind.failureKind(argument).map(Failed::failed);
             case "RUNNING" -> hostSilent(argument, text);
+            case "OVERDUE" -> argument.equals("host-silent")
+                              ? Result.success(Overdue.overdue())
+                              : UNKNOWN.apply(text).result();
             case "CANCELLED" -> Result.success(Cancelled.cancelled());
             case "EXPIRED" -> Result.success(Expired.expired());
             case "EMPTY" -> Result.success(Empty.empty());

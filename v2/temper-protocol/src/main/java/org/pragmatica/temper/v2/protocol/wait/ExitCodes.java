@@ -30,6 +30,7 @@ public sealed interface ExitCodes {
             case ORPHANED -> 22;
             case EJECTED -> 23;
             case HOST_SILENT -> 24;
+            case OVERDUE -> 25;
             case PROTOCOL -> PROTOCOL;
             case USAGE -> USAGE;
             case AUTH -> AUTH;
@@ -51,6 +52,7 @@ public sealed interface ExitCodes {
             case Verdict.Cancelled _, Verdict.Expired _ -> WaitOutcome.CANCELLED;
             case Verdict.Lost _ -> WaitOutcome.LOST;
             case Verdict.Running _ -> WaitOutcome.HOST_SILENT;
+            case Verdict.Overdue _ -> WaitOutcome.OVERDUE;
         };
     }
 

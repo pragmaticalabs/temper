@@ -116,6 +116,7 @@ class ProtocolWireRoundTripTest {
         samples.put(Verdict.Expired.class, List.of(Verdict.Expired.expired()));
         samples.put(Verdict.Empty.class, List.of(Verdict.Empty.empty()));
         samples.put(Verdict.Running.class, List.of(Verdict.Running.running("agent-silent")));
+        samples.put(Verdict.Overdue.class, List.of(Verdict.Overdue.overdue()));
         samples.put(Verdict.Refused.class, List.of(Verdict.Refused.refused(RefusalReason.RAW_SELECTOR)));
         samples.put(Verdict.Lost.class, List.of(Verdict.Lost.lost(LostReason.HOST_OOM)));
         samples.put(Verdict.Failed.class, List.of(Verdict.Failed.failed(FailureKind.RC)));

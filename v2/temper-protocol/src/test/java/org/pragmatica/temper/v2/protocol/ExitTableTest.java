@@ -76,5 +76,6 @@ class ExitTableTest {
             assertThat(ExitCodes.exitCode(Verdict.Lost.lost(reason))).as(reason.text()).isEqualTo(14);
         }
         assertThat(ExitCodes.exitCode(Verdict.Running.running("docker"))).isEqualTo(24);
+        assertThat(ExitCodes.exitCode(Verdict.Overdue.overdue())).as("OVERDUE(host-silent) ends a wait by name: 25").isEqualTo(25);
     }
 }

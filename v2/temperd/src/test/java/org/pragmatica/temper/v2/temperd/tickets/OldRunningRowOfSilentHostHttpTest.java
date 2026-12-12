@@ -49,8 +49,23 @@ class OldRunningRowOfSilentHostHttpTest extends SubmitTestBase {
 
         var late = json(harness.get("/api/v1/tickets/" + id, SUBMIT_KEY).body());
 
-        assertThat(late.get("state").asString()).startsWith("SEALED");
-        assertThat(late.get("verdict").asString()).isEqualTo("LOST(host-unsealed)");
+        assertThat(late.get("verdict").asString()).as("a read past the bound is OVERDUE, never a written LOST").isEqualTo("OVERDUE(host-silent)");
+        assertThat(harness.queryString("SELECT state FROM tickets WHERE id = '" + id + "'")).as("the read wrote nothing").isEqualTo("RUNNING");
+    }
+
+    /// The cancel is a transaction on the row: it writes the lapse (`LOST(host-unsealed)`) instead of failing on it.
+    @Test
+    void aCancel_ofAnOverdueRow_writesTheLostLapse() throws Exception {
+        host("h1", "ACTIVE", 64, "now() - interval '10 minutes'");
+
+        var id = idOf(submit(withDeadline()));
+
+        running(id, "h1");
+        harness.executeInSchema(Files.readString(Path.of("src/main/terra/schema/V010__running_first_seen.sql")));
+        stampedAt(id, RUN_DEADLINE + Ticket.HOST_SEAL_GRACE.plus(SealBound.PREPARE).toSeconds() + 30);
+        harness.post("/api/v1/tickets/" + id + "/cancel?lane=" + LANE, SUBMIT_KEY);
+
+        assertThat(harness.queryString("SELECT state || '/' || (state_detail->>'verdict') FROM tickets WHERE id = '" + id + "'")).isEqualTo("SEALED/LOST(host-unsealed)");
     }
 
     /// The CTO's condition: a restart of the controller leaves a stamped `since` as it was. The migration is the only stamp point; its text selects rows with no `at`.
