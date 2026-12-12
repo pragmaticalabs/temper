@@ -119,7 +119,7 @@ class SubmitVerbsTest {
         var noGate = run("build", "--src", "work", "--repo", "o/r", "--lane", "lane-a", "--no-gate", "--", "verify");
 
         assertThat(noGate.code()).isEqualTo(30);
-        assertThat(noGate.err()).as("the refusal says the flag is not yet supported, not that it is unknown").contains("--no-gate is not yet supported").doesNotContain("unknown flag");
+        assertThat(noGate.err()).as("a job has no gate (CTO 2026-12-12): the flag is unknown like any other").contains("unknown flag --no-gate");
         assertThat(calls).isEmpty();
     }
 

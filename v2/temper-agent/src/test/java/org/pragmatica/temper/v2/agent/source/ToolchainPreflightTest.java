@@ -15,8 +15,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/// #330: a stock host with no `mvn` (bigboy had no system Maven: the gate died with `mvn: command not found` in gate.log, exit 5). The run phase resolves every command it calls BEFORE any
-/// stage: a missing one is exit 7 and <out>/toolchain-missing names it; no stage (config-check, mutate, gate, effective POM, runs) starts. The commands are the toolchain definition's
+/// #330: a stock host with no `mvn` (bigboy had no system Maven: the build died with `mvn: command not found` in a log, exit 5). The run phase resolves every command it calls BEFORE any
+/// stage: a missing one is exit 7 and <out>/toolchain-missing names it; no stage (config-check, mutate, effective POM, runs) starts. The commands are the toolchain definition's
 /// whole list, both classes (provisioned and essential): one arm per command, so dropping any of them from job.sh's preflight, or from the definition, is red.
 class ToolchainPreflightTest {
     /// What the fixture's stub `mvn` and `git` themselves call.
@@ -91,7 +91,7 @@ class ToolchainPreflightTest {
     private void assertNoStageStarted(JobFixture fx) throws IOException {
         assertThat(fx.file("trace").lines().filter(s -> !PREPARE_STEPS.contains(s)).toList()).as("steps traced after prepare").isEmpty();
         assertThat(fx.calls()).isEmpty();
-        for (var stageFile : List.of("gate", "refused", "pom-exit", "mutate-job.json", "tree-changed", "runs/1/exit")) {
+        for (var stageFile : List.of("refused", "pom-exit", "mutate-job.json", "tree-changed", "runs/1/exit")) {
             assertThat(fx.out.resolve(stageFile)).as(stageFile).doesNotExist();
         }
     }
@@ -122,7 +122,7 @@ class ToolchainPreflightTest {
     void aHostWithTheWholeToolchainRunsAsBefore() throws Exception {
         var fx = new JobFixture(root, Map.of()).bundled();
 
-        var done = fx.job(pathWithout(fx), "--bundle", fx.bundle.toString(), "--no-gate", "--", "test");
+        var done = fx.job(pathWithout(fx), "--bundle", fx.bundle.toString(), "--", "test");
 
         assertThat(done.exit()).as(done.output()).isZero();
         assertThat(fx.file("toolchain-missing")).isEmpty();
@@ -152,7 +152,7 @@ class ToolchainPreflightTest {
     void thePreflightPrecedesTheEffectivePomStepAndTheRuns() throws Exception {
         var fx = new JobFixture(root, Map.of()).bundled();
 
-        var done = runWithout(fx, Map.of(), List.of("mvn"), "--bundle", fx.bundle.toString(), "--no-gate", "--pom-arg", "help:effective-pom", "--pom-arg", "-Doutput=" + root.resolve("eff.xml"),
+        var done = runWithout(fx, Map.of(), List.of("mvn"), "--bundle", fx.bundle.toString(), "--pom-arg", "help:effective-pom", "--pom-arg", "-Doutput=" + root.resolve("eff.xml"),
                               "--runs", "2", "--", "test");
 
         assertThat(done.exit()).as(done.output()).isEqualTo(7);

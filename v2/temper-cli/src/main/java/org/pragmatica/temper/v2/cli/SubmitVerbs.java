@@ -86,8 +86,8 @@ public sealed interface SubmitVerbs {
 
         return Flags.parse(flagArgs,
                            valued(kind),
-                           Set.of("--exclusive", "--fresh", "--no-gate"))
-                    .flatMap(flags -> asked(kind, flags, command))
+                           Set.of("--exclusive", "--fresh"))
+                    .flatMap(flags -> sourced(kind, flags, command))
                     .flatMap(ask -> submitted(ask, env))
                     .fold(Cli::failed, SubmitVerbs::printed);
     }
@@ -111,13 +111,6 @@ public sealed interface SubmitVerbs {
                                Stream.of("--spec"))
                        .collect(Collectors.toSet())
                : common;
-    }
-
-    /// `--no-gate` is a named flag so the refusal says why: the gate of a bundle build runs by default, and no spec field can carry a skip yet (C-S4H-WIRING item 1).
-    private static Result<Ask> asked(String kind, Flags flags, List<String> command) {
-        return flags.has("--no-gate")
-               ? Refusal.usage(kind + ": --no-gate is not yet supported; the gate of a bundle build runs by default").result()
-               : sourced(kind, flags, command);
     }
 
     private static Result<Ask> sourced(String kind, Flags flags, List<String> command) {
