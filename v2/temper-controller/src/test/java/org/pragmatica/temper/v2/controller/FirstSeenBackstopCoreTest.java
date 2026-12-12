@@ -43,17 +43,18 @@ class FirstSeenBackstopCoreTest {
 
     @Test
     void aLaterPoll_keepsTheStoredFirstSeen_andSealsOnlyPastTheBound() {
-        var stored = poll(oldFormatRunning(), FIRST_SEEN).changed().getFirst();
+        var written = poll(oldFormatRunning(), FIRST_SEEN).changed();
 
-        assertThat(poll(stored, BOUND).changed()).isEmpty();
-        assertThat(poll(stored, BOUND + 1).changed().getFirst().state())
-            .isEqualTo(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1)));
+        assertThat(written).hasSize(1);
+        assertThat(poll(written.getFirst(), BOUND).changed()).isEmpty();
+        assertThat(poll(written.getFirst(), BOUND + 1).changed()).extracting(Ticket::state)
+                                                                 .containsExactly(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1)));
     }
 
     @Test
     void anOldFormatRow_isNotSealedAtItsFirstPoll_whateverTheClockSays() {
         var round = poll(oldFormatRunning(), BOUND + 500);
 
-        assertThat(round.changed().getFirst().state()).isInstanceOf(Running.class);
+        assertThat(round.changed()).extracting(Ticket::state).hasSize(1).allMatch(state -> state instanceof Running);
     }
 }
