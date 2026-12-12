@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.temperd.tickets;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -10,10 +12,11 @@ import org.pragmatica.temper.v2.protocol.spec.RawSpec;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.*;
 
-/// #329 through HTTP, against a real PostgreSQL: a RUNNING row stored before `since` existed (no `at` in its detail) whose host never polls again. The controller's
-/// first read of the row stores its first-seen time in `at` (durable: read back from the table, not from the answer); until first-seen + run deadline +
-/// `Ticket.HOST_SEAL_GRACE` the ticket still reads RUNNING; past that bound it reads `LOST(host-unsealed)`. The bound is moved by writing the stored `at` into the past
-/// (the time it would have been stamped), because the test cannot wait it out. Breaking input: a stamp only in the host's own poll leaves the row unbounded.
+/// #329 through HTTP, against a real PostgreSQL: a RUNNING row stored before `since` existed (no `at` in its detail) whose host never polls again. The release's migration
+/// V010 is the controller's first sight of it: it stores its time as the row's `at` before anything is served (the test applies the migration's own text to the row it
+/// inserted, then reads `at` from the table: no read, no poll came between). Until that time + run deadline + `Ticket.HOST_SEAL_GRACE` the ticket still reads RUNNING; past
+/// the bound it reads `LOST(host-unsealed)`. The bound is moved by writing the stored `at` into the past, because the test cannot wait it out. Breaking input: no
+/// stamp at the first sight leaves a row of a host that never polls again unbounded.
 class OldRunningRowOfSilentHostHttpTest extends SubmitTestBase {
     private static final int RUN_DEADLINE = 60;
     private static final String AT = "SELECT state_detail->>'at' FROM tickets WHERE id = '";
@@ -24,7 +27,7 @@ class OldRunningRowOfSilentHostHttpTest extends SubmitTestBase {
     }
 
     @Test
-    void anOldFormatRunningRow_ofAHostThatNeverPollsAgain_isStampedByTheFirstRead_andLostPastTheBound() throws Exception {
+    void anOldFormatRunningRow_ofAHostThatNeverPollsAgain_isStampedByTheMigration_andLostPastTheBound() throws Exception {
         host("h1", "ACTIVE", 64, "now() - interval '10 minutes'");
 
         var id = idOf(submit(withDeadline()));
@@ -32,11 +35,9 @@ class OldRunningRowOfSilentHostHttpTest extends SubmitTestBase {
         running(id, "h1");
 
         assertThat(harness.queryString(AT + id + "'")).as("the stored row has no at").isNull();
-
-        var first = json(harness.get("/api/v1/tickets/" + id, SUBMIT_KEY).body());
-
-        assertThat(first.get("state").asString()).startsWith("RUNNING");
-        assertThat(harness.queryString(AT + id + "'")).as("the first read stored the first-seen time").isNotNull();
+        harness.executeInSchema(Files.readString(Path.of("src/main/terra/schema/V010__running_first_seen.sql")));
+        assertThat(harness.queryString(AT + id + "'")).as("the migration stored the first-seen time").isNotNull();
+        assertThat(json(harness.get("/api/v1/tickets/" + id, SUBMIT_KEY).body()).get("state").asString()).startsWith("RUNNING");
 
         var graceSeconds = Ticket.HOST_SEAL_GRACE.toSeconds();
 

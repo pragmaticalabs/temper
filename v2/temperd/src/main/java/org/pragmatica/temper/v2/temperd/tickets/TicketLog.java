@@ -15,7 +15,6 @@ import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 import org.pragmatica.temper.v2.temperd.agents.ArchiveLog;
-import org.pragmatica.temper.v2.temperd.rows.FirstSeen;
 import org.pragmatica.temper.v2.temperd.rows.Archives;
 import org.pragmatica.temper.v2.temperd.rows.Archives.Found.Absent;
 import org.pragmatica.temper.v2.temperd.rows.Archives.Found.Expired;
@@ -67,7 +66,6 @@ public sealed interface TicketLog {
     private static Promise<LogServed> answered(SqlConnector connector, Ticket ticket) {
         return ControllerClock.read()
                               .async()
-                              .flatMap(clock -> FirstSeen.stamped(connector, clock))
                               .flatMap(clock -> byState(connector,
                                                         ticket.lapsed(clock)));
     }
