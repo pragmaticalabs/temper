@@ -67,7 +67,7 @@ class CommandTableTest {
     @Test
     void table_isTheR3Section1CommandSetPlusDiskFloorAndSha256() {
         var get = List.of("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve", "watermark",
-                          "min_free_kbytes", "watermark_scale_factor", "disk_floor");
+                          "min_free_kbytes", "watermark_scale_factor", "disk_floor", "overlap");
         var expected = Stream.of(get.stream().map(term -> "get " + term),
                                  Stream.of("derive q", "derive bmax", "derive h_nominal", "derive headroom_base"),
                                  Stream.of("derive agent memory_max", "derive agent xmx"),

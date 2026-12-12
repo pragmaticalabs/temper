@@ -104,6 +104,13 @@ class ReserveLowAbovePeakTest {
     }
 
     @Test
+    void aNegativeReclaimableWithAKnownOverlapSubtractsNothing(@TempDir Path root) {
+        // C17 attack: KReclaimable 500 kB < charged 1000 kB gives -512,000 uncharged reclaimable; overlap 100,000 must not turn it into an addition
+        assertThat(GuardFixture.readOk(GuardFixture.host(root, 20_000, 500), GuardFixture.terms(RESERVE, Option.some(100_000L))).reserveUsed())
+                .isEqualTo(24_576_000);
+    }
+
+    @Test
     void aMeminfoWithoutMemFreeRefusesTheRead(@TempDir Path root) {
         var host = GuardFixture.host(root, 20_000, 3000).file(HostPath.MEMINFO.path(), "MemTotal: 100000 kB\nKReclaimable: 3000 kB\n");
 

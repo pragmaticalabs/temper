@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.agent;
 import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.Path;
 import java.util.List;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -106,6 +107,33 @@ class TermsProgramReadsTheTermsTest {
     @Test
     void driftTermsFromAnAbsentTermsFile_areAFailure(@TempDir Path root) throws Exception {
         assertThat(installed(root, root.resolve("no-such-terms"), "[ \"$1 $2\" = 'derive q' ] && { echo 1; exit 0; }\n").drift().isFailure()).isTrue();
+    }
+
+    /// C17: a `[terms.overlap]` block in the terms file reaches the reserve guard as `some(bytes)`; without it (the test above) the
+    /// guard keeps the upper bound (`none`). Zero is a value, not an absent term.
+    @Test
+    void anOverlapTermInTheFile_reachesTheGuard_asSome(@TempDir Path root) throws Exception {
+        var terms = fixture(root);
+
+        Files.writeString(terms,
+                          "\n[terms.overlap]\nvalue = 1480000000\nprovisional = true\nmeasured_in = \"S0\"\nbasis = \"C17 test\"\n",
+                          StandardOpenOption.APPEND);
+
+        var read = installed(root, terms).read();
+
+        assertThat(read.isSuccess()).as("terms with an overlap: %s", read).isTrue();
+        assertThat(read.unwrap().guard().overlap()).isEqualTo(Option.some(1480000000L));
+    }
+
+    @Test
+    void aMalformedOverlapTerm_failsTheRead_itIsNeverReadAsNone(@TempDir Path root) throws Exception {
+        var terms = fixture(root);
+
+        Files.writeString(terms,
+                          "\n[terms.overlap]\nvalue = -1\nprovisional = true\nmeasured_in = \"S0\"\nbasis = \"C17 test\"\n",
+                          StandardOpenOption.APPEND);
+
+        assertThat(installed(root, terms).read().isFailure()).isTrue();
     }
 
     @Test
