@@ -68,6 +68,15 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
                : this;
     }
 
+    /// #329 first-seen: a `RUNNING` row on this host and epoch stored before `since` existed (no accept time) takes `at`, the controller's time of the first poll that
+    /// reads it, as its `since`. The poll round writes the changed row, so the bound is durable across a controller restart; a row that has a `since` is returned unchanged.
+    public Ticket firstSeenOn(HostName host, long epoch, UtcInstant at) {
+        return state instanceof Running running && isRunningOn(host, epoch) && running.since()
+                                                                                      .isEmpty()
+               ? withState(Running.running(host, epoch, running.cancelRequested(), Option.some(at)))
+               : this;
+    }
+
     /// `refused[]` from the offer's epoch: `OFFERED -> WAITING`, alarm `offer-refused` (AD10).
     public Ticket refusedBy(HostName host, long epoch, String reason, UtcInstant at) {
         return isOfferedTo(host, epoch)
@@ -173,7 +182,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     }
 
     /// The backstop (#329): a RUNNING row more than the run deadline plus `HOST_SEAL_GRACE` after its accept is sealed by the controller, whatever the host
-    /// does. A spec without a run deadline (the agent refuses it, so it seals `REFUSED`) and a row stored before `since` existed have no bound to read.
+    /// does. A spec without a run deadline (the agent refuses it, so it seals `REFUSED`) and a row stored before `since` existed is given its `since` by the first poll that reads it (`firstSeenOn`), so it has no bound only until then.
     private Ticket unsealedLapsed(ReadClock clock) {
         return state instanceof Running running && sealOverdue(running, clock)
                ? withState(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), clock.now()))
