@@ -28,6 +28,7 @@ public final class TarFixture {
                     if not line:
                         continue
                     kind, name, arg = line.split("\\t")
+                    arg = arg.encode().decode("unicode_escape")
                     ti = tarfile.TarInfo(name)
                     if kind == "d":
                         ti.type = tarfile.DIRTYPE; ti.mode = 0o755; tf.addfile(ti)
@@ -44,7 +45,7 @@ public final class TarFixture {
         var spec = new StringBuilder();
 
         for (var e : entries) {
-            spec.append(e.kind()).append('\t').append(e.name()).append('\t').append(e.arg()).append('\n');
+            spec.append(e.kind()).append('\t').append(e.name()).append('\t').append(e.arg().replace("\\", "\\\\").replace("\n", "\\n")).append('\n');  // one entry per line: a multi-line file body travels escaped
         }
         var process = new ProcessBuilder("python3", "-I", "-c", script).start();
 
