@@ -16,7 +16,7 @@ import static org.pragmatica.lang.Option.some;
 /// §10.3: the code of a finished wait is the first of 14, 10, 11, 15, 12, 13, 23, 0 that any subject reached; at the deadline
 /// 24 if any ticket subject is host-silent, else 20; 21 and 22 end the wait at once.
 class WaitResultCodeOrderTest {
-    private static final List<WaitOutcome> ORDER = List.of(WaitOutcome.LOST, WaitOutcome.FAILED, WaitOutcome.CONTROL_RED, WaitOutcome.EMPTY, WaitOutcome.INCOMPLETE,
+    private static final List<WaitOutcome> ORDER = List.of(WaitOutcome.LOST, WaitOutcome.OVERDUE, WaitOutcome.FAILED, WaitOutcome.CONTROL_RED, WaitOutcome.EMPTY, WaitOutcome.INCOMPLETE,
                                                            WaitOutcome.REFUSED, WaitOutcome.CANCELLED, WaitOutcome.EJECTED, WaitOutcome.OK);
     private static final List<Integer> CODES = List.of(14, 10, 16, 11, 15, 12, 13, 23, 0);
 
