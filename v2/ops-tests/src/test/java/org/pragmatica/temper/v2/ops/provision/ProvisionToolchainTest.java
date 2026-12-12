@@ -84,7 +84,7 @@ class ProvisionToolchainTest {
         var r = f.live(ProvisionFixture.SCRIPT);
 
         assertThat(r.rc()).as(r.out()).isEqualTo(4);
-        assertThat(r.out()).contains("install-tarball " + ProvisionFixture.JDK).contains("digest");
+        assertThat(r.out()).contains("install-tarball " + ProvisionFixture.JDK).contains("the sha256 of the archive is");
         assertThat(Files.exists(f.root.resolve("usr/local/lib/temper-tools/" + ProvisionFixture.JDK))).isFalse();
     }
 
