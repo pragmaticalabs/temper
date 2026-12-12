@@ -13,7 +13,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /// `ops/v2/diag/c17-overlap` (S0 C17): from slabinfo, each cache's `reclaim_account` flag and the ARC kstats it prints the
 /// `[terms.overlap]` block: the sum, over ARC's dnode, dbuf and header components, of the bytes of the cache holding that component
-/// when that cache is flagged reclaimable (a component is never counted for more than the cache holds). It reads three files, given
+/// when that cache is flagged reclaimable (a component is never counted for more than the cache holds). Every guess errs toward a
+/// HIGHER pinned_uncharged: a component with no mapped cache (bonus) or whose cache is missing counts at its full arcstats size. It reads three files, given
 /// by option so a test needs no root and no ZFS, and WRITES NOTHING: stdout is the block, a refusal prints nothing on stdout.
 class C17OverlapTest {
     static final Path SCRIPT = Path.of("..", "..", "ops", "v2", "diag", "c17-overlap").toAbsolutePath().normalize();
@@ -25,7 +26,7 @@ class C17OverlapTest {
     private record Outcome(int exit, String stdout, String stderr) {}
 
     /// `lines` are slabinfo rows (4096-byte pages: bytes = num_slabs x pagesperslab x 4096); `reclaim` maps a cache to its flag file.
-    private Outcome run(List<String> lines, java.util.Map<String, String> reclaim, String arcstats) throws IOException, InterruptedException {
+    private Outcome run(List<String> lines, java.util.Map<String, String> reclaim, String arcstats, String... extra) throws IOException, InterruptedException {
         var slab = Files.writeString(dir.resolve("slabinfo"), HEADER + String.join("\n", lines) + "\n");
         var sys = Files.createDirectories(dir.resolve("sys"));
 
@@ -35,9 +36,11 @@ class C17OverlapTest {
         var arc = Files.writeString(dir.resolve("arcstats"), "13 1 0x01 123 33456 1234 5678\nname type data\nhits 4 1\n" + arcstats);
         var out = dir.resolve("out.txt");
         var err = dir.resolve("err.txt");
-        var builder = HermeticProcess.cleared(HermeticProcess.builder(List.of("python3", "-I", SCRIPT.toString(), "--slabinfo", slab.toString(),
-                                                                                 "--sysfs", sys.toString(), "--arcstats", arc.toString(),
-                                                                                 "--date", "2026-12-12")));
+        var command = new java.util.ArrayList<>(List.of("python3", "-I", SCRIPT.toString(), "--slabinfo", slab.toString(),
+                                                        "--sysfs", sys.toString(), "--arcstats", arc.toString(), "--date", "2026-12-12"));
+
+        command.addAll(List.of(extra));
+        var builder = HermeticProcess.cleared(HermeticProcess.builder(command));
 
         builder.environment().put("PATH", "/usr/bin:/bin");
         builder.redirectOutput(out.toFile()).redirectError(err.toFile());
@@ -63,8 +66,8 @@ class C17OverlapTest {
                       arc(500 * MIB, 200 * MIB, 50 * MIB, 40 * MIB));
 
         assertThat(out.exit()).as(out.stderr()).isZero();
-        // dnode: min(500, 800) + dbuf: min(200, 300) + hdr: min(40, 100) = 740 MiB; bonus has no cache of its own
-        assertThat(out.stdout()).startsWith("[terms.overlap]\nvalue = " + 740 * MIB + "\nprovisional = true\nmeasured_in = \"S0\"\nbasis = \"C17 2026-12-12");
+        // dnode: min(500, 800) + dbuf: min(200, 300) + hdr (l2only absent: full size) 40 + bonus (no mapped cache: full size) 50 = 790 MiB
+        assertThat(out.stdout()).startsWith("[terms.overlap]\nvalue = " + 790 * MIB + "\nprovisional = true\nmeasured_in = \"S0\"\nbasis = \"C17 2026-12-12");
         assertThat(out.stdout()).contains("dnode_t").contains("dmu_buf_impl_t");
     }
 
@@ -93,10 +96,47 @@ class C17OverlapTest {
     }
 
     @Test
-    void aCacheMissingFromSlabinfo_countsZero_andIsNamedInTheBasis() throws Exception {
+    void aCacheMissingFromSlabinfo_countsItsComponentAtFullArcSize_andIsNamedInTheBasis() throws Exception {
         var out = run(List.of(slab("dnode_t", 800 * MIB)), java.util.Map.of("dnode_t", "1"), arc(500 * MIB, 200 * MIB, 0, 0));
 
-        assertThat(out.stdout()).contains("value = " + 500 * MIB + "\n").contains("dmu_buf_impl_t: not in slabinfo");
+        assertThat(out.stdout()).contains("value = " + 700 * MIB + "\n").contains("dmu_buf_impl_t: not in slabinfo");
+    }
+
+    @Test
+    void aComponentWithNoMappedCache_countsAtItsFullArcstatsSize() throws Exception {
+        var out = run(List.of(slab("dnode_t", 800 * MIB)), java.util.Map.of("dnode_t", "0"), arc(0, 0, 70 * MIB, 0));
+
+        assertThat(out.stdout()).contains("value = " + 70 * MIB + "\n").contains("bonus_size 73400320 B -> 73400320 B");
+    }
+
+    @Test
+    void anUnmappedCacheFlaggedReclaimable_contributesNothingToTheSum() throws Exception {
+        var out = run(List.of(slab("dnode_t", 800 * MIB), slab("kmalloc-rcl-64", 900 * MIB)),
+                      java.util.Map.of("dnode_t", "0", "kmalloc-rcl-64", "1"), arc(500 * MIB, 0, 0, 0));
+
+        assertThat(out.stdout()).contains("value = 0\n").doesNotContain("kmalloc-rcl-64");
+    }
+
+    @Test
+    void theBasisCarriesTheScriptsGitBlobSha() throws Exception {
+        var bytes = Files.readAllBytes(SCRIPT);
+        var digest = java.security.MessageDigest.getInstance("SHA-1");
+
+        digest.update(("blob " + bytes.length + "\0").getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        var sha = java.util.HexFormat.of().formatHex(digest.digest(bytes));
+        var out = run(List.of(slab("dnode_t", MIB)), java.util.Map.of("dnode_t", "0"), arc(0, 0, 0, 0), "--host", "h1");
+
+        assertThat(out.stdout()).contains("blob " + sha + ",");
+    }
+
+    @Test
+    void theBasisNamesTheHostGiven_andTheHostItRunsOnByDefault() throws Exception {
+        var given = run(List.of(slab("dnode_t", MIB)), java.util.Map.of("dnode_t", "0"), arc(0, 0, 0, 0), "--host", "cloudbb-77");
+        var own = run(List.of(slab("dnode_t", MIB)), java.util.Map.of("dnode_t", "0"), arc(0, 0, 0, 0));
+        var name = new String(new ProcessBuilder("uname", "-n").start().getInputStream().readAllBytes()).strip();
+
+        assertThat(given.stdout()).contains("C17 2026-12-12 cloudbb-77, c17-overlap blob ");
+        assertThat(own.stdout()).contains("C17 2026-12-12 " + name + ", c17-overlap blob ");
     }
 
     @Test
