@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.agent.unit;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.spec.Spec;
 
@@ -13,4 +14,10 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// that never ran (lost, never started) is not asked.
 public interface FindingsSource {
     Result<RecordFindings> findings(TicketId id, Option<Spec> spec);
+
+    /// The named cause the ended job's own files give for `exit`, for `TicketRecord.cause` (#330, #331): none for an exit the job's files say nothing about. Production: `job.sh`'s exit 7, with
+    /// `<out>/toolchain-missing` naming the commands. The verdict never reads it.
+    default Option<String> cause(TicketId id, Exit exit) {
+        return Option.none();
+    }
 }

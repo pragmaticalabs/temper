@@ -20,6 +20,7 @@ import org.pragmatica.temper.v2.agent.report.Tally;
 import org.pragmatica.temper.v2.agent.seam.HostText;
 import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.RecordFindings;
+import org.pragmatica.temper.v2.protocol.record.Exit;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 import org.pragmatica.temper.v2.protocol.record.MutateBlock;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
@@ -36,6 +37,10 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// (C-SEAL-FINDINGS): the record is never a pass on a manifest nobody computed. A report that cannot be read fails the read too, never a zero.
 public record ReportFindings(Path workspaces, Path out, Consumer<String> log) implements FindingsSource {
     static final String MARKER = "marker";
+    /// `job.sh`'s toolchain preflight (#330): its exit code, the file naming the commands, and the cause `TicketRecord.cause` carries.
+    static final int TOOLCHAIN_MISSING_RC = 7;
+    static final String TOOLCHAIN_MISSING = "toolchain-missing";
+    static final String CAUSE = TOOLCHAIN_MISSING;
     static final String RUNS = "runs";
     static final String ROWS = "rows";
 
@@ -105,6 +110,21 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
                       .flatMap(bytes -> HostText.number(MARKER,
                                                         new String(bytes, StandardCharsets.UTF_8).trim()))
                       .flatMap(LaunchMarker::launchMarker);
+    }
+
+    /// #330: `job.sh` exit 7 is its toolchain preflight; `<out>/<id>/toolchain-missing` names the commands, one per line. The cause is `toolchain-missing: <commands>`, or `toolchain-missing` when the file is
+    /// unreadable (the exit alone already names it). No other exit has a cause here.
+    @Override
+    public Option<String> cause(TicketId id, Exit exit) {
+        return exit instanceof Exit.Exited exited && exited.rc() == TOOLCHAIN_MISSING_RC
+               ? Option.some(FileOps.readBytes(out.resolve(id.value()).resolve(TOOLCHAIN_MISSING))
+                                    .map(bytes -> new String(bytes, StandardCharsets.UTF_8).trim()
+                                                                                           .replaceAll("\\s+", " "))
+                                    .fold(_ -> CAUSE,
+                                          names -> names.isEmpty()
+                                                   ? CAUSE
+                                                   : CAUSE + ": " + names))
+               : Option.none();
     }
 
     private static RecordFindings found(Tally tally, ManifestResult manifest) {

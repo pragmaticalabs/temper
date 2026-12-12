@@ -161,7 +161,11 @@ public record Sealer(CommandRunner runner,
         return job.builder()
                   .record(facts,
                           findingsOf(job, facts).withReportsCut(reportsCut(archive)),
-                          Option.some(archive.ref()));
+                          Option.some(archive.ref()),
+                          neverRan(facts.exit())
+                          ? Option.none()
+                          : findings.cause(job.builder().id(),
+                                           facts.exit()));
     }
 
     /// The bytes of `reports.xml` the archive's bound took (the record's `archive.cuts` names them by member): the summary says so too, so a reader of the summary alone knows its failure list may be short of what the run wrote.
