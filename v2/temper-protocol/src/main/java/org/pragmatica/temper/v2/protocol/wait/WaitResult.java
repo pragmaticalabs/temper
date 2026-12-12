@@ -26,6 +26,7 @@ public record WaitResult(int code,
     private static final Fn1<Cause, String> NO_TERMINAL_SUBJECT = Causes.forOneValue("No subject reached a terminal outcome: %s");
 
     private static final List<WaitOutcome> FIXED_ORDER = List.of(WaitOutcome.LOST,
+                                                                 WaitOutcome.OVERDUE,
                                                                  WaitOutcome.FAILED,
                                                                  WaitOutcome.CONTROL_RED,
                                                                  WaitOutcome.EMPTY,

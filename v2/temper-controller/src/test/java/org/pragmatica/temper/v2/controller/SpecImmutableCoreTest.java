@@ -16,7 +16,7 @@ class SpecImmutableCoreTest {
     @Test
     void everyTransition_keepsTheSubmission() {
         var offered = fresh.offeredTo(host("h1"), 1, at(1));
-        var running = offered.accepted(host("h1"), 1, 1);
+        var running = offered.accepted(host("h1"), 1, 1, at(0));
         var transitions = List.of(offered,
                                   offered.lapsed(clock(0, 100)),
                                   offered.refusedBy(host("h1"), 1, "no-room", at(5)),

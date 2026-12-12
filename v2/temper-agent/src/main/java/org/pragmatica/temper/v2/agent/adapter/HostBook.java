@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
 import java.util.List;
+import java.util.stream.IntStream;
 import java.util.function.Consumer;
 
 import org.pragmatica.lang.Option;
@@ -111,16 +112,37 @@ public record HostBook(HostFiles files,
         return writer.sealEnded(epoch);
     }
 
+    /// IB2: an id the answer states as running that has no entry in the book is the agent's `unknown[]`. A directory counts as an entry only while it holds an `accept.json`, a `grant.json`
+    /// or a record: the directory a cancel leaves behind (`cancel.json`, #329) holds none, so the controller, which still holds the row RUNNING, is told and seals it.
     @Override
     public Result<Unit> reconcile(List<TicketId> running) {
         return tickets.tickets()
-                      .map(held -> unknowns.replace(lost(running, held)));
+                      .flatMap(held -> lost(running, held))
+                      .map(unknowns::replace);
     }
 
-    private static List<TicketId> lost(List<TicketId> running, List<TicketId> held) {
-        return running.stream()
-                      .filter(id -> !held.contains(id))
-                      .toList();
+    private Result<List<TicketId>> lost(List<TicketId> running, List<TicketId> held) {
+        return Result.allOf(running.stream().map(id -> entryless(id, held)).toList()).map(flags -> flagged(running,
+                                                                                                           flags));
+    }
+
+    private static List<TicketId> flagged(List<TicketId> running, List<Boolean> flags) {
+        return IntStream.range(0,
+                               running.size())
+                        .filter(flags::get)
+                        .mapToObj(running::get)
+                        .toList();
+    }
+
+    private Result<Boolean> entryless(TicketId id, List<TicketId> held) {
+        return held.contains(id)
+               ? Result.all(tickets.accept(id),
+                            tickets.grant(id),
+                            tickets.recorded(id))
+                       .map((accept, grant, recorded) -> accept.isEmpty()
+                                                         && grant.isEmpty()
+                                                         && !recorded)
+               : success(true);
     }
 
     private Result<Decision> decided(Offer offer, AgentTerms read) {

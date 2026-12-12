@@ -152,6 +152,13 @@ final class ProductionWiringFixture {
         Files.writeString(ticket(id).resolve(BookPaths.ACCEPT), BookStores.acceptText(AcceptRecord.acceptRecord(id, 7, B)).unwrap());
     }
 
+    /// An accepted ticket whose accept carries a spec with the run deadline `seconds`, no grant.
+    void acceptedWithDeadline(TicketId id, int seconds) throws IOException {
+        Files.createDirectories(ticket(id));
+        Files.writeString(ticket(id).resolve(BookPaths.ACCEPT),
+                          BookStores.acceptText(AcceptRecord.acceptRecord(id, 7, B).withSpec(BookFixture.offer(id.value(), B, false, Option.some(seconds)).spec())).unwrap());
+    }
+
     void running(TicketId id) throws IOException {
         granted(id, BASELINE);
     }

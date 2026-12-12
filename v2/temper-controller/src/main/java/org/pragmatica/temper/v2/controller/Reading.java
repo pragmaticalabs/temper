@@ -44,6 +44,7 @@ public sealed interface Reading {
         return switch (ticket.state()) {
             case Ingested _ -> record.toResult(RecordMissing.recordMissing(ticket.id())).flatMap(Reading::ofRecord);
             case Sealed sealed -> Result.success(ofVerdict(ticket, sealed.verdict()));
+            case Running _ when ticket.overdue(clock) -> Result.success(ofVerdict(ticket, Verdict.Overdue.overdue()));
             case Running _ -> Result.success(HostSilence.ticketSilence(ticket, fleet, clock).map(cause -> ofVerdict(ticket,
                                                                                                                     Verdict.Running.running(cause.text()))).or(Served::unfinished));
             case Waiting _, Offered _ -> Result.success(Served.unfinished());

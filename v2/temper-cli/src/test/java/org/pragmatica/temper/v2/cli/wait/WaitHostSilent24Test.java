@@ -63,4 +63,15 @@ class WaitHostSilent24Test {
         assertThat(result.subjects().get(0).outcome()).isEqualTo(WaitOutcome.DEADLINE);
         assertThat(result.subjects().get(1).outcome()).isEqualTo(WaitOutcome.HOST_SILENT);
     }
+
+    /// #329 (CTO ruling): `OVERDUE(host-silent)` ends the wait at once as a named outcome, so no waiter hangs on a row the controller has not yet written `LOST`.
+    @Test
+    void anOverdueTicket_endsTheWaitAtOnce_namedOverdue_25() {
+        var time = new FakeTime();
+        var result = run(spec(MINUTE.multipliedBy(10), "a"), time, new ScriptedReads(time).ticket("a", at -> served(Verdict.Overdue.overdue())));
+
+        assertThat(result.code()).isEqualTo(25);
+        assertThat(result.outcome()).isEqualTo(WaitOutcome.OVERDUE);
+        assertThat(time.elapsed()).as("it did not wait for the deadline").isLessThan(Duration.ofMinutes(1));
+    }
 }

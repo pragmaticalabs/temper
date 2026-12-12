@@ -284,7 +284,7 @@ public interface Tickets {
         }
 
         static Result<TicketServed> served(Stored stored, Fleet fleet, ReadClock clock) {
-            var ticket = stored.ticket().lapsed(clock);
+            var ticket = stored.ticket().viewed(clock);
 
             return Reading.served(ticket,
                                   stored.record(),
@@ -298,7 +298,7 @@ public interface Tickets {
 
         static Result<List<TicketServed>> listed(List<Stored> rows, ListQuery query, Fleet fleet, ReadClock clock) {
             var byId = rows.stream()
-                           .map(row -> row.withTicket(row.ticket().lapsed(clock)))
+                           .map(row -> row.withTicket(row.ticket().viewed(clock)))
                            .collect(Collectors.toMap(row -> row.ticket()
                                                                .id(),
                                                      row -> row));
@@ -456,7 +456,7 @@ public interface Tickets {
         /// A stored ticket as a dedup target: its lazy rows applied, its verdict computed on read (VR1) when it has one.
         private static Result<List<Candidate>> candidatesOf(List<Stored> rows, Fleet fleet, ReadClock clock) {
             return Result.allOf(rows.stream()
-                                    .map(row -> candidate(row.withTicket(row.ticket().lapsed(clock)),
+                                    .map(row -> candidate(row.withTicket(row.ticket().viewed(clock)),
                                                           fleet,
                                                           clock)));
         }
@@ -503,10 +503,9 @@ public interface Tickets {
 
         private static Result<Stored> transition(Stored stored, String requestLane, ReadClock clock) {
             return stored.ticket()
-                         .lapsed(clock)
-                         .cancelledBy(stored.lane(),
-                                      requestLane,
-                                      clock.now())
+                         .lapsedThenCancelledBy(stored.lane(),
+                                                requestLane,
+                                                clock)
                          .map(stored::withTicket);
         }
 

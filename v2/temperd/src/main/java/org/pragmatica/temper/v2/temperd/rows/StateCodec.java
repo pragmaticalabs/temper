@@ -89,7 +89,7 @@ public sealed interface StateCodec {
                           some(running.host().text()),
                           some(running.epoch()),
                           none(),
-                          none(),
+                          running.since().map(UtcInstant::text),
                           some(running.cancelRequested()),
                           none(),
                           none());
@@ -189,13 +189,20 @@ public sealed interface StateCodec {
                      .map(Offered::offered);
     }
 
+    /// `at` of a running row is its accept time (`since`); a row stored before the field existed has none.
     private static Result<TicketState> running(Detail fields) {
+        Result<Option<UtcInstant>> since = fields.at()
+                                                 .map(text -> UtcInstant.utcInstant(text).map(Option::some))
+                                                 .or(() -> success(Option.none()));
+
         return Result.all(host(fields),
                           required(fields.epoch(),
-                                   "epoch"))
-                     .map((name, number) -> Running.running(name,
-                                                            number,
-                                                            fields.cancelRequested().or(false)));
+                                   "epoch"),
+                          since)
+                     .map((name, number, accepted) -> Running.running(name,
+                                                                      number,
+                                                                      fields.cancelRequested().or(false),
+                                                                      accepted));
     }
 
     private static Result<TicketState> sealed(Detail fields) {

@@ -22,7 +22,7 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 /// | `temper show`, `temper queue` | `displayState` reads `RUNNING(host-silent: <cause>)` |
 /// | reservation and offers (AD4) | `Admission.offers` uses only hosts that are `offerable` |
 /// | `temper wait` | the CLI's, at its deadline, from the displayed state (§10.3) |
-/// | the ticket's own state | none: no function here seals on silence |
+/// | the ticket's own state | none: no function here seals on silence; a row past the backstop bound reads `OVERDUE(host-silent)` (`Ticket.overdue`), written `LOST` only by a transaction on it |
 public sealed interface HostSilence {
     /// `T` = 60 s; the same number derives `STALE` (§3.2).
     Duration T = Duration.ofSeconds(60);
@@ -64,6 +64,12 @@ public sealed interface HostSilence {
 
     /// What `temper show` and `temper queue` print for a ticket.
     static String displayState(Ticket ticket, Fleet fleet, ReadClock clock) {
+        return ticket.overdue(clock)
+               ? Verdict.Overdue.overdue().text()
+               : silentOrState(ticket, fleet, clock);
+    }
+
+    private static String silentOrState(Ticket ticket, Fleet fleet, ReadClock clock) {
         return ticketSilence(ticket, fleet, clock).map(cause -> Verdict.Running.running(cause.text()).text())
                             .or(() -> ticket.state()
                                             .text());

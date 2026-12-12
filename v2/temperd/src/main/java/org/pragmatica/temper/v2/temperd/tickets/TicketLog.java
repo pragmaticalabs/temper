@@ -67,7 +67,7 @@ public sealed interface TicketLog {
         return ControllerClock.read()
                               .async()
                               .flatMap(clock -> byState(connector,
-                                                        ticket.lapsed(clock)));
+                                                        ticket.viewed(clock)));
     }
 
     private static Promise<LogServed> byState(SqlConnector connector, Ticket ticket) {

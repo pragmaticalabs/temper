@@ -44,7 +44,7 @@ class OfferExpiresAtAnyPollCoreTest {
     void theOldHostsLateAccept_afterTheOfferLapsedAndWasReoffered_failsTheCas() {
         var reoffered = offer.lapsed(clock(0, 16)).offeredTo(host("h2"), 1, at(16));
 
-        assertThat(reoffered.accepted(host("h1"), 1, 1)).isEqualTo(reoffered);
+        assertThat(reoffered.accepted(host("h1"), 1, 1, at(0))).isEqualTo(reoffered);
     }
 
     @Test

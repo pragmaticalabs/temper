@@ -27,6 +27,7 @@ class CauseTableTest {
     @Test
     void row1_hostSilent_isHostSilent_evenOnALowDisk() {
         assertThat(cause(Verdict.Running.running("agent-unreachable"))).isEqualTo(TicketCause.HOST_SILENT);
+        assertThat(cause(Verdict.Overdue.overdue())).isEqualTo(TicketCause.HOST_SILENT);
         assertThat(cause(Verdict.Running.running("agent-unreachable"), LOW)).isEqualTo(TicketCause.HOST_SILENT);
     }
 
@@ -53,7 +54,7 @@ class CauseTableTest {
 
     @Test
     void row5_orphaned() {
-        for (var reason : new LostReason[]{LostReason.UNIT_VANISHED, LostReason.AGENT_UNKNOWN, LostReason.HOST_RETIRED, LostReason.START_FAILED, LostReason.FINDINGS_ABSENT}) {
+        for (var reason : new LostReason[]{LostReason.UNIT_VANISHED, LostReason.AGENT_UNKNOWN, LostReason.HOST_RETIRED, LostReason.START_FAILED, LostReason.FINDINGS_ABSENT, LostReason.HOST_UNSEALED}) {
             assertThat(cause(Verdict.Lost.lost(reason))).as(reason.text()).isEqualTo(TicketCause.ORPHANED);
         }
     }

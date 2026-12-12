@@ -23,6 +23,7 @@ public enum WaitOutcome implements WireName {
     ORPHANED("orphaned"),
     EJECTED("ejected"),
     HOST_SILENT("host-silent"),
+    OVERDUE("overdue"),
     PROTOCOL("protocol"),
     USAGE("usage"),
     AUTH("auth");

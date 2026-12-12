@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent.unit;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -128,9 +129,12 @@ public record SealSweep(TicketStore tickets,
                      .flatMap((found, granted) -> granted.map(at -> found.isPresent()
                                                                     ? read(id, epoch)
                                                                     : unstarted(id, epoch, at))
-                                                         .or(success(unit())));
+                                                         .or(() -> success(unit())));
     }
 
+    /// A ticket with an `accept.json` and no `grant.json` (the grant fails on every poll, or has not been written yet) is left to the controller (#329, v331 F1+F3): its row is RUNNING
+    /// from the CAS on with a stored `since`, and the controller's backstop (`Ticket.lapsed`, written at any poll) seals it past that time + `SealBound.PREPARE` + run deadline + grace.
+    /// The agent keeps no count of its own: an in-memory first sight restarts with the agent and one entry per ticket would outlive the ticket.
     /// A granted ticket with no `unit.json` never had its unit started. One whose workspace could not be prepared (`Preparations`: a `SourceError`, or the
     /// deadline) is sealed at once, as `PrepareExits` says, and its preparation is forgotten once the record is durable (C-SSTART-B2-SOURCE); the seal is
     /// this sweep's, so the poll that finds the failure is the poll that seals. Any other (a start that fails on every poll, alarmed per poll by the book) is
@@ -143,7 +147,8 @@ public record SealSweep(TicketStore tickets,
                                                           epoch,
                                                           accept.flatMap(AcceptRecord::spec),
                                                           failed.cause());
-            case PrepareState.NotBegun _, PrepareState.Pending _, PrepareState.Ready _ -> overdue(accept, grantedAt)
+            case PrepareState.NotBegun _, PrepareState.Pending _, PrepareState.Ready _ -> overdue(accept,
+                                                                                                  grantedAt.value())
                                                                                           ? sealUnstarted(id,
                                                                                                           epoch,
                                                                                                           accept.flatMap(AcceptRecord::spec))
@@ -170,12 +175,11 @@ public record SealSweep(TicketStore tickets,
                           done -> success(unit()));
     }
 
-    private boolean overdue(Option<AcceptRecord> accept, UtcInstant grantedAt) {
+    private boolean overdue(Option<AcceptRecord> accept, Instant since) {
         return accept.flatMap(AcceptRecord::spec)
                      .flatMap(Spec::runDeadlineSeconds)
-                     .map(seconds -> grantedAt.value()
-                                              .plusSeconds(seconds)
-                                              .isBefore(clock.instant()))
+                     .map(seconds -> since.plusSeconds(seconds)
+                                          .isBefore(clock.instant()))
                      .or(false);
     }
 

@@ -36,7 +36,9 @@ class VerdictRulesDigestTest {
                                                          3,
                                                          "f7f387c4a9196d25b6dc020a87dac9b920062ab2d6e84d5532616e4c0aed280a",
                                                          4,
-                                                         "fa83ce03d9afe7b587df2c2ec688b1c93cf12305f8803a51f38b3742e71cf219");
+                                                         "fa83ce03d9afe7b587df2c2ec688b1c93cf12305f8803a51f38b3742e71cf219",
+                                                         5,
+                                                         "d81a160641214363adf06c4373b307d6214e4df1fe2c670f445d13314297146c");
 
     @Test
     void theRuleTable_decidesTheCorpusAsItsVersionPinned() {
@@ -82,7 +84,7 @@ class VerdictRulesDigestTest {
         var records = new ArrayList<TicketRecord>();
 
         for (var exit : exits()) {
-            for (var window : List.of(WindowKills.NONE, WindowKills.OWN, WindowKills.OTHER, WindowKills.HOST_OOM)) {
+            for (var window : List.of(WindowKills.NONE, WindowKills.OWN, WindowKills.OTHER, WindowKills.HOST_OOM, WindowKills.UNREADABLE)) {
                 for (var cancel : List.of(false, true)) {
                     for (var shape : Shape.values()) {
                         for (var absent : List.<Option<String>>of(none(), Option.some("not produced"), Option.some("not expected"))) {
