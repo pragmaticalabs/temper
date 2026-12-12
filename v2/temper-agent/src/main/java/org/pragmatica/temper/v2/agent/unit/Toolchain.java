@@ -1,12 +1,12 @@
 package org.pragmatica.temper.v2.agent.unit;
 
 import java.util.List;
-import java.util.Map;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.seam.Grammar;
+import org.pragmatica.temper.v2.agent.seam.HostTable;
+import org.pragmatica.temper.v2.agent.seam.HostText;
 
 
 /// The job unit's toolchain (#330), parsed from the ONE definition `ops/v2/provision/toolchain`, which `temper-provision` installs from and this
@@ -19,16 +19,11 @@ public sealed interface Toolchain {
 
     /// The assignments the definition `text` yields.
     static Result<List<String>> parse(String text) {
-        var rows = text.lines()
-                       .map(String::strip)
-                       .filter(line -> !line.isEmpty() && !line.startsWith("#"))
-                       .map(line -> line.split("\\s+"))
-                       .filter(parts -> parts.length >= 2)
-                       .collect(Collectors.toMap(parts -> parts[0],
-                                                 Function.identity(),
-                                                 (first, _) -> first));
-
-        return Result.all(entry(rows, "root"), entry(rows, "maven"), entry(rows, "java")).map(Toolchain::assignments);
+        return HostText.table(Grammar.TOOLCHAIN, text)
+                       .flatMap(rows -> Result.all(entry(rows, "root"),
+                                                   entry(rows, "maven"),
+                                                   entry(rows, "java")))
+                       .map(Toolchain::assignments);
     }
 
     private static List<String> assignments(String root, String maven, String java) {
@@ -37,10 +32,10 @@ public sealed interface Toolchain {
         return List.of("JAVA_HOME=" + home, "PATH=" + home + "/bin:" + root + "/" + maven + "/bin:" + STANDARD);
     }
 
-    private static Result<String> entry(Map<String, String[]> rows, String kind) {
-        return rows.containsKey(kind)
-               ? Result.success(rows.get(kind) [1])
-               : Causes.cause("toolchain definition has no `" + kind + "` line").result();
+    private static Result<String> entry(HostTable rows, String kind) {
+        return rows.names(kind)
+                   .map(List::getFirst)
+                   .mapError(_ -> Causes.cause("toolchain definition has no `" + kind + "` line"));
     }
 
     record unused() implements Toolchain {}

@@ -32,13 +32,16 @@ class ToolchainPreflightTest {
         return ToolchainCommands.all().stream();
     }
 
-    /// A PATH directory holding links to the host's real tools (the definition's list and the stubs' own), except the ones named in `leaveOut`; `mvn` is the stub's (the fixture's).
+    /// The commands the fixture supplies itself: its stub `mvn`, and a stub `java`. The host's own copy of either is never linked (a host with `/usr/bin/mvn`, the GitHub runner, must not change the PATH).
+    private static final List<String> FIXTURE_TOOLS = List.of("mvn", "java");
+
+    /// A PATH directory holding links to the host's real tools (the definition's list and the stubs' own), except the ones named in `leaveOut` and the fixture's own tools, which are the fixture's alone.
     private Map<String, String> pathWithout(JobFixture fx, String... leaveOut) throws Exception {
         var dir = Files.createDirectories(root.resolve("path"));
         var omitted = List.of(leaveOut);
 
         for (var name : Stream.concat(ToolchainCommands.all().stream(), STUBS.stream()).toList()) {
-            if (omitted.contains(name)) {
+            if (omitted.contains(name) || FIXTURE_TOOLS.contains(name)) {
                 continue;
             }
             for (var where : List.of("/usr/bin/", "/bin/", "/usr/local/bin/")) {
@@ -50,8 +53,24 @@ class ToolchainPreflightTest {
         if (!omitted.contains("mvn")) {
             Files.createSymbolicLink(dir.resolve("mvn"), fx.bin.resolve("mvn"));
         }
+        if (!omitted.contains("java")) {
+            var java = Files.writeString(root.resolve("java-stub"), "#!/bin/sh\nexit 0\n");
+
+            java.toFile().setExecutable(true);
+            Files.createSymbolicLink(dir.resolve("java"), java);
+        }
 
         return Map.of("PATH", dir.toString());
+    }
+
+    @Test
+    void theFakePathHoldsTheFixturesMvnAndJavaNeverTheHosts() throws Exception {
+        var fx = new JobFixture(root, Map.of());
+        var path = pathWithout(fx).get("PATH");
+
+        assertThat(path).as("one directory, no host entries").isEqualTo(root.resolve("path").toString());
+        assertThat(Files.readSymbolicLink(Path.of(path, "mvn"))).isEqualTo(fx.bin.resolve("mvn"));
+        assertThat(Files.readSymbolicLink(Path.of(path, "java"))).isEqualTo(root.resolve("java-stub"));
     }
 
     /// The agent's two steps with a toolchain gap in the second: `prepare` on the full PATH (it is not the phase under test, and runs git), `run` on the PATH without `leaveOut`.

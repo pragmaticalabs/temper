@@ -86,7 +86,29 @@ public sealed interface HostText {
             case Form.Opening form -> opened(grammar, form, text);
             case Form.Words _ -> oneWords(grammar, text);
             case Form.Mounts _ -> mounts(grammar, text);
+            case Form.Definition _ -> definition(grammar, text);
         };
+    }
+
+    /// A definition: every line that is not blank, not a `#` comment and has a word after its key, read as the key and its words; the first line of a key holds it.
+    private static Result<HostTable> definition(Grammar grammar, String text) {
+        var rows = text.lines()
+                       .map(String::strip)
+                       .filter(line -> !line.isEmpty() && !line.startsWith("#"))
+                       .map(HostText::columns)
+                       .filter(columns -> columns.size() >= 2)
+                       .collect(Collectors.toMap(columns -> columns.getFirst(),
+                                                 columns -> columns.subList(1,
+                                                                            columns.size()),
+                                                 (first, _) -> first));
+
+        return success(HostTable.hostTable(grammar.what(), Map.of(), Map.of(), Map.of(), rows));
+    }
+
+    /// The names a command's file lists, one per line, as one line of single spaces: the list of `toolchain-missing`, which the unit wrote.
+    public static String squeezed(String text) {
+        return text.strip()
+                   .replaceAll("\\s+", " ");
     }
 
     /// A text of mounts: complete lines, one or more, each one mount (`id parent major:minor root point options [optional fields] - type

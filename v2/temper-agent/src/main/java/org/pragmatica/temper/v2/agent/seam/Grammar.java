@@ -132,6 +132,13 @@ public record Grammar(String what,
             return new Mounts();
         }
 
+        /// A definition file the agent packs (`ops/v2/provision/toolchain`): a line is a key and the words after it, at any whitespace; a blank line, a
+        /// `#` comment and a line of the key alone hold nothing. The table holds the words of every key under it (`names`); a key written twice
+        /// is held by its first line.
+        static Form definition() {
+            return new Definition();
+        }
+
         record Lines() implements Form {}
 
         record Mounts() implements Form {}
@@ -144,6 +151,8 @@ public record Grammar(String what,
         }
 
         record Words() implements Form {}
+
+        record Definition() implements Form {}
 
         record Text(String lead) implements Form {
             public Text(String lead) {
@@ -362,6 +371,8 @@ public record Grammar(String what,
     /// `/proc/self/mountinfo`: one mount per line, `id parent major:minor root point options [optional fields] - fstype source
     /// super-options`. The table holds, under each filesystem type, the super-options of every mount of that type.
     public static final Grammar MOUNTINFO = grammar("mountinfo", Form.mounts());
+    /// The job toolchain's definition (`ops/v2/provision/toolchain`): `root`, `maven` and `java` lines, and the command lists, each a key and words.
+    public static final Grammar TOOLCHAIN = grammar("toolchain", Form.definition());
 
     public static final Grammar PASSWD_ROW = grammar("getent passwd",
                                                      Form.records(":",

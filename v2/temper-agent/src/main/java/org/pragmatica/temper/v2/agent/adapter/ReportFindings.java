@@ -118,8 +118,7 @@ public record ReportFindings(Path workspaces, Path out, Consumer<String> log) im
     public Option<String> cause(TicketId id, Exit exit) {
         return exit instanceof Exit.Exited exited && exited.rc() == TOOLCHAIN_MISSING_RC
                ? Option.some(FileOps.readBytes(out.resolve(id.value()).resolve(TOOLCHAIN_MISSING))
-                                    .map(bytes -> new String(bytes, StandardCharsets.UTF_8).trim()
-                                                                                           .replaceAll("\\s+", " "))
+                                    .map(bytes -> HostText.squeezed(new String(bytes, StandardCharsets.UTF_8)))
                                     .fold(_ -> CAUSE,
                                           names -> names.isEmpty()
                                                    ? CAUSE

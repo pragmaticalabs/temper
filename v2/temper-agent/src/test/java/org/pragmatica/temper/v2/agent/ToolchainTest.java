@@ -43,6 +43,14 @@ class ToolchainTest {
     }
 
     @Test
+    void aDefinitionIsReadThroughTheGrammarSkippingCommentsBlankLinesAndAKeyAlone() {
+        var text = "# a comment\n\n  root   " + ROOT + "\nmaven\nmaven apache-maven-x url sha512:d\njava zulu25-x url sha256:d\njava other\n";
+
+        assertThat(Toolchain.parse(text).unwrap()).containsExactly("JAVA_HOME=" + ROOT + "/zulu25-x",
+                                                                   "PATH=" + ROOT + "/zulu25-x/bin:" + ROOT + "/apache-maven-x/bin:" + Toolchain.STANDARD);
+    }
+
+    @Test
     void theProductionVectorCarriesTheToolchainInEveryUnit() {
         var argv = AgentEnvironment.unitArgv(Map.of("TEMPER_AGENT_UID", UID, "TEMPER_AGENT_JOB_SCRIPT", SCRIPT)).unwrap();
 
