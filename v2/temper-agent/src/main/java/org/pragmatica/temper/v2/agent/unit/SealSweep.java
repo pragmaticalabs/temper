@@ -3,7 +3,6 @@ package org.pragmatica.temper.v2.agent.unit;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Consumer;
 
 import org.pragmatica.lang.Cause;
@@ -55,8 +54,7 @@ public record SealSweep(TicketStore tickets,
                         String agentVersion,
                         Clock clock,
                         Preparations preparations,
-                        Consumer<TicketAlarm> alarms,
-                        Map<TicketId, Instant> firstSeen) {
+                        Consumer<TicketAlarm> alarms) {
     public SealSweep(TicketStore tickets,
                      UnitIdentities identities,
                      CommandRunner runner,
@@ -66,8 +64,7 @@ public record SealSweep(TicketStore tickets,
                      String agentVersion,
                      Clock clock,
                      Preparations preparations,
-                     Consumer<TicketAlarm> alarms,
-                     Map<TicketId, Instant> firstSeen) {
+                     Consumer<TicketAlarm> alarms) {
         this.tickets = tickets;
         this.identities = identities;
         this.runner = runner;
@@ -78,7 +75,6 @@ public record SealSweep(TicketStore tickets,
         this.clock = clock;
         this.preparations = preparations;
         this.alarms = alarms;
-        this.firstSeen = firstSeen;
         Components.nonNull(this);
     }
 
@@ -91,8 +87,7 @@ public record SealSweep(TicketStore tickets,
                                       String agentVersion,
                                       Clock clock,
                                       Preparations preparations,
-                                      Consumer<TicketAlarm> alarms,
-                                      Map<TicketId, Instant> firstSeen) {
+                                      Consumer<TicketAlarm> alarms) {
         return new SealSweep(tickets,
                              identities,
                              runner,
@@ -102,8 +97,7 @@ public record SealSweep(TicketStore tickets,
                              agentVersion,
                              clock,
                              preparations,
-                             alarms,
-                             firstSeen);
+                             alarms);
     }
 
     /// One pass: every started ticket's unit is read, and an ended one is sealed, each ticket on its own. A failure is the ticket's alarm and
@@ -135,31 +129,12 @@ public record SealSweep(TicketStore tickets,
                      .flatMap((found, granted) -> granted.map(at -> found.isPresent()
                                                                     ? read(id, epoch)
                                                                     : unstarted(id, epoch, at))
-                                                         .or(() -> accepted(id, epoch)));
+                                                         .or(() -> success(unit())));
     }
 
-    /// A ticket with an `accept.json` and no `grant.json` (the grant fails on every poll, or has not been written yet) is sealed LOST(`start-failed`) once its run deadline has passed
-    /// since this sweep first saw it (#329): the ticket has no grant to count the deadline from, and the controller holds its row RUNNING from the CAS on, so nothing else moves it to a terminal
-    /// state. `firstSeen` is in memory: a restart of the agent restarts the count (later, never lost). A ticket with neither file is not in the book and is not read.
-    private Result<Unit> accepted(TicketId id, long epoch) {
-        return tickets.accept(id)
-                      .flatMap(accept -> accept.map(held -> waited(id, epoch, held))
-                                               .or(() -> success(unit())));
-    }
-
-    private Result<Unit> waited(TicketId id, long epoch, AcceptRecord accept) {
-        return overdue(Option.some(accept),
-                       firstSeen.computeIfAbsent(id, key -> clock.instant()))
-               ? sealUnstarted(id, epoch, accept.spec()).map(done -> forgetSeen(id))
-               : success(unit());
-    }
-
-    private Unit forgetSeen(TicketId id) {
-        firstSeen.remove(id);
-
-        return unit();
-    }
-
+    /// A ticket with an `accept.json` and no `grant.json` (the grant fails on every poll, or has not been written yet) is left to the controller (#329, v331 F1+F3): its row is RUNNING
+    /// from the CAS on with a stored `since`, and the controller's backstop (`Ticket.lapsed`, written at any poll) seals it past that time + `SealBound.PREPARE` + run deadline + grace.
+    /// The agent keeps no count of its own: an in-memory first sight restarts with the agent and one entry per ticket would outlive the ticket.
     /// A granted ticket with no `unit.json` never had its unit started. One whose workspace could not be prepared (`Preparations`: a `SourceError`, or the
     /// deadline) is sealed at once, as `PrepareExits` says, and its preparation is forgotten once the record is durable (C-SSTART-B2-SOURCE); the seal is
     /// this sweep's, so the poll that finds the failure is the poll that seals. Any other (a start that fails on every poll, alarmed per poll by the book) is

@@ -27,6 +27,7 @@ class CauseTableTest {
     @Test
     void row1_hostSilent_isHostSilent_evenOnALowDisk() {
         assertThat(cause(Verdict.Running.running("agent-unreachable"))).isEqualTo(TicketCause.HOST_SILENT);
+        assertThat(cause(Verdict.Overdue.overdue())).isEqualTo(TicketCause.HOST_SILENT);
         assertThat(cause(Verdict.Running.running("agent-unreachable"), LOW)).isEqualTo(TicketCause.HOST_SILENT);
     }
 

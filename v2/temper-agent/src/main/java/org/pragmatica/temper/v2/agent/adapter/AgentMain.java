@@ -9,7 +9,6 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BooleanSupplier;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 import org.pragmatica.lang.Cause;
@@ -219,8 +218,7 @@ public sealed interface AgentMain {
                                         HostPollSource.AGENT_VERSION,
                                         HostClock.system(),
                                         sources,
-                                        alarms,
-                                        new ConcurrentHashMap<>());
+                                        alarms);
         var creation = ticketFiles.noting(DiskTicketCreation.diskTicketCreation(onDisk));
         var bytes = DiskTicketBytes.diskTicketBytes(ticketFiles, files, host, ticketsDir.toString());
         var buffer = DiskUploadBuffer.diskUploadBuffer(onDisk, ticketFiles);

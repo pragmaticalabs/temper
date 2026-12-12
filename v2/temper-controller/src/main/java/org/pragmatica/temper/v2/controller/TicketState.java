@@ -51,7 +51,7 @@ public sealed interface TicketState {
 
     /// `RUNNING(h, epoch)`: the lease. `cancelRequested` is the flag a `cancel` sets; the next answer lists the id in `cancels[]`.
     /// `since` is the controller's time of the accept that made the row RUNNING (#329: the backstop counts the run deadline from it); none for a row stored before
-    /// the field existed, which the backstop leaves alone.
+    /// the field existed, which the first poll of its host that reads it gives its first-seen time (`Ticket.firstSeenOn`).
     record Running(HostName host, long epoch, boolean cancelRequested, Option<UtcInstant> since) implements TicketState {
         public static Running running(HostName host, long epoch, boolean cancelRequested, Option<UtcInstant> since) {
             return new Running(host, epoch, cancelRequested, since);

@@ -13,8 +13,8 @@ import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.UploadFixture.ID;
 
-/// C-V241-R1 item 3: a record whose PUT keeps meeting `409` (the poll never states its hash) is retried by every poll with no bound and no word. The retry stays (nothing the agent
-/// does can change the answer), and a LOCAL alarm names the ticket on every 10th consecutive `409`; any other outcome (a success, a refusal) ends the run. The worker's outcomes are read by
+/// C-V241-R1 item 3: a record whose PUT keeps meeting `409` (the poll never states its hash) is retried by every poll with no bound and no word. The retry stays up to the tenth (nothing the agent
+/// does can change the answer), and a LOCAL alarm names the ticket on the 10th consecutive `409`, after which the ticket is dropped from the retry set (#329 N3); any other outcome (a success, a refusal) ends the run. The worker's outcomes are read by
 /// the poll (`collect`), so the count is the poll's, on its thread.
 class UnstatedUploadAlarmsEveryTenthTest {
     private static final byte[] SEALED = "{\"id\":\"t00000000001\"}".getBytes(StandardCharsets.UTF_8);
@@ -45,9 +45,21 @@ class UnstatedUploadAlarmsEveryTenthTest {
         assertThat(alarms.getFirst().line()).contains(ID.value());
     }
 
+    /// #329 (v331 N3): a PUT-before-poll `409` heals at the next poll, so ten in a row mean the controller will never take the record (its row is sealed: the controller
+    /// sealed it LOST while the host still held the record). The tenth is the one alarm, the ticket leaves the retry set, and nothing is sent for it again.
     @Test
-    void twentyConsecutiveConflicts_raiseTwoAlarms(@TempDir Path dir) throws Exception {
-        assertThat(alarmsAfter(dir, 20, 409)).hasSize(2);
+    void twentyConsecutiveConflicts_raiseOneAlarm_andTheRecordIsNeverSentAfterTheTenth(@TempDir Path dir) throws Exception {
+        var fixture = UploadFixture.under(dir).sealedWith(SEALED).answers(409);
+        var alarms = new ArrayList<TicketAlarm>();
+        var worker = UploadWorker.uploadWorker(fixture.uploader(), new InlineExecutor(), alarms::add);
+
+        for (var round = 0; round < 20; round++) {
+            worker.hand(ID);
+            worker.collect();
+        }
+
+        assertThat(alarms.stream().filter(alarm -> alarm.step().equals(STEP)).toList()).hasSize(1);
+        assertThat(fixture.puts).as("ten attempts, none after the tenth").hasSize(10);
     }
 
     @Test

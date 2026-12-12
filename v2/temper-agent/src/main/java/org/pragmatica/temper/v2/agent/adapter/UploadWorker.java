@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.agent.adapter;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -24,7 +25,7 @@ import static org.pragmatica.lang.Unit.unit;
 /// that carries a record `hand`s it over and returns, and a later poll `collect`s what the worker finished. At most one upload per ticket is in flight, however many polls pass. The outcomes are read on the poll thread
 /// (`collect`), so every alarm is raised there, one consumer thread. FER (degrade forward): a failed upload is that ticket's local alarm and the record stays in the buffer (`AckHandler` deletes only a record marked
 /// uploaded), so the guarantee is a record never deleted unsent, delivered by a later poll. A `409` is the order PUT-before-poll and heals by itself, so it is retried with no alarm, up to the bound: every
-/// `UNSTATED_EVERY`th consecutive `409` of a ticket raises the local alarm `upload-unstated`, the retry going on; any other outcome ends the run. The counts are in memory (a restart starts again).
+/// `UNSTATED_EVERY`th consecutive `409` of a ticket raises the local alarm `upload-unstated` once and drops the ticket from the retry set (#329 N3); any other outcome ends the run. The counts and the set are in memory (a restart starts again).
 /// The worker is ONE thread of its own (CTO ruling: one single-thread worker per kind of work, the prepares have another), and each upload is ONE bounded attempt (`RecordUploader`: 30 s, no retry inside), so a hung upload delays the
 /// next upload by at most that bound and never a prepare; the next poll hands the record again.
 public final class UploadWorker {
@@ -35,6 +36,7 @@ public final class UploadWorker {
     private final Consumer<TicketAlarm> alarms;
     private final Map<TicketId, Future<Result<Unit>>> flying = new ConcurrentHashMap<>();
     private final Map<TicketId, Integer> unstated = new ConcurrentHashMap<>();
+    private final Set<TicketId> abandoned = ConcurrentHashMap.newKeySet();
 
     private UploadWorker(RecordUploader uploader, ExecutorService worker, Consumer<TicketAlarm> alarms) {
         this.uploader = uploader;
@@ -50,6 +52,12 @@ public final class UploadWorker {
 
     /// Starts the upload of `id` on the worker unless one is in flight, and returns without waiting for it.
     public Result<Unit> hand(TicketId id) {
+        return abandoned.contains(id)
+               ? Result.success(unit())
+               : handed(id);
+    }
+
+    private Result<Unit> handed(TicketId id) {
         return Result.lift(thrown -> UploadError.Unreachable.unreachable(id.value(),
                                                                          Causes.fromThrowable(thrown).message()),
                            (ThrowingFn0<Future<Result<Unit>>>)() -> flying.computeIfAbsent(id,
@@ -92,9 +100,19 @@ public final class UploadWorker {
     }
 
     private Unit conflicted(TicketId id, Cause cause) {
-        return unstated.merge(id, 1, Integer::sum) % UNSTATED_EVERY == 0
-               ? raised("upload-unstated", id, cause)
+        return unstated.merge(id, 1, Integer::sum) >= UNSTATED_EVERY
+               ? abandoned(id, cause)
                : unit();
+    }
+
+    /// #329 (v331 N3): a PUT-before-poll `409` heals at the next poll, which states the hash; `UNSTATED_EVERY` in a row mean the controller will never take this record (its row is
+    /// sealed, e.g. `LOST(host-unsealed)`: nothing the agent sends changes that). The tenth is the one alarm, and the ticket leaves the retry set: `hand` does not send it again.
+    /// The set is in memory, so a restart tries `UNSTATED_EVERY` times more (bounded, never forever); the record stays in the buffer for the GC.
+    private Unit abandoned(TicketId id, Cause cause) {
+        unstated.remove(id);
+        abandoned.add(id);
+
+        return raised("upload-unstated", id, cause);
     }
 
     private Unit refused(TicketId id, Cause cause) {

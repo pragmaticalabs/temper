@@ -67,7 +67,8 @@ class ProtocolWireRoundTripTest {
                                                                       Map.entry("Arguments", "the parsed Maven argument model of a spec, in-process"),
                                                                       Map.entry("WireMixins", "the mapper's mixins"),
                                                                       Map.entry("WireName", "the enum contract, no value"),
-                                                                      Map.entry("RecordBound", "the upload's size bound and field names, constants with no value"));
+                                                                      Map.entry("RecordBound", "the upload's size bound and field names, constants with no value"),
+                                                                      Map.entry("SealBound", "the preparation bound the controller's backstop adds, a constant with no value"));
 
     private static Spec spec() {
         return Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper", Raw.SHA, "build", List.of("verify"), List.of("FooTest#bar"), List.of(), some(8), 1, false, List.of(), true, "isolated", some(900)),
@@ -115,6 +116,7 @@ class ProtocolWireRoundTripTest {
         samples.put(Verdict.Expired.class, List.of(Verdict.Expired.expired()));
         samples.put(Verdict.Empty.class, List.of(Verdict.Empty.empty()));
         samples.put(Verdict.Running.class, List.of(Verdict.Running.running("agent-silent")));
+        samples.put(Verdict.Overdue.class, List.of(Verdict.Overdue.overdue()));
         samples.put(Verdict.Refused.class, List.of(Verdict.Refused.refused(RefusalReason.RAW_SELECTOR)));
         samples.put(Verdict.Lost.class, List.of(Verdict.Lost.lost(LostReason.HOST_OOM)));
         samples.put(Verdict.Failed.class, List.of(Verdict.Failed.failed(FailureKind.RC)));

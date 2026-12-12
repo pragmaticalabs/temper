@@ -110,6 +110,8 @@ class TicketTerminalTableTest {
         unknownWithinThePolls(wiring, root);
     }
 
+    /// #329 (v331 F1+F3): the deadline of an accepted ticket with no grant is the controller's, from the `since` of its row (a stored time, durable across
+    /// restarts of either side); the agent keeps no count of its own, so it seals nothing here, however long it waits.
     private static void acceptedDeadline(Path root, Path state) throws Exception {
         var host = SealFixture.of(root, FAILED_RC5);
         var wiring = new ProductionWiringFixture(state, host.runner(), host.root());
@@ -117,12 +119,10 @@ class TicketTerminalTableTest {
 
         wiring.acceptedWithDeadline(ID, 1);
         quiet.pollOnce();
-        assertThat(wiring.has(ID, BookPaths.SEALED)).as("within its run deadline the ticket is left alone").isFalse();
         Thread.sleep(1200);
         quiet.pollOnce();
 
-        assertThat(wiring.has(ID, BookPaths.DURABLE)).as("record.durable one poll past the run deadline").isTrue();
-        assertThat(recordOf(wiring).exit()).isEqualTo(Exit.Lost.lost(org.pragmatica.temper.v2.protocol.record.LostReason.START_FAILED));
+        assertThat(wiring.has(ID, BookPaths.SEALED)).as("past its run deadline the agent still seals nothing: the controller row's since bounds it").isFalse();
     }
 
     private static void runningCancel(Path root, Path state) throws Exception {

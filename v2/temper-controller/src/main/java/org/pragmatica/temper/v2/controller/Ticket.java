@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.SealBound;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 
@@ -27,8 +28,8 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 public record Ticket(Submission submission, long lastSeq, TicketState state) {
     /// `K` = 3 poll intervals (IB3).
     public static final Duration OFFER_LIFETIME = Duration.ofSeconds(15);
-    /// #329 backstop: how long past its run deadline a RUNNING row waits for its host to seal it before the controller seals it `LOST(host-unsealed)`.
-    /// At the deadline the unit's `RuntimeMaxSec` has ended the job; the host then seals and uploads within a few polls (a poll is 5 s), and a seal that
+    /// #329 backstop: how long past the end of its run (accept + `SealBound.PREPARE` + run deadline: RuntimeMaxSec counts from the unit's start) a RUNNING row waits for its host to seal it before the controller seals it `LOST(host-unsealed)`.
+    /// At the run deadline the unit's `RuntimeMaxSec` has ended the job; the host then seals and uploads within a few polls (a poll is 5 s), and a seal that
     /// failed is retried every poll. 10 minutes is about 120 polls: a host that has not sealed in that many is not going to (a fault the agent cannot
     /// heal itself), while a slow but healthy seal is never overtaken. [guess] the value; the real seal-to-ingest latency settles it.
     public static final Duration HOST_SEAL_GRACE = Duration.ofMinutes(10);
@@ -48,9 +49,41 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
 
     /// The lazy rows, at any poll or read: an offer older than `K` returns to `WAITING` (IB3), then a `WAITING` ticket past its
     /// queue deadline seals `EXPIRED` (AD8), and a `RUNNING` ticket its host never sealed seals `LOST(host-unsealed)` (#329).
+    /// The WRITE path (a poll of the row's host, `retire`, `cancel`): every lapse is applied, so a `RUNNING` row past its backstop bound becomes the `LOST(host-unsealed)` the caller writes.
     public Ticket lapsed(ReadClock clock) {
         return offerLapsed(clock).deadlineLapsed(clock)
                           .unsealedLapsed(clock);
+    }
+
+    /// The READ path (a ticket read, a list, a dedup, a log read, a wait): the offer and queue lapses only. A read never writes, so a `RUNNING` row past its bound is not
+    /// sealed here: it reads `OVERDUE(host-silent)` (`overdue`), which a late upload from its host still turns `INGESTED`, until a transaction on the row writes the `LOST`.
+    public Ticket viewed(ReadClock clock) {
+        return offerLapsed(clock).deadlineLapsed(clock);
+    }
+
+    /// True when this row is `RUNNING` past the backstop bound (`SealBound.PREPARE` + run deadline + `HOST_SEAL_GRACE` after its `since`) and not yet written `LOST`.
+    public boolean overdue(ReadClock clock) {
+        return state instanceof Running running && sealOverdue(running, clock);
+    }
+
+    /// `cancel` after the lapse: a row the lapse seals `LOST(host-unsealed)` is that written lapse (the cancel finds the row sealed); any other row takes the cancel as before.
+    public Result<Ticket> lapsedThenCancelledByRole(ReadClock clock) {
+        var lapsed = lapsed(clock);
+
+        return state instanceof Running && lapsed.state() instanceof Sealed
+               ? Result.success(lapsed)
+               : lapsed.cancelledByRole(clock.now());
+    }
+
+    /// The lane's `cancel` after the lapse; as [#lapsedThenCancelledByRole] with the lane compare first.
+    public Result<Ticket> lapsedThenCancelledBy(String ticketLane, String requestLane, ReadClock clock) {
+        var lapsed = lapsed(clock);
+
+        return state instanceof Running && lapsed.state() instanceof Sealed
+               ? (ticketLane.equals(requestLane)
+                  ? Result.success(lapsed)
+                  : LaneMismatch.laneMismatch(id(), requestLane).result())
+               : lapsed.cancelledBy(ticketLane, requestLane, clock.now());
     }
 
     /// `WAITING -> OFFERED(h, epoch, seq)`, `seq` the next of this ticket.
@@ -65,6 +98,15 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     public Ticket accepted(HostName host, long epoch, long seq, UtcInstant at) {
         return state instanceof Offered(var offeredHost, var offeredEpoch, var offeredSeq, _) && offeredHost.equals(host) && offeredEpoch == epoch && offeredSeq == seq
                ? withState(Running.running(host, epoch, false, Option.some(at)))
+               : this;
+    }
+
+    /// #329 first-seen: a `RUNNING` row on this host and epoch stored before `since` existed (no accept time) takes `at`, the controller's time of the first poll that
+    /// reads it, as its `since`. The poll round writes the changed row, so the bound is durable across a controller restart; a row that has a `since` is returned unchanged.
+    public Ticket firstSeenOn(HostName host, long epoch, UtcInstant at) {
+        return state instanceof Running running && isRunningOn(host, epoch) && running.since()
+                                                                                      .isEmpty()
+               ? withState(Running.running(host, epoch, running.cancelRequested(), Option.some(at)))
                : this;
     }
 
@@ -172,8 +214,8 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
                : this;
     }
 
-    /// The backstop (#329): a RUNNING row more than the run deadline plus `HOST_SEAL_GRACE` after its accept is sealed by the controller, whatever the host
-    /// does. A spec without a run deadline (the agent refuses it, so it seals `REFUSED`) and a row stored before `since` existed have no bound to read.
+    /// The backstop (#329): a RUNNING row more than `SealBound.PREPARE` plus the run deadline plus `HOST_SEAL_GRACE` after its accept is sealed by the controller, whatever the host
+    /// does. A spec without a run deadline (the agent refuses it, so it seals `REFUSED`) and a row stored before `since` existed is given its `since` by the first poll that reads it (`firstSeenOn`), so it has no bound only until then.
     private Ticket unsealedLapsed(ReadClock clock) {
         return state instanceof Running running && sealOverdue(running, clock)
                ? withState(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), clock.now()))
@@ -184,7 +226,9 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
         return running.since()
                       .flatMap(since -> submission.spec()
                                                   .runDeadlineSeconds()
-                                                  .map(seconds -> Duration.ofSeconds(seconds).plus(HOST_SEAL_GRACE))
+                                                  .map(seconds -> Duration.ofSeconds(seconds)
+                                                                          .plus(SealBound.PREPARE)
+                                                                          .plus(HOST_SEAL_GRACE))
                                                   .map(bound -> clock.pastBy(since, bound)))
                       .or(false);
     }

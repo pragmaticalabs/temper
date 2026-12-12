@@ -97,7 +97,11 @@ public sealed interface PollRound {
     }
 
     private static Ticket reportApplied(Ticket row, PollBody poll, HostName host, long epoch, ReadClock clock) {
-        return unknownApplied(refusalApplied(casApplied(row.lapsed(clock), poll.accepted(), host, epoch, clock.now()),
+        return unknownApplied(refusalApplied(casApplied(row.firstSeenOn(host, epoch, clock.now()).lapsed(clock),
+                                                        poll.accepted(),
+                                                        host,
+                                                        epoch,
+                                                        clock.now()),
                                              poll.refused(),
                                              host,
                                              epoch,

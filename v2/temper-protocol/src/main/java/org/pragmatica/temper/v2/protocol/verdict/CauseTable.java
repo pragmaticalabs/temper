@@ -65,7 +65,8 @@ public sealed interface CauseTable {
     }
 
     private static Option<TicketCause> hostSilent(TicketRecord record, Verdict verdict) {
-        return matching(verdict instanceof Verdict.Running, TicketCause.HOST_SILENT);
+        return matching(verdict instanceof Verdict.Running || verdict instanceof Verdict.Overdue,
+                        TicketCause.HOST_SILENT);
     }
 
     private static Option<TicketCause> unstarted(TicketRecord record, Verdict verdict) {
@@ -73,7 +74,7 @@ public sealed interface CauseTable {
             case Verdict.Refused _ -> some(TicketCause.REFUSED);
             case Verdict.Cancelled _ -> some(TicketCause.CANCELLED);
             case Verdict.Expired _ -> some(TicketCause.EXPIRED);
-            case Verdict.Lost _, Verdict.Failed _, Verdict.Empty _, Verdict.Passed _, Verdict.Running _ -> none();
+            case Verdict.Lost _, Verdict.Failed _, Verdict.Empty _, Verdict.Passed _, Verdict.Running _, Verdict.Overdue _ -> none();
         };
     }
 
@@ -124,7 +125,7 @@ public sealed interface CauseTable {
         return switch (verdict) {
             case Verdict.Failed failed -> failed.kind() == FailureKind.TESTS || failed.kind() == FailureKind.RC || failed.kind() == FailureKind.MISSING_CLASSES || failed.kind() == FailureKind.CONTROL_RED;
             case Verdict.Empty _ -> true;
-            case Verdict.Refused _, Verdict.Cancelled _, Verdict.Expired _, Verdict.Lost _, Verdict.Passed _, Verdict.Running _ -> false;
+            case Verdict.Refused _, Verdict.Cancelled _, Verdict.Expired _, Verdict.Lost _, Verdict.Passed _, Verdict.Running _, Verdict.Overdue _ -> false;
         };
     }
 

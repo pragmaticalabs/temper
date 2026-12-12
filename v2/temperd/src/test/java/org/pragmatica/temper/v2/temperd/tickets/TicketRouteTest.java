@@ -38,8 +38,8 @@ class TicketRouteTest {
     @Test
     void start_emptyDatabase_createsTheTenTablesThroughTerraMigrations() throws Exception {
         assertThat(List.of(harness.tablesPresent(TABLES).split(","))).containsExactlyInAnyOrderElementsOf(TABLES);
-        // 9 migrations: V001..V008 and V009 (C-QUEUE-CONVOY: the poll's queue indexes; no new table, the ten tables stay)
-        assertThat(harness.queryString("SELECT COUNT(*) FROM aether_schema_history WHERE status = 'SUCCESS'")).isEqualTo("9");
+        // 10 migrations: V001..V009 (V009: C-QUEUE-CONVOY, the poll's queue indexes; no new table, the ten tables stay) and V010 (#329: the first-seen stamp of old RUNNING rows)
+        assertThat(harness.queryString("SELECT COUNT(*) FROM aether_schema_history WHERE status = 'SUCCESS'")).isEqualTo("10");
     }
 
     @Test
