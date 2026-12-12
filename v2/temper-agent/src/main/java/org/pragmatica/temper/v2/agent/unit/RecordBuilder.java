@@ -56,7 +56,9 @@ public record RecordBuilder(TicketId id,
 
     /// The record of a unit that ended with these facts. `rc` is the build's own return code: the one an `exited` exit carries,
     /// and none for every other exit (a stopped unit has none worth recording, FI52).
-    /// Its `cause` names `jobCause` (the job's own named cause, `FindingsSource.cause`), then the window's when the window read failed too.
+    /// Its `cause` is ordered here and nowhere else (CTO 2026-12-12, the second window-read defect): the job's own outcome first (`jobCause`, the named cause `FindingsSource.cause` gives, else the exit's own words),
+    /// then the window's `window unreadable: <reason>` when the end read failed because the unit's cgroup was gone. A window fact never replaces the job's cause: the record of a failed build says `job exited rc 6`
+    /// before it says anything of `memory.events`. A readable window adds nothing, and a job that ended cleanly with a readable window has no cause. Pinned by `JobCauseComesFirstTest`.
     public Result<TicketRecord> record(SealFacts facts,
                                        RecordFindings findings,
                                        Option<ArchiveRef> archive,
@@ -83,13 +85,25 @@ public record RecordBuilder(TicketId id,
                                          archive,
                                          findings.absence(),
                                          joined(jobCause,
+                                                facts.exit(),
                                                 facts.window().unreadable()));
     }
 
-    private static Option<String> joined(Option<String> first, Option<String> second) {
-        return first.map(one -> second.map(two -> one + "; " + two)
-                                      .or(one))
-                    .orElse(() -> second);
+    private static Option<String> joined(Option<String> jobCause, Exit exit, Option<String> windowRead) {
+        return windowRead.map(reason -> jobCause.or(() -> outcome(exit)) + "; window unreadable: " + reason)
+                         .or(jobCause);
+    }
+
+    /// The job's own outcome in words, for the record whose window could not be read.
+    private static String outcome(Exit exit) {
+        return switch (exit) {
+            case Exit.Exited exited -> "job exited rc " + exited.rc();
+            case Exit.Oom _ -> "job oom";
+            case Exit.Timeout _ -> "job timeout";
+            case Exit.Stopped stopped -> "job stopped " + stopped.signal();
+            case Exit.Refused _ -> "job refused";
+            case Exit.Lost _ -> "job lost";
+        };
     }
 
     private static Option<Integer> rcOf(Exit exit) {

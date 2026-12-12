@@ -7,7 +7,6 @@ enum SourceStep {
     WORKTREE("worktree"),
     VERIFY("verify"),
     CONFIG_CHECK("config-check"),
-    GATE("gate"),
     RUN("run"),
     STATUS("status");
     private final String wire;
