@@ -6,6 +6,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.pragmatica.temper.v2.controller.Fixtures.at;
 import static org.pragmatica.temper.v2.controller.Fixtures.host;
 import static org.pragmatica.temper.v2.controller.Fixtures.offered;
 
