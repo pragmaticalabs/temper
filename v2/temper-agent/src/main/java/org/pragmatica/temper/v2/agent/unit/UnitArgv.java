@@ -25,12 +25,13 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 /// - `DOCKER_HOST` at uid `temper`'s rootless socket in every unit: no job reaches the system daemon (IP);
 /// - `TMPDIR` at `JOB_TEMP` in every unit: the temp dir the job writes to is the one the disk guard measures (`WriteRoots`), never whatever
 ///   the user manager's environment holds (C-V229-R1);
+/// - `JAVA_HOME` and `PATH` from the one toolchain definition (`Toolchain`, #330) in every unit: the Maven and the JDK the provisioner installed, never whatever the user manager's PATH holds;
 /// - no `--slice` and no `Slice=`: the unit lands where the user manager is, `temper.slice` (placement is `seed-host`'s).
 ///
 /// MARKED GUESSES: a budget of whole GiB is written `<n>G` as the design does, any other in exact bytes; `RuntimeMaxSec` is the
 /// spec's run deadline in whole seconds; `MAVEN_ARGS` carries the spec's Maven arguments for every kind (the design shows no
 /// other channel to `job.sh`).
-public record UnitArgv(String uid, String jobScript, Option<Layout> layout) {
+public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List<String> toolchain) {
     /// The job's temp dir, the unit's `TMPDIR`. `WriteRoots.JOB_TEMP` is this value: one constant, two readers (the unit's argv and the
     /// disk guard's roots). It is defined here because the unit layer sits below the adapters, which are the only importers of it.
     public static final String JOB_TEMP = "/tmp";
@@ -42,18 +43,22 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout) {
     /// Every way in is checked by the type itself, as `TicketId`'s is: the canonical constructor refuses what `unitArgv` refuses,
     /// so no vector exists with an empty uid (`DOCKER_HOST=unix:///run/user//docker.sock`) or a script that is not a normalised
     /// absolute path. A constructor has no failure channel but an exception.
-    public UnitArgv(String uid, String jobScript, Option<Layout> layout) {
+    public UnitArgv(String uid, String jobScript, Option<Layout> layout, List<String> toolchain) {
         var checked = checked(uid, jobScript).unwrap();
 
         this.uid = checked.uid();
         this.jobScript = checked.jobScript();
         this.layout = layout;
+        this.toolchain = toolchain;
         Components.nonNull(this);
     }
 
     /// The argv builder of uid `<T>` (digits) and the absolute, normalised path of `job.sh`.
     public static Result<UnitArgv> unitArgv(String uid, String jobScript) {
-        return checked(uid, jobScript).map(checked -> new UnitArgv(checked.uid(), checked.jobScript(), Option.none()));
+        return checked(uid, jobScript).map(checked -> new UnitArgv(checked.uid(),
+                                                                   checked.jobScript(),
+                                                                   Option.none(),
+                                                                   List.of()));
     }
 
     /// Where the unit of a ticket works on the host: `<workspaces>/<id>` is its workspace (`WorkingDirectory=`), the one the workspace maker made before the unit starts
@@ -74,7 +79,12 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout) {
 
     /// The same vector whose units start in the workspace of their ticket and run `job.sh --phase run` there (see `Layout`).
     public UnitArgv withLayout(Layout layout) {
-        return new UnitArgv(uid, jobScript, Option.some(layout));
+        return new UnitArgv(uid, jobScript, Option.some(layout), toolchain);
+    }
+
+    /// The same vector whose units carry the toolchain's `JAVA_HOME` and `PATH` assignments (`Toolchain`): the one definition the provisioner installs from.
+    public UnitArgv withToolchain(List<String> assignments) {
+        return new UnitArgv(uid, jobScript, layout, List.copyOf(assignments));
     }
 
     private static Result<Checked> checked(String uid, String jobScript) {
@@ -190,10 +200,11 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout) {
     }
 
     private Stream<String> environment(TicketId id, Spec spec) {
-        return Stream.of("MAVEN_ARGS=" + String.join(" ", spec.mavenArguments()),
-                         "TEMPER_TICKET=" + id.text(),
-                         "DOCKER_HOST=unix:///run/user/" + uid + "/docker.sock",
-                         "TMPDIR=" + JOB_TEMP);
+        return Stream.concat(Stream.of("MAVEN_ARGS=" + String.join(" ", spec.mavenArguments()),
+                                       "TEMPER_TICKET=" + id.text(),
+                                       "DOCKER_HOST=unix:///run/user/" + uid + "/docker.sock",
+                                       "TMPDIR=" + JOB_TEMP),
+                             toolchain.stream());
     }
 
     private static Stream<String> property(String property) {

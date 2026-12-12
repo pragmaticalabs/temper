@@ -153,7 +153,7 @@ class CliMutateEndToEndTest {
         var at = UtcInstant.fromWire("2026-12-07T08:00:00Z");
 
         return RecordBuilder.recordBuilder(ran.id(), "e2e-host", 1, "agent", at, Option.some(stored.spec()), false)
-                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window), found, Option.none())
+                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window), found, Option.none(), Option.none())
                             .unwrap();
     }
 

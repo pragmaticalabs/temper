@@ -62,6 +62,14 @@
                 </includes>
                 <targetPath>org/pragmatica/temper/v2/agent/adapter</targetPath>
             </resource>
+            <!-- The job toolchain (#330) has ONE definition too: ops/v2/provision/toolchain; the provisioner installs from it, UnitArgv builds the unit's PATH and JAVA_HOME from it. -->
+            <resource>
+                <directory>../../ops/v2/provision</directory>
+                <includes>
+                    <include>toolchain</include>
+                </includes>
+                <targetPath>org/pragmatica/temper/v2/agent/adapter</targetPath>
+            </resource>
         </resources>
         <plugins>
             <!-- The test jar carries `SealedRealRun`: the end-to-end test of `temper show` (module e2e-tests) reads the record the PRODUCTION seal made from a real run's reports (C-V279-R2 item 1). -->

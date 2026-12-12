@@ -56,7 +56,8 @@ class ProvisionReadTest {
         var r = f.live(ProvisionFixture.SCRIPT);
 
         assertThat(r.out()).as("<<S4 packages are SKIP on a rerun (the =ii read)>>").containsPattern("plan packages\\s+SKIP");
-        assertThat(f.traceText().lines().filter(l -> l.startsWith("apt-get")).count()).as("<<S4 apt-get ran once>>").isEqualTo(1);
+        assertThat(f.traceText().lines().filter(l -> l.startsWith("apt-get install -y --allow-downgrades")).count()).as("<<S4 the packages apt-get ran once>>").isEqualTo(1);
+        assertThat(f.traceText().lines().filter(l -> l.equals("apt-get install -y git")).count()).as("<<#330 the git apt-get ran once: a rerun reads git as installed>>").isEqualTo(1);
     }
 
     @Test

@@ -56,7 +56,11 @@ public record RecordBuilder(TicketId id,
 
     /// The record of a unit that ended with these facts. `rc` is the build's own return code: the one an `exited` exit carries,
     /// and none for every other exit (a stopped unit has none worth recording, FI52).
-    public Result<TicketRecord> record(SealFacts facts, RecordFindings findings, Option<ArchiveRef> archive) {
+    /// Its `cause` names `jobCause` (the job's own named cause, `FindingsSource.cause`), then the window's when the window read failed too.
+    public Result<TicketRecord> record(SealFacts facts,
+                                       RecordFindings findings,
+                                       Option<ArchiveRef> archive,
+                                       Option<String> jobCause) {
         return TicketRecord.ticketRecord(id,
                                          spec,
                                          host,
@@ -78,7 +82,14 @@ public record RecordBuilder(TicketId id,
                                          findings.mutate(),
                                          archive,
                                          findings.absence(),
-                                         facts.window().unreadable());
+                                         joined(jobCause,
+                                                facts.window().unreadable()));
+    }
+
+    private static Option<String> joined(Option<String> first, Option<String> second) {
+        return first.map(one -> second.map(two -> one + "; " + two)
+                                      .or(one))
+                    .orElse(() -> second);
     }
 
     private static Option<Integer> rcOf(Exit exit) {

@@ -204,11 +204,11 @@ class UnitArgvTest {
 
     @Test
     void noWayInBuildsAVectorWithoutTheUidAndPathChecks() {
-        assertThatThrownBy(() -> new UnitArgv("", SCRIPT, Option.none())).hasMessageContaining("Not a numeric uid");
-        assertThatThrownBy(() -> new UnitArgv("1001x", SCRIPT, Option.none())).hasMessageContaining("Not a numeric uid");
-        assertThatThrownBy(() -> new UnitArgv(UID, "job.sh", Option.none())).hasMessageContaining("Not an absolute");
-        assertThatThrownBy(() -> new UnitArgv(UID, "/a/../../x", Option.none())).hasMessageContaining("Not an absolute");
-        assertThat(new UnitArgv(UID, SCRIPT, Option.none())).isEqualTo(argv());
+        assertThatThrownBy(() -> new UnitArgv("", SCRIPT, Option.none(), List.of())).hasMessageContaining("Not a numeric uid");
+        assertThatThrownBy(() -> new UnitArgv("1001x", SCRIPT, Option.none(), List.of())).hasMessageContaining("Not a numeric uid");
+        assertThatThrownBy(() -> new UnitArgv(UID, "job.sh", Option.none(), List.of())).hasMessageContaining("Not an absolute");
+        assertThatThrownBy(() -> new UnitArgv(UID, "/a/../../x", Option.none(), List.of())).hasMessageContaining("Not an absolute");
+        assertThat(new UnitArgv(UID, SCRIPT, Option.none(), List.of())).isEqualTo(argv());
     }
 
     @Test
