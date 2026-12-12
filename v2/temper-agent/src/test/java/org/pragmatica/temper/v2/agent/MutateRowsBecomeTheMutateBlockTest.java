@@ -61,7 +61,7 @@ class MutateRowsBecomeTheMutateBlockTest {
         var window = Window.window(WindowKills.NONE, new WindowDeltas(0, List.of(), 0, 0, 0, 0, 0, false, false));
 
         return RecordBuilder.recordBuilder(ID, "host", 1, "agent", at, Option.some(mutate()), false)
-                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window), found, Option.none())
+                            .record(SealFacts.sealFacts(exit, Option.some(at), Option.some(at), window), found, Option.none(), Option.none())
                             .unwrap();
     }
 
