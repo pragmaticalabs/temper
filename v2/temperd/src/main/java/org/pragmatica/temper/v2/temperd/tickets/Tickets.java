@@ -34,6 +34,7 @@ import org.pragmatica.temper.v2.protocol.spec.Spec;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 import org.pragmatica.temper.v2.protocol.verdict.TicketCause;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
+import org.pragmatica.temper.v2.temperd.rows.FirstSeen;
 import org.pragmatica.temper.v2.temperd.rows.Blobs;
 import org.pragmatica.temper.v2.temperd.rows.TicketRows.Stored;
 import org.pragmatica.temper.v2.temperd.tickets.TicketsError.BadRequest;
@@ -522,7 +523,8 @@ public interface Tickets {
         }
 
         private Promise.Mapper2<ReadClock, Fleet> clockAndFleet(SqlConnector reader) {
-            return Promise.all(readClock(), HostRows.fleet(reader));
+            return Promise.all(readClock().flatMap(clock -> FirstSeen.stamped(reader, clock)),
+                               HostRows.fleet(reader));
         }
 
         private Promise<ReadClock> readClock() {
