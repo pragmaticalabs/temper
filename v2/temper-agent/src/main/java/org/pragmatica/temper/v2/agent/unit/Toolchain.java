@@ -19,11 +19,11 @@ public sealed interface Toolchain {
 
     /// The assignments the definition `text` yields.
     static Result<List<String>> parse(String text) {
-        return HostText.table(Grammar.TOOLCHAIN, text)
-                       .flatMap(rows -> Result.all(entry(rows, "root"),
-                                                   entry(rows, "maven"),
-                                                   entry(rows, "java")))
-                       .map(Toolchain::assignments);
+        return HostText.table(Grammar.TOOLCHAIN, text).flatMap(Toolchain::assigned);
+    }
+
+    private static Result<List<String>> assigned(HostTable rows) {
+        return Result.all(entry(rows, "root"), entry(rows, "maven"), entry(rows, "java")).map(Toolchain::assignments);
     }
 
     private static List<String> assignments(String root, String maven, String java) {
