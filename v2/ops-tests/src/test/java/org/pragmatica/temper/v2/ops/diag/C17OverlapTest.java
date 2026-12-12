@@ -158,7 +158,7 @@ class C17OverlapTest {
 
     @Test
     void anUnreadableSlabinfo_refusesWithNothingOnStdout() throws Exception {
-        var out = run(List.of(), java.util.Map.of(), arc(1, 1, 1, 1));
+        var out = run(List.of(), java.util.Map.of(), arc(0, 0, 0, 0));
 
         Files.delete(dir.resolve("slabinfo"));
         var again = HermeticProcess.cleared(HermeticProcess.builder(List.of("python3", "-I", SCRIPT.toString(), "--slabinfo", dir.resolve("slabinfo").toString(),
