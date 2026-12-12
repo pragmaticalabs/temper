@@ -177,7 +177,7 @@ class TicketTerminalTableTest {
         assertThat(record.exit()).isEqualTo(Exit.Exited.exited(5));
         assertThat(record.rc()).isEqualTo(org.pragmatica.lang.Option.some(5));
         assertThat(record.window()).as("unreadable, never none").isEqualTo(WindowKills.UNREADABLE);
-        assertThat(record.windowUnreadable().or("")).as("the cause is in the record").contains("memory.events");
+        assertThat(record.cause().or("")).as("the cause is in the record").contains("memory.events");
         assertThat(VerdictRules.verdict(record).unwrap()).isInstanceOf(Verdict.Failed.class);
         assertThat(wiring.stop.stopped).as("the unit is released after its record").containsExactly(ID);
     }

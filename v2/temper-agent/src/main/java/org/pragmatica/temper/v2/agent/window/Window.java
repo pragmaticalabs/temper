@@ -21,7 +21,7 @@ public record Window(WindowKills kills, WindowDeltas deltas, Option<String> unre
         return new Window(kills, deltas, Option.none());
     }
 
-    /// The window of a run whose own counters could not be read at the seal (#329: the cgroup of a failed job is gone): `unreadable`, with quiet deltas that claim nothing (the value says so) and the cause of the failed read, which the record carries (`windowUnreadable`).
+    /// The window of a run whose own counters could not be read at the seal (#329: the cgroup of a failed job is gone): `unreadable`, with quiet deltas that claim nothing (the value says so) and the cause of the failed read, which the record carries (`TicketRecord.cause`).
     public static Window unreadable(Cause cause) {
         return new Window(WindowKills.UNREADABLE,
                           WindowDeltas.quiet(),
