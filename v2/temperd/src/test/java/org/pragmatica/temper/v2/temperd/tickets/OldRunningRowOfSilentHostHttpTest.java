@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.Ticket;
 import org.pragmatica.temper.v2.protocol.spec.RawSpec;
+import org.pragmatica.temper.v2.protocol.verdict.SealBound;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.temperd.tickets.TemperdHarness.*;
@@ -39,7 +40,7 @@ class OldRunningRowOfSilentHostHttpTest extends SubmitTestBase {
         assertThat(harness.queryString(AT + id + "'")).as("the migration stored the first-seen time").isNotNull();
         assertThat(json(harness.get("/api/v1/tickets/" + id, SUBMIT_KEY).body()).get("state").asString()).startsWith("RUNNING");
 
-        var graceSeconds = Ticket.HOST_SEAL_GRACE.toSeconds();
+        var graceSeconds = Ticket.HOST_SEAL_GRACE.plus(SealBound.PREPARE).toSeconds();
 
         stampedAt(id, RUN_DEADLINE + graceSeconds - 30);
         assertThat(json(harness.get("/api/v1/tickets/" + id, SUBMIT_KEY).body()).get("state").asString()).startsWith("RUNNING");
