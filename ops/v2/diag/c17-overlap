@@ -1,0 +1,158 @@
+#!/usr/bin/python3 -I
+"""c17-overlap: S0 C17, the ARC/slab overlap that `reserve`'s instrument needs (design-v2-r9 section 4.3 "Pinned uncharged", A-8).
+
+READ-ONLY: it opens three files for reading and prints one TOML block on stdout. It WRITES NOTHING, installs nothing, and runs
+no other program. Run it as ROOT on bigboy (/proc/slabinfo and /sys/kernel/slab/*/reclaim_account are 0400 root):
+
+    sudo /path/to/c17-overlap [--slabinfo F] [--sysfs DIR] [--arcstats F] [--date YYYY-MM-DD]
+
+The three options exist so a test needs no root and no ZFS; the defaults are the host's own files.
+
+overlap = the bytes of ARC's dnode_size + dbuf_size + bonus_size + hdr_size (arcstats) that are held in slab caches flagged
+reclaimable (SLAB_RECLAIM_ACCOUNT, /sys/kernel/slab/<cache>/reclaim_account = 1), so `pinned_uncharged` never subtracts those bytes
+twice: once as ARC (min(arc_size, arc_cap)) and once as uncharged KReclaimable.
+
+Per component, MARKED GUESSES (each settled by reading the host's own slabinfo and OpenZFS source on the host):
+  [guess 1] the cache that holds a component: dnode_size -> dnode_t; dbuf_size -> dmu_buf_impl_t; hdr_size -> arc_buf_hdr_t_full
+            and arc_buf_hdr_t_l2only; bonus_size -> none (bonus buffers come from the general kmalloc caches, which are never flagged
+            reclaimable, so bonus contributes 0). A cache absent from slabinfo counts 0 and is named in the basis line.
+  [guess 2] a component is counted for min(component bytes, bytes of its cache(s)): ARC cannot hold more in a cache than the cache has,
+            and a cache holds objects that are not ARC's (so the cache size is an upper bound for the component, not its value).
+  [guess 3] a cache's bytes = num_slabs x pagesperslab x the page size (4096), from slabinfo columns 6 (pagesperslab) and 15 (num_slabs), 1-based.
+  [guess 4] a cache name that /sys/kernel/slab lists under an alias (a merged cache) has no directory of its own: its flag is then
+            unreadable and the run REFUSES (exit 3) instead of reading it as 0.
+
+Output: the `[terms.overlap]` block (value, provisional = true, measured_in = "S0": the schema's stage list has no "C17", C17 is a check
+of stage S0; the check's name is in `basis`), then nothing else on stdout. The per-cache figures are in `basis`. Any refusal prints
+nothing on stdout and a reason on stderr (exit 2 input unreadable or malformed, exit 3 a flag that cannot be read).
+How the block reaches /etc/temper/terms: not by this script. The terms file is installed by temper-provision `seed-host` from
+ops/v2/provision/terms/<host>.toml, so the block is added to bigboy.toml in a reviewed commit and seed-host installs it (no hand edit
+of /etc/temper/terms).
+"""
+import datetime
+import os
+import re
+import sys
+
+PAGE = 4096
+COMPONENTS = (("dnode_size", ("dnode_t",)),
+              ("dbuf_size", ("dmu_buf_impl_t",)),
+              ("bonus_size", ()),
+              ("hdr_size", ("arc_buf_hdr_t_full", "arc_buf_hdr_t_l2only")))
+DEFAULTS = {"--slabinfo": "/proc/slabinfo", "--sysfs": "/sys/kernel/slab",
+            "--arcstats": "/proc/spl/kstat/zfs/arcstats", "--date": None}
+CACHE_NAME = re.compile(r"[A-Za-z0-9_.:-]+")
+INT64_MAX = 2**63 - 1
+
+
+class Refusal(Exception):
+    def __init__(self, code, detail):
+        super().__init__(detail)
+        self.code = code
+        self.detail = detail
+
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return handle.read()
+    except (OSError, UnicodeDecodeError) as error:
+        raise Refusal(2, "cannot read %s: %s" % (path, error))
+
+
+def parse_options(argv):
+    options = dict(DEFAULTS)
+    i = 0
+    while i < len(argv):
+        if argv[i] not in options or i + 1 >= len(argv):
+            raise Refusal(2, "usage: c17-overlap [--slabinfo F] [--sysfs DIR] [--arcstats F] [--date YYYY-MM-DD]")
+        options[argv[i]] = argv[i + 1]
+        i += 2
+    return options
+
+
+def arc_components(path):
+    """name -> bytes of the four ARC components; a missing one is a refusal (a host with no ARC has no overlap to measure)."""
+    found = {}
+    for line in read_text(path).splitlines():
+        words = line.split()
+        if len(words) == 3 and words[0] in dict(COMPONENTS) and words[2].isdigit():
+            found[words[0]] = int(words[2])
+    for name, _ in COMPONENTS:
+        if name not in found:
+            raise Refusal(2, "%s has no %s line" % (path, name))
+    return found
+
+
+def cache_bytes(path):
+    """cache name -> bytes (guess 3), from slabinfo rows: name active_objs num_objs objsize objperslab pagesperslab : tunables ... : slabdata active_slabs num_slabs sharedavail"""
+    sizes = {}
+    for line in read_text(path).splitlines():
+        words = line.split()
+        if line.startswith("#") or line.startswith("slabinfo") or len(words) < 16:
+            continue
+        try:
+            sizes[words[0]] = int(words[14]) * int(words[5]) * PAGE
+        except ValueError:
+            raise Refusal(2, "%s: row not numeric: %s" % (path, line[:60]))
+    return sizes
+
+
+def reclaim_flag(sysfs, cache):
+    path = os.path.join(sysfs, cache, "reclaim_account")
+    if not CACHE_NAME.fullmatch(cache):
+        raise Refusal(3, "cache name %r is not a plain name" % cache)
+    text = read_text(path).strip()
+    if text not in ("0", "1"):
+        raise Refusal(3, "%s holds %r, not 0 or 1" % (path, text))
+    return text == "1"
+
+
+def held(component, bytes_in_arc, caches, sizes, sysfs):
+    """(bytes counted for this component, the basis note)"""
+    if not caches:
+        return 0, "%s: no slab cache of its own (0)" % component
+    notes, counted = [], 0
+    for cache in caches:
+        if cache not in sizes:
+            notes.append("%s: not in slabinfo (0)" % cache)
+        elif reclaim_flag(sysfs, cache):
+            counted += sizes[cache]
+            notes.append("%s: reclaimable, %d B" % (cache, sizes[cache]))
+        else:
+            notes.append("%s: not reclaimable (0)" % cache)
+    return min(bytes_in_arc, counted), "; ".join(notes)
+
+
+def measure(options):
+    arc = arc_components(options["--arcstats"])
+    sizes = cache_bytes(options["--slabinfo"])
+    total, notes = 0, []
+    for component, caches in COMPONENTS:
+        counted, note = held(component, arc[component], caches, sizes, options["--sysfs"])
+        total += counted
+        notes.append("%s %d B -> %d B (%s)" % (component, arc[component], counted, note))
+    if total > INT64_MAX:
+        raise Refusal(2, "overlap exceeds int64")
+    return total, notes
+
+
+def block(total, notes, date):
+    basis = "C17 %s bigboy, read-only slabinfo + arcstats: %s" % (date, "; ".join(notes))
+    return '[terms.overlap]\nvalue = %d\nprovisional = true\nmeasured_in = "S0"\nbasis = "%s"\n' % (total, basis.replace("\\", "/").replace('"', "'"))
+
+
+def main(argv):
+    try:
+        options = parse_options(argv)
+        total, notes = measure(options)
+        date = options["--date"] or datetime.date.today().isoformat()
+        sys.stdout.write(block(total, notes, date))
+        return 0
+    except Refusal as refusal:
+        sys.stderr.write("c17-overlap: refused: %s\n" % refusal.detail)
+        return refusal.code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -3,10 +3,12 @@
 
 Contract (A-G4 r4 section 0, claims 1 and 4): exit 0 means stdout is exactly one integer ("^[0-9]+\\n$"), or empty for
 `check`, or (C-WP9-TERMS, `sha256` only) exactly 64 lowercase hex characters and a newline ("^[0-9a-f]{64}\\n$"). Every
-other outcome is a refusal: exit 82 or 83, a reason on stderr, nothing on stdout, never a partial or default value. The single
+other outcome is a refusal: exit 82 or 83 (84 for the one absent optional term, below), a reason on stderr, nothing on stdout, never a partial or default value. The single
 place that writes a number is emit(); it rejects anything that is not a non-negative int64.
 
-  get <term>   memtotal L t_L S S_min C P A m_ppm arc_cap reserve watermark disk_floor min_free_kbytes watermark_scale_factor provisional_count
+  get <term>   memtotal L t_L S S_min C P A m_ppm arc_cap reserve watermark disk_floor min_free_kbytes watermark_scale_factor provisional_count overlap
+               (overlap, C17: the one OPTIONAL term, the ARC bytes held in slab caches flagged reclaimable; absent from the file it exits 84
+               terms-optional-absent, never a default, so a caller reads "not measured yet" by the code alone and keeps the upper bound)
                (provisional_count: how many of m and the terms are provisional; seed-host refuses a move while it is above 0)
   sha256       prints the sha-256 of the terms file (its bytes as they are on disk, not parsed): the ONLY agent-side terms hasher
   derive q | bmax | h_nominal | headroom_base | agent memory_max|xmx | temperd memory_max|memory_min|xmx
@@ -18,7 +20,8 @@ The terms file is /etc/temper/terms. Two seams exist for tests and are refused (
 non-root caller can use them: --terms-file <path> (get, derive, check, sha256) and --meminfo-file <path> (derive, check, live).
 --terms-file is not a mode: every derive and check still reads live.
 
-Refusals: 83 terms-parse | terms-schema | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a derive written as a limit, below 1 MiB) | meminfo-parse | usage | internal |
+Refusals: 84 terms-optional-absent (`get overlap` on a file with no [terms.overlap] block: the file is valid, the term is not measured; a
+PRESENT block that is malformed is 83 terms-schema, never 84); 83 terms-parse | terms-schema | terms-m | terms-absent (no terms file, or an absent term) | terms-negative | terms-too-small (a derive written as a limit, below 1 MiB) | meminfo-parse | usage | internal |
 test-seam-at-root; terms-schema also covers a memtotal that is not a multiple of 256 MiB (C-SWITCH-R8: a floor, not a measurement); 82 memtotal-drop (live total below the file's memtotal, on every derive and on check).
 """
 import hashlib
@@ -38,6 +41,7 @@ MEMTOTAL_STEP = 256 * MIB
 
 TERM_NAMES = ("arc_cap", "L", "t_L", "S", "S_min", "C", "P", "reserve", "watermark", "A", "disk_floor")
 CONTROLLER_TERMS = ("C", "P")
+OPTIONAL_TERMS = ("overlap",)
 MARGINED = ("L", "S", "P", "reserve")
 TERM_FIELDS = ("value", "provisional", "measured_in", "basis")
 STAGES = ("S0", "S2", "S3A", "S4", "S8", "none")
@@ -46,7 +50,7 @@ TOP_KEYS = ("schema", "host", "controller", "memtotal", "m", "terms", "drift")
 M_KEYS = ("value", "provisional", "basis")
 # `get` terms of the command set (r3 section 1 as extended by C-WP9-TERMS: disk_floor is a `get` term, and `sha256` a verb).
 GET_TERMS = ("memtotal", "L", "t_L", "S", "S_min", "C", "P", "A", "m_ppm", "arc_cap", "reserve", "watermark", "disk_floor",
-             "min_free_kbytes", "watermark_scale_factor", "provisional_count")
+             "min_free_kbytes", "watermark_scale_factor", "provisional_count", "overlap")
 DERIVE_SIMPLE = ("q", "bmax", "h_nominal", "headroom_base")
 DERIVE_GROUPS = {"agent": ("memory_max", "xmx"), "temperd": ("memory_max", "memory_min", "xmx")}
 LIVE_FIELDS = {"total": "MemTotal", "free": "MemFree", "kreclaimable": "KReclaimable"}
@@ -226,8 +230,8 @@ def validate_schema(document):
     if type(document["m"]["basis"]) is not str:
         schema_error("m.basis", "not a string")
     present = tuple(n for n in TERM_NAMES if n not in CONTROLLER_TERMS or document["controller"])
-    expect_table(document["terms"], "terms", present)
-    for name in present:
+    expect_table(document["terms"], "terms", present, OPTIONAL_TERMS)
+    for name in present + tuple(n for n in OPTIONAL_TERMS if n in document["terms"]):
         validate_term(name, document["terms"][name])
     expect_table(document["drift"], "drift", DRIFT_KEYS)
     for key in DRIFT_KEYS:
@@ -277,6 +281,8 @@ def load_terms(path):
 
 
 def term_value(terms, name):
+    if name in OPTIONAL_TERMS and name not in terms["values"]:
+        refuse(84, "terms-optional-absent", "optional term %s is not in the terms file" % name)
     if name not in terms["values"]:
         refuse(83, "terms-absent", "term %s is absent on this host (controller = false)" % name)
     return terms["values"][name]

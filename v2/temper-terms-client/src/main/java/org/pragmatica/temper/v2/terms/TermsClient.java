@@ -106,9 +106,15 @@ public final class TermsClient {
         return bytes("get", "disk_floor");
     }
 
-    /// RED-FIRST STUB (replaced by the implementation commit): never reads the program.
+    /// `overlap` (C17): the one OPTIONAL term, the ARC bytes held in slab caches flagged reclaimable. `none` when the terms
+    /// file carries no `[terms.overlap]` block (the program exits 84 `terms-optional-absent`: not measured yet, so the reserve
+    /// guard keeps its upper bound); a present block is `some`, and any other outcome (a refusal such as a malformed block,
+    /// output that is not one integer, a program that cannot run) is a failure, never `none`.
     public Result<Option<Bytes>> overlap() {
-        return Result.success(Option.none());
+        return runner.run(program,
+                          List.of("get", "overlap"))
+                     .flatMap(Completed::optionalInteger)
+                     .flatMap(this::optionalBytes);
     }
 
     // ---- derive: every derive reads live and refuses 82 `memtotal-drop` when live total < file memtotal (r2 §1.2)
@@ -184,6 +190,11 @@ public final class TermsClient {
 
     private Result<Bytes> bytes(String... words) {
         return integer(words).flatMap(Bytes::bytes);
+    }
+
+    private Result<Option<Bytes>> optionalBytes(Option<Long> value) {
+        return value.map(number -> Bytes.bytes(number).map(Option::some))
+                    .or(Result.success(Option.none()));
     }
 
     private Result<Count> count(String... words) {
