@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.terms;
 import java.nio.file.Path;
 import java.util.List;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 
@@ -103,6 +104,11 @@ public final class TermsClient {
     /// `disk_floor`: the free bytes below which the agent refuses offers (C-WP9-TERMS).
     public Result<Bytes> diskFloor() {
         return bytes("get", "disk_floor");
+    }
+
+    /// RED-FIRST STUB (replaced by the implementation commit): never reads the program.
+    public Result<Option<Bytes>> overlap() {
+        return Result.success(Option.none());
     }
 
     // ---- derive: every derive reads live and refuses 82 `memtotal-drop` when live total < file memtotal (r2 §1.2)
