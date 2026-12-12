@@ -52,6 +52,28 @@ class OldRunningRowOfSilentHostHttpTest extends SubmitTestBase {
         assertThat(late.get("verdict").asString()).isEqualTo("LOST(host-unsealed)");
     }
 
+    /// The CTO's condition: a restart of the controller leaves a stamped `since` as it was. The migration is the only stamp point; its text selects rows with no `at`.
+    @Test
+    void aSecondApplicationOfTheStamp_neverMovesAStampedRow() throws Exception {
+        host("h1", "ACTIVE", 64, "now() - interval '10 minutes'");
+
+        var id = idOf(submit(withDeadline()));
+
+        running(id, "h1");
+        harness.executeInSchema(Files.readString(Path.of("src/main/terra/schema/V010__running_first_seen.sql")));
+
+        var first = harness.queryString(AT + id + "'");
+
+        stampedAt(id, 1000);
+
+        var moved = harness.queryString(AT + id + "'");
+
+        harness.executeInSchema(Files.readString(Path.of("src/main/terra/schema/V010__running_first_seen.sql")));
+
+        assertThat(first).isNotNull();
+        assertThat(harness.queryString(AT + id + "'")).as("a row that has an at keeps it").isEqualTo(moved);
+    }
+
     private void stampedAt(String id, long secondsAgo) throws Exception {
         harness.executeInSchema("UPDATE tickets SET state_detail = jsonb_set(state_detail, '{at}', to_jsonb(to_char(now() at time zone 'UTC' - interval '"
                                 + secondsAgo + " seconds', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))) WHERE id = '" + id + "'");

@@ -15,11 +15,12 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 
 /// #329, the backstop for a RUNNING row stored before `since` existed (no `at` in its stored detail): the first poll of its host that reads it sets `since` to that
 /// poll's time and writes the row, so the bound is durable (a controller restart does not reset it). From then the row is sealed `LOST(host-unsealed)` past
-/// first-seen + run deadline + `Ticket.HOST_SEAL_GRACE`, and not before. Breaking input: a first-seen kept in memory, or never set, leaves the old row RUNNING forever.
+/// first-seen + the longest preparation (`PREPARE`) + run deadline + `Ticket.HOST_SEAL_GRACE`, and not before. Breaking input: a first-seen kept in memory, or never set, leaves the old row RUNNING forever.
 class FirstSeenBackstopCoreTest {
     private static final long RUN_DEADLINE = 60;
     private static final long FIRST_SEEN = 100;
-    private static final long BOUND = FIRST_SEEN + RUN_DEADLINE + Ticket.HOST_SEAL_GRACE.toSeconds();
+    private static final long PREPARE = 600;
+    private static final long BOUND = FIRST_SEEN + PREPARE + RUN_DEADLINE + Ticket.HOST_SEAL_GRACE.toSeconds();
 
     private static Ticket oldFormatRunning() {
         return Ticket.ticket(submission("t00000000001", spec(1, false, Option.some((int) RUN_DEADLINE)), 0, 1, 0, 3600, Option.none()),

@@ -21,7 +21,10 @@ import static org.pragmatica.temper.v2.controller.Fixtures.*;
 class HostUnsealedBackstopCoreTest {
     private static final long RUN_DEADLINE = 60;
     private static final long ACCEPTED = 10;
-    private static final long BOUND = ACCEPTED + RUN_DEADLINE + Ticket.HOST_SEAL_GRACE.toSeconds();
+    /// RuntimeMaxSec counts from the unit's start, after the accept, grant and the workspace preparation (at most 10 minutes: `AgentSeams.PREPARE_DEADLINE`, the sum of the git and the
+    /// fetch bounds), so a healthy job that prepared slowly ends as late as accept + preparation + run deadline; the grace counts from there.
+    private static final long PREPARE = 600;
+    private static final long BOUND = ACCEPTED + PREPARE + RUN_DEADLINE + Ticket.HOST_SEAL_GRACE.toSeconds();
 
     private static Ticket running(Option<Integer> runDeadline, boolean cancelRequested, Option<Long> acceptedAfterT0) {
         return Ticket.ticket(submission("t00000000001", spec(1, false, runDeadline), 0, 1, 0, 3600, Option.none()),
@@ -37,6 +40,14 @@ class HostUnsealedBackstopCoreTest {
         assertThat(row.lapsed(clock(0, BOUND)).state()).isInstanceOf(Running.class);
         assertThat(row.lapsed(clock(0, BOUND + 1)).state())
             .isEqualTo(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), at(BOUND + 1)));
+    }
+
+    @Test
+    void aJobThatPreparedForTheLongestAndRanToItsDeadline_isNotSealedWhileItsHostSealsAndUploads() {
+        var row = running(Option.some((int) RUN_DEADLINE), false, Option.some(ACCEPTED));
+        var endsAt = ACCEPTED + PREPARE + RUN_DEADLINE;
+
+        assertThat(row.lapsed(clock(0, endsAt + Ticket.HOST_SEAL_GRACE.toSeconds() / 2)).state()).isInstanceOf(Running.class);
     }
 
     @Test
