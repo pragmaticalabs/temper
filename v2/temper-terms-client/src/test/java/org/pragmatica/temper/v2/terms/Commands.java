@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.terms;
 import java.lang.reflect.InvocationTargetException;
 import java.util.List;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 
@@ -30,6 +31,7 @@ record Commands(String method, String arguments, Object seven) {
                        row("minFreeKbytes", "get min_free_kbytes", COUNT),
                        row("watermarkScaleFactor", "get watermark_scale_factor", COUNT),
                        row("diskFloor", "get disk_floor", BYTES),
+                       row("overlap", "get overlap", Option.some(BYTES)),
                        row("deriveQ", "derive q", BYTES),
                        row("deriveBmax", "derive bmax", BYTES),
                        row("deriveHNominal", "derive h_nominal", BYTES),
