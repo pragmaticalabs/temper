@@ -38,7 +38,7 @@ class OverdueRowCoreTest {
 
         assertThat(row.state()).as("a read never seals").isInstanceOf(Running.class);
         assertThat(row.overdue(clock)).isTrue();
-        assertThat(Reading.served(row, Option.none(), fleet(BOUND + 1), clock).unwrap().verdict()).contains(Verdict.Overdue.overdue());
+        assertThat(Reading.served(row, Option.none(), fleet(BOUND + 1), clock).unwrap().verdict()).isEqualTo(Option.<Verdict> some(Verdict.Overdue.overdue()));
         assertThat(HostSilence.displayState(row, fleet(BOUND + 1), clock)).isEqualTo("OVERDUE(host-silent)");
     }
 
