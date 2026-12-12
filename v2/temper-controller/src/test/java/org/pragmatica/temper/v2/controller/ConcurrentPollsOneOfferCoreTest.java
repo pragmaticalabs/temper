@@ -1,6 +1,7 @@
 package org.pragmatica.temper.v2.controller;
 
 import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
 
@@ -15,30 +16,30 @@ class ConcurrentPollsOneOfferCoreTest {
 
     @Test
     void theMatchingAccept_winsTheOffer() {
-        assertThat(offer.accepted(host("h1"), 1, 1)
-                        .state()).isEqualTo(Running.running(host("h1"), 1, false));
+        assertThat(offer.accepted(host("h1"), 1, 1, at(0))
+                        .state()).isEqualTo(Running.running(host("h1"), 1, false, Option.some(at(0))));
     }
 
     @Test
     void aSecondHostsAccept_afterTheFirstWon_changesNothing() {
-        var won = offer.accepted(host("h1"), 1, 1);
+        var won = offer.accepted(host("h1"), 1, 1, at(0));
 
-        assertThat(won.accepted(host("h2"), 1, 1)).isEqualTo(won);
+        assertThat(won.accepted(host("h2"), 1, 1, at(0))).isEqualTo(won);
     }
 
     @Test
     void theOtherHostsAccept_firstOnTheOffer_isNotTheOffersHost() {
-        assertThat(offer.accepted(host("h2"), 1, 1)).isEqualTo(offer);
+        assertThat(offer.accepted(host("h2"), 1, 1, at(0))).isEqualTo(offer);
     }
 
     @Test
     void anAcceptWithAnotherSeq_changesNothing() {
-        assertThat(offer.accepted(host("h1"), 1, 2)).isEqualTo(offer);
+        assertThat(offer.accepted(host("h1"), 1, 2, at(0))).isEqualTo(offer);
     }
 
     @Test
     void anAcceptFromAnotherEpoch_changesNothing() {
-        assertThat(offer.accepted(host("h1"), 2, 1)).isEqualTo(offer);
+        assertThat(offer.accepted(host("h1"), 2, 1, at(0))).isEqualTo(offer);
     }
 
     @Test
@@ -47,8 +48,8 @@ class ConcurrentPollsOneOfferCoreTest {
                              .offeredTo(host("h1"), 1, Fixtures.at(16));
 
         assertThat(reoffered.state()).isEqualTo(Offered.offered(host("h1"), 1, 2, Fixtures.at(16)));
-        assertThat(reoffered.accepted(host("h1"), 1, 1)).isEqualTo(reoffered);
-        assertThat(reoffered.accepted(host("h1"), 1, 2)
-                            .state()).isEqualTo(Running.running(host("h1"), 1, false));
+        assertThat(reoffered.accepted(host("h1"), 1, 1, at(0))).isEqualTo(reoffered);
+        assertThat(reoffered.accepted(host("h1"), 1, 2, at(0))
+                            .state()).isEqualTo(Running.running(host("h1"), 1, false, Option.some(at(0))));
     }
 }

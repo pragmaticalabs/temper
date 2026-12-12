@@ -2,6 +2,7 @@ package org.pragmatica.temper.v2.controller;
 
 import java.time.Duration;
 
+import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.temper.v2.controller.ControllerError.LaneMismatch;
 import org.pragmatica.temper.v2.controller.ControllerError.NotLeaseHolder;
@@ -26,6 +27,11 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 public record Ticket(Submission submission, long lastSeq, TicketState state) {
     /// `K` = 3 poll intervals (IB3).
     public static final Duration OFFER_LIFETIME = Duration.ofSeconds(15);
+    /// #329 backstop: how long past its run deadline a RUNNING row waits for its host to seal it before the controller seals it `LOST(host-unsealed)`.
+    /// At the deadline the unit's `RuntimeMaxSec` has ended the job; the host then seals and uploads within a few polls (a poll is 5 s), and a seal that
+    /// failed is retried every poll. 10 minutes is about 120 polls: a host that has not sealed in that many is not going to (a fault the agent cannot
+    /// heal itself), while a slow but healthy seal is never overtaken. [guess] the value; the real seal-to-ingest latency settles it.
+    public static final Duration HOST_SEAL_GRACE = Duration.ofMinutes(10);
 
     public static Ticket ticket(Submission submission, long lastSeq, TicketState state) {
         return new Ticket(submission, lastSeq, state);
@@ -41,9 +47,10 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     }
 
     /// The lazy rows, at any poll or read: an offer older than `K` returns to `WAITING` (IB3), then a `WAITING` ticket past its
-    /// queue deadline seals `EXPIRED` (AD8).
+    /// queue deadline seals `EXPIRED` (AD8), and a `RUNNING` ticket its host never sealed seals `LOST(host-unsealed)` (#329).
     public Ticket lapsed(ReadClock clock) {
-        return offerLapsed(clock).deadlineLapsed(clock);
+        return offerLapsed(clock).deadlineLapsed(clock)
+                          .unsealedLapsed(clock);
     }
 
     /// `WAITING -> OFFERED(h, epoch, seq)`, `seq` the next of this ticket.
@@ -55,9 +62,9 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
 
     /// IB1 step 2, the CAS `OFFERED(h, epoch, seq) -> RUNNING(h, epoch)`: all three must match the row. Any other row is
     /// returned unchanged; the answer then states the id from that row (`Statement`).
-    public Ticket accepted(HostName host, long epoch, long seq) {
+    public Ticket accepted(HostName host, long epoch, long seq, UtcInstant at) {
         return state instanceof Offered(var offeredHost, var offeredEpoch, var offeredSeq, _) && offeredHost.equals(host) && offeredEpoch == epoch && offeredSeq == seq
-               ? withState(Running.running(host, epoch, false))
+               ? withState(Running.running(host, epoch, false, Option.some(at)))
                : this;
     }
 
@@ -105,7 +112,10 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     public Result<Ticket> cancelledByRole(UtcInstant at) {
         return switch (state) {
             case Waiting _, Offered _ -> Result.success(withState(Sealed.sealed(Verdict.Cancelled.cancelled(), at)));
-            case Running running -> Result.success(withState(Running.running(running.host(), running.epoch(), true)));
+            case Running running -> Result.success(withState(Running.running(running.host(),
+                                                                             running.epoch(),
+                                                                             true,
+                                                                             running.since())));
             case Sealed _, Ingested _ -> TicketAlreadySealed.ticketAlreadySealed(id()).result();
         };
     }
@@ -115,8 +125,8 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     /// other upload is not the lease holder's. Both are `409`.
     public Result<Upload> uploaded(HostName host, long epoch, String hash, UtcInstant at) {
         return switch (state) {
-            case Running(var holder, var holderEpoch, _) when holder.equals(host) && holderEpoch == epoch -> Result.success(stored(hash,
-                                                                                                                                   at));
+            case Running(var holder, var holderEpoch, _, _) when holder.equals(host) && holderEpoch == epoch -> Result.success(stored(hash,
+                                                                                                                                      at));
             case Ingested(var stored, _) when stored.equals(hash) -> Result.success(Upload.Repeat.repeat(this));
             case Ingested _ -> RecordConflict.recordConflict(id()).result();
             case Waiting _, Offered _, Running _, Sealed _ -> NotLeaseHolder.notLeaseHolder(id()).result();
@@ -124,7 +134,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
     }
 
     public boolean isRunningOn(HostName host, long epoch) {
-        return state instanceof Running(var holder, var holderEpoch, _)
+        return state instanceof Running(var holder, var holderEpoch, _, _)
                && holder.equals(host)
                && holderEpoch == epoch;
     }
@@ -160,6 +170,23 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
         return state instanceof Waiting && clock.past(submission.deadline())
                ? withState(Sealed.sealed(Verdict.Expired.expired(), clock.now()))
                : this;
+    }
+
+    /// The backstop (#329): a RUNNING row more than the run deadline plus `HOST_SEAL_GRACE` after its accept is sealed by the controller, whatever the host
+    /// does. A spec without a run deadline (the agent refuses it, so it seals `REFUSED`) and a row stored before `since` existed have no bound to read.
+    private Ticket unsealedLapsed(ReadClock clock) {
+        return state instanceof Running running && sealOverdue(running, clock)
+               ? withState(Sealed.sealed(Verdict.Lost.lost(LostReason.HOST_UNSEALED), clock.now()))
+               : this;
+    }
+
+    private boolean sealOverdue(Running running, ReadClock clock) {
+        return running.since()
+                      .flatMap(since -> submission.spec()
+                                                  .runDeadlineSeconds()
+                                                  .map(seconds -> Duration.ofSeconds(seconds).plus(HOST_SEAL_GRACE))
+                                                  .map(bound -> clock.pastBy(since, bound)))
+                      .or(false);
     }
 
     private Upload stored(String hash, UtcInstant at) {

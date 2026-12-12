@@ -96,7 +96,8 @@ public sealed interface CauseTable {
                                        LostReason.AGENT_UNKNOWN,
                                        LostReason.HOST_RETIRED,
                                        LostReason.START_FAILED,
-                                       LostReason.FINDINGS_ABSENT)),
+                                       LostReason.FINDINGS_ABSENT,
+                                       LostReason.HOST_UNSEALED)),
                         TicketCause.ORPHANED);
     }
 

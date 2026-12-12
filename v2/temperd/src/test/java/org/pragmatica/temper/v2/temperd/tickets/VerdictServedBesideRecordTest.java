@@ -95,7 +95,7 @@ class VerdictServedBesideRecordTest {
     @Test
     void get_runningTicketOnAHostThatPolledJustNow_isServedRunningWithNoVerdict() throws Exception {
         harness.insertHost("h1", Instant.now());
-        harness.insertTicket("trun00000000", "lane-a", SUBMITTED, Running.running(host("h1"), 1, false));
+        harness.insertTicket("trun00000000", "lane-a", SUBMITTED, Running.running(host("h1"), 1, false, Option.none()));
 
         var body = json(harness.get("/api/v1/tickets/trun00000000", SUBMIT_KEY).body());
 
