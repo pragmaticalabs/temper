@@ -11,6 +11,7 @@ import org.pragmatica.temper.v2.agent.unit.FindingsSource;
 import org.pragmatica.temper.v2.agent.unit.Preparations;
 import org.pragmatica.temper.v2.agent.unit.TicketAlarm;
 import org.pragmatica.temper.v2.protocol.check.Components;
+import org.pragmatica.temper.v2.protocol.verdict.SealBound;
 
 
 /// What `AgentMain.assemble` takes from outside instead of making it: the command seam every `systemctl`, `systemd-run` and window read goes
@@ -29,7 +30,7 @@ public record AgentSeams(CommandRunner runner,
                          Option<Preparations> preparations) {
     /// The deadline of the preparation of a workspace in production (MARKED GUESS: a bundle of 64 MiB fetched over the controller's link and the git calls that
     /// follow, each bounded by `SourceWorkspace.GIT_DEADLINE`, finish well inside it; it is above the unit's start and below any run deadline a submit gives).
-    public static final Duration PREPARE_DEADLINE = Duration.ofMinutes(10);
+    public static final Duration PREPARE_DEADLINE = SealBound.PREPARE;
 
     public AgentSeams(CommandRunner runner,
                       CommandRunner git,

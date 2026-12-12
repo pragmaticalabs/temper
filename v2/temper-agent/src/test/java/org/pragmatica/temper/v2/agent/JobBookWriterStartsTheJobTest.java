@@ -3,7 +3,6 @@ package org.pragmatica.temper.v2.agent;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -89,8 +88,7 @@ class JobBookWriterStartsTheJobTest {
                                                                          "v2-test",
                                                                          Clock.systemUTC(),
                                                                          new ReadyPreparations(),
-                                                                         alarm -> {},
-                                                                         new ConcurrentHashMap<>()));
+                                                                         alarm -> {}));
 
             return new Book(tickets, writer, host, stop);
         }

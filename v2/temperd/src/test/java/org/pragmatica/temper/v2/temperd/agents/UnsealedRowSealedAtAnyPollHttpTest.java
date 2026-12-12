@@ -40,4 +40,13 @@ class UnsealedRowSealedAtAnyPollHttpTest extends AgentsTestBase {
         assertThat(query("SELECT state_detail->>'verdict' FROM tickets WHERE id = 'overdue00000'")).isEqualTo("LOST(host-unsealed)");
         assertThat(query("SELECT state FROM tickets WHERE id = 'inside000000'")).isEqualTo("RUNNING");
     }
+
+    @Test
+    void aSweepThatFails_doesNotFailThePoll() throws Exception {
+        insertHost(HOST_B, "ACTIVE", 1);
+        insertTicket("corrupt00000", "RUNNING", "{\"host\":\"nowhere\"}", 1);
+
+        assertThat(post(HOST_B, poll(1, List.of())).statusCode()).as("a RUNNING row the sweep cannot decode fails the sweep, absorbed (FER), never the poll").isEqualTo(200);
+        assertThat(query("SELECT state FROM tickets WHERE id = 'corrupt00000'")).isEqualTo("RUNNING");
+    }
 }

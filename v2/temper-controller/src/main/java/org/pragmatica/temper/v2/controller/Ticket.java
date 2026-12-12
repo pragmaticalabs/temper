@@ -16,6 +16,7 @@ import org.pragmatica.temper.v2.controller.TicketState.Waiting;
 import org.pragmatica.temper.v2.protocol.record.LostReason;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
 import org.pragmatica.temper.v2.protocol.time.UtcInstant;
+import org.pragmatica.temper.v2.protocol.verdict.SealBound;
 import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 
 
@@ -27,8 +28,8 @@ import org.pragmatica.temper.v2.protocol.verdict.Verdict;
 public record Ticket(Submission submission, long lastSeq, TicketState state) {
     /// `K` = 3 poll intervals (IB3).
     public static final Duration OFFER_LIFETIME = Duration.ofSeconds(15);
-    /// #329 backstop: how long past its run deadline a RUNNING row waits for its host to seal it before the controller seals it `LOST(host-unsealed)`.
-    /// At the deadline the unit's `RuntimeMaxSec` has ended the job; the host then seals and uploads within a few polls (a poll is 5 s), and a seal that
+    /// #329 backstop: how long past the end of its run (accept + `SealBound.PREPARE` + run deadline: RuntimeMaxSec counts from the unit's start) a RUNNING row waits for its host to seal it before the controller seals it `LOST(host-unsealed)`.
+    /// At the run deadline the unit's `RuntimeMaxSec` has ended the job; the host then seals and uploads within a few polls (a poll is 5 s), and a seal that
     /// failed is retried every poll. 10 minutes is about 120 polls: a host that has not sealed in that many is not going to (a fault the agent cannot
     /// heal itself), while a slow but healthy seal is never overtaken. [guess] the value; the real seal-to-ingest latency settles it.
     public static final Duration HOST_SEAL_GRACE = Duration.ofMinutes(10);
@@ -181,7 +182,7 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
                : this;
     }
 
-    /// The backstop (#329): a RUNNING row more than the run deadline plus `HOST_SEAL_GRACE` after its accept is sealed by the controller, whatever the host
+    /// The backstop (#329): a RUNNING row more than `SealBound.PREPARE` plus the run deadline plus `HOST_SEAL_GRACE` after its accept is sealed by the controller, whatever the host
     /// does. A spec without a run deadline (the agent refuses it, so it seals `REFUSED`) and a row stored before `since` existed is given its `since` by the first poll that reads it (`firstSeenOn`), so it has no bound only until then.
     private Ticket unsealedLapsed(ReadClock clock) {
         return state instanceof Running running && sealOverdue(running, clock)
@@ -193,7 +194,9 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
         return running.since()
                       .flatMap(since -> submission.spec()
                                                   .runDeadlineSeconds()
-                                                  .map(seconds -> Duration.ofSeconds(seconds).plus(HOST_SEAL_GRACE))
+                                                  .map(seconds -> Duration.ofSeconds(seconds)
+                                                                          .plus(SealBound.PREPARE)
+                                                                          .plus(HOST_SEAL_GRACE))
                                                   .map(bound -> clock.pastBy(since, bound)))
                       .or(false);
     }
