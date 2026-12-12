@@ -34,6 +34,7 @@ final class Rec {
     String id = "t00000000001";
     Summary summary = Summary.empty();
     Option<FindingsAbsent> findingsAbsent = none();
+    Option<String> cause = none();
     Option<Spec> spec = none();
     Option<MutateBlock> mutate = none();
 
@@ -88,6 +89,11 @@ final class Rec {
     }
 
     /// The record says its findings were not read, and carries the empty ones.
+    Rec cause(String named) {
+        cause = some(named);
+        return this;
+    }
+
     Rec findingsAbsent(String reason) {
         findingsAbsent = some(FindingsAbsent.findingsAbsent(reason).unwrap());
         counts = Counts.none();
@@ -140,6 +146,6 @@ final class Rec {
                                          mutate,
                                          none(),
                                          findingsAbsent,
-                                         none());
+                                         cause);
     }
 }
