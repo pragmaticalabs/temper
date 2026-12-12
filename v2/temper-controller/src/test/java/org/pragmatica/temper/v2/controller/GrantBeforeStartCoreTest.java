@@ -28,7 +28,7 @@ class GrantBeforeStartCoreTest {
     void theFirstAccepted_turnsTheRowRunning_andStatesTheId() {
         var first = answer(offer, 5);
 
-        assertThat(first.changed()).containsExactly(offer.accepted(host("h1"), 1, 1));
+        assertThat(first.changed()).containsExactly(offer.accepted(host("h1"), 1, 1, at(5)));
         assertThat(first.statement().running()).containsExactly(id("t00000000001"));
         assertThat(first.statement().revoked()).isEmpty();
     }
@@ -40,7 +40,7 @@ class GrantBeforeStartCoreTest {
 
         assertThat(again.changed()).isEmpty();
         assertThat(again.statement().running()).containsExactly(id("t00000000001"));
-        assertThat(running.state()).isEqualTo(Running.running(host("h1"), 1, false));
+        assertThat(running.state()).isEqualTo(Running.running(host("h1"), 1, false, Option.some(at(5))));
         assertThat(again.admission().offers()).isEmpty();
     }
 }

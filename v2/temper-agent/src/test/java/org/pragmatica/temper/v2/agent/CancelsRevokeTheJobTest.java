@@ -36,6 +36,21 @@ class CancelsRevokeTheJobTest {
         assertThat(host.has(OTHER, BookPaths.ACCEPT)).as("the other job's accept.json").isTrue();
     }
 
+    /// #329: a job whose unit was started is stopped and KEPT, so the sweep seals it; dropping it left a ticket nothing sealed (the controller held it RUNNING).
+    @Test
+    void aCancelOfAStartedJob_stopsItsUnit_andKeepsItsGrantAndAcceptForTheSeal(@TempDir Path dir) throws IOException {
+        var host = new ProductionWiringFixture(dir);
+        host.started(ID, ProductionWiringFixture.BASELINE);
+
+        var polled = host.loopReplying(cancelling(ID)).pollOnce();
+
+        assertThat(polled.isSuccess()).as("the poll").isTrue();
+        assertThat(host.stop.stopped).as("the unit stopped").containsExactly(ID);
+        assertThat(host.has(ID, BookPaths.CANCEL)).as("cancel.json").isTrue();
+        assertThat(host.has(ID, BookPaths.GRANT)).as("grant.json").isTrue();
+        assertThat(host.has(ID, BookPaths.ACCEPT)).as("accept.json").isTrue();
+    }
+
     @Test
     void aCancelOfAnAcceptedJob_dropsItsAccept_andStopsNothing(@TempDir Path dir) throws IOException {
         var host = new ProductionWiringFixture(dir);

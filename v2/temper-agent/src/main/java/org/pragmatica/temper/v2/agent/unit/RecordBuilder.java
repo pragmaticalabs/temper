@@ -77,7 +77,8 @@ public record RecordBuilder(TicketId id,
                                          findings.summary(),
                                          findings.mutate(),
                                          archive,
-                                         findings.absence());
+                                         findings.absence(),
+                                         facts.window().unreadable());
     }
 
     private static Option<Integer> rcOf(Exit exit) {

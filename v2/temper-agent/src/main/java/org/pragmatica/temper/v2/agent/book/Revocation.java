@@ -40,6 +40,11 @@ public record Revocation(TicketStore tickets, UnitStop stop, TicketWrites writes
                       .map(done -> forgotten.apply(id));
     }
 
+    /// The stop alone: the unit stops and the job stays in the book, grant and accept kept, so the seal that follows reads the ended unit (a cancel, #329).
+    public Result<Unit> halt(TicketId id) {
+        return stop.stop(id);
+    }
+
     private Result<Unit> stopped(TicketId id) {
         return stop.stop(id)
                    .flatMap(done -> writes.deleteGrant(id));

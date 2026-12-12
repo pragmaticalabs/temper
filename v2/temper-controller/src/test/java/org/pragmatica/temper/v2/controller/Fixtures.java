@@ -45,6 +45,10 @@ final class Fixtures {
     }
 
     static Spec spec(int repeat, boolean exclusive) {
+        return spec(repeat, exclusive, Option.none());
+    }
+
+    static Spec spec(int repeat, boolean exclusive, Option<Integer> runDeadlineSeconds) {
         return Spec.parse(RawSpec.rawSpec("pragmaticalabs/temper",
                                           SHA,
                                           "build",
@@ -57,7 +61,7 @@ final class Fixtures {
                                           List.of(),
                                           exclusive,
                                           "host",
-                                          Option.none()),
+                                          runDeadlineSeconds),
                           64 * GIB)
                    .unwrap();
     }
@@ -93,7 +97,7 @@ final class Fixtures {
     }
 
     static Ticket running(String id, String host, long epoch) {
-        return offered(id, host, epoch, 1, 0).accepted(host(host), epoch, 1);
+        return offered(id, host, epoch, 1, 0).accepted(host(host), epoch, 1, at(0));
     }
 
     static Report report(long h, long free) {

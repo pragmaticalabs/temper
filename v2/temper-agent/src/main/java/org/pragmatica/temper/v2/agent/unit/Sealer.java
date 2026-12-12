@@ -293,9 +293,20 @@ public record Sealer(CommandRunner runner,
     private Result<Window> window(SealJob job, Exit exit) {
         return neverRan(exit)
                ? success(Window.window(WindowKills.NONE, WindowDeltas.quiet()))
-               : window.atSeal(job.builder().id(),
-                               job.isolated(),
-                               exit);
+               : read(job, exit);
+    }
+
+    /// #329, FER (degrade forward): a failed job's unit stays loaded but its own cgroup is gone, so the end read of the window fails on every poll and the ticket
+    /// never leaves RUNNING. The failed read is absorbed as `unreadable` (`Window.unreadable`), for every exit: the record is terminal, carries the exit it was given and
+    /// the cause of the read (`cause`), and the window claims nothing (never a made-up zero: `VerdictRules` reads `oom` with an `unreadable` window as lost, never
+    /// as the run's own limit, and a run that exited by itself keeps its own outcome whatever the window says, `WindowTable`). What this earns: a record for every ended job whatever
+    /// its counters did. Pinned by `TicketTerminalTableTest`.
+    private Result<Window> read(SealJob job, Exit exit) {
+        return window.atSeal(job.builder().id(),
+                             job.isolated(),
+                             exit)
+                     .fold(cause -> success(Window.unreadable(cause)),
+                           closed -> success(closed));
     }
 
     private static Option<UtcInstant> startedAt(UnitStatus status) {

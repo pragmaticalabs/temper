@@ -3,6 +3,7 @@ package org.pragmatica.temper.v2.controller;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.ControllerError.LaneMismatch;
 import org.pragmatica.temper.v2.controller.ControllerError.TicketAlreadySealed;
 import org.pragmatica.temper.v2.controller.TicketState.Running;
@@ -21,7 +22,7 @@ class CancelWhileOfferedNeverRunsCoreTest {
         var cancelled = offered("t00000000001", "h1", 1, 1, 0).cancelledByRole(at(3)).unwrap();
 
         assertThat(cancelled.state()).isEqualTo(Sealed.sealed(Verdict.Cancelled.cancelled(), at(3)));
-        assertThat(cancelled.accepted(host("h1"), 1, 1)).isEqualTo(cancelled);
+        assertThat(cancelled.accepted(host("h1"), 1, 1, at(0))).isEqualTo(cancelled);
     }
 
     @Test
@@ -35,7 +36,7 @@ class CancelWhileOfferedNeverRunsCoreTest {
         var running = running("t00000000001", "h1", 1);
         var flagged = running.cancelledByRole(at(3)).unwrap();
 
-        assertThat(flagged.state()).isEqualTo(Running.running(host("h1"), 1, true));
+        assertThat(flagged.state()).isEqualTo(Running.running(host("h1"), 1, true, Option.some(at(0))));
         assertThat(Statement.stated(host("h1"), 1, List.of(), List.of(id("t00000000001")), List.of(flagged), List.of(flagged))
                             .cancels()).containsExactly(id("t00000000001"));
     }

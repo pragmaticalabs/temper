@@ -8,6 +8,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.controller.HostName;
 import org.pragmatica.temper.v2.controller.TicketState;
 import org.pragmatica.temper.v2.controller.TicketState.Offered;
@@ -64,12 +65,12 @@ class CancelWhileOfferedNeverRunsHttpTest {
 
     @Test
     void cancel_afterTheAcceptWon_flagsTheRunningTicketAndSealsNothing() throws Exception {
-        harness.insertTicket("trunning0000", "lane-a", NOW.minusSeconds(5), Running.running(host("h1"), 1, false));
+        harness.insertTicket("trunning0000", "lane-a", NOW.minusSeconds(5), Running.running(host("h1"), 1, false, Option.none()));
 
         var response = harness.post("/api/v1/tickets/trunning0000/cancel?lane=lane-a", SUBMIT_KEY);
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(stored("trunning0000")).isEqualTo(Running.running(host("h1"), 1, true));
+        assertThat(stored("trunning0000")).isEqualTo(Running.running(host("h1"), 1, true, Option.none()));
         assertThat(absent(json(response.body()), "verdict")).isTrue();
     }
 
@@ -143,12 +144,12 @@ class CancelWhileOfferedNeverRunsHttpTest {
 
     @Test
     void cancel_namingAnotherLane_ofARunningTicket_doesNotFlagIt() throws Exception {
-        harness.insertTicket("trunningb000", "lane-b", NOW.minusSeconds(5), Running.running(host("h1"), 1, false));
+        harness.insertTicket("trunningb000", "lane-b", NOW.minusSeconds(5), Running.running(host("h1"), 1, false, Option.none()));
 
         var response = harness.post("/api/v1/tickets/trunningb000/cancel?lane=lane-a", SUBMIT_KEY);
 
         assertThat(response.statusCode()).isEqualTo(409);
-        assertThat(stored("trunningb000")).isEqualTo(Running.running(host("h1"), 1, false));
+        assertThat(stored("trunningb000")).isEqualTo(Running.running(host("h1"), 1, false, Option.none()));
     }
 
     @Test

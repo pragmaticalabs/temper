@@ -184,7 +184,7 @@ final class LiveTemperd implements AutoCloseable {
         return TicketRecord.ticketRecord(TicketId.fromWire(id), Option.none(), "h1", 1, "v1", at, Option.some(at), Option.some(at),
                                          Option.some(at), Option.<Long> none(), Exit.Exited.exited(0), Option.some(0), false,
                                          WindowKills.NONE, WindowDeltas.quiet(), Counts.none(), ManifestResult.unspecified(),
-                                         summary, Option.none(), Option.none(), Option.none())
+                                         summary, Option.none(), Option.none(), Option.none(), Option.none())
                            .unwrap();
     }
 

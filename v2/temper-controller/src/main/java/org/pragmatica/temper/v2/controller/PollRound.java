@@ -9,6 +9,7 @@ import org.pragmatica.temper.v2.protocol.poll.PollBody;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Accepted;
 import org.pragmatica.temper.v2.protocol.poll.PollBody.Refused;
 import org.pragmatica.temper.v2.protocol.record.TicketId;
+import org.pragmatica.temper.v2.protocol.time.UtcInstant;
 
 
 /// One `POST /agent/v1/poll` in its transaction, in the order the Agents slice must keep: the host side (`410` for a retired
@@ -96,7 +97,7 @@ public sealed interface PollRound {
     }
 
     private static Ticket reportApplied(Ticket row, PollBody poll, HostName host, long epoch, ReadClock clock) {
-        return unknownApplied(refusalApplied(casApplied(row.lapsed(clock), poll.accepted(), host, epoch),
+        return unknownApplied(refusalApplied(casApplied(row.lapsed(clock), poll.accepted(), host, epoch, clock.now()),
                                              poll.refused(),
                                              host,
                                              epoch,
@@ -107,14 +108,15 @@ public sealed interface PollRound {
                               clock);
     }
 
-    private static Ticket casApplied(Ticket row, List<Accepted> accepted, HostName host, long epoch) {
+    private static Ticket casApplied(Ticket row, List<Accepted> accepted, HostName host, long epoch, UtcInstant at) {
         return accepted.stream()
                        .filter(entry -> entry.id()
                                              .equals(row.id()))
                        .reduce(row,
                                (current, entry) -> current.accepted(host,
                                                                     epoch,
-                                                                    entry.seq()),
+                                                                    entry.seq(),
+                                                                    at),
                                (left, right) -> right);
     }
 

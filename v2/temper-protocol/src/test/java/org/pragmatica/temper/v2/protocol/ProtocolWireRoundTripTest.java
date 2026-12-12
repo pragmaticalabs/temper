@@ -145,7 +145,7 @@ class ProtocolWireRoundTripTest {
                                          Counts.counts(Counts.PluginCount.pluginCount(5, 2), Counts.PluginCount.pluginCount(3, 0)),
                                          ManifestResult.manifestResult(Set.of("A"), Set.of("A")), Summary.summary(List.of("A#b"), "boom"),
                                          some(MutateBlock.mutateBlock(List.of(MutateBlock.MutantRow.mutantRow("m1", MutantOutcome.RED))).unwrap()),
-                                         some(ArchiveRef.archiveRef("ab".repeat(32), 2048).unwrap()), Option.none())
+                                         some(ArchiveRef.archiveRef("ab".repeat(32), 2048).unwrap()), Option.none(), Option.none())
                            .unwrap();
     }
 

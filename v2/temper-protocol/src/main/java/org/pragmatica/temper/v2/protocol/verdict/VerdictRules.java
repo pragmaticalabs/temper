@@ -31,7 +31,8 @@ public sealed interface VerdictRules {
     /// Version 4 (L2, C-S6-SPLIT G6): rule 7 reads a mutate record that exited 16 (control-red) and holds no kill verdict as `FAILED(control-red)`, and one that exited 12
     /// (a job refused before the control) as `REFUSED(preflight-undecided)`, not `FAILED(rc)`; the corpus below holds records of both (`controlRedRecords`), so the digest moved and is pinned under 4. A change
     /// of what any rule decides changes the digest `VerdictRulesDigestTest` pins, and fails it until this number is bumped and the new digest pinned.
-    int VERDICT_RULES_VERSION = 4;
+    /// Version 5 (#329): the window `unreadable` is a value of the corpus, and `oom` under it is `LOST(host-oom)` like `none` and `other` (no proof of the run's own limit); the digest moved and is pinned under 5.
+    int VERDICT_RULES_VERSION = 5;
 
     /// One rule: its number in VR1 and its match, `none` when it does not apply.
     record Rule(int number, Fn1<Option<Verdict>, TicketRecord> match) {
@@ -143,7 +144,7 @@ public sealed interface VerdictRules {
     }
 
     /// Rule 3, clauses in this order: the exit's own `lost(r)`; a run that would not pass inside a kill window the run's limit
-    /// does not explain; `oom` with no window of the run's own; a stop no cancel asked for (C-V1).
+    /// does not explain; `oom` with no window of the run's own (`unreadable` proves none); a stop no cancel asked for (C-V1).
     private static Option<Verdict> lost(TicketRecord record) {
         return lostExit(record).orElse(() -> lostInWindow(record))
                        .orElse(() -> lostOomWithoutOwnWindow(record))
@@ -170,7 +171,7 @@ public sealed interface VerdictRules {
     }
 
     private static boolean isNoneOrOther(WindowKills window) {
-        return window == WindowKills.NONE || window == WindowKills.OTHER;
+        return window == WindowKills.NONE || window == WindowKills.OTHER || window == WindowKills.UNREADABLE;
     }
 
     private static Option<Verdict> lostSignal(TicketRecord record) {
