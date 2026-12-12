@@ -4,9 +4,9 @@
 READ-ONLY: it opens three files for reading and prints one TOML block on stdout. It WRITES NOTHING, installs nothing, and runs
 no other program. Run it as ROOT on bigboy (/proc/slabinfo and /sys/kernel/slab/*/reclaim_account are 0400 root):
 
-    sudo /path/to/c17-overlap [--slabinfo F] [--sysfs DIR] [--arcstats F] [--date YYYY-MM-DD]
+    sudo /path/to/c17-overlap [--slabinfo F] [--sysfs DIR] [--arcstats F] [--date YYYY-MM-DD] [--host NAME]
 
-The three options exist so a test needs no root and no ZFS; the defaults are the host's own files.
+The options exist so a test needs no root and no ZFS; the defaults are the host's own files, today's date and the host's own name.
 
 overlap = the bytes of ARC's dnode_size + dbuf_size + bonus_size + hdr_size (arcstats) that are held in slab caches flagged
 reclaimable (SLAB_RECLAIM_ACCOUNT, /sys/kernel/slab/<cache>/reclaim_account = 1), so `pinned_uncharged` never subtracts those bytes
@@ -23,7 +23,8 @@ Per component, MARKED GUESSES (each settled by reading the host's own slabinfo a
             unreadable and the run REFUSES (exit 3) instead of reading it as 0.
 
 Output: the `[terms.overlap]` block (value, provisional = true, measured_in = "S0": the schema's stage list has no "C17", C17 is a check
-of stage S0; the check's name is in `basis`), then nothing else on stdout. The per-cache figures are in `basis`. Any refusal prints
+of stage S0; the check's name, the host name and this script's git blob sha (what `git hash-object` prints for it) are in `basis`), then
+nothing else on stdout. The per-cache figures are in `basis`. Any refusal prints
 nothing on stdout and a reason on stderr (exit 2 input unreadable or malformed, exit 3 a flag that cannot be read).
 How the block reaches /etc/temper/terms: not by this script. The terms file is installed by temper-provision `seed-host` from
 ops/v2/provision/terms/<host>.toml, so the block is added to bigboy.toml in a reviewed commit and seed-host installs it (no hand edit
@@ -31,7 +32,9 @@ of /etc/temper/terms).
 """
 import datetime
 import os
+import hashlib
 import re
+import socket
 import sys
 
 PAGE = 4096
@@ -40,7 +43,7 @@ COMPONENTS = (("dnode_size", ("dnode_t",)),
               ("bonus_size", ()),
               ("hdr_size", ("arc_buf_hdr_t_full", "arc_buf_hdr_t_l2only")))
 DEFAULTS = {"--slabinfo": "/proc/slabinfo", "--sysfs": "/sys/kernel/slab",
-            "--arcstats": "/proc/spl/kstat/zfs/arcstats", "--date": None}
+            "--arcstats": "/proc/spl/kstat/zfs/arcstats", "--date": None, "--host": None}
 CACHE_NAME = re.compile(r"[A-Za-z0-9_.:-]+")
 INT64_MAX = 2**63 - 1
 
@@ -65,7 +68,7 @@ def parse_options(argv):
     i = 0
     while i < len(argv):
         if argv[i] not in options or i + 1 >= len(argv):
-            raise Refusal(2, "usage: c17-overlap [--slabinfo F] [--sysfs DIR] [--arcstats F] [--date YYYY-MM-DD]")
+            raise Refusal(2, "usage: c17-overlap [--slabinfo F] [--sysfs DIR] [--arcstats F] [--date YYYY-MM-DD] [--host NAME]")
         options[argv[i]] = argv[i + 1]
         i += 2
     return options
@@ -111,17 +114,18 @@ def reclaim_flag(sysfs, cache):
 def held(component, bytes_in_arc, caches, sizes, sysfs):
     """(bytes counted for this component, the basis note)"""
     if not caches:
-        return 0, "%s: no slab cache of its own (0)" % component
-    notes, counted = [], 0
+        return bytes_in_arc, "%s: no mapped cache, counted at its full arcstats size" % component
+    notes, counted, unmapped = [], 0, False
     for cache in caches:
         if cache not in sizes:
-            notes.append("%s: not in slabinfo (0)" % cache)
+            unmapped = True
+            notes.append("%s: not in slabinfo, counted at the component's full arcstats size" % cache)
         elif reclaim_flag(sysfs, cache):
             counted += sizes[cache]
             notes.append("%s: reclaimable, %d B" % (cache, sizes[cache]))
         else:
             notes.append("%s: not reclaimable (0)" % cache)
-    return min(bytes_in_arc, counted), "; ".join(notes)
+    return (bytes_in_arc if unmapped else min(bytes_in_arc, counted)), "; ".join(notes)
 
 
 def measure(options):
@@ -137,8 +141,15 @@ def measure(options):
     return total, notes
 
 
-def block(total, notes, date):
-    basis = "C17 %s bigboy, read-only slabinfo + arcstats: %s" % (date, "; ".join(notes))
+def script_sha():
+    """the git blob sha of this file, read with no git program: sha1 over "blob <size>\\0" + content"""
+    with open(os.path.abspath(__file__), "rb") as handle:
+        content = handle.read()
+    return hashlib.sha1(b"blob %d\0" % len(content) + content).hexdigest()
+
+
+def block(total, notes, date, host):
+    basis = "C17 %s %s, c17-overlap blob %s, read-only slabinfo + arcstats: %s" % (date, host, script_sha(), "; ".join(notes))
     return '[terms.overlap]\nvalue = %d\nprovisional = true\nmeasured_in = "S0"\nbasis = "%s"\n' % (total, basis.replace("\\", "/").replace('"', "'"))
 
 
@@ -147,7 +158,7 @@ def main(argv):
         options = parse_options(argv)
         total, notes = measure(options)
         date = options["--date"] or datetime.date.today().isoformat()
-        sys.stdout.write(block(total, notes, date))
+        sys.stdout.write(block(total, notes, date, options["--host"] or socket.gethostname()))
         return 0
     except Refusal as refusal:
         sys.stderr.write("c17-overlap: refused: %s\n" % refusal.detail)
