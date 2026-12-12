@@ -1,5 +1,7 @@
 package org.pragmatica.temper.v2.protocol;
 
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.protocol.json.ProtocolJson;
@@ -15,7 +17,9 @@ class RecordCauseWireTest {
     void aRecordWithoutACause_writesNoCauseKey_soItsBytesAreTheOldFormat() {
         var text = ProtocolJson.mapper().writeAsString(Rec.rec().exited(3).build()).unwrap();
 
-        assertThat(text).doesNotContain("cause").doesNotContain("window_unreadable");
+        var fields = ProtocolJson.mapper().readString(text, Map.class).unwrap();
+
+        assertThat(fields.keySet()).doesNotContain("cause", "window_unreadable");
     }
 
     @Test
@@ -32,7 +36,7 @@ class RecordCauseWireTest {
         var named = Rec.rec().exited(7).cause("toolchain-missing").build();
         var text = ProtocolJson.mapper().writeAsString(named).unwrap();
 
-        assertThat(text).contains("\"cause\":\"toolchain-missing\"");
+        assertThat(ProtocolJson.mapper().readString(text, Map.class).unwrap()).containsEntry("cause", "toolchain-missing");
         assertThat(ProtocolJson.mapper().readString(text, TicketRecord.class).unwrap()).isEqualTo(named);
     }
 }
