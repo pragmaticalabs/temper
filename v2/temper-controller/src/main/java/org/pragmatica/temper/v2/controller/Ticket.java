@@ -49,29 +49,41 @@ public record Ticket(Submission submission, long lastSeq, TicketState state) {
 
     /// The lazy rows, at any poll or read: an offer older than `K` returns to `WAITING` (IB3), then a `WAITING` ticket past its
     /// queue deadline seals `EXPIRED` (AD8), and a `RUNNING` ticket its host never sealed seals `LOST(host-unsealed)` (#329).
+    /// The WRITE path (a poll of the row's host, `retire`, `cancel`): every lapse is applied, so a `RUNNING` row past its backstop bound becomes the `LOST(host-unsealed)` the caller writes.
     public Ticket lapsed(ReadClock clock) {
         return offerLapsed(clock).deadlineLapsed(clock)
                           .unsealedLapsed(clock);
     }
 
-    /// STUB (red base of the OVERDUE round): the read path still seals.
+    /// The READ path (a ticket read, a list, a dedup, a log read, a wait): the offer and queue lapses only. A read never writes, so a `RUNNING` row past its bound is not
+    /// sealed here: it reads `OVERDUE(host-silent)` (`overdue`), which a late upload from its host still turns `INGESTED`, until a transaction on the row writes the `LOST`.
     public Ticket viewed(ReadClock clock) {
-        return lapsed(clock);
+        return offerLapsed(clock).deadlineLapsed(clock);
     }
 
-    /// STUB: not yet derived.
+    /// True when this row is `RUNNING` past the backstop bound (`SealBound.PREPARE` + run deadline + `HOST_SEAL_GRACE` after its `since`) and not yet written `LOST`.
     public boolean overdue(ReadClock clock) {
-        return false;
+        return state instanceof Running running && sealOverdue(running, clock);
     }
 
-    /// STUB: the old order, lapse then cancel.
+    /// `cancel` after the lapse: a row the lapse seals `LOST(host-unsealed)` is that written lapse (the cancel finds the row sealed); any other row takes the cancel as before.
     public Result<Ticket> lapsedThenCancelledByRole(ReadClock clock) {
-        return lapsed(clock).cancelledByRole(clock.now());
+        var lapsed = lapsed(clock);
+
+        return state instanceof Running && lapsed.state() instanceof Sealed
+               ? Result.success(lapsed)
+               : lapsed.cancelledByRole(clock.now());
     }
 
-    /// STUB: the old order, lapse then cancel.
+    /// The lane's `cancel` after the lapse; as [#lapsedThenCancelledByRole] with the lane compare first.
     public Result<Ticket> lapsedThenCancelledBy(String ticketLane, String requestLane, ReadClock clock) {
-        return lapsed(clock).cancelledBy(ticketLane, requestLane, clock.now());
+        var lapsed = lapsed(clock);
+
+        return state instanceof Running && lapsed.state() instanceof Sealed
+               ? (ticketLane.equals(requestLane)
+                  ? Result.success(lapsed)
+                  : LaneMismatch.laneMismatch(id(), requestLane).result())
+               : lapsed.cancelledBy(ticketLane, requestLane, clock.now());
     }
 
     /// `WAITING -> OFFERED(h, epoch, seq)`, `seq` the next of this ticket.

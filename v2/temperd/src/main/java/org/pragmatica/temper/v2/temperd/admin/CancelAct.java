@@ -54,8 +54,7 @@ sealed interface CancelAct {
 
     /// The instant of `read` is the one of the transition, of the lapse and of the `admin_acts` row.
     private static Promise<Acted> effect(SqlConnector transaction, AdminAct act, Ticket row, ReadClock read) {
-        return row.lapsed(read)
-                  .cancelledByRole(read.now())
+        return row.lapsedThenCancelledByRole(read)
                   .async()
                   .flatMap(next -> written(transaction, next))
                   .flatMap(state -> logged(transaction,

@@ -70,10 +70,13 @@ public sealed interface Dedup {
 
     private static boolean liveRunning(Candidate candidate, Fleet fleet, ReadClock clock) {
         return candidate.ticket()
-                        .state() instanceof Running && HostSilence.ticketSilence(candidate.ticket(),
-                                                                                 fleet,
-                                                                                 clock)
-                                                                  .isEmpty();
+                        .state() instanceof Running
+               && !candidate.ticket()
+                            .overdue(clock)
+               && HostSilence.ticketSilence(candidate.ticket(),
+                                            fleet,
+                                            clock)
+                             .isEmpty();
     }
 
     private static Option<TicketId> latest(List<Candidate> hits) {
