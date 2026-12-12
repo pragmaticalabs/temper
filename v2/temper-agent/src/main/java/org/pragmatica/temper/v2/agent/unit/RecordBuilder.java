@@ -91,7 +91,7 @@ public record RecordBuilder(TicketId id,
 
     private static Option<String> joined(Option<String> jobCause, Exit exit, Option<String> windowRead) {
         return windowRead.map(reason -> jobCause.or(() -> outcome(exit)) + "; window unreadable: " + reason)
-                         .or(jobCause);
+                         .orElse(() -> jobCause);
     }
 
     /// The job's own outcome in words, for the record whose window could not be read.
