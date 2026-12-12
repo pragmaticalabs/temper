@@ -54,7 +54,38 @@ final class ProvisionFixture {
                                                                        "systemctl", "daemon-reload",
                                                                        "dpkg-query", "--show"));
 
+    /// The two tools' fixture tarballs (#330): what each command prints for its version flag (a real Maven prints `Apache Maven X`, a real JDK `openjdk version "X"` on stderr), whether
+    /// the Maven tarball carries `bin/mvn` at all, and the extra essential commands the definition lists.
+    record Kit(String mvnBody, String javaBody, boolean mvnBin, String essential) {
+        static final String MVN = "#!/bin/sh\necho 'Apache Maven 9.9.9 (fixture)'\n";
+        static final String JAVA = "#!/bin/sh\necho 'openjdk version \"25.9.9\" 2026-01-01' >&2\n";
+        static final Kit OK = new Kit(MVN, JAVA, true, "sed grep");
+
+        Kit withMvn(String body) {
+            return new Kit(body, javaBody, mvnBin, essential);
+        }
+
+        Kit withJava(String body) {
+            return new Kit(mvnBody, body, mvnBin, essential);
+        }
+
+        Kit withoutMvnBin() {
+            return new Kit(mvnBody, javaBody, false, essential);
+        }
+
+        Kit withEssential(String commands) {
+            return new Kit(mvnBody, javaBody, mvnBin, commands);
+        }
+    }
+
+    private final Kit kit;
+
     ProvisionFixture(Path work) throws IOException, InterruptedException {
+        this(work, Kit.OK);
+    }
+
+    ProvisionFixture(Path work, Kit kit) throws IOException, InterruptedException {
+        this.kit = kit;
         this.work = work;
         this.root = work.resolve("root");
         this.tools = work.resolve("tools");
@@ -130,13 +161,15 @@ final class ProvisionFixture {
     /// definition carries; the fake `curl` serves them from <work>/tarballs. Digest algorithms as in the real file: sha512 for maven, sha256 for java.
     private void writeToolchain() throws IOException, InterruptedException {
         try {
-            var maven = TarFixture.tarGz(E.exec(MAVEN + "/bin/mvn", "#!/bin/sh\n"), E.file(MAVEN + "/lib/a.jar", "J"), E.link(MAVEN + "/lib/b.jar", "a.jar"));
-            var jdk = TarFixture.tarGz(E.exec(JDK + "/bin/java", "#!/bin/sh\n"), E.file(JDK + "/legal/x", "L"), E.link(JDK + "/legal/y", "x"));
+            var mvnEntry = kit.mvnBin() ? E.exec(MAVEN + "/bin/mvn", kit.mvnBody()) : E.file(MAVEN + "/README", "no bin/mvn in this tarball");
+            var maven = TarFixture.tarGz(mvnEntry, E.file(MAVEN + "/lib/a.jar", "J"), E.link(MAVEN + "/lib/b.jar", "a.jar"));
+            var jdk = TarFixture.tarGz(E.exec(JDK + "/bin/java", kit.javaBody()), E.file(JDK + "/legal/x", "L"), E.link(JDK + "/legal/y", "x"));
 
             Files.createDirectories(work.resolve("tarballs"));
             Files.write(work.resolve("tarballs/" + MAVEN + "-bin.tar.gz"), maven);
             Files.write(work.resolve("tarballs/" + JDK + ".tar.gz"), jdk);
             Files.writeString(src.resolve("ops/v2/provision/toolchain"), "# fixture toolchain\nroot /usr/local/lib/temper-tools\n"
+                                                                         + "provisioned mvn java git\nessential " + kit.essential() + "\n"
                                                                          + "maven " + MAVEN + " https://example.invalid/" + MAVEN + "-bin.tar.gz " + TarFixture.digest("SHA-512", maven) + "\n"
                                                                          + "java " + JDK + " https://example.invalid/" + JDK + ".tar.gz " + TarFixture.digest("SHA-256", jdk) + "\n");
         } catch (Exception e) {

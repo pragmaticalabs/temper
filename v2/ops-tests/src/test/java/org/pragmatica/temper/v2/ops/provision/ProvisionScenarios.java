@@ -50,6 +50,14 @@ final class ProvisionScenarios {
 
     private ProvisionScenarios() {}
 
+    static ProvisionFixture fresh(Path work, ProvisionFixture.Kit kit) throws IOException, InterruptedException {
+        var f = new ProvisionFixture(work, kit);
+
+        f.writeTools();
+
+        return f;
+    }
+
     static ProvisionFixture fresh(Path work) throws IOException, InterruptedException {
         var f = new ProvisionFixture(work);
 

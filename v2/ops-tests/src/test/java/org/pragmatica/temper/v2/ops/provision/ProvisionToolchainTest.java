@@ -5,6 +5,8 @@ import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.pragmatica.temper.v2.ops.TarFixture;
+import org.pragmatica.temper.v2.ops.TarFixture.E;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -72,15 +74,78 @@ class ProvisionToolchainTest {
     }
 
     @Test
-    void aTarballWhoseDigestIsNotTheDefinitionsIsRefusedByRootIoAndNothingIsInstalled() throws Exception {
+    void aValidTarballWhoseDigestIsNotTheDefinitionsIsRefusedByRootIoAndNothingIsInstalled() throws Exception {
         var f = ProvisionScenarios.fresh(work);
+        // a perfectly readable tarball, laid out like the real one: only its digest differs from the definition's
+        var other = TarFixture.tarGz(E.exec(ProvisionFixture.JDK + "/bin/java", ProvisionFixture.Kit.JAVA), E.file(ProvisionFixture.JDK + "/legal/other", "O"));
 
-        Files.writeString(f.work.resolve("tarballs/" + ProvisionFixture.JDK + ".tar.gz"), "not the tarball");
+        Files.write(f.work.resolve("tarballs/" + ProvisionFixture.JDK + ".tar.gz"), other);
 
         var r = f.live(ProvisionFixture.SCRIPT);
 
         assertThat(r.rc()).as(r.out()).isEqualTo(4);
-        assertThat(r.out()).contains("install-tarball " + ProvisionFixture.JDK);
+        assertThat(r.out()).contains("install-tarball " + ProvisionFixture.JDK).contains("digest");
         assertThat(Files.exists(f.root.resolve("usr/local/lib/temper-tools/" + ProvisionFixture.JDK))).isFalse();
+    }
+
+    @Test
+    void aMavenTarballWithoutBinMvnReachesThePostconditionAndFailsNamingTheDirectory() throws Exception {
+        var f = ProvisionScenarios.fresh(work, ProvisionFixture.Kit.OK.withoutMvnBin());
+
+        var r = f.live(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(4);
+        assertThat(r.out()).contains("toolchain postcondition").contains(ProvisionFixture.MAVEN + " exists and holds no ");
+    }
+
+    @Test
+    void aMavenThatReportsAnotherVersionThanTheDefinitionsFailsThePostcondition() throws Exception {
+        var f = ProvisionScenarios.fresh(work, ProvisionFixture.Kit.OK.withMvn("#!/bin/sh\necho 'Apache Maven 3.8.7 (fixture)'\n"));
+
+        var r = f.live(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(4);
+        assertThat(r.out()).contains("toolchain postcondition").contains("mvn -v").contains("3.8.7").contains("9.9.9");
+    }
+
+    @Test
+    void aJavaThatReportsAnotherVersionThanTheDefinitionsFailsThePostcondition() throws Exception {
+        var f = ProvisionScenarios.fresh(work, ProvisionFixture.Kit.OK.withJava("#!/bin/sh\necho 'openjdk version \"21.0.1\"' >&2\n"));
+
+        var r = f.live(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(4);
+        assertThat(r.out()).contains("toolchain postcondition").contains("java -version").contains("21.0.1").contains("25.9.9");
+    }
+
+    @Test
+    void aMavenThatDoesNotRunFailsThePostcondition() throws Exception {
+        var f = ProvisionScenarios.fresh(work, ProvisionFixture.Kit.OK.withMvn("#!/bin/sh\nexit 3\n"));
+
+        var r = f.live(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(4);
+        assertThat(r.out()).contains("toolchain postcondition").contains("mvn -v");
+    }
+
+    @Test
+    void anEssentialCommandThatDoesNotResolveFailsThePostconditionNamingItAndInstallsNothing() throws Exception {
+        var f = ProvisionScenarios.fresh(work, ProvisionFixture.Kit.OK.withEssential("sed no-such-essential-command"));
+
+        var r = f.live(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(4);
+        assertThat(r.out()).contains("toolchain postcondition").contains("no-such-essential-command");
+        assertThat(f.traceText()).doesNotContain("apt-get install -y sed").doesNotContain("no-such-essential-command");
+    }
+
+    @Test
+    void theRunRecordsGitsVersionWithoutComparingIt() throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        var r = f.live(ProvisionFixture.SCRIPT);
+
+        assertThat(r.rc()).as(r.out()).isZero();
+        assertThat(r.out()).contains("toolchain git: git version");
     }
 }
