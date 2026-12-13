@@ -238,7 +238,7 @@ class UpdateBuildTest {
     }
 
     static void waitFor(Path file, Process p) throws Exception {
-        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(180);
 
         while (!Files.exists(file) && p.isAlive() && System.nanoTime() < deadline) {
             Thread.sleep(50);

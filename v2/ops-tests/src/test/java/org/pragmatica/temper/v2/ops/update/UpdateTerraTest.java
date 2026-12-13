@@ -74,7 +74,7 @@ class UpdateTerraTest {
         var fx = new UpdateFixture(tmp, false);
 
         plant(fx, fx.shas.get("pin"));
-        fx.foreign("/var/lib/temper-update/terra/*");
+        fx.foreign("/var/lib/temper-update/terra/" + fx.shas.get("pin"), "/var/lib/temper-update/terra/" + fx.shas.get("pin") + "/*");  // the planted cache only, not the .new directory the rebuild makes
 
         var r = fx.run(fx.main());
 
