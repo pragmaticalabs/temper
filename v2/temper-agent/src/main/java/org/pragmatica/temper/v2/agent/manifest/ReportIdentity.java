@@ -21,7 +21,8 @@ public sealed interface ReportIdentity {
 
     /// A report file that is not `TEST-<name>.xml`.
     record NotAReport(String file, String message) implements Cause.Terminal {
-        static final Fn1<NotAReport, String> FACTORY = Causes.forOneValue("Report file %s is not named TEST-<class>.xml", NotAReport::new);
+        static final Fn1<NotAReport, String> FACTORY = Causes.forOneValue("Report file %s is not named TEST-<class>.xml",
+                                                                          NotAReport::new);
     }
 
     /// The identity of a class the plugin runs: itself, or for a `@Nested` class the identity of its enclosing class. An
@@ -44,7 +45,9 @@ public sealed interface ReportIdentity {
     }
 
     private static boolean isReportName(String file) {
-        return file.startsWith(PREFIX) && file.endsWith(SUFFIX) && file.length() > PREFIX.length() + SUFFIX.length();
+        return file.startsWith(PREFIX)
+               && file.endsWith(SUFFIX)
+               && file.length() > PREFIX.length() + SUFFIX.length();
     }
 
     record unused() implements ReportIdentity {}

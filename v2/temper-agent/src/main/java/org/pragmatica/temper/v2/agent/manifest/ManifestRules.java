@@ -189,9 +189,9 @@ public sealed interface ManifestRules {
 
     /// A class with a kept test method is expected; it is required when some kept method always reports.
     private static Option<Expectation> expectation(ClassInfo type,
-                                                    ModuleSelection selection,
-                                                    ClassIndex index,
-                                                    List<TestMethod> kept) {
+                                                   ModuleSelection selection,
+                                                   ClassIndex index,
+                                                   List<TestMethod> kept) {
         return kept.isEmpty()
                ? none()
                : some(Expectation.expectation(ManifestEntry.manifestEntry(selection.module().path(),
