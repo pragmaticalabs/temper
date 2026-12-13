@@ -516,7 +516,10 @@ def copy_tree(ctx, src_rel, base, dest):
 
 def build_terra(ctx, pin, maven, java):
     """TERRA: the tail the build reads is built here, not placed by hand: the pin is verified in the root-owned Pragmatica mirror, ci/terra-build.sh (root's checkout)
-    runs as the build user over a clone of that mirror, root copies the result into STATE/terra/<pin> (a new root-created directory renamed into place)."""
+    runs as the build user over a clone of that mirror, root copies the result into STATE/terra/<pin> (a new root-created directory renamed into place).
+    The build user may read the root-owned mirror only if git trusts it (safe.directory), and a fetch from a LOCAL repository runs upload-pack with local_repo_env cleared, which includes
+    GIT_CONFIG_COUNT and GIT_CONFIG_PARAMETERS: an environment-carried safe.directory never reaches it (the first live run, 2026-12-13). GIT_CONFIG_GLOBAL survives that clearing, so the unit
+    names root's <run_dir>/gitconfig (0644, in the root-owned run_dir and outside every ReadWritePaths entry: the build user cannot change what git trusts)."""
     stage("terra")
     ref = "refs/tags/archive/temper-v2-terra-" + pin[:12]
     update_mirror(ctx, PRAGMATICA, ctx.terra_remote, "+%s:%s" % (ref, ref))
@@ -525,7 +528,10 @@ def build_terra(ctx, pin, maven, java):
     rd, stage_dir = ctx.p(ctx.run_dir), ctx.p(ctx.run_dir + "/terra-stage")
     env = ["HOME=" + rd + "/home", "TMPDIR=" + rd + "/tmp", "LC_ALL=C", "JAVA_HOME=" + ctx.p(java), "PATH=%s/bin:%s/bin:%s" % (ctx.p(java), ctx.p(maven), FIXED_PATH),
            "TERRA_REPO=" + ctx.p(PRAGMATICA), "TERRA_REF=" + ref, "TERRA_WORK=" + stage_dir + "/src", "MVN=" + ctx.p(maven) + "/bin/mvn", "TERRA_MVN_ARGS=-s %s -gs %s" % (ctx.p(settings), ctx.p(settings)),
-           "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=" + ctx.p(PRAGMATICA)]
+           "GIT_CONFIG_GLOBAL=" + ctx.p(ctx.run_dir + "/gitconfig")]
+    with open(ctx.p(ctx.run_dir + "/gitconfig"), "w") as f:
+        f.write("[safe]\n\tdirectory = %s\n" % ctx.p(PRAGMATICA))
+    os.chmod(ctx.p(ctx.run_dir + "/gitconfig"), 0o644)
     script = ctx.p(ctx.run_dir + "/root-src/v2/ci/terra-build.sh")
     argv = confined(ctx, "terra", [rd + "/" + d for d in ("terra-stage", "home", "m2", "tmp")], stage_dir, env,
                     ["/bin/bash", script, ctx.p(ctx.run_dir + "/root-src/v2/ci/terra-pin"), stage_dir + "/out"])
