@@ -88,7 +88,7 @@ public sealed interface ReportedClasses {
         Result<ReportedClass> reported(Path report) {
             return doctype
                    ? Malformed.malformed("report " + report, "a DOCTYPE is not allowed").result()
-                   : success(ReportedClass.reportedClass(fileName(report), testcases));
+                   : ReportedClass.reportedClass(fileName(report), testcases);
         }
     }
 

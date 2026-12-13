@@ -2,7 +2,7 @@ package org.pragmatica.temper.v2.agent.manifest;
 
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Result;
-import org.pragmatica.lang.type.Fn1;
+import org.pragmatica.lang.Functions.Fn1;
 import org.pragmatica.lang.utils.Causes;
 
 
