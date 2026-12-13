@@ -20,7 +20,10 @@ import org.pragmatica.temper.v2.protocol.record.Summary;
 /// children `<failure>`, `<error>`, `<skipped>` decides it (a `<failure>` after a `<skipped>` is nothing); with none of them a direct `<rerunFailure>` or `<rerunError>` makes it failed (a test that failed on every rerun and left no
 /// `<failure>`), a `<flakyFailure>` does not (it passed in the end). A testcase with no `classname` attribute takes the name of its enclosing `<testsuite>`, so no test id is `#name`. The first failure's text is kept. State is private and
 /// mutable by design: a file of ten thousand testcases is one pass, not ten thousand copies. A testcase met again under the same `classname` and `name` is the same testcase written twice (surefire leaves the sets of an
-/// `@Nested` class in the outer's one file, and a run that executed them more than once repeats them there, #342): it is counted once, its children are not read.
+/// `@Nested` class in the outer's one file, and a run that executed them more than once repeats them there, #342): it is counted once, its children are not read. KNOWN LIMIT (CTO ruling 2026-12-13, #342): two
+/// distinct testcases with the same `classname` and `name` (dynamic tests that share a display name) merge into one. The count is a recorded
+/// figure and no verdict reads its exact value (rule 5 reads only whether it is zero); a failure met only in a repeat is not read; under the
+/// plugins' default failure handling (no testFailureIgnore) the run's non-zero exit still carries it.
 public final class ReportScan {
     /// Enough characters that the 4 KiB cut of the first error always falls inside the kept text, so a cut never leaves half a line.
     static final int ERROR_CHARS = 8192;
