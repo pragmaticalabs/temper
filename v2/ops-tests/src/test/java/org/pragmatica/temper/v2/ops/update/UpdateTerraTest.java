@@ -61,6 +61,26 @@ class UpdateTerraTest {
     }
 
     @Test
+    void theTerraUnitTrustsTheMirrorThroughARootGitconfigTheBuildUserCannotChange() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var r = fx.run(fx.main());
+        var log = fx.log("terra.log");
+        var path = log.lines().filter(l -> l.startsWith("terra gitconfig path: ")).findFirst().orElseThrow().substring("terra gitconfig path: ".length());
+        var unit = fx.log("tools.log").lines().filter(l -> l.contains("-terra.service")).findFirst().orElseThrow();
+        var writable = java.util.Arrays.asList(unit.replaceFirst(".*-p ReadWritePaths=(.*?) -p ProtectHome.*", "$1").split(" "));
+
+        assertThat(r.rc()).as("<<rc>> %s", r.out()).isZero();
+        // git fetch from a local repository runs upload-pack with local_repo_env cleared (GIT_CONFIG_COUNT/GIT_CONFIG_PARAMETERS included); GIT_CONFIG_GLOBAL survives it
+        assertThat(path).as("<<the unit names root's file in the run directory>>").endsWith("/gitconfig");
+        assertThat(log.lines().filter(l -> l.startsWith("terra gitconfig:")).toList()).as("<<the file names the mirror as safe, exactly>>")
+            .containsExactly("terra gitconfig: [safe]", "terra gitconfig: \tdirectory = " + fx.root.resolve("var/lib/temper-update/pragmatica.git"));
+        assertThat(log).as("<<the file is root's 0644 before the unit starts>>").contains("terra gitconfig mode: -rw-r--r--", "terra gitconfig owner: writer");
+        assertThat(writable).as("<<the file is outside every ReadWritePaths entry, below none of them>>").isNotEmpty().noneMatch(w -> path.equals(w) || path.startsWith(w + "/"));
+        assertThat(log.lines().filter(l -> l.startsWith("terra env: GIT_CONFIG")).toList()).as("<<no GIT_CONFIG_COUNT/KEY/VALUE in the unit environment>>")
+            .containsExactly("terra env: GIT_CONFIG_GLOBAL=" + path);
+    }
+
+    @Test
     void aSecondRunReusesAValidCache() throws Exception {
         var fx = new UpdateFixture(tmp, false);
 
