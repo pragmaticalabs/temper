@@ -53,7 +53,9 @@ class ReportedClassesTest {
     void aReportFileWithNoClassNameIsRefusedNotSkipped() {
         ReportFixture.text(root.resolve("m/target/surefire-reports/TEST-.xml"), "<testsuite/>");
 
-        assertThat(ReportedClasses.read(root, EVERY)
-                                  .fold(cause -> cause.message(), _ -> "read succeeded")).contains("TEST-.xml");
+        String outcome = ReportedClasses.read(root, EVERY)
+                                        .fold(cause -> cause.message(), _ -> "read succeeded");
+
+        assertThat(outcome).contains("TEST-.xml");
     }
 }
