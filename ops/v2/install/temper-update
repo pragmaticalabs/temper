@@ -736,7 +736,7 @@ def verify(ctx, sha):
     apid = run(ctx, user + ["show", "-p", "MainPID", "--value", "temper-agent.service"]).stdout.decode().strip()
     if not apid.isdigit() or apid == "0" or not holds(ctx, apid, home + "/.temper/agent-" + sha):
         raise Failed("the agent's running process (pid %r) does not hold %s/.temper/agent-%s" % (apid, home, sha))
-    log = run(ctx, [ctx.tool("journalctl"), "_UID=%d" % uid, "-u", "user@%d.service" % uid, "--since", "-60s", "--no-pager"], ok=(0, 1)).stdout.decode("utf-8", "replace")
+    log = run(ctx, [ctx.tool("journalctl"), "_PID=%s" % apid, "_UID=%d" % uid, "-b", "--no-pager"], ok=(0, 1)).stdout.decode("utf-8", "replace")
     if "poll failed" in log:
         raise Failed("the agent logs a failed poll since its restart")
 
