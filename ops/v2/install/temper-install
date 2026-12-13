@@ -242,6 +242,8 @@ def zip_arg(value):
 
 SRV = "/srv/temper"
 CONTROLLER_LINK = SRV + "/controller"
+CONTROLLER_MARK = ".temper-install-managed"  # root-io writes it, with MARKER, into every tree install-archive stages; root-io's CONTROLLER_MARK, pinned equal by a test
+CONTROLLER_TARGET = re.compile(r"controller-[0-9a-f]{40}")  # the one target the controller link may hold (root-io's SYMLINKS rule for it)
 SUMS_LINE = re.compile(r"^([0-9a-f]{64})  lib/([^/\\\x00-\x1f][^/\\\x00-\x1f]*)$")
 
 
@@ -331,7 +333,7 @@ def check_tree(ctx, root, files, dirs, allow_missing=False):
     may be absent (an interrupted install). REFUSE naming the first path off."""
     def walk(rel):
         here = root + ("/" + rel if rel else "")
-        names = list_names(ctx, here)
+        names = [n for n in list_names(ctx, here) if rel or n != CONTROLLER_MARK]  # the marker is root-io's, not the archive's
         for name in names:
             path = rel + "/" + name if rel else name
             if path in files:
@@ -355,6 +357,8 @@ def verify_installed(ctx, dest, s):
     """the installed tree is this release's: its SHA256SUMS is the archive's, every jar on disk matches it, and EVERY file the archive holds is there byte for
     byte (application/, bin/, lib/, everything) with no file or directory the archive does not hold. REFUSE (Failed once acting)."""
     sums, files, dirs = s[1], s[2], s[3]
+    if read_bytes(ctx, dest + "/" + CONTROLLER_MARK) != MARKER:
+        raise Refuse("%s/%s is missing or is not the marker" % (dest, CONTROLLER_MARK))
     have = read_bytes(ctx, dest + "/SHA256SUMS")
     if have != sums:
         raise Refuse("%s/SHA256SUMS is missing or differs from the archive's" % dest)
@@ -369,10 +373,18 @@ def verify_installed(ctx, dest, s):
 
 
 def plan_controller_dir(ctx, s):
+    """absent -> DO; OURS (a root-owned directory holding CONTROLLER_MARK with exactly MARKER; root-io's walk refuses a link or a foreign owner) and this release
+    -> SKIP; ours and anything else (a different build of the same tip: the build is not byte-reproducible) -> DO, replaced atomically; not ours -> REFUSE.
+    Byte equality decides SKIP versus DO only, never ownership."""
     dest = controller_dest(ctx)
     if not exists(ctx, dest):
         return "DO", "unpack the archive into %s (root-owned, a-w)" % dest, "rm -r " + dest
-    verify_installed(ctx, dest, s)
+    if read_bytes(ctx, dest + "/" + CONTROLLER_MARK) != MARKER:
+        return "REFUSE", "%s exists without %s holding the marker: not ours, never replaced here (an owner adopt step marks it)" % (dest, CONTROLLER_MARK), ""
+    try:
+        verify_installed(ctx, dest, s)
+    except Refuse as e:
+        return "DO", "replace %s, ours but not this build (%s): staged, then exchanged atomically" % (dest, e), "none: the replaced tree is removed"
     return "SKIP", "%s holds this release" % dest, ""
 
 
@@ -380,7 +392,8 @@ def act_controller_dir(ctx, s):
     dest = controller_dest(ctx)
     if not exists(ctx, SRV):
         check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0755", SRV), "mkdir " + SRV)
-    check(ctx, rio(ctx, "install-archive", "--sha256", ctx.args.sha256, dest, data=s[0]), "install-archive " + dest)
+    replace = ["--replace"] if exists(ctx, dest) else []  # root-io checks again that the existing tree is ours before it exchanges
+    check(ctx, rio(ctx, "install-archive", *replace, "--sha256", ctx.args.sha256, dest, data=s[0]), "install-archive " + dest)
     try:
         verify_installed(ctx, dest, s)
     except Refuse as e:
@@ -388,12 +401,15 @@ def act_controller_dir(ctx, s):
 
 
 def plan_controller_link(ctx, s):
+    """the link is OURS iff it is a symlink owned by the trusted uid whose target is the bare name controller-<40 hex> (a link carries no marker; root-io's
+    symlink verb enforces the same rule when it replaces it). Ours -> DO (atomic rename over it); anything else -> REFUSE."""
     if "controller" in list_names(ctx, SRV):
-        r = rio(ctx, "read", "--mode", CONTROLLER_LINK)  # root-io answers a link leaf with REFUSE "symlink at ..."; only a non-link answers rc 0
-        if r.returncode == 0:
+        r = rio(ctx, "read", "--target", CONTROLLER_LINK)
+        if r.returncode == 12 and b"not a symlink" in (r.stderr or b""):
             raise Refuse("%s exists and is not a link" % CONTROLLER_LINK)
-        if not (r.returncode == 12 and b"symlink" in (r.stderr or b"")):
-            check(ctx, r, "read --mode " + CONTROLLER_LINK)
+        target = check(ctx, r, "read --target " + CONTROLLER_LINK).stdout.decode("utf-8", "replace").rstrip("\n")
+        if not CONTROLLER_TARGET.fullmatch(target):
+            raise Refuse("%s points at %r, not a bare controller-<40 hex> name: not ours, never replaced" % (CONTROLLER_LINK, target))
     return "DO", "link %s -> controller-%s (last, atomically replacing a link)" % (CONTROLLER_LINK, ctx.args.tip), "link %s back to the previous controller-<TIP>" % CONTROLLER_LINK
 
 
