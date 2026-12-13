@@ -228,7 +228,7 @@ class TemperdInstallTest {
         assertThat(fx.file(InstallFixture.UNIT)).contains("IPAddressDeny=any", "IPAddressAllow=localhost", "NoNewPrivileges=yes",
                                                           "EnvironmentFile=/etc/temper/temperd.env", "ExecStart=/bin/sh /srv/temper/controller/bin/terra",
                                                           "Environment=JAVA_HOME=" + InstallFixture.JAVA_HOME);
-        assertThat(fx.file(InstallFixture.IPFILTER)).isEqualTo("[Service]\nIPAddressAllow=" + InstallFixture.PG_IP + "\n");
+        assertThat(fx.file(InstallFixture.IPFILTER)).isEqualTo(TemperdUnitMarkerTest.MARKER + "[Service]\nIPAddressAllow=" + InstallFixture.PG_IP + "\n");
     }
 
     @Test

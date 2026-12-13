@@ -148,7 +148,16 @@ class TemperdUnitMarkerTest {
                 case " $* " in *" read --mode "*) [ "$last" = "/etc/systemd/system/temperd.service" ] && { echo "0644 %d"; exit 0; };; esac
                 exec "$(dirname "$0")/root-io.real" "$@"
                 """.formatted(Long.parseLong(fx.uid) + 1));
-        assertRefusedUntouched(fx, "is owned by uid " + (Long.parseLong(fx.uid) + 1));
+
+        // fx.run, not fx.temperd: fx.temperd re-copies the real root-io over the wrapper (InstallFixture.install)
+        var before = fx.hostSnapshot();
+        var mark = fx.traceText().length();
+        var r = fx.run(List.of("temperd", "--tip", InstallFixture.TIP, "--java-home", InstallFixture.JAVA_HOME, "--live"));
+
+        assertThat(r.rc()).as(r.out()).isEqualTo(3);
+        assertThat(r.out()).containsPattern("plan unit\\s+REFUSE").contains("is owned by uid " + (Long.parseLong(fx.uid) + 1)).contains("nothing was written");
+        assertThat(fx.hostSnapshot()).isEqualTo(before);
+        assertThat(fx.traceText().substring(mark)).doesNotContain("daemon-reload").doesNotContain("restart");
     }
 
     /// (d) a symlink at the unit path, pointing at the exact current rendering: root-io's walk refuses the link (classify), nothing is followed or written.
