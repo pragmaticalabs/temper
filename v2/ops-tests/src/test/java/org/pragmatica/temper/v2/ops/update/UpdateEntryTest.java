@@ -24,6 +24,11 @@ class UpdateEntryTest {
     @TempDir
     Path tmp;
 
+    @Test
+    void theScriptRunsIsolatedItsShebangIsPython3MinusI() throws Exception {
+        assertThat(Files.readAllLines(UpdateFixture.SCRIPT).get(0)).as("<<the shebang: isolated mode, so PYTHON*, the cwd and user site never reach a root run>>").isEqualTo("#!/usr/bin/python3 -I");
+    }
+
     static Stream<Arguments> badArguments() {
         return Stream.of(arguments((Object) new String[] {}),
                        arguments((Object) new String[] {SHA, SHA}),

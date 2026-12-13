@@ -14,6 +14,7 @@ def main():
     src = sys.argv[sys.argv.index("--src") + 1]
     root = src.split("/var/lib/temper-update")[0]
     st = os.path.join(os.path.dirname(root), "state")
+    open(st + "/timeline.log", "a").write("provision\n")  # the first entry of install.log, on the timeline the fake userdel also writes
     log = open(st + "/install.log", "a")
     log.write("temper-provision " + " ".join(a.replace(root, "<R>") for a in sys.argv[1:]) + " SUDO_USER=" + os.environ.get("SUDO_USER", "") + "\n")
     log.write("tupd accounts at provision: %d\n" % sum(1 for l in open(root + "/etc/passwd") if l.startswith("tupd-")))

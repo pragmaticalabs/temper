@@ -57,6 +57,32 @@ class UpdateInstallTest {
     }
 
     @Test
+    void everyPythonStepOfTheInstallRunsIsolatedAndWithoutSite() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var r = fx.run(fx.main());
+        var steps = fx.log("python.log").lines().filter(l -> l.contains("/temper-provision") || l.contains("/temper-install")).toList();
+
+        assertThat(r.rc()).as("<<happy rc>> %s", r.out()).isZero();
+        assertThat(steps).as("<<the LIB move, the controller step and the temperd step>>").hasSize(3);
+        assertThat(steps).as("<<each runs as python3 -IS: no PYTHON*, no cwd, no site>>").allMatch(l -> l.startsWith("python3 -IS "));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"provision-fail", "install-fail-controller", "install-fail-temperd", "curl-fail", "controller-link-wrong", "agent-link-wrong", "inactive"})
+    void everyLaterFailureOfTheInstallOrTheVerifyStillLeavesNoUserAndNoRunDirectory(String failure) throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.on(failure);
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<%s rc>> %s", failure, r.out()).isEqualTo(4);
+        assertThat(fx.buildUsers()).as("<<%s: no build user>>", failure).isEmpty();
+        assertThat(fx.workEntries()).as("<<%s: no run directory>>", failure).isEmpty();
+        assertThat(fx.log("timeline.log").lines().filter(l -> l.equals("userdel")).count()).as("<<%s: the user was removed exactly once>>", failure).isEqualTo(1);
+    }
+
+    @Test
     void aFailingInstallStepStopsTheSequenceThere() throws Exception {
         var fx = new UpdateFixture(tmp, false);
 

@@ -111,6 +111,7 @@ class UpdateBuildTest {
         assertThat(tools).as("<<the user is removed>>").containsPattern("userdel tupd-[0-9a-f]{8}");
         assertThat(tools.lines().filter(l -> l.startsWith("userdel")).count()).as("<<removed once>>").isEqualTo(1);
         assertThat(fx.workEntries()).as("<<the run directory is removed>>").isEmpty();
+        assertThat(fx.log("timeline.log").lines().toList()).as("<<one timeline: the user is removed BEFORE the first install.log entry, not at exit>>").startsWith("userdel", "provision");
     }
 
     @Test
@@ -149,6 +150,24 @@ class UpdateBuildTest {
         assertThat(Files.list(fx.state.resolve("units")).toList()).as("<<the build unit was ended by the cgroup kill, not left running>>").isEmpty();
         assertThat(fx.workEntries()).as("<<no run directory after a killed run>>").isEmpty();
         assertThat(fx.log("install.log")).as("<<a killed run installs nothing>>").isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HUP", "INT"})
+    void aHangUpOrAnInterruptCleansUpLikeATermination(String signal) throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.on("mvn-sleep");
+
+        var p = fx.start(fx.entry(), Map.of(), fx.main());
+
+        waitFor(fx.state.resolve("mvn-started"), p);
+        new ProcessBuilder("kill", "-" + signal, String.valueOf(p.pid())).start().waitFor(10, TimeUnit.SECONDS);
+
+        assertThat(p.waitFor(60, TimeUnit.SECONDS)).as("<<the %s run ended>>", signal).isTrue();
+        assertThat(fx.buildUsers()).as("<<no build user after SIG%s>>", signal).isEmpty();
+        assertThat(fx.workEntries()).as("<<no run directory after SIG%s>>", signal).isEmpty();
+        assertThat(fx.log("install.log")).as("<<SIG%s installs nothing>>", signal).isEmpty();
     }
 
     @Test

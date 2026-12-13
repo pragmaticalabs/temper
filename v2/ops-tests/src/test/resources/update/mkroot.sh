@@ -7,7 +7,9 @@ D=$1; S=$2; mode=${3:-}
 umask 022
 R=$D/root; T=$D/tools; ST=$D/state
 rm -rf "$D"; mkdir -p "$R" "$T" "$ST" "$D/work"
-for t in git python3 env; do ln -s "$(command -v $t)" "$T/$t"; done
+for t in git env; do ln -s "$(command -v $t)" "$T/$t"; done
+# python3 logs its argv (the install steps must run it as `-IS`), then is the real one
+printf '#!/bin/sh\nD=$(cd "$(dirname "$0")/.." && pwd)\necho "python3 $*" >> "$D/state/python.log"\nexec %s "$@"\n' "$(command -v python3)" > "$T/python3"; chmod 755 "$T/python3"
 UPD=$R/usr/local/lib/temper-v2
 mkdir -p "$UPD/install" "$UPD/provision" "$R/etc/temper" "$R/var/lib" "$R/run" "$R/home/temper/.temper" "$R/srv/temper"
 cp "$S" "$UPD/install/temper-update"; chmod 755 "$UPD/install/temper-update"
@@ -76,7 +78,7 @@ EOF
 w userdel <<'EOF'
 #!/bin/sh
 D=$(cd "$(dirname "$0")/.." && pwd)
-echo "userdel $*" >> "$D/state/tools.log"
+echo "userdel $*" >> "$D/state/tools.log"; echo userdel >> "$D/state/timeline.log"
 [ -f "$D/state/userdel-fail" ] && exit 8
 [ -f "$D/state/userdel-sleep" ] && { echo started > "$D/state/userdel-started"; sleep 3; }
 grep -v "^$1:" "$D/root/etc/passwd" > "$D/root/etc/passwd.new"; mv "$D/root/etc/passwd.new" "$D/root/etc/passwd"
