@@ -57,6 +57,21 @@ class UpdateInstallTest {
     }
 
     @Test
+    void whenProvisionRunsNoBuildDirectoryRemainsUnderTheRunAndOutIsIntact() throws Exception {
+        // the build user's directories stay owned by its (deleted) uid; temper-provision's S3 walks all of STATE and refuses them (rehearsal, 2026-12-13)
+        var fx = new UpdateFixture(tmp, false);
+        var r = fx.run(fx.main());
+        var log = fx.log("install.log");
+        var entries = log.lines().filter(l -> l.startsWith("run entries: ")).findFirst().orElseThrow().substring("run entries: ".length());
+
+        assertThat(r.rc()).as("<<happy rc>> %s", r.out()).isZero();
+        assertThat(entries.split(" ")).as("<<only root's paths remain under the run when provision starts>> %s", entries)
+            .doesNotContain("build-src", "home", "m2", "tmp", "terra-stage").contains("out", "root-src", "settings.xml");
+        assertThat(log).as("<<out still holds the four artifacts>>").contains("out: ");
+        assertThat(log.lines().filter(l -> l.startsWith("out: ")).findFirst().orElseThrow().split(" ")).hasSize(5);
+    }
+
+    @Test
     void everyPythonStepOfTheInstallRunsIsolatedAndWithoutSite() throws Exception {
         var fx = new UpdateFixture(tmp, false);
         var r = fx.run(fx.main());
