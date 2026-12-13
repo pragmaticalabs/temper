@@ -677,15 +677,38 @@ def show(ctx, *argv, env=None):
     return run(ctx, [ctx.tool("systemctl")] + list(argv), env=env).stdout.decode().strip()
 
 
-def holds(ctx, pid, needle):
-    """the process's cwd or one of its mapped files names `needle`: the jar path of the RUNNING process, not of what is on disk."""
+def held_paths(ctx, pid):
+    """the paths the RUNNING process holds: its cwd, its mapped files and its open files (/proc/<pid>/{cwd,maps,fd/*}); not what is on disk.
+    Open files count because a JVM reads a jar through an fd, not an mmap (the agent: no WorkingDirectory, maps empty; VM rehearsal 2026-12-13).
+    A maps line is `address perms offset dev inode path`: the path is the 6th field and may contain spaces. Links are read, never followed; an fd
+    entry that vanishes or cannot be read is skipped. A path ending " (deleted)" or not absolute (socket:[..], pipe:[..], anon_inode:..) is not held."""
     base = ctx.p("/proc/%s" % pid)
     seen = []
     if os.path.islink(base + "/cwd"):
         seen.append(os.readlink(base + "/cwd"))
     if os.path.isfile(base + "/maps"):
-        seen.append(open(base + "/maps", errors="replace").read())
-    return any(needle in s for s in seen)
+        seen += [f[5] for f in (l.split(None, 5) for l in open(base + "/maps", errors="replace").read().splitlines()) if len(f) == 6]
+    try:
+        fds = os.listdir(base + "/fd")
+    except OSError:
+        fds = []
+    for fd in fds:
+        try:
+            seen.append(os.readlink(base + "/fd/" + fd))
+        except OSError:
+            pass
+    return [s for s in seen if s.startswith("/") and not s.endswith(" (deleted)")]
+
+
+def holds(ctx, pid, top):
+    """the running process holds a file under `top` (or `top` itself): each held path and `top` are resolved to real paths under the root first,
+    and the compare is by path component, so controller-<sha>.prev or agent-<sha>-x is not under controller-<sha> or agent-<sha>."""
+    want = os.path.realpath(ctx.p(top))
+    for path in held_paths(ctx, pid):
+        real = os.path.realpath(ctx.p(path))
+        if real == want or real.startswith(want + "/"):
+            return True
+    return False
 
 
 def link_names(ctx, path, tree):
@@ -711,8 +734,8 @@ def verify(ctx, sha):
     if run(ctx, user + ["is-active", "temper-agent.service"]).stdout.decode().strip() != "active":
         raise Failed("temper-agent.service is not active")
     apid = run(ctx, user + ["show", "-p", "MainPID", "--value", "temper-agent.service"]).stdout.decode().strip()
-    if not apid.isdigit() or apid == "0" or not holds(ctx, apid, "/.temper/agent-%s/" % sha):
-        raise Failed("the agent's running process (pid %r) does not hold agent-%s" % (apid, sha))
+    if not apid.isdigit() or apid == "0" or not holds(ctx, apid, home + "/.temper/agent-" + sha):
+        raise Failed("the agent's running process (pid %r) does not hold %s/.temper/agent-%s" % (apid, home, sha))
     log = run(ctx, [ctx.tool("journalctl"), "_UID=%d" % uid, "-u", "user@%d.service" % uid, "--since", "-60s", "--no-pager"], ok=(0, 1)).stdout.decode("utf-8", "replace")
     if "poll failed" in log:
         raise Failed("the agent logs a failed poll since its restart")
