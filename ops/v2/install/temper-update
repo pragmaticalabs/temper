@@ -11,7 +11,7 @@ Order (every step before `install` writes only under STATE; nothing is installed
                  no PYTHON*, LD_*, BASH_ENV or ENV and PATH is the fixed one (enforcers ENTRY: check_invocation, ENV: check_env)
   3 conf         /etc/temper/update.conf (root-trusted file): the host-specific arguments of temper-provision, never an argument of this script
   4 lock         one run at a time (flock on LOCK)
-  5 sweep        an earlier run's leftovers: every tupd-* account is reaped, every directory below WORK is removed (enforcer FRESH: sweep)
+  5 sweep        STATE's chain is walked first (enforcer STATE: state_trusted); an earlier run's leftovers: every tupd-* account is reaped, every directory below WORK is removed (enforcer FRESH: sweep)
   6 mirror       STATE/temper.git: every entry root-owned, not group/other-writable, no link (enforcer MIRROR: mirror_trusted); fetch main; `git fsck --full`
                  (a tampered object is refused); SHA must be an ancestor of main there (enforcer ANCESTOR: on_main)
   7 checkout     two fresh clones at SHA below a fresh root-created run directory: `root-src` (root's, never handed to anyone: temper-provision reads it) and
@@ -19,8 +19,11 @@ Order (every step before `install` writes only under STATE; nothing is installed
   8 inputs       the toolchain trees and the frozen Terra repository the build reads are root-owned, not group/other-writable (enforcer INPUTS: inputs_trusted)
   9 build        as a throwaway user the script creates (tupd-<hex>, never root/aether/temper/temperd/tpc, no supplementary group, no home created), with an
                  empty environment, a fresh EMPTY maven repository and a root-written settings file, `mvn clean verify -DskipTests` (the recipe of
-                 ops/v2/release/release-remote). Every process of the user is killed, then root copies the four artifacts as REGULAR files (O_NOFOLLOW) into
-                 the fresh root-created `out` directory, and the user is removed (enforcer BUILDUSER: build_user_*, cleanup)
+                 ops/v2/release/release-remote), inside a systemd-run transient unit (User=, PrivateTmp, PrivateDevices, PrivateIPC, ProtectSystem=strict with
+                 ReadWritePaths = the build's own directories, ProtectHome=yes, NoNewPrivileges, RestrictSUIDSGID, KillMode=control-group; enforcer CONFINE:
+                 confined). Before the account exists /etc/cron.allow and /etc/at.allow must exist and not name it (enforcer SCHEDULERS: schedulers_deny).
+                 The unit's cgroup is killed, then root copies the four artifacts through open file descriptors (O_NOFOLLOW, fstat: a regular file, ONE link,
+                 owned by the build user: enforcer COPY) into the fresh root-created `out` directory, and the user is removed (enforcer BUILDUSER: build_user_*, cleanup)
  10 install      root installs ONLY from `out`: temper-provision --live (LIB, terms, seed-host), temper-install controller, temper-install temperd + restart,
                  agent-install as uid temper
  11 verify       ledger line names SHA, links point at SHA, units active, the running processes hold SHA's jars, the agent logs no failed poll
@@ -59,14 +62,15 @@ TOOLS_ROOT = "/usr/local/lib/temper-tools"
 REMOTE = "https://github.com/pragmaticalabs/temper.git"
 FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 PREFIX = "tupd-"
+UNITS = ("build", "terra")  # the transient units a run starts, named <user>-<kind>.service
 NEVER = ("root", "aether", "temper", "temperd", "tpc")  # the build user is none of these, shares no uid or gid with any of them
 SHA = re.compile(r"[0-9a-f]{40}")
 BAD_ENV = re.compile(r"^(PYTHON.*|LD_.*|BASH_ENV|ENV|GCONV_PATH|IFS|PERL5?LIB|GIT_.*|MAVEN_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS)$")
 HEALTH = "http://127.0.0.1:8443/__terra/health/ready"
 BUILD_SECONDS = 3600
 READY_SECONDS = 120
-REAL = {"git": "/usr/bin/git", "useradd": "/usr/sbin/useradd", "userdel": "/usr/sbin/userdel", "getent": "/usr/bin/getent", "id": "/usr/bin/id", "setpriv": "/usr/bin/setpriv",
-        "chown": "/usr/bin/chown", "pgrep": "/usr/bin/pgrep", "systemctl": "/usr/bin/systemctl", "curl": "/usr/bin/curl", "runuser": "/usr/sbin/runuser",
+REAL = {"git": "/usr/bin/git", "useradd": "/usr/sbin/useradd", "userdel": "/usr/sbin/userdel", "getent": "/usr/bin/getent", "id": "/usr/bin/id", 
+        "chown": "/usr/bin/chown", "pgrep": "/usr/bin/pgrep", "systemd-run": "/usr/bin/systemd-run", "systemctl": "/usr/bin/systemctl", "curl": "/usr/bin/curl", "runuser": "/usr/sbin/runuser",
         "journalctl": "/usr/bin/journalctl", "env": "/usr/bin/env", "python3": "/usr/bin/python3", "kill": "/usr/bin/kill"}
 CONF_KEYS = ("host", "q0", "digest", "login-key", "tunnel-key", "admin", "exception", "move", "through")
 
@@ -95,6 +99,10 @@ class Ctx:
         self.cleanups = []  # run in reverse on EVERY exit path (finally) and by the termination handlers
         self.run_dir = self.user = None
         self.uid = self.gid = self.lock = None
+
+    def builder(self):
+        """the uid the build's files must carry: the throwaway user's; in the test seam that user is a name only and its files are the test user's"""
+        return self.trusted if self.seam else self.uid
 
     def p(self, path):
         return self.root + path
@@ -239,12 +247,20 @@ def accounts(ctx):
     return [l.split(":") for l in out if l.count(":") >= 6]
 
 
+def state_trusted(ctx):
+    """STATE: the chain of STATE (root-owned, not group/other-writable, no link) is walked BEFORE the sweep acts on anything below it; absent -> created here as root."""
+    if not os.path.lexists(ctx.p(STATE)):
+        os.makedirs(ctx.p(STATE), mode=0o755)
+        os.chmod(ctx.p(STATE), 0o755)
+    os.close(walk_trusted(ctx, STATE)[0])
+
+
 def sweep(ctx):
     """FRESH: an earlier run's leftovers (a killed temper-update cannot clean up after itself) are removed before this run starts: every tupd-* account (its
     processes killed first) and everything below WORK. A run therefore never meets an old output directory."""
     for f in accounts(ctx):
         if f[0].startswith(PREFIX):
-            remove_user(ctx, f[0], int(f[2]), int(f[3]))
+            remove_user(ctx, f[0], int(f[2]))
     if os.path.lexists(ctx.p(WORK)):
         shutil.rmtree(ctx.p(WORK))
     os.makedirs(ctx.p(WORK), mode=0o755)
@@ -349,21 +365,34 @@ def inputs_trusted(ctx, sha):
 
 # ---- 9 build user, build, collect -----------------------------------------------------------------------------------------------------------
 
-def kill_user(ctx, uid, gid):
-    """every process of the user, repeatedly, until none remains (a fork in flight survives one pass)."""
-    for _ in range(10):
-        run(ctx, [ctx.tool("setpriv"), "--reuid=%d" % uid, "--regid=%d" % gid, "--clear-groups", ctx.tool("kill"), "-KILL", "-1"], ok=(0, 1), what="kill user processes")
-        if run(ctx, [ctx.tool("pgrep"), "-U", str(uid)], ok=(0, 1)).returncode == 1:
-            return
-        time.sleep(0.5)
-    raise Failed("processes of uid %d survive the kill" % uid)
+def unit_name(user, kind):
+    return "%s-%s.service" % (user, kind)
 
 
-def remove_user(ctx, name, uid, gid):
-    kill_user(ctx, uid, gid)
+def kill_user(ctx, name, uid):
+    """CGROUP KILL: every process of the build lives in its unit's cgroup (KillMode=control-group): the units are killed and stopped (stop returns when the cgroup is
+    empty), then nothing may run as the uid any more. Not loaded (rc 5) is a unit that already ended."""
+    for kind in UNITS:
+        for verb in (["kill", "--signal=SIGKILL", "--kill-whom=all"], ["stop"]):
+            run(ctx, [ctx.tool("systemctl")] + verb + [unit_name(name, kind)], ok=(0, 1, 5), what="systemctl %s %s" % (verb[0], unit_name(name, kind)))
+    if run(ctx, [ctx.tool("pgrep"), "-U", str(uid)], ok=(0, 1)).returncode != 1:
+        raise Failed("processes of uid %d survive the cgroup kill" % uid)
+
+
+def remove_user(ctx, name, uid):
+    kill_user(ctx, name, uid)
     run(ctx, [ctx.tool("userdel"), name], ok=(0, 6), what="userdel " + name)
     if run(ctx, [ctx.tool("getent"), "passwd", name], ok=(0, 2)).returncode == 0:
         raise Failed("the build user %s persists after userdel" % name)
+
+
+def schedulers_deny(ctx, name):
+    """SCHEDULERS: a job of the build user would outlive the unit (cron, at). Both allow-lists must exist (root-owned, no link) and not name the user, or any tupd-*
+    account: with an allow-list present, an account that is not listed is denied. Nothing is written to either file."""
+    for path in ("/etc/cron.allow", "/etc/at.allow"):
+        listed = [l.strip() for l in read_trusted(ctx, path).decode("utf-8", "replace").splitlines() if l.strip() and not l.startswith("#")]
+        if any(l == name or l.startswith(PREFIX) for l in listed):
+            raise Refuse("%s names %s: a scheduled job would outlive the build" % (path, name))
 
 
 def build_user_create(ctx):
@@ -371,6 +400,7 @@ def build_user_create(ctx):
     name = PREFIX + secrets.token_hex(4)
     ctx.user = name
     ctx.cleanups.append(lambda: build_user_drop(ctx))
+    schedulers_deny(ctx, name)
     run(ctx, [ctx.tool("useradd"), "--system", "--no-create-home", "--home-dir", ctx.p(ctx.run_dir + "/home"), "--shell", "/usr/sbin/nologin", name], what="useradd " + name)
     f = [l for l in accounts(ctx) if l[0] == name][0]
     ctx.uid, ctx.gid = int(f[2]), int(f[3])
@@ -387,9 +417,9 @@ def build_user_drop(ctx):
         if ctx.user is not None:  # useradd may have run before the lookup: reap by name
             for f in accounts(ctx):
                 if f[0] == ctx.user:
-                    remove_user(ctx, f[0], int(f[2]), int(f[3]))
+                    remove_user(ctx, f[0], int(f[2]))
         return
-    remove_user(ctx, ctx.user, ctx.uid, ctx.gid)
+    remove_user(ctx, ctx.user, ctx.uid)
     ctx.user = ctx.uid = None
 
 
@@ -411,6 +441,21 @@ def hand_over_checkout(ctx):
     run(ctx, [ctx.tool("chown"), "-R", "%d:%d" % (ctx.uid, ctx.gid), ctx.p(ctx.run_dir + "/build-src")], what="chown the build checkout")
 
 
+def confined(ctx, kind, rw, cwd, env, command):
+    """CONFINE: the argv of one build step as a systemd-run transient unit, never a bare setpriv: the user, a private /tmp, /var/tmp, /dev (so /dev/shm) and IPC namespace,
+    the whole file system read-only (ProtectSystem=strict) except `rw` (the build's own directories, which root removes at the end), no /home (ProtectHome=yes: the build
+    user's home is below STATE, not /home), no new privilege, no setuid/setgid file, and KillMode=control-group so that ending the unit kills every process of the build.
+    Nothing the user creates can therefore outlive the run and be inherited by a recycled uid: its files are in `rw` (removed), its /tmp, /dev/shm and IPC are
+    private to the unit, and cron/at are denied by schedulers_deny."""
+    props = ["User=" + ctx.user, "PrivateTmp=yes", "PrivateDevices=yes", "PrivateIPC=yes", "ProtectSystem=strict", "ReadWritePaths=" + " ".join(rw), "ProtectHome=yes",
+             "NoNewPrivileges=yes", "RestrictSUIDSGID=yes", "KillMode=control-group", "SendSIGKILL=yes", "TimeoutStopSec=10", "RuntimeMaxSec=%d" % BUILD_SECONDS,
+             "WorkingDirectory=" + cwd]
+    argv = [ctx.tool("systemd-run"), "--quiet", "--pipe", "--wait", "--collect", "--unit=" + unit_name(ctx.user, kind)]
+    for prop in props:
+        argv += ["-p", prop]
+    return argv + [ctx.tool("env"), "-i"] + env + command
+
+
 def build(ctx, sha, maven, java, pin):
     settings = ctx.run_dir + "/settings.xml"
     hand_over_checkout(ctx)
@@ -418,31 +463,55 @@ def build(ctx, sha, maven, java, pin):
     env = ["HOME=" + rd + "/home", "TMPDIR=" + rd + "/tmp", "LC_ALL=C", "JAVA_HOME=" + ctx.p(java), "PATH=%s/bin:%s/bin:%s" % (ctx.p(java), ctx.p(maven), FIXED_PATH)]
     mvn = [ctx.p(maven) + "/bin/mvn", "-B", "-f", "v2/pom.xml", "clean", "verify", "-DskipTests", "-Dtemper.tip=" + sha, "-Dmaven.repo.local=" + rd + "/m2",
            "-Dmaven.repo.local.tail=" + ctx.p(TERRA_ROOT + "/" + pin), "-s", ctx.p(settings), "-gs", ctx.p(settings)]
-    argv = [ctx.tool("setpriv"), "--reuid=%d" % ctx.uid, "--regid=%d" % ctx.gid, "--clear-groups", ctx.tool("env"), "-i"] + env + mvn
-    r = run(ctx, argv, cwd=rd + "/build-src", timeout=BUILD_SECONDS, ok=(0, 1, 2, 3), what="the build")
+    argv = confined(ctx, "build", [rd + "/" + d for d in ("build-src", "home", "m2", "tmp")], rd + "/build-src", env, mvn)
+    r = run(ctx, argv, cwd=rd, timeout=BUILD_SECONDS + 60, ok=(0, 1, 2, 3), what="the build")
     if r.returncode != 0:
         raise Failed("the build failed (rc %d): %s" % (r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace").strip()[-400:]))
 
 
+def take_regular(ctx, fd, shown, dest):
+    """COPY: through the OPEN descriptor (never the path): a regular file, owned by the build user, with exactly ONE link, copied into `dest` (a new file of root's, 0644).
+    A second link is a name the build user may keep outside the tree (a hardlink to a file root would not otherwise copy); a foreign owner is not its output."""
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        raise Failed("%s is not a regular file in the build output" % shown)
+    if owner_of(ctx, shown, st) != ctx.builder():
+        raise Failed("%s is owned by uid %d, not the build user, in the build output" % (shown, st.st_uid))
+    if st.st_nlink != 1:
+        raise Failed("%s has %d links (a hardlink) in the build output" % (shown, st.st_nlink))
+    with os.fdopen(os.dup(fd), "rb") as f, open(dest, "xb") as out:
+        shutil.copyfileobj(f, out)
+    os.chmod(dest, 0o644)
+
+
+def copy_dir(ctx, dfd, shown, target):
+    for name in sorted(os.listdir(dfd)):
+        child = shown + "/" + name
+        try:
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
+        except OSError as e:
+            raise Failed("%s is a link or cannot be opened in the build output: %s" % (child, e.strerror))
+        try:
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                os.mkdir(os.path.join(target, name), 0o755)
+                copy_dir(ctx, fd, child, os.path.join(target, name))
+            else:
+                take_regular(ctx, fd, child, os.path.join(target, name))
+        finally:
+            os.close(fd)
+
+
 def copy_tree(ctx, src_rel, base, dest):
-    """a tree of the (dead) build user's into `dest` (root's): directories and regular files only, nothing followed, a link or special file is a failure."""
-    src = ctx.p(base + "/" + src_rel)
-    os.mkdir(ctx.p(dest), 0o755)
-    for here, dirs, files in os.walk(src, followlinks=False):
-        target = ctx.p(dest) + here[len(src):]
-        for name in dirs:
-            st = os.lstat(os.path.join(here, name))
-            if not stat.S_ISDIR(st.st_mode):
-                raise Failed("%s is a link in the build output" % os.path.join(here, name)[len(ctx.root):])
-            os.mkdir(os.path.join(target, name), 0o755)
-        for name in files:
-            full = os.path.join(here, name)
-            if not stat.S_ISREG(os.lstat(full).st_mode):
-                raise Failed("%s is not a regular file in the build output" % full[len(ctx.root):])
-            fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-            with os.fdopen(fd, "rb") as f, open(os.path.join(target, name), "xb") as out:
-                shutil.copyfileobj(f, out)
-            os.chmod(os.path.join(target, name), 0o644)
+    """a tree of the (dead) build user's into `dest` (root's), walked through directory descriptors, nothing followed: directories and regular files only (each as
+    take_regular judges it), a link or special file is a failure."""
+    fd = open_below(ctx, base, src_rel, directory=True)
+    try:
+        if owner_of(ctx, base + "/" + src_rel, os.fstat(fd)) != ctx.builder():
+            raise Failed("%s/%s is not owned by the build user" % (base, src_rel))
+        os.mkdir(ctx.p(dest), 0o755)
+        copy_dir(ctx, fd, base + "/" + src_rel, ctx.p(dest))
+    finally:
+        os.close(fd)
 
 
 def build_terra(ctx, pin, maven, java):
@@ -458,12 +527,12 @@ def build_terra(ctx, pin, maven, java):
            "TERRA_REPO=" + ctx.p(PRAGMATICA), "TERRA_REF=" + ref, "TERRA_WORK=" + stage_dir + "/src", "MVN=" + ctx.p(maven) + "/bin/mvn", "TERRA_MVN_ARGS=-s %s -gs %s" % (ctx.p(settings), ctx.p(settings)),
            "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=" + ctx.p(PRAGMATICA)]
     script = ctx.p(ctx.run_dir + "/root-src/v2/ci/terra-build.sh")
-    argv = [ctx.tool("setpriv"), "--reuid=%d" % ctx.uid, "--regid=%d" % ctx.gid, "--clear-groups", ctx.tool("env"), "-i"] + env + ["/bin/bash", script,
-            ctx.p(ctx.run_dir + "/root-src/v2/ci/terra-pin"), stage_dir + "/out"]
-    r = run(ctx, argv, cwd=stage_dir, timeout=BUILD_SECONDS, ok=(0, 1, 2, 3), what="the terra build")
+    argv = confined(ctx, "terra", [rd + "/" + d for d in ("terra-stage", "home", "m2", "tmp")], stage_dir, env,
+                    ["/bin/bash", script, ctx.p(ctx.run_dir + "/root-src/v2/ci/terra-pin"), stage_dir + "/out"])
+    r = run(ctx, argv, cwd=rd, timeout=BUILD_SECONDS + 60, ok=(0, 1, 2, 3), what="the terra build")
     if r.returncode != 0:
         raise Failed("the terra build failed (rc %d): %s" % (r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace").strip()[-400:]))
-    kill_user(ctx, ctx.uid, ctx.gid)
+    kill_user(ctx, ctx.user, ctx.uid)
     fresh = TERRA_ROOT + "/" + pin + ".new"
     os.makedirs(ctx.p(TERRA_ROOT), mode=0o755, exist_ok=True)
     shutil.rmtree(ctx.p(fresh), ignore_errors=True)
@@ -479,7 +548,7 @@ def open_below(ctx, base, rel, directory=False):
     parts = rel.split("/")
     try:
         for i, name in enumerate(parts):
-            nxt = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_DIRECTORY if i < len(parts) - 1 or directory else 0), dir_fd=fd)
+            nxt = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | (os.O_DIRECTORY if i < len(parts) - 1 or directory else 0), dir_fd=fd)
             os.close(fd)
             fd = nxt
         return fd
@@ -489,14 +558,10 @@ def open_below(ctx, base, rel, directory=False):
 
 
 def copy_regular(ctx, rel, dest, base):
-    """a regular file of the build tree copied to `dest` (a new file of root's, 0644)."""
+    """a regular file of the build tree copied to `dest` (a new file of root's, 0644), judged by take_regular."""
     fd = open_below(ctx, base, rel)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise Failed("%s is not a regular file" % rel)
-        with os.fdopen(fd, "rb", closefd=False) as f, open(ctx.p(dest), "xb") as out:
-            shutil.copyfileobj(f, out)
-        os.chmod(ctx.p(dest), 0o644)
+        take_regular(ctx, fd, base + "/" + rel, ctx.p(dest))
     finally:
         os.close(fd)
 
@@ -672,7 +737,7 @@ def built(ctx, sha, inputs):
     if not cached:
         build_terra(ctx, pin, maven, java)
     build(ctx, sha, maven, java, pin)
-    kill_user(ctx, ctx.uid, ctx.gid)
+    kill_user(ctx, ctx.user, ctx.uid)
     out = collect(ctx, sha)
     build_user_drop(ctx)
     return out
@@ -705,6 +770,7 @@ def execute(ctx, argv, env, sha):
         check_invocation(ctx, argv[0], env)
         conf = read_conf(ctx)
         ctx.lock = take_lock(ctx)
+        state_trusted(ctx)
         sweep(ctx)
         out = built(ctx, sha, prepare(ctx, sha, conf))
     except (Refuse, OSError) as e:
@@ -734,6 +800,8 @@ def main(argv, env):
     except Failed as e:
         print("FAILED: %s" % e)
     finally:
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            signal.signal(sig, signal.SIG_IGN)  # a second signal must not cut the cleanup short
         try:
             cleanup(ctx)
         except Failed as e:

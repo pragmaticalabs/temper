@@ -50,7 +50,8 @@ class UpdateTerraTest {
         assertThat(builds(fx)).as("<<the tail is built once>>").isEqualTo(1);
         assertThat(fx.log("terra.log")).as("<<the build reads the root-owned pragmatica mirror at the pin's archive tag>>")
             .contains("repo=" + fx.root.resolve("var/lib/temper-update/pragmatica.git"), "ref=refs/tags/archive/temper-v2-terra-" + pin.substring(0, 12));
-        assertThat(fx.log("tools.log")).as("<<the tail is built under the build user's uid>>").contains("setpriv --reuid=61000 --regid=61000 --clear-groups " + fx.dir.resolve("tools/env") + " -i HOME=");
+        assertThat(fx.log("terra.log").lines().filter(l -> l.startsWith("terra uid:")).toList()).as("<<the tail is built under the build user's uid, not root's>>").containsExactly("terra uid: 61000");
+        assertThat(fx.log("tools.log")).as("<<the tail is built in a confined unit of the build user>>").containsPattern("systemd-run .*--unit=tupd-[0-9a-f]{8}-terra.service .*-p User=tupd-[0-9a-f]{8} .*-p ProtectSystem=strict ");
         assertThat(cache(fx).resolve("SOURCE-SHA")).as("<<the cache records its pin>>").hasContent(pin);
         assertThat(cache(fx).resolve("org/x/a.jar")).as("<<the cache holds the build's files>>").isRegularFile();
         assertThat(fx.mvnLines("mvn argv:").get(0)).as("<<the main build reads the cache as its tail>>").contains("-Dmaven.repo.local.tail=" + cache(fx));
@@ -123,6 +124,33 @@ class UpdateTerraTest {
         assertThat(fx.buildUsers()).as("<<no build user>>").isEmpty();
         assertThat(fx.log("mvn.log")).as("<<the main build never ran>>").isEmpty();
         assertThat(fx.log("install.log")).as("<<nothing installed>>").isEmpty();
+    }
+
+    @Test
+    void aTerraOutputFileWithASecondLinkIsRefusedAndNeverCached() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.on("terra-hardlink");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<hardlinked terra file rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<hardlinked terra file named>>").contains("a.jar has 2 links");
+        assertThat(cache(fx)).as("<<no cache after a hardlinked file>>").doesNotExist();
+        assertThat(fx.log("mvn.log")).as("<<the main build never ran>>").isEmpty();
+    }
+
+    @Test
+    void aTerraOutputFileTheBuildUserDoesNotOwnIsRefusedAndNeverCached() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.foreign("/var/lib/temper-update/work/*/terra-stage/out/org/x/a.jar");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<foreign terra file rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<foreign terra file named>>").contains("a.jar is owned by uid").contains("not the build user");
+        assertThat(cache(fx)).as("<<no cache after a foreign file>>").doesNotExist();
     }
 
     @Test

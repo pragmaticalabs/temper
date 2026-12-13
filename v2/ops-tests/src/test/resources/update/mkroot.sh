@@ -14,17 +14,18 @@ cp "$S" "$UPD/install/temper-update"; chmod 755 "$UPD/install/temper-update"
 printf 'root:x:0:0:root:/root:/bin/sh\naether:x:1000:1000::/home/aether:/bin/bash\ntemper:x:1001:1001::%s:/bin/bash\ntemperd:x:1002:1002::/nonexistent:/usr/sbin/nologin\ntpc:x:1003:1003::/nonexistent:/bin/sh\n' "/home/temper" > "$R/etc/passwd"
 printf 'host testhost\nq0 8G\ndigest %s\nlogin-key /etc/temper/login.pub\nadmin siy\n' "$(printf 'd%.0s' $(seq 64))" > "$R/etc/temper/update.conf"
 : > "$R/etc/temper/ledger"
+printf 'root\n' > "$R/etc/cron.allow"; printf 'root\n' > "$R/etc/at.allow"
 printf 'root /usr/local/lib/temper-tools\nprovisioned mvn java git\nmaven apache-maven-t https://x sha512:0\njava zulu-t https://x sha256:0\n' > "$UPD/provision/toolchain"
 TOOLS=$R/usr/local/lib/temper-tools
 mkdir -p "$TOOLS/apache-maven-t/bin" "$TOOLS/zulu-t/bin"
 echo java > "$TOOLS/zulu-t/bin/java"; chmod 755 "$TOOLS/zulu-t/bin/java"
-# ---- fake mvn: logs, then writes the four artifacts the recipe builds (switches in state/: mvn-fail, mvn-sleep, mvn-symlink)
+# ---- fake mvn: logs, then writes the four artifacts the recipe builds (switches in state/: mvn-fail, mvn-sleep = block until killed, mvn-symlink, mvn-hardlink)
 cat > "$TOOLS/apache-maven-t/bin/mvn" <<'EOF'
 #!/bin/sh
 ST=$(cd "$(dirname "$0")/../../../../../../.." && pwd)/state
-echo "mvn argv: $*" >> "$ST/mvn.log"; echo "mvn pwd: $(pwd)" >> "$ST/mvn.log"; env | sort | sed 's/^/mvn env: /' >> "$ST/mvn.log"
+echo "mvn argv: $*" >> "$ST/mvn.log"; echo "mvn pwd: $(pwd)" >> "$ST/mvn.log"; echo "mvn uid: $(cat "$ST/unit-uid")" >> "$ST/mvn.log"; env | sort | sed 's/^/mvn env: /' >> "$ST/mvn.log"
 m2=$(echo "$*" | sed 's/.*-Dmaven.repo.local=\([^ ]*\).*/\1/'); echo "mvn m2 entries: $(ls -A "$m2" | wc -l)" >> "$ST/mvn.log"
-[ -f "$ST/mvn-sleep" ] && { echo started > "$ST/mvn-started"; sleep 60; }
+[ -f "$ST/mvn-sleep" ] && { echo started > "$ST/mvn-started"; exec sleep 3600; }
 [ -f "$ST/mvn-fail" ] && { echo "BUILD FAILURE" >&2; exit 1; }
 tip=$(echo "$*" | sed 's/.*-Dtemper.tip=\([0-9a-f]*\).*/\1/')
 h() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
@@ -33,6 +34,7 @@ echo "agent $tip" > v2/temper-agent/target/agent-$tip.tar
 echo "$(h v2/temper-agent/target/agent-$tip.tar)  agent-$tip.tar" > v2/temper-agent/target/agent-$tip.tar.sha256
 echo "zip $tip" > v2/temperd/target/release/temperd-terra.zip
 echo "$(h v2/temperd/target/release/temperd-terra.zip)  temperd-terra.zip" > v2/temperd/target/release/RELEASE-$tip.sha256
+[ -f "$ST/mvn-hardlink" ] && ln v2/temper-agent/target/agent-$tip.tar "$ST/hardlinked-artifact"
 [ -f "$ST/mvn-symlink" ] && { rm v2/temperd/target/release/temperd-terra.zip; ln -s /etc/passwd v2/temperd/target/release/temperd-terra.zip; }
 exit 0
 EOF
@@ -76,6 +78,7 @@ w userdel <<'EOF'
 D=$(cd "$(dirname "$0")/.." && pwd)
 echo "userdel $*" >> "$D/state/tools.log"
 [ -f "$D/state/userdel-fail" ] && exit 8
+[ -f "$D/state/userdel-sleep" ] && { echo started > "$D/state/userdel-started"; sleep 3; }
 grep -v "^$1:" "$D/root/etc/passwd" > "$D/root/etc/passwd.new"; mv "$D/root/etc/passwd.new" "$D/root/etc/passwd"
 EOF
 w getent <<'EOF'
@@ -90,13 +93,28 @@ D=$(cd "$(dirname "$0")/.." && pwd)
 gid=$(grep "^$2:" "$D/root/etc/passwd" | cut -d: -f4)
 echo "$gid $(cat "$D/state/groups-extra" 2>/dev/null)" | sed 's/ *$//'
 EOF
-w setpriv <<'EOF'
+w systemd-run <<'EOF'
 #!/bin/sh
+# the unit manager of the fake host: logs the whole request, runs the command as the unit's User= (recorded in state/unit-uid: root, 0, when the request has no User=)
+# in its WorkingDirectory= (/ when absent) in the background, so a killed client leaves the "unit" running until `systemctl kill|stop <unit>`
 D=$(cd "$(dirname "$0")/.." && pwd)
-echo "setpriv $*" >> "$D/state/tools.log"
-while [ $# -gt 0 ]; do case "$1" in --*) shift;; *) break;; esac; done
-case "$1" in */kill) exit 0;; esac
-exec "$@"
+echo "systemd-run $*" >> "$D/state/tools.log"
+unit=; user=; wd=/
+while [ $# -gt 0 ]; do case "$1" in
+  --unit=*) unit=${1#--unit=}; shift;;
+  -p) case "$2" in User=*) user=${2#User=};; WorkingDirectory=*) wd=${2#WorkingDirectory=};; esac; shift 2;;
+  --*) shift;;
+  *) break;;
+esac; done
+uid=0; [ -n "$user" ] && uid=$(grep "^$user:" "$D/root/etc/passwd" | cut -d: -f3)
+echo "$uid" > "$D/state/unit-uid"
+mkdir -p "$D/state/units"
+( cd "$wd" && exec "$@" ) &
+pid=$!
+echo "$pid" > "$D/state/units/$unit"
+wait "$pid"; rc=$?
+rm -f "$D/state/units/$unit"
+exit $rc
 EOF
 w pgrep <<'EOF'
 #!/bin/sh
@@ -117,7 +135,11 @@ D=$(cd "$(dirname "$0")/.." && pwd); echo "curl $*" >> "$D/state/tools.log"
 EOF
 w systemctl <<'EOF'
 #!/bin/sh
-D=$(cd "$(dirname "$0")/.." && pwd); echo "systemctl $*" >> "$D/state/install.log"
+D=$(cd "$(dirname "$0")/.." && pwd)
+case "$1" in stop|kill) echo "systemctl $*" >> "$D/state/tools.log"; for a; do u=$a; done
+  [ -f "$D/state/units/$u" ] || exit 5
+  kill -KILL "$(cat "$D/state/units/$u")" 2>/dev/null; rm -f "$D/state/units/$u"; exit 0;; esac
+echo "systemctl $*" >> "$D/state/install.log"
 case "$*" in *is-active*) [ -f "$D/state/inactive" ] && { echo inactive; exit 3; }; echo active;; *"show -p MainPID"*) case "$*" in *--user*) cat "$D/state/pid-agent";; *) cat "$D/state/pid-temperd";; esac;; esac
 exit 0
 EOF

@@ -86,14 +86,15 @@ class UpdateBuildTest {
         var tools = fx.log("tools.log");
 
         assertThat(tools).as("<<the build user is a system user without home or shell>>").containsPattern("useradd --system --no-create-home --home-dir \\S+/home --shell /usr/sbin/nologin tupd-[0-9a-f]{8}");
-        assertThat(tools).as("<<the build runs under setpriv as the new uid, no groups>>").contains("setpriv --reuid=61000 --regid=61000 --clear-groups");
-        assertThat(tools.indexOf("setpriv --reuid=61000 --regid=61000 --clear-groups " + fx.dir.resolve("tools/env"))).as("<<the build is started under env -i>>").isNotNegative();
+        assertThat(tools).as("<<the build is a transient unit, never a bare setpriv>>").doesNotContain("setpriv");
+        assertThat(buildUnitRequest(fx)).as("<<the build unit starts the build under env -i>>").contains(" " + fx.dir.resolve("tools/env") + " -i HOME=");
         var envKeys = fx.mvnLines("mvn env:").stream().map(l -> l.substring("mvn env: ".length()).split("=")[0]).toList();
 
         assertThat(envKeys).as("<<the build's environment holds what root set>>").contains("HOME", "TMPDIR", "LC_ALL", "JAVA_HOME", "PATH");
         assertThat(envKeys).as("<<nothing of the caller's environment reaches the build>>").isSubsetOf("HOME", "TMPDIR", "LC_ALL", "JAVA_HOME", "PATH", "PWD", "SHLVL", "_", "OLDPWD");
         assertThat(fx.mvnLines("mvn argv:").get(0)).as("<<recipe flags, own settings, own repository, the frozen tail>>")
             .contains("-B -f v2/pom.xml clean verify -DskipTests -Dtemper.tip=" + fx.main(), "-Dmaven.repo.local=", "/m2", "-Dmaven.repo.local.tail=", "/var/lib/temper-update/terra/" + fx.shas.get("pin"), "-s ", "-gs ");
+        assertThat(fx.mvnLines("mvn uid:")).as("<<the build observes the throwaway user's uid, not root's>>").containsExactly("mvn uid: 61000");
         assertThat(fx.mvnLines("mvn m2 entries:").get(0).trim()).as("<<the repository is fresh and empty>>").endsWith("0");
         assertThat(fx.mvnLines("mvn pwd:").get(0)).as("<<the build runs in the build checkout>>").endsWith("/build-src");
         assertThat(fx.log("tools.log")).as("<<the checkout is handed to the build user>>").containsPattern("chown -R 61000:61000 \\S+/build-src");
@@ -142,7 +143,10 @@ class UpdateBuildTest {
         assertThat(p.waitFor(60, TimeUnit.SECONDS)).as("<<the killed run ended>>").isTrue();
         assertThat(fx.buildUsers()).as("<<no build user after a killed run>>").isEmpty();
         assertThat(fx.log("tools.log")).as("<<the killed run removed its user>>").containsPattern("userdel tupd-[0-9a-f]{8}");
-        assertThat(fx.log("tools.log")).as("<<every process of the user was killed first>>").contains("kill -KILL -1");
+        assertThat(fx.log("tools.log")).as("<<the cgroup of both units was killed and stopped>>")
+            .containsPattern("systemctl kill --signal=SIGKILL --kill-whom=all tupd-[0-9a-f]{8}-build.service")
+            .containsPattern("systemctl stop tupd-[0-9a-f]{8}-build.service");
+        assertThat(Files.list(fx.state.resolve("units")).toList()).as("<<the build unit was ended by the cgroup kill, not left running>>").isEmpty();
         assertThat(fx.workEntries()).as("<<no run directory after a killed run>>").isEmpty();
         assertThat(fx.log("install.log")).as("<<a killed run installs nothing>>").isEmpty();
     }
@@ -158,7 +162,7 @@ class UpdateBuildTest {
         assertThat(r.rc()).as("<<reaping rc>> %s", r.out()).isZero();
         assertThat(fx.buildUsers()).as("<<the stale account is gone>>").isEmpty();
         assertThat(fx.log("tools.log")).as("<<the stale account was removed by name>>").contains("userdel tupd-deadbeef");
-        assertThat(fx.log("tools.log")).as("<<its processes were killed>>").contains("setpriv --reuid=61999 --regid=61999 --clear-groups");
+        assertThat(fx.log("tools.log")).as("<<its units were killed>>").contains("systemctl kill --signal=SIGKILL --kill-whom=all tupd-deadbeef-build.service", "systemctl stop tupd-deadbeef-terra.service");
     }
 
     @ParameterizedTest
@@ -202,6 +206,109 @@ class UpdateBuildTest {
         assertThat(fx.log("install.log")).as("<<a persisting user installs nothing>>").isEmpty();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"User=tupd-", "PrivateTmp=yes", "PrivateDevices=yes", "PrivateIPC=yes", "ProtectSystem=strict", "ProtectHome=yes", "NoNewPrivileges=yes",
+                            "RestrictSUIDSGID=yes", "KillMode=control-group", "SendSIGKILL=yes", "RuntimeMaxSec=3600"})
+    void theBuildUnitCarriesEveryConfinementProperty(String property) throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<happy rc>> %s", r.out()).isZero();
+        assertThat(buildUnitRequest(fx)).as("<<the build unit carries %s>>", property).contains("-p " + property);
+    }
+
+    @Test
+    void theBuildUnitIsNamedAfterTheUserAndWritesOnlyItsOwnDirectoriesAndRunsInTheCheckout() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var r = fx.run(fx.main());
+        var request = buildUnitRequest(fx);
+
+        assertThat(r.rc()).as("<<happy rc>> %s", r.out()).isZero();
+        assertThat(request).as("<<the user of the unit is the user created>>").containsPattern("--unit=(tupd-[0-9a-f]{8})-build.service .*-p User=\\1 ");
+        assertThat(request).as("<<the only writable paths are the build's own directories>>")
+            .containsPattern("-p ReadWritePaths=\\S+/build-src \\S+/home \\S+/m2 \\S+/tmp -p ProtectHome=yes");
+        assertThat(request).as("<<the unit starts in the checkout>>").containsPattern("-p WorkingDirectory=\\S+/build-src ");
+    }
+
+    // ---- cron and at: an allow-list that denies the throwaway user is required, nothing is written to it
+
+    @ParameterizedTest
+    @ValueSource(strings = {"cron.allow", "at.allow"})
+    void anAbsentSchedulerAllowListRefusesBeforeTheUserExists(String file) throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.delete(fx.root.resolve("etc").resolve(file));
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<absent %s rc>> %s", file, r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<absent %s named>>", file).contains("/etc/" + file);
+        assertThat(fx.log("tools.log")).as("<<absent %s: no useradd>>", file).doesNotContain("useradd");
+        assertThat(fx.log("mvn.log")).as("<<absent %s: no build>>", file).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"cron.allow", "at.allow"})
+    void anAllowListThatNamesABuildAccountRefusesBeforeTheUserExists(String file) throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.root.resolve("etc").resolve(file), "root\ntupd-feedface\n");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<%s names a build account rc>> %s", file, r.out()).isEqualTo(3);
+        assertThat(fx.log("tools.log")).as("<<%s names a build account: no useradd>>", file).doesNotContain("useradd");
+        assertThat(fx.log("mvn.log")).as("<<%s names a build account: no build>>", file).isEmpty();
+    }
+
+    // ---- STATE walked before the sweep acts
+
+    @ParameterizedTest
+    @ValueSource(strings = {"writable", "foreign"})
+    void aStateDirectoryThatIsNotRootsRefusesBeforeTheSweepTouchesAnything(String how) throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var state = fx.root.resolve("var/lib/temper-update");
+        var loose = state.resolve("work/loose-file");
+
+        Files.createDirectories(loose.getParent());
+        Files.writeString(loose, "stale");
+        Files.writeString(fx.root.resolve("etc/passwd"), String.join("\n", fx.passwd()) + "\ntupd-deadbeef:x:61999:61999::/nonexistent:/usr/sbin/nologin\n");
+
+        if (how.equals("writable")) {
+            fx.addMode(state, PosixFilePermission.GROUP_WRITE);
+        } else {
+            fx.foreign("/var/lib/temper-update");
+        }
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<%s STATE rc>> %s", how, r.out()).isEqualTo(3);
+        assertThat(loose).as("<<%s STATE: the sweep removed nothing>>", how).exists();
+        assertThat(fx.log("tools.log")).as("<<%s STATE: no account was reaped>>", how).doesNotContain("userdel");
+        assertThat(fx.buildUsers()).as("<<%s STATE: the stale account is untouched>>", how).hasSize(1);
+    }
+
+    // ---- cleanup survives a second signal
+
+    @Test
+    void aSecondSignalDuringCleanupDoesNotCutItShort() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.on("mvn-sleep");
+        fx.on("userdel-sleep");
+
+        var p = fx.start(fx.entry(), Map.of(), fx.main());
+
+        waitFor(fx.state.resolve("mvn-started"), p);
+        p.destroy();
+        waitFor(fx.state.resolve("userdel-started"), p);
+        p.destroy();
+
+        assertThat(p.waitFor(60, TimeUnit.SECONDS)).as("<<the twice-signalled run ended>>").isTrue();
+        assertThat(fx.buildUsers()).as("<<the second signal did not stop userdel: no build user remains>>").isEmpty();
+        assertThat(fx.workEntries()).as("<<the second signal did not skip the run directory removal>>").isEmpty();
+    }
+
     // ---- FRESH and COPY -----------------------------------------------------------------------------------------------------------------
 
     @Test
@@ -237,14 +344,50 @@ class UpdateBuildTest {
         assertThat(fx.log("install.log")).as("<<linked artifact: nothing installed>>").isEmpty();
     }
 
+    @Test
+    void anArtifactWithASecondLinkIsRefusedAndNothingIsInstalled() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.on("mvn-hardlink");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<hardlinked artifact rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<hardlinked artifact named>>").contains("agent-" + fx.main() + ".tar has 2 links");
+        assertThat(fx.buildUsers()).as("<<hardlinked artifact: user removed>>").isEmpty();
+        assertThat(fx.log("install.log")).as("<<hardlinked artifact: nothing installed>>").isEmpty();
+    }
+
+    @Test
+    void anArtifactThatTheBuildUserDoesNotOwnIsRefusedAndNothingIsInstalled() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.foreign("/var/lib/temper-update/work/*/build-src/v2/temperd/target/release/temperd-terra.zip");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<foreign artifact rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<foreign artifact named>>").contains("temperd-terra.zip is owned by uid").contains("not the build user");
+        assertThat(fx.log("install.log")).as("<<foreign artifact: nothing installed>>").isEmpty();
+    }
+
+    static String buildUnitRequest(UpdateFixture fx) throws Exception {
+        return fx.log("tools.log").lines().filter(l -> l.startsWith("systemd-run ") && l.contains("-build.service")).findFirst().orElse("<no build unit started>");
+    }
+
     static void waitFor(Path file, Process p) throws Exception {
-        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(180);
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
 
         while (!Files.exists(file) && p.isAlive() && System.nanoTime() < deadline) {
             Thread.sleep(50);
         }
 
-        var out = Files.exists(file) ? "" : (p.isAlive() ? "still running" : new String(p.getInputStream().readAllBytes()));
+        var out = "";
+
+        if (!Files.exists(file)) {
+            p.destroyForcibly().waitFor(10, TimeUnit.SECONDS);
+            out = "the stage reached is the last `update: <stage>` line of:\n" + new String(p.getInputStream().readNBytes(p.getInputStream().available()));
+        }
 
         assertThat(file).as("<<the fake build started>> %s", out).exists();
     }
