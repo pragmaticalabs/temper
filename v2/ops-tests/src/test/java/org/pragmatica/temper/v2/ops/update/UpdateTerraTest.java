@@ -32,6 +32,8 @@ class UpdateTerraTest {
         Files.writeString(cache(fx).resolve("SHA256SUMS"), "h  org/x/a.jar\n");
         Files.writeString(cache(fx).resolve("PLANTED"), "planted\n");
 
+        fx.trustState();
+
         for (var dir : List.of(cache(fx).getParent(), cache(fx))) {  // the host umask of the test JVM may be 002: the planted tree is otherwise trusted-looking
             Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"));
         }

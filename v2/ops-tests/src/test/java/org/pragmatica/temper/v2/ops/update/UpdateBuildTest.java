@@ -317,6 +317,7 @@ class UpdateBuildTest {
         var old = fx.root.resolve("var/lib/temper-update/work/run-old/out");
 
         Files.createDirectories(old);
+        fx.trustState();
         Files.writeString(old.resolve("agent-OLD.tar"), "stale");
         Files.writeString(fx.root.resolve("var/lib/temper-update/work/loose-file"), "stale");
 

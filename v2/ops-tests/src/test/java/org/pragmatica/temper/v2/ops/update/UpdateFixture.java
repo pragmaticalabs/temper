@@ -104,6 +104,11 @@ final class UpdateFixture {
         Files.writeString(dir.resolve("seam.json"), seam.replaceFirst("\"foreign\": \\[[^]]*]", "\"foreign\": [" + list + "]"));
     }
 
+    /// the test JVM's umask may be 002: STATE, which a test creates by planting something below it, is made root-looking (755) as the real one is
+    void trustState() throws IOException {
+        Files.setPosixFilePermissions(root.resolve("var/lib/temper-update"), java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
+    }
+
     void on(String switchName) throws IOException {
         Files.writeString(state.resolve(switchName), "1\n");
     }
