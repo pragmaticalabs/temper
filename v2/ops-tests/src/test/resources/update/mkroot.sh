@@ -168,7 +168,8 @@ git clone -q --bare "$W" "$D/remote.git"
 printf 'base=%s\nmain=%s\nside=%s\npin=%s\n' "$c1" "$c2" "$s1" "$PIN" > "$D/shas"
 # the running processes' evidence the verify step reads (proc is under the fake root)
 mkdir -p "$R/proc/4242" "$R/proc/4343"; ln -s "/srv/temper/controller-$c2" "$R/proc/4242/cwd"
-for c in $c1 $c2; do echo "7f /srv/temper/controller-$c/lib/x.jar" >> "$R/proc/4242/maps"; echo "7f /home/temper/.temper/agent-$c/agent.jar" >> "$R/proc/4343/maps"; done
+# maps lines in the kernel's shape: address perms offset dev inode path (the path is the 6th field)
+for c in $c1 $c2; do echo "7f0000000000-7f0000001000 r--s 00000000 fd:01 1234 /srv/temper/controller-$c/lib/x.jar" >> "$R/proc/4242/maps"; echo "7f0000000000-7f0000001000 r--s 00000000 fd:01 1235 /home/temper/.temper/agent-$c/agent.jar" >> "$R/proc/4343/maps"; done
 uid=$(id -u)
 printf '{"root": "%s", "tools": "%s", "uid": %s, "foreign": [], "remote": "%s", "terra_remote": "%s", "ready_seconds": 2}\n' "$R" "$T" "$uid" "$D/remote.git" "$D/terra.git" > "$D/seam.json"
 if [ "$mode" = premirror ]; then
