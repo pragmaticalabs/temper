@@ -7,13 +7,13 @@ import java.util.stream.Collectors;
 import org.pragmatica.temper.v2.protocol.record.ManifestResult;
 
 
-/// The record's manifest block: the classes the manifest expects (their report class names, G12) against the set
-/// [ReportedSet] builds from the reports the run left.
+/// The record's manifest block: the classes the manifest expects (their top-level class names, G12) against the set
+/// [ReportedSet] builds from the reports the run left, both by [ReportIdentity].
 public sealed interface ManifestResults {
     static ManifestResult manifestResult(Set<ManifestEntry> entries, List<ReportedClass> observed) {
         var expected = entries.stream().map(ManifestEntry::className).collect(Collectors.toSet());
 
-        return ManifestResult.manifestResult(expected, ReportedSet.reported(expected, observed));
+        return ManifestResult.manifestResult(expected, ReportedSet.reported(observed));
     }
 
     record unused() implements ManifestResults {}

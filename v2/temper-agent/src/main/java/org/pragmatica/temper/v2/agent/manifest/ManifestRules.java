@@ -4,14 +4,12 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.pragmatica.lang.Option;
-import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.agent.manifest.TestClasses.TestMethod;
 
 import static org.pragmatica.lang.Option.none;
@@ -25,32 +23,20 @@ import static org.pragmatica.lang.Option.some;
 /// - **Candidate (rule 4):** it is concrete and not an interface, and it has at least one effective test
 ///   method ([TestClasses]).
 /// - **Kind:** not private; top-level, a static member class, or a `@Nested` inner class ([Nesting]).
-/// - **Naming (rule 5):** a class is identified by its binary name (`Outer$Inner` for a `@Nested` class) and
-///   matched by the path of each [Discovery]: its own path (when its enclosing classes are test classes JUnit
-///   accepts), and, for a `@Nested` class, the paths of the classes JUnit discovers it from: its enclosing
-///   class and every concrete class of the scanned module extending it, up the chain of `@Nested` classes (the
+/// - **Selection (rule 5):** a class is selected by the path of each [Discovery]: its own path (when its enclosing classes
+///   are test classes JUnit accepts), and, for a `@Nested` class, the paths of the classes JUnit discovers it from: its
+///   enclosing class and every concrete class of the scanned module extending it, up the chain of `@Nested` classes (the
 ///   default `**/*$*` exclude drops every member class's own path). An outer class whose only tests are in
-///   `@Nested` classes has no test method of its own, so it is not an entry. Superclasses are followed across
+///   `@Nested` classes has no test method of its own, so it is not itself selected. Superclasses are followed across
 ///   the reactor, so a `@Nested` class of another module that a subclass in this module reaches is expected in
 ///   this module (R-6); only its discoveries through this module's classes count.
-/// - **Reported name (m1-design §2.4 rule 5; T1 2026-10-14 runs 1 and 2):** an
-///   entry is the `<testcase classname>` the selection's own plugin writes, which depends on that plugin's effective
-///   version ([ReportNaming], per module and per runner, so one reactor may mix both): surefire and failsafe 3.0.0 –
-///   3.5.3 and 3.6.0 write the binary name; 3.5.4 – 3.5.6 write the class's own `@DisplayName` raw value when the
-///   class itself carries one, else the binary name (their `RunListenerAdapter` reads the `@DisplayName` of the
-///   test's nearest class container by reflection and the default `StatelessXmlReporter` writes it as the
-///   classname). Under 3.5.4 – 3.5.6 it holds the same for top-level and `@Nested` classes at any depth, failsafe as
-///   surefire, parameterized and factory tests; the value is untrimmed and unescaped (dots, `$`, spaces, unicode
-///   kept), equal to the simple name or not; it is not inherited, not read through a meta-annotation, and
-///   `@DisplayNameGeneration` never changes it. Any other version, or none, makes a non-skipped selection
-///   [ManifestOutcome.Unsupported] ([ManifestError.UnsupportedPluginVersion]). Patterns match the binary path under
-///   every version; the report file holding a case is not modelled (it differs by version too). Oracle:
-///   `ManifestOracleIT` over the fixture's `display` (3.5.4), `display352` (3.5.2, JUnit 5.11.4, pragmatica `jbct`'s
-///   shape) and `display353` (3.5.3) modules, and `DisplayIT`. An expected class whose reported name is a blank
-///   `@DisplayName` (as JUnit judges it, empty after `trim()`, or as the protocol judges an entry name, all
-///   `Character::isWhitespace`) makes the whole manifest [ManifestOutcome.Unsupported]
-///   ([ManifestError.BlankDisplayName]). So do two runnable test classes of the selected modules that report under
-///   one name ([ManifestError.SharedDisplayName]): rows cannot tell them apart.
+/// - **Identity (CTO ruling 2026-12-13; smoke yuea1lzzlxu9):** an entry is the class JUnit runs as a root
+///   ([ReportIdentity#of(ClassInfo, ClassIndex)]; the reported side reads the same identity from the report file's name):
+///   surefire and failsafe file every case of a `@Nested` class under its enclosing class's `TEST-<name>.xml`, and under
+///   3.5.4 – 3.5.6 the `classname` of a case is the class's `@DisplayName` text, so neither a `@Nested` class nor a display
+///   name forms an identity. The plugin's effective version ([ReportNaming], per module and per runner) is still measured:
+///   any version outside the measured bands, or none, makes a non-skipped selection [ManifestOutcome.Unsupported]
+///   ([ManifestError.UnsupportedPluginVersion]), because the report file naming was measured under those versions only.
 /// - **Patterns (rule 2):** without `test`, the includes/excludes select the class; with `test`, it selects
 ///   at least one of the class's test methods ([SurefirePatterns]). When `test` names a method anywhere,
 ///   surefire filters every method by its own class's path alone (surefire 3.5.4 `TestMethodFilter`), whichever
@@ -71,8 +57,8 @@ import static org.pragmatica.lang.Option.some;
 /// selection covers (a skipped module that never compiled its tests was not expected to).
 public sealed interface ManifestRules {
     /// The whole engine after parsing: resolves the selections of `modules` under `spec` and computes the
-    /// manifest; unsupported configuration or plugin version, a JUnit 3 or JUnit 4 test class (R-11) and a blank
-    /// reported `@DisplayName` (rule 5) become [ManifestOutcome.Unsupported] (Q-M1-7).
+    /// manifest; unsupported configuration or plugin version, a JUnit 3 or JUnit 4 test class (R-11) become
+    /// [ManifestOutcome.Unsupported] (Q-M1-7).
     static ManifestOutcome manifest(List<PomModule> modules,
                                     ManifestSpec spec,
                                     Map<String, List<ClassInfo>> testClassesByModule,
@@ -108,7 +94,7 @@ public sealed interface ManifestRules {
                                                                                                         found.className()));
     }
 
-    /// A class of a module, by module path and binary name: a JUnit 3/4 class (R-11) or a blank `@DisplayName` (rule 5).
+    /// A class of a module, by module path and binary name: a JUnit 3/4 class (R-11).
     record ModuleClass(String module, String className) {
         static ModuleClass moduleClass(String module, String className) {
             return new ModuleClass(module, className);
@@ -125,108 +111,21 @@ public sealed interface ManifestRules {
                                                              type.binaryName()));
     }
 
-    /// The expected classes of `selections`. `testClassesByModule` holds each module's `test-classes`, keyed
-    /// by [PomModule#path]; `modulesWithTestSourcesButNoClasses` are the modules the build never reached.
-    /// Unsupported when an expected class's own `@DisplayName` is blank, or when two test classes share a reported
-    /// name (rule 5).
+    /// The expected classes of `selections`, each by its top-level class ([ReportIdentity]). `testClassesByModule` holds each
+    /// module's `test-classes`, keyed by [PomModule#path]; `modulesWithTestSourcesButNoClasses` are the modules the build never
+    /// reached.
     private static ManifestOutcome compute(List<ModuleSelection> selections,
                                            Map<String, List<ClassInfo>> testClassesByModule,
                                            ClassIndex index,
                                            Set<String> modulesWithTestSourcesButNoClasses) {
         var active = selections.stream().filter(selection -> !selection.params()
                                                                        .skipped()).toList();
-        var expectations = expectations(active, testClassesByModule, index);
 
-        return blankDisplayName(expectations).<ManifestOutcome> map(ManifestOutcome.Unsupported::unsupported)
-                               .orElse(() -> sharedDisplayName(active, testClassesByModule, index))
-                               .or(() -> computed(active,
-                                                  expectations,
-                                                  testClassesByModule,
-                                                  index,
-                                                  modulesWithTestSourcesButNoClasses));
-    }
-
-    /// The first expected class by module and binary name whose reported name, its own `@DisplayName`, is blank.
-    private static Option<ManifestError.BlankDisplayName> blankDisplayName(Set<Expectation> expectations) {
-        return Option.from(expectations.stream()
-                                       .filter(ManifestRules::hasBlankReportedName)
-                                       .map(expectation -> ModuleClass.moduleClass(expectation.entry().module(),
-                                                                                   expectation.type().binaryName()))
-                                       .sorted(MODULE_CLASS_ORDER)
-                                       .findFirst()).map(found -> ManifestError.BlankDisplayName.FACTORY.apply(found.module(),
-                                                                                                               found.className()));
-    }
-
-    /// Blank as either side judges it, so a name the protocol would refuse never reaches the wire: JUnit 5.13
-    /// `StringUtils.isBlank` (empty after `trim()`, which strips every char up to U+0020) or the protocol's
-    /// `Verify.Is::present` on an entry name (every char `Character::isWhitespace`, which also covers U+2003, U+3000,
-    /// U+2028). A name only the protocol judges blank (an em space) is a valid JUnit name surefire would report; it
-    /// is Unsupported here rather than computed, because the controller refuses such an entry and drops the whole
-    /// manifest (`computed: false`), losing coverage silently (verification F-A, 2026-10-14).
-    ///
-    /// Judged on the reported name, so only a plugin version that reports the display name refuses it; under
-    /// [ReportNaming#BINARY_NAME] the class reports its binary name and a blank `@DisplayName` is harmless.
-    private static boolean hasBlankReportedName(Expectation expectation) {
-        return isBlankName(expectation.entry().className());
-    }
-
-    private static boolean isBlankName(String name) {
-        return name.trim()
-                   .isEmpty() || Verify.Is.blank(name);
-    }
-
-    /// Unsupported for the first reported name, by name, that two or more runnable test classes of the active modules
-    /// share, naming their binary names. Judged over every such class, not only the expected ones: a shard unit whose
-    /// `test` selects one of them would otherwise compute a manifest that its sibling unit's rows contradict
-    /// (`ERROR(plan)` for two distinct classes). Two classes with one binary name (one class reached twice) are not a
-    /// collision.
-    private static Option<ManifestOutcome> sharedDisplayName(List<ModuleSelection> active,
-                                                             Map<String, List<ClassInfo>> testClassesByModule,
-                                                             ClassIndex index) {
-        return Option.from(classesByReportedName(active, testClassesByModule, index).entrySet()
-                                                .stream()
-                                                .filter(ManifestRules::isShared)
-                                                .findFirst()).map(ManifestRules::sharedDisplayName);
-    }
-
-    private static boolean isShared(Map.Entry<String, Set<String>> namedClasses) {
-        var classNames = namedClasses.getValue();
-
-        return classNames.size() > 1;
-    }
-
-    private static ManifestOutcome sharedDisplayName(Map.Entry<String, Set<String>> namedClasses) {
-        var classNames = String.join(", ", namedClasses.getValue());
-
-        return ManifestOutcome.Unsupported.unsupported(ManifestError.SharedDisplayName.FACTORY.apply(namedClasses.getKey(),
-                                                                                                     classNames));
-    }
-
-    /// Reported name → the binary names of the runnable classes with a test method reporting under it, both sorted.
-    private static Map<String, Set<String>> classesByReportedName(List<ModuleSelection> active,
-                                                                  Map<String, List<ClassInfo>> testClassesByModule,
-                                                                  ClassIndex index) {
-        return active.stream()
-                     .flatMap(selection -> reportedClasses(selection, testClassesByModule, index))
-                     .collect(Collectors.groupingBy(Map.Entry::getKey,
-                                                    TreeMap::new,
-                                                    Collectors.mapping(Map.Entry::getValue,
-                                                                       Collectors.toCollection(TreeSet::new))));
-    }
-
-    /// Reported name → binary name of each runnable class of `selection` with a test method.
-    private static Stream<Map.Entry<String, String>> reportedClasses(ModuleSelection selection,
-                                                                     Map<String, List<ClassInfo>> testClassesByModule,
-                                                                     ClassIndex index) {
-        return classesOf(selection, testClassesByModule).filter(type -> isTestClass(type, index))
-                        .map(type -> Map.entry(reportedName(type,
-                                                            selection.naming()),
-                                               type.binaryName()));
-    }
-
-    /// A runnable class with at least one effective test method: one that can report rows.
-    private static boolean isTestClass(ClassInfo type, ClassIndex index) {
-        return isRunnableClass(type) && !TestClasses.testMethods(type, index).isEmpty();
+        return computed(active,
+                        expectations(active, testClassesByModule, index),
+                        testClassesByModule,
+                        index,
+                        modulesWithTestSourcesButNoClasses);
     }
 
     private static ManifestOutcome.Computed computed(List<ModuleSelection> active,
@@ -284,26 +183,22 @@ public sealed interface ManifestRules {
                    .filter(ManifestRules::isRunnableClass)
                    .flatMap(type -> expectation(type,
                                                 selection,
+                                                index,
                                                 keptMethods(type, selection, index, scan)).stream());
     }
 
     /// A class with a kept test method is expected; it is required when some kept method always reports.
-    private static Option<Expectation> expectation(ClassInfo type, ModuleSelection selection, List<TestMethod> kept) {
+    private static Option<Expectation> expectation(ClassInfo type,
+                                                   ModuleSelection selection,
+                                                   ClassIndex index,
+                                                   List<TestMethod> kept) {
         return kept.isEmpty()
                ? none()
                : some(Expectation.expectation(ManifestEntry.manifestEntry(selection.module().path(),
-                                                                          reportedName(type, selection.naming()),
+                                                                          ReportIdentity.of(type, index),
                                                                           selection.runner()),
                                               type,
                                               kept.stream().anyMatch(Predicate.not(TestMethod::optional))));
-    }
-
-    /// The class's `<testcase classname>` under the selection's plugin version ([ReportNaming]).
-    private static String reportedName(ClassInfo type, ReportNaming naming) {
-        return switch (naming) {
-            case BINARY_NAME -> type.binaryName();
-            case OWN_DISPLAY_NAME -> type.displayName().or(type.binaryName());
-        };
     }
 
     private static Stream<ClassInfo> classesOf(ModuleSelection selection,
