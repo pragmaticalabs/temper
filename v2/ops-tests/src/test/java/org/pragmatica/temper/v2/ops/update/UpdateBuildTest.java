@@ -207,7 +207,7 @@ class UpdateBuildTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"User=tupd-", "PrivateTmp=yes", "PrivateDevices=yes", "PrivateIPC=yes", "ProtectSystem=strict", "ProtectHome=yes", "NoNewPrivileges=yes",
+    @ValueSource(strings = {"User=tupd-", "PrivateTmp=yes", "PrivateDevices=yes", "PrivateIPC=yes", "RemoveIPC=yes", "ProtectSystem=strict", "ProtectHome=yes", "NoNewPrivileges=yes",
                             "RestrictSUIDSGID=yes", "KillMode=control-group", "SendSIGKILL=yes", "RuntimeMaxSec=3600"})
     void theBuildUnitCarriesEveryConfinementProperty(String property) throws Exception {
         var fx = new UpdateFixture(tmp, false);

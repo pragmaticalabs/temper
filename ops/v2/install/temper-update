@@ -19,7 +19,7 @@ Order (every step before `install` writes only under STATE; nothing is installed
   8 inputs       the toolchain trees and the frozen Terra repository the build reads are root-owned, not group/other-writable (enforcer INPUTS: inputs_trusted)
   9 build        as a throwaway user the script creates (tupd-<hex>, never root/aether/temper/temperd/tpc, no supplementary group, no home created), with an
                  empty environment, a fresh EMPTY maven repository and a root-written settings file, `mvn clean verify -DskipTests` (the recipe of
-                 ops/v2/release/release-remote), inside a systemd-run transient unit (User=, PrivateTmp, PrivateDevices, PrivateIPC, ProtectSystem=strict with
+                 ops/v2/release/release-remote), inside a systemd-run transient unit (User=, PrivateTmp, PrivateDevices, PrivateIPC, RemoveIPC, ProtectSystem=strict with
                  ReadWritePaths = the build's own directories, ProtectHome=yes, NoNewPrivileges, RestrictSUIDSGID, KillMode=control-group; enforcer CONFINE:
                  confined). Before the account exists /etc/cron.allow and /etc/at.allow must exist and not name it (enforcer SCHEDULERS: schedulers_deny).
                  The unit's cgroup is killed, then root copies the four artifacts through open file descriptors (O_NOFOLLOW, fstat: a regular file, ONE link,
@@ -447,7 +447,7 @@ def confined(ctx, kind, rw, cwd, env, command):
     user's home is below STATE, not /home), no new privilege, no setuid/setgid file, and KillMode=control-group so that ending the unit kills every process of the build.
     Nothing the user creates can therefore outlive the run and be inherited by a recycled uid: its files are in `rw` (removed), its /tmp, /dev/shm and IPC are
     private to the unit, and cron/at are denied by schedulers_deny."""
-    props = ["User=" + ctx.user, "PrivateTmp=yes", "PrivateDevices=yes", "PrivateIPC=yes", "ProtectSystem=strict", "ReadWritePaths=" + " ".join(rw), "ProtectHome=yes",
+    props = ["User=" + ctx.user, "PrivateTmp=yes", "PrivateDevices=yes", "PrivateIPC=yes", "RemoveIPC=yes", "ProtectSystem=strict", "ReadWritePaths=" + " ".join(rw), "ProtectHome=yes",
              "NoNewPrivileges=yes", "RestrictSUIDSGID=yes", "KillMode=control-group", "SendSIGKILL=yes", "TimeoutStopSec=10", "RuntimeMaxSec=%d" % BUILD_SECONDS,
              "WorkingDirectory=" + cwd]
     argv = [ctx.tool("systemd-run"), "--quiet", "--pipe", "--wait", "--collect", "--unit=" + unit_name(ctx.user, kind)]
