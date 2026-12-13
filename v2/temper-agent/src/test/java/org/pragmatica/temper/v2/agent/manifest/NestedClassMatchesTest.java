@@ -23,8 +23,9 @@ class NestedClassMatchesTest {
         assertThat(ReportedSet.reported(List.of(report("TEST-p.Outer$Inner.xml", 1)))).containsExactly("p.Outer$Inner");
     }
 
+    /// CTO ruling 2026-12-13 (#342): the outer's file whose last-written set is the outer's own empty one still reports the class.
     @Test
-    void aReportWithNoTestcaseReportsNothing() {
-        assertThat(ReportedSet.reported(List.of(report("TEST-p.Outer$Inner.xml", 0)))).isEmpty();
+    void anOuterReportWhoseLastWrittenSetHasNoTestcaseStillReportsTheClass() {
+        assertThat(ReportedSet.reported(List.of(report("TEST-p.Outer.xml", 0)))).containsExactly("p.Outer");
     }
 }

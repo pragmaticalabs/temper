@@ -24,11 +24,16 @@ class MissingClassFailsTest {
         assertThat(result.hasExpected()).isTrue();
     }
 
+    /// TRIPWIRE (CTO ruling 2026-12-13, #342): FI13 ("a class whose report holds no testcase is missing") is SUSPENDED while surefire
+    /// can leave an @Nested class's outer file with only its empty set. This pins today's behaviour; when the overwrite is fixed at source,
+    /// this test is meant to flip: restore FI13 then (assert `containsExactly("p.B")`).
     @Test
-    void aClassWhoseReportHoldsNoTestcaseIsMissingToo() {
+    void tripwire_aClassWhoseReportHoldsNoTestcaseIsPresentWhileFI13IsSuspended() {
         var result = manifestResult(ASKED, List.of(reportedClass("TEST-p.A.xml", 2).unwrap(), reportedClass("TEST-p.B.xml", 0).unwrap()));
 
-        assertThat(result.missing()).containsExactly("p.B");
+        assertThat(result.missing())
+                .as("FI13 is suspended (#342): a 0-testcase report counts as present. If the report overwrite is fixed at source, restore FI13: p.B must be missing")
+                .isEmpty();
     }
 
     @Test
