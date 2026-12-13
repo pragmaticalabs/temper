@@ -735,6 +735,19 @@ def prepare(ctx, sha, conf):
     return inputs_trusted(ctx, sha)
 
 
+def remove_build_dirs(ctx):
+    """the build user's directories go once `out` holds the artifacts: its user is deleted at the end of the build, so they would stay owned by a bare uid, and temper-provision's S3
+    walks all of STATE and refuses any path another identity could write. Only root-owned paths (out, root-src, settings.xml, gitconfig) remain under STATE at install."""
+    for d in ("build-src", "home", "m2", "tmp", "terra-stage"):
+        path = ctx.p(ctx.run_dir + "/" + d)
+        try:
+            shutil.rmtree(path)  # does not follow links; the build user's processes are already killed
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            raise Failed("cannot remove the build directory %s: %s" % (d, e))
+
+
 def built(ctx, sha, inputs):
     stage("build")
     maven, java, pin, cached = inputs
@@ -745,6 +758,7 @@ def built(ctx, sha, inputs):
     build(ctx, sha, maven, java, pin)
     kill_user(ctx, ctx.user, ctx.uid)
     out = collect(ctx, sha)
+    remove_build_dirs(ctx)
     build_user_drop(ctx)
     return out
 
