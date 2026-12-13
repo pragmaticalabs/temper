@@ -221,7 +221,7 @@ class InstallControllerTest {
     }
 
     @Test
-    void anExistingDirectoryWhoseJarDiffersFromTheSumsIsRefusedAndTheLinkStays() throws Exception {
+    void anExistingUnmarkedDirectoryIsRefusedAndTheLinkStays() throws Exception {
         var release = InstallFixture.release(InstallFixture.files());
         var zip = published(release);
         var dest = InstallFixture.dir(fx.root.resolve(DEST));
@@ -232,7 +232,7 @@ class InstallControllerTest {
         put(dest.resolve("lib/a.jar"), "JAR-A-OTHER");
         put(dest.resolve("lib/b.jar"), "JAR-B");
 
-        assertThat(refused(zip, release.sha()).out()).contains("lib/a.jar");
+        assertThat(refused(zip, release.sha()).out()).as("<<no marker: not ours, whatever its bytes>>").contains(".temper-install-managed", "not ours");
         assertThat(Files.exists(fx.root.resolve("srv/temper/controller"), java.nio.file.LinkOption.NOFOLLOW_LINKS)).as("<<no link was made>>").isFalse();
     }
 
@@ -295,12 +295,33 @@ class InstallControllerTest {
         return zip;
     }
 
+    /// amendment 1 (CTO 2026-12-13): a tree temper-install made (it holds the marker) that is not this build is OURS, so it is REPLACED whole, never refused for its bytes.
+    private InstallFixture.Out replaced(String zip, String sha, String reason) throws Exception {
+        var out = fx.controller(zip, sha, "--live");
+        var dest = fx.root.resolve(DEST);
+
+        assertThat(out.rc()).as("<<ours: replaced>> " + out.out()).isEqualTo(0);
+        assertThat(out.out()).containsPattern("plan controller-dir\\s+DO\\s+replace").as("<<the plan names why>>").contains(reason);
+        for (var e : InstallFixture.files().entrySet()) {
+            assertThat(dest.resolve(e.getKey())).as("<<the new tree, byte for byte>>").hasContent(e.getValue());
+        }
+        try (var top = Files.list(dest)) {
+            assertThat(top.map(p -> p.getFileName().toString()).sorted().toList()).as("<<nothing but the archive and the marker>>")
+                .containsExactly(".temper-install-managed", ".terra-distribution", "SHA256SUMS", "application", "bin", "lib");
+        }
+        try (var srv = Files.list(fx.root.resolve("srv/temper"))) {
+            assertThat(srv.map(p -> p.getFileName().toString()).filter(n -> n.startsWith(".root-io")).toList()).as("<<no staged or replaced tree is left>>").isEmpty();
+        }
+        assertThat(Files.readSymbolicLink(fx.root.resolve("srv/temper/controller")).toString()).isEqualTo("controller-" + TIP);
+        return out;
+    }
+
     private void assertLinkStaysOnOld() throws Exception {
         assertThat(Files.readSymbolicLink(fx.root.resolve("srv/temper/controller")).toString()).as("<<the link did not move>>").isEqualTo("controller-" + InstallFixture.OLD_TIP);
     }
 
     @Test
-    void oneByteChangedUnderApplicationIsRefusedOnTheSkipPathAndTheLinkStays() throws Exception {
+    void oneByteChangedUnderApplicationIsReplaced() throws Exception {
         var release = InstallFixture.release(InstallFixture.files());
         var zip = installedWithTheLinkElsewhere(release);
         var file = fx.root.resolve(DEST + "/application/blueprint.toml");
@@ -308,12 +329,11 @@ class InstallControllerTest {
         writable(file);
         Files.writeString(file, "x = 2\n");
 
-        assertThat(refused(zip, release.sha()).out()).as("<<names the file that differs>>").contains("application/blueprint.toml");
-        assertLinkStaysOnOld();
+        replaced(zip, release.sha(), "application/blueprint.toml");
     }
 
     @Test
-    void oneByteChangedUnderBinIsRefusedOnTheSkipPath() throws Exception {
+    void oneByteChangedUnderBinIsReplaced() throws Exception {
         var release = InstallFixture.release(InstallFixture.files());
         var zip = installedWithTheLinkElsewhere(release);
         var file = fx.root.resolve(DEST + "/bin/terra");
@@ -321,46 +341,44 @@ class InstallControllerTest {
         writable(file);
         Files.writeString(file, "#!/bin/sh\nexit 1\n");
 
-        assertThat(refused(zip, release.sha()).out()).contains("bin/terra");
-        assertLinkStaysOnOld();
+        replaced(zip, release.sha(), "bin/terra");
     }
 
     @Test
-    void anExtraFileInTheInstalledTreeIsRefusedOnTheSkipPathAndTheLinkStays() throws Exception {
+    void anExtraFileInTheInstalledTreeIsReplaced() throws Exception {
         var release = InstallFixture.release(InstallFixture.files());
         var zip = installedWithTheLinkElsewhere(release);
 
         writable(fx.root.resolve(DEST + "/application"));
         put(fx.root.resolve(DEST + "/application/extra.txt"), "not in the archive");
 
-        assertThat(refused(zip, release.sha()).out()).as("<<names the extra file>>").contains("application/extra.txt");
-        assertLinkStaysOnOld();
+        replaced(zip, release.sha(), "application/extra.txt");
     }
 
     @Test
-    void anExtraFileAtTheTopOfTheInstalledTreeIsRefused() throws Exception {
+    void anExtraFileAtTheTopOfTheInstalledTreeIsReplaced() throws Exception {
         var release = InstallFixture.release(InstallFixture.files());
         var zip = installedWithTheLinkElsewhere(release);
 
         writable(fx.root.resolve(DEST));
         put(fx.root.resolve(DEST + "/EXTRA"), "not in the archive");
 
-        assertThat(refused(zip, release.sha()).out()).contains("EXTRA");
+        replaced(zip, release.sha(), "EXTRA");
     }
 
     @Test
-    void aFileTheArchiveHoldsThatTheInstalledTreeLacksIsRefused() throws Exception {
+    void aFileTheArchiveHoldsThatTheInstalledTreeLacksIsReplaced() throws Exception {
         var release = InstallFixture.release(InstallFixture.files());
         var zip = installedWithTheLinkElsewhere(release);
 
         writable(fx.root.resolve(DEST + "/bin"));
         Files.delete(fx.root.resolve(DEST + "/bin/terra"));
 
-        assertThat(refused(zip, release.sha()).out()).contains("bin/terra", "missing");
+        replaced(zip, release.sha(), "missing");
     }
 
     @Test
-    void aFileOfTheInstalledTreeSwappedForASymlinkIsRefusedOnTheSkipPathAndTheLinkStays() throws Exception {
+    void aFileOfTheInstalledTreeSwappedForASymlinkIsReplacedAndNothingIsFollowed() throws Exception {
         var release = InstallFixture.release(InstallFixture.files());
         var zip = installedWithTheLinkElsewhere(release);
         var bin = fx.root.resolve(DEST + "/bin");
@@ -369,12 +387,12 @@ class InstallControllerTest {
         Files.delete(bin.resolve("terra"));
         Files.createSymbolicLink(bin.resolve("terra"), Path.of("../application/blueprint.toml"));
 
-        assertThat(refused(zip, release.sha()).out()).as("<<root-io's trust walk names the link>>").contains("symlink");
-        assertLinkStaysOnOld();
+        replaced(zip, release.sha(), "symlink");
+        assertThat(fx.root.resolve(DEST + "/application/blueprint.toml")).as("<<the link's target was not touched>>").hasContent("x = 1\n");
     }
 
     @Test
-    void aDirectoryOfTheInstalledTreeSwappedForASymlinkIsRefusedOnTheSkipPathAndTheLinkStays() throws Exception {
+    void aDirectoryOfTheInstalledTreeSwappedForASymlinkIsReplacedAndNothingIsFollowed() throws Exception {
         var release = InstallFixture.release(InstallFixture.files());
         var zip = installedWithTheLinkElsewhere(release);
         var dest = fx.root.resolve(DEST);
@@ -385,8 +403,8 @@ class InstallControllerTest {
         Files.move(dest.resolve("application"), aside.resolve("application"));
         Files.createSymbolicLink(dest.resolve("application"), aside.resolve("application"));
 
-        assertThat(refused(zip, release.sha()).out()).as("<<root-io's trust walk names the link>>").contains("symlink");
-        assertLinkStaysOnOld();
+        replaced(zip, release.sha(), "symlink");
+        assertThat(aside.resolve("application/blueprint.toml")).as("<<the wipe of the replaced tree never followed the link>>").hasContent("x = 1\n");
     }
 
     /// root-io is wrapped so that, right after a successful install-archive, `action` (shell, with $d = the new directory) changes the tree under it.
@@ -504,7 +522,7 @@ class InstallControllerTest {
     }
 
     @Test
-    void aJarThatVanishesWhileTheInstalledTreeIsReadIsRefused() throws Exception {
+    void aJarThatVanishesWhileTheInstalledTreeIsReadIsReplacedAndAFailureWhenItVanishesAgain() throws Exception {
         var release = InstallFixture.release(InstallFixture.files());
         var zip = published(release);
 
@@ -519,7 +537,8 @@ class InstallControllerTest {
 
         var out = fx.controller(zip, release.sha(), "--live");
 
-        assertThat(out.rc()).as(out.out()).isEqualTo(REFUSED);
+        assertThat(out.out()).as("<<the plan: ours, not readable as this build -> replace>>").containsPattern("plan controller-dir\\s+DO\\s+replace");
+        assertThat(out.rc()).as("<<the read-back after the replace meets the vanish again: FAILED, the link not moved>> " + out.out()).isEqualTo(4);
         assertThat(out.out()).contains("lib/a.jar vanished while it was read");
     }
 
