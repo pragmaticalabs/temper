@@ -100,4 +100,15 @@ class ManifestRecordTest {
 
         assertThat(verdictOfARun()).isEqualTo("PASSED");
     }
+
+    /// Smoke yuea1lzzlxu9: a `@Nested` class reports inside its outer class's file, under its own binary name or its display text.
+    @Test
+    void aNestedClassReportedUnderItsOuterFileWithADisplayTextClassnameIsPassed() {
+        testClass(workspace.resolve("target/test-classes"), SyntheticClass.type("p.OuterTest"));
+        testClass(workspace.resolve("target/test-classes"), SyntheticClass.testClass("p.OuterTest$In").nestedIn("p.OuterTest").displayName("Shown"));
+        write(workspace.resolve("target/surefire-reports/TEST-p.OuterTest.xml"),
+              "<testsuite name=\"p.OuterTest\" tests=\"1\"><testcase name=\"t\" classname=\"Shown\"/></testsuite>");
+
+        assertThat(verdictOfARun()).isEqualTo("PASSED");
+    }
 }

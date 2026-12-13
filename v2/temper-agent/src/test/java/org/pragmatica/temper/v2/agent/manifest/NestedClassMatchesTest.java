@@ -8,49 +8,39 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.pragmatica.temper.v2.agent.manifest.ReportedClass.reportedClass;
 
-/// I4 (S34, VR3, #128): an expectation of `p.Outer$Inner` is satisfied by a report named `p.Outer$Inner`, by one named `p.Outer`
-/// (surefire reports a nested class under its outer class) and by the file `TEST-p.Outer$Inner.xml`; `p.Other$Inner` does
-/// not satisfy it. The nested names `p.Outer$*` also satisfy an expectation of `p.Outer`.
+/// I4 (S34, VR3, #128; CTO ruling 2026-12-13): a report is identified by its file `TEST-<name>.xml` read through
+/// [ReportIdentity#topLevel(String)], so the file of a nested class (`TEST-p.Outer$Inner.xml`) and the file of its outer class are the
+/// same identity, `p.Outer`; a class of another outer class is not.
 class NestedClassMatchesTest {
-    private static final Set<String> EXPECTED = Set.of("p.Outer$Inner");
-
-    private static Set<String> missingWith(ReportedClass observed) {
-        return ReportedSet.reported(EXPECTED, List.of(observed))
-                          .containsAll(EXPECTED) ? Set.of() : EXPECTED;
+    @Test
+    void theOuterClassFileIsTheOuterClass() {
+        assertThat(ReportedSet.reported(List.of(reportedClass("TEST-p.Outer.xml", 3)))).containsExactly("p.Outer");
     }
 
     @Test
-    void theNestedBinaryNameSatisfiesIt() {
-        assertThat(missingWith(reportedClass("TEST-whatever.xml", "p.Outer$Inner", 1))).isEmpty();
+    void theFileOfANestedClassIsItsOuterClass() {
+        assertThat(ReportedSet.reported(List.of(reportedClass("TEST-p.Outer$Inner.xml", 1)))).containsExactly("p.Outer");
+        assertThat(ReportedSet.reported(List.of(reportedClass("TEST-p.Outer$Inner$Deep.xml", 1)))).containsExactly("p.Outer");
     }
 
     @Test
-    void theOuterClassNameSatisfiesIt() {
-        assertThat(missingWith(reportedClass("TEST-p.Outer.xml", "p.Outer", 3))).isEmpty();
+    void aNestedClassOfAnotherOuterClassIsAnotherIdentity() {
+        assertThat(ReportedSet.reported(List.of(reportedClass("TEST-p.Other$Inner.xml", 1)))).isEqualTo(Set.of("p.Other"));
     }
 
     @Test
-    void theReportFileNamedAfterTheNestedClassSatisfiesIt() {
-        assertThat(missingWith(reportedClass("TEST-p.Outer$Inner.xml", "somethingElse", 1))).isEmpty();
+    void aReportWithNoTestcaseReportsNothing() {
+        assertThat(ReportedSet.reported(List.of(reportedClass("TEST-p.Outer$Inner.xml", 0)))).isEmpty();
     }
 
     @Test
-    void aNestedClassOfAnotherOuterClassDoesNot() {
-        assertThat(missingWith(reportedClass("TEST-p.Other$Inner.xml", "p.Other$Inner", 1))).containsExactly("p.Outer$Inner");
+    void aFileNotNamedAsAReportKeepsItsOwnNameSoNoExpectationClaimsIt() {
+        assertThat(ReportedSet.reported(List.of(reportedClass("whatever.xml", 1)))).containsExactly("whatever.xml");
     }
 
     @Test
-    void aSiblingNestedClassDoesNotEither() {
-        assertThat(missingWith(reportedClass("TEST-p.Outer$Other.xml", "p.Outer$Other", 1))).containsExactly("p.Outer$Inner");
-    }
-
-    @Test
-    void aNestedNameSatisfiesAnExpectationOfTheOuterClass() {
-        assertThat(ReportedSet.reported(Set.of("p.Outer"), List.of(reportedClass("TEST-p.Outer$Inner.xml", "p.Outer$Inner", 1)))).containsExactly("p.Outer");
-    }
-
-    @Test
-    void aReportWithNoTestcaseSatisfiesNothing() {
-        assertThat(missingWith(reportedClass("TEST-p.Outer$Inner.xml", "p.Outer$Inner", 0))).containsExactly("p.Outer$Inner");
+    void theTopLevelOfAnyBinaryNameIsTheNameBeforeTheFirstDollar() {
+        assertThat(ReportIdentity.topLevel("p.Outer")).isEqualTo("p.Outer");
+        assertThat(ReportIdentity.topLevel("p.Outer$A$B")).isEqualTo("p.Outer");
     }
 }

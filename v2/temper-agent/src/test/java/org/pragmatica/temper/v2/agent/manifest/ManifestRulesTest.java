@@ -125,7 +125,7 @@ class ManifestRulesTest {
                                    .classes();
 
             // configured excludes replace the default **/*$*, so r's static member class is selected by its own path
-            assertThat(classes).containsExactlyInAnyOrder("p.FooSpec", "q.BarTest", "r.FastTest", "r.Outer$StaticTest", "s.TaggedTest");
+            assertThat(classes).containsExactlyInAnyOrder("p.FooSpec", "q.BarTest", "r.FastTest", "r.Outer", "s.TaggedTest");
         }
 
         @Test
@@ -183,9 +183,9 @@ class ManifestRulesTest {
                                                type("d.OtherTest")};
 
             assertThat(new Run().module(module("m", surefire()), nested).spec(withTest("OuterTest")).classes())
-                .containsExactly("d.OuterTest$Inner");
+                .containsExactly("d.OuterTest");
             assertThat(new Run().module(module("m", surefire()), nested).spec(withTest("OtherTest$Inner")).classes())
-                .containsExactly("d.OtherTest$Inner");
+                .containsExactly("d.OtherTest");
         }
 
         @Test
@@ -196,7 +196,7 @@ class ManifestRulesTest {
                                            testClass("e.Helper$InnerSpec").nestedIn("e.Helper"))
                                    .classes();
 
-            assertThat(classes).containsExactly("e.Helper$InnerSpec");
+            assertThat(classes).containsExactly("e.Helper");
         }
     }
 
@@ -222,12 +222,7 @@ class ManifestRulesTest {
 
         @Test
         void manifest_onlyNegations_selectEveryOtherClass_includingMemberAndItClasses() {
-            assertThat(selected("!ATest")).containsExactlyInAnyOrder("o.BTest$Inner",
-                                                                     "o.BTest$Inner$Deep",
-                                                                     "o.CTest",
-                                                                     "o.CTest$Helper",
-                                                                     "o.MyIT",
-                                                                     "o.Plain");
+            assertThat(selected("!ATest")).containsExactlyInAnyOrder("o.BTest", "o.CTest", "o.MyIT", "o.Plain");
         }
 
         @Test
@@ -241,22 +236,22 @@ class ManifestRulesTest {
 
         @Test
         void manifest_aNegatedMethodOnTheOuterClass_removesNothingFromItsNestedClasses() {
-            assertThat(selected("!BTest#b")).contains("o.BTest$Inner", "o.BTest$Inner$Deep");
-            assertThat(selected("!BTest")).contains("o.BTest$Inner", "o.BTest$Inner$Deep");
+            assertThat(selected("!BTest#b")).contains("o.BTest");
+            assertThat(selected("!BTest")).contains("o.BTest");
         }
 
         /// Oracle scenario `tnegown`: without a method pattern nothing filters methods, so `BTest$Inner` still runs
         /// as discovered from the scanned `BTest`.
         @Test
         void manifest_aNegatedNestedClass_stillRunsThroughItsEnclosingClass() {
-            assertThat(selected("!BTest$Inner")).contains("o.BTest$Inner", "o.BTest$Inner$Deep");
+            assertThat(selected("!BTest$Inner")).contains("o.BTest");
         }
 
         @Test
         void manifest_aNestedClassNamedByItself_reachesItsOwnNestedClasses_unlessAMethodIsNamed() {
-            assertThat(selected("BTest$Inner")).containsExactlyInAnyOrder("o.BTest$Inner", "o.BTest$Inner$Deep");
-            assertThat(selected("BTest$Inner#b")).containsExactly("o.BTest$Inner");
-            assertThat(selected("BTest*#b")).containsExactly("o.BTest$Inner");
+            assertThat(selected("BTest$Inner")).containsExactlyInAnyOrder("o.BTest");
+            assertThat(selected("BTest$Inner#b")).containsExactly("o.BTest");
+            assertThat(selected("BTest*#b")).containsExactly("o.BTest");
         }
 
         @Test
@@ -270,7 +265,7 @@ class ManifestRulesTest {
         void manifest_aNegatedIncludeExcludesTheClass() {
             var classes = new Run().module(module("m", surefire(items("includes", "**/*Test, !CTest"))), fixture()).classes();
 
-            assertThat(classes).containsExactlyInAnyOrder("o.ATest", "o.BTest$Inner", "o.BTest$Inner$Deep");
+            assertThat(classes).containsExactlyInAnyOrder("o.ATest", "o.BTest");
         }
 
         /// Surefire 3.5.4 oracle scenario `incm`: the build fails, so the manifest is Unsupported.
@@ -298,10 +293,7 @@ class ManifestRulesTest {
                                    .classes();
 
             // t.OuterTest only contains @Nested classes: not an entry; t.Helper does not match the includes
-            assertThat(classes).containsExactlyInAnyOrder("t.OuterTest$Defaults",
-                                                          "t.OuterTest$Defaults$Deeper",
-                                                          "t.MixedTest",
-                                                          "t.MixedTest$Inner");
+            assertThat(classes).containsExactlyInAnyOrder("t.OuterTest", "t.MixedTest");
         }
 
         /// JUnit discovers a `@Nested` class only through `@Nested` links: a static member class is not discovered
@@ -331,14 +323,14 @@ class ManifestRulesTest {
                                        testClass("n.AbsBaseTest$In").nestedIn("n.AbsBaseTest"),
                                        type("n.ConcTest").extending("n.AbsBaseTest"));
 
-            assertThat(run.classes()).containsExactlyInAnyOrder("n.Base$In", "n.AbsBaseTest$In");
-            assertThat(run.spec(withTest("InhTest")).classes()).containsExactly("n.Base$In");
-            assertThat(run.spec(withTest("ConcTest")).classes()).containsExactly("n.AbsBaseTest$In");
+            assertThat(run.classes()).containsExactlyInAnyOrder("n.Base", "n.AbsBaseTest");
+            assertThat(run.spec(withTest("InhTest")).classes()).containsExactly("n.Base");
+            assertThat(run.spec(withTest("ConcTest")).classes()).containsExactly("n.AbsBaseTest");
             assertThat(run.spec(withTest("AbsBaseTest")).classes()).isEmpty();
             assertThat(run.spec(withTest("AbsBaseTest$In")).classes()).isEmpty();
             assertThat(run.spec(withTest("AbsBaseTest$In#test")).classes()).isEmpty();
             // the method filter judges by the nested class's own path; the class is scanned through its host
-            assertThat(run.spec(withTest("!Other#m")).classes()).containsExactlyInAnyOrder("n.Base$In", "n.AbsBaseTest$In");
+            assertThat(run.spec(withTest("!Other#m")).classes()).containsExactlyInAnyOrder("n.Base", "n.AbsBaseTest");
             assertThat(run.spec(withTest("ConcTest#test")).classes()).isEmpty();
         }
 
@@ -355,11 +347,11 @@ class ManifestRulesTest {
                                 .module(module("b", surefire()), type("b.ConcreteTest").extending("a.BaseTest"))
                                 .computed()
                                 .entries()).extracting(ManifestEntry::module, ManifestEntry::className)
-                                           .containsExactlyInAnyOrder(tuple("b", "a.BaseTest$In"), tuple("b", "a.BaseTest$In$Deep"));
+                                           .containsExactly(tuple("b", "a.BaseTest"));
             assertThat(new Run().module(module("a", surefire()), base[0], base[1], type("a.LocalTest").extending("a.BaseTest"))
                                 .computed()
                                 .entries()).extracting(ManifestEntry::module, ManifestEntry::className)
-                                           .containsExactly(tuple("a", "a.BaseTest$In"));
+                                           .containsExactly(tuple("a", "a.BaseTest"));
         }
 
         /// Surefire selects no other module's class by its own path: `-Dtest=HostTest$In` runs it in `a` only,
@@ -375,7 +367,7 @@ class ManifestRulesTest {
                                    .entries();
 
             assertThat(entries).extracting(ManifestEntry::module, ManifestEntry::className)
-                               .containsExactly(tuple("a", "a.HostTest$In"));
+                               .containsExactly(tuple("a", "a.HostTest"));
         }
 
         /// Oracle scenarios `n3grp`, `n3exg`: the tags a `@Nested` class takes from its enclosing instance are those
@@ -388,9 +380,9 @@ class ManifestRulesTest {
                                                 type("n.SlowTest").extending("n.AbsBaseTest").tagged("slow")};
 
             assertThat(new Run().module(module("m", surefire(config("groups", "slow"))), fixture).classes())
-                .containsExactly("n.AbsBaseTest$In");
+                .containsExactly("n.AbsBaseTest");
             assertThat(new Run().module(module("m", surefire(config("excludedGroups", "slow"))), fixture).classes())
-                .containsExactly("n.AbsBaseTest$In");
+                .containsExactly("n.AbsBaseTest");
             assertThat(new Run().module(module("m", surefire(config("groups", "slow"))), fixture).spec(withTest("PlainTest")).classes())
                 .isEmpty();
         }
@@ -404,7 +396,7 @@ class ManifestRulesTest {
                                            testClass("n.LoopTest$In").nestedIn("n.LoopTest").extending("n.LoopTest"))
                                    .classes();
 
-            assertThat(classes).containsExactly("n.LoopTest$In");
+            assertThat(classes).containsExactly("n.LoopTest");
         }
     }
 
@@ -423,7 +415,7 @@ class ManifestRulesTest {
                                    .classes();
 
             // a static class marked @Nested is an ordinary static member class to JUnit
-            assertThat(classes).containsExactlyInAnyOrder("k.OuterTest", "k.OuterTest$StaticTest", "k.OuterTest$StaticNestedTest");
+            assertThat(classes).containsExactlyInAnyOrder("k.OuterTest");
         }
 
         @Test
@@ -489,7 +481,7 @@ class ManifestRulesTest {
                                            testClass("h.PlainTest$Inner").nestedIn("h.PlainTest"))
                                    .classes();
 
-            assertThat(classes).containsExactly("h.OuterTest$Inner");
+            assertThat(classes).containsExactly("h.OuterTest");
         }
 
         @Test
@@ -696,231 +688,48 @@ class ManifestRulesTest {
         }
     }
 
-    /// The reported name (T1 2026-10-14; oracle `ManifestOracleIT`, fixture module `display` and `DisplayIT`): surefire
-    /// 3.5.4 writes a class's own `@DisplayName` value as the `<testcase classname>`, raw; otherwise its binary name.
-    /// Every module here declares 3.5.4 ([Poms#VERSION]); other versions are [PluginVersions].
+    /// CTO ruling 2026-12-13: the unit of identity is the top-level class; a `@Nested` class (at any depth) and a
+    /// `@DisplayName` never form an entry of their own.
     @Nested
-    class DisplayNames {
-        private static final String REPLACE_UNDERSCORES = "org.junit.jupiter.api.DisplayNameGenerator$ReplaceUnderscores";
-
+    class TopLevelIdentity {
         @Test
-        void manifest_namesATopLevelClass_byItsDisplayName_andItsPlainNestedClass_byItsBinaryName() {
+        void manifest_countsAClassWhoseOnlyTestsAreNestedTwoLevelsDeep_underItsTopLevelClass() {
             var classes = new Run().module(module("m", surefire()),
-                                           testClass("d.TopTest").displayName("Top level shown"),
-                                           testClass("d.TopTest$Plain").nestedIn("d.TopTest"))
+                                           type("t.OuterTest"),
+                                           testClass("t.OuterTest$L1").nestedIn("t.OuterTest"),
+                                           testClass("t.OuterTest$L1$L2").nestedIn("t.OuterTest$L1"))
                                    .classes();
 
-            assertThat(classes).containsExactlyInAnyOrder("Top level shown", "d.TopTest$Plain");
+            assertThat(classes).containsExactly("t.OuterTest");
         }
 
-        /// pragmatica `VerifyTest$VerifyMethodsTest` reports as `Verify class tests` (T1 missing=3 drift=3).
         @Test
-        void manifest_namesANestedClass_byItsDisplayName_evenOneEqualToItsSimpleName() {
+        void manifest_countsDisplayNamedOuterAndNestedClasses_underTheTopLevelBinaryName() {
             var classes = new Run().module(module("m", surefire()),
-                                           testClass("d.OuterTest"),
-                                           testClass("d.OuterTest$Shown").nestedIn("d.OuterTest").displayName("Verify class tests"),
-                                           testClass("d.OuterTest$Same").nestedIn("d.OuterTest").displayName("Same"),
-                                           testClass("d.OuterTest$Plain").nestedIn("d.OuterTest"))
+                                           testClass("t.VerifyTest").displayName("Verify class tests"),
+                                           testClass("t.VerifyTest$Enhanced").nestedIn("t.VerifyTest").displayName("Verify enhanced methods tests"),
+                                           testClass("t.VerifyTest$Is").nestedIn("t.VerifyTest").displayName("Verify.Is class tests"))
                                    .classes();
 
-            assertThat(classes).containsExactlyInAnyOrder("d.OuterTest", "Verify class tests", "Same", "d.OuterTest$Plain");
+            assertThat(classes).containsExactly("t.VerifyTest");
         }
 
+        /// A blank or shared `@DisplayName` names nothing now, so neither refuses the manifest.
         @Test
-        void manifest_namesEachLevelOfNesting_byItsOwnDisplayNameOnly() {
+        void manifest_acceptsBlankAndSharedDisplayNames() {
             var classes = new Run().module(module("m", surefire()),
-                                           type("d.OuterTest"),
-                                           testClass("d.OuterTest$L1").nestedIn("d.OuterTest").displayName("Level one"),
-                                           testClass("d.OuterTest$L1$L2").nestedIn("d.OuterTest$L1").displayName("Level two"),
-                                           testClass("d.OuterTest$L1$L2Plain").nestedIn("d.OuterTest$L1"),
-                                           testClass("d.OuterTest$M1").nestedIn("d.OuterTest"),
-                                           testClass("d.OuterTest$M1$M2").nestedIn("d.OuterTest$M1").displayName("Deep shown"))
-                                   .classes();
-
-            assertThat(classes).containsExactlyInAnyOrder("Level one", "Level two", "d.OuterTest$L1$L2Plain", "d.OuterTest$M1", "Deep shown");
-        }
-
-        @Test
-        void manifest_keepsADisplayNameRaw_specialCharactersAndPaddingIncluded() {
-            var classes = new Run().module(module("m", surefire()),
-                                           type("d.OuterTest"),
-                                           testClass("d.OuterTest$Special").nestedIn("d.OuterTest").displayName("a.b$c d ü ✓ <&\"x\""),
-                                           testClass("d.OuterTest$Padded").nestedIn("d.OuterTest").displayName(" Padded name "))
-                                   .classes();
-
-            assertThat(classes).containsExactlyInAnyOrder("a.b$c d ü ✓ <&\"x\"", " Padded name ");
-        }
-
-        /// surefire reads `@DisplayName` by reflection on the class itself: a generator's names, an inherited
-        /// annotation (it is not `@Inherited`) and one reached through a meta-annotation never rename the class.
-        @Test
-        void manifest_ignoresGeneratedInheritedAndMetaAnnotatedDisplayNames() {
-            var classes = new Run().module(module("m", surefire()),
-                                           testClass("d.Gen_ClassTest").displayNameGeneration(REPLACE_UNDERSCORES),
-                                           testClass("d.Gen_ClassTest$Inner_Gen").nestedIn("d.Gen_ClassTest"),
-                                           testClass("d.GenNestedTest"),
-                                           testClass("d.GenNestedTest$Under_Score").nestedIn("d.GenNestedTest").displayNameGeneration(REPLACE_UNDERSCORES),
-                                           type("d.ShownBase").asAbstract().displayName("Base shown").method("base", TEST),
-                                           type("d.SubOfShownTest").extending("d.ShownBase"),
-                                           testClass("d.GenNestedTest$Meta").nestedIn("d.GenNestedTest").annotated("d.MetaShown"))
-                                   .reactor(type("d.MetaShown").asAnnotation().displayName("Meta shown"))
-                                   .classes();
-
-            assertThat(classes).containsExactlyInAnyOrder("d.Gen_ClassTest",
-                                                          "d.Gen_ClassTest$Inner_Gen",
-                                                          "d.GenNestedTest",
-                                                          "d.GenNestedTest$Under_Score",
-                                                          "d.SubOfShownTest",
-                                                          "d.GenNestedTest$Meta");
-        }
-
-        @Test
-        void manifest_namesAFailsafeNestedClass_byItsDisplayName_withItsRunner() {
-            var entries = new Run().module(module("m", surefire(), failsafe()),
-                                           testClass("d.DisplayIT"),
-                                           testClass("d.DisplayIT$Shown").nestedIn("d.DisplayIT").displayName("Integration shown"))
-                                   .computed()
-                                   .entries();
-
-            assertThat(entries).containsExactlyInAnyOrder(ManifestEntry.manifestEntry("m", "d.DisplayIT", Runner.FAILSAFE),
-                                                          ManifestEntry.manifestEntry("m", "Integration shown", Runner.FAILSAFE));
-        }
-
-        @Test
-        void manifest_namesParameterizedAndFactoryTests_byTheirClassDisplayName() {
-            var computed = new Run().module(module("m", surefire()),
-                                            type("d.OuterTest"),
-                                            type("d.OuterTest$Generated").nestedIn("d.OuterTest").displayName("Generated inside").method("param", PARAMETERIZED),
-                                            type("d.OuterTest$Factory").nestedIn("d.OuterTest").displayName("Factory inside")
-                                                                       .methodReturning("f", FACTORY_RESULT, TEST_FACTORY))
-                                    .computed();
-
-            assertThat(computed.entries()).extracting(ManifestEntry::className).containsExactly("Generated inside");
-            assertThat(computed.optional()).extracting(ManifestEntry::className).containsExactly("Factory inside");
-        }
-
-        /// m1-design §2.4 rule 5 (main-session ruling): a class's own blank `@DisplayName` would report an empty
-        /// classname, which the protocol refuses, so the whole manifest is Unsupported, naming module and class.
-        @Test
-        void manifest_isUnsupported_forAnEmptyDisplayName_onATopLevelClass() {
-            assertBlank(new Run().module(module("m", surefire()),
-                                         testClass("d.ShownTest").displayName("Shown"),
-                                         testClass("d.EmptyTest").displayName("")),
-                        "d.EmptyTest");
-        }
-
-        @Test
-        void manifest_isUnsupported_forAWhitespaceOnlyDisplayName_onANestedClass() {
-            assertBlank(new Run().module(module("m", surefire()),
-                                         testClass("d.OuterTest").displayName("Outer shown"),
-                                         testClass("d.OuterTest$Spaces").nestedIn("d.OuterTest").displayName(" \t\n ")),
-                        "d.OuterTest$Spaces");
-            assertBlank(new Run().module(module("m", surefire()),
-                                         type("d.OuterTest"),
-                                         testClass("d.OuterTest$Empty").nestedIn("d.OuterTest").displayName("")),
-                        "d.OuterTest$Empty");
-        }
-
-        /// Verification F-A (2026-10-14): an em space, an ideographic space or a line separator survives JUnit's
-        /// `trim()`, but the protocol refuses it as an entry name (`Character::isWhitespace`), and a refused entry drops
-        /// the whole manifest (`computed: false`). The manifest judges blank as both sides do, so it is Unsupported.
-        @Test
-        void manifest_isUnsupported_forADisplayNameOnlyTheProtocolJudgesBlank() {
-            for (var name : List.of("\u2003", "\u3000", "\u2028", " \u2003 ")) {
-                assertBlank(new Run().module(module("m", surefire()),
-                                             testClass("d.EmSpaceTest").displayName(name)),
-                            "d.EmSpaceTest");
-            }
-        }
-
-        /// A no-break space is blank to neither side (`trim()` keeps it, `Character::isWhitespace` excludes it), so
-        /// the class is named by it.
-        @Test
-        void manifest_namesAClass_byADisplayNameNeitherSideJudgesBlank() {
-            var classes = new Run().module(module("m", surefire()),
-                                           testClass("d.NoBreakTest").displayName("\u00A0"))
-                                   .classes();
-
-            assertThat(classes).containsExactly("\u00A0");
-        }
-
-        /// Verification F-C (2026-10-14): two classes with one `@DisplayName` report under one `classname`, so one
-        /// class's report would satisfy both entries; the manifest is Unsupported, naming the name and both classes.
-        @Test
-        void manifest_isUnsupported_forTwoClassesSharingADisplayName() {
-            assertShared(new Run().module(module("m", surefire()),
-                                          type("d.ATest"),
-                                          testClass("d.ATest$Fast").nestedIn("d.ATest").displayName("Fast path"),
-                                          type("d.BTest"),
-                                          testClass("d.BTest$Fast").nestedIn("d.BTest").displayName("Fast path")),
-                         "Fast path",
-                         "d.ATest$Fast, d.BTest$Fast");
-        }
-
-        /// A display name equal to another class's binary name is the same collision.
-        @Test
-        void manifest_isUnsupported_forADisplayNameEqualToAnotherClassesBinaryName() {
-            assertShared(new Run().module(module("m", surefire()),
-                                          testClass("d.PlainTest"),
-                                          testClass("d.ShownTest").displayName("d.PlainTest")),
-                         "d.PlainTest",
-                         "d.PlainTest, d.ShownTest");
-        }
-
-        /// Judged over every runnable test class of the selected modules, not only the expected ones: a shard whose
-        /// `test` selects one of the two would otherwise compute a manifest its sibling shard's rows contradict, and
-        /// the shared name would read as one class reported by two units (`ERROR(plan)`). Across modules too, since a
-        /// verdict matches rows by `classname` alone.
-        @Test
-        void manifest_isUnsupported_forASharedDisplayName_inAShard_andAcrossModules() {
-            assertShared(new Run().module(module("m", surefire()),
-                                          testClass("d.ATest").displayName("Same"),
-                                          testClass("d.BTest").displayName("Same"))
-                                  .spec(withTest("ATest")),
-                         "Same",
-                         "d.ATest, d.BTest");
-            assertShared(new Run().module(module("a", surefire()),
-                                          testClass("a.OneTest").displayName("Same"))
-                                  .module(module("b", surefire()),
-                                          testClass("b.TwoTest").displayName("Same")),
-                         "Same",
-                         "a.OneTest, b.TwoTest");
-        }
-
-        /// A class without a test method reports nothing, so its display name collides with nothing.
-        @Test
-        void manifest_ignoresASharedDisplayName_ofAClassWithoutTests() {
-            var classes = new Run().module(module("m", surefire()),
+                                           testClass("d.EmptyTest").displayName(""),
                                            testClass("d.ATest").displayName("Same"),
-                                           type("d.Helper").displayName("Same"))
+                                           testClass("d.BTest").displayName("Same"))
                                    .classes();
 
-            assertThat(classes).containsExactly("Same");
-        }
-
-        private static void assertShared(Run run, String reportedName, String classNames) {
-            assertThat(run.outcome()).isInstanceOfSatisfying(Unsupported.class,
-                                                             unsupported -> {
-                                                                 assertThat(unsupported.cause()).isInstanceOf(ManifestError.SharedDisplayName.class);
-                                                                 assertThat(unsupported.reason())
-                                                                     .isEqualTo("Classes share @DisplayName '" + reportedName + "', which is not supported: "
-                                                                                + classNames);
-                                                             });
-        }
-
-        private static void assertBlank(Run run, String className) {
-            assertThat(run.outcome()).isInstanceOfSatisfying(Unsupported.class,
-                                                             unsupported -> {
-                                                                 assertThat(unsupported.cause()).isInstanceOf(ManifestError.BlankDisplayName.class);
-                                                                 assertThat(unsupported.reason())
-                                                                     .isEqualTo("Blank @DisplayName is not supported: module m, class " + className);
-                                                             });
+            assertThat(classes).containsExactlyInAnyOrder("d.EmptyTest", "d.ATest", "d.BTest");
         }
     }
 
-    /// The reported name follows the selection's own plugin version ([ReportNaming]; T1 2026-10-14 run 2: pragmatica's
-    /// `jbct` pins surefire 3.5.2, which writes `CstLinterTest$X` where 3.5.4 writes the class's `@DisplayName`).
-    /// Oracle: `ManifestOracleIT`, fixture modules `display` (3.5.4), `display352` and `display353`.
+    /// Each selection's plugin version is measured ([ReportNaming]; T1 2026-10-14 run 2: pragmatica's `jbct` pins surefire
+    /// 3.5.2, which writes `CstLinterTest$X` where 3.5.4 writes the class's `@DisplayName`); under every measured version the
+    /// entry is the top-level class. Oracle: `ManifestOracleIT`, fixture modules `display` (3.5.4), `display352`, `display353`.
     @Nested
     class PluginVersions {
         private static Set<String> classesUnder(PluginUse plugin) {
@@ -932,25 +741,17 @@ class ManifestRulesTest {
         }
 
         @Test
-        void manifest_namesEveryClassByItsBinaryName_from300To353_andAt360() {
-            for (var version : List.of("3.0.0", "3.2.5", "3.5.2", "3.5.3", "3.6.0")) {
+        void manifest_namesEveryClassByItsTopLevelClass_underEveryMeasuredVersion() {
+            for (var version : List.of("3.0.0", "3.2.5", "3.5.2", "3.5.3", "3.5.4", "3.5.5", "3.5.6", "3.6.0")) {
                 assertThat(classesUnder(surefireAt(version))).as(version)
-                                                             .containsExactlyInAnyOrder("d.TopTest", "d.TopTest$Inner", "d.TopTest$Plain");
-            }
-        }
-
-        @Test
-        void manifest_namesAClassByItsOwnDisplayName_from354To356() {
-            for (var version : List.of("3.5.4", "3.5.5", "3.5.6")) {
-                assertThat(classesUnder(surefireAt(version))).as(version)
-                                                             .containsExactlyInAnyOrder("Top shown", "Inner shown", "d.TopTest$Plain");
+                                                             .containsExactly("d.TopTest");
             }
         }
 
         /// pragmatica's shape: one module on 3.5.2 next to one on 3.5.4 in one reactor, and failsafe on another version
-        /// than surefire in one module; each selection is named by its own plugin.
+        /// than surefire in one module; each selection keeps its own module and runner.
         @Test
-        void manifest_namesEachSelection_byItsOwnPluginVersion() {
+        void manifest_namesEachSelection_byItsOwnModuleAndRunner() {
             var entries = new Run().module(module("old", surefireAt("3.5.2")),
                                            testClass("o.OldTest").displayName("Old shown"),
                                            testClass("o.OldTest$In").nestedIn("o.OldTest").displayName("Old inner"))
@@ -964,23 +765,9 @@ class ManifestRulesTest {
                                    .entries();
 
             assertThat(entries).containsExactlyInAnyOrder(ManifestEntry.manifestEntry("old", "o.OldTest", Runner.SUREFIRE),
-                                                          ManifestEntry.manifestEntry("old", "o.OldTest$In", Runner.SUREFIRE),
-                                                          ManifestEntry.manifestEntry("new", "New shown", Runner.SUREFIRE),
-                                                          ManifestEntry.manifestEntry("new", "New inner", Runner.SUREFIRE),
-                                                          ManifestEntry.manifestEntry("mixed", "Unit shown", Runner.SUREFIRE),
+                                                          ManifestEntry.manifestEntry("new", "n.NewTest", Runner.SUREFIRE),
+                                                          ManifestEntry.manifestEntry("mixed", "x.ShownTest", Runner.SUREFIRE),
                                                           ManifestEntry.manifestEntry("mixed", "x.ShownIT", Runner.FAILSAFE));
-        }
-
-        /// A plugin that reports binary names never reports a blank or shared display name, so neither refuses it.
-        @Test
-        void manifest_acceptsBlankAndSharedDisplayNames_underABinaryNamingVersion() {
-            var classes = new Run().module(module("m", surefireAt("3.5.2")),
-                                           testClass("d.EmptyTest").displayName(""),
-                                           testClass("d.ATest").displayName("Same"),
-                                           testClass("d.BTest").displayName("Same"))
-                                   .classes();
-
-            assertThat(classes).containsExactlyInAnyOrder("d.EmptyTest", "d.ATest", "d.BTest");
         }
 
         /// Fail closed: a version outside the measured bands is never guessed, however close.
