@@ -135,7 +135,7 @@ echo 4242 > "$ST/pid-temperd"; echo 4343 > "$ST/pid-agent"; : > "$ST/journal"
 G="git -c user.name=t -c user.email=t@t -c commit.gpgsign=false"
 W=$D/seed; mkdir -p "$W"; git init -q --initial-branch=main "$W"
 # the "pragmatica" remote: one commit (the terra pin) under the archive tag the script fetches
-TW=$D/terra-seed; mkdir -p "$TW"; git init -q --initial-branch=main "$TW"; echo terra > "$TW/t"; ( cd "$TW" && git add -A && $G commit -q -m terra && git tag -a -m t archive/temper-v2-terra-$(git rev-parse HEAD | cut -c1-12) )
+TW=$D/terra-seed; mkdir -p "$TW"; git init -q --initial-branch=main "$TW"; echo terra > "$TW/t"; ( cd "$TW" && git add -A && $G commit -q -m terra && $G tag -a -m t archive/temper-v2-terra-$(git rev-parse HEAD | cut -c1-12) )
 PIN=$(git -C "$TW" rev-parse HEAD); git clone -q --bare "$TW" "$D/terra.git"
 commit() { mkdir -p "$W/ops/v2/provision" "$W/v2/ci"; cp "$(dirname "$0")/fake-terra-build.sh" "$W/v2/ci/terra-build.sh"; chmod 755 "$W/v2/ci/terra-build.sh"; cp "$(dirname "$0")/fake-provision" "$W/ops/v2/provision/temper-provision"; chmod 755 "$W/ops/v2/provision/temper-provision"
   echo "$PIN" > "$W/v2/ci/terra-pin"; echo "$1" > "$W/v2/pom.xml"; ( cd "$W" && git add -A && $G commit -q -m "$1" && git rev-parse HEAD ); }
