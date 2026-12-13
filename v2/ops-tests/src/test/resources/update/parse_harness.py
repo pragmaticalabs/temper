@@ -4,6 +4,9 @@ import importlib.util
 import json
 import sys
 
+# no __pycache__ beside ops/v2/install/temper-update: RootIoGate walks ops/v2 and reads every file as UTF-8 (a .pyc there made RootIoGateTest red, order-dependent)
+sys.dont_write_bytecode = True
+
 
 def load(name, path):
     loader = importlib.machinery.SourceFileLoader(name, path)
