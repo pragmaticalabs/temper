@@ -3,7 +3,9 @@ package org.pragmatica.temper.v2.agent.report;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.pragmatica.lang.Option;
 import org.pragmatica.temper.v2.agent.mutate.TestId;
@@ -17,7 +19,8 @@ import org.pragmatica.temper.v2.protocol.record.Summary;
 /// The reading of ONE report file, fed the file's elements in document order by whoever parses the XML, as v1's `ReportScan` reads it (C-V213-R1 item 2): a `<testcase>` is a testcase (never the `tests=` attribute); the FIRST of its direct
 /// children `<failure>`, `<error>`, `<skipped>` decides it (a `<failure>` after a `<skipped>` is nothing); with none of them a direct `<rerunFailure>` or `<rerunError>` makes it failed (a test that failed on every rerun and left no
 /// `<failure>`), a `<flakyFailure>` does not (it passed in the end). A testcase with no `classname` attribute takes the name of its enclosing `<testsuite>`, so no test id is `#name`. The first failure's text is kept. State is private and
-/// mutable by design: a file of ten thousand testcases is one pass, not ten thousand copies.
+/// mutable by design: a file of ten thousand testcases is one pass, not ten thousand copies. A testcase met again under the same `classname` and `name` is the same testcase written twice (surefire leaves the sets of an
+/// `@Nested` class in the outer's one file, and a run that executed them more than once repeats them there, #342): it is counted once, its children are not read.
 public final class ReportScan {
     /// Enough characters that the 4 KiB cut of the first error always falls inside the kept text, so a cut never leaves half a line.
     static final int ERROR_CHARS = 8192;
@@ -25,6 +28,7 @@ public final class ReportScan {
     private final List<TestId> failures = new ArrayList<>();
     private final List<FailureDetail> details = new ArrayList<>();
     private final Deque<String> suites = new ArrayDeque<>();
+    private final Set<String> seen = new HashSet<>();
     private final StringBuilder text = new StringBuilder();
     private String classname = "";
     private String name = "";
@@ -35,6 +39,7 @@ public final class ReportScan {
     private int skipped;
     private int depth;
     private boolean inTestcase;
+    private boolean repeated;
     private boolean decided;
     private boolean capturing;
 
@@ -140,7 +145,10 @@ public final class ReportScan {
     }
 
     private ReportScan testcase(String classname, String name) {
-        testcases++;
+        repeated = !seen.add(classname + "#" + name);
+        testcases += repeated
+                     ? 0
+                     : 1;
         this.classname = classname;
         this.name = name;
         inTestcase = true;
@@ -161,6 +169,12 @@ public final class ReportScan {
     }
 
     private ReportScan direct(String element, String message) {
+        return repeated
+               ? this
+               : decide(element, message);
+    }
+
+    private ReportScan decide(String element, String message) {
         return switch (element) {
             case "failure", "error" -> failure(message);
             case "skipped" -> skipped();
