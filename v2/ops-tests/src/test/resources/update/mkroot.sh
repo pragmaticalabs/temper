@@ -9,7 +9,7 @@ R=$D/root; T=$D/tools; ST=$D/state
 rm -rf "$D"; mkdir -p "$R" "$T" "$ST" "$D/work"
 for t in git env; do ln -s "$(command -v $t)" "$T/$t"; done
 # python3 logs its argv (the install steps must run it as `-IS`), then is the real one
-printf '#!/bin/sh\nD=$(cd "$(dirname "$0")/.." && pwd)\necho "python3 $*" >> "$D/state/python.log"\nexec %s "$@"\n' "$(command -v python3)" > "$T/python3"; chmod 755 "$T/python3"
+printf '#!/bin/sh\nPATH=/usr/bin:/bin:$PATH\nD=$(cd "$(dirname "$0")/.." && pwd)\necho "python3 $*" >> "$D/state/python.log"\nexec %s "$@"\n' "$(command -v python3)" > "$T/python3"; chmod 755 "$T/python3"
 UPD=$R/usr/local/lib/temper-v2
 mkdir -p "$UPD/install" "$UPD/provision" "$R/etc/temper" "$R/var/lib" "$R/run" "$R/home/temper/.temper" "$R/srv/temper"
 cp "$S" "$UPD/install/temper-update"; chmod 755 "$UPD/install/temper-update"

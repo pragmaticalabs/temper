@@ -34,7 +34,7 @@ class UpdateConfParseTest {
         var out = new String(p.getInputStream().readAllBytes());
 
         assertThat(p.waitFor(60, TimeUnit.SECONDS)).as("<<harness finished>> %s", out).isTrue();
-        return out.trim();
+        return out.trim().lines().reduce((first, last) -> last).orElse("");
     }
 
     @ParameterizedTest

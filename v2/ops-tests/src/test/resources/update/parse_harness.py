@@ -20,4 +20,4 @@ try:
     u.conf_parsed(ctx, u.read_conf(ctx), sha)
     print("ACCEPTED")
 except u.Refuse as e:
-    print("REFUSED " + str(e))
+    print("REFUSED " + str(e))  # the verdict is the LAST line: the provisioner's argparse usage text precedes it on stderr
