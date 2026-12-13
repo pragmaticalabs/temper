@@ -28,7 +28,7 @@ public final class ReportScan {
     private final List<TestId> failures = new ArrayList<>();
     private final List<FailureDetail> details = new ArrayList<>();
     private final Deque<String> suites = new ArrayDeque<>();
-    private final Set<String> seen = new HashSet<>();
+    private final Set<TestId> seen = new HashSet<>();
     private final StringBuilder text = new StringBuilder();
     private String classname = "";
     private String name = "";
@@ -145,7 +145,7 @@ public final class ReportScan {
     }
 
     private ReportScan testcase(String classname, String name) {
-        repeated = !seen.add(classname + "#" + name);
+        repeated = !seen.add(TestId.testId(classname, Option.some(name)));
         testcases += repeated
                      ? 0
                      : 1;
