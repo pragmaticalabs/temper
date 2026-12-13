@@ -718,7 +718,7 @@ def link_names(ctx, path, tree):
 
 
 def verify(ctx, sha):
-    """VERIFY: the ledger's last provision line names sha; the links point at sha; temperd and the agent are active and RUN sha's jars; no failed agent poll."""
+    """VERIFY: the ledger's last provision line names sha; the links point at sha; temperd and the agent are active and RUN sha's jars; the agent process itself (its MainPID, this boot) logged no failed poll."""
     lines = [l.split() for l in read_trusted(ctx, LEDGER).decode().splitlines() if l.split()[1:2] == ["provision"]]
     if not lines or lines[-1][-1] != sha:
         raise Failed("the ledger's last provision line does not name %s" % sha)
