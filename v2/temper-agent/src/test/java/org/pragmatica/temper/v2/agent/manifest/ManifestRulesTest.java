@@ -714,10 +714,12 @@ class ManifestRulesTest {
             assertThat(classes).containsExactly("t.VerifyTest");
         }
 
-        /// A `$` is a legal character of a top-level class's own name: the identity is the class, never a cut of its name.
+        /// A `$` is a legal character of a top-level class's own name: the identity is the class, never a cut of its name. Configured
+        /// excludes replace the default `**/*$*`, which would otherwise drop such a class by its path.
         @Test
         void manifest_keepsATopLevelClassWhoseNameContainsADollar_andCountsItsNestedClassUnderIt() {
-            var classes = new Run().module(module("m", surefire()),
+            var classes = new Run().module(module("m", surefire(Map.of("includes", ConfigValue.Items.items(List.of("**/*Odd")),
+                                                                       "excludes", ConfigValue.Items.items(List.of("**/Slow*"))))),
                                            testClass("t.Outer$Odd"),
                                            testClass("t.Outer$Odd$In").nestedIn("t.Outer$Odd"))
                                    .classes();
