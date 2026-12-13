@@ -48,4 +48,12 @@ class ReportedClassesTest {
 
         assertThat(ReportedClasses.read(root, EVERY).isFailure()).isTrue();
     }
+
+    @Test
+    void aReportFileWithNoClassNameIsRefusedNotSkipped() {
+        ReportFixture.text(root.resolve("m/target/surefire-reports/TEST-.xml"), "<testsuite/>");
+
+        assertThat(ReportedClasses.read(root, EVERY)
+                                  .fold(cause -> cause.message(), _ -> "read succeeded")).contains("TEST-.xml");
+    }
 }

@@ -44,10 +44,14 @@ public sealed interface ReportIdentity {
                : NotAReport.FACTORY.apply(reportFile).result();
     }
 
+    /// The one decision of which files are reports: `TEST-*.xml`. Every reader of report files selects with it, so a
+    /// malformed one (`TEST-.xml`) is selected and then refused by [#of(String)], never skipped.
+    static boolean isReportFile(String file) {
+        return file.startsWith(PREFIX) && file.endsWith(SUFFIX);
+    }
+
     private static boolean isReportName(String file) {
-        return file.startsWith(PREFIX)
-               && file.endsWith(SUFFIX)
-               && file.length() > PREFIX.length() + SUFFIX.length();
+        return isReportFile(file) && file.length() > PREFIX.length() + SUFFIX.length();
     }
 
     record unused() implements ReportIdentity {}
