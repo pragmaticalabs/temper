@@ -1,0 +1,646 @@
+#!/usr/bin/python3 -I
+"""temper-update SHA: the ONE root entrypoint of a password-free temper update (owner ruling 2026-12-13 and its Amendment). Standard library only.
+
+Granted by /etc/sudoers.d/temper-update (written by temper-provision) to the owner's login, NOPASSWD, with exactly one argument: 40 lowercase hex.
+The rule grants root for ONE act: install the bundle BUILT FROM a main commit. Nothing is read from CI and no record file is trusted; the
+bytes root installs are built here, by a throwaway unprivileged user, from the commit's own objects in a ROOT-OWNED git mirror.
+
+Order (every step before `install` writes only under STATE; nothing is installed unless all of them passed):
+  1 argument     exactly one argument, 40 lowercase hex, refused before any read (enforcer ARG: parse_sha)
+  2 invocation   argv[0] is the installed path, the whole chain of it is root-owned, not group/other-writable and holds no link; the environment holds
+                 no PYTHON*, LD_*, BASH_ENV or ENV and PATH is the fixed one (enforcers ENTRY: check_invocation, ENV: check_env)
+  3 conf         /etc/temper/update.conf (root-trusted file): the host-specific arguments of temper-provision, never an argument of this script
+  4 lock         one run at a time (flock on LOCK)
+  5 sweep        an earlier run's leftovers: every tupd-* account is reaped, every directory below WORK is removed (enforcer FRESH: sweep)
+  6 mirror       STATE/temper.git: every entry root-owned, not group/other-writable, no link (enforcer MIRROR: mirror_trusted); fetch main; `git fsck --full`
+                 (a tampered object is refused); SHA must be an ancestor of main there (enforcer ANCESTOR: on_main)
+  7 checkout     two fresh clones at SHA below a fresh root-created run directory: `root-src` (root's, never handed to anyone: temper-provision reads it) and
+                 `build-src` (handed to the build user)
+  8 inputs       the toolchain trees and the frozen Terra repository the build reads are root-owned, not group/other-writable (enforcer INPUTS: inputs_trusted)
+  9 build        as a throwaway user the script creates (tupd-<hex>, never root/aether/temper/temperd/tpc, no supplementary group, no home created), with an
+                 empty environment, a fresh EMPTY maven repository and a root-written settings file, `mvn clean verify -DskipTests` (the recipe of
+                 ops/v2/release/release-remote). Every process of the user is killed, then root copies the four artifacts as REGULAR files (O_NOFOLLOW) into
+                 the fresh root-created `out` directory, and the user is removed (enforcer BUILDUSER: build_user_*, cleanup)
+ 10 install      root installs ONLY from `out`: temper-provision --live (LIB, terms, seed-host), temper-install controller, temper-install temperd + restart,
+                 agent-install as uid temper
+ 11 verify       ledger line names SHA, links point at SHA, units active, the running processes hold SHA's jars, the agent logs no failed poll
+
+Exit: 0 done, 2 usage, 3 refused (nothing installed), 4 failed. Test seam: TEMPER_UPDATE_SEAM names a JSON file; honoured ONLY when euid != 0, so a root
+run (the real one) never reads it.
+"""
+import fcntl
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+ENTRY = "/usr/local/lib/temper-v2/install/temper-update"
+LIB = "/usr/local/lib/temper-v2"
+STATE = "/var/lib/temper-update"  # root-owned 0755: the mirror, the per-run work area, the frozen Terra repositories
+MIRROR = STATE + "/temper.git"
+WORK = STATE + "/work"
+TERRA_ROOT = STATE + "/terra"  # terra-<12 hex of v2/ci/terra-pin>: the frozen Terra repository, placed by the owner (root-owned), read-only for the build
+LOCK = "/run/temper-update.lock"
+CONF = "/etc/temper/update.conf"
+LEDGER = "/etc/temper/ledger"
+TOOLS_ROOT = "/usr/local/lib/temper-tools"
+REMOTE = "https://github.com/pragmaticalabs/temper.git"
+FIXED_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
+PREFIX = "tupd-"
+NEVER = ("root", "aether", "temper", "temperd", "tpc")  # the build user is none of these, shares no uid or gid with any of them
+SHA = re.compile(r"[0-9a-f]{40}")
+BAD_ENV = re.compile(r"^(PYTHON.*|LD_.*|BASH_ENV|ENV|GCONV_PATH|IFS|PERL5?LIB|GIT_.*|MAVEN_.*|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|JDK_JAVA_OPTIONS)$")
+HEALTH = "http://127.0.0.1:8443/__terra/health/ready"
+BUILD_SECONDS = 3600
+READY_SECONDS = 120
+REAL = {"git": "/usr/bin/git", "useradd": "/usr/sbin/useradd", "userdel": "/usr/sbin/userdel", "getent": "/usr/bin/getent", "id": "/usr/bin/id", "setpriv": "/usr/bin/setpriv",
+        "chown": "/usr/bin/chown", "pgrep": "/usr/bin/pgrep", "systemctl": "/usr/bin/systemctl", "curl": "/usr/bin/curl", "runuser": "/usr/sbin/runuser",
+        "journalctl": "/usr/bin/journalctl", "env": "/usr/bin/env", "python3": "/usr/bin/python3", "kill": "/usr/bin/kill"}
+CONF_KEYS = ("host", "q0", "digest", "login-key", "tunnel-key", "admin", "exception", "move", "through")
+
+
+class Refuse(Exception):
+    pass
+
+
+class Usage(Exception):
+    pass
+
+
+class Failed(Exception):
+    pass
+
+
+class Ctx:
+    def __init__(self, seam):
+        self.seam = seam
+        self.root = seam["root"] if seam else ""
+        self.tools = seam["tools"] if seam else None
+        self.trusted = int(seam["uid"]) if seam else 0
+        self.foreign = set(seam.get("foreign", [])) if seam else set()
+        self.remote = seam.get("remote", REMOTE) if seam else REMOTE
+        self.cleanups = []  # run in reverse on EVERY exit path (finally) and by the termination handlers
+        self.run_dir = self.user = None
+        self.uid = self.gid = self.lock = None
+
+    def p(self, path):
+        return self.root + path
+
+    def tool(self, name):
+        return os.path.join(self.tools, name) if self.tools else REAL[name]
+
+
+# ---- the one place a process is started ------------------------------------------------------------------------------------------------
+
+def run(ctx, argv, *, env=None, cwd=None, timeout=None, ok=(0,), what=None):
+    """the ONE function that starts a process: absolute argv, no shell, an explicit environment. rc outside `ok` is a Failed."""
+    base = {"PATH": ctx.tools or FIXED_PATH, "LC_ALL": "C", "HOME": "/nonexistent", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        r = subprocess.run(argv, env=env if env is not None else base, cwd=cwd, input=b"", capture_output=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        raise Failed("%s: no end within %d s" % (what or os.path.basename(argv[0]), timeout))
+    if r.returncode not in ok:
+        raise Failed("%s: rc %d: %s" % (what or " ".join(argv)[:120], r.returncode, (r.stderr or r.stdout).decode("utf-8", "replace").strip()[-300:]))
+    return r
+
+
+# ---- trust: walk and tree ---------------------------------------------------------------------------------------------------------------
+
+def owner_of(ctx, shown, st):
+    return -1 if any(fnmatch.fnmatchcase(shown, pattern) for pattern in ctx.foreign) else st.st_uid
+
+
+def walk_trusted(ctx, path):
+    """open `path` (an absolute host path) component by component, O_NOFOLLOW, fstat on every fd: every component owned by the trusted uid, none group/other-writable,
+    no link. Returns (fd, fstat) of the leaf; the caller closes the fd. In the test seam the walk starts at the fake root, which is not itself judged."""
+    fd = os.open(ctx.root or "/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    shown = ""
+    parts = [c for c in path.split("/") if c]
+    try:
+        for i, name in enumerate(parts):
+            shown += "/" + name
+            nxt = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_DIRECTORY if i < len(parts) - 1 else 0), dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+            st = os.fstat(fd)
+            if owner_of(ctx, shown, st) != ctx.trusted:
+                raise Refuse("%s is owned by uid %d, not the trusted uid" % (shown, st.st_uid))
+            if st.st_mode & 0o022:
+                raise Refuse("%s is group/other-writable (mode %o)" % (shown, st.st_mode & 0o7777))
+        return fd, os.fstat(fd)
+    except OSError as e:
+        os.close(fd)
+        raise Refuse("%s: %s (a link, an absent or an unreadable component)" % (path, e.strerror))
+    except Refuse:
+        os.close(fd)
+        raise
+
+
+def read_trusted(ctx, path):
+    fd, st = walk_trusted(ctx, path)
+    try:
+        if not stat.S_ISREG(st.st_mode):
+            raise Refuse("%s is not a regular file" % path)
+        with os.fdopen(os.dup(fd), "rb") as f:
+            return f.read()
+    finally:
+        os.close(fd)
+
+
+def tree_trusted(ctx, path, links):
+    """every entry below `path` (the chain above it is walked first): owned by the trusted uid, not group/other-writable. A link is a Refuse, except with
+    `links` (a toolchain tarball holds some): the link is trusted-owned and its target stays inside `path`."""
+    os.close(walk_trusted(ctx, path)[0])
+    top = os.path.realpath(ctx.p(path))
+    for here, dirs, files in os.walk(ctx.p(path), followlinks=False):
+        for name in dirs + files:
+            full = os.path.join(here, name)
+            shown = full[len(ctx.root):]
+            st = os.lstat(full)
+            if owner_of(ctx, shown, st) != ctx.trusted or (st.st_mode & 0o022 and not stat.S_ISLNK(st.st_mode)):
+                raise Refuse("%s is not trusted-owned or is group/other-writable" % shown)
+            if stat.S_ISLNK(st.st_mode) and not (links and os.path.realpath(full).startswith(top + "/")):
+                raise Refuse("%s is a link" % shown)
+
+
+# ---- 1 argument, 2 invocation, 3 conf ---------------------------------------------------------------------------------------------------
+
+def parse_sha(argv):
+    """ARG: exactly one argument, 40 lowercase hex (fullmatch: no newline, no space, no metacharacter survives). Nothing is read before it."""
+    if len(argv) != 1 or not SHA.fullmatch(argv[0]):
+        raise Usage()
+    return argv[0]
+
+
+def check_env(env):
+    """ENV: sudo's env_reset drops these; a direct root run that carries one is refused, not scrubbed. PATH must be the fixed one."""
+    for name in sorted(env):
+        if BAD_ENV.fullmatch(name):
+            raise Refuse("the environment holds %s: refused (sudoers env_reset removes it)" % name)
+    if env.get("PATH") != FIXED_PATH:
+        raise Refuse("PATH is %r, not the fixed %s (sudoers secure_path sets it)" % (env.get("PATH"), FIXED_PATH))
+
+
+def check_invocation(ctx, argv0, env):
+    """ENTRY: argv[0] is exactly the installed path, and the chain of that path is trusted (root-owned, not group/other-writable, no link)."""
+    if argv0 != ctx.p(ENTRY):
+        raise Refuse("invoked as %r, not as the installed %s" % (argv0, ENTRY))
+    fd, st = walk_trusted(ctx, ENTRY)
+    os.close(fd)
+    if not stat.S_ISREG(st.st_mode):
+        raise Refuse("%s is not a regular file" % ENTRY)
+    check_env(env)
+
+
+def read_conf(ctx):
+    """CONF: `key value` lines, a root-trusted file; {key: [values]}. The keys are temper-provision's arguments; none comes from the caller."""
+    got = {}
+    for line in read_trusted(ctx, CONF).decode("utf-8", "replace").splitlines():
+        line = line.split("#", 1)[0].strip()
+        f = line.split()
+        if not f:
+            continue
+        if len(f) != 2 or f[0] not in CONF_KEYS:
+            raise Refuse("%s: cannot read the line %r" % (CONF, line[:80]))
+        got.setdefault(f[0], []).append(f[1])
+    for key in ("host", "q0", "digest", "login-key"):
+        if len(got.get(key, [])) != 1:
+            raise Refuse("%s must hold exactly one `%s` line" % (CONF, key))
+    return got
+
+
+# ---- 4 lock, 5 sweep ----------------------------------------------------------------------------------------------------------------------
+
+def take_lock(ctx):
+    os.makedirs(os.path.dirname(ctx.p(LOCK)), exist_ok=True)
+    fd = os.open(ctx.p(LOCK), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise Refuse("another temper-update holds %s" % LOCK)
+    return fd
+
+
+def accounts(ctx):
+    out = run(ctx, [ctx.tool("getent"), "passwd"], what="getent passwd").stdout.decode("utf-8", "replace").splitlines()
+    return [l.split(":") for l in out if l.count(":") >= 6]
+
+
+def sweep(ctx):
+    """FRESH: an earlier run's leftovers (a killed temper-update cannot clean up after itself) are removed before this run starts: every tupd-* account (its
+    processes killed first) and everything below WORK. A run therefore never meets an old output directory."""
+    for f in accounts(ctx):
+        if f[0].startswith(PREFIX):
+            remove_user(ctx, f[0], int(f[2]), int(f[3]))
+    if os.path.lexists(ctx.p(WORK)):
+        shutil.rmtree(ctx.p(WORK))
+    os.makedirs(ctx.p(WORK), mode=0o755)
+    os.chmod(ctx.p(WORK), 0o755)
+
+
+# ---- 6 mirror, 7 checkout ---------------------------------------------------------------------------------------------------------------------
+
+def git(ctx, *args, cwd=None, ok=(0,), what=None):
+    return run(ctx, [ctx.tool("git")] + list(args), cwd=cwd, ok=ok, what=what or "git " + args[0])
+
+
+def mirror_trusted(ctx):
+    """MIRROR: absent -> created here as root (git init --bare); present -> every entry root-owned, not group/other-writable, no link, else refused."""
+    if not os.path.lexists(ctx.p(MIRROR)):
+        os.makedirs(ctx.p(STATE), mode=0o755, exist_ok=True)
+        os.chmod(ctx.p(STATE), 0o755)
+        git(ctx, "init", "--bare", "-q", "--initial-branch=main", ctx.p(MIRROR))
+    tree_trusted(ctx, MIRROR, links=False)
+
+
+def update_mirror(ctx):
+    """the objects the mirror already holds are verified BEFORE anything is fetched (a damaged one also breaks the fetch, and that is a refusal too); what the fetch
+    brings is verified by git as it arrives (transfer.fsckObjects)."""
+    mirror_trusted(ctx)
+    r = git(ctx, "--git-dir=" + ctx.p(MIRROR), "fsck", "--full", "--no-dangling", ok=tuple(range(0, 256)), what="git fsck")
+    if r.returncode != 0:
+        raise Refuse("the mirror fails git fsck --full (a tampered or damaged object): %s" % (r.stderr or r.stdout).decode("utf-8", "replace").strip()[-200:])
+    git(ctx, "-c", "transfer.fsckObjects=true", "--git-dir=" + ctx.p(MIRROR), "fetch", "--no-tags", "--force", ctx.remote, "+refs/heads/main:refs/heads/main", what="git fetch main")
+    mirror_trusted(ctx)  # what the fetch wrote is root's too; the walk is cheap and the next reader is the checkout
+
+
+def on_main(ctx, sha):
+    """ANCESTOR: sha is a commit of the mirror and an ancestor of (or equal to) its main."""
+    r = git(ctx, "--git-dir=" + ctx.p(MIRROR), "merge-base", "--is-ancestor", sha, "refs/heads/main", ok=(0, 1, 128), what="git merge-base")
+    if r.returncode != 0:
+        raise Refuse("%s is not an ancestor of main in the mirror" % sha)
+
+
+def make_run_dir(ctx):
+    name = "run-" + secrets.token_hex(6)
+    ctx.run_dir = WORK + "/" + name
+    os.mkdir(ctx.p(ctx.run_dir), 0o755)  # EEXIST is an error: never an existing directory
+    os.chmod(ctx.p(ctx.run_dir), 0o755)
+    ctx.cleanups.append(lambda: shutil.rmtree(ctx.p(ctx.run_dir), ignore_errors=True))
+    os.mkdir(ctx.p(ctx.run_dir + "/out"), 0o755)
+
+
+def clone_at(ctx, dest, sha):
+    git(ctx, "clone", "-q", "--no-hardlinks", "--no-checkout", ctx.p(MIRROR), ctx.p(dest), what="git clone")
+    git(ctx, "-C", ctx.p(dest), "checkout", "-q", "--detach", sha, what="git checkout")
+    head = git(ctx, "-C", ctx.p(dest), "rev-parse", "HEAD").stdout.decode().strip()
+    dirty = git(ctx, "-C", ctx.p(dest), "status", "--porcelain", "--untracked-files=all").stdout.strip()
+    if head != sha or dirty:
+        raise Failed("the checkout %s is not clean at %s" % (dest, sha))
+
+
+# ---- 8 inputs ---------------------------------------------------------------------------------------------------------------------------------
+
+def toolchain(ctx):
+    """(mvn, JAVA_HOME) of the installed definition LIB/provision/toolchain: root TOOLS_ROOT/<name>/..."""
+    rows = [l.split() for l in read_trusted(ctx, LIB + "/provision/toolchain").decode().splitlines() if l.strip() and not l.startswith("#")]
+    names = {r[0]: r[1] for r in rows if r[0] in ("maven", "java") and len(r) >= 2}
+    if set(names) != {"maven", "java"}:
+        raise Refuse("%s/provision/toolchain names no maven and java" % LIB)
+    return TOOLS_ROOT + "/" + names["maven"], TOOLS_ROOT + "/" + names["java"]
+
+
+def inputs_trusted(ctx, sha):
+    """INPUTS: everything the build reads that is not the checkout: the maven and java trees, the frozen Terra repository. Returns (maven home, java home, tail)."""
+    maven, java = toolchain(ctx)
+    pin = read_trusted(ctx, ctx.run_dir + "/root-src/v2/ci/terra-pin").decode().strip()
+    if not SHA.fullmatch(pin):
+        raise Refuse("v2/ci/terra-pin at %s is not a 40-hex sha" % sha)
+    tail = TERRA_ROOT + "/terra-" + pin[:12]
+    for tree in (maven, java, tail):
+        if not os.path.isdir(ctx.p(tree)):
+            raise Refuse("%s is absent (the owner places it once; see the update runbook)" % tree)
+        tree_trusted(ctx, tree, links=True)
+    return maven, java, tail
+
+
+# ---- 9 build user, build, collect -----------------------------------------------------------------------------------------------------------
+
+def kill_user(ctx, uid, gid):
+    """every process of the user, repeatedly, until none remains (a fork in flight survives one pass)."""
+    for _ in range(10):
+        run(ctx, [ctx.tool("setpriv"), "--reuid=%d" % uid, "--regid=%d" % gid, "--clear-groups", ctx.tool("kill"), "-KILL", "-1"], ok=(0, 1), what="kill user processes")
+        if run(ctx, [ctx.tool("pgrep"), "-U", str(uid)], ok=(0, 1)).returncode == 1:
+            return
+        time.sleep(0.5)
+    raise Failed("processes of uid %d survive the kill" % uid)
+
+
+def remove_user(ctx, name, uid, gid):
+    kill_user(ctx, uid, gid)
+    run(ctx, [ctx.tool("userdel"), name], ok=(0, 6), what="userdel " + name)
+    if run(ctx, [ctx.tool("getent"), "passwd", name], ok=(0, 2)).returncode == 0:
+        raise Failed("the build user %s persists after userdel" % name)
+
+
+def build_user_create(ctx):
+    """BUILDUSER: the cleanup is registered BEFORE useradd runs, so a failure anywhere after leaves no account."""
+    name = PREFIX + secrets.token_hex(4)
+    ctx.user = name
+    ctx.cleanups.append(lambda: build_user_drop(ctx))
+    run(ctx, [ctx.tool("useradd"), "--system", "--no-create-home", "--home-dir", ctx.p(ctx.run_dir + "/home"), "--shell", "/usr/sbin/nologin", name], what="useradd " + name)
+    f = [l for l in accounts(ctx) if l[0] == name][0]
+    ctx.uid, ctx.gid = int(f[2]), int(f[3])
+    groups = run(ctx, [ctx.tool("id"), "-G", name]).stdout.decode().split()
+    if ctx.uid == 0 or groups != [str(ctx.gid)]:
+        raise Refuse("the build user %s is root or holds supplementary groups %s" % (name, groups))
+    for other in accounts(ctx):
+        if other[0] in NEVER and (int(other[2]) == ctx.uid or int(other[3]) == ctx.gid):
+            raise Refuse("the build user %s shares a uid or gid with %s" % (name, other[0]))
+
+
+def build_user_drop(ctx):
+    if ctx.user is None or ctx.uid is None:
+        if ctx.user is not None:  # useradd may have run before the lookup: reap by name
+            for f in accounts(ctx):
+                if f[0] == ctx.user:
+                    remove_user(ctx, f[0], int(f[2]), int(f[3]))
+        return
+    remove_user(ctx, ctx.user, ctx.uid, ctx.gid)
+    ctx.user = ctx.uid = None
+
+
+def prepare_build(ctx, m2_dirs):
+    """fresh, root-created directories the build user owns; settings.xml is root's and read-only for it (the repository is fresh and empty: a different
+    run never shares a cached artifact, and the Terra tail is read-only)."""
+    settings = ctx.run_dir + "/settings.xml"
+    with open(ctx.p(settings), "w") as f:
+        f.write('<settings><localRepository>%s</localRepository></settings>\n' % ctx.p(ctx.run_dir + "/m2"))
+    os.chmod(ctx.p(settings), 0o644)
+    for d in m2_dirs:
+        os.mkdir(ctx.p(ctx.run_dir + "/" + d), 0o755)
+    tree_trusted(ctx, ctx.run_dir + "/build-src", links=False)  # INPUTS: the checkout is root's, and nothing in it is writable by anyone else, until it is handed over
+    run(ctx, [ctx.tool("chown"), "-R", "%d:%d" % (ctx.uid, ctx.gid), ctx.p(ctx.run_dir + "/build-src")] + [ctx.p(ctx.run_dir + "/" + d) for d in m2_dirs], what="chown the build trees")
+    return settings
+
+
+def build(ctx, sha, maven, java, tail):
+    settings = prepare_build(ctx, ("home", "m2", "tmp"))
+    rd = ctx.p(ctx.run_dir)
+    env = ["HOME=" + rd + "/home", "TMPDIR=" + rd + "/tmp", "LC_ALL=C", "JAVA_HOME=" + ctx.p(java), "PATH=%s/bin:%s/bin:%s" % (ctx.p(java), ctx.p(maven), FIXED_PATH)]
+    mvn = [ctx.p(maven) + "/bin/mvn", "-B", "-f", "v2/pom.xml", "clean", "verify", "-DskipTests", "-Dtemper.tip=" + sha, "-Dmaven.repo.local=" + rd + "/m2",
+           "-Dmaven.repo.local.tail=" + ctx.p(tail), "-s", ctx.p(settings), "-gs", ctx.p(settings)]
+    argv = [ctx.tool("setpriv"), "--reuid=%d" % ctx.uid, "--regid=%d" % ctx.gid, "--clear-groups", ctx.tool("env"), "-i"] + env + mvn
+    r = run(ctx, argv, cwd=rd + "/build-src", timeout=BUILD_SECONDS, ok=(0, 1, 2, 3), what="the build")
+    if r.returncode != 0:
+        raise Failed("the build failed (rc %d): %s" % (r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace").strip()[-400:]))
+
+
+def open_below(ctx, base, rel, directory=False):
+    """COPY: `base`/`rel` opened component by component with O_NOFOLLOW: a link anywhere below the build tree is an error, never followed."""
+    fd = os.open(ctx.p(base), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    parts = rel.split("/")
+    try:
+        for i, name in enumerate(parts):
+            nxt = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | (os.O_DIRECTORY if i < len(parts) - 1 or directory else 0), dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        return fd
+    except OSError as e:
+        os.close(fd)
+        raise Failed("cannot open %s below the build tree: %s" % (rel, e.strerror))
+
+
+def copy_regular(ctx, rel, dest, base):
+    """a regular file of the build tree copied to `dest` (a new file of root's, 0644)."""
+    fd = open_below(ctx, base, rel)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Failed("%s is not a regular file" % rel)
+        with os.fdopen(fd, "rb", closefd=False) as f, open(ctx.p(dest), "xb") as out:
+            shutil.copyfileobj(f, out)
+        os.chmod(ctx.p(dest), 0o644)
+    finally:
+        os.close(fd)
+
+
+def sha256_file(ctx, path):
+    with open(ctx.p(path), "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def collect(ctx, sha):
+    """the four artifacts, exactly (the recipe's names), into `out`; each digest file must state its artifact's digest."""
+    out, base = ctx.run_dir + "/out", ctx.run_dir + "/build-src"
+    dfd = open_below(ctx, base, "v2/temperd/target/release", directory=True)
+    try:
+        listing = os.listdir(dfd)
+    finally:
+        os.close(dfd)
+    releases = sorted(n for n in listing if n.startswith("RELEASE-") and n.endswith(".sha256"))
+    if releases != ["RELEASE-%s.sha256" % sha]:
+        raise Failed("temperd's release directory holds %s, not exactly RELEASE-%s.sha256" % (releases, sha))
+    agent = "agent-%s.tar" % sha
+    for rel, name in (("v2/temper-agent/target/" + agent, agent), ("v2/temper-agent/target/%s.sha256" % agent, agent + ".sha256"),
+                      ("v2/temperd/target/release/temperd-terra.zip", "temperd-terra.zip"), ("v2/temperd/target/release/RELEASE-%s.sha256" % sha, "RELEASE-%s.sha256" % sha)):
+        copy_regular(ctx, rel, out + "/" + name, base)
+    for digest_file, artifact in ((agent + ".sha256", agent), ("RELEASE-%s.sha256" % sha, "temperd-terra.zip")):
+        stated = [l.split()[0] for l in open(ctx.p(out + "/" + digest_file)).read().splitlines() if l.split()[-1:] == [artifact]]
+        if stated != [sha256_file(ctx, out + "/" + artifact)]:
+            raise Failed("%s does not state the digest of %s" % (digest_file, artifact))
+    return out
+
+
+# ---- 10 install, 11 verify ------------------------------------------------------------------------------------------------------------------
+
+def provision_argv(ctx, conf, sha):
+    argv = [ctx.tool("python3"), "-IS", ctx.p(ctx.run_dir + "/root-src/ops/v2/provision/temper-provision"), "--src", ctx.p(ctx.run_dir + "/root-src"), "--tip", sha,
+            "--host", conf["host"][0], "--q0", conf["q0"][0], "--digest", conf["digest"][0], "--login-key", conf["login-key"][0], "--live"]
+    for key in ("tunnel-key", "through"):
+        if key in conf:
+            argv += ["--" + key, conf[key][0]]
+    if conf.get("move") == ["1"]:
+        argv.append("--move")
+    for key in ("admin", "exception"):
+        for value in conf.get(key, []):
+            argv += ["--" + key, value]
+    return argv
+
+
+def install_env(ctx):
+    return {"PATH": ctx.tools or FIXED_PATH, "LC_ALL": "C", "SUDO_USER": os.environ.get("SUDO_USER", "")}
+
+
+def temper_account(ctx):
+    f = [l for l in accounts(ctx) if l[0] == "temper"]
+    if not f:
+        raise Failed("uid temper does not exist after the LIB move")
+    return int(f[0][2]), f[0][5]
+
+
+def agent_env(ctx):
+    uid, home = temper_account(ctx)
+    return ["HOME=" + ctx.p(home), "XDG_RUNTIME_DIR=%s/run/user/%d" % (ctx.root, uid), "PATH=" + FIXED_PATH, "LC_ALL=C"]
+
+
+def install(ctx, conf, sha, out):
+    """INSTALL: temper-provision from root's checkout, then LIB's own temper-install and agent-install, from `out` only."""
+    env = install_env(ctx)
+    run(ctx, provision_argv(ctx, conf, sha), env=env, what="temper-provision (the LIB move)")
+    zip_path, zip_sha = ctx.p(out + "/temperd-terra.zip"), sha256_file(ctx, out + "/temperd-terra.zip")
+    tinstall = ctx.p(LIB + "/install/temper-install")
+    run(ctx, [ctx.tool("python3"), "-IS", tinstall, "controller", zip_path, "--sha256", zip_sha, "--tip", sha, "--live"], env=env, what="temper-install controller")
+    maven, java = toolchain(ctx)
+    run(ctx, [ctx.tool("python3"), "-IS", tinstall, "temperd", "--tip", sha, "--java-home", java, "--live"], env=env, what="temper-install temperd")
+    run(ctx, [ctx.tool("systemctl"), "restart", "temperd.service"], env=env, what="systemctl restart temperd")  # the controller-only gap: the link moved, the unit did not change
+    wait_ready(ctx, env)
+    uid, home = temper_account(ctx)
+    bundle = ctx.p(out + "/agent-%s.tar" % sha)
+    agent_sha = sha256_file(ctx, out + "/agent-%s.tar" % sha)
+    run(ctx, [ctx.tool("runuser"), "-u", "temper", "--", ctx.tool("env"), "-i"] + agent_env(ctx) + [ctx.p(LIB + "/install/agent-install"), "--bundle", bundle, "--sha256", agent_sha,
+                                                                                                        "--live", sha], what="agent-install")
+
+
+def wait_ready(ctx, env):
+    for _ in range(READY_SECONDS):
+        if run(ctx, [ctx.tool("curl"), "-fsS", "--max-time", "5", HEALTH], env=env, ok=(0, 6, 7, 22, 28, 56)).returncode == 0:
+            return
+        time.sleep(1)
+    raise Failed("temperd is not ready within %d s: %s" % (READY_SECONDS, HEALTH))
+
+
+def show(ctx, *argv, env=None):
+    return run(ctx, [ctx.tool("systemctl")] + list(argv), env=env).stdout.decode().strip()
+
+
+def holds(ctx, pid, needle):
+    """the process's cwd or one of its mapped files names `needle`: the jar path of the RUNNING process, not of what is on disk."""
+    base = ctx.p("/proc/%s" % pid)
+    seen = []
+    if os.path.islink(base + "/cwd"):
+        seen.append(os.readlink(base + "/cwd"))
+    if os.path.isfile(base + "/maps"):
+        seen.append(open(base + "/maps", errors="replace").read())
+    return any(needle in s for s in seen)
+
+
+def link_names(ctx, path, sha):
+    target = os.readlink(ctx.p(path)) if os.path.islink(ctx.p(path)) else ""
+    if os.path.basename(target.rstrip("/")) not in ("controller-" + sha, "agent-" + sha):
+        raise Failed("%s -> %r, not the %s tree" % (path, target, sha))
+
+
+def verify(ctx, sha):
+    """VERIFY: the ledger's last provision line names sha; the links point at sha; temperd and the agent are active and RUN sha's jars; no failed agent poll."""
+    lines = [l.split() for l in read_trusted(ctx, LEDGER).decode().splitlines() if l.split()[1:2] == ["provision"]]
+    if not lines or lines[-1][-1] != sha:
+        raise Failed("the ledger's last provision line does not name %s" % sha)
+    uid, home = temper_account(ctx)
+    link_names(ctx, "/srv/temper/controller", sha)
+    link_names(ctx, home + "/.temper/agent", sha)
+    if show(ctx, "is-active", "temperd.service") != "active":
+        raise Failed("temperd.service is not active")
+    pid = show(ctx, "show", "-p", "MainPID", "--value", "temperd.service")
+    if not pid.isdigit() or pid == "0" or not holds(ctx, pid, "/srv/temper/controller-" + sha):
+        raise Failed("temperd's running process (pid %r) does not hold /srv/temper/controller-%s" % (pid, sha))
+    user = [ctx.tool("runuser"), "-u", "temper", "--", ctx.tool("env"), "-i"] + agent_env(ctx) + [ctx.tool("systemctl"), "--user"]
+    if run(ctx, user + ["is-active", "temper-agent.service"]).stdout.decode().strip() != "active":
+        raise Failed("temper-agent.service is not active")
+    apid = run(ctx, user + ["show", "-p", "MainPID", "--value", "temper-agent.service"]).stdout.decode().strip()
+    if not apid.isdigit() or apid == "0" or not holds(ctx, apid, "/.temper/agent-%s/" % sha):
+        raise Failed("the agent's running process (pid %r) does not hold agent-%s" % (apid, sha))
+    log = run(ctx, [ctx.tool("journalctl"), "_UID=%d" % uid, "-u", "user@%d.service" % uid, "--since", "-60s", "--no-pager"], ok=(0, 1)).stdout.decode("utf-8", "replace")
+    if "poll failed" in log:
+        raise Failed("the agent logs a failed poll since its restart")
+
+
+# ---- the run ----------------------------------------------------------------------------------------------------------------------------------
+
+def stage(name):
+    print("update: " + name, flush=True)
+
+
+def prepare(ctx, sha):
+    stage("mirror")
+    update_mirror(ctx)
+    on_main(ctx, sha)
+    make_run_dir(ctx)
+    clone_at(ctx, ctx.run_dir + "/root-src", sha)
+    clone_at(ctx, ctx.run_dir + "/build-src", sha)
+    return inputs_trusted(ctx, sha)
+
+
+def built(ctx, sha, inputs):
+    stage("build")
+    build_user_create(ctx)
+    build(ctx, sha, *inputs)
+    kill_user(ctx, ctx.uid, ctx.gid)
+    out = collect(ctx, sha)
+    build_user_drop(ctx)
+    return out
+
+
+def cleanup(ctx):
+    failed = []
+    while ctx.cleanups:
+        try:
+            ctx.cleanups.pop()()
+        except (Failed, Refuse, OSError) as e:
+            failed.append(str(e))
+    if failed:
+        raise Failed("cleanup: " + "; ".join(failed))
+
+
+def terminate(signum, frame):
+    raise SystemExit(128 + signum)  # the finally of main runs the cleanups
+
+
+def load_seam(env):
+    if os.geteuid() == 0 or "TEMPER_UPDATE_SEAM" not in env:
+        return None
+    with open(env["TEMPER_UPDATE_SEAM"]) as f:
+        return json.load(f)
+
+
+def execute(ctx, argv, env, sha):
+    try:
+        check_invocation(ctx, argv[0], env)
+        conf = read_conf(ctx)
+        ctx.lock = take_lock(ctx)
+        sweep(ctx)
+        out = built(ctx, sha, prepare(ctx, sha))
+    except (Refuse, OSError) as e:
+        print("REFUSED: %s; nothing was installed" % e)
+        return 3
+    stage("install")
+    install(ctx, conf, sha, out)
+    stage("verify")
+    verify(ctx, sha)
+    print("DONE %s" % sha)
+    return 0
+
+
+def main(argv, env):
+    try:
+        sha = parse_sha(argv[1:])
+    except Usage:
+        print("usage: temper-update <40 lowercase hex sha> (exactly one argument)", file=sys.stderr)
+        return 2
+    ctx = Ctx(load_seam(env))
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, terminate)
+    os.umask(0o022)
+    rc = 4
+    try:
+        rc = execute(ctx, argv, env, sha)
+    except Failed as e:
+        print("FAILED: %s" % e)
+    finally:
+        try:
+            cleanup(ctx)
+        except Failed as e:
+            print("FAILED: %s" % e)
+            rc = 4
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv, dict(os.environ)))
