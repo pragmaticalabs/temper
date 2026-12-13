@@ -442,11 +442,11 @@ def hand_over_checkout(ctx):
 
 
 def confined(ctx, kind, rw, cwd, env, command):
-    """CONFINE: the argv of one build step as a systemd-run transient unit, never a bare setpriv: the user, a private /tmp, /var/tmp, /dev (so /dev/shm) and IPC namespace,
+    """CONFINE: the argv of one build step as a systemd-run transient unit, never a bare setpriv: the user, a private /tmp, /var/tmp, /dev and IPC namespace (RemoveIPC=yes also removes the user's POSIX shm in /dev/shm and its SysV IPC at stop: man systemd.exec),
     the whole file system read-only (ProtectSystem=strict) except `rw` (the build's own directories, which root removes at the end), no /home (ProtectHome=yes: the build
     user's home is below STATE, not /home), no new privilege, no setuid/setgid file, and KillMode=control-group so that ending the unit kills every process of the build.
-    Nothing the user creates can therefore outlive the run and be inherited by a recycled uid: its files are in `rw` (removed), its /tmp, /dev/shm and IPC are
-    private to the unit, and cron/at are denied by schedulers_deny."""
+    Nothing the user creates can therefore outlive the run and be inherited by a recycled uid: its files are in `rw` (removed), its /tmp and IPC are
+    private to the unit, its IPC and /dev/shm objects removed by RemoveIPC, and cron/at are denied by schedulers_deny."""
     props = ["User=" + ctx.user, "PrivateTmp=yes", "PrivateDevices=yes", "PrivateIPC=yes", "RemoveIPC=yes", "ProtectSystem=strict", "ReadWritePaths=" + " ".join(rw), "ProtectHome=yes",
              "NoNewPrivileges=yes", "RestrictSUIDSGID=yes", "KillMode=control-group", "SendSIGKILL=yes", "TimeoutStopSec=10", "RuntimeMaxSec=%d" % BUILD_SECONDS,
              "WorkingDirectory=" + cwd]
