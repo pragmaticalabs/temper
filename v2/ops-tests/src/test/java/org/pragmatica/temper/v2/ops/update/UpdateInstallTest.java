@@ -257,7 +257,7 @@ class UpdateInstallTest {
         Files.createSymbolicLink(proc.resolve("cwd"), Path.of(target));
     }
 
-    static void assertVerifyFails(UpdateFixture fx, String what, String names) {
+    static void assertVerifyFails(UpdateFixture fx, String what, String names) throws Exception {
         var r = fx.run(fx.main());
 
         assertThat(r.rc()).as("<<%s rc>> %s", what, r.out()).isEqualTo(4);
