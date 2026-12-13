@@ -20,14 +20,13 @@ class UpdateBuildTest {
     @TempDir
     Path tmp;
 
-    static final String TAIL = "/var/lib/temper-update/terra/terra-aaaaaaaaaaaa";
     static final String MAVEN = "/usr/local/lib/temper-tools/apache-maven-t";
     static final String JAVA = "/usr/local/lib/temper-tools/zulu-t";
 
     // ---- INPUTS -------------------------------------------------------------------------------------------------------------------------
 
     @ParameterizedTest
-    @ValueSource(strings = {TAIL + "/repo/x.jar", TAIL, MAVEN + "/bin/mvn", MAVEN, JAVA + "/bin/java", "/usr/local/lib/temper-tools", "/usr/local/lib/temper-v2/provision/toolchain",
+    @ValueSource(strings = {MAVEN + "/bin/mvn", MAVEN, JAVA + "/bin/java", "/usr/local/lib/temper-tools", "/usr/local/lib/temper-v2/provision/toolchain",
                             "/var/lib/temper-update/work/*/build-src/v2/pom.xml", "/var/lib/temper-update/work/*/build-src/.git/HEAD"})
     void anInputThatIsNotOwnedByTheTrustedUidRefusesBeforeAnyBuildUserExists(String pattern) throws Exception {
         var fx = new UpdateFixture(tmp, false);
@@ -43,7 +42,7 @@ class UpdateBuildTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {TAIL + "/repo/x.jar", MAVEN + "/bin/mvn", JAVA + "/bin/java", TAIL + "/repo"})
+    @ValueSource(strings = {MAVEN + "/bin/mvn", JAVA + "/bin/java", MAVEN + "/bin"})
     void aGroupOrOtherWritableInputRefusesBeforeAnyBuildUserExists(String host) throws Exception {
         var fx = new UpdateFixture(tmp, false);
 
@@ -54,19 +53,6 @@ class UpdateBuildTest {
         assertThat(r.rc()).as("<<writable input %s rc>> %s", host, r.out()).isEqualTo(3);
         assertThat(r.out()).as("<<writable input named>>").contains("group/other-writable");
         assertThat(fx.log("tools.log")).as("<<writable input %s: no useradd>>", host).doesNotContain("useradd");
-    }
-
-    @Test
-    void anAbsentFrozenTerraRepositoryRefusesAndSaysWhere() throws Exception {
-        var fx = new UpdateFixture(tmp, false);
-
-        deleteTree(fx.hostPath(TAIL));
-
-        var r = fx.run(fx.main());
-
-        assertThat(r.rc()).as("<<absent tail rc>> %s", r.out()).isEqualTo(3);
-        assertThat(r.out()).as("<<absent tail named>>").contains(TAIL);
-        assertThat(fx.log("tools.log")).as("<<absent tail: no useradd>>").doesNotContain("useradd");
     }
 
     @Test
@@ -107,7 +93,7 @@ class UpdateBuildTest {
         assertThat(envKeys).as("<<the build's environment holds what root set>>").contains("HOME", "TMPDIR", "LC_ALL", "JAVA_HOME", "PATH");
         assertThat(envKeys).as("<<nothing of the caller's environment reaches the build>>").isSubsetOf("HOME", "TMPDIR", "LC_ALL", "JAVA_HOME", "PATH", "PWD", "SHLVL", "_", "OLDPWD");
         assertThat(fx.mvnLines("mvn argv:").get(0)).as("<<recipe flags, own settings, own repository, the frozen tail>>")
-            .contains("-B -f v2/pom.xml clean verify -DskipTests -Dtemper.tip=" + fx.main(), "-Dmaven.repo.local=", "/m2", "-Dmaven.repo.local.tail=", TAIL, "-s ", "-gs ");
+            .contains("-B -f v2/pom.xml clean verify -DskipTests -Dtemper.tip=" + fx.main(), "-Dmaven.repo.local=", "/m2", "-Dmaven.repo.local.tail=", "/var/lib/temper-update/terra/" + fx.shas.get("pin"), "-s ", "-gs ");
         assertThat(fx.mvnLines("mvn m2 entries:").get(0).trim()).as("<<the repository is fresh and empty>>").endsWith("0");
         assertThat(fx.mvnLines("mvn pwd:").get(0)).as("<<the build runs in the build checkout>>").endsWith("/build-src");
         assertThat(fx.log("tools.log")).as("<<the checkout is handed to the build user>>").containsPattern("chown -R 61000:61000 \\S+/build-src");

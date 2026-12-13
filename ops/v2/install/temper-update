@@ -31,6 +31,8 @@ run (the real one) never reads it.
 import fcntl
 import fnmatch
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
@@ -47,7 +49,9 @@ LIB = "/usr/local/lib/temper-v2"
 STATE = "/var/lib/temper-update"  # root-owned 0755: the mirror, the per-run work area, the frozen Terra repositories
 MIRROR = STATE + "/temper.git"
 WORK = STATE + "/work"
-TERRA_ROOT = STATE + "/terra"  # terra-<12 hex of v2/ci/terra-pin>: the frozen Terra repository, placed by the owner (root-owned), read-only for the build
+PRAGMATICA = STATE + "/pragmatica.git"  # root-owned mirror of the Terra source repository, same discipline as MIRROR
+PRAGMATICA_REMOTE = "https://github.com/pragmaticalabs/pragmatica.git"
+TERRA_ROOT = STATE + "/terra"  # <40 hex of v2/ci/terra-pin>: the frozen Terra repository, BUILT here (ci/terra-build.sh, as the build user), root-owned, read-only for the build
 LOCK = "/run/temper-update.lock"
 CONF = "/etc/temper/update.conf"
 LEDGER = "/etc/temper/ledger"
@@ -87,6 +91,7 @@ class Ctx:
         self.trusted = int(seam["uid"]) if seam else 0
         self.foreign = set(seam.get("foreign", [])) if seam else set()
         self.remote = seam.get("remote", REMOTE) if seam else REMOTE
+        self.terra_remote = seam.get("terra_remote", PRAGMATICA_REMOTE) if seam else PRAGMATICA_REMOTE
         self.cleanups = []  # run in reverse on EVERY exit path (finally) and by the termination handlers
         self.run_dir = self.user = None
         self.uid = self.gid = self.lock = None
@@ -252,24 +257,24 @@ def git(ctx, *args, cwd=None, ok=(0,), what=None):
     return run(ctx, [ctx.tool("git")] + list(args), cwd=cwd, ok=ok, what=what or "git " + args[0])
 
 
-def mirror_trusted(ctx):
+def mirror_trusted(ctx, mirror=MIRROR):
     """MIRROR: absent -> created here as root (git init --bare); present -> every entry root-owned, not group/other-writable, no link, else refused."""
-    if not os.path.lexists(ctx.p(MIRROR)):
+    if not os.path.lexists(ctx.p(mirror)):
         os.makedirs(ctx.p(STATE), mode=0o755, exist_ok=True)
         os.chmod(ctx.p(STATE), 0o755)
-        git(ctx, "init", "--bare", "-q", "--initial-branch=main", ctx.p(MIRROR))
-    tree_trusted(ctx, MIRROR, links=False)
+        git(ctx, "init", "--bare", "-q", "--initial-branch=main", ctx.p(mirror))
+    tree_trusted(ctx, mirror, links=False)
 
 
-def update_mirror(ctx):
+def update_mirror(ctx, mirror=MIRROR, remote=None, refspec="+refs/heads/main:refs/heads/main"):
     """the objects the mirror already holds are verified BEFORE anything is fetched (a damaged one also breaks the fetch, and that is a refusal too); what the fetch
     brings is verified by git as it arrives (transfer.fsckObjects)."""
-    mirror_trusted(ctx)
-    r = git(ctx, "--git-dir=" + ctx.p(MIRROR), "fsck", "--full", "--no-dangling", ok=tuple(range(0, 256)), what="git fsck")
+    mirror_trusted(ctx, mirror)
+    r = git(ctx, "--git-dir=" + ctx.p(mirror), "fsck", "--full", "--no-dangling", ok=tuple(range(0, 256)), what="git fsck")
     if r.returncode != 0:
         raise Refuse("the mirror fails git fsck --full (a tampered or damaged object): %s" % (r.stderr or r.stdout).decode("utf-8", "replace").strip()[-200:])
-    git(ctx, "-c", "transfer.fsckObjects=true", "--git-dir=" + ctx.p(MIRROR), "fetch", "--no-tags", "--force", ctx.remote, "+refs/heads/main:refs/heads/main", what="git fetch main")
-    mirror_trusted(ctx)  # what the fetch wrote is root's too; the walk is cheap and the next reader is the checkout
+    git(ctx, "-c", "transfer.fsckObjects=true", "--git-dir=" + ctx.p(mirror), "fetch", "--no-tags", "--force", remote or ctx.remote, refspec, what="git fetch " + refspec)
+    mirror_trusted(ctx, mirror)  # what the fetch wrote is root's too; the walk is cheap and the next reader is the checkout
 
 
 def on_main(ctx, sha):
@@ -308,18 +313,37 @@ def toolchain(ctx):
     return TOOLS_ROOT + "/" + names["maven"], TOOLS_ROOT + "/" + names["java"]
 
 
+def terra_cache_valid(ctx, pin):
+    """TERRA CACHE: STATE/terra/<pin> is used only when its whole tree is root-owned, not group/other-writable, link-free outside itself, and the pin it records
+    (SOURCE-SHA, written by ci/terra-build.sh) is its own name. Anything else is removed (the caller rebuilds); it is never used."""
+    cache = TERRA_ROOT + "/" + pin
+    if not os.path.lexists(ctx.p(cache)):
+        return False
+    try:
+        tree_trusted(ctx, cache, links=True)
+        recorded = read_trusted(ctx, cache + "/SOURCE-SHA").decode().strip()
+        if recorded != pin or not os.path.isfile(ctx.p(cache + "/SHA256SUMS")):
+            raise Refuse("the cache %s records pin %r" % (cache, recorded))
+        return True
+    except Refuse as e:
+        print("update: terra cache %s refused (%s); it is rebuilt" % (cache, e), flush=True)
+        shutil.rmtree(ctx.p(cache), ignore_errors=True)
+        if os.path.lexists(ctx.p(cache)):
+            os.remove(ctx.p(cache))
+        return False
+
+
 def inputs_trusted(ctx, sha):
-    """INPUTS: everything the build reads that is not the checkout: the maven and java trees, the frozen Terra repository. Returns (maven home, java home, tail)."""
+    """INPUTS: everything the build reads that is not the checkout: the maven and java trees and the Terra cache. Returns (maven, java, pin, True when the cache is usable)."""
     maven, java = toolchain(ctx)
     pin = read_trusted(ctx, ctx.run_dir + "/root-src/v2/ci/terra-pin").decode().strip()
     if not SHA.fullmatch(pin):
         raise Refuse("v2/ci/terra-pin at %s is not a 40-hex sha" % sha)
-    tail = TERRA_ROOT + "/terra-" + pin[:12]
-    for tree in (maven, java, tail):
+    for tree in (maven, java):
         if not os.path.isdir(ctx.p(tree)):
-            raise Refuse("%s is absent (the owner places it once; see the update runbook)" % tree)
+            raise Refuse("%s is absent (temper-provision installs the toolchain)" % tree)
         tree_trusted(ctx, tree, links=True)
-    return maven, java, tail
+    return maven, java, pin, terra_cache_valid(ctx, pin)
 
 
 # ---- 9 build user, build, collect -----------------------------------------------------------------------------------------------------------
@@ -368,30 +392,85 @@ def build_user_drop(ctx):
     ctx.user = ctx.uid = None
 
 
-def prepare_build(ctx, m2_dirs):
-    """fresh, root-created directories the build user owns; settings.xml is root's and read-only for it (the repository is fresh and empty: a different
-    run never shares a cached artifact, and the Terra tail is read-only)."""
+def prepare_dirs(ctx):
+    """fresh, root-created directories the build user owns (its home, the EMPTY maven repository, tmp, the terra stage); settings.xml is root's and read-only for it.
+    A different run never shares a cached artifact; the Terra cache is read-only."""
     settings = ctx.run_dir + "/settings.xml"
     with open(ctx.p(settings), "w") as f:
         f.write('<settings><localRepository>%s</localRepository></settings>\n' % ctx.p(ctx.run_dir + "/m2"))
     os.chmod(ctx.p(settings), 0o644)
-    for d in m2_dirs:
-        os.mkdir(ctx.p(ctx.run_dir + "/" + d), 0o755)
-    tree_trusted(ctx, ctx.run_dir + "/build-src", links=False)  # INPUTS: the checkout is root's, and nothing in it is writable by anyone else, until it is handed over
-    run(ctx, [ctx.tool("chown"), "-R", "%d:%d" % (ctx.uid, ctx.gid), ctx.p(ctx.run_dir + "/build-src")] + [ctx.p(ctx.run_dir + "/" + d) for d in m2_dirs], what="chown the build trees")
+    dirs = [ctx.p(ctx.run_dir + "/" + d) for d in ("home", "m2", "tmp", "terra-stage")]
+    for d in dirs:
+        os.mkdir(d, 0o755)
+    run(ctx, [ctx.tool("chown"), "-R", "%d:%d" % (ctx.uid, ctx.gid)] + dirs, what="chown the build directories")
     return settings
 
 
-def build(ctx, sha, maven, java, tail):
-    settings = prepare_build(ctx, ("home", "m2", "tmp"))
+def hand_over_checkout(ctx):
+    tree_trusted(ctx, ctx.run_dir + "/build-src", links=False)  # INPUTS: the checkout is root's, and nothing in it is writable by anyone else, until it is handed over
+    run(ctx, [ctx.tool("chown"), "-R", "%d:%d" % (ctx.uid, ctx.gid), ctx.p(ctx.run_dir + "/build-src")], what="chown the build checkout")
+
+
+def build(ctx, sha, maven, java, pin):
+    settings = ctx.run_dir + "/settings.xml"
+    hand_over_checkout(ctx)
     rd = ctx.p(ctx.run_dir)
     env = ["HOME=" + rd + "/home", "TMPDIR=" + rd + "/tmp", "LC_ALL=C", "JAVA_HOME=" + ctx.p(java), "PATH=%s/bin:%s/bin:%s" % (ctx.p(java), ctx.p(maven), FIXED_PATH)]
     mvn = [ctx.p(maven) + "/bin/mvn", "-B", "-f", "v2/pom.xml", "clean", "verify", "-DskipTests", "-Dtemper.tip=" + sha, "-Dmaven.repo.local=" + rd + "/m2",
-           "-Dmaven.repo.local.tail=" + ctx.p(tail), "-s", ctx.p(settings), "-gs", ctx.p(settings)]
+           "-Dmaven.repo.local.tail=" + ctx.p(TERRA_ROOT + "/" + pin), "-s", ctx.p(settings), "-gs", ctx.p(settings)]
     argv = [ctx.tool("setpriv"), "--reuid=%d" % ctx.uid, "--regid=%d" % ctx.gid, "--clear-groups", ctx.tool("env"), "-i"] + env + mvn
     r = run(ctx, argv, cwd=rd + "/build-src", timeout=BUILD_SECONDS, ok=(0, 1, 2, 3), what="the build")
     if r.returncode != 0:
         raise Failed("the build failed (rc %d): %s" % (r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace").strip()[-400:]))
+
+
+def copy_tree(ctx, src_rel, base, dest):
+    """a tree of the (dead) build user's into `dest` (root's): directories and regular files only, nothing followed, a link or special file is a failure."""
+    src = ctx.p(base + "/" + src_rel)
+    os.mkdir(ctx.p(dest), 0o755)
+    for here, dirs, files in os.walk(src, followlinks=False):
+        target = ctx.p(dest) + here[len(src):]
+        for name in dirs:
+            st = os.lstat(os.path.join(here, name))
+            if not stat.S_ISDIR(st.st_mode):
+                raise Failed("%s is a link in the build output" % os.path.join(here, name)[len(ctx.root):])
+            os.mkdir(os.path.join(target, name), 0o755)
+        for name in files:
+            full = os.path.join(here, name)
+            if not stat.S_ISREG(os.lstat(full).st_mode):
+                raise Failed("%s is not a regular file in the build output" % full[len(ctx.root):])
+            fd = os.open(full, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            with os.fdopen(fd, "rb") as f, open(os.path.join(target, name), "xb") as out:
+                shutil.copyfileobj(f, out)
+            os.chmod(os.path.join(target, name), 0o644)
+
+
+def build_terra(ctx, pin, maven, java):
+    """TERRA: the tail the build reads is built here, not placed by hand: the pin is verified in the root-owned Pragmatica mirror, ci/terra-build.sh (root's checkout)
+    runs as the build user over a clone of that mirror, root copies the result into STATE/terra/<pin> (a new root-created directory renamed into place)."""
+    stage("terra")
+    ref = "refs/tags/archive/temper-v2-terra-" + pin[:12]
+    update_mirror(ctx, PRAGMATICA, ctx.terra_remote, "+%s:%s" % (ref, ref))
+    git(ctx, "--git-dir=" + ctx.p(PRAGMATICA), "merge-base", "--is-ancestor", pin, ref, what="the terra pin is on " + ref)
+    settings = ctx.run_dir + "/settings.xml"
+    rd, stage_dir = ctx.p(ctx.run_dir), ctx.p(ctx.run_dir + "/terra-stage")
+    env = ["HOME=" + rd + "/home", "TMPDIR=" + rd + "/tmp", "LC_ALL=C", "JAVA_HOME=" + ctx.p(java), "PATH=%s/bin:%s/bin:%s" % (ctx.p(java), ctx.p(maven), FIXED_PATH),
+           "TERRA_REPO=" + ctx.p(PRAGMATICA), "TERRA_REF=" + ref, "TERRA_WORK=" + stage_dir + "/src", "MVN=" + ctx.p(maven) + "/bin/mvn", "TERRA_MVN_ARGS=-s %s -gs %s" % (ctx.p(settings), ctx.p(settings)),
+           "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=" + ctx.p(PRAGMATICA)]
+    script = ctx.p(ctx.run_dir + "/root-src/v2/ci/terra-build.sh")
+    argv = [ctx.tool("setpriv"), "--reuid=%d" % ctx.uid, "--regid=%d" % ctx.gid, "--clear-groups", ctx.tool("env"), "-i"] + env + ["/bin/bash", script,
+            ctx.p(ctx.run_dir + "/root-src/v2/ci/terra-pin"), stage_dir + "/out"]
+    r = run(ctx, argv, cwd=stage_dir, timeout=BUILD_SECONDS, ok=(0, 1, 2, 3), what="the terra build")
+    if r.returncode != 0:
+        raise Failed("the terra build failed (rc %d): %s" % (r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace").strip()[-400:]))
+    kill_user(ctx, ctx.uid, ctx.gid)
+    fresh = TERRA_ROOT + "/" + pin + ".new"
+    os.makedirs(ctx.p(TERRA_ROOT), mode=0o755, exist_ok=True)
+    shutil.rmtree(ctx.p(fresh), ignore_errors=True)
+    copy_tree(ctx, "terra-stage/out", ctx.run_dir, fresh)
+    if read_trusted(ctx, fresh + "/SOURCE-SHA").decode().strip() != pin:
+        raise Failed("the built terra repository does not record pin %s" % pin)
+    os.rename(ctx.p(fresh), ctx.p(TERRA_ROOT + "/" + pin))
 
 
 def open_below(ctx, base, rel, directory=False):
@@ -451,9 +530,9 @@ def collect(ctx, sha):
 
 # ---- 10 install, 11 verify ------------------------------------------------------------------------------------------------------------------
 
-def provision_argv(ctx, conf, sha):
-    argv = [ctx.tool("python3"), "-IS", ctx.p(ctx.run_dir + "/root-src/ops/v2/provision/temper-provision"), "--src", ctx.p(ctx.run_dir + "/root-src"), "--tip", sha,
-            "--host", conf["host"][0], "--q0", conf["q0"][0], "--digest", conf["digest"][0], "--login-key", conf["login-key"][0], "--live"]
+def provision_args(ctx, conf, sha):
+    argv = ["--src", ctx.p(ctx.run_dir + "/root-src"), "--tip", sha, "--host", conf["host"][0], "--q0", conf["q0"][0], "--digest", conf["digest"][0],
+            "--login-key", conf["login-key"][0], "--live"]
     for key in ("tunnel-key", "through"):
         if key in conf:
             argv += ["--" + key, conf[key][0]]
@@ -463,6 +542,22 @@ def provision_argv(ctx, conf, sha):
         for value in conf.get(key, []):
             argv += ["--" + key, value]
     return argv
+
+
+def provision_argv(ctx, conf, sha):
+    return [ctx.tool("python3"), "-IS", ctx.p(ctx.run_dir + "/root-src/ops/v2/provision/temper-provision")] + provision_args(ctx, conf, sha)
+
+
+def conf_parsed(ctx, conf, sha):
+    """CONF values: every one goes through temper-provision's OWN argument parser (parse(), loaded from root's checkout of the commit that will run), not a second one
+    written here. A value it refuses is a refusal before anything is built."""
+    sys.dont_write_bytecode = True
+    path = ctx.p(ctx.run_dir + "/root-src/ops/v2/provision/temper-provision")
+    loader = importlib.machinery.SourceFileLoader("temper_provision", path)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("temper_provision", loader))
+    loader.exec_module(module)
+    if not hasattr(module.parse(provision_args(ctx, conf, sha)), "tip"):
+        raise Refuse("%s holds a value temper-provision's own argument parser refuses" % CONF)
 
 
 def install_env(ctx):
@@ -558,20 +653,25 @@ def stage(name):
     print("update: " + name, flush=True)
 
 
-def prepare(ctx, sha):
+def prepare(ctx, sha, conf):
     stage("mirror")
     update_mirror(ctx)
     on_main(ctx, sha)
     make_run_dir(ctx)
     clone_at(ctx, ctx.run_dir + "/root-src", sha)
     clone_at(ctx, ctx.run_dir + "/build-src", sha)
+    conf_parsed(ctx, conf, sha)
     return inputs_trusted(ctx, sha)
 
 
 def built(ctx, sha, inputs):
     stage("build")
+    maven, java, pin, cached = inputs
     build_user_create(ctx)
-    build(ctx, sha, *inputs)
+    prepare_dirs(ctx)
+    if not cached:
+        build_terra(ctx, pin, maven, java)
+    build(ctx, sha, maven, java, pin)
     kill_user(ctx, ctx.uid, ctx.gid)
     out = collect(ctx, sha)
     build_user_drop(ctx)
@@ -606,7 +706,7 @@ def execute(ctx, argv, env, sha):
         conf = read_conf(ctx)
         ctx.lock = take_lock(ctx)
         sweep(ctx)
-        out = built(ctx, sha, prepare(ctx, sha))
+        out = built(ctx, sha, prepare(ctx, sha, conf))
     except (Refuse, OSError) as e:
         print("REFUSED: %s; nothing was installed" % e)
         return 3

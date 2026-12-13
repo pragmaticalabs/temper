@@ -113,7 +113,7 @@ class UpdateInstallTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"absent", "foreign", "group-writable-dir", "unknown-key", "no-host", "two-hosts", "bad-line"})
+    @ValueSource(strings = {"absent", "foreign", "group-writable-dir", "unknown-key", "no-host", "two-hosts", "bad-line", "value-refused-by-the-provisioners-parser"})
     void aConfThatIsAbsentForeignWritableOrMalformedRefusesBeforeAnyToolRuns(String how) throws Exception {
         var fx = new UpdateFixture(tmp, false);
         var conf = fx.root.resolve("etc/temper/update.conf");
@@ -126,7 +126,8 @@ class UpdateInstallTest {
             case "unknown-key" -> Files.writeString(conf, text + "sudo-args --evil\n");
             case "no-host" -> Files.writeString(conf, text.replace("host testhost\n", ""));
             case "two-hosts" -> Files.writeString(conf, text + "host other\n");
-            default -> Files.writeString(conf, text + "q0 8G extra\n");
+            case "bad-line" -> Files.writeString(conf, text + "q0 8G extra\n");
+            default -> Files.writeString(conf, text.replace("q0 8G", "q0 BAD"));
         }
 
         var r = fx.run(fx.main());

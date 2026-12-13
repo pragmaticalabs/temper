@@ -1,13 +1,30 @@
 #!/usr/bin/env python3
 import os, sys
-src = sys.argv[sys.argv.index("--src") + 1]
-root = src.split("/var/lib/temper-update")[0]
-st = os.path.join(os.path.dirname(root), "state")
-open(st + "/install.log", "a").write("temper-provision " + " ".join(a.replace(root, "<R>") for a in sys.argv[1:]) + " SUDO_USER=" + os.environ.get("SUDO_USER", "") + "\n")
-open(st + "/install.log", "a").write("tupd accounts at provision: %d\n" % sum(1 for l in open(root + "/etc/passwd") if l.startswith("tupd-")))
-open(st + "/install.log", "a").write("out: " + " ".join(sorted(os.listdir(os.path.dirname(src) + "/out"))) + "\n")
-if os.path.exists(st + "/provision-fail"):
-    sys.exit(4)
-tip = sys.argv[sys.argv.index("--tip") + 1]
-if not os.path.exists(st + "/ledger-skip"):
-    open(root + "/etc/temper/ledger", "a").write("2026-12-13T00:00:00Z provision aa bb cc %s\n" % tip)
+
+
+def parse(argv):
+    """stand-in for the provisioner's own parse(): refuses the value BAD (like its argument checks refuse a bad value); returns an object with .tip"""
+    class A: pass
+    a = A()
+    a.tip = argv[argv.index("--tip") + 1]
+    return None if "BAD" in argv else a
+
+
+def main():
+    src = sys.argv[sys.argv.index("--src") + 1]
+    root = src.split("/var/lib/temper-update")[0]
+    st = os.path.join(os.path.dirname(root), "state")
+    log = open(st + "/install.log", "a")
+    log.write("temper-provision " + " ".join(a.replace(root, "<R>") for a in sys.argv[1:]) + " SUDO_USER=" + os.environ.get("SUDO_USER", "") + "\n")
+    log.write("tupd accounts at provision: %d\n" % sum(1 for l in open(root + "/etc/passwd") if l.startswith("tupd-")))
+    log.write("out: " + " ".join(sorted(os.listdir(os.path.dirname(src) + "/out"))) + "\n")
+    log.close()
+    if os.path.exists(st + "/provision-fail"):
+        sys.exit(4)
+    tip = sys.argv[sys.argv.index("--tip") + 1]
+    if not os.path.exists(st + "/ledger-skip"):
+        open(root + "/etc/temper/ledger", "a").write("2026-12-13T00:00:00Z provision aa bb cc %s\n" % tip)
+
+
+if __name__ == "__main__":
+    main()

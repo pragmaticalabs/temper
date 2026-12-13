@@ -16,8 +16,8 @@ printf 'host testhost\nq0 8G\ndigest %s\nlogin-key /etc/temper/login.pub\nadmin 
 : > "$R/etc/temper/ledger"
 printf 'root /usr/local/lib/temper-tools\nprovisioned mvn java git\nmaven apache-maven-t https://x sha512:0\njava zulu-t https://x sha256:0\n' > "$UPD/provision/toolchain"
 TOOLS=$R/usr/local/lib/temper-tools
-mkdir -p "$TOOLS/apache-maven-t/bin" "$TOOLS/zulu-t/bin" "$R/var/lib/temper-update/terra/terra-aaaaaaaaaaaa/repo"
-echo jar > "$R/var/lib/temper-update/terra/terra-aaaaaaaaaaaa/repo/x.jar"; echo java > "$TOOLS/zulu-t/bin/java"; chmod 755 "$TOOLS/zulu-t/bin/java"
+mkdir -p "$TOOLS/apache-maven-t/bin" "$TOOLS/zulu-t/bin"
+echo java > "$TOOLS/zulu-t/bin/java"; chmod 755 "$TOOLS/zulu-t/bin/java"
 # ---- fake mvn: logs, then writes the four artifacts the recipe builds (switches in state/: mvn-fail, mvn-sleep, mvn-symlink)
 cat > "$TOOLS/apache-maven-t/bin/mvn" <<'EOF'
 #!/bin/sh
@@ -134,16 +134,19 @@ echo 4242 > "$ST/pid-temperd"; echo 4343 > "$ST/pid-agent"; : > "$ST/journal"
 # ---- the remote
 G="git -c user.name=t -c user.email=t@t -c commit.gpgsign=false"
 W=$D/seed; mkdir -p "$W"; git init -q --initial-branch=main "$W"
-commit() { mkdir -p "$W/ops/v2/provision" "$W/v2/ci"; cp "$(dirname "$0")/fake-provision" "$W/ops/v2/provision/temper-provision"; chmod 755 "$W/ops/v2/provision/temper-provision"
-  printf 'a%.0s' $(seq 40) > "$W/v2/ci/terra-pin"; echo "$1" > "$W/v2/pom.xml"; ( cd "$W" && git add -A && $G commit -q -m "$1" && git rev-parse HEAD ); }
+# the "pragmatica" remote: one commit (the terra pin) under the archive tag the script fetches
+TW=$D/terra-seed; mkdir -p "$TW"; git init -q --initial-branch=main "$TW"; echo terra > "$TW/t"; ( cd "$TW" && git add -A && $G commit -q -m terra && git tag -a -m t archive/temper-v2-terra-$(git rev-parse HEAD | cut -c1-12) )
+PIN=$(git -C "$TW" rev-parse HEAD); git clone -q --bare "$TW" "$D/terra.git"
+commit() { mkdir -p "$W/ops/v2/provision" "$W/v2/ci"; cp "$(dirname "$0")/fake-terra-build.sh" "$W/v2/ci/terra-build.sh"; chmod 755 "$W/v2/ci/terra-build.sh"; cp "$(dirname "$0")/fake-provision" "$W/ops/v2/provision/temper-provision"; chmod 755 "$W/ops/v2/provision/temper-provision"
+  echo "$PIN" > "$W/v2/ci/terra-pin"; echo "$1" > "$W/v2/pom.xml"; ( cd "$W" && git add -A && $G commit -q -m "$1" && git rev-parse HEAD ); }
 c1=$(commit one); git -C "$W" checkout -q -b side; s1=$(commit side); git -C "$W" checkout -q main; c2=$(commit two)
 git clone -q --bare "$W" "$D/remote.git"
-printf 'base=%s\nmain=%s\nside=%s\n' "$c1" "$c2" "$s1" > "$D/shas"
+printf 'base=%s\nmain=%s\nside=%s\npin=%s\n' "$c1" "$c2" "$s1" "$PIN" > "$D/shas"
 # the running processes' evidence the verify step reads (proc is under the fake root)
 mkdir -p "$R/proc/4242" "$R/proc/4343"; ln -s "/srv/temper/controller-$c2" "$R/proc/4242/cwd"
 for c in $c1 $c2; do echo "7f /srv/temper/controller-$c/lib/x.jar" >> "$R/proc/4242/maps"; echo "7f /home/temper/.temper/agent-$c/agent.jar" >> "$R/proc/4343/maps"; done
 uid=$(id -u)
-printf '{"root": "%s", "tools": "%s", "uid": %s, "foreign": [], "remote": "%s", "ready_seconds": 2}\n' "$R" "$T" "$uid" "$D/remote.git" > "$D/seam.json"
+printf '{"root": "%s", "tools": "%s", "uid": %s, "foreign": [], "remote": "%s", "terra_remote": "%s", "ready_seconds": 2}\n' "$R" "$T" "$uid" "$D/remote.git" "$D/terra.git" > "$D/seam.json"
 if [ "$mode" = premirror ]; then
   mkdir -p "$R/var/lib/temper-update"; git init -q --bare --initial-branch=main "$R/var/lib/temper-update/temper.git"
   git --git-dir="$R/var/lib/temper-update/temper.git" fetch -q --no-tags "$D/remote.git" +refs/heads/main:refs/heads/main
