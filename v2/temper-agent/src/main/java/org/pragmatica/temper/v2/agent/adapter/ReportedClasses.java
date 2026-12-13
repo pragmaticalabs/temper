@@ -16,11 +16,10 @@ import static org.pragmatica.lang.Result.success;
 
 
 /// The reports a run wrote under `root` (after its [LaunchMarker], `ReportCounter`'s rule), one [ReportedClass] per report file (the input of ReportedSet): the file's name, the
-/// `classname` of its first testcase (none for a report without one) and the number of its testcases. A report that cannot be
+/// number of its testcases (a report's identity is its file name; its `classname` attribute is not read). A report that cannot be
 /// read fails the whole read: a missing report is never made up from an unreadable one.
 public sealed interface ReportedClasses {
     String TESTCASE = "testcase";
-    String CLASSNAME = "classname";
 
     static Result<List<ReportedClass>> read(Path root, LaunchMarker marker) {
         return ReportCounter.reports(root, marker).flatMap(reports -> Result.allOf(reports.stream()
@@ -72,18 +71,14 @@ public sealed interface ReportedClasses {
                                      : success(false));
     }
 
-    /// What the events of one report showed so far: the first testcase's classname, the testcase count, a DOCTYPE.
+    /// What the events of one report showed so far: the testcase count, a DOCTYPE.
     final class Seen {
-        private String classname = "";
         private int testcases;
         private boolean doctype;
 
         boolean see(int kind, XMLStreamReader reader) {
             doctype = doctype || kind == XMLStreamConstants.DTD;
             if (kind == XMLStreamConstants.START_ELEMENT && TESTCASE.equals(reader.getLocalName())) {
-                classname = testcases == 0
-                            ? option(reader.getAttributeValue(null, CLASSNAME)).or("")
-                            : classname;
                 testcases++;
             }
 
@@ -93,7 +88,7 @@ public sealed interface ReportedClasses {
         Result<ReportedClass> reported(Path report) {
             return doctype
                    ? Malformed.malformed("report " + report, "a DOCTYPE is not allowed").result()
-                   : success(ReportedClass.reportedClass(fileName(report), classname, testcases));
+                   : success(ReportedClass.reportedClass(fileName(report), testcases));
         }
     }
 
