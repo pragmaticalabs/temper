@@ -135,13 +135,15 @@ final class ProvisionFixture {
         Files.createDirectories(src.resolve("ops/v2/provision/terms"));
         Files.writeString(src.resolve("ops/v2/provision/terms/" + HOST + ".toml"), TERMS);
         Files.writeString(src.resolve("ops/v2/provision/mirrors.txt"), "pragmaticalabs/pragmatica\npragmaticalabs/temper\n");
+        Files.createDirectories(src.resolve("ops/v2/install"));
+        Files.writeString(src.resolve("ops/v2/install/temper-update"), "#!/usr/bin/python3 -I\n# temper-update, stand-in\n");
         writeToolchain();
         writeSeedHost();
         Files.createDirectories(src.resolve("v2/temper-terms/src/main/python"));  // the tree `temper-install terms` installs under LIB/terms; the provisioner installs it before seed-host
         Files.writeString(src.resolve(TERMS_PROGRAM), "#!/usr/bin/python3 -I\n# temper-terms, stand-in\n");
 
         for (var exe : List.of(gate.resolve("temper-gate"), gate.resolve("lib/drift-read"), gate.resolve("lib/controller-hosts"), src.resolve("ops/v2/lib/root-io"),
-                               src.resolve("ops/v2/provision/temper-provision"), src.resolve(TERMS_PROGRAM))) {
+                               src.resolve("ops/v2/provision/temper-provision"), src.resolve(TERMS_PROGRAM), src.resolve("ops/v2/install/temper-update"))) {
             Files.setPosixFilePermissions(exe, PosixFilePermissions.fromString("rwxr-xr-x"));
         }
 
@@ -454,7 +456,8 @@ final class ProvisionFixture {
         tool("visudo", helpCase("visudo") + """
                 f=$3
                 if [ -e "$PROVISION_ROOT/etc/sudoers.d/temper-gate" ]; then fin=final-present; else fin=final-absent; fi
-                if [ $# -ge 3 ]; then echo "visudo copy $fin $f" >> "$TRACE"; else echo "visudo whole $fin" >> "$TRACE"; [ -e "$WORK/visudo.rejectwhole" ] && exit 1; exit 0; fi
+                if [ $# -ge 3 ]; then echo "visudo copy $fin $f" >> "$TRACE"; else echo "visudo whole $fin" >> "$TRACE"; [ -e "$WORK/visudo.rejectwhole" ] && exit 1; { [ -e "$WORK/visudo.rejectwholeupdate" ] && [ -e "$PROVISION_ROOT/etc/sudoers.d/temper-update" ]; } && exit 1; exit 0; fi
+                case "$f" in */temper-update) [ -e "$WORK/visudo.rejectupdate" ] && exit 1;; esac
                 [ -e "$WORK/visudo.reject" ] && exit 1
                 [ -f "$f" ] || exit 1
                 grep -q aether "$f" && exit 1

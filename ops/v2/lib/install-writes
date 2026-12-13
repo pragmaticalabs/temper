@@ -12,10 +12,10 @@
 # the next row is a literal of ops/v2/provision/docker-root (the one definition); InstallWritesCoverageTest.theDataRootRowEqualsTheOneDefinition is red when they differ
 /var/lib/temper-docker top seed-host
 /home/temper/.temper/out top seed-host
-/etc/passwd top provision
-/etc/group top provision
-/etc/shadow top provision
-/etc/gshadow top provision
+/etc/passwd top provision,temper-update
+/etc/group top provision,temper-update
+/etc/shadow top provision,temper-update
+/etc/gshadow top provision,temper-update
 /etc/subuid top provision
 /etc/subgid top provision
 /var/lib/systemd/linger/temper top provision
@@ -24,6 +24,11 @@
 /etc/ssh/sshd_config.d/90-temper-login.conf top provision
 /etc/ssh/authorized_keys/temper top provision
 /etc/sudoers.d/temper-gate top provision
+# the password-free update (owner ruling 2026-12-13): the drop-in is the provisioner's; the rest is temper-update's own, run as root with the mirror, the per-run work area and the
+# frozen Terra repositories below STATE, and the throwaway build account (the four account files, as seed-host's useradd)
+/etc/sudoers.d/temper-update top provision
+/var/lib/temper-update tree temper-update
+/run/temper-update.lock top temper-update
 /run/temper-provision tree provision
 /srv/temper tree temper-install,seed-host
 /etc/systemd/system/temper.slice top seed-host
