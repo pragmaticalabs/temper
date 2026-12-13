@@ -353,4 +353,15 @@ class UpdateInstallTest {
         assertThat(r.rc()).as("<<failed poll rc>> %s", r.out()).isEqualTo(4);
         assertThat(r.out()).as("<<failed poll named>>").contains("failed poll");
     }
+
+    @Test
+    void aPollFailureLoggedOnlyByTheOldAgentProcessDoesNotFailTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("journal"), "Dec 13 java[1311]: poll failed: No answer from the controller: ConnectException\n");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<old agent's poll failure rc>> %s", r.out()).isZero();
+    }
 }

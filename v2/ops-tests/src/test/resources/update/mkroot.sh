@@ -152,7 +152,9 @@ shift 3; exec "$@"
 EOF
 w journalctl <<'EOF'
 #!/bin/sh
-D=$(cd "$(dirname "$0")/.." && pwd); cat "$D/state/journal" 2>/dev/null; exit 0
+D=$(cd "$(dirname "$0")/.." && pwd); P=
+for a in "$@"; do case "$a" in _PID=*) P=${a#_PID=};; _UID=*|-b|--no-pager|-u|user@*|--since|-60s) ;; *) echo "fake journalctl: unknown argument $a" >&2; exit 2;; esac; done
+if [ -n "$P" ]; then grep "\\[$P\\]" "$D/state/journal" 2>/dev/null; else cat "$D/state/journal" 2>/dev/null; fi; exit 0
 EOF
 echo 4242 > "$ST/pid-temperd"; echo 4343 > "$ST/pid-agent"; : > "$ST/journal"
 # ---- the remote
