@@ -71,23 +71,6 @@ public sealed interface ManifestError extends Cause {
                                                                                            LegacyJunit::new);
     }
 
-    /// An expected test class whose own `@DisplayName` is blank (m1-design §2.4 rule 5): surefire would report an empty
-    /// `classname`, the protocol refuses a blank entry name, and JUnit treats it as a configuration error; `className`
-    /// is the first such class by module and binary name.
-    record BlankDisplayName(String module, String className, String message) implements ManifestError, Cause.Terminal {
-        public static final Fn2<BlankDisplayName, String, String> FACTORY = Causes.forTwoValues("Blank @DisplayName is not supported: module %s, class %s",
-                                                                                                BlankDisplayName::new);
-    }
-
-    /// Two or more runnable test classes of the selected modules report under one `<testcase classname>`
-    /// (m1-design §2.4 rule 5): a shared `@DisplayName`, or one equal to another class's binary name. Rows cannot tell
-    /// them apart, so one class's report would satisfy the other's entry, and across units the shared name would read
-    /// as a class reported twice (`ERROR(plan)`). `classNames` are their binary names, sorted and comma-separated.
-    record SharedDisplayName(String reportedName, String classNames, String message) implements ManifestError, Cause.Terminal {
-        public static final Fn2<SharedDisplayName, String, String> FACTORY = Causes.forTwoValues("Classes share @DisplayName '%s', which is not supported: %s",
-                                                                                                 SharedDisplayName::new);
-    }
-
     /// A reached, non-skipped test execution whose plugin version has no measured `<testcase classname>` naming
     /// ([ReportNaming]): absent, unparseable, qualified, or outside the measured bands.
     record UnsupportedPluginVersion(String module, String plugin, String version, String message) implements ManifestError, Cause.Terminal {

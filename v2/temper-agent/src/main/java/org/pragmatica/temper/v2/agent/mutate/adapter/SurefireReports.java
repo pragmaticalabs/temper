@@ -16,6 +16,7 @@ import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Unit;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.lang.utils.Causes;
+import org.pragmatica.temper.v2.agent.manifest.ReportIdentity;
 import org.pragmatica.temper.v2.agent.mutate.OwnRun;
 import org.pragmatica.temper.v2.agent.mutate.Reports;
 import org.pragmatica.temper.v2.agent.mutate.TestId;
@@ -81,12 +82,7 @@ public record SurefireReports(Path workspace) implements Reports {
     private static boolean isReport(Path path, BasicFileAttributes attributes) {
         return attributes.isRegularFile()
                && reportDirectory(path)
-               && path.getFileName()
-                      .toString()
-                      .startsWith("TEST-")
-               && path.getFileName()
-                      .toString()
-                      .endsWith(".xml");
+               && ReportIdentity.isReportFile(path.getFileName().toString());
     }
 
     private static boolean reportDirectory(Path file) {

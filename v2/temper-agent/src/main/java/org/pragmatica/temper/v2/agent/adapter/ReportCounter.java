@@ -17,6 +17,7 @@ import javax.xml.stream.XMLStreamReader;
 import org.pragmatica.lang.Cause;
 import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
+import org.pragmatica.temper.v2.agent.manifest.ReportIdentity;
 import org.pragmatica.temper.v2.agent.report.LaunchMarker;
 import org.pragmatica.temper.v2.agent.report.ReportScan;
 import org.pragmatica.temper.v2.agent.report.ReportUnreadable;
@@ -39,8 +40,6 @@ public sealed interface ReportCounter {
     String SUREFIRE = "surefire-reports";
     String FAILSAFE = "failsafe-reports";
     String TARGET = "target";
-    String PREFIX = "TEST-";
-    String SUFFIX = ".xml";
 
     static Result<Tally> tally(Path root, LaunchMarker marker) {
         return reports(root, marker).flatMap(reports -> tallied(root, reports));
@@ -85,9 +84,7 @@ public sealed interface ReportCounter {
     private static boolean isReportName(Path path) {
         var name = name(path);
 
-        return name.startsWith(PREFIX)
-               && name.endsWith(SUFFIX)
-               && inReportsDirectory(option(path.getParent()));
+        return ReportIdentity.isReportFile(name) && inReportsDirectory(option(path.getParent()));
     }
 
     private static boolean inReportsDirectory(Option<Path> directory) {
