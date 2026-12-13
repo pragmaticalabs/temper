@@ -124,7 +124,10 @@ class ControllerMarkerTest {
         var dest = fx.root.resolve(DEST);
         var aside = fx.root.resolve("srv/temper/controller-" + InstallFixture.OLD_TIP);
 
+        // a directory's own write bit is needed to rename it (its `..` entry; ZFS asks it even within one parent: g2 met EACCES), then a-w again as root-io left it
+        Files.setPosixFilePermissions(dest, java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x"));
         Files.move(dest, aside);
+        Files.setPosixFilePermissions(aside, java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x"));
         Files.createSymbolicLink(dest, Path.of("controller-" + InstallFixture.OLD_TIP));
         refusedUntouched(otherBuild(), "symlink");
         assertThat(Files.isSymbolicLink(dest)).isTrue();
