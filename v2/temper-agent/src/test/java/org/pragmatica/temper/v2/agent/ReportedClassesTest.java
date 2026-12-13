@@ -23,16 +23,16 @@ class ReportedClassesTest {
 
         var listed = ReportedClasses.read(root, EVERY).unwrap();
 
-        assertThat(listed).containsExactlyInAnyOrder(reportedClass("TEST-p.ATest.xml", 2),
-                                                     reportedClass("TEST-p.AIT.xml", 1),
-                                                     reportedClass("TEST-p.ATest$Inner.xml", 1));
+        assertThat(listed).containsExactlyInAnyOrder(reportedClass("TEST-p.ATest.xml", 2).unwrap(),
+                                                     reportedClass("TEST-p.AIT.xml", 1).unwrap(),
+                                                     reportedClass("TEST-p.ATest$Inner.xml", 1).unwrap());
     }
 
     @Test
     void aReportWithNoTestcaseIsListedWithNone() {
         ReportFixture.report(root, "m", "surefire", "p.BTest", 0);
 
-        assertThat(ReportedClasses.read(root, EVERY).unwrap()).containsExactly(reportedClass("TEST-p.BTest.xml", 0));
+        assertThat(ReportedClasses.read(root, EVERY).unwrap()).containsExactly(reportedClass("TEST-p.BTest.xml", 0).unwrap());
     }
 
     @Test

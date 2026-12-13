@@ -125,7 +125,7 @@ class ManifestRulesTest {
                                    .classes();
 
             // configured excludes replace the default **/*$*, so r's static member class is selected by its own path
-            assertThat(classes).containsExactlyInAnyOrder("p.FooSpec", "q.BarTest", "r.FastTest", "r.Outer", "s.TaggedTest");
+            assertThat(classes).containsExactlyInAnyOrder("p.FooSpec", "q.BarTest", "r.FastTest", "r.Outer$StaticTest", "s.TaggedTest");
         }
 
         @Test
@@ -222,7 +222,7 @@ class ManifestRulesTest {
 
         @Test
         void manifest_onlyNegations_selectEveryOtherClass_includingMemberAndItClasses() {
-            assertThat(selected("!ATest")).containsExactlyInAnyOrder("o.BTest", "o.CTest", "o.MyIT", "o.Plain");
+            assertThat(selected("!ATest")).containsExactlyInAnyOrder("o.BTest", "o.CTest", "o.CTest$Helper", "o.MyIT", "o.Plain");
         }
 
         @Test
@@ -415,7 +415,7 @@ class ManifestRulesTest {
                                    .classes();
 
             // a static class marked @Nested is an ordinary static member class to JUnit
-            assertThat(classes).containsExactlyInAnyOrder("k.OuterTest");
+            assertThat(classes).containsExactlyInAnyOrder("k.OuterTest", "k.OuterTest$StaticTest", "k.OuterTest$StaticNestedTest");
         }
 
         @Test
@@ -712,6 +712,17 @@ class ManifestRulesTest {
                                    .classes();
 
             assertThat(classes).containsExactly("t.VerifyTest");
+        }
+
+        /// A `$` is a legal character of a top-level class's own name: the identity is the class, never a cut of its name.
+        @Test
+        void manifest_keepsATopLevelClassWhoseNameContainsADollar_andCountsItsNestedClassUnderIt() {
+            var classes = new Run().module(module("m", surefire()),
+                                           testClass("t.Outer$Odd"),
+                                           testClass("t.Outer$Odd$In").nestedIn("t.Outer$Odd"))
+                                   .classes();
+
+            assertThat(classes).containsExactly("t.Outer$Odd");
         }
 
         /// A blank or shared `@DisplayName` names nothing now, so neither refuses the manifest.

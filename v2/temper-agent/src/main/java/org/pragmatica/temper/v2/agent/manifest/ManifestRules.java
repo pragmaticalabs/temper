@@ -30,12 +30,12 @@ import static org.pragmatica.lang.Option.some;
 ///   `@Nested` classes has no test method of its own, so it is not itself selected. Superclasses are followed across
 ///   the reactor, so a `@Nested` class of another module that a subclass in this module reaches is expected in
 ///   this module (R-6); only its discoveries through this module's classes count.
-/// - **Identity (CTO ruling 2026-12-13; smoke yuea1lzzlxu9):** an entry is the TOP-LEVEL class of a selected class
-///   ([ReportIdentity#topLevel(String)], the one function the reported side applies to its report files too): surefire and
-///   failsafe file every case of a nested class under the outer class's `TEST-<name>.xml`, and under 3.5.4 – 3.5.6 the
-///   `classname` of a case is the class's `@DisplayName` text, so neither a `@Nested` class nor a display name forms an
-///   identity. The plugin's effective version ([ReportNaming], per module and per runner) is still measured: any version
-///   outside the measured bands, or none, makes a non-skipped selection [ManifestOutcome.Unsupported]
+/// - **Identity (CTO ruling 2026-12-13; smoke yuea1lzzlxu9):** an entry is the class JUnit runs as a root
+///   ([ReportIdentity#of(ClassInfo, ClassIndex)]; the reported side reads the same identity from the report file's name):
+///   surefire and failsafe file every case of a `@Nested` class under its enclosing class's `TEST-<name>.xml`, and under
+///   3.5.4 – 3.5.6 the `classname` of a case is the class's `@DisplayName` text, so neither a `@Nested` class nor a display
+///   name forms an identity. The plugin's effective version ([ReportNaming], per module and per runner) is still measured:
+///   any version outside the measured bands, or none, makes a non-skipped selection [ManifestOutcome.Unsupported]
 ///   ([ManifestError.UnsupportedPluginVersion]), because the report file naming was measured under those versions only.
 /// - **Patterns (rule 2):** without `test`, the includes/excludes select the class; with `test`, it selects
 ///   at least one of the class's test methods ([SurefirePatterns]). When `test` names a method anywhere,
@@ -183,15 +183,19 @@ public sealed interface ManifestRules {
                    .filter(ManifestRules::isRunnableClass)
                    .flatMap(type -> expectation(type,
                                                 selection,
+                                                index,
                                                 keptMethods(type, selection, index, scan)).stream());
     }
 
     /// A class with a kept test method is expected; it is required when some kept method always reports.
-    private static Option<Expectation> expectation(ClassInfo type, ModuleSelection selection, List<TestMethod> kept) {
+    private static Option<Expectation> expectation(ClassInfo type,
+                                                    ModuleSelection selection,
+                                                    ClassIndex index,
+                                                    List<TestMethod> kept) {
         return kept.isEmpty()
                ? none()
                : some(Expectation.expectation(ManifestEntry.manifestEntry(selection.module().path(),
-                                                                          ReportIdentity.topLevel(type.binaryName()),
+                                                                          ReportIdentity.of(type, index),
                                                                           selection.runner()),
                                               type,
                                               kept.stream().anyMatch(Predicate.not(TestMethod::optional))));

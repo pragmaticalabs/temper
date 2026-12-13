@@ -18,7 +18,7 @@ class MissingClassFailsTest {
 
     @Test
     void aClassThatWasAskedForAndHasNoReportIsMissing() {
-        var result = manifestResult(ASKED, List.of(reportedClass("TEST-p.A.xml", 2)));
+        var result = manifestResult(ASKED, List.of(reportedClass("TEST-p.A.xml", 2).unwrap()));
 
         assertThat(result.missing()).containsExactly("p.B");
         assertThat(result.hasExpected()).isTrue();
@@ -26,14 +26,14 @@ class MissingClassFailsTest {
 
     @Test
     void aClassWhoseReportHoldsNoTestcaseIsMissingToo() {
-        var result = manifestResult(ASKED, List.of(reportedClass("TEST-p.A.xml", 2), reportedClass("TEST-p.B.xml", 0)));
+        var result = manifestResult(ASKED, List.of(reportedClass("TEST-p.A.xml", 2).unwrap(), reportedClass("TEST-p.B.xml", 0).unwrap()));
 
         assertThat(result.missing()).containsExactly("p.B");
     }
 
     @Test
     void everyClassReportedMeansNothingIsMissing() {
-        var result = manifestResult(ASKED, List.of(reportedClass("TEST-p.A.xml", 2), reportedClass("TEST-p.B.xml", 1)));
+        var result = manifestResult(ASKED, List.of(reportedClass("TEST-p.A.xml", 2).unwrap(), reportedClass("TEST-p.B.xml", 1).unwrap()));
 
         assertThat(result.missing()).isEmpty();
         assertThat(result.drift()).isEmpty();

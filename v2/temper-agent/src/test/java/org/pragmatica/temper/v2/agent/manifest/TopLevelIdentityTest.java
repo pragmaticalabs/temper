@@ -20,7 +20,7 @@ class TopLevelIdentityTest {
 
     /// The `classname` a case carries is never read, so the helper only keeps the shape of the smoke's reports readable.
     private static ReportedClass report(String file, String classname, int testcases) {
-        return ReportedClass.reportedClass(file, testcases);
+        return ReportedClass.reportedClass(file, testcases).unwrap();
     }
 
     @Test
@@ -57,11 +57,30 @@ class TopLevelIdentityTest {
         assertThat(result.missing()).containsExactly("p.Truncated");
     }
 
+    /// A static member class run by its own path is filed under its own report, which the expected side names too.
     @Test
-    void aNestedClassFileWhoseClassnameIsADisplayTextIsItsTopLevelClass() {
-        var result = manifestResult(asked("p.Outer"), List.of(report("TEST-p.Outer$Inner.xml", "Shown", 1)));
+    void aStaticMemberClassFileWhoseClassnameIsADisplayTextIsItsOwnIdentity() {
+        var result = manifestResult(asked("p.Outer$Static"), List.of(report("TEST-p.Outer$Static.xml", "Shown", 1)));
 
         assertThat(result.missing()).isEmpty();
         assertThat(result.drift()).isEmpty();
+    }
+
+    /// A `$` is a legal character of a top-level class's own name: no identity is cut at it.
+    @Test
+    void aTopLevelClassWhoseNameContainsADollarIsReportedByItsOwnFile() {
+        var result = manifestResult(asked("p.Outer$Odd", "p.Outer"),
+                                    List.of(report("TEST-p.Outer$Odd.xml", "p.Outer$Odd", 1)));
+
+        assertThat(result.missing()).containsExactly("p.Outer");
+        assertThat(result.drift()).isEmpty();
+    }
+
+    @Test
+    void aReportFileNotNamedTestNameXmlIsRefused_neverSkipped() {
+        for (var file : List.of("surefire.xml", "TEST-.xml", "TEST-p.A.txt", "p.A.xml", "")) {
+            assertThat(ReportedClass.reportedClass(file, 1).isFailure()).as(file).isTrue();
+        }
+        assertThat(ReportedClass.reportedClass("TEST-p.A.xml", 1).unwrap().identity()).isEqualTo("p.A");
     }
 }
