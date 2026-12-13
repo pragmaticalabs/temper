@@ -1,0 +1,192 @@
+package org.pragmatica.temper.v2.ops.update;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/// The install and verify half of `temper-update`: LIB move, controller, temperd (and its restart), agent, in that order and from the fresh `out` directory only; then the
+/// verification that what RUNS is the commit asked for (enforcers CONF: read_conf, ORDER: install, VERIFY: verify).
+class UpdateInstallTest {
+    @TempDir
+    Path tmp;
+
+    static String sha256(String text) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
+    // ---- the sequence --------------------------------------------------------------------------------------------------------------------
+
+    @Test
+    void theSequenceIsLibControllerTemperdRestartAgentThenVerifiedAndReadsOnlyTheFreshOutDirectory() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var r = fx.run(fx.main());
+        var sha = fx.main();
+        var log = fx.log("install.log");
+
+        assertThat(r.rc()).as("<<happy rc>> %s", r.out()).isZero();
+        assertThat(r.out()).as("<<happy says done>>").contains("DONE " + sha);
+
+        var provision = log.indexOf("temper-provision ");
+        var controller = log.indexOf("temper-install controller ");
+        var temperd = log.indexOf("temper-install temperd ");
+        var restart = log.indexOf("systemctl restart temperd.service");
+        var agent = log.indexOf("agent-install ");
+
+        assertThat(provision).as("<<the LIB move runs first>> %s", log).isNotNegative();
+        assertThat(controller).as("<<the controller follows the LIB move>>").isGreaterThan(provision);
+        assertThat(temperd).as("<<temperd follows the controller>>").isGreaterThan(controller);
+        assertThat(restart).as("<<the restart follows the temperd step: the link moved, the unit did not change>>").isGreaterThan(temperd);
+        assertThat(agent).as("<<the agent follows the restart>>").isGreaterThan(restart);
+        assertThat(log).as("<<the LIB move reads root's checkout and carries the conf's arguments, none from the caller>>")
+            .containsPattern("temper-provision --src <R>/var/lib/temper-update/work/run-[0-9a-f]{12}/root-src --tip " + sha + " --host testhost --q0 8G --digest d{64} --login-key /etc/temper/login.pub --live --admin siy SUDO_USER=siy");
+        assertThat(log).as("<<the controller is installed from out, with the digest of the built bytes>>")
+            .contains("/out/temperd-terra.zip --sha256 " + sha256("zip " + sha + "\n") + " --tip " + sha + " --live");
+        assertThat(log).as("<<temperd gets the toolchain's java home>>").contains("temper-install temperd --tip " + sha + " --java-home /usr/local/lib/temper-tools/zulu-t --live");
+        assertThat(log).as("<<the agent is installed as uid temper from out>>").contains("runuser -u temper")
+            .contains("/out/agent-" + sha + ".tar --sha256 " + sha256("agent " + sha + "\n") + " --live " + sha + " HOME=" + fx.root.resolve("home/temper"));
+        assertThat(log).as("<<no build user exists when the first installer runs>>").contains("tupd accounts at provision: 0");
+        assertThat(fx.log("tools.log").lines().filter(l -> l.startsWith("chown")).toList()).as("<<root's checkout is never handed to anyone>>").noneMatch(l -> l.contains("root-src"));
+    }
+
+    @Test
+    void aFailingInstallStepStopsTheSequenceThere() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.on("provision-fail");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<provision fails rc>> %s", r.out()).isEqualTo(4);
+        assertThat(fx.log("install.log")).as("<<nothing after a failed LIB move>>").doesNotContain("temper-install").doesNotContain("agent-install");
+        assertThat(fx.buildUsers()).as("<<no build user after a failed install>>").isEmpty();
+        assertThat(fx.workEntries()).as("<<no run directory after a failed install>>").isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"controller", "temperd"})
+    void aFailingTemperInstallSubcommandStopsBeforeTheRestartAndTheAgent(String sub) throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.on("install-fail-" + sub);
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<%s fails rc>> %s", sub, r.out()).isEqualTo(4);
+        assertThat(fx.log("install.log")).as("<<nothing after a failed %s>>", sub).doesNotContain("agent-install").doesNotContain("runuser");
+        assertThat(fx.log("install.log")).as("<<no restart after a failed %s>>", sub).doesNotContain("systemctl restart");
+    }
+
+    @Test
+    void aControllerThatNeverBecomesReadyFailsTheRunBeforeTheAgent() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.on("curl-fail");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<never ready rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<never ready names the health url>>").contains("/__terra/health/ready");
+        assertThat(fx.log("install.log")).as("<<the agent is not touched>>").doesNotContain("agent-install");
+    }
+
+    // ---- the conf ------------------------------------------------------------------------------------------------------------------------
+
+    @Test
+    void theConfsOptionalKeysReachTheLibMoveAndNothingElseDoes() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.root.resolve("etc/temper/update.conf"), Files.readString(fx.root.resolve("etc/temper/update.conf"))
+                                                                          + "tunnel-key /etc/temper/tunnel.pub\nmove 1\nthrough S3\nexception acct:group:grp:1234\n");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<optional keys rc>> %s", r.out()).isZero();
+        assertThat(fx.log("install.log")).as("<<optional keys forwarded>>").contains("--live --tunnel-key /etc/temper/tunnel.pub --through S3 --move --admin siy --exception acct:group:grp:1234 SUDO_USER=siy");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"absent", "foreign", "group-writable-dir", "unknown-key", "no-host", "two-hosts", "bad-line"})
+    void aConfThatIsAbsentForeignWritableOrMalformedRefusesBeforeAnyToolRuns(String how) throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var conf = fx.root.resolve("etc/temper/update.conf");
+        var text = Files.readString(conf);
+
+        switch (how) {
+            case "absent" -> Files.delete(conf);
+            case "foreign" -> fx.foreign("/etc/temper/update.conf");
+            case "group-writable-dir" -> fx.addMode(fx.root.resolve("etc/temper"), java.nio.file.attribute.PosixFilePermission.GROUP_WRITE);
+            case "unknown-key" -> Files.writeString(conf, text + "sudo-args --evil\n");
+            case "no-host" -> Files.writeString(conf, text.replace("host testhost\n", ""));
+            case "two-hosts" -> Files.writeString(conf, text + "host other\n");
+            default -> Files.writeString(conf, text + "q0 8G extra\n");
+        }
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<conf %s rc>> %s", how, r.out()).isEqualTo(3);
+        assertThat(fx.log("tools.log")).as("<<conf %s: no tool ran>>", how).isEmpty();
+        assertThat(fx.log("install.log")).as("<<conf %s: nothing installed>>", how).isEmpty();
+    }
+
+    // ---- verify: what RUNS is the commit asked for ------------------------------------------------------------------------------------------
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ledger-skip", "controller-link-wrong", "agent-link-wrong", "inactive"})
+    void aVerifyFailureIsAFailedRunNotASuccess(String how) throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        fx.on(how);
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<verify %s rc>> %s", how, r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<verify %s does not say DONE>>", how).doesNotContain("DONE");
+    }
+
+    @Test
+    void aTemperdWhoseRunningProcessStillHoldsTheOldControllerFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+        var maps = fx.root.resolve("proc/4242/maps");
+
+        Files.writeString(maps, "7f /srv/temper/controller-" + fx.shas.get("base") + "/lib/x.jar\n");
+        Files.delete(fx.root.resolve("proc/4242/cwd"));
+        Files.createSymbolicLink(fx.root.resolve("proc/4242/cwd"), Path.of("/srv/temper/controller-" + fx.shas.get("base")));
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<old controller still running rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<old controller named>>").contains("temperd's running process").contains("controller-" + fx.main());
+    }
+
+    @Test
+    void anAgentWhoseRunningProcessStillHoldsTheOldBundleFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.root.resolve("proc/4343/maps"), "7f /home/temper/.temper/agent-" + fx.shas.get("base") + "/agent.jar\n");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<old agent still running rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<old agent named>>").contains("the agent's running process");
+    }
+
+    @Test
+    void anAgentThatLogsAFailedPollAfterItsRestartFailsTheRun() throws Exception {
+        var fx = new UpdateFixture(tmp, false);
+
+        Files.writeString(fx.state.resolve("journal"), "Dec 13 temper-agent[4343]: poll failed: 502\n");
+
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<failed poll rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<failed poll named>>").contains("failed poll");
+    }
+}

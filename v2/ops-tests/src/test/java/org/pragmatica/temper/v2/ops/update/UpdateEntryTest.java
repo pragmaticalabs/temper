@@ -3,16 +3,19 @@ package org.pragmatica.temper.v2.ops.update;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.stream.Stream;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 /// Enforcers ARG (parse_sha), ENTRY (check_invocation) and ENV (check_env) of `ops/v2/install/temper-update`: what is refused before the script reads or writes anything.
 class UpdateEntryTest {
@@ -21,24 +24,24 @@ class UpdateEntryTest {
     @TempDir
     Path tmp;
 
-    static List<String[]> badArguments() {
-        return List.of(new String[] {},
-                       new String[] {SHA, SHA},
-                       new String[] {SHA, "extra"},
-                       new String[] {""},
-                       new String[] {"main"},
-                       new String[] {SHA.substring(1)},
-                       new String[] {SHA + "0"},
-                       new String[] {SHA.toUpperCase()},
-                       new String[] {SHA + ";id"},
-                       new String[] {"$(id)" + SHA.substring(5)},
-                       new String[] {"`id`" + SHA.substring(4)},
-                       new String[] {SHA + "\n"},
-                       new String[] {SHA + "\nid"},
-                       new String[] {SHA + " x"},
-                       new String[] {" " + SHA},
-                       new String[] {SHA.substring(0, 20) + " " + SHA.substring(21)},
-                       new String[] {"g123456789abcdef0123456789abcdef01234567"});
+    static Stream<Arguments> badArguments() {
+        return Stream.of(arguments((Object) new String[] {}),
+                       arguments((Object) new String[] {SHA, SHA}),
+                       arguments((Object) new String[] {SHA, "extra"}),
+                       arguments((Object) new String[] {""}),
+                       arguments((Object) new String[] {"main"}),
+                       arguments((Object) new String[] {SHA.substring(1)}),
+                       arguments((Object) new String[] {SHA + "0"}),
+                       arguments((Object) new String[] {SHA.toUpperCase()}),
+                       arguments((Object) new String[] {SHA + ";id"}),
+                       arguments((Object) new String[] {"$(id)" + SHA.substring(5)}),
+                       arguments((Object) new String[] {"`id`" + SHA.substring(4)}),
+                       arguments((Object) new String[] {SHA + "\n"}),
+                       arguments((Object) new String[] {SHA + "\nid"}),
+                       arguments((Object) new String[] {SHA + " x"}),
+                       arguments((Object) new String[] {" " + SHA}),
+                       arguments((Object) new String[] {SHA.substring(0, 20) + " " + SHA.substring(21)}),
+                       arguments((Object) new String[] {"g123456789abcdef0123456789abcdef01234567"}));
     }
 
     @ParameterizedTest

@@ -500,11 +500,11 @@ def install(ctx, conf, sha, out):
 
 
 def wait_ready(ctx, env):
-    for _ in range(READY_SECONDS):
+    for _ in range(int(ctx.seam["ready_seconds"]) if ctx.seam and "ready_seconds" in ctx.seam else READY_SECONDS):
         if run(ctx, [ctx.tool("curl"), "-fsS", "--max-time", "5", HEALTH], env=env, ok=(0, 6, 7, 22, 28, 56)).returncode == 0:
             return
         time.sleep(1)
-    raise Failed("temperd is not ready within %d s: %s" % (READY_SECONDS, HEALTH))
+    raise Failed("temperd is not ready: %s" % HEALTH)
 
 
 def show(ctx, *argv, env=None):
@@ -522,10 +522,10 @@ def holds(ctx, pid, needle):
     return any(needle in s for s in seen)
 
 
-def link_names(ctx, path, sha):
+def link_names(ctx, path, tree):
     target = os.readlink(ctx.p(path)) if os.path.islink(ctx.p(path)) else ""
-    if os.path.basename(target.rstrip("/")) not in ("controller-" + sha, "agent-" + sha):
-        raise Failed("%s -> %r, not the %s tree" % (path, target, sha))
+    if os.path.basename(target.rstrip("/")) != tree:
+        raise Failed("%s -> %r, not %s" % (path, target, tree))
 
 
 def verify(ctx, sha):
@@ -534,8 +534,8 @@ def verify(ctx, sha):
     if not lines or lines[-1][-1] != sha:
         raise Failed("the ledger's last provision line does not name %s" % sha)
     uid, home = temper_account(ctx)
-    link_names(ctx, "/srv/temper/controller", sha)
-    link_names(ctx, home + "/.temper/agent", sha)
+    link_names(ctx, "/srv/temper/controller", "controller-" + sha)
+    link_names(ctx, home + "/.temper/agent", "agent-" + sha)
     if show(ctx, "is-active", "temperd.service") != "active":
         raise Failed("temperd.service is not active")
     pid = show(ctx, "show", "-p", "MainPID", "--value", "temperd.service")

@@ -81,6 +81,9 @@ GATE_BROKER = LIB + "/gate/temper-gate"  # the one sudo target (bigbang-plan sec
 SUDOERS_DIR, SUDOERS = "/etc/sudoers.d", "/etc/sudoers.d/temper-gate"
 CHECK_DIR = "/run/temper-provision"  # root-owned 0700: the sudoers check copy (C-B5-GAPS2 Q5)
 SUDOERS_LINE = "%s ALL=(root) NOPASSWD: %s\n" % (TEMPER, GATE_BROKER)
+UPDATE_ENTRY = LIB + "/install/temper-update"  # the one root entrypoint of a password-free update (owner ruling 2026-12-13)
+SUDOERS_UPDATE = SUDOERS_DIR + "/temper-update"
+UPDATE_ARG = "^[0-9a-f]{40}$"  # sudoers' own regular-expression argument form: exactly one argument, 40 lowercase hex, matched whole by sudo before it runs anything
 INPUT_DIR = "/etc/temper"
 RECORD = INPUT_DIR + "/provisioned"  # "<name> <uid>" per uid this script created: the only proof a uid is ours
 SSHD_CONFIG, SSHD_DROPIN_DIR = "/etc/ssh/sshd_config", "/etc/ssh/sshd_config.d"
@@ -1181,6 +1184,49 @@ def act_sudoers(ctx, s):
         raise Failed("%s was written and the whole configuration check fails: %s" % (SUDOERS, e))
 
 
+def update_line(ctx):
+    """ENV/ARG at the rule: env_reset (the caller's environment never reaches root), no SETENV, a fixed secure_path, and the ONE argument sudo itself matches."""
+    return ("Defaults!%s env_reset, !setenv, secure_path=\"%s\"\n%s ALL=(root) NOPASSWD: %s %s\n" % (UPDATE_ENTRY, FIXED_PATH, owner_login(), UPDATE_ENTRY, UPDATE_ARG)).encode()
+
+
+def update_entry_present(ctx):
+    """ENTRY (install side): True when LIB holds the entrypoint and its whole chain is root-owned, not group/other-writable and link-free (root-io's walk refuses a link,
+    a foreign owner and a group/other-writable component; the leaf's own mode and owner are read here); False when absent; a bad chain or leaf is a REFUSE. The
+    entrypoint repeats the check itself at every start."""
+    if not exists(ctx, UPDATE_ENTRY):
+        return False
+    mode, uid = mode_of(ctx, UPDATE_ENTRY)
+    if uid != ctx.trusted_uid or mode & 0o022 or not mode & 0o100:
+        raise Refuse("%s is owned by uid %d with mode %o: it must be root-owned, executable and not group/other-writable" % (UPDATE_ENTRY, uid, mode))
+    return True
+
+
+def plan_sudoers_update(ctx, s):
+    if "install/temper-update" not in s["files"]:  # a rollback to a tip that predates the entrypoint: no rule is written for a path LIB will not hold
+        return "SKIP", "the tip has no install/temper-update", ""
+    present = update_entry_present(ctx)
+    if not present and not ctx.lib_move:
+        raise Refuse("%s is absent and no LIB move brings it" % UPDATE_ENTRY)
+    st, d = file_state(ctx, SUDOERS_UPDATE, update_line(ctx), 0o440)
+    if not present and st != "REFUSE":
+        return "DO", "%s: the entrypoint arrives with the LIB move; its chain is checked again before the rule is written" % SUDOERS_UPDATE, "rm " + SUDOERS_UPDATE
+    return st, d, "rm " + SUDOERS_UPDATE
+
+
+def act_sudoers_update(ctx, s):
+    if not update_entry_present(ctx):
+        raise Failed("%s is absent after the LIB move: no rule is written for it" % UPDATE_ENTRY)
+    copy = CHECK_DIR + "/temper-update"
+    check(ctx, rio(ctx, "mkdir", "-p", "--mode", "0700", CHECK_DIR), "mkdir " + CHECK_DIR)
+    check(ctx, rio(ctx, "write", "--mode", "0440", copy, data=update_line(ctx)), "write " + copy)
+    ctx.run("visudo", "--check", "--file", ctx.p(copy))
+    put_file(ctx, SUDOERS_UPDATE, update_line(ctx), 0o440)
+    try:
+        ctx.run("visudo", "--check")
+    except Failed as e:
+        raise Failed("%s was written and the whole configuration check fails: %s" % (SUDOERS_UPDATE, e))
+
+
 def substitute(ctx, data):
     if ctx.uid_t is None:
         return None
@@ -1357,6 +1403,7 @@ STEPS = [
     ("gate-files", plan_gate, act_gate),
     ("terms-tree", plan_terms_tree, act_terms_tree),
     ("sudoers", plan_sudoers, act_sudoers),
+    ("sudoers-update", plan_sudoers_update, act_sudoers_update),
     ("etc-temper", plan_etc, act_etc),
     ("seed-host", plan_seed, act_seed),
     ("ledger", plan_ledger, act_ledger),

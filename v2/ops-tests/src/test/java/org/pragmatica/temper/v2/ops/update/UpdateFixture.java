@@ -90,7 +90,10 @@ final class UpdateFixture {
         var argv = new ArrayList<String>(List.of("/usr/bin/python3", "-I", script.toString()));
 
         argv.addAll(Arrays.asList(args));
-        return HermeticProcess.cleared(HermeticProcess.builder(argv, env)).redirectErrorStream(true).start();
+        var builder = HermeticProcess.cleared(new ProcessBuilder(argv));
+
+        builder.environment().putAll(env);
+        return builder.redirectErrorStream(true).start();
     }
 
     /// the seam's foreign patterns (host paths, fnmatch): everything they match is treated as owned by someone other than the trusted uid

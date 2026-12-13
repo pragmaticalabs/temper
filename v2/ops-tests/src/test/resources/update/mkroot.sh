@@ -49,7 +49,7 @@ if sys.argv[1] == "controller":
     tip = sys.argv[sys.argv.index("--tip") + 1]
     link = root + "/srv/temper/controller"
     if os.path.lexists(link): os.remove(link)
-    os.symlink("controller-" + tip, link)
+    os.symlink("controller-0000" if os.path.exists(st + "/controller-link-wrong") else "controller-" + tip, link)
 sys.exit(4 if os.path.exists(st + "/install-fail-" + sys.argv[1]) else 0)
 EOF
 cat > "$UPD/install/agent-install" <<'EOF'
@@ -57,6 +57,7 @@ cat > "$UPD/install/agent-install" <<'EOF'
 ST=$(cd "$(dirname "$0")/../../../../../.." && pwd)/state
 echo "agent-install $* HOME=$HOME XDG=$XDG_RUNTIME_DIR" >> "$ST/install.log"
 tip=$(echo "$*" | sed 's/.*--live \([0-9a-f]*\).*/\1/')
+[ -f "$ST/agent-link-wrong" ] && tip=0000
 mkdir -p "$HOME/.temper"; rm -f "$HOME/.temper/agent"; ln -s "agent-$tip" "$HOME/.temper/agent"
 exit 0
 EOF
@@ -117,7 +118,7 @@ EOF
 w systemctl <<'EOF'
 #!/bin/sh
 D=$(cd "$(dirname "$0")/.." && pwd); echo "systemctl $*" >> "$D/state/install.log"
-case "$*" in *is-active*) echo active;; *"show -p MainPID"*) case "$*" in *--user*) cat "$D/state/pid-agent";; *) cat "$D/state/pid-temperd";; esac;; esac
+case "$*" in *is-active*) [ -f "$D/state/inactive" ] && { echo inactive; exit 3; }; echo active;; *"show -p MainPID"*) case "$*" in *--user*) cat "$D/state/pid-agent";; *) cat "$D/state/pid-temperd";; esac;; esac
 exit 0
 EOF
 w runuser <<'EOF'
@@ -142,7 +143,7 @@ printf 'base=%s\nmain=%s\nside=%s\n' "$c1" "$c2" "$s1" > "$D/shas"
 mkdir -p "$R/proc/4242" "$R/proc/4343"; ln -s "/srv/temper/controller-$c2" "$R/proc/4242/cwd"
 for c in $c1 $c2; do echo "7f /srv/temper/controller-$c/lib/x.jar" >> "$R/proc/4242/maps"; echo "7f /home/temper/.temper/agent-$c/agent.jar" >> "$R/proc/4343/maps"; done
 uid=$(id -u)
-printf '{"root": "%s", "tools": "%s", "uid": %s, "foreign": [], "remote": "%s"}\n' "$R" "$T" "$uid" "$D/remote.git" > "$D/seam.json"
+printf '{"root": "%s", "tools": "%s", "uid": %s, "foreign": [], "remote": "%s", "ready_seconds": 2}\n' "$R" "$T" "$uid" "$D/remote.git" > "$D/seam.json"
 if [ "$mode" = premirror ]; then
   mkdir -p "$R/var/lib/temper-update"; git init -q --bare --initial-branch=main "$R/var/lib/temper-update/temper.git"
   git --git-dir="$R/var/lib/temper-update/temper.git" fetch -q --no-tags "$D/remote.git" +refs/heads/main:refs/heads/main
