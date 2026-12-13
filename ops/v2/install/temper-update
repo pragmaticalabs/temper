@@ -343,6 +343,7 @@ def inputs_trusted(ctx, sha):
         if not os.path.isdir(ctx.p(tree)):
             raise Refuse("%s is absent (temper-provision installs the toolchain)" % tree)
         tree_trusted(ctx, tree, links=True)
+    tree_trusted(ctx, ctx.run_dir + "/build-src", links=False)  # the checkout is root's, and nothing in it is writable by anyone else, until it is handed over
     return maven, java, pin, terra_cache_valid(ctx, pin)
 
 
@@ -407,7 +408,6 @@ def prepare_dirs(ctx):
 
 
 def hand_over_checkout(ctx):
-    tree_trusted(ctx, ctx.run_dir + "/build-src", links=False)  # INPUTS: the checkout is root's, and nothing in it is writable by anyone else, until it is handed over
     run(ctx, [ctx.tool("chown"), "-R", "%d:%d" % (ctx.uid, ctx.gid), ctx.p(ctx.run_dir + "/build-src")], what="chown the build checkout")
 
 

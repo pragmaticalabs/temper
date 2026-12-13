@@ -3,6 +3,8 @@ package org.pragmatica.temper.v2.ops.update;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
@@ -29,6 +31,13 @@ class UpdateTerraTest {
         Files.writeString(cache(fx).resolve("SOURCE-SHA"), recordedPin + "\n");
         Files.writeString(cache(fx).resolve("SHA256SUMS"), "h  org/x/a.jar\n");
         Files.writeString(cache(fx).resolve("PLANTED"), "planted\n");
+
+        for (var dir : List.of(cache(fx).getParent(), cache(fx))) {  // the host umask of the test JVM may be 002: the planted tree is otherwise trusted-looking
+            Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+        for (var file : List.of("SOURCE-SHA", "SHA256SUMS", "PLANTED")) {
+            Files.setPosixFilePermissions(cache(fx).resolve(file), PosixFilePermissions.fromString("rw-r--r--"));
+        }
     }
 
     @Test

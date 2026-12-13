@@ -136,7 +136,7 @@ class UpdateBuildTest {
 
         var p = fx.start(fx.entry(), Map.of(), fx.main());
 
-        waitFor(fx.state.resolve("mvn-started"));
+        waitFor(fx.state.resolve("mvn-started"), p);
         p.destroy();
 
         assertThat(p.waitFor(60, TimeUnit.SECONDS)).as("<<the killed run ended>>").isTrue();
@@ -237,13 +237,16 @@ class UpdateBuildTest {
         assertThat(fx.log("install.log")).as("<<linked artifact: nothing installed>>").isEmpty();
     }
 
-    static void waitFor(Path file) throws Exception {
+    static void waitFor(Path file, Process p) throws Exception {
         var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
 
-        while (!Files.exists(file) && System.nanoTime() < deadline) {
+        while (!Files.exists(file) && p.isAlive() && System.nanoTime() < deadline) {
             Thread.sleep(50);
         }
-        assertThat(file).as("<<the fake build started>>").exists();
+
+        var out = Files.exists(file) ? "" : (p.isAlive() ? "still running" : new String(p.getInputStream().readAllBytes()));
+
+        assertThat(file).as("<<the fake build started>> %s", out).exists();
     }
 
     static void deleteTree(Path root) throws Exception {
