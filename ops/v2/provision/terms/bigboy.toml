@@ -74,6 +74,12 @@ provisional = true
 measured_in = "none"
 basis = "D732 guess; / has 371 GB free"
 
+[terms.overlap]
+value = 917757400
+provisional = true
+measured_in = "S0"
+basis = "C17 2026-12-13 bigboy, c17-overlap blob 536ff84859eaa217d190b7f470d4f3a034e91ef2, read-only slabinfo + arcstats: dnode_size 406144440 B -> 406144440 B (dnode_t: reclaimable, 417398784 B); dbuf_size 161149408 B -> 0 B (dmu_buf_impl_t: not reclaimable (0)); bonus_size 335974272 B -> 335974272 B (bonus_size: no mapped cache, counted at its full arcstats size); hdr_size 175638688 B -> 175638688 B (arc_buf_hdr_t_full: reclaimable, 180781056 B; arc_buf_hdr_t_l2only: not reclaimable (0))"
+
 [drift]
 min_free_kbytes = 67584
 watermark_scale_factor = 10
