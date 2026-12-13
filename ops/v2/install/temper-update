@@ -121,7 +121,7 @@ def run(ctx, argv, *, env=None, cwd=None, timeout=None, ok=(0,), what=None):
     except subprocess.TimeoutExpired:
         raise Failed("%s: no end within %d s" % (what or os.path.basename(argv[0]), timeout))
     if r.returncode not in ok:
-        raise Failed("%s: rc %d: %s" % (what or " ".join(argv)[:120], r.returncode, (r.stderr or r.stdout).decode("utf-8", "replace").strip()[-300:]))
+        raise Failed("%s: rc %d: %s" % (what or " ".join(argv)[:120], r.returncode, (r.stderr or r.stdout).decode("utf-8", "replace").strip()[-2000:]))
     return r
 
 

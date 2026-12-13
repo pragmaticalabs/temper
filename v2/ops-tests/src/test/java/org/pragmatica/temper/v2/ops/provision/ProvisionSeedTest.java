@@ -62,6 +62,11 @@ class ProvisionSeedTest {
     }
 
     @Test
+    void aLongMultiRowS3FindingIsShownWhole() throws Exception {
+        ProvisionSeedScenarios.aLongMultiRowFindingIsShownWhole(ProvisionFixture.SCRIPT, work);
+    }
+
+    @Test
     void anUnreadS3SourceIsRefused() throws Exception {
         ProvisionSeedScenarios.anUnreadReaderIsRefused(ProvisionFixture.SCRIPT, work);
     }

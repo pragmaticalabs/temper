@@ -21,6 +21,9 @@ def main():
     log.write("out: " + " ".join(sorted(os.listdir(os.path.dirname(src) + "/out"))) + "\n")
     log.write("run entries: " + " ".join(sorted(os.listdir(os.path.dirname(src)))) + "\n")
     log.close()
+    if os.path.exists(st + "/provision-long"):
+        sys.stderr.write("\n".join("red: temper path /var/lib/temper-update/work/run-x/row-%02d is writable by uid:995 (owner, mode 755)" % i for i in range(15)) + "\n")
+        sys.exit(3)
     if os.path.exists(st + "/provision-fail"):
         sys.exit(4)
     tip = sys.argv[sys.argv.index("--tip") + 1]

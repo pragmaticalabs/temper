@@ -212,6 +212,18 @@ final class ProvisionSeedScenarios {
         assertThat(f.snapshot()).as("<<s3Unread root unchanged>>").isEqualTo(before);
     }
 
+    /// a multi-row finding reaches the operator whole: the refusal text is not cut at 300 characters (rehearsal 2026-12-13: the rows after the first were lost).
+    static void aLongMultiRowFindingIsShownWhole(Path script, Path work) throws Exception {
+        var f = ProvisionScenarios.fresh(work);
+
+        f.commitDriftRead("#!/usr/bin/python3 -IS\nimport sys\nfor i in range(12):\n    print('red: temper path /var/lib/temper-update/work/run-x/row-%02d is writable by uid:995 (owner, mode 755)' % i)\nsys.exit(82)\n");
+
+        var r = f.live(script);
+
+        assertThat(r.rc()).as("<<s3Long rc>> %s", r.out()).isEqualTo(3);
+        assertThat(r.out()).as("<<s3Long the first and the last row are both in the refusal>>").contains("row-00").contains("row-11");
+    }
+
     /// The reader is the source of the tip COMMIT: an uncommitted working-tree copy that would pass does not stand in for it.
     static void theReaderIsLoadedFromTheTipCommit(Path script, Path work) throws Exception {
         var f = ProvisionScenarios.fresh(work);

@@ -72,6 +72,17 @@ class UpdateInstallTest {
     }
 
     @Test
+    void aLongRefusalOfTheLibMoveArrivesWholeInTheFailedLine() throws Exception {
+        // temper-provision's multi-row S3 refusal was cut to its last 300 characters here (rehearsal 2026-12-13)
+        var fx = new UpdateFixture(tmp, false);
+        fx.on("provision-long");
+        var r = fx.run(fx.main());
+
+        assertThat(r.rc()).as("<<long refusal rc>> %s", r.out()).isEqualTo(4);
+        assertThat(r.out()).as("<<the first and the last row are both shown>>").contains("row-00").contains("row-14");
+    }
+
+    @Test
     void everyPythonStepOfTheInstallRunsIsolatedAndWithoutSite() throws Exception {
         var fx = new UpdateFixture(tmp, false);
         var r = fx.run(fx.main());
