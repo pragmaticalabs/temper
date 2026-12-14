@@ -75,6 +75,11 @@ public sealed interface HostText {
         return table(file.grammar(), text).map(table -> some(table));
     }
 
+    /// The text of a file a unit copied from a host file (#354: its own `memory.events`, copied before systemd removed the cgroup), read against the grammar of the entry it was copied from: the same parser, the same refusals.
+    public static Result<HostTable> captured(HostPath copiedFrom, String text) {
+        return table(copiedFrom.grammar(), text);
+    }
+
     /// The text read against the grammar, by the grammar's form: lines (a text that ends inside a line is unreadable, then the header,
     /// then every line, then the required keys; the table holds the figures of the keys the grammar names and nothing of any other
     /// key), one line of text, one record, one line of words, or an opening line.

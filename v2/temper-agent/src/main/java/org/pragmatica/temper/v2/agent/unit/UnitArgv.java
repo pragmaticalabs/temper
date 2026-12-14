@@ -7,6 +7,7 @@ import org.pragmatica.lang.Option;
 import org.pragmatica.lang.Result;
 import org.pragmatica.lang.Verify;
 import org.pragmatica.temper.v2.agent.manifest.ManifestPlanner;
+import org.pragmatica.temper.v2.agent.seam.HostPath;
 import org.pragmatica.temper.v2.agent.source.MavenArgs;
 import org.pragmatica.temper.v2.protocol.check.Components;
 import org.pragmatica.temper.v2.protocol.poll.AnswerBody.Offer;
@@ -39,6 +40,10 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     public static final long MUTATE_DRIVER_NEED = 512L<< 20;
     private static final long GIB = 1L<< 30;
     private static final String PROGRAM = "systemd-run";
+    /// The file under `<out>/<id>` that holds the job unit's own `memory.events`, copied by the unit's `ExecStopPost` (#354).
+    public static final String OWN_EVENTS = "own-memory.events";
+    /// What systemd reads as one word of a command line without a quote, a specifier or an expansion: the only characters a captured path may hold.
+    private static final String PLAIN_PATH = "[A-Za-z0-9/._@:+-]+";
 
     /// Every way in is checked by the type itself, as `TicketId`'s is: the canonical constructor refuses what `unitArgv` refuses,
     /// so no vector exists with an empty uid (`DOCKER_HOST=unix:///run/user//docker.sock`) or a script that is not a normalised
@@ -64,16 +69,22 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     /// Where the unit of a ticket works on the host: `<workspaces>/<id>` is its workspace (`WorkingDirectory=`), the one the workspace maker made before the unit starts
     /// (`JobSources`), so a job never runs in a directory nothing prepared; `<mirrors>/<repo>.git` is its repository's mirror; `<out>/<id>` is where `job.sh` writes its facts,
     /// outside the workspace (a file in the tree would be a change of it).
-    public record Layout(String workspaces, String mirrors, String out) {
-        public Layout(String workspaces, String mirrors, String out) {
+    public record Layout(String workspaces, String mirrors, String out, Option<String> jobCgroups) {
+        public Layout(String workspaces, String mirrors, String out, Option<String> jobCgroups) {
             this.workspaces = workspaces;
             this.mirrors = mirrors;
             this.out = out;
+            this.jobCgroups = jobCgroups;
             Components.nonNull(this);
         }
 
         public static Layout layout(String workspaces, String mirrors, String out) {
-            return new Layout(workspaces, mirrors, out);
+            return new Layout(workspaces, mirrors, out, Option.none());
+        }
+
+        /// The same layout whose units capture their own `memory.events` at the end of their run (#354): `holder` is the cgroup name that holds the job units (`AgentCgroup.parent`).
+        public Layout capturingWindowIn(String holder) {
+            return new Layout(workspaces, mirrors, out, Option.some(holder));
         }
     }
 
@@ -115,10 +126,12 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
     private List<String> argv(TicketId id, Spec spec, Option<String> bundle, long budget, int seconds) {
         return Stream.of(manager().command(PROGRAM,
                                            List.of("--unit=" + UnitStatus.unitName(id.text()))).stream(),
-                         Stream.concat(properties(spec.kind(),
-                                                  budget,
-                                                  seconds),
-                                       workingDirectory(id))
+                         Stream.of(properties(spec.kind(),
+                                              budget,
+                                              seconds),
+                                   workingDirectory(id),
+                                   windowCapture(id))
+                               .flatMap(part -> part)
                                .flatMap(UnitArgv::property),
                          environment(id, spec).map(UnitArgv::setenv),
                          Stream.of(jobScript),
@@ -185,6 +198,30 @@ public record UnitArgv(String uid, String jobScript, Option<Layout> layout, List
                                        "RemainAfterExit=yes",
                                        "CollectMode=inactive"),
                              delegation(kind));
+    }
+
+    /// #354, why the window is captured by the unit and not read by the agent at seal: systemd removes the unit's cgroup (and its `memory.events`) when the unit leaves `running`, a
+    /// failed or exited one included (`RemainAfterExit=yes` and `CollectMode=inactive` keep the unit loaded, not its cgroup), so a read at seal always lost the race. `ExecStopPost` runs after the main process
+    /// is gone and while the cgroup still exists, also after an OOM kill, so the copy holds the final counters. The `-` prefix makes a failed copy invisible to the unit's result (a job that exited 0 stays exit 0);
+    /// a copy that did not happen leaves no file, which the seal reads as before (the window is `unreadable`, never zero). A path outside `PLAIN_PATH` is not captured: systemd would parse it, not pass it.
+    private Stream<String> windowCapture(TicketId id) {
+        return layout.flatMap(where -> where.jobCgroups()
+                                            .flatMap(holder -> captureCommand(where.out() + "/" + id.text(),
+                                                                              holder + "/" + UnitStatus.unitName(id.text()) + ".service")))
+                     .map(command -> "ExecStopPost=" + command)
+                     .stream();
+    }
+
+    private static Option<String> captureCommand(String directory, String cgroup) {
+        return HostPath.CGROUP_MEMORY_EVENTS.in(cgroup)
+                       .fold(_ -> Option.<String> none(),
+                             source -> plain(source, directory));
+    }
+
+    private static Option<String> plain(String source, String directory) {
+        return source.matches(PLAIN_PATH) && directory.matches(PLAIN_PATH)
+               ? Option.some("-/bin/cp " + source + " " + directory + "/" + OWN_EVENTS)
+               : Option.none();
     }
 
     private Stream<String> workingDirectory(TicketId id) {
