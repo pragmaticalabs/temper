@@ -31,8 +31,8 @@ import org.pragmatica.temper.v2.protocol.record.TicketId;
 /// #354: the job unit's own `memory.events` is gone from the host when the seal reads it (systemd removes the cgroup of a unit that ended), so the unit copies it at its end
 /// (`ExecStopPost`, `UnitArgv`) to `<out>/<id>/own-memory.events` and the seal reads that copy, through the same grammar the live file is read against. A run with no copy there (a copy that failed, a unit
 /// started by an older agent) falls back to the live read, which fails as it did and seals `unreadable`: the window never claims a figure nobody read. An isolated run's slice is still read live.
-public record RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agent, Option<Path> out) implements SealWindow {
-    public RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agent, Option<Path> out) {
+public record RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agent, Path out) implements SealWindow {
+    public RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agent, Path out) {
         this.files = files;
         this.reader = reader;
         this.agent = agent;
@@ -40,14 +40,9 @@ public record RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agen
         Components.nonNull(this);
     }
 
-    /// A window that reads every cgroup of the run live.
-    public static RunWindow runWindow(TicketFiles files, WindowReader reader, AgentCgroup agent) {
-        return new RunWindow(files, reader, agent, Option.none());
-    }
-
     /// A window that reads the job unit's own counters from the copy its unit left in `out` (`<out>/<id>/own-memory.events`).
     public static RunWindow runWindow(TicketFiles files, WindowReader reader, AgentCgroup agent, Path out) {
-        return new RunWindow(files, reader, agent, Option.some(out));
+        return new RunWindow(files, reader, agent, out);
     }
 
     /// The text of `grant.json` for a grant: the baseline is read now, and a baseline that cannot be read fails the grant.
@@ -80,9 +75,10 @@ public record RunWindow(TicketFiles files, WindowReader reader, AgentCgroup agen
 
     /// The copy of the unit's `memory.events`: none when there is no readable file, a failure when the file is there and does not fit the grammar.
     private Result<Option<EventCounts>> copied(TicketId id) {
-        return out.flatMap(root -> FileOps.readBytes(root.resolve(id.value()).resolve(UnitArgv.OWN_EVENTS)).option())
-                  .fold(() -> Result.success(Option.<EventCounts> none()),
-                        RunWindow::counted);
+        return FileOps.readBytes(out.resolve(id.value()).resolve(UnitArgv.OWN_EVENTS))
+                      .option()
+                      .fold(() -> Result.success(Option.<EventCounts> none()),
+                            RunWindow::counted);
     }
 
     private static Result<Option<EventCounts>> counted(byte[] bytes) {
