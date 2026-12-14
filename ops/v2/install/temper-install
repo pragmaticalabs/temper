@@ -792,9 +792,8 @@ def unit_files(ctx, address):
 def plan_unit(ctx):
     address = pg_address(ctx)
     sts = [file_state(ctx, path, data, 0o644) for path, data in unit_files(ctx, address)]
-    if address is None:  # the rendering waits for the address, the ownership does not; display only: act_unit's put_unit is the enforcer
-        owner = file_state(ctx, IPFILTER, MARKER, 0o644)
-        sts.append(owner if owner[0] == "REFUSE" else ("DO", IPFILTER + " (the address is read once the container runs)"))
+    if address is None:  # the rendering waits for the address; its ownership is decided at the write (act_unit, put_unit), whatever this plan shows
+        sts.append(("DO", IPFILTER + " (the address is read once the container runs)"))
     st, d = all_states(sts)
     return st, d or "temperd.service, 10-limits.conf, 20-ipfilter.conf", "systemctl disable --now temperd; remove the three files (v2-units stops the unit)"
 
